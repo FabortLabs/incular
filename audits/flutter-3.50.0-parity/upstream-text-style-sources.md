@@ -37,3 +37,24 @@ height regressions passed.
 All four originals passed. The style-source target and 41 adjacent
 native geometry, scaling and inline-box cases passed with pinned fonts.
 Inline child scaling at non-unit factors is a separate comparison.
+
+## Retained text edge behavior
+
+Four more exact pinned originals passed. The native fixtures use the
+engine and retained tree rather than comparing widget names.
+
+- `widgets/text_test.dart:1358`: range 2..2 on "hello" has no selection
+  boxes at width 1,000; the adjacent nonempty range has boxes.
+- `widgets/text_test.dart:1732`: changing the original opaque color
+  to the original translucent color under zero opacity does not
+  request layout or replace the text layout. The paragraph and its
+  glyph hit geometry still work before layout or paint; subsequent
+  zero-opacity painting issues no glyph draw.
+- `widgets/text_test.dart:1864`: all six changing spoken headings
+  retain heading level one and LTR direction. Native controls check
+  that explicitly supplied levels two through six also survive.
+- `widgets/text_test.dart:1892`: the mounted "X" lays out and paints
+  safely in a zero-size box.
+
+These four native cases and fourteen neighboring dry/intrinsic cases
+passed.

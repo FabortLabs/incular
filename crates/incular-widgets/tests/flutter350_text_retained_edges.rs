@@ -1,0 +1,123 @@
+use incular_config::{Constraints, TextDirection};
+use incular_core::{Color, Offset, Size};
+use incular_rendering::PaintCommand;
+use incular_text::{TextAlign, TextEngine, TextRange, TextStyle};
+use incular_widgets::{
+    Center, Directionality, Opacity, Semantics, SizedBox, Text, Widget,
+    internal::{Key, WidgetTree},
+};
+
+fn viewport() -> Constraints {
+    Constraints::tight(Size::new(800., 600.))
+}
+
+#[test]
+fn paragraph_selection_of_a_zero_length_range_is_empty() {
+    let mut engine = TextEngine::new();
+    let paragraph = engine.layout(
+        "hello",
+        &TextStyle::default(),
+        Some(1000.),
+        TextAlign::Start,
+    );
+    assert!(
+        paragraph
+            .tight_selection_boxes(TextRange::new(2, 2))
+            .is_empty()
+    );
+    assert!(
+        !paragraph
+            .tight_selection_boxes(TextRange::new(1, 3))
+            .is_empty()
+    );
+}
+
+#[test]
+fn color_change_and_zero_opacity_leave_unpainted_text_hittable() {
+    let key = Key::from("Hello World");
+    let make = |alpha, argb| -> Widget {
+        let text = Text::new("Hello World")
+            .text_direction(TextDirection::Ltr)
+            .style(TextStyle::default().color(Color::from_argb32(argb)));
+        Opacity::new(alpha, Widget::from(text).with_key(key.clone())).into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(make(1., 0xff123456)).unwrap();
+    tree.layout(viewport()).unwrap();
+    assert!(
+        tree.paint()
+            .commands()
+            .iter()
+            .any(|op| matches!(op, PaintCommand::GlyphRun { .. }))
+    );
+    let text = tree.element_with_key(&key).unwrap();
+    let render = tree.render_id(text).unwrap();
+    let old_layout = tree.text_layout(render).unwrap() as *const incular_text::TextLayout;
+    let letter = Offset::new(4., 4.);
+    let position = tree.selectable_text_position_at(text, letter);
+    assert!(position.is_some());
+
+    tree.update(root, make(0., 0x87654321)).unwrap();
+    assert_eq!(tree.render_needs_layout(render), Some(false));
+    assert_eq!(tree.hit_test(Offset::new(400., 300.)), Some(render));
+    assert_eq!(tree.selectable_text_position_at(text, letter), position);
+    assert_eq!(
+        tree.text_layout(render).unwrap() as *const incular_text::TextLayout,
+        old_layout
+    );
+    tree.layout(viewport()).unwrap();
+    assert!(
+        tree.paint()
+            .commands()
+            .iter()
+            .all(|op| !matches!(op, PaintCommand::GlyphRun { .. }))
+    );
+}
+
+#[test]
+fn mounted_heading_preserves_spoken_label_direction_and_level() {
+    let mut tree = WidgetTree::new();
+    let make = |label: u8, level: u8| -> Widget {
+        Semantics::new(
+            Text::new(format!("Heading level {label}")).text_direction(TextDirection::Ltr),
+        )
+        .heading_level(level)
+        .into()
+    };
+    let root = tree.mount(make(1, 1)).unwrap();
+    for (label, heading) in (1..=6)
+        .map(|label| (label, 1))
+        .chain((2..=6).map(|level| (level, level)))
+    {
+        tree.update(root, make(label, heading)).unwrap();
+        tree.layout(viewport()).unwrap();
+        tree.update_semantics();
+        let expected = format!("Heading level {label}");
+        let graph = tree.semantics();
+        let (_, node) = graph
+            .iter()
+            .find(|(_, node)| node.label.as_deref() == Some(expected.as_str()))
+            .unwrap();
+        assert_eq!(node.state.heading_level, Some(heading));
+        assert_eq!(node.state.text_direction, Some(TextDirection::Ltr));
+    }
+}
+
+#[test]
+fn mounted_text_accepts_a_zero_size_box() {
+    let mut tree = WidgetTree::new();
+    let key = Key::from("X");
+    let child = Widget::from(Text::new("X")).with_key(key.clone());
+    tree.mount(
+        Directionality::new(
+            TextDirection::Ltr,
+            Center::new(SizedBox::shrink().child(child)),
+        )
+        .into(),
+    )
+    .unwrap();
+    tree.layout(viewport()).unwrap();
+    let element = tree.element_with_key(&key).unwrap();
+    assert_eq!(tree.element_layout_size(element), Some(Size::ZERO));
+    let _ = tree.paint();
+}

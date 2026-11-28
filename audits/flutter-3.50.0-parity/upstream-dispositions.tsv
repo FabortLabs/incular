@@ -5067,3 +5067,7 @@ packages/flutter/test/widgets/text_test.dart	809	recognizers split semantic node
 packages/flutter/test/widgets/text_test.dart	857	recognizers split semantic nodes with text span labels	paired-match	upstream-widget-span-scaling.md#empty-combined-and-replaced-spoken-fragments
 packages/flutter/test/widgets/text_test.dart	1621	RenderParagraph intrinsic width	paired-match	upstream-widget-span-scaling.md#dry-and-intrinsic-layout-with-real-inline-widgets
 packages/flutter/test/widgets/text_test.dart	1662	can compute intrinsic width and height for widget span with text scaling	paired-match	upstream-widget-span-scaling.md#dry-and-intrinsic-layout-with-real-inline-widgets
+packages/flutter/test/widgets/text_test.dart	1358	Paragraph.getBoxesForRange returns nothing when selection range is zero length	paired-match	upstream-text-style-sources.md#retained-text-edge-behavior
+packages/flutter/test/widgets/text_test.dart	1732	Text can be hit-tested without layout or paint being called in a frame	paired-match	upstream-text-style-sources.md#retained-text-edge-behavior
+packages/flutter/test/widgets/text_test.dart	1864	can set heading level	paired-match	upstream-text-style-sources.md#retained-text-edge-behavior
+packages/flutter/test/widgets/text_test.dart	1892	Text does not crash at zero area	paired-match	upstream-text-style-sources.md#retained-text-edge-behavior
