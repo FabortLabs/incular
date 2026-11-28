@@ -319,3 +319,63 @@ fn moving_a_focused_layoutbuilder_offscreen_does_not_crash() {
     host.frame();
     assert_eq!(ctl.text(), "X");
 }
+
+fn measurable_prefixes(
+    record: &Rc<RefCell<Vec<Option<incular_widgets::SliverConstraints>>>>,
+) -> Vec<Box<dyn Sliver>> {
+    let count = record.borrow().len();
+    (0..count)
+        .map(|which| {
+            let record = record.clone();
+            Box::new(SliverLayoutBuilder::new(move |constraints| {
+                record.borrow_mut()[which] = Some(constraints);
+                fixed(which as u64, 150.)
+            })) as Box<dyn Sliver>
+        })
+        .collect()
+}
+
+#[test]
+fn the_first_laid_out_sliver_observes_zero_preceding_scroll_extent() {
+    let record = Rc::new(RefCell::new(vec![None]));
+    let host = Host::new(viewport(&ScrollController::new(), measurable_prefixes(&record), false));
+    let first = record.borrow()[0].unwrap();
+    assert_eq!(first.preceding_scroll_extent, 0.);
+    assert_eq!(first.scroll_offset, 0.);
+    assert_eq!(host.bounds(0).size, Size::new(800., 150.));
+}
+
+#[test]
+fn three_slivers_accumulate_their_full_preceding_scroll_extents() {
+    let record = Rc::new(RefCell::new(vec![None; 3]));
+    let host = Host::new(viewport(&ScrollController::new(), measurable_prefixes(&record), false));
+    let record = record.borrow();
+    assert_eq!(
+        record.iter().map(|item| item.unwrap().preceding_scroll_extent).collect::<Vec<_>>(),
+        [0., 150., 300.],
+    );
+    assert_eq!(host.bounds(2).origin.y, 300.);
+}
+
+#[test]
+fn changing_the_real_scroll_position_does_not_change_the_sliver_prefix_sum() {
+    let record = Rc::new(RefCell::new(vec![None; 3]));
+    let controller = ScrollController::new();
+    let scene = viewport(&controller, measurable_prefixes(&record), false);
+    let mut runtime = Runtime::new(scene).unwrap();
+    // Flutter's fixed test offset can sit outside its scroll range. Use a
+    // shorter real viewport so the mounted controller can actually reach 100.
+    let bounds = Constraints::tight(Size::new(800., 300.));
+    runtime.run_frame(bounds).unwrap();
+    assert_eq!(record.borrow()[2].unwrap().preceding_scroll_extent, 300.);
+    assert!(controller.jump_to(100.));
+    runtime.run_frame(bounds).unwrap();
+    assert_eq!(controller.offset(), 100.);
+    let record = record.borrow();
+    assert_eq!(record[0].unwrap().scroll_offset, 100.);
+    assert_eq!(record[1].unwrap().scroll_offset, 0.);
+    assert_eq!(record[2].unwrap().preceding_scroll_extent, 300.);
+    let tree = runtime.tree();
+    let third = tree.element_with_key(&Key::Value(2)).unwrap();
+    assert_eq!(tree.element_bounds(third).unwrap().origin.y, 200.);
+}

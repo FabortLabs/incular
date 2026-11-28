@@ -4999,3 +4999,6 @@ packages/flutter/test/rendering/paragraph_test.dart	456	RenderParagraph.debugFil
 packages/flutter/test/rendering/paragraph_test.dart	787	Supports gesture recognizer semantics	paired-match	upstream-paragraph-span-gestures.md
 packages/flutter/test/rendering/paragraph_test.dart	827	Asserts on unsupported gesture recognizer	partial-match	upstream-paragraph-span-gestures.md
 packages/flutter/test/rendering/paragraph_test.dart	1572	can just update the gesture recognizer	paired-match	upstream-paragraph-span-gestures.md
+packages/flutter/test/rendering/slivers_test.dart	752	precedingScrollExtent is 0.0 for first Sliver in list	paired-match	upstream-sliver-preceding-scroll-extent.md
+packages/flutter/test/rendering/slivers_test.dart	767	precedingScrollExtent accumulates over multiple Slivers	paired-match	upstream-sliver-preceding-scroll-extent.md
+packages/flutter/test/rendering/slivers_test.dart	789	precedingScrollExtent is not impacted by scrollOffset	paired-match	upstream-sliver-preceding-scroll-extent.md

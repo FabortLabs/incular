@@ -2776,6 +2776,12 @@ pub(super) struct LayoutBuilderRenderSliver {
 }
 
 impl RenderSliver for LayoutBuilderRenderSliver {
+    fn scroll_layout_dependency(&self) -> SliverScrollDependency {
+        // The closure can read scrollOffset, overlap and remaining extents.
+        // A covered cache window alone cannot make its constraints current.
+        SliverScrollDependency::ScrollOffset
+    }
+
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         if self.last_constraints != Some(constraints) {
             self.child = (self.builder)(constraints);
