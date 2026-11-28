@@ -895,6 +895,8 @@ pub enum RenderKind {
         soft_wrap: bool,
         max_lines: Option<usize>,
         overflow: TextOverflow,
+        /// View pixels per logical pixel, separate from text scaling.
+        device_pixel_ratio: f64,
         selection_color: Color,
         height_behavior: TextHeightBehavior,
         hyphens: incular_text::Hyphens,

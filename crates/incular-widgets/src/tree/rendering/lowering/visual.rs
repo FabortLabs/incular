@@ -99,6 +99,7 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
             max_lines,
             overflow,
             selection_color,
+            device_pixel_ratio,
             text_direction,
             text_height_behavior,
             hyphens,
@@ -129,6 +130,10 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
                 soft_wrap: soft_wrap.or(defaults.soft_wrap).unwrap_or(true),
                 max_lines: max_lines.unwrap_or(defaults.max_lines),
                 overflow: overflow.or(defaults.overflow).unwrap_or(TextOverflow::Clip),
+                device_pixel_ratio: device_pixel_ratio.unwrap_or_else(|| {
+                    let context = crate::BuildContext::new(context);
+                    context.media_query_device_pixel_ratio().unwrap_or_else(|| context.scale_factor())
+                }),
                 selection_color: selection_color.or_else(|| {
                     context.depend::<crate::environment::DefaultSelectionData>()
                         .and_then(|style| style.selection_color)

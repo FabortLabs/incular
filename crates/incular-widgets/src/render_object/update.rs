@@ -123,6 +123,22 @@ fn invalidation_for_change(old: &RenderKind, new: &RenderKind) -> Invalidation {
             return I::PAINT;
         }
     }
+    if let (
+        RenderKind::Text { device_pixel_ratio: before, .. },
+        RenderKind::Text { device_pixel_ratio: after, .. },
+    ) = (old, new)
+        && before != after
+    {
+        let mut normalized = new.clone();
+        if let RenderKind::Text { device_pixel_ratio, .. } = &mut normalized {
+            *device_pixel_ratio = *before;
+        }
+        if old == &normalized {
+            // Only the browser rerenders its rasterized paragraph. Logical
+            // glyphs and the wgpu surface's pixel scale are not relaid out.
+            return if cfg!(target_arch = "wasm32") { I::PAINT } else { I::NONE };
+        }
+    }
     if image_composite_only_change(old, new) {
         return I::COMPOSITE;
     }

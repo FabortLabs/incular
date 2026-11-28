@@ -4993,3 +4993,6 @@ packages/flutter/test/rendering/cached_intrinsics_test.dart	123	Cached baselines
 packages/flutter/test/rendering/cached_intrinsics_test.dart	169	computeDryBaseline results are cached and shared with computeDistanceToActualBaseline	partial-match	upstream-shared-dry-baseline-cache.md
 packages/flutter/test/widgets/rotated_box_test.dart	9	Rotated box control test	paired-match	upstream-rotated-box-geometry-and-intrinsics.md
 packages/flutter/test/widgets/rotated_box_test.dart	53	RotatedBox does not crash at zero area	paired-match	upstream-rotated-box-geometry-and-intrinsics.md
+packages/flutter/test/rendering/paragraph_test.dart	421	RenderParagraph devicePixelRatio control test	paired-match	upstream-render-paragraph-device-ratio.md
+packages/flutter/test/rendering/paragraph_test.dart	447	RenderParagraph devicePixelRatio constructor test	paired-match	upstream-render-paragraph-device-ratio.md
+packages/flutter/test/rendering/paragraph_test.dart	456	RenderParagraph.debugFillProperties	paired-match	upstream-render-paragraph-device-ratio.md

@@ -83,7 +83,8 @@ pub async fn observation() -> String {
     browser_menu().await;
     browser_touch_taps();
     browser_handle_drag();
-    "Outside contact, DOM menu, mobile fallback, web touch selection, and Fuchsia handle drags matched".into()
+    paragraph_device_ratio();
+    "Outside contact, DOM menu, mobile fallback, touch selection, Fuchsia handles, and paragraph DPI matched".into()
 }
 
 async fn browser_menu() {
@@ -340,4 +341,39 @@ fn browser_handle_drag() {
         runtime.run_frame_at(view_size(), time).unwrap();
         check(&runtime, expected.0, expected.1);
     }
+}
+
+fn paragraph_device_ratio() {
+    use incular_text::{RichText, TextSpan};
+    use incular_widgets::{RichParagraph, internal::WidgetTree};
+    use std::sync::Arc;
+
+    let scene = |ratio: Option<f64>| {
+        let paragraph = RichParagraph::new(RichText::new(TextSpan::new("Hello")))
+            .text_direction(TextDirection::Ltr);
+        let paragraph = if let Some(ratio) = ratio {
+            paragraph.device_pixel_ratio(ratio)
+        } else {
+            paragraph
+        };
+        Widget::from(paragraph).with_key("dpr-paragraph")
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(None)).unwrap();
+    tree.layout(view_size()).unwrap();
+    let _ = tree.paint();
+    let label = tree.element_with_key(&"dpr-paragraph".into()).unwrap();
+    let render = tree.render_id(label).unwrap();
+    let clusters = tree.text_layout(render).unwrap().lines[0].clusters.clone();
+    assert_eq!(tree.paragraph_device_pixel_ratio(label), Some(1.));
+    assert_eq!(tree.render_needs_paint(render), Some(false));
+
+    tree.update(root, scene(Some(2.))).unwrap();
+    assert_eq!(tree.paragraph_device_pixel_ratio(label), Some(2.));
+    assert_eq!(tree.render_needs_layout(render), Some(false));
+    assert_eq!(tree.render_needs_paint(render), Some(true));
+    assert!(Arc::ptr_eq(&clusters, &tree.text_layout(render).unwrap().lines[0].clusters));
+    let _ = tree.paint();
+    tree.update(root, scene(Some(2.))).unwrap();
+    assert_eq!(tree.render_needs_paint(render), Some(false));
 }

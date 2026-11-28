@@ -878,6 +878,7 @@ impl From<Text> for Widget {
                 max_lines: value.max_lines,
                 overflow: value.overflow,
                 selection_color: value.selection_color,
+                device_pixel_ratio: None,
                 hyphens: value.hyphens,
             },
             value.text_direction,
@@ -910,7 +911,7 @@ impl From<Text> for Widget {
 /// line height and color; paragraph policy is the one `RichText` states.
 impl From<RichText> for Widget {
     fn from(value: RichText) -> Self {
-        rich_text_widget(value, Vec::new(), None)
+        rich_text_widget(value, Vec::new(), None, None, None)
     }
 }
 
@@ -934,6 +935,8 @@ pub struct RichParagraph {
     text: RichText,
     children: Vec<(u64, Widget)>,
     strut: Option<StrutStyle>,
+    device_pixel_ratio: Option<f64>,
+    text_direction: Option<TextDirection>,
 }
 
 impl RichParagraph {
@@ -943,6 +946,8 @@ impl RichParagraph {
             text,
             children: Vec::new(),
             strut: None,
+            device_pixel_ratio: None,
+            text_direction: None,
         }
     }
 
@@ -967,6 +972,21 @@ impl RichParagraph {
         }
     }
 
+    /// Sets the paragraph direction instead of inheriting Directionality.
+    #[must_use]
+    pub fn text_direction(mut self, direction: TextDirection) -> Self {
+        self.text_direction = Some(direction);
+        self
+    }
+
+    /// Overrides the paragraph's device pixel ratio. Without an override
+    /// the enclosing MediaQuery or view supplies it, defaulting to 1.
+    #[must_use]
+    pub fn device_pixel_ratio(mut self, ratio: f64) -> Self {
+        self.device_pixel_ratio = Some(ratio);
+        self
+    }
+
     /// Flutter `RichText.strutStyle`; see [`Text::strut_style`].
     #[must_use]
     pub fn strut_style(mut self, strut: StrutStyle) -> Self {
@@ -977,7 +997,9 @@ impl RichParagraph {
 
 impl From<RichParagraph> for Widget {
     fn from(value: RichParagraph) -> Self {
-        rich_text_widget(value.text, value.children, value.strut)
+        rich_text_widget(
+            value.text, value.children, value.strut, value.device_pixel_ratio, value.text_direction,
+        )
     }
 }
 
@@ -985,6 +1007,8 @@ fn rich_text_widget(
     value: RichText,
     children: Vec<(u64, Widget)>,
     strut: Option<StrutStyle>,
+    device_pixel_ratio: Option<f64>,
+    text_direction: Option<TextDirection>,
 ) -> Widget {
     let placeholders = value.text.placeholders();
     let has_placeholders = !placeholders.is_empty();
@@ -1025,9 +1049,10 @@ fn rich_text_widget(
             max_lines: Some(value.max_lines),
             overflow: Some(value.overflow),
             selection_color: value.selection_color,
+            device_pixel_ratio,
             hyphens: value.hyphens,
         },
-        None,
+        text_direction,
         None,
         Some(value.text_scaler),
         spans,

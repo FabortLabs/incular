@@ -1521,6 +1521,17 @@ impl WidgetTree {
         Some(changed)
     }
 
+    /// Retained paragraph device pixels per logical pixel.
+    #[must_use]
+    pub fn paragraph_device_pixel_ratio(&self, element: ElementId) -> Option<f64> {
+        let render = self.render_id(element)?;
+        let RenderKind::Text { device_pixel_ratio, .. } = self.renders.get(render.0)?.object.kind()
+        else {
+            return None;
+        };
+        Some(*device_pixel_ratio)
+    }
+
     /// Resolved locale used to shape a retained paragraph, in BCP 47 form.
     #[must_use]
     pub fn paragraph_locale(&self, id: ElementId) -> Option<&str> {

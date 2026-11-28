@@ -695,6 +695,7 @@ pub(crate) struct TextParagraphPolicy {
     pub(crate) max_lines: Option<Option<usize>>,
     pub(crate) overflow: Option<TextOverflow>,
     pub(crate) selection_color: Option<Color>,
+    pub(crate) device_pixel_ratio: Option<f64>,
     pub(crate) hyphens: incular_text::Hyphens,
 }
 
@@ -791,6 +792,7 @@ pub(crate) enum WidgetKind {
         /// `None` inherits; `Some(None)` is an explicit unlimited paragraph.
         max_lines: Option<Option<usize>>,
         overflow: Option<TextOverflow>,
+        device_pixel_ratio: Option<f64>,
         selection_color: Option<Color>,
         /// Scales the font size, Flutter `Text.textScaler`; `None` follows the
         /// environment text scale (`MediaQuery.textScalerOf`).

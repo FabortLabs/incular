@@ -8,6 +8,7 @@ usage() {
     '       bash run-reference-linux.sh web-editable widgets/editable_text_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-basic widgets/basic_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-selectable widgets/selectable_region_test.dart "Exact full test name" [...]' \
+    '       bash run-reference-linux.sh web-paragraph rendering/paragraph_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh tooling WIDGET_PREVIEW_FILE_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-scaffold WIDGET_PREVIEW_FILE_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh scaffold WIDGET_PREVIEW_FILE_test.dart "Exact full test name" [...]' \
@@ -34,7 +35,7 @@ case "$mode" in
     [[ "$test_file" =~ ^[a-z0-9_]+_test\.dart$ ]] || usage
     fixture="$audit/reference-probes/test/$test_file"
     ;;
-  upstream|web-text-input|web-editable|web-basic|web-selectable|web-scaffold|tooling|scaffold|scaffold-probe)
+  upstream|web-text-input|web-editable|web-basic|web-selectable|web-paragraph|web-scaffold|tooling|scaffold|scaffold-probe)
     (( $# >= 1 && $# <= 5 )) || usage
     if [[ "$mode" == tooling ]]; then
       [[ "$test_file" =~ ^([a-z0-9_]+/)*[a-z0-9_]+_test\.dart$ ]] || usage
@@ -62,7 +63,8 @@ case "$mode" in
       if [[ "$mode" == web-text-input && "$test_file" != services/text_input_test.dart ]] ||
          [[ "$mode" == web-editable && "$test_file" != widgets/editable_text_test.dart ]] ||
          [[ "$mode" == web-basic && "$test_file" != widgets/basic_test.dart ]] ||
-         [[ "$mode" == web-selectable && "$test_file" != widgets/selectable_region_test.dart ]]; then
+         [[ "$mode" == web-selectable && "$test_file" != widgets/selectable_region_test.dart ]] ||
+         [[ "$mode" == web-paragraph && "$test_file" != rendering/paragraph_test.dart ]]; then
         usage
       fi
       [[ "$test_file" =~ ^(animation|foundation|gestures|painting|physics|rendering|scheduler|semantics|services|widget_previews|widgets)/([a-z0-9_]+/)*[a-z0-9_]+_test\.dart$ ]] || usage
@@ -145,6 +147,8 @@ PY
       cp "$fixture" "$source_root/widgets/"{clipboard_utils,editable_text_tester,editable_text_utils,live_text_utils,semantics_tester}.dart "$destination/"
     elif [[ "$mode" == web-selectable ]]; then
       cp "$fixture" "$source_root/widgets/"{button_tester,clipboard_utils,editable_text_tester,keyboard_utils,process_text_utils,semantics_tester,test_page_tester}.dart "$destination/"
+    elif [[ "$mode" == web-paragraph ]]; then
+      cp "$fixture" "$source_root/rendering/rendering_tester.dart" "$destination/"
     else
       cp "$fixture" "$source_root/widgets/button_tester.dart" "$destination/"
     fi

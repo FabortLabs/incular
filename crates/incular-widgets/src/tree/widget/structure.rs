@@ -84,6 +84,7 @@ impl std::fmt::Debug for WidgetKind {
                 max_lines,
                 overflow,
                 selection_color,
+                device_pixel_ratio,
                 text_direction,
                 text_height_behavior,
                 hyphens,
@@ -102,6 +103,7 @@ impl std::fmt::Debug for WidgetKind {
                 .field("max_lines", max_lines)
                 .field("overflow", overflow)
                 .field("selection_color", selection_color)
+                .field("device_pixel_ratio", device_pixel_ratio)
                 .field("text_height_behavior", text_height_behavior)
                 .field("hyphens", hyphens)
                 .field("text_scaler", text_scaler)
@@ -1193,6 +1195,7 @@ impl PartialEq for WidgetKind {
                     max_lines: e,
                     overflow: f,
                     selection_color: source_selection_color,
+                    device_pixel_ratio: source_pixel_ratio,
                     text_direction: m,
                     text_height_behavior: q,
                     hyphens: left_hyphens,
@@ -1210,6 +1213,7 @@ impl PartialEq for WidgetKind {
                     max_lines: k,
                     overflow: l,
                     selection_color: target_selection_color,
+                    device_pixel_ratio: target_pixel_ratio,
                     text_direction: n,
                     text_height_behavior: r,
                     hyphens: right_hyphens,
@@ -1227,6 +1231,7 @@ impl PartialEq for WidgetKind {
                     && e == k
                     && f == l
                     && source_selection_color == target_selection_color
+                    && source_pixel_ratio == target_pixel_ratio
                     && m == n
                     && q == r
                     && left_hyphens == right_hyphens
