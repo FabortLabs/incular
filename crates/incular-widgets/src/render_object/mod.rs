@@ -24,7 +24,7 @@ use crate::{
         DraggableScrollableState, ListWheelViewport, RawScrollbar, TwoDimensionalViewport,
         TwoDimensionalViewportLayout, WheelLayout,
     },
-    tree::{ButtonState, RenderKind, RenderObjectId, Widget},
+    tree::{ButtonState, ElementId, RenderKind, RenderObjectId, Widget},
 };
 
 mod layers;
@@ -72,6 +72,12 @@ pub(crate) struct ParagraphHandleBinding {
     pub(crate) links: [Option<incular_rendering::LayerLink>; 2],
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct ParagraphHandleBindings {
+    pub(crate) owner: (ElementId, crate::SelectionAreaController),
+    pub(crate) ranges: Vec<ParagraphHandleBinding>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RenderTextState {
     pub(crate) layout: Option<Arc<TextLayout>>,
@@ -85,15 +91,15 @@ pub(crate) struct RenderTextState {
 struct RenderParagraphExtras {
     /// Set only when a rich paragraph omitted one or more inline children.
     inline_visible_children: Option<Box<[RenderObjectId]>>,
-    handle_bindings: Option<Rc<Vec<ParagraphHandleBinding>>>,
+    handle_bindings: Option<Rc<ParagraphHandleBindings>>,
 }
 
 impl RenderTextState {
-    pub(crate) fn paragraph_handle_bindings(&self) -> Option<&Rc<Vec<ParagraphHandleBinding>>> {
+    pub(crate) fn paragraph_handle_bindings(&self) -> Option<&Rc<ParagraphHandleBindings>> {
         self.paragraph_extras.as_ref()?.handle_bindings.as_ref()
     }
 
-    pub(crate) fn set_paragraph_handle_bindings(&mut self, value: Option<Rc<Vec<ParagraphHandleBinding>>>) {
+    pub(crate) fn set_paragraph_handle_bindings(&mut self, value: Option<Rc<ParagraphHandleBindings>>) {
         if value.is_some() {
             self.paragraph_extras.get_or_insert_with(Default::default).handle_bindings = value;
         } else if let Some(extra) = &mut self.paragraph_extras {

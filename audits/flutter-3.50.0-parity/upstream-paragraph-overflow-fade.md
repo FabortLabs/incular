@@ -99,3 +99,17 @@ It now retains the same paint order as Flutter while keeping both
 draws inside an active mask. Selection retains its pre-text placement;
 Banner still paints above its child. The one direct native regression,
 29 paragraph checks and four text-shadow checks passed.
+
+### Registrar changes and retained paragraphs
+
+Flutter retires the old selectable fragment and registers a new one
+when the registrar changes, without remounting the RenderParagraph.
+The authored probe checks that its old links are gone after the
+paragraph repaints, and selecting the new fragment never publishes
+them again. Incular now associates the binding with its actual
+selection boundary and controller; swapping them clears the old
+controller and prevents stale links from following the retained node.
+A separate native control moves a keyed paragraph between two live
+regions while preserving its element and render IDs. Its old links
+remain detached after selecting in the new region. Three pinned
+authored probes and all 31 focused native paragraph checks passed.

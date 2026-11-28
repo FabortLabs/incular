@@ -1153,6 +1153,16 @@ impl WidgetTree {
             new_notifier.register();
         }
         if let (
+            WidgetKind::SelectionArea { controller: old, .. },
+            WidgetKind::SelectionArea { controller: new, .. },
+        ) = (old.kind(), widget.kind())
+            && old != new
+        {
+            self.selectable_text_clear_selection(id);
+            old.set_registered_child_count(0);
+            old.clear_selection();
+        }
+        if let (
             WidgetKind::SelectionContainer { delegate: old, .. },
             WidgetKind::SelectionContainer { delegate: new, .. },
         ) = (old.kind(), widget.kind())

@@ -1312,11 +1312,16 @@ impl WidgetTree {
         let Some(element) = self.element_for_render(id) else {
             return;
         };
+        let retired = bindings.as_ref().is_some_and(|bindings| {
+            self.paragraph_handle_owner(element).as_ref() != Some(&bindings.owner)
+        });
         let selections = self.retained_paragraph_selections(element);
         let logical_edges = self.selection_area_ancestor(element)
             .and_then(|area| self.static_selections.get(&area).copied());
         let mut endpoints = Vec::new();
-        for binding in bindings.as_deref().into_iter().flatten() {
+        for binding in bindings.as_deref().filter(|_| !retired)
+            .into_iter().flat_map(|bindings| &bindings.ranges)
+        {
             let range = binding.range;
             let Some(selection) = selections.iter().find_map(|selection| {
                 if selection.is_collapsed() {
@@ -1356,6 +1361,9 @@ impl WidgetTree {
             }
         }
         let node = self.renders.get_mut(id.0).expect("paragraph remains live during painting");
+        if retired && let RenderFeatureState::Text(state) = &mut node.object.feature {
+            state.set_paragraph_handle_bindings(None);
+        }
         if node.object.layers.update_paragraph_handle_leaders(&mut self.compositor, endpoints) {
             self.sync_render_children(element);
         }

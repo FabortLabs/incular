@@ -29,6 +29,21 @@ impl WidgetTree {
         self.dispatch_selection_in_paragraph_range(paragraph, bounds, event)
     }
 
+    pub(super) fn paragraph_handle_owner(
+        &self,
+        paragraph: ElementId,
+    ) -> Option<(ElementId, crate::SelectionAreaController)> {
+        self.selection_area_ancestor(paragraph)?;
+        let mut parent = self.parent(paragraph);
+        while let Some(element) = parent {
+            if let Some(controller) = self.selection_area_controller(element) {
+                return Some((element, controller));
+            }
+            parent = self.parent(element);
+        }
+        None
+    }
+
     /// Attaches optional composited handle links to one mounted selectable
     /// fragment. Both links are independent and add no visible decoration.
     /// Returns false when the target or fragment is not registered. Passing
@@ -40,14 +55,14 @@ impl WidgetTree {
         start: Option<incular_rendering::LayerLink>,
         end: Option<incular_rendering::LayerLink>,
     ) -> bool {
-        use crate::render_object::{ParagraphHandleBinding, RenderFeatureState};
+        use crate::render_object::{ParagraphHandleBinding, ParagraphHandleBindings, RenderFeatureState};
 
-        let Some((render, range)) = (|| {
-            self.selection_area_ancestor(paragraph)?;
+        let Some((render, range, owner)) = (|| {
+            let owner = self.paragraph_handle_owner(paragraph)?;
             let render = self.render_id(paragraph)?;
             let len = self.selectable_text_value(paragraph)?.len();
             let range = self.paragraph_fragment_ranges(render, len).nth(fragment)?;
-            Some((render, range))
+            Some((render, range, owner))
         })() else {
             return false;
         };
@@ -58,7 +73,9 @@ impl WidgetTree {
             return false;
         };
         let links = [start, end];
-        let previous = state.paragraph_handle_bindings().map_or(&[][..], |bindings| bindings.as_slice());
+        let previous = state.paragraph_handle_bindings()
+            .filter(|bindings| bindings.owner == owner)
+            .map_or(&[][..], |bindings| bindings.ranges.as_slice());
         let index = previous.iter().position(|binding| binding.range == range);
         if index.is_some_and(|index| previous[index].links == links)
             || (index.is_none() && links == [None, None])
@@ -75,7 +92,9 @@ impl WidgetTree {
             }
             (None, true) => unreachable!(),
         }
-        state.set_paragraph_handle_bindings((!bindings.is_empty()).then(|| Rc::new(bindings)));
+        state.set_paragraph_handle_bindings((!bindings.is_empty()).then(|| {
+            Rc::new(ParagraphHandleBindings { owner, ranges: bindings })
+        }));
         self.mark_render_paint(render);
         true
     }

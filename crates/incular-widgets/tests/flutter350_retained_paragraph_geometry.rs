@@ -1422,3 +1422,119 @@ fn layout_changing_span_replacement_retires_links_even_with_identical_text() {
     let _ = tree.paint();
     assert!(!start.is_linked() && !end.is_linked());
 }
+
+#[test]
+fn changing_registrar_releases_links_without_remounting_the_paragraph() {
+    use incular_rendering::LayerLink;
+    use incular_widgets::{SelectionEvent, Text};
+
+    let Some((style, engine)) = flutter_test_style() else {
+        return;
+    };
+    let key = GlobalKey::new();
+    let first = SelectionAreaController::new();
+    let second = SelectionAreaController::new();
+    let build = |registry: &SelectionAreaController| {
+        let text = Widget::from(
+            Text::new("abc")
+                .style(style.clone())
+                .text_direction(TextDirection::Ltr),
+        )
+        .with_key(key);
+        Widget::selection_area(registry.clone(), text)
+    };
+    let limits = Constraints::loose(Size::new(100., 600.));
+    let mut tree = WidgetTree::with_text_engine(engine);
+    let root = tree.mount(build(&first)).unwrap();
+    tree.layout(limits).unwrap();
+    let label = tree.element_with_key(&key.into()).unwrap();
+    let render = tree.render_id(label).unwrap();
+    let start = LayerLink::new();
+    let end = LayerLink::new();
+    assert!(tree.set_paragraph_fragment_handle_links(
+        label,
+        0,
+        Some(start.clone()),
+        Some(end.clone())
+    ));
+    tree.dispatch_paragraph_fragment_selection_event(label, 0, SelectionEvent::SelectAll)
+        .unwrap();
+    let _ = tree.paint();
+    assert!(start.is_linked() && end.is_linked());
+
+    tree.update(root, build(&second)).unwrap();
+    tree.layout(limits).unwrap();
+    tree.mark_paint(label).unwrap();
+    let _ = tree.paint();
+    assert_eq!(tree.render_id(label), Some(render));
+    assert!(!start.is_linked() && !end.is_linked());
+    assert_eq!(first.registered_child_count(), 0);
+    assert_eq!(second.registered_child_count(), 1);
+    tree.dispatch_paragraph_fragment_selection_event(label, 0, SelectionEvent::SelectAll)
+        .unwrap();
+    let _ = tree.paint();
+    assert!(!start.is_linked() && !end.is_linked());
+}
+
+#[test]
+fn moving_a_keyed_paragraph_to_a_different_region_retires_its_old_links() {
+    use incular_rendering::LayerLink;
+    use incular_widgets::{Column, SelectionEvent, SizedBox, Text};
+
+    let Some((style, engine)) = flutter_test_style() else {
+        return;
+    };
+    let label_key = GlobalKey::new();
+    let left = SelectionAreaController::new();
+    let right = SelectionAreaController::new();
+    let build = |in_left: bool| {
+        let label = || {
+            Widget::from(
+                Text::new("abc")
+                    .style(style.clone())
+                    .text_direction(TextDirection::Ltr),
+            )
+            .with_key(label_key)
+        };
+        let empty = || Widget::from(SizedBox::shrink());
+        Widget::from(Column::new([
+            Widget::selection_area(left.clone(), if in_left { label() } else { empty() })
+                .with_key("left registrar"),
+            Widget::selection_area(right.clone(), if in_left { empty() } else { label() })
+                .with_key("right registrar"),
+        ]))
+    };
+    let limits = Constraints::loose(Size::new(100., 600.));
+    let mut tree = WidgetTree::with_text_engine(engine);
+    let root = tree.mount(build(true)).unwrap();
+    tree.layout(limits).unwrap();
+    let label = tree.element_with_key(&label_key.into()).unwrap();
+    let render = tree.render_id(label).unwrap();
+    let old = LayerLink::new();
+    assert!(tree.set_paragraph_fragment_handle_links(label, 0, Some(old.clone()), None));
+    tree.dispatch_paragraph_fragment_selection_event(label, 0, SelectionEvent::SelectAll)
+        .unwrap();
+    let _ = tree.paint();
+    assert!(old.is_linked());
+
+    tree.update(root, build(false)).unwrap();
+    tree.layout(limits).unwrap();
+    let _ = tree.paint();
+    assert_eq!(tree.element_with_key(&label_key.into()), Some(label));
+    assert_eq!(tree.render_id(label), Some(render));
+    assert_eq!(
+        (
+            left.registered_child_count(),
+            right.registered_child_count()
+        ),
+        (0, 1)
+    );
+    assert!(!old.is_linked());
+    tree.dispatch_paragraph_fragment_selection_event(label, 0, SelectionEvent::SelectAll)
+        .unwrap();
+    let _ = tree.paint();
+    assert!(
+        !old.is_linked(),
+        "a new region must not inherit the old handle"
+    );
+}

@@ -132,6 +132,56 @@ void main() {
       expect(end.leader, isNull);
     },
   );
+  testWidgets('a new registrar retires the old selectable fragment and links', (
+    tester,
+  ) async {
+    final first = _Registrar();
+    final second = _Registrar();
+    final paragraphKey = GlobalKey();
+    Future<void> paragraph(_Registrar registrar) => tester.pumpWidget(
+      Align(
+        alignment: Alignment.topLeft,
+        child: RichText(
+          key: paragraphKey,
+          textDirection: TextDirection.ltr,
+          text: const TextSpan(
+            text: 'abc',
+            style: TextStyle(fontFamily: 'Ahem', fontSize: 14),
+          ),
+          selectionRegistrar: registrar,
+          selectionColor: const Color(0xaf6694e8),
+        ),
+      ),
+    );
+    await paragraph(first);
+    final render = tester.renderObject<RenderParagraph>(
+      find.byKey(paragraphKey),
+    );
+    final old = first.fragments.single;
+    final start = LayerLink();
+    final end = LayerLink();
+    old.pushHandleLayers(start, end);
+    old.dispatchSelectionEvent(const SelectAllSelectionEvent());
+    await tester.pump();
+    expect(start.leader, isNotNull);
+    expect(end.leader, isNotNull);
+
+    await paragraph(second);
+    expect(tester.renderObject(find.byKey(paragraphKey)), same(render));
+    expect(first.fragments, isEmpty);
+    final replacement = second.fragments.single;
+    expect(replacement, isNot(same(old)));
+    // Flutter replaces the fragment immediately, but a retained scene
+    // can still refer to its old leaders until this paragraph repaints.
+    render.markNeedsPaint();
+    await tester.pump();
+    expect(start.leader, isNull);
+    expect(end.leader, isNull);
+    replacement.dispatchSelectionEvent(const SelectAllSelectionEvent());
+    await tester.pump();
+    expect(start.leader, isNull);
+    expect(end.leader, isNull);
+  });
 }
 
 class _Registrar implements SelectionRegistrar {
