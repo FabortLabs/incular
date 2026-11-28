@@ -221,11 +221,78 @@ impl SelectableChildPolicy {
     }
 }
 
+/// Whether the owning region is still updating its selection in a gesture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SelectableRegionSelectionStatus {
+    Changing,
+    #[default]
+    Finalized,
+}
+
+/// Read-only listenable for the nearest selection region's gesture status.
+#[derive(Clone, Default)]
+pub struct SelectableRegionSelectionStatusNotifier {
+    value: Rc<std::cell::Cell<SelectableRegionSelectionStatus>>,
+    change: incular_core::ChangeNotifier,
+}
+
+impl PartialEq for SelectableRegionSelectionStatusNotifier {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.value, &other.value)
+    }
+}
+
+impl SelectableRegionSelectionStatusNotifier {
+    #[must_use]
+    pub fn value(&self) -> SelectableRegionSelectionStatus {
+        self.change.track();
+        self.value.get()
+    }
+
+    /// As in Flutter, another update during the same drag notifies again.
+    pub fn add_listener(&self, listener: impl Fn() + 'static) -> incular_core::ChangeNotifierSubscription {
+        self.change.add_listener(listener)
+    }
+
+    #[doc(hidden)]
+    pub fn mark_changing(&self) {
+        self.value.set(SelectableRegionSelectionStatus::Changing);
+        self.change.notify_listeners();
+    }
+
+    #[doc(hidden)]
+    pub fn finalize(&self) {
+        if self.value.replace(SelectableRegionSelectionStatus::Finalized)
+            == SelectableRegionSelectionStatus::Changing
+        {
+            self.change.notify_listeners();
+        }
+    }
+}
+
+impl crate::Listenable for SelectableRegionSelectionStatusNotifier {
+    fn track(&self) {
+        let _ = self.value();
+    }
+}
+
+/// Inherited access to a selection region's status, without conflating
+/// gesture timing with the collapsed/uncollapsed geometry of its range.
+pub struct SelectableRegionSelectionStatusScope;
+
+impl SelectableRegionSelectionStatusScope {
+    #[must_use]
+    pub fn maybe_of(context: &crate::BuildContext<'_>) -> Option<SelectableRegionSelectionStatusNotifier> {
+        context.depend_on()
+    }
+}
+
 /// A selection-geometry listener.
 type GeometryListener = Rc<dyn Fn(SelectionGeometry) + 'static>;
 
 #[derive(Default)]
 struct SelectionAreaState {
+    status_notifier: SelectableRegionSelectionStatusNotifier,
     selected_text: String,
     range: Option<SelectedContentRange>,
     geometry: SelectionGeometry,
@@ -282,6 +349,11 @@ impl SelectionAreaController {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    #[must_use]
+    pub fn selection_status_notifier(&self) -> SelectableRegionSelectionStatusNotifier {
+        self.state.borrow().status_notifier.clone()
     }
 
     /// Text currently selected in this area, suitable for a platform clipboard.

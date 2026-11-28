@@ -813,9 +813,32 @@ pub(super) struct SelectableMouseTapRun {
     count: u32,
     unit: Option<SelectableMouseUnit>,
     dragged: bool,
+    deferred: bool,
 }
 
 impl Runtime {
+    fn defers_single_selectable_tap(&self, kind: PointerDeviceKind) -> bool {
+        !self.is_desktop_text_platform()
+            && matches!(kind, PointerDeviceKind::Mouse | PointerDeviceKind::Touch)
+    }
+
+    fn mark_selectable_gesture_changing(&mut self, label: ElementId) {
+        let status = self.tree.selectable_region_status_notifier(label);
+        if self.selection_gesture_status != status {
+            self.finalize_selectable_gesture();
+            self.selection_gesture_status = status;
+        }
+        if let Some(status) = self.selection_gesture_status.clone() {
+            status.mark_changing();
+        }
+    }
+
+    pub(super) fn finalize_selectable_gesture(&mut self) {
+        if let Some(status) = self.selection_gesture_status.take() {
+            status.finalize();
+        }
+    }
+
     pub(super) fn selectable_text_primary_down(
         &mut self,
         label: ElementId,
@@ -830,9 +853,12 @@ impl Runtime {
             None
         };
         let Some(area) = area else {
-            return self
-                .tree
-                .selectable_text_set_selection(label, position, false);
+            if self.defers_single_selectable_tap(kind) {
+                // A finger drag without an accepted long press must not
+                // leave a collapsed range behind. Resolve taps only on Up.
+                return true;
+            }
+            return self.tree.selectable_text_set_selection(label, position, false);
         };
         let now = self.input_now();
         let count = self
@@ -862,6 +888,7 @@ impl Runtime {
                 .map(SelectableMouseUnit::Paragraph),
             _ => None,
         };
+        let deferred = effective == 1 && self.defers_single_selectable_tap(kind);
         self.selectable_mouse_taps = Some(SelectableMouseTapRun {
             area,
             anchor: label,
@@ -871,12 +898,20 @@ impl Runtime {
             count,
             unit,
             dragged: false,
+            deferred,
         });
+        if deferred {
+            return true;
+        }
         let extend = effective == 1
             && self.is_desktop_text_platform()
             && self.keyboard_modifiers.shift();
-        unit.is_some()
-            || self.tree.selectable_text_set_selection(label, position, extend)
+        let selected = unit.is_some()
+            || self.tree.selectable_text_set_selection(label, position, extend);
+        if selected {
+            self.mark_selectable_gesture_changing(label);
+        }
+        selected
     }
 
     pub(super) fn selectable_text_primary_drag(
@@ -884,31 +919,60 @@ impl Runtime {
         current: ElementId,
         target: Option<ElementId>,
         position: Offset,
+        kind: PointerDeviceKind,
     ) -> Option<ElementId> {
+        if kind == PointerDeviceKind::Touch && self.defers_single_selectable_tap(kind) {
+            return None;
+        }
         if let Some(run) = self.selectable_mouse_taps.as_mut() {
             let delta = position - run.down;
             run.dragged |= delta.x.hypot(delta.y) > PRECISE_POINTER_HIT_SLOP;
+            let run = *run;
+            if run.deferred {
+                if !run.dragged {
+                    return None;
+                }
+                if !self.tree.selectable_text_set_selection(run.anchor, run.down, false) {
+                    return None;
+                }
+                if let Some(run) = self.selectable_mouse_taps.as_mut() {
+                    run.deferred = false;
+                }
+            }
             if let Some(unit) = run.unit {
                 if !run.dragged {
                     return None;
                 }
-                return match unit {
-                    SelectableMouseUnit::Word(word) => self
-                        .tree
+                let target = match unit {
+                    SelectableMouseUnit::Word(word) => self.tree
                         .selectable_text_extend_word_drag(run.anchor, word, target, position),
-                    SelectableMouseUnit::Paragraph(paragraph) => {
-                        self.tree.selectable_text_extend_paragraph_drag(
-                            run.anchor, paragraph, target, position,
-                        )
-                    }
-                };
+                    SelectableMouseUnit::Paragraph(paragraph) => self.tree
+                        .selectable_text_extend_paragraph_drag(run.anchor, paragraph, target, position),
+                }?;
+                self.mark_selectable_gesture_changing(target);
+                return Some(target);
             }
         }
-        self.tree
-            .selectable_text_extend_pointer_drag(current, target, position)
+        let target = self.tree.selectable_text_extend_pointer_drag(current, target, position)?;
+        if kind == PointerDeviceKind::Mouse {
+            self.mark_selectable_gesture_changing(target);
+        }
+        Some(target)
     }
 
-    pub(super) fn selectable_text_primary_up(&mut self, position: Offset, kind: PointerDeviceKind) {
+    pub(super) fn selectable_text_primary_up(
+        &mut self,
+        label: ElementId,
+        position: Offset,
+        kind: PointerDeviceKind,
+        pending_label_tap: bool,
+    ) {
+        if kind == PointerDeviceKind::Touch && self.defers_single_selectable_tap(kind) {
+            if pending_label_tap && self.tree.selectable_text_set_selection(label, position, false) {
+                self.mark_selectable_gesture_changing(label);
+            }
+            return;
+        }
         let now = self.input_now();
         let Some(run) = self.selectable_mouse_taps.as_mut() else {
             return;
@@ -921,6 +985,9 @@ impl Runtime {
             self.selectable_mouse_taps = None;
         } else {
             run.last_up = Some(now);
+            if run.deferred && self.tree.selectable_text_set_selection(label, position, false) {
+                self.mark_selectable_gesture_changing(label);
+            }
         }
     }
 }
@@ -1740,6 +1807,9 @@ impl Runtime {
                     return false;
                 }
                 press.anchor_word = self.tree.selectable_text_select_word_at(label, press.down_position);
+                if press.anchor_word.is_some() {
+                    self.mark_selectable_gesture_changing(label);
+                }
                 self.set_focus(Some(label));
             }
         }
@@ -1809,6 +1879,7 @@ impl Runtime {
                         position,
                     )
                 {
+                    self.mark_selectable_gesture_changing(target);
                     self.set_focus(Some(target));
                 }
             }

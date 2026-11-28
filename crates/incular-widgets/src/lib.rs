@@ -453,7 +453,8 @@ pub use scrolling::{
 };
 pub use incular_rendering::{SelectionResult, SelectionUtils};
 pub use selection::{
-    SelectableChildPolicy, SelectedContent, SelectedContentRange, SelectionAreaController,
+    SelectableChildPolicy, SelectableRegionSelectionStatus, SelectableRegionSelectionStatusNotifier,
+    SelectableRegionSelectionStatusScope, SelectedContent, SelectedContentRange, SelectionAreaController,
     SelectionContainerDelegate, SelectionDetails, SelectionEvent, SelectionExtendDirection,
     SelectionGeometry, SelectionHandleType,
     SelectionListenerNotifier, SelectionPoint, SelectionStatus, TextGranularity, TextSelectionPoint,

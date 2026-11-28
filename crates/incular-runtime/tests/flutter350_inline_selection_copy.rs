@@ -140,12 +140,21 @@ impl ParagraphScene {
     }
 
     fn mouse(&mut self, phase: PointerPhase, position: Offset) {
+        self.pointer(incular_core::PointerDeviceKind::Mouse, phase, position);
+    }
+
+    fn pointer(
+        &mut self,
+        kind: incular_core::PointerDeviceKind,
+        phase: PointerPhase,
+        position: Offset,
+    ) {
         self.now += std::time::Duration::from_millis(6);
         let _ = self.runtime.handle_input_at(
             InputEvent::PointerWithMetadata {
                 pointer: 1,
                 device: 1,
-                kind: incular_core::PointerDeviceKind::Mouse,
+                kind,
                 buttons: u32::from(phase != PointerPhase::Up),
                 button: match phase {
                     PointerPhase::Down | PointerPhase::Up => Some(1),
@@ -1128,5 +1137,122 @@ fn copy_skips_a_nonselectable_widget_between_two_literal_fragments() {
             "{platform:?}"
         );
         assert_eq!(scene.controller.registered_child_count(), 2);
+    }
+}
+
+#[test]
+fn region_scope_reports_a_mouse_drag_until_release_on_all_platforms() {
+    use incular_config::TargetPlatform;
+    use incular_text::TextSelection;
+    use incular_widgets::{
+        Builder, SelectableRegionSelectionStatus as Status,
+        SelectableRegionSelectionStatusScope as Scope,
+    };
+    use std::{cell::RefCell, rc::Rc};
+
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Ios,
+        TargetPlatform::Linux,
+        TargetPlatform::MacOs,
+        TargetPlatform::Windows,
+    ] {
+        let observed = Rc::new(RefCell::new(None));
+        let content = Builder::new({
+            let observed = observed.clone();
+            move |context| {
+                *observed.borrow_mut() = Scope::maybe_of(context);
+                Widget::from(Text::new("How are you").style(TextStyle::new().font_size(32.)))
+                    .with_key("text")
+            }
+        });
+        let mut scene = ParagraphScene::new(
+            TextShortcutPlatform::Linux,
+            Align::new(Alignment::CENTER, content),
+        );
+        scene.runtime.set_text_target_platform(platform);
+        let status = observed
+            .borrow()
+            .clone()
+            .expect("the inherited region scope");
+        assert_eq!(status.value(), Status::Finalized);
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let _subscription = status.add_listener({
+            let status = status.clone();
+            let events = events.clone();
+            move || events.borrow_mut().push(status.value())
+        });
+        let from = scene.offset_of("text", 2);
+        let to = scene.offset_of("text", 4);
+        let toward = scene.offset_of("text", 5);
+        scene.mouse(PointerPhase::Down, from);
+        scene.frame();
+        scene.mouse(PointerPhase::Move, to);
+        scene.frame();
+        assert_eq!(
+            events.borrow().last(),
+            Some(&Status::Changing),
+            "{platform:?}"
+        );
+        assert_eq!(scene.selection_of("text"), TextSelection::new(2, 4));
+        // The notifier delivers repeated updates even though it stays changing.
+        let updates = events.borrow().len();
+        scene.mouse(PointerPhase::Move, toward);
+        scene.frame();
+        assert!(events.borrow().len() > updates);
+        assert_eq!(events.borrow().last(), Some(&Status::Changing));
+        scene.mouse(PointerPhase::Up, toward);
+        scene.frame();
+        assert_eq!(
+            events.borrow().last(),
+            Some(&Status::Finalized),
+            "{platform:?}"
+        );
+        assert_eq!(scene.selection_of("text"), TextSelection::new(2, 5));
+    }
+}
+
+#[test]
+fn quick_mobile_touch_drag_never_starts_or_finalizes_a_selection() {
+    use incular_config::TargetPlatform;
+    use incular_core::PointerDeviceKind::Touch;
+    use incular_widgets::SelectableRegionSelectionStatus as Status;
+    use std::{cell::RefCell, rc::Rc};
+
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Ios,
+        TargetPlatform::Fuchsia,
+    ] {
+        let content = Widget::from(Text::new("How are you").style(TextStyle::new().font_size(32.)))
+            .with_key("text");
+        let mut scene = ParagraphScene::new(
+            TextShortcutPlatform::Linux,
+            Align::new(Alignment::CENTER, content),
+        );
+        scene.runtime.set_text_target_platform(platform);
+        let notifier = scene.controller.selection_status_notifier();
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let _subscription = notifier.add_listener({
+            let notifier = notifier.clone();
+            let events = events.clone();
+            move || events.borrow_mut().push(notifier.value())
+        });
+        let from = scene.offset_of("text", 2);
+        let to = scene.offset_of("text", 4);
+        assert!(
+            (to.x - from.x).abs() > 18.,
+            "exercise a drag beyond touch slop"
+        );
+        scene.pointer(Touch, PointerPhase::Down, from);
+        scene.frame();
+        scene.pointer(Touch, PointerPhase::Move, to);
+        scene.frame();
+        scene.pointer(Touch, PointerPhase::Up, to);
+        scene.frame();
+        assert!(events.borrow().is_empty(), "{platform:?}");
+        assert_eq!(notifier.value(), Status::Finalized);
+        assert_eq!(scene.controller.selection().range, None, "{platform:?}");
     }
 }

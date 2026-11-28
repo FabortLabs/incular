@@ -892,6 +892,7 @@ impl Widget {
         focus_node: Option<crate::FocusNode>,
         builder: Option<crate::EditableTextContextMenuBuilder>,
     ) -> Self {
+        let child = Self::environment_scope(controller.selection_status_notifier(), child);
         let create = move |context_menu| {
             Self::from_node(WidgetNode {
                 key: None,

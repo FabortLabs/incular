@@ -1834,6 +1834,15 @@ impl WidgetTree {
         self.selection_area_ancestor(id)
     }
 
+    #[doc(hidden)]
+    pub fn selectable_region_status_notifier(
+        &self,
+        label: ElementId,
+    ) -> Option<crate::SelectableRegionSelectionStatusNotifier> {
+        let area = self.selection_area_ancestor(label)?;
+        self.selection_area_controller(area).map(|controller| controller.selection_status_notifier())
+    }
+
     fn selectable_pointer_drag_target(
         &self,
         area: ElementId,

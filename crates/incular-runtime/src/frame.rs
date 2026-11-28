@@ -362,6 +362,7 @@ pub struct Runtime {
     /// builder) cannot move the active text input client on Down.
     pending_mobile_text_touch: Option<text_gestures::PendingMobileTextTouch>,
     pub(crate) captured_selectable_text: Option<ElementId>,
+    selection_gesture_status: Option<incular_widgets::SelectableRegionSelectionStatusNotifier>,
     selectable_mouse_taps: Option<text_gestures::SelectableMouseTapRun>,
     pub(crate) secondary_text_press: Option<text_gestures::SecondaryTextPress>,
     /// `SelectableRegionState._lastSecondaryTapDownPosition`.
@@ -670,6 +671,7 @@ impl Runtime {
             captured_text_field: None,
             pending_mobile_text_touch: None,
             captured_selectable_text: None,
+            selection_gesture_status: None,
             selectable_mouse_taps: None,
             secondary_text_press: None,
             last_selectable_secondary: None,
@@ -1447,6 +1449,7 @@ impl Runtime {
         self.pending_packet_cancels = None;
         self.captured_text_field = None;
         self.captured_selectable_text = None;
+        self.finalize_selectable_gesture();
         self.selectable_mouse_taps = None;
         self.hovered_button = None;
         self.pressed_button = None;
@@ -1508,6 +1511,7 @@ impl Runtime {
         self.text_input_caret_rect = None;
         self.captured_text_field = None;
         self.captured_selectable_text = None;
+        self.finalize_selectable_gesture();
         self.selectable_mouse_taps = None;
         self.hovered_button = None;
         self.pressed_button = None;
@@ -3156,6 +3160,7 @@ impl Runtime {
                         label,
                         selectable_target,
                         position,
+                        kind,
                     )
                 {
                     self.captured_selectable_text = Some(target);
@@ -3385,13 +3390,17 @@ impl Runtime {
                 }
                 self.text_handle_drag_end(position);
                 let was_long_press = self.text_long_press.as_ref().is_some_and(|press| press.started);
+                let pending_label_tap = self.text_long_press.is_some_and(|press| {
+                    !press.started && matches!(press.target, text_gestures::LongPressTarget::Label(_))
+                });
                 self.text_long_press_end(position);
                 if self.captured_text_field.take().is_some() {
                     self.text_field_primary_up(position, kind, was_long_press);
                 }
-                if self.captured_selectable_text.take().is_some() {
-                    self.selectable_text_primary_up(position, kind);
+                if let Some(label) = self.captured_selectable_text.take() {
+                    self.selectable_text_primary_up(label, position, kind, pending_label_tap);
                 }
+                self.finalize_selectable_gesture();
                 let pressed = self.pressed_button.take();
                 let valid = pressed
                     .zip(target)
@@ -3423,6 +3432,7 @@ impl Runtime {
                 self.cancel_text_handle_drag();
                 self.finish_editable_scroll_drag();
                 self.captured_selectable_text = None;
+                self.finalize_selectable_gesture();
                 self.selectable_mouse_taps = None;
                 if let Some(element) = self.pressed_button.take() {
                     let _ = self
@@ -3794,6 +3804,7 @@ impl Runtime {
             !self.tree.is_selectable_text(label) || !self.tree.can_request_focus(label)
         }) {
             self.captured_selectable_text = None;
+            self.finalize_selectable_gesture();
             self.selectable_mouse_taps = None;
         }
         // A GlobalKey can move into a layout builder even after it was
