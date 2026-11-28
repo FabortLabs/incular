@@ -931,3 +931,154 @@ fn process_text_items_are_native_android_only_and_complete_a_read_only_request()
         assert!(scene.runtime.take_process_text_requests().is_empty(), "old menu is inert");
     }
 }
+
+#[test]
+fn paragraph_fade_keeps_both_mounted_selection_handles_after_its_text() {
+    use incular_core::Color;
+    use incular_rendering::PaintCommand;
+    use incular_text::TextOverflow;
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    const FONT: &str = "FlutterTest selection handles and fade";
+    incular_text::register_application_font_as(FONT, std::fs::read(font).unwrap());
+    let selection_color = Color::from_argb32(0xaf6694e8);
+    let start_marker = Color::from_argb32(0xff398561);
+    let end_marker = Color::from_argb32(0xffcf5061);
+    let text = Widget::from(
+        Text::new("a\na\na\na")
+            .style(TextStyle::new().font_family(FONT).font_size(14.))
+            .text_direction(TextDirection::Ltr)
+            .selection_color(selection_color)
+            .overflow(TextOverflow::Fade)
+            .max_lines(Some(3)),
+    )
+    .with_key("fading paragraph");
+    let mut scene = Scene::mount_configured(
+        TargetPlatform::Ios,
+        Align::new(Alignment::CENTER, SizedBox::new().width(100.).child(text)).into(),
+        "fading paragraph",
+        |region| region,
+        |region| {
+            region.selection_handle_builder(move |_, handle| {
+                let (key, color) = match handle.handle_type {
+                    SelectionHandleType::Left => ("fade start handle", start_marker),
+                    SelectionHandleType::Right => ("fade end handle", end_marker),
+                    SelectionHandleType::Collapsed => panic!("two uncollapsed endpoints"),
+                };
+                Widget::from(
+                    incular_widgets::Stack::new([Positioned::new(
+                        Widget::box_(Size::new(6., 6.), color).with_key(key),
+                    )
+                    .left(handle.anchor.x)
+                    .top(handle.anchor.y)])
+                    .fit(incular_config::StackFit::Expand)
+                    .clip_behavior(incular_config::Clip::None),
+                )
+            })
+        },
+    );
+    assert!(
+        scene
+            .runtime
+            .tree_mut()
+            .selectable_text_select_all(scene.label)
+    );
+    let tree = scene.runtime.tree();
+    let bounds = tree.element_bounds(scene.label).unwrap();
+    let handles = tree.selectable_region_handle_geometry(scene.label).unwrap();
+    assert_eq!(handles.start.anchor, bounds.origin + Offset::new(0., 14.));
+    assert_eq!(
+        handles.end.unwrap().anchor,
+        bounds.origin + Offset::new(14., 42.)
+    );
+    let handle_state = scene.handles();
+    handle_state.show(handles);
+    assert!(handle_state.update_individual_viewport(
+        incular_widgets::TextSelectionHandleViewport {
+            handles,
+            start_in_viewport: true,
+            end_in_viewport: true,
+        },
+        scene.time,
+    ));
+    scene.settle();
+    assert_eq!(
+        handle_state.individual_handle_opacities(),
+        Some((1., Some(1.)))
+    );
+
+    let paint = scene
+        .runtime
+        .run_frame_at(Constraints::tight(scene.size), scene.time)
+        .unwrap()
+        .0;
+    let ops = paint.commands();
+    let mask = ops
+        .iter()
+        .position(|cmd| matches!(cmd, PaintCommand::PushShaderMask { .. }))
+        .expect("maxLines requires a visible fade");
+    let mask_end = mask
+        + ops[mask..]
+            .iter()
+            .position(|cmd| matches!(cmd, PaintCommand::PopEffect))
+            .expect("fade scope closes");
+    assert!(
+        ops[mask..mask_end]
+            .iter()
+            .any(|cmd| matches!(cmd, PaintCommand::GlyphRun { .. }))
+    );
+    let draws = |color| {
+        ops.iter()
+            .enumerate()
+            .filter_map(move |(index, cmd)| {
+                matches!(cmd, PaintCommand::Rect { color: value, .. } if *value == color)
+                    .then_some(index)
+            })
+            .collect::<Vec<_>>()
+    };
+    let highlights = draws(selection_color);
+    assert!(!highlights.is_empty());
+    assert!(highlights.iter().all(|&index| index < mask));
+    for (key, anchor, color) in [
+        ("fade start handle", handles.start.anchor, start_marker),
+        ("fade end handle", handles.end.unwrap().anchor, end_marker),
+    ] {
+        let tree = scene.runtime.tree();
+        let node = tree.element_with_key(&key.into()).unwrap();
+        assert!(tree.element_bounds(node).is_some());
+        let mut transforms = Vec::new();
+        let mut observed_anchor = None;
+        for command in ops {
+            match command {
+                PaintCommand::PushTransform { transform } => transforms.push(*transform),
+                PaintCommand::PopTransform => {
+                    transforms.pop().expect("balanced transform");
+                }
+                PaintCommand::Rect { rect, color: value } if *value == color => {
+                    observed_anchor = Some(
+                        transforms
+                            .iter()
+                            .rev()
+                            .fold(rect.origin, |point, transform| {
+                                transform.transform_point(point)
+                            }),
+                    );
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(
+            observed_anchor,
+            Some(anchor),
+            "{key} must actually paint at its endpoint"
+        );
+        let indices = draws(color);
+        assert_eq!(indices.len(), 1, "one visible handle paint for {key}");
+        assert!(
+            indices[0] > mask_end,
+            "{key} must never paint into the fade"
+        );
+    }
+}

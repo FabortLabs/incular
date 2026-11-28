@@ -47,3 +47,20 @@ mask, with the selection highlight outside the mask. Retained renderer
 identity, live clip toggling, actual glyph and inline draws, selection
 ordering, and text shadows passed across 34 focused native tests.
 The authored fixture does not add an upstream registration.
+
+## Mounted selection handles above faded text
+
+Re-ran the exact :1106 Flutter case from the `Selection` group.
+A native mounted SelectableRegion now also selects the original
+four-line paragraph with maxLines three at the same 100 px width.
+It verifies the actual painted highlight is below the mask, glyphs
+are inside it, and both independently rendered handle widgets are
+above it at the first and last rendered caret endpoints. The fixture
+checks the transformed rectangle drawn for each handle, not merely
+its existence in the widget tree. All 17 focused region tests passed.
+
+This closes the visible handle-order gap. The pinned original also
+explicitly pushes independent LeaderLayers from each selectable
+fragment; Incular's mounted handles come from its overlay portal, not
+the equivalent fragment-level LayerLink method. That API aspect is
+still partial and adds no registration credit.
