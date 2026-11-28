@@ -894,6 +894,7 @@ pub enum RenderKind {
         soft_wrap: bool,
         max_lines: Option<usize>,
         overflow: TextOverflow,
+        selection_color: Color,
         height_behavior: TextHeightBehavior,
         hyphens: incular_text::Hyphens,
         /// Per-span styles of a rich paragraph (`text` is their flattened text).

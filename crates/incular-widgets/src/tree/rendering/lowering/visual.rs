@@ -98,6 +98,7 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
             soft_wrap,
             max_lines,
             overflow,
+            selection_color,
             text_direction,
             text_height_behavior,
             hyphens,
@@ -128,6 +129,10 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
                 soft_wrap: soft_wrap.or(defaults.soft_wrap).unwrap_or(true),
                 max_lines: max_lines.unwrap_or(defaults.max_lines),
                 overflow: overflow.or(defaults.overflow).unwrap_or(TextOverflow::Clip),
+                selection_color: selection_color.or_else(|| {
+                    context.depend::<(Option<Color>, Option<Color>, Option<Color>)>()
+                        .and_then(|(_, color, _)| color)
+                }).unwrap_or(crate::DefaultSelectionStyle::DEFAULT_COLOR),
                 hyphens: *hyphens,
                 height_behavior: text_height_behavior
                     .or(defaults.height_behavior)

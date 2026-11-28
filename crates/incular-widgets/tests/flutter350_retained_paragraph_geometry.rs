@@ -848,7 +848,7 @@ fn paragraph_fade_keeps_selection_outside_and_paints_inline_widgets_inside() {
         .child(WidgetSpan::new(7))
         .child(TextSpan::new("\nB\nC\nD"));
     let marker = Color::rgba(21, 190, 87, 255);
-    let selected = Color::rgba(72, 120, 220, 150);
+    let selected = incular_widgets::DefaultSelectionStyle::DEFAULT_COLOR;
     let key = GlobalKey::new();
     let paragraph = Widget::from(
         RichParagraph::new(

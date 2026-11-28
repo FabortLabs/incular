@@ -209,13 +209,13 @@ impl Runtime {
                 }
             }
             TextShortcutPlatform::Ios => {
-                self.selectable_text_select_word_at(label, position);
+                self.tree.selectable_text_select_word_at(label, position);
             }
             TextShortcutPlatform::MacOs => {
                 if previous == Some(position) && toolbar_visible {
                     return hide(self);
                 }
-                self.selectable_text_select_word_at(label, position);
+                self.tree.selectable_text_select_word_at(label, position);
             }
             TextShortcutPlatform::Linux => {
                 if toolbar_visible {
@@ -233,35 +233,6 @@ impl Runtime {
         }
         self.frame_requested = true;
         true
-    }
-
-    /// `SelectableRegionState._selectWordAt`: selects the word under `position`
-    /// and returns the selected range, which anchors a word-granular drag.
-    fn selectable_text_select_word_at(
-        &mut self,
-        label: ElementId,
-        position: Offset,
-    ) -> Option<TextSelection> {
-        let (Some((text, _, _)), Some((offset, affinity))) = (
-            self.tree.selectable_text_editing_value(label),
-            self.tree
-                .selectable_text_affinity_position_at(label, position),
-        ) else {
-            return None;
-        };
-        // An upstream hit on a word boundary belongs to the word before it,
-        // so a press on the space after "alpha" selects "alpha".
-        let probe = match affinity {
-            TextAffinity::Upstream => text[..offset]
-                .char_indices()
-                .next_back()
-                .map_or(0, |(index, _)| index),
-            TextAffinity::Downstream => offset,
-        };
-        let (start, end) = word_boundary_at(&text, probe);
-        let selection = TextSelection::new(start, end);
-        self.tree.selectable_text_select(label, selection);
-        Some(selection)
     }
 
     /// `SelectableRegion.getSelectableButtonItems`: copy a selection, share
@@ -1638,7 +1609,7 @@ impl Runtime {
                     self.text_long_press = None;
                     return false;
                 }
-                press.anchor_word = self.selectable_text_select_word_at(label, press.down_position);
+                press.anchor_word = self.tree.selectable_text_select_word_at(label, press.down_position);
                 self.set_focus(Some(label));
             }
         }

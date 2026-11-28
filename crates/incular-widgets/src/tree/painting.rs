@@ -1151,10 +1151,15 @@ impl WidgetTree {
         else {
             return;
         };
+        let RenderKind::Text { selection_color, .. } =
+            self.render_live(id, "selected paragraph").object.kind()
+        else {
+            return;
+        };
         for rect in selection_rects(layout, selection, 0., 0., 0.) {
             cache.push(PaintCommand::Rect {
                 rect,
-                color: Color::rgba(72, 120, 220, 150),
+                color: *selection_color,
             });
         }
     }

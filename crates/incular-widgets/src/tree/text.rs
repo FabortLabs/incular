@@ -1752,7 +1752,7 @@ impl WidgetTree {
     pub fn is_selection_label(&self, id: ElementId) -> bool {
         match self.elements.get(id.0).map(|element| element.widget.kind()) {
             Some(WidgetKind::SelectableText { .. }) => true,
-            Some(WidgetKind::Text { .. }) => {
+            Some(WidgetKind::Text { text, .. }) if !text.is_empty() => {
                 let mut current = id;
                 while let Some(parent) = self.parent(current) {
                     if let Some(policy) = self.selection_boundary_policy(parent) {
@@ -1893,6 +1893,27 @@ impl WidgetTree {
         self.sync_static_selection(area);
         true
     }
+    /// Selects the word hit by a registered paragraph's view-space point.
+    /// At a word boundary an upstream caret belongs to the preceding word.
+    pub fn selectable_text_select_word_at(
+        &mut self,
+        id: ElementId,
+        point: Offset,
+    ) -> Option<TextSelection> {
+        let (byte, affinity) = self.selectable_text_affinity_position_at(id, point)?;
+        let text = self.selectable_text_value(id)?;
+        let probe = match affinity {
+            incular_text::TextAffinity::Upstream => text.get(..byte)?
+                .char_indices()
+                .next_back()
+                .map_or(0, |(index, _)| index),
+            incular_text::TextAffinity::Downstream => byte,
+        };
+        let (start, end) = incular_text::word_boundary_at(text, probe);
+        let selection = TextSelection::new(start, end);
+        self.selectable_text_select(id, selection).then_some(selection)
+    }
+
     /// Extends a static selection from a fixed anchor word to the word under
     /// `point` in `id` (`SelectableRegionState._selectEndTo` with
     /// `TextGranularity.word`). The anchor word stays whole whichever way the
@@ -2383,7 +2404,11 @@ impl WidgetTree {
                 continue;
             };
             match element.widget.kind() {
-                WidgetKind::SelectableText { .. } | WidgetKind::Text { .. } => direct.push(id),
+                WidgetKind::SelectableText { text, .. } | WidgetKind::Text { text, .. } => {
+                    if !text.is_empty() {
+                        direct.push(id);
+                    }
+                }
                 WidgetKind::SelectionContainer { delegate, .. } => {
                     if delegate.is_enabled() && self.external_selection_registrar(id).is_none() {
                         direct.push(id);
@@ -2487,8 +2512,10 @@ impl WidgetTree {
                 continue;
             };
             match element.widget.kind() {
-                WidgetKind::SelectableText { .. } | WidgetKind::Text { .. } => {
-                    entries.push(current);
+                WidgetKind::SelectableText { text, .. } | WidgetKind::Text { text, .. } => {
+                    if !text.is_empty() {
+                        entries.push(current);
+                    }
                 }
                 WidgetKind::SelectionContainer { delegate, .. }
                 | WidgetKind::SelectionListener { delegate, .. } => {

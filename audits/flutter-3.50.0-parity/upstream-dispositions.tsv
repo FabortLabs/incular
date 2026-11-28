@@ -4873,3 +4873,6 @@ packages/flutter/test/widgets/editable_text_test.dart	12792	Mac's expand extent 
 packages/flutter/test/widgets/editable_text_test.dart	12973	expanding selection to start/end single line	paired-match	upstream-editable-home-end.md#word-and-line-selection-shortcuts
 packages/flutter/test/widgets/editable_text_test.dart	9802	scrolling doesn't bounce	paired-match	upstream-editable-reveal.md#supplied-editable-scroll-controller
 packages/flutter/test/widgets/editable_text_test.dart	10033	can change scroll controller	paired-match	upstream-editable-reveal.md#supplied-editable-scroll-controller
+packages/flutter/test/rendering/paragraph_test.dart	1061	subscribe to SelectionRegistrar	paired-match	upstream-paragraph-selection-paint.md
+packages/flutter/test/rendering/paragraph_test.dart	1074	paints selection highlight	paired-match	upstream-paragraph-selection-paint.md
+packages/flutter/test/rendering/paragraph_test.dart	1144	paints selection when tap at chinese character	paired-match	upstream-paragraph-selection-paint.md

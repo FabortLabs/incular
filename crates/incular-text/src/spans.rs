@@ -759,6 +759,7 @@ pub struct RichText {
     pub max_lines: Option<usize>,
     pub soft_wrap: bool,
     pub overflow: TextOverflow,
+    pub selection_color: Option<incular_core::Color>,
     pub hyphens: Hyphens,
 }
 
@@ -772,6 +773,7 @@ impl RichText {
             max_lines: None,
             soft_wrap: true,
             overflow: TextOverflow::Clip,
+            selection_color: None,
             hyphens: Hyphens::Manual,
         }
     }
@@ -802,6 +804,13 @@ impl RichText {
     #[must_use]
     pub fn soft_wrap(mut self, soft_wrap: bool) -> Self {
         self.soft_wrap = soft_wrap;
+        self
+    }
+
+    /// Overrides the highlight for selected text in this paragraph.
+    #[must_use]
+    pub fn selection_color(mut self, color: incular_core::Color) -> Self {
+        self.selection_color = Some(color);
         self
     }
 

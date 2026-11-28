@@ -279,6 +279,7 @@ fn text_paint_only_change(
             spans: old_spans,
             inline: old_inline,
             strut: old_strut,
+            ..
         },
         RenderKind::Text {
             text: new_text,
@@ -293,6 +294,7 @@ fn text_paint_only_change(
             spans: new_spans,
             inline: new_inline,
             strut: new_strut,
+            ..
         },
     ) = (old, new)
     else {

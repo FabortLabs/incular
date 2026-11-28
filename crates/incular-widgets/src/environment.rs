@@ -412,6 +412,10 @@ pub struct DefaultSelectionStyle {
 }
 
 impl DefaultSelectionStyle {
+    /// The neutral default used by Text if no inherited color was supplied.
+    pub const DEFAULT_COLOR: Color = Color::from_argb32(0x8080_8080);
+
+
     #[must_use]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {

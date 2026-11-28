@@ -700,6 +700,7 @@ pub struct Text {
     soft_wrap: Option<bool>,
     max_lines: Option<Option<usize>>,
     overflow: Option<TextOverflow>,
+    selection_color: Option<Color>,
     text_direction: Option<incular_config::TextDirection>,
     text_height_behavior: Option<TextHeightBehavior>,
     hyphens: incular_text::Hyphens,
@@ -721,6 +722,7 @@ impl Text {
             soft_wrap: None,
             max_lines: None,
             overflow: None,
+            selection_color: None,
             text_direction: None,
             text_height_behavior: None,
             hyphens: incular_text::Hyphens::Manual,
@@ -808,6 +810,13 @@ impl Text {
         Arc::make_mut(&mut self.style).color = color;
         self
     }
+    /// Sets the highlight for a selected range in this paragraph. When
+    /// omitted, the nearest DefaultSelectionStyle supplies the color.
+    #[must_use]
+    pub fn selection_color(mut self, color: Color) -> Self {
+        self.selection_color = Some(color);
+        self
+    }
     /// Sets the paragraph alignment. Without it the nearest
     /// [`DefaultTextStyle`](crate::DefaultTextStyle) alignment applies, else
     /// start.
@@ -868,6 +877,7 @@ impl From<Text> for Widget {
                 soft_wrap: value.soft_wrap,
                 max_lines: value.max_lines,
                 overflow: value.overflow,
+                selection_color: value.selection_color,
                 hyphens: value.hyphens,
             },
             value.text_direction,
@@ -1014,6 +1024,7 @@ fn rich_text_widget(
             soft_wrap: Some(value.soft_wrap),
             max_lines: Some(value.max_lines),
             overflow: Some(value.overflow),
+            selection_color: value.selection_color,
             hyphens: value.hyphens,
         },
         None,

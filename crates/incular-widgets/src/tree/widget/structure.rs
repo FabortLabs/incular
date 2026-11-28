@@ -83,6 +83,7 @@ impl std::fmt::Debug for WidgetKind {
                 soft_wrap,
                 max_lines,
                 overflow,
+                selection_color,
                 text_direction,
                 text_height_behavior,
                 hyphens,
@@ -100,6 +101,7 @@ impl std::fmt::Debug for WidgetKind {
                 .field("soft_wrap", soft_wrap)
                 .field("max_lines", max_lines)
                 .field("overflow", overflow)
+                .field("selection_color", selection_color)
                 .field("text_height_behavior", text_height_behavior)
                 .field("hyphens", hyphens)
                 .field("text_scaler", text_scaler)
@@ -1186,6 +1188,7 @@ impl PartialEq for WidgetKind {
                     soft_wrap: d,
                     max_lines: e,
                     overflow: f,
+                    selection_color: source_selection_color,
                     text_direction: m,
                     text_height_behavior: q,
                     hyphens: left_hyphens,
@@ -1202,6 +1205,7 @@ impl PartialEq for WidgetKind {
                     soft_wrap: j,
                     max_lines: k,
                     overflow: l,
+                    selection_color: target_selection_color,
                     text_direction: n,
                     text_height_behavior: r,
                     hyphens: right_hyphens,
@@ -1218,6 +1222,7 @@ impl PartialEq for WidgetKind {
                     && d == j
                     && e == k
                     && f == l
+                    && source_selection_color == target_selection_color
                     && m == n
                     && q == r
                     && left_hyphens == right_hyphens

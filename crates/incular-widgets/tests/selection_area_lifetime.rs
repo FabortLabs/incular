@@ -376,7 +376,7 @@ fn plain_text_under_a_selection_area_is_selectable() {
         .commands()
         .iter()
         .filter(
-            |command| matches!(command, PaintCommand::Rect { color, .. } if *color == HIGHLIGHT),
+            |command| matches!(command, PaintCommand::Rect { color, .. } if *color == incular_widgets::DefaultSelectionStyle::DEFAULT_COLOR),
         )
         .count();
     assert!(highlights >= 2, "{highlights}");
