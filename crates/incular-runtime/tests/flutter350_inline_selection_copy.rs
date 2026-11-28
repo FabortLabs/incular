@@ -2061,3 +2061,54 @@ fn keyboard_selection_callbacks_report_every_content_change_across_regions() {
         last(expected);
     }
 }
+
+#[test]
+fn selectable_regions_preserve_stretch_and_tight_parent_minimums() {
+    use incular_config::{CrossAxisAlignment, TargetPlatform};
+    use incular_widgets::{Center, Column, ConstrainedBox, SelectableRegion, SizedBox};
+
+    let region = |child| {
+        Widget::from(
+            SelectableRegion::new(child)
+                .context_menu_builder(|_, _| SizedBox::shrink().into()),
+        )
+    };
+    let bounds = |scene: &ParagraphScene, key: &str| {
+        let tree = scene.runtime.tree();
+        tree.element_bounds(tree.element_with_key(&key.into()).unwrap()).unwrap()
+    };
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Ios,
+        TargetPlatform::Linux,
+        TargetPlatform::MacOs,
+        TargetPlatform::Windows,
+    ] {
+        let first = Widget::from(Text::new("row 1")).with_key("selectable");
+        let second = Widget::from(Text::new("row 2")).with_key("plain");
+        let column = Column::new([region(first), second])
+            .cross_axis_alignment(CrossAxisAlignment::Stretch);
+        let mut scene = ParagraphScene::new(TextShortcutPlatform::Linux, column);
+        scene.runtime.set_text_target_platform(platform);
+        scene.frame();
+        let selectable = bounds(&scene, "selectable");
+        let plain = bounds(&scene, "plain");
+        assert_eq!(selectable.origin.x, plain.origin.x, "{platform:?}");
+        assert_eq!(selectable.size, plain.size, "{platform:?}");
+
+        let child = Widget::from(ConstrainedBox::new(
+            Constraints::new(0., 200., 0., 200.),
+            Column::new([Text::new("Row 1")]).cross_axis_alignment(CrossAxisAlignment::Stretch),
+        ))
+        .with_key("bounded");
+        let content = Center::new(ConstrainedBox::new(
+            Constraints::new(300., f32::INFINITY, 400., f32::INFINITY),
+            region(child),
+        ));
+        let mut scene = ParagraphScene::new(TextShortcutPlatform::Linux, content);
+        scene.runtime.set_text_target_platform(platform);
+        scene.frame();
+        assert_eq!(bounds(&scene, "bounded").size, Size::new(300., 400.), "{platform:?}");
+    }
+}

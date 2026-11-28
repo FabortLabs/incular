@@ -4945,3 +4945,5 @@ packages/flutter/test/widgets/selectable_region_test.dart	4937	can use keyboard 
 packages/flutter/test/widgets/selectable_region_test.dart	5130	can use keyboard to granularly extend selection - document	paired-match	upstream-selectable-keyboard-granular-boundaries.md
 packages/flutter/test/widgets/selectable_region_test.dart	5225	can use keyboard to directionally extend selection	paired-match	upstream-selectable-keyboard-visual-column.md
 packages/flutter/test/widgets/selectable_region_test.dart	6324	onSelectionChange is called when the selection changes through keyboard actions	paired-match	upstream-selectable-keyboard-content-callback.md
+packages/flutter/test/widgets/selectable_region_test.dart	5512	Ensure SelectableRegion does not affect the layout of its children	paired-match	upstream-selectable-region-layout.md
+packages/flutter/test/widgets/selectable_region_test.dart	5540	SelectableRegion preserves constraints from parent rather than loosening them	paired-match	upstream-selectable-region-layout.md
