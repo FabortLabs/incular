@@ -964,7 +964,12 @@ impl Runtime {
                         })
                         .map_or(drag.origin.line_height, |handle| handle.line_height);
                     let target = drag.origin.anchor + delta - Offset::new(0., height * 0.5);
-                    if self.tree.drag_selectable_region_handle(drag.region, drag.moves_anchor, target).is_some() {
+                    if let Some(changed) =
+                        self.tree.drag_selectable_region_handle(drag.region, drag.moves_anchor, target)
+                    {
+                        if changed && self.text_target_platform == TargetPlatform::Android {
+                            self.tree.emit_haptic_feedback(incular_platform::HapticFeedbackType::SelectionClick);
+                        }
                         self.show_selectable_region_handles(drag.region);
                         self.mark_selectable_gesture_changing(drag.region);
                         self.frame_requested = true;
@@ -2173,6 +2178,7 @@ impl Runtime {
                     self.text_long_press = None;
                     return false;
                 }
+                self.tree.emit_haptic_feedback(incular_platform::HapticFeedbackType::SelectionClick);
                 press.anchor_word = self.tree.selectable_text_select_word_at(label, press.down_position);
                 if press.anchor_word.is_some() {
                     self.mark_selectable_gesture_changing(label);

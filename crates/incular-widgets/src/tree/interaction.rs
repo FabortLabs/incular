@@ -3081,6 +3081,13 @@ impl WidgetTree {
         }
     }
     #[doc(hidden)]
+    pub fn emit_haptic_feedback(&self, effect: incular_platform::HapticFeedbackType) {
+        if let Some(handler) = &self.haptic_feedback_handler {
+            handler(effect);
+        }
+    }
+
+    #[doc(hidden)]
     pub fn set_haptic_feedback_handler(
         &mut self,
         handler: Option<Rc<dyn Fn(incular_platform::HapticFeedbackType)>>,

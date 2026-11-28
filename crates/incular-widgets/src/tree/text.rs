@@ -1457,17 +1457,22 @@ impl WidgetTree {
         area: ElementId,
         moves_anchor: bool,
         point: Offset,
-    ) -> Option<ElementId> {
+    ) -> Option<bool> {
         let mut selection = *self.static_selections.get(&area)?;
         let edge = if moves_anchor { &mut selection.anchor } else { &mut selection.extent };
         let hit = self.selectable_text_at(point);
         let target = self.selectable_pointer_drag_target(area, edge.element, hit, point);
         let (byte, affinity, _) = self.selectable_text_affinity_at(target, point, true)?;
-        *edge = StaticSelectionPoint { element: target, byte, affinity };
+        let next = StaticSelectionPoint { element: target, byte, affinity };
+        let changed = *edge != next;
+        if !changed && edge.affinity == next.affinity {
+            return Some(false);
+        }
+        *edge = next;
         self.keyboard_selection_carets.remove(&area);
         self.static_selections.insert(area, selection);
         self.sync_static_selection(area);
-        Some(target)
+        Some(changed)
     }
 
     /// Resolved locale used to shape a retained paragraph, in BCP 47 form.

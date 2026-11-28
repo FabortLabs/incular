@@ -10,7 +10,7 @@ use incular_runtime::Runtime;
 use incular_text::{TextSelection, TextStyle};
 use incular_widgets::{
     Align, Column, Directionality, Positioned, SelectableRegion, SelectionHandleType, SizedBox,
-    Text, TextSelectionHandlesState, Widget, internal::ElementId,
+    Text, TextContextMenu, TextSelectionHandlesState, Widget, internal::ElementId,
 };
 
 struct Scene {
@@ -18,6 +18,7 @@ struct Scene {
     label: ElementId,
     time: Instant,
     builds: Rc<RefCell<Vec<&'static str>>>,
+    menu: Rc<RefCell<Option<TextContextMenu>>>,
 }
 
 impl Scene {
@@ -38,6 +39,7 @@ impl Scene {
         wrap: impl FnOnce(Widget) -> Widget,
     ) -> Self {
         let builds = Rc::new(RefCell::new(Vec::new()));
+        let menu = Rc::new(RefCell::new(None));
         let region = SelectableRegion::new(text)
             .selection_handle_builder({
                 let builds = Rc::clone(&builds);
@@ -59,8 +61,10 @@ impl Scene {
             })
             .context_menu_builder({
                 let builds = Rc::clone(&builds);
-                move |_, _| {
+                let observed = Rc::clone(&menu);
+                move |_, menu| {
                     builds.borrow_mut().push("contextMenu");
+                    *observed.borrow_mut() = Some(menu.clone());
                     Widget::from(SizedBox::shrink()).with_key("toolbar")
                 }
             });
@@ -68,6 +72,7 @@ impl Scene {
             Runtime::new(Directionality::new(TextDirection::Ltr, wrap(region.into())).into())
                 .unwrap();
         runtime.set_text_target_platform(platform);
+        runtime.set_clipboard(Box::<incular_platform::MemoryClipboard>::default());
         let time = Instant::now();
         runtime
             .run_frame_at(Constraints::tight(Size::new(800., 600.)), time)
@@ -78,6 +83,7 @@ impl Scene {
             label,
             time,
             builds,
+            menu,
         }
     }
 
@@ -354,5 +360,121 @@ fn dragging_through_the_other_handle_keeps_the_original_directed_edge() {
                 .value(),
             incular_widgets::SelectableRegionSelectionStatus::Finalized
         );
+    }
+}
+
+#[test]
+fn word_selection_clicks_the_haptic_channel_and_only_android_vibrates_during_drag() {
+    use incular_platform::HapticFeedbackType::SelectionClick;
+
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Ios,
+        TargetPlatform::Linux,
+        TargetPlatform::MacOs,
+        TargetPlatform::Windows,
+    ] {
+        let text = Widget::from(
+            Text::new("How are you?")
+                .style(TextStyle::new().font_family("monospace").font_size(48.)),
+        )
+        .with_key("text");
+        let mut scene = Scene::mount(platform, text, "text", |region| region);
+        let observed = Rc::new(RefCell::new(Vec::new()));
+        scene.runtime.set_haptic_feedback_handler(Some(Rc::new({
+            let observed = Rc::clone(&observed);
+            move |event| observed.borrow_mut().push(event)
+        })));
+        start_word_selection(&mut scene, 6);
+        assert_eq!(scene.selection(), TextSelection::new(4, 7));
+        assert_eq!(&*observed.borrow(), &[SelectionClick], "{platform:?}");
+        observed.borrow_mut().clear();
+
+        let end = scene.handles().handles().unwrap().end.unwrap().anchor;
+        scene.pointer_at(PointerPhase::Down, end);
+        let next = scene.position(scene.label, 8, true);
+        scene.pointer_at(PointerPhase::Move, next);
+        scene.frame(16);
+        assert_eq!(scene.selection(), TextSelection::new(4, 8));
+        let expected: &[_] = if platform == TargetPlatform::Android {
+            &[SelectionClick]
+        } else {
+            &[]
+        };
+        assert_eq!(observed.borrow().as_slice(), expected, "{platform:?}");
+
+        // Repeated input on the same grapheme must not vibrate again.
+        scene.pointer_at(PointerPhase::Move, next);
+        scene.frame(16);
+        scene.pointer_at(PointerPhase::Up, next);
+        assert_eq!(observed.borrow().as_slice(), expected, "{platform:?}");
+    }
+}
+
+fn press_toolbar_button(mut scene: Scene, index: usize) -> Scene {
+    let item = scene.menu.borrow().as_ref().unwrap().button_items[index].clone();
+    item.press();
+    let mut application = incular_runtime::Application::from_runtime(scene.runtime, |_| {});
+    application.process_runtime_work_at(scene.time);
+    scene.runtime = application.into_runtime();
+    scene.settle();
+    scene
+}
+
+#[test]
+fn mobile_copy_and_select_all_preserve_or_remove_the_correct_handles() {
+    use incular_platform::{TransferFormat, TransferReadRequest};
+    use incular_widgets::ContextMenuButtonType as Button;
+
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Ios,
+    ] {
+        let mut scene = Scene::new(platform);
+        start_word_selection(&mut scene, 6);
+        assert_eq!(scene.selection(), TextSelection::new(4, 7));
+        assert!(scene.visible("start") && scene.visible("end"));
+        assert_eq!(
+            scene.menu.borrow().as_ref().unwrap().button_items[0].button_type(),
+            Button::Copy
+        );
+        let mut scene = press_toolbar_button(scene, 0);
+        let preserves = platform == TargetPlatform::Ios;
+        assert_eq!(scene.visible("start"), preserves, "{platform:?}");
+        assert_eq!(scene.visible("end"), preserves, "{platform:?}");
+        assert!(!scene.visible("toolbar"));
+        if preserves {
+            assert_eq!(scene.selection(), TextSelection::new(4, 7));
+        } else {
+            assert!(
+                scene
+                    .runtime
+                    .tree()
+                    .retained_paragraph_selections(scene.label)
+                    .is_empty()
+            );
+        }
+        let data = scene
+            .runtime
+            .read_clipboard(TransferReadRequest::format(TransferFormat::PlainText))
+            .unwrap();
+        assert_eq!(data.plain_text_value().unwrap().as_deref(), Some("are"));
+
+        let mut scene = Scene::new(platform);
+        start_word_selection(&mut scene, 6);
+        let index = if platform == TargetPlatform::Android {
+            2
+        } else {
+            1
+        };
+        assert_eq!(
+            scene.menu.borrow().as_ref().unwrap().button_items[index].button_type(),
+            Button::SelectAll
+        );
+        let scene = press_toolbar_button(scene, index);
+        assert_eq!(scene.selection(), TextSelection::new(0, 12));
+        assert!(scene.visible("start") && scene.visible("end") && scene.visible("toolbar"));
     }
 }
