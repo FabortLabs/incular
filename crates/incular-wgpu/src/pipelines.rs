@@ -89,7 +89,8 @@ pub(crate) struct GpuSoftClip {
     pub(crate) rect: [f32; 4],
     /// Corner radii, or inverse unit-ellipse matrix for an affine ellipse.
     pub(crate) radii: [f32; 4],
-    /// Parent index and shape tag (0 rounded, 1 ellipse, 2 rect, 3 affine ellipse).
+    /// Parent index and shape tag (0 rounded, 1 ellipse, 2 rect,
+    /// 3 affine ellipse, 4 convex path), then path plane range if present.
     pub(crate) link: [u32; 4],
 }
 

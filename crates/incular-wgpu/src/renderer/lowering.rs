@@ -2,6 +2,8 @@ use super::*;
 
 #[cfg(not(incular_d3d11))]
 use crate::affine_oval::AffineOvalClip;
+#[cfg(not(incular_d3d11))]
+use crate::convex_clip::ConvexClip;
 
 enum AnalyticClip {
     Rounded([f32; 4]),
@@ -96,6 +98,38 @@ impl WgpuRenderer {
             with_stencil_depth(scissor, depth + 1),
             Some(ClipMask::RRect(instance)),
         ))
+    }
+
+    /// A convex path writes a descriptor plus its edge equations into
+    /// the already bound clip buffer; unrelated analytic shapes keep the
+    /// same per-node stride and do not allocate a mask texture.
+    #[cfg(not(incular_d3d11))]
+    fn push_convex_clip(&mut self, parent: ClipState, shape: ConvexClip, scale: f32) -> ClipState {
+        let guard = 1. / scale;
+        let bounds = Rect::from_origin_size(
+            shape.bounds.origin - Offset::new(guard, guard),
+            Size::new(shape.bounds.size.width + 2. * guard, shape.bounds.size.height + 2. * guard),
+        );
+        if intersect_clip_with_rect(parent, ClipRect::hard(bounds)) == ClipState::Empty {
+            return ClipState::Empty;
+        }
+        // Index zero in the GPU table is reserved for the empty stack.
+        let first = self.soft_clips.len() as u32 + 1;
+        let planes = shape.planes();
+        self.soft_clips.extend(planes.iter().map(|plane| GpuSoftClip {
+            rect: [plane.anchor[0], plane.anchor[1], 0., 0.],
+            radii: [plane.normal[0], plane.normal[1], 0., 0.],
+            link: [0; 4],
+        }));
+        self.soft_clips.push(GpuSoftClip {
+            rect: [0.; 4],
+            radii: [0.; 4],
+            link: [parent.soft_index(), 4, first, planes.len() as u32],
+        });
+        intersect_clip_with_rect(parent, ClipRect {
+            rect: bounds,
+            soft: self.soft_clips.len() as u32,
+        })
     }
 
     #[cfg(not(incular_d3d11))]
@@ -1004,9 +1038,24 @@ impl WgpuRenderer {
                     }
                 }
                 PaintCommand::PushClipPath {
-                    path, fill_rule, ..
+                    path, fill_rule, coverage,
                 } => {
                     let parent = *clips.last().expect("clip stack");
+                    #[cfg(not(incular_d3d11))]
+                    if *coverage == incular_painting::ClipCoverage::AntiAlias
+                        && !*has_destination_effect.get_or_insert_with(|| commands.iter().any(
+                            |command| matches!(command, PaintCommand::PushBlend { .. } | PaintCommand::PushBackdropFilter { .. })
+                        ))
+                        && let Some(convex) = ConvexClip::new(path, transform, scale)
+                    {
+                        clips.push(self.push_convex_clip(parent, convex, scale));
+                        clip_masks.push(None);
+                        self.counters.clip_path_pushes += 1;
+                        command_index += 1;
+                        continue;
+                    }
+                    #[cfg(incular_d3d11)]
+                    let _ = coverage;
                     let depth = stencil_depth(parent);
                     if depth == MAX_STENCIL_CLIP_DEPTH {
                         return Err(RendererError::StencilDepthOverflow);

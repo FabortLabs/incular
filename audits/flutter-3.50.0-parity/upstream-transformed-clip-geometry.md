@@ -88,3 +88,18 @@ This is real GPU edge evidence for the production coverage function,
 not a native swap-chain readback or equality with the full rotated
 oval golden. Generic path and elliptical rounded-rectangle coverage,
 rotated save-layer compositing, and complete golden pixels remain open.
+
+## Linear convex path edge coverage
+
+WGPU previously handled every path clip with a binary stencil, even
+for explicit anti-aliasing. Short, single-contour convex polygons now
+use bounded analytic half-plane coverage in the existing clip buffer.
+A pixel crossing one edge uses the intersection area of a unit pixel
+square and the half-plane. When several edges meet a pixel, their
+coverages multiply; arbitrarily complex or curved paths, exact hard
+edges, and destination-reading groups keep the stencil fallback.
+Real Vulkan readback checks the fully covered, half-covered and
+excluded pixels on a diagonal in both windings and verifies that
+a concave contour still follows the stencil. Adjacent affine oval
+coverage passed. This improvement does not yet certify a Flutter
+golden or add paired registrations.
