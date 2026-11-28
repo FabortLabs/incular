@@ -4229,7 +4229,12 @@ pub(super) fn widget_main_extent_hint(widget: &Widget, axis: Axis) -> Option<f32
                     }
             })
         }
-        WidgetKind::Constrained { constraints, child } => {
+        WidgetKind::Constrained { constraints, fill_axes, child } => {
+            // An expanding axis needs its actual viewport maximum; a
+            // descendant's natural extent is not a valid prelayout hint.
+            if if axis.is_vertical() { fill_axes.1 } else { fill_axes.0 } {
+                return None;
+            }
             let (min, max) = if axis.is_vertical() {
                 (constraints.min_height(), constraints.max_height())
             } else {

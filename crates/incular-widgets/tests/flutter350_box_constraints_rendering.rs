@@ -173,3 +173,35 @@ fn a_constraint_mapper_transforms_cross_axis_probes_and_dry_baseline_without_lay
     assert_eq!(tree.element_layout_size(root), Some(target_size));
     assert_eq!(tree.element_layout_size(inner), Some(child_size));
 }
+
+#[test]
+fn empty_sized_box_expands_at_layout_but_contributes_no_intrinsic_extent() {
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(SizedBox::expand().into()).unwrap();
+    let render = tree.render_id(root).unwrap();
+    let limit = Size::new(180., 90.);
+    let loose = Constraints::loose(limit);
+    assert_eq!(tree.min_intrinsic_width(render, 90.), Some(0.));
+    assert_eq!(tree.max_intrinsic_width(render, 90.), Some(0.));
+    assert_eq!(tree.min_intrinsic_height(render, 180.), Some(0.));
+    assert_eq!(tree.max_intrinsic_height(render, 180.), Some(0.));
+    assert_eq!(tree.dry_layout_size(render, loose), Some(limit));
+    assert_eq!(tree.element_layout_size(root), None);
+    tree.layout(loose).unwrap();
+    assert_eq!(tree.element_layout_size(root), Some(limit));
+
+    tree.update(
+        root,
+        SizedBox::new().width(40.).height(f32::INFINITY).into(),
+    )
+    .unwrap();
+    assert_eq!(tree.render_id(root), Some(render));
+    assert_eq!(tree.min_intrinsic_width(render, 90.), Some(40.));
+    assert_eq!(tree.max_intrinsic_height(render, 180.), Some(0.));
+    assert_eq!(
+        tree.dry_layout_size(render, loose),
+        Some(Size::new(40., 90.))
+    );
+    tree.layout(loose).unwrap();
+    assert_eq!(tree.element_layout_size(root), Some(Size::new(40., 90.)));
+}

@@ -6,7 +6,6 @@ use incular_config::{Alignment, Axis, Clip, ConstraintError, Constraints, TextDi
 use incular_core::{Color, Size};
 use typed_builder::TypedBuilder;
 
-use super::Align;
 use crate::tree::{ChildLayoutMode, ConstraintMapper};
 use crate::{Widget, WidgetKind, macros::widget_from_kind};
 
@@ -137,18 +136,6 @@ impl From<SizedBox> for Widget {
     fn from(value: SizedBox) -> Self {
         let w = value.width;
         let h = value.height;
-        let is_expand = w == Some(f32::INFINITY) && h == Some(f32::INFINITY);
-        if is_expand && value.child.is_none() {
-            // An empty expanding box retains its existing shrink fallback outside
-            // the preview host, but the host diagnoses a requested infinity.
-            return Widget::layout_builder(|_, _| {
-                Align::new(Alignment::CENTER, SizedBox::shrink()).into()
-            })
-            .with_preview_layout_policy(crate::tree::PreviewLayoutPolicy::Expand {
-                width: true,
-                height: true,
-            });
-        }
         let child = value.child.unwrap_or_else(|| {
             Widget::from_kind(WidgetKind::Box {
                 size: Size::ZERO,
@@ -179,39 +166,15 @@ impl From<SizedBox> for Widget {
                 h_val.max(0.0),
             );
         }
-        // Flutter's `BoxConstraints.tightFor(width: infinity)` is enforced
-        // against the incoming constraints, so an infinite axis fills the
-        // parent's maximum. That bound is only known during layout.
-        let fill_width = w == Some(f32::INFINITY);
-        let fill_height = h == Some(f32::INFINITY);
-        if fill_width || fill_height {
-            return Widget::layout_builder(move |_, incoming| {
-                let mut fitted = constraints;
-                if fill_width && incoming.is_width_bounded() {
-                    fitted = Constraints::new(
-                        incoming.max_width(),
-                        incoming.max_width(),
-                        fitted.min_height(),
-                        fitted.max_height(),
-                    );
-                }
-                if fill_height && incoming.is_height_bounded() {
-                    fitted = Constraints::new(
-                        fitted.min_width(),
-                        fitted.max_width(),
-                        incoming.max_height(),
-                        incoming.max_height(),
-                    );
-                }
-                ConstrainedBox::new(fitted, child.clone()).into()
+        // A tight infinite request uses the parent's finite maximum
+        // without putting infinity in a concrete layout size.
+        let fill_axes = (w == Some(f32::INFINITY), h == Some(f32::INFINITY));
+        if has_constraints || fill_axes.0 || fill_axes.1 {
+            Widget::from_kind(WidgetKind::Constrained {
+                constraints,
+                fill_axes,
+                child: Some(child),
             })
-            .with_preview_layout_policy(crate::tree::PreviewLayoutPolicy::Expand {
-                width: fill_width,
-                height: fill_height,
-            });
-        }
-        if has_constraints {
-            ConstrainedBox::new(constraints, child).into()
         } else {
             child
         }
@@ -259,7 +222,15 @@ impl ConstrainedBox {
     }
 }
 
-widget_from_kind!(ConstrainedBox => Constrained { constraints, child });
+impl From<ConstrainedBox> for Widget {
+    fn from(value: ConstrainedBox) -> Self {
+        Widget::from_kind(WidgetKind::Constrained {
+            constraints: value.constraints,
+            fill_axes: (false, false),
+            child: value.child,
+        })
+    }
+}
 
 /// Applies maximum dimensions only when incoming constraints are unbounded.
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]

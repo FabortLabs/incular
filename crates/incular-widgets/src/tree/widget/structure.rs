@@ -149,9 +149,10 @@ impl std::fmt::Debug for WidgetKind {
                 .field("padding", padding)
                 .field("child", child)
                 .finish(),
-            Self::Constrained { constraints, child } => f
+            Self::Constrained { constraints, fill_axes, child } => f
                 .debug_struct("ConstrainedBox")
                 .field("constraints", constraints)
+                .field("fill_axes", fill_axes)
                 .field("child", child)
                 .finish(),
             Self::Limited {
@@ -1377,13 +1378,15 @@ impl PartialEq for WidgetKind {
             (
                 Self::Constrained {
                     constraints: a,
+                    fill_axes: a_fill,
                     child: b,
                 },
                 Self::Constrained {
                     constraints: c,
+                    fill_axes: b_fill,
                     child: d,
                 },
-            ) => a == c && b == d,
+            ) => a == c && a_fill == b_fill && b == d,
             (
                 Self::Unconstrained {
                     constrained_axis: a,

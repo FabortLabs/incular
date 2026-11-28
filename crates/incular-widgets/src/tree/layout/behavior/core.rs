@@ -277,8 +277,14 @@ impl WidgetTree {
             }
             RenderKind::Constrained {
                 constraints: additional,
+                fill_axes,
             } => {
-                let child_constraints = enforced_constraints(constraints, additional);
+                if self.preview_layout_active
+                    && let Some(dimension) = preview_unbounded_axis(constraints, fill_axes.0, fill_axes.1)
+                {
+                    return Err(TreeError::UnboundedPreviewLayout { widget: "SizedBox", dimension });
+                }
+                let child_constraints = fitted_additional_constraints(constraints, additional, fill_axes);
                 if let Some(&child) = children.first() {
                     self.layout_render(child, child_constraints)?;
                     let child = self.render_live(child, "retained render must remain live");

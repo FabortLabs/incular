@@ -164,7 +164,7 @@ impl WidgetTree {
                 };
                 Some(child_extent((cross - cross_insets).max(0.))? + main_insets)
             }
-            RenderKind::Constrained { constraints } => {
+            RenderKind::Constrained { constraints, .. } => {
                 let (min, max) = if axis.is_horizontal() {
                     (constraints.min_width(), constraints.max_width())
                 } else {
@@ -288,10 +288,8 @@ impl WidgetTree {
             }
             RenderKind::Constrained {
                 constraints: additional,
-            } => child(crate::tree::widget::enforced_constraints(
-                constraints,
-                *additional,
-            )),
+                fill_axes,
+            } => child(fitted_additional_constraints(constraints, *additional, *fill_axes)),
             RenderKind::Unconstrained { constrained_axis, transform, .. } => {
                 if node.children.is_empty() {
                     return Some(constraints.smallest());

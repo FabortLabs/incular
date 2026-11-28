@@ -23,3 +23,20 @@ with size 780 by 580 and paints no fill; the materialized Dart debug
 tree text is not reproduced. The six focused box cases and eleven
 adjacent transform checks passed. A wider targeted flex test exposed
 a separate empty SizedBox.expand intrinsic gap in its layout builder.
+
+## Empty expanding boxes inside constrained flex
+
+The follow-up replaces the empty expanding box's layout-builder
+fallback with ordinary retained box constraints. Under loose bounds
+of 180 by 90 it now fills both axes in live and dry layout, while
+its intrinsic sizes in both axes are zero. Updating the same box to
+40 pixels with an expanding height keeps its render object and
+measures 40 by 90. The pinned authored control
+`empty_expanding_sized_box_test.dart` and real native layout agree.
+
+The previously failing focused flex control now passes: the fixed
+child can overflow and the later Flexible still receives zero
+main-axis budget. Finite expansion no longer rebuilds a layout
+descriptor, and the focused preview diagnostics still identify
+unbounded expanding axes. This does not compare the separate
+Flutter debug failure for an unbounded expanding box outside a preview.

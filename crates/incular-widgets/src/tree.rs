@@ -152,7 +152,7 @@ use specs::{SemanticCallbacks, SemanticProperties};
 use semantics::widget_text;
 pub(crate) use widget::WidgetType;
 use widget::{
-    enforced_constraints, fractional_constraints, physical_scroll_offset, scroll_constraints,
+    fractional_constraints, physical_scroll_offset, scroll_constraints,
     scroll_delta_for_axis, scroll_size, scroll_translation, scroll_viewport_extent, sliver_anchor,
     sliver_viewport_size, unconstrained_constraints,
 };
@@ -745,6 +745,7 @@ pub enum RenderKind {
     },
     Constrained {
         constraints: Constraints,
+        fill_axes: (bool, bool),
     },
     Limited {
         max_width: f32,
@@ -1600,10 +1601,6 @@ pub(crate) enum PreviewLayoutPolicy {
     #[default]
     Normal,
     Boundary,
-    Expand {
-        width: bool,
-        height: bool,
-    },
 }
 
 /// Persistent UI state. IDs become invalid immediately after unmount.

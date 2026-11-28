@@ -42,6 +42,28 @@ fn transformed_unconstrained_intrinsic_probe(
     })
 }
 
+fn fitted_additional_constraints(
+    parent: Constraints,
+    additional: Constraints,
+    (fill_width, fill_height): (bool, bool),
+) -> Constraints {
+    let bounds = widget::enforced_constraints(parent, additional);
+    if !fill_width && !fill_height {
+        return bounds;
+    }
+    let (min_width, max_width) = if fill_width && parent.is_width_bounded() {
+        (parent.max_width(), parent.max_width())
+    } else {
+        (bounds.min_width(), bounds.max_width())
+    };
+    let (min_height, max_height) = if fill_height && parent.is_height_bounded() {
+        (parent.max_height(), parent.max_height())
+    } else {
+        (bounds.min_height(), bounds.max_height())
+    };
+    Constraints::new(min_width, max_width, min_height, max_height)
+}
+
 fn preview_unbounded_axis(
     constraints: Constraints,
     width: bool,
@@ -1334,15 +1356,6 @@ impl WidgetTree {
                 _ => None,
             })
             .unwrap_or_default();
-        if self.preview_layout_active
-            && let PreviewLayoutPolicy::Expand { width, height } = policy
-            && let Some(dimension) = preview_unbounded_axis(constraints, width, height)
-        {
-            return Err(TreeError::UnboundedPreviewLayout {
-                widget: "SizedBox",
-                dimension,
-            });
-        }
         self.materialize_layout_builder(id, constraints)?;
         let Some(element) = element.filter(|_| policy == PreviewLayoutPolicy::Boundary) else {
             return Ok(());

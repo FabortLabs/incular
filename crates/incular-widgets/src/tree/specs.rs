@@ -857,6 +857,7 @@ pub(crate) enum WidgetKind {
     },
     Constrained {
         constraints: Constraints,
+        fill_axes: (bool, bool),
         child: Option<Widget>,
     },
     Limited {

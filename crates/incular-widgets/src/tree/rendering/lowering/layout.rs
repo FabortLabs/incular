@@ -38,8 +38,9 @@ fn resolve_stack_alignment(
 pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> RenderKind {
     match widget.kind() {
         WidgetKind::Padding { padding, .. } => RenderKind::Padding { padding: *padding },
-        WidgetKind::Constrained { constraints, .. } => RenderKind::Constrained {
+        WidgetKind::Constrained { constraints, fill_axes, .. } => RenderKind::Constrained {
             constraints: *constraints,
+            fill_axes: *fill_axes,
         },
         WidgetKind::Limited {
             max_width,

@@ -464,7 +464,7 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             out.push(prop("size", size_value(*size)));
             out.push(editable("color", color_value(*color)));
         }
-        WidgetKind::Constrained { constraints, child } => {
+        WidgetKind::Constrained { constraints, child, .. } => {
             out.push(prop(
                 "constraints",
                 DebugValue::Constraints {

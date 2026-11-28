@@ -1,7 +1,7 @@
 //! Side-effect-free baseline measurement for shifted render boxes.
 
 use super::*;
-use crate::tree::widget::{aligned_child_offset, enforced_constraints, fractional_constraints};
+use crate::tree::widget::{aligned_child_offset, fractional_constraints};
 
 type DryMetrics = (Size, Option<f32>);
 
@@ -66,7 +66,8 @@ impl WidgetTree {
             }
             RenderKind::Constrained {
                 constraints: bounds,
-            } => child(enforced_constraints(constraints, *bounds)),
+                fill_axes,
+            } => child(fitted_additional_constraints(constraints, *bounds, *fill_axes)),
             RenderKind::Flex { flex, .. } => {
                 self.dry_flex_metrics(&node.children, flex, constraints, measure_baseline)
             }
