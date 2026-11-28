@@ -1,11 +1,14 @@
-//! Bounded analytic coverage geometry for a single convex linear contour.
-//! More complex paths keep the exact stencil representation.
+//! Bounded analytic coverage geometry for a single convex contour.
+//! Small curves flatten to subpixel line segments; complex paths keep stencil.
 
 use incular_core::{Rect, Transform};
 use incular_rendering::Path;
 use kurbo::{PathEl, Point, Vec2};
 
-const MAX_EDGES: usize = 16;
+const MAX_EDGES: usize = 64;
+const MAX_COMMANDS: usize = 20;
+const FLATNESS_PX: f64 = 0.125;
+const MAX_SUBDIVISION_DEPTH: u8 = 8;
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct ClipPlane {
@@ -17,6 +20,8 @@ pub(crate) struct ClipPlane {
 
 pub(crate) struct ConvexClip {
     pub(crate) bounds: Rect,
+    /// Center and half-size of a rectangle whose pixels are entirely covered.
+    pub(crate) inner: [f32; 4],
     planes: [ClipPlane; MAX_EDGES],
     len: usize,
 }
@@ -27,46 +32,47 @@ impl ConvexClip {
             return None;
         }
         let elements = path.bez_path().elements();
-        if elements.len() > MAX_EDGES + 2 {
+        if elements.len() > MAX_COMMANDS {
             return None;
         }
-        let mut vertices = [Point::ZERO; MAX_EDGES + 1];
-        let mut count = 0;
+        let affine = transform.to_kurbo();
+        let scale_px = f64::from(scale);
+        let physical = |point: Point| {
+            let p = ((affine * point).to_vec2() * scale_px).to_point();
+            // The shader uses f32 pixel coordinates. Large offsets that
+            // cannot resolve a subpixel must fall back to the hard mask.
+            (p.is_finite() && p.x.abs().max(p.y.abs()) <= (1 << 20) as f64).then_some(p)
+        };
+        let mut vertices = Vertices::new();
         let mut closed = false;
         for (i, command) in elements.iter().enumerate() {
             match *command {
-                PathEl::MoveTo(point) if i == 0 => {
-                    vertices[0] = point;
-                    count = 1;
+                PathEl::MoveTo(point) if i == 0 => vertices.push(physical(point)?)?,
+                PathEl::LineTo(point) if !closed => vertices.push(physical(point)?)?,
+                PathEl::QuadTo(control, end) if !closed => {
+                    let start = vertices.last()?;
+                    vertices.quad([start, physical(control)?, physical(end)?], 0)?;
                 }
-                PathEl::LineTo(point) if count != 0 && !closed => {
-                    if point != vertices[count - 1] {
-                        *vertices.get_mut(count)? = point;
-                        count += 1;
-                    }
+                PathEl::CurveTo(first, second, end) if !closed => {
+                    let start = vertices.last()?;
+                    vertices.cubic(
+                        [start, physical(first)?, physical(second)?, physical(end)?],
+                        0,
+                    )?;
                 }
-                PathEl::ClosePath if count != 0 && !closed => closed = true,
+                PathEl::ClosePath if vertices.len > 0 && !closed => closed = true,
                 _ => return None,
             }
         }
         // Fill implicitly closes its final contour, even without ClosePath.
-        if count > 1 && vertices[count - 1] == vertices[0] {
-            count -= 1;
+        if vertices.len > 1 && vertices.last() == Some(vertices.points[0]) {
+            vertices.len -= 1;
         }
+        let count = vertices.len;
         if !(3..=MAX_EDGES).contains(&count) {
             return None;
         }
-        let vertices = &mut vertices[..count];
-        let affine = transform.to_kurbo();
-        let pixel_scale = f64::from(scale);
-        for point in vertices.iter_mut() {
-            *point = ((affine * *point).to_vec2() * pixel_scale).to_point();
-            // The shader uses f32 pixel coordinates. Large offsets that
-            // cannot resolve a subpixel must fall back to the hard mask.
-            if !point.is_finite() || point.x.abs().max(point.y.abs()) > (1 << 20) as f64 {
-                return None;
-            }
-        }
+        let vertices = &vertices.points[..count];
         // A repeated circuit can have the same supporting half-planes
         // but a different winding/parity; leave it on the stencil path.
         for (i, &point) in vertices.iter().enumerate() {
@@ -104,8 +110,36 @@ impl ConvexClip {
                 normal: [normal.x as f32, normal.y as f32],
             };
         }
+        let bounds = transform.try_transform_rect_bbox(path.tight_bounds()?)?;
+        let center = Point::new(
+            (f64::from(bounds.origin.x) + f64::from(bounds.size.width) * 0.5) * scale_px,
+            (f64::from(bounds.origin.y) + f64::from(bounds.size.height) * 0.5) * scale_px,
+        );
+        let half = Vec2::new(
+            f64::from(bounds.size.width) * scale_px * 0.5,
+            f64::from(bounds.size.height) * scale_px * 0.5,
+        );
+        let inner_scale = planes[..count].iter().fold(1_f64, |fit, plane| {
+            let [nx, ny] = plane.normal.map(f64::from);
+            let [x, y] = plane.anchor.map(f64::from);
+            let reach = nx.abs() * half.x + ny.abs() * half.y;
+            let distance = -(nx * (center.x - x) + ny * (center.y - y));
+            let full_pixel = 0.5 * (nx.abs() + ny.abs()) + 0.01;
+            fit.min((distance - full_pixel) / reach)
+        });
+        let inner = if inner_scale > 0. {
+            [
+                center.x as f32,
+                center.y as f32,
+                (half.x * inner_scale) as f32,
+                (half.y * inner_scale) as f32,
+            ]
+        } else {
+            [0., 0., -1., -1.]
+        };
         Some(Self {
-            bounds: transform.try_transform_rect_bbox(path.tight_bounds()?)?,
+            bounds,
+            inner,
             planes,
             len: count,
         })
@@ -114,4 +148,68 @@ impl ConvexClip {
     pub(crate) fn planes(&self) -> &[ClipPlane] {
         &self.planes[..self.len]
     }
+}
+
+struct Vertices {
+    points: [Point; MAX_EDGES + 1],
+    len: usize,
+}
+
+impl Vertices {
+    const fn new() -> Self {
+        Self {
+            points: [Point::ZERO; MAX_EDGES + 1],
+            len: 0,
+        }
+    }
+
+    fn last(&self) -> Option<Point> {
+        self.len.checked_sub(1).map(|index| self.points[index])
+    }
+
+    fn push(&mut self, point: Point) -> Option<()> {
+        if self.last() != Some(point) {
+            *self.points.get_mut(self.len)? = point;
+            self.len += 1;
+        }
+        Some(())
+    }
+
+    fn subdivide(depth: u8) -> Option<u8> {
+        (depth < MAX_SUBDIVISION_DEPTH).then_some(depth + 1)
+    }
+
+    fn quad(&mut self, [a, b, c]: [Point; 3], depth: u8) -> Option<()> {
+        if near_chord(a, c, b) {
+            return self.push(c);
+        }
+        let depth = Self::subdivide(depth)?;
+        let (ab, bc) = (a.midpoint(b), b.midpoint(c));
+        let mid = ab.midpoint(bc);
+        self.quad([a, ab, mid], depth)?;
+        self.quad([mid, bc, c], depth)
+    }
+
+    fn cubic(&mut self, [a, b, c, d]: [Point; 4], depth: u8) -> Option<()> {
+        if near_chord(a, d, b) && near_chord(a, d, c) {
+            return self.push(d);
+        }
+        let depth = Self::subdivide(depth)?;
+        let (ab, bc, cd) = (a.midpoint(b), b.midpoint(c), c.midpoint(d));
+        let (left, right) = (ab.midpoint(bc), bc.midpoint(cd));
+        let mid = left.midpoint(right);
+        self.cubic([a, ab, left, mid], depth)?;
+        self.cubic([mid, right, cd, d], depth)
+    }
+}
+
+fn near_chord(a: Point, b: Point, control: Point) -> bool {
+    let line = b - a;
+    let squared = line.hypot2();
+    let t = if squared == 0. {
+        0.
+    } else {
+        ((control - a).dot(line) / squared).clamp(0., 1.)
+    };
+    (control - (a + line * t)).hypot2() <= FLATNESS_PX * FLATNESS_PX
 }

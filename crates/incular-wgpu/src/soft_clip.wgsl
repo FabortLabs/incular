@@ -29,7 +29,10 @@ fn half_plane_coverage(distance: f32, normal: vec2<f32>) -> f32 {
   return (x - 0.5 * short) / long;
 }
 
-fn convex_clip_weight(point: vec2<f32>, first: u32, count: u32) -> f32 {
+fn convex_clip_weight(point: vec2<f32>, inner: vec4<f32>, first: u32, count: u32) -> f32 {
+  if (all(abs(point - inner.xy) <= inner.zw)) {
+    return 1.;
+  }
   var weight = 1.;
   for (var i = 0u; i < count; i += 1u) {
     let edge = soft_clips[first + i];
@@ -51,7 +54,7 @@ fn clip_weight(point: vec2<f32>) -> f32 {
   while (index != 0u) {
     let mask = soft_clips[index];
     if (mask.link.y == 4u) {
-      weight *= convex_clip_weight(point, mask.link.z, mask.link.w);
+      weight *= convex_clip_weight(point, mask.rect, mask.link.z, mask.link.w);
     } else {
       weight *= analytic_coverage(point, mask.rect, mask.radii, mask.link.y);
     }

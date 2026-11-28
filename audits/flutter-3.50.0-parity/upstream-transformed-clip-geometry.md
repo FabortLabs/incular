@@ -113,3 +113,28 @@ alpha. The same fixture checks full coverage and zero coverage next
 door. Layer mutation checks verify the retained identity is present
 only in save-layer mode and survives geometry changes. Repeated
 circuits retain the winding-rule stencil fallback.
+
+## Physical surface backing and save-layer fringes
+
+Pinned `widgets/clip_test.dart:579,587,597,607,676,684,692,702`
+registered and ran, but Goldctl explicitly skipped the canonical
+golden comparisons. The authored `physical_clip_layer_pixels_test.dart`
+and the native Vulkan boundary capture instead compare the same
+300×300 fixture: physical rounded rectangle or beveled path, default
+or explicit paint clip, white backing child, black 10×10 center, white
+padding, and both 0 and 1 radian rotation. All center and outer sample
+pixels match exactly. The save-layer variant has fewer red pixels than
+ordinary anti-aliasing at both angles, with zero red pixels in the
+unrotated case. This does not claim identical antialias coverage for
+every pixel or certify the Goldctl originals.
+
+The native baseline had 120 red pixels with either AA mode on the
+unrotated rounded model, and 292 with either mode on the rotated path.
+The zero-elevation physical backing now fills inside the isolated clip
+instead of drawing a separate antialiased silhouette behind it.
+Short convex Bézier contours also use the existing per-edge clip path
+when the adaptive flattening fits within 64 planes and 1/8 physical
+pixel tolerance. A conservative fully covered interior skips per-edge
+work; complex geometry retains the stencil path. Positive elevation
+still uses the existing approximation to Flutter's ambient/spot shadow
+and is not certified by these zero-elevation pixel fixtures.

@@ -4,7 +4,7 @@ use std::{rc::Rc, sync::Arc};
 
 use incular_config::Clip;
 use incular_core::{Color, Offset, Rect, Size};
-use incular_rendering::{Canvas, CornerRadii, DisplayList, FillRule, Path, Stroke};
+use incular_rendering::{Canvas, CornerRadii, DisplayList, FillRule, PaintCommand, Path, Stroke};
 use typed_builder::TypedBuilder;
 
 use super::{
@@ -170,21 +170,28 @@ impl From<PhysicalModel> for Widget {
     fn from(value: PhysicalModel) -> Self {
         // Keep the wrapper mounted even at Clip.none: toggling physical
         // paint clipping must not rebuild the child's focus or local state.
+        // A zero-elevation save layer paints its surface inside the clip.
+        // Drawing the silhouette outside and then painting a clipped child
+        // would blend the edge twice, leaving the backing color visible.
+        let inside = value.clip_behavior == Clip::AntiAliasWithSaveLayer && value.elevation == 0.;
+        let fill_inside = if inside { value.color } else { Color::TRANSPARENT };
+        let fill_outside = if inside { Color::TRANSPARENT } else { value.color };
+        let child = physical_fill_in_clip(fill_inside, None, value.child);
         let child: Widget = match value.shape {
-            BoxShape::Circle => ClipOval::new(value.child)
+            BoxShape::Circle => ClipOval::new(child)
                 .retain_rectangular_hit_test()
                 .clip_behavior(value.clip_behavior)
                 .into(),
-            BoxShape::Rectangle => ClipRRect::new(value.border_radius, value.child)
+            BoxShape::Rectangle => ClipRRect::new(value.border_radius, child)
                 .clip_behavior(value.clip_behavior)
                 .into(),
         };
         let surface: Widget = match value.shape {
-            BoxShape::Circle => CustomPaint::from_painter(Size::ZERO, PhysicalOval(value.color))
+            BoxShape::Circle => CustomPaint::from_painter(Size::ZERO, PhysicalOval(fill_outside))
                 .child(child)
                 .into(),
             BoxShape::Rectangle => DecoratedBox::new(child)
-                .background(value.color)
+                .background(fill_outside)
                 .corner_radii(value.border_radius)
                 .into(),
         };
@@ -198,7 +205,7 @@ struct PhysicalOval(Color);
 
 impl CustomPainter for PhysicalOval {
     fn paint(&self, size: Size) -> DisplayList {
-        if size.width <= 0. || size.height <= 0. {
+        if self.0.alpha == 0 || size.width <= 0. || size.height <= 0. {
             return DisplayList::default();
         }
         // Unlike BoxDecoration's circle, RenderPhysicalModel's circle
@@ -312,6 +319,10 @@ impl From<PhysicalShape> for Widget {
         // The custom outline always restricts hit testing, even when it
         // does not clip painted descendants. Keep the same mounted child
         // when only the paint mode changes.
+        let inside = clip_behavior == Clip::AntiAliasWithSaveLayer && elevation == 0.;
+        let fill_inside = if inside { color } else { Color::TRANSPARENT };
+        let fill_outside = if inside { Color::TRANSPARENT } else { color };
+        let child = physical_fill_in_clip(fill_inside, clipper.tight_bounds(), child);
         let child: Widget = ClipPath::new(clipper.clone(), child)
             .clip_behavior(clip_behavior)
             .into();
@@ -319,7 +330,7 @@ impl From<PhysicalShape> for Widget {
         // CustomPaint adopts the Stack size without a fresh layout closure.
         let surface: Widget = CustomPaint::from_painter(
             Size::ZERO,
-            PhysicalPathSurface { path: clipper, color },
+            PhysicalPathSurface { path: clipper, color: fill_outside },
         ).into();
         let fill = if elevation > 0.0 {
             elevation_shadow(elevation, shadow_color, surface)
@@ -333,6 +344,42 @@ impl From<PhysicalShape> for Widget {
     }
 }
 
+fn physical_fill_in_clip(color: Color, path_bounds: Option<Rect>, child: Widget) -> Widget {
+    CustomPaint::from_painter(Size::ZERO, PhysicalGroupFill { color, path_bounds })
+        .child(child)
+        .into()
+}
+
+/// The save layer owns rejection/coverage at its edge. Its backing
+/// must paint a solid field rather than another antialiased silhouette.
+#[derive(Clone, Copy, PartialEq)]
+struct PhysicalGroupFill {
+    color: Color,
+    path_bounds: Option<Rect>,
+}
+
+impl CustomPainter for PhysicalGroupFill {
+    fn paint(&self, size: Size) -> DisplayList {
+        let mut list = DisplayList::new();
+        if self.color.alpha == 0 {
+            return list;
+        }
+        let bounds = self.path_bounds.unwrap_or(Rect::from_origin_size(Offset::ZERO, size));
+        if bounds.size.width > 0. && bounds.size.height > 0. {
+            list.push(PaintCommand::HardEdgeRect { rect: bounds, color: self.color });
+        }
+        list
+    }
+
+    fn should_repaint(&self, old: &Self) -> bool {
+        self != old
+    }
+
+    fn hit_test(&self, _: Offset) -> Option<bool> {
+        Some(false)
+    }
+}
+
 #[derive(Clone, PartialEq)]
 struct PhysicalPathSurface {
     path: Arc<Path>,
@@ -341,6 +388,9 @@ struct PhysicalPathSurface {
 
 impl CustomPainter for PhysicalPathSurface {
     fn paint(&self, _: Size) -> DisplayList {
+        if self.color.alpha == 0 {
+            return DisplayList::default();
+        }
         let mut canvas = Canvas::default();
         canvas.fill_path(self.path.clone(), self.color, FillRule::NonZero);
         canvas.finish()

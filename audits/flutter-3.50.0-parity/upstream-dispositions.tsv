@@ -4698,3 +4698,11 @@ packages/flutter/test/rendering/proxy_box_test.dart	997	RenderClipOval.debugPain
 packages/flutter/test/widgets/text_selection_test.dart	1189	test TextSelectionGestureDetectorBuilder selection disabled	paired-match	upstream-text-selection-gestures.md#selection-disabled-builder
 packages/flutter/test/widgets/text_selection_test.dart	1204	test TextSelectionGestureDetectorBuilder mouse drag disabled	paired-match	upstream-text-selection-gestures.md#selection-disabled-builder
 packages/flutter/test/widgets/clip_test.dart	354	debugPaintSizeEnabled	paired-match	upstream-render-proxies.md#retained-debug-clip-scopes
+packages/flutter/test/widgets/clip_test.dart	579	PhysicalModel painting with Clip.antiAlias	partial-match	upstream-transformed-clip-geometry.md#physical-surface-backing-and-save-layer-fringes
+packages/flutter/test/widgets/clip_test.dart	587	PhysicalModel painting with Clip.hardEdge	partial-match	upstream-transformed-clip-geometry.md#physical-surface-backing-and-save-layer-fringes
+packages/flutter/test/widgets/clip_test.dart	597	PhysicalModel painting with Clip.antiAliasWithSaveLayer	partial-match	upstream-transformed-clip-geometry.md#physical-surface-backing-and-save-layer-fringes
+packages/flutter/test/widgets/clip_test.dart	607	Default PhysicalModel painting	partial-match	upstream-transformed-clip-geometry.md#physical-surface-backing-and-save-layer-fringes
+packages/flutter/test/widgets/clip_test.dart	676	PhysicalShape painting with Clip.antiAlias	partial-match	upstream-transformed-clip-geometry.md#physical-surface-backing-and-save-layer-fringes
+packages/flutter/test/widgets/clip_test.dart	684	PhysicalShape painting with Clip.hardEdge	partial-match	upstream-transformed-clip-geometry.md#physical-surface-backing-and-save-layer-fringes
+packages/flutter/test/widgets/clip_test.dart	692	PhysicalShape painting with Clip.antiAliasWithSaveLayer	partial-match	upstream-transformed-clip-geometry.md#physical-surface-backing-and-save-layer-fringes
+packages/flutter/test/widgets/clip_test.dart	702	PhysicalShape painting	partial-match	upstream-transformed-clip-geometry.md#physical-surface-backing-and-save-layer-fringes

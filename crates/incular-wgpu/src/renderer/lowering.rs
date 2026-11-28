@@ -122,7 +122,7 @@ impl WgpuRenderer {
             link: [0; 4],
         }));
         self.soft_clips.push(GpuSoftClip {
-            rect: [0.; 4],
+            rect: shape.inner,
             radii: [0.; 4],
             link: [parent.soft_index(), 4, first, planes.len() as u32],
         });
