@@ -104,8 +104,16 @@ fn orientation(size: Size) -> crate::Orientation {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct MediaQueryDevicePixelRatio(f64);
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct MediaQueryTextScale(pub(super) f32);
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MediaQueryTextScale(pub(crate) incular_text::TextScaler);
+
+impl PartialEq for MediaQueryTextScale {
+    fn eq(&self, other: &Self) -> bool {
+        // Equal scales can still describe different inherited policies,
+        // such as a host at 1× and an explicit linear 1× override.
+        self.0.kind() == other.0.kind() && self.0 == other.0
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct MediaQueryPlatformBrightness(Brightness);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,6 +135,10 @@ macro_rules! media_query_aspects {
             context.set_erased(TypeId::of::<MediaQueryWidth>(), Rc::new(MediaQueryWidth(environment.viewport.width)));
             context.set_erased(TypeId::of::<MediaQueryHeight>(), Rc::new(MediaQueryHeight(environment.viewport.height)));
             context.set_erased(TypeId::of::<MediaQueryOrientation>(), Rc::new(MediaQueryOrientation(orientation(environment.viewport))));
+            context.set_erased(
+                TypeId::of::<MediaQueryTextScale>(),
+                Rc::new(MediaQueryTextScale(incular_text::TextScaler::linear(environment.text_scale))),
+            );
             $(
                 context.set_erased(
                     TypeId::of::<$wrapper>(),
@@ -150,6 +162,12 @@ macro_rules! media_query_aspects {
             if orientation(previous.viewport) != orientation(next.viewport) {
                 context.set_erased(TypeId::of::<MediaQueryOrientation>(), Rc::new(MediaQueryOrientation(orientation(next.viewport))));
             }
+            if previous.text_scale != next.text_scale {
+                context.set_erased(
+                    TypeId::of::<MediaQueryTextScale>(),
+                    Rc::new(MediaQueryTextScale(incular_text::TextScaler::linear(next.text_scale))),
+                );
+            }
             $(
                 if previous.$field != next.$field {
                     context.set_erased(
@@ -165,7 +183,6 @@ macro_rules! media_query_aspects {
 media_query_aspects! {
     MediaQuerySize from viewport,
     MediaQueryDevicePixelRatio from scale_factor,
-    MediaQueryTextScale from text_scale,
     MediaQueryPlatformBrightness from brightness,
     MediaQueryDisableAnimations from reduced_motion,
     MediaQueryNavigationMode from navigation_mode,
@@ -640,7 +657,11 @@ impl<'a> BuildContext<'a> {
     pub fn media_query_text_scale(&self) -> Option<f32> {
         self.inner
             .depend::<MediaQueryTextScale>()
-            .map(|value| value.0)
+            .map(|value| value.0.factor())
+    }
+
+    pub(crate) fn effective_text_scaler(&self) -> incular_text::TextScaler {
+        super::rendering::environment_text_scaler(self.inner)
     }
 
     /// Flutter's `MediaQuery.platformBrightnessOf`, aspect-scoped.

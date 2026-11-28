@@ -706,6 +706,7 @@ pub struct Text {
     text_height_behavior: Option<TextHeightBehavior>,
     hyphens: incular_text::Hyphens,
     text_scaler: Option<TextScaler>,
+    legacy_text_scale_factor: Option<f32>,
     strut: Option<StrutStyle>,
     locale: Option<incular_config::Locale>,
     semantics_identifier: Option<String>,
@@ -729,6 +730,7 @@ impl Text {
             text_height_behavior: None,
             hyphens: incular_text::Hyphens::Manual,
             text_scaler: None,
+            legacy_text_scale_factor: None,
             strut: None,
             locale: None,
             semantics_identifier: None,
@@ -772,6 +774,13 @@ impl Text {
         self.text_scaler = Some(text_scaler);
         self
     }
+    /// Flutter’s legacy textScaleFactor; an explicit text scaler takes priority.
+    #[must_use]
+    pub fn text_scale_factor(mut self, factor: f32) -> Self {
+        self.legacy_text_scale_factor = Some(factor);
+        self
+    }
+
     /// Controls the painted mark at a discretionary line break.
     #[must_use]
     pub fn hyphens(mut self, mode: incular_text::Hyphens) -> Self {
@@ -893,7 +902,9 @@ impl From<Text> for Widget {
             },
             value.text_direction,
             value.text_height_behavior,
-            value.text_scaler,
+            value
+                .text_scaler
+                .or_else(|| value.legacy_text_scale_factor.map(TextScaler::linear)),
             None,
             None,
             value.strut.map(Box::new),

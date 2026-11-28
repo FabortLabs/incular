@@ -61,16 +61,47 @@ fn element_environment(
         } => {
             let scope = match (previous, environment) {
                 (Some(previous), Some(next))
-                    if previous.value.downcast_ref::<crate::environment::TickerModeScope>()
-                        .is_some_and(|mode| next.value.downcast_ref::<crate::environment::TickerModeScope>() == Some(mode))
-                        || previous.value.downcast_ref::<RuntimeEnvironment>()
-                            .is_some_and(|data| next.value.downcast_ref::<RuntimeEnvironment>() == Some(data))
-                        || previous.value.downcast_ref::<TextDirection>()
-                            .is_some_and(|direction| next.value.downcast_ref::<TextDirection>() == Some(direction))
-                        || previous.value.downcast_ref::<incular_text::TextHeightBehavior>()
-                            .is_some_and(|height| next.value.downcast_ref::<incular_text::TextHeightBehavior>() == Some(height))
-                        || previous.value.downcast_ref::<crate::environment::DefaultTextParagraph>()
-                            .is_some_and(|paragraph| next.value.downcast_ref::<crate::environment::DefaultTextParagraph>() == Some(paragraph)) =>
+                    if previous
+                        .value
+                        .downcast_ref::<crate::environment::TickerModeScope>()
+                        .is_some_and(|mode| {
+                            next.value
+                                .downcast_ref::<crate::environment::TickerModeScope>()
+                                == Some(mode)
+                        })
+                        || previous
+                            .value
+                            .downcast_ref::<RuntimeEnvironment>()
+                            .is_some_and(|data| {
+                                next.value.downcast_ref::<RuntimeEnvironment>() == Some(data)
+                            })
+                        || previous
+                            .value
+                            .downcast_ref::<MediaQueryTextScale>()
+                            .is_some_and(|scaler| {
+                                next.value.downcast_ref::<MediaQueryTextScale>() == Some(scaler)
+                            })
+                        || previous.value.downcast_ref::<TextDirection>().is_some_and(
+                            |direction| {
+                                next.value.downcast_ref::<TextDirection>() == Some(direction)
+                            },
+                        )
+                        || previous
+                            .value
+                            .downcast_ref::<incular_text::TextHeightBehavior>()
+                            .is_some_and(|height| {
+                                next.value
+                                    .downcast_ref::<incular_text::TextHeightBehavior>()
+                                    == Some(height)
+                            })
+                        || previous
+                            .value
+                            .downcast_ref::<crate::environment::DefaultTextParagraph>()
+                            .is_some_and(|paragraph| {
+                                next.value
+                                    .downcast_ref::<crate::environment::DefaultTextParagraph>()
+                                    == Some(paragraph)
+                            }) =>
                 {
                     Some(previous.clone())
                 }

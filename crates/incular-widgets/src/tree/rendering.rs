@@ -74,7 +74,7 @@ pub(super) fn resolve_text_style<'a>(
 /// consumers.
 pub(super) fn environment_text_scaler(context: &DependencyContext) -> TextScaler {
     if let Some(scale) = context.depend::<super::context::MediaQueryTextScale>() {
-        return TextScaler::linear(scale.0);
+        return scale.0;
     }
     context
         .depend::<super::context::RuntimeTextScale>()

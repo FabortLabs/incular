@@ -54,7 +54,12 @@ impl MediaQuery {
             // runtime snapshot: use this view's own platform values then.
             let parent = context.depend_on_shared::<RuntimeEnvironment>();
             let data = Self::data_from_view(&view, parent.as_deref());
-            Self::new(data, child.clone()).into()
+            let scaler = if parent.is_some() {
+                Self::text_scaler_of(context)
+            } else {
+                TextScaler::system(data.text_scale)
+            };
+            Self::with_text_scaler(data, scaler, child.clone())
         })
     }
 
@@ -62,8 +67,46 @@ impl MediaQuery {
     /// runtime's current view. A native View scope can already supply it.
     pub(crate) fn from_runtime_view(child: Widget) -> Widget {
         Builder::new(move |context| {
-            Self::new(context.effective_media_query(), child.clone()).into()
+            Self::with_text_scaler(
+                context.effective_media_query(),
+                Self::text_scaler_of(context),
+                child.clone(),
+            )
         })
+        .into()
+    }
+
+    /// Reads the nearest scoped text scaler, or the host view's system scaler.
+    /// This subscribes only to text scaling, not unrelated view metrics.
+    #[must_use]
+    pub fn text_scaler_of(context: &BuildContext<'_>) -> TextScaler {
+        context.effective_text_scaler()
+    }
+
+    /// Restricts the inherited text scaler to a range without changing other
+    /// media preferences. Equal bounds produce an explicit linear scaler.
+    #[must_use]
+    #[track_caller]
+    pub fn with_clamped_text_scaling(min: f32, max: f32, child: impl Into<Widget>) -> Widget {
+        TextScaler::NO_SCALING
+            .try_clamp(min, max)
+            .expect("invalid MediaQuery text scale bounds");
+        let child = child.into();
+        Builder::new(move |context| {
+            let scaler = Self::text_scaler_of(context)
+                .try_clamp(min, max)
+                .expect("validated text scale bounds");
+            Self::with_text_scaler(context.effective_media_query(), scaler, child.clone())
+        })
+        .into()
+    }
+
+    fn with_text_scaler(mut data: MediaQueryData, scaler: TextScaler, child: Widget) -> Widget {
+        data.text_scale = scaler.factor();
+        Self::new(
+            data,
+            Widget::environment_scope(crate::tree::MediaQueryTextScale(scaler), child),
+        )
         .into()
     }
 

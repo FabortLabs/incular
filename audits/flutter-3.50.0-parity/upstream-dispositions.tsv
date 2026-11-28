@@ -5042,3 +5042,8 @@ packages/flutter/test/widgets/text_test.dart	1195	Overflow is clipping correctly
 packages/flutter/test/widgets/text_test.dart	1207	Overflow is clipping correctly - short text with overflow: fade	paired-match	upstream-default-text-style.md#overflow-paint-and-whitespace
 packages/flutter/test/widgets/text_test.dart	1215	Overflow is clipping correctly - long text with overflow: visible	paired-match	upstream-default-text-style.md#overflow-paint-and-whitespace
 packages/flutter/test/widgets/text_test.dart	1227	Overflow is clipping correctly - short text with overflow: visible	paired-match	upstream-default-text-style.md#overflow-paint-and-whitespace
+packages/flutter/test/widgets/text_test.dart	71	Text respects MediaQueryData.lineHeightScaleFactorOverride, MediaQueryData.letterSpacingOverride, and MediaQueryData.wordSpacingOverride	paired-match	upstream-text-media-scaling.md
+packages/flutter/test/widgets/text_test.dart	176	Text respects media query	paired-match	upstream-text-media-scaling.md
+packages/flutter/test/widgets/text_test.dart	196	Text respects textScaleFactor with default font size	paired-match	upstream-text-media-scaling.md
+packages/flutter/test/widgets/text_test.dart	218	Text respects textScaleFactor with explicit font size	paired-match	upstream-text-media-scaling.md
+packages/flutter/test/widgets/text_test.dart	251	Text throws a nice error message if there's no Directionality	paired-match	upstream-text-media-scaling.md
