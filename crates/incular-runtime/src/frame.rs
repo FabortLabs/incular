@@ -353,11 +353,13 @@ pub struct Runtime {
     view_parked_focus: Option<ParkedFocus>,
     pending_view_entry: Option<(incular_platform::WindowFocusDirection, u64)>,
     focused_selection_lease: Option<incular_text::FocusedSelectionLease>,
+    // A menu builder can exist before EditableText has activated its selection overlay.
+    focused_selection_overlay_ready: std::cell::Cell<bool>,
     adopted_focus_epoch: Option<u64>,
     initial_focus: InitialFocus,
     pub(crate) captured_text_field: Option<ElementId>,
-    /// An Android/iOS finger that may tap a different editable. Until a
-    /// recognizer accepts it, it cannot move the active text input client.
+    /// A deferred editor tap (mobile touch or a selection-disabled
+    /// builder) cannot move the active text input client on Down.
     pending_mobile_text_touch: Option<text_gestures::PendingMobileTextTouch>,
     pub(crate) captured_selectable_text: Option<ElementId>,
     pub(crate) secondary_text_press: Option<text_gestures::SecondaryTextPress>,
@@ -660,6 +662,7 @@ impl Runtime {
             view_parked_focus: None,
             pending_view_entry: None,
             focused_selection_lease: None,
+            focused_selection_overlay_ready: std::cell::Cell::new(false),
             adopted_focus_epoch: None,
             initial_focus: InitialFocus::AwaitingLayout,
             captured_text_field: None,
@@ -3177,13 +3180,15 @@ impl Runtime {
                 // Android places the caret on a completed finger tap.
                 // A press that becomes a scroll or is canceled must not
                 // move the existing selection at pointer-down time.
-                let deferred_text_touch = mobile_touch
-                    && !ignores_text_pointer
-                    && text_target.is_some_and(|field| {
-                        !text_target_was_focused
-                            || (self.text_shortcut_platform == TextShortcutPlatform::Android
-                                && !self.continues_text_tap_series(field, position, self.input_now()))
-                    });
+                let builder_disables_selection = text_target
+                    .is_some_and(|field| self.tree.text_field_builder_disables_selection(field));
+                let deferred_text_touch = !ignores_text_pointer
+                    && (builder_disables_selection
+                        || mobile_touch && text_target.is_some_and(|field| {
+                            !text_target_was_focused
+                                || (self.text_shortcut_platform == TextShortcutPlatform::Android
+                                    && !self.continues_text_tap_series(field, position, self.input_now()))
+                        }));
                 let keep_text_field_focus = text_target.is_none()
                     && self.focused.is_some_and(|focused| {
                         self.tree.is_text_field(focused)
@@ -3216,7 +3221,9 @@ impl Runtime {
                 // while `_userSelectionEnabled` (`!readOnly || !obscureText`)
                 // holds; a read-only obscured field keeps focus but no caret.
                 self.captured_text_field = text_target.filter(|field| {
-                    !ignores_text_pointer && self.text_field_pointer_selection_enabled(*field)
+                    !ignores_text_pointer
+                        && !builder_disables_selection
+                        && self.text_field_pointer_selection_enabled(*field)
                 });
                 if let Some(field) = text_target
                     && !ignores_text_pointer
@@ -3249,6 +3256,13 @@ impl Runtime {
                             text_gestures::LongPressTarget::Field(field),
                             position,
                             touch,
+                            !text_target_was_focused,
+                        );
+                    } else if builder_disables_selection && kind == PointerDeviceKind::Touch {
+                        self.text_long_press_begin(
+                            text_gestures::LongPressTarget::FieldToolbar(field),
+                            position,
+                            true,
                             !text_target_was_focused,
                         );
                     }
@@ -3285,7 +3299,10 @@ impl Runtime {
                         self.pending_mobile_text_touch = None;
                         let was_focused = self.focused == Some(press.field);
                         self.set_focus_with_external_selection(Some(press.field), false);
-                        if self.captured_text_field == Some(press.field) {
+                        if self.tree.text_field_builder_disables_selection(press.field) {
+                            // A single tap still delegates to requestKeyboard.
+                            self.text_input_show_requested = true;
+                        } else if self.captured_text_field == Some(press.field) {
                             self.text_field_primary_down(
                                 press.field,
                                 press.position,
@@ -3548,10 +3565,15 @@ impl Runtime {
             self.cancel_text_handle_drag();
         }
         self.focused = next;
+        self.focused_selection_overlay_ready.set(false);
         self.primary_focus_node = next_node;
         let focus_policy = self.sync_focused_selection_lease();
         self.tree.sync_hosted_focus_chain(next);
         if let Some(current) = next {
+            let adjusted_selection = self.tree.text_controller(current)
+                .is_some_and(|controller| controller.selection_if_set().is_none())
+                || (external && focus_policy.as_ref().is_some_and(|(_, select_all)| *select_all));
+            self.focused_selection_overlay_ready.set(adjusted_selection);
             if external && let Some((controller, true)) = focus_policy {
                 controller.select_all();
             }
@@ -5156,7 +5178,11 @@ impl Runtime {
     }
 
     fn observed_editor_selection(&self, field: ElementId) -> Option<EditorSelectionSnapshot> {
-        if !self.tree.observes_text_selection_changes(field) {
+        if !self.tree.observes_text_selection_changes(field)
+            && !(self.focused == Some(field)
+                && !self.focused_selection_overlay_ready.get()
+                && self.tree.text_field_builder_disables_selection(field))
+        {
             return None;
         }
         let controller = self.tree.text_controller(field)?;
@@ -5178,6 +5204,9 @@ impl Runtime {
             && current != previous
             && let Some(selection) = current.0
         {
+            if self.focused == Some(field) {
+                self.focused_selection_overlay_ready.set(true);
+            }
             self.report_text_selection_changed(field, selection, cause);
         }
     }

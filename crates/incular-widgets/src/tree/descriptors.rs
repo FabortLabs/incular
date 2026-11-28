@@ -1262,6 +1262,7 @@ pub struct EditableText {
     renderer_ignores_pointer: bool,
     platform_tap_selection: bool,
     has_selection_gesture_builder: bool,
+    selection_gesture_builder_enabled: bool,
     selection_force_press_enabled: bool,
     context_menu_builder: Option<crate::EditableTextContextMenuBuilder>,
     selection_handles_builder: Option<crate::TextSelectionHandlesBuilder>,
@@ -1357,6 +1358,7 @@ impl EditableText {
             renderer_ignores_pointer: false,
             platform_tap_selection: false,
             has_selection_gesture_builder: false,
+            selection_gesture_builder_enabled: true,
             selection_force_press_enabled: false,
             context_menu_builder: None,
             selection_handles_builder: None,
@@ -2009,8 +2011,13 @@ impl EditableText {
         self
     }
 
-    pub(crate) fn with_selection_gesture_builder(mut self, force_press_enabled: bool) -> Self {
+    pub(crate) fn with_selection_gesture_builder(
+        mut self,
+        force_press_enabled: bool,
+        selection_enabled: bool,
+    ) -> Self {
         self.has_selection_gesture_builder = true;
+        self.selection_gesture_builder_enabled = selection_enabled;
         self.selection_force_press_enabled = force_press_enabled;
         self
     }
@@ -2373,6 +2380,7 @@ impl From<EditableText> for Widget {
             renderer_ignores_pointer: value.renderer_ignores_pointer,
             platform_tap_selection: value.platform_tap_selection,
             has_selection_gesture_builder: value.has_selection_gesture_builder,
+            selection_gesture_builder_enabled: value.selection_gesture_builder_enabled,
             selection_force_press_enabled: value.selection_force_press_enabled,
             obscure_text: value.obscure_text,
             obscuring_character: value.obscuring_character,

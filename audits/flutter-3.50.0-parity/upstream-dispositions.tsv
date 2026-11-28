@@ -4695,3 +4695,5 @@ packages/flutter/test/rendering/proxy_box_test.dart	942	RenderClipPath.debugPain
 packages/flutter/test/rendering/proxy_box_test.dart	961	RenderClipRect.debugPaintSize draws a rect and a debug text when clipBehavior is not Clip.none	paired-match	upstream-render-proxies.md#explicit-clip-debug-outlines
 packages/flutter/test/rendering/proxy_box_test.dart	979	RenderClipRRect.debugPaintSize draws a rounded rect and a debug text when clipBehavior is not Clip.none	paired-match	upstream-render-proxies.md#explicit-clip-debug-outlines
 packages/flutter/test/rendering/proxy_box_test.dart	997	RenderClipOval.debugPaintSize draws a path and a debug text when clipBehavior is not Clip.none	paired-match	upstream-render-proxies.md#explicit-clip-debug-outlines
+packages/flutter/test/widgets/text_selection_test.dart	1189	test TextSelectionGestureDetectorBuilder selection disabled	paired-match	upstream-text-selection-gestures.md#selection-disabled-builder
+packages/flutter/test/widgets/text_selection_test.dart	1204	test TextSelectionGestureDetectorBuilder mouse drag disabled	paired-match	upstream-text-selection-gestures.md#selection-disabled-builder

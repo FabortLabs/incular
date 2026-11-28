@@ -3750,6 +3750,16 @@ impl WidgetTree {
         })
     }
 
+    /// Whether the builder delegate suppresses pointer selection.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn text_field_builder_disables_selection(&self, target: ElementId) -> bool {
+        self.elements.get(target.0).is_some_and(|element| {
+            matches!(element.widget.kind(), WidgetKind::TextField(spec)
+                if spec.has_selection_gesture_builder && !spec.selection_gesture_builder_enabled)
+        })
+    }
+
     /// Whether a mounted editor listens to user selection changes.
     #[doc(hidden)]
     #[must_use]

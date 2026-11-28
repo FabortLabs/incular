@@ -131,6 +131,7 @@ impl Runtime {
         };
         // `delegate.selectionEnabled`.
         if !snapshot.traits.enable_interactive_selection
+            || self.tree.text_field_builder_disables_selection(field)
             || !self.text_field_pointer_selection_enabled(field)
             || self.text_field_leaves_pointer_to_caller(field)
         {
@@ -1472,6 +1473,8 @@ impl Runtime {
 pub(crate) enum LongPressTarget {
     /// An `EditableText` (`TextSelectionGestureDetector.onSingleLongTapStart`).
     Field(ElementId),
+    /// A selection-disabled builder still recognizes the release of a held touch.
+    FieldToolbar(ElementId),
     /// Selectable text in a selection area (`SelectableRegion` long press).
     Label(ElementId),
 }
@@ -1618,6 +1621,18 @@ impl Runtime {
                 }
 
             }
+            LongPressTarget::FieldToolbar(field) => {
+                if !self.tree.is_text_field(field)
+                    || !self.tree.text_field_has_selection_gesture_builder(field)
+                {
+                    self.text_long_press = None;
+                    return false;
+                }
+                // Not a regular tap and no selection change or focus request
+                // on start. Keep the held gesture alive until Up/Cancel.
+                self.pending_mobile_text_touch = None;
+                self.text_taps = None;
+            }
             LongPressTarget::Label(label) => {
                 if self.captured_selectable_text != Some(label) {
                     self.text_long_press = None;
@@ -1683,6 +1698,7 @@ impl Runtime {
                 }
 
             }
+            LongPressTarget::FieldToolbar(_) => return true,
             LongPressTarget::Label(label) => {
                 if let Some(anchor) = press.anchor_word
                     && let Some(target) = self.tree.selectable_text_extend_word_drag(
@@ -1855,6 +1871,16 @@ impl Runtime {
                 }
                 self.show_text_field_touch_menu(field, position);
                 self.show_text_field_handles(field);
+            }
+            LongPressTarget::FieldToolbar(field) => {
+                // EditableText.showToolbar requires an active selection
+                // overlay. In particular, it doesn't focus another editor.
+                if self.focused == Some(field)
+                    && self.focused_selection_overlay_ready.get()
+                    && self.tree.text_field_has_selection_gesture_builder(field)
+                {
+                    self.show_text_field_touch_menu(field, position);
+                }
             }
             LongPressTarget::Label(label) => {
                 if let Some(menu) = self.tree.selectable_text_context_menu(label) {

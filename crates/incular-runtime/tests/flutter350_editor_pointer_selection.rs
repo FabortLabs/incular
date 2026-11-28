@@ -1071,3 +1071,93 @@ fn editor_force_selection_is_opt_in_and_release_uses_the_last_pressure_sample() 
         }
     }
 }
+
+#[test]
+fn selection_disabled_builder_ignores_drag_and_shows_toolbar_only_after_a_held_touch() {
+    use PointerDeviceKind::{Mouse, Touch};
+    use PointerPhase::{Cancel, Down, Move, Up};
+    use incular_widgets::TextSelectionGestureDetectorBuilder;
+
+    let Some(style) = ahem_style() else {
+        return;
+    };
+    for overlay_preexists in [false, true] {
+        let controller = TextEditingController::with_text("alpha beta gamma");
+        if !overlay_preexists {
+            // A valid initial value means focus need not create an overlay.
+            controller.set_selection(TextSelection::collapsed(1));
+        }
+        let changes = Rc::new(RefCell::new(Vec::new()));
+        let editor = EditableText::new(controller.clone())
+            .autofocus(true)
+            .renderer_ignores_pointer(true)
+            .text_direction(TextDirection::Ltr)
+            .style(style.clone())
+            .context_menu_builder(|_, _| SizedBox::square(12.).into())
+            .on_selection_changed({
+                let changes = changes.clone();
+                move |selection, cause| changes.borrow_mut().push((selection, cause))
+            });
+        let editor = TextSelectionGestureDetectorBuilder::new()
+            .selection_enabled(false)
+            .build_gesture_detector(editor);
+        let mut runtime = Runtime::new(editor.into()).unwrap();
+        runtime.set_text_shortcut_platform(TextShortcutPlatform::Android);
+        let base = Instant::now();
+        let constraints = Constraints::tight(Size::new(400., 50.));
+        let tick = |runtime: &mut Runtime, ms| {
+            runtime
+                .run_frame_at(constraints, base + Duration::from_millis(ms))
+                .unwrap();
+        };
+        let send = |runtime: &mut Runtime, ms, pointer, kind, phase, x| {
+            let _ = runtime.handle_raw_pointer_event(
+                RawPointerEvent::new(
+                    pointer,
+                    if kind == Mouse { 7 } else { 8 },
+                    kind,
+                    u32::from(matches!(phase, Down | Move)),
+                    Offset::new(x, 7.),
+                    phase,
+                    base + Duration::from_millis(ms),
+                )
+                .with_button(matches!(phase, Down | Up).then_some(PRIMARY_POINTER_BUTTON)),
+            );
+            tick(runtime, ms);
+        };
+        tick(&mut runtime, 0);
+        let field = runtime.focused_element().unwrap();
+        let initial = TextSelection::collapsed(if overlay_preexists {
+            "alpha beta gamma".len()
+        } else {
+            1
+        });
+        assert_eq!(controller.selection(), initial);
+        changes.borrow_mut().clear();
+        assert!(runtime.tree().text_field_keyboard_selection_enabled(field));
+        let menu = runtime.tree().text_field_context_menu(field).unwrap();
+
+        send(&mut runtime, 10, 1, Mouse, Down, 28.);
+        send(&mut runtime, 20, 1, Mouse, Move, 112.);
+        send(&mut runtime, 30, 1, Mouse, Up, 112.);
+        assert_eq!(controller.selection(), initial);
+        assert!(!menu.is_showing());
+
+        send(&mut runtime, 600, 2, Touch, Down, 112.);
+        tick(&mut runtime, 1110);
+        assert!(!menu.is_showing());
+        assert_eq!(controller.selection(), initial);
+        send(&mut runtime, 1120, 2, Touch, Cancel, 112.);
+        assert!(!menu.is_showing());
+
+        send(&mut runtime, 1200, 3, Touch, Down, 112.);
+        tick(&mut runtime, 1710);
+        assert!(!menu.is_showing());
+        assert_eq!(controller.selection(), initial);
+        send(&mut runtime, 1720, 3, Touch, Up, 112.);
+        assert_eq!(menu.is_showing(), overlay_preexists);
+        assert_eq!(runtime.focused_element(), Some(field));
+        assert_eq!(controller.selection(), initial);
+        assert!(changes.borrow().is_empty());
+    }
+}

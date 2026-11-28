@@ -47,9 +47,16 @@ pub struct TextSelectionGestureCallbacks {
 /// The retained editor owns the policy, so adding it does not add an extra
 /// node or layout pass. Use [TextSelectionGestureDetector] to supply custom
 /// gesture handlers instead of the standard policy.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct TextSelectionGestureDetectorBuilder {
     force_press_enabled: bool,
+    selection_enabled: bool,
+}
+
+impl Default for TextSelectionGestureDetectorBuilder {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl TextSelectionGestureDetectorBuilder {
@@ -57,6 +64,7 @@ impl TextSelectionGestureDetectorBuilder {
     pub const fn new() -> Self {
         Self {
             force_press_enabled: false,
+            selection_enabled: true,
         }
     }
 
@@ -68,12 +76,22 @@ impl TextSelectionGestureDetectorBuilder {
         self
     }
 
+    /// Whether the builder may change the selection from tap, drag and
+    /// long-press gestures. Turning this off still allows a held touch
+    /// to request the toolbar on release, and does not disable keyboard
+    /// selection or programmatic selection.
+    #[must_use]
+    pub const fn selection_enabled(mut self, enabled: bool) -> Self {
+        self.selection_enabled = enabled;
+        self
+    }
+
     /// Uses the editor's renderer pointer policy to arbitrate between the
     /// renderer tap and the builder's tap-and-drag detector. An editor with
     /// `renderer_ignores_pointer(true)` gives the builder sole ownership.
     #[must_use]
     pub fn build_gesture_detector(self, editor: EditableText) -> EditableText {
-        editor.with_selection_gesture_builder(self.force_press_enabled)
+        editor.with_selection_gesture_builder(self.force_press_enabled, self.selection_enabled)
     }
 }
 

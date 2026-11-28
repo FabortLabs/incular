@@ -138,3 +138,16 @@ The two authored pinned variants use a real editor. Force starts on
 does not change the value, and the toolbar stays available. The native
 test reproduces this sequence to distinguish the last pressure position
 from the coordinate of Up. The authored variants add no original count.
+
+## Selection-disabled builder
+
+Pinned :1189 and :1204 passed. Disabling the builder's selection policy
+does not disable editor keyboard selection. Mouse drag leaves the
+selection and callbacks untouched. A held touch requests the toolbar
+only on release, not on start, move or cancellation. A mounted
+EditableText with an already valid initial caret may not yet have
+a selection overlay, in which case requesting the toolbar does not
+create or open it. If focus initialized an unset caret, the real menu
+opens on release without changing the caret or producing a synthetic
+selection callback. Both overlay states passed the authored pinned
+probe and the focused native suite with the pinned Ahem asset.
