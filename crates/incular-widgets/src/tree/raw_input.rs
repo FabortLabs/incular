@@ -270,7 +270,24 @@ impl WidgetTree {
         // A delayed frame may cover more than one deadline. Visiting in hit
         // order could give a later hold priority over an earlier tap.
         due.sort_by_key(|deadline| deadline.when);
-        for RawGestureDeadline { when, key, member, element, recognizer, pointer } in due {
+        let mut previous_cutoff = None;
+        for RawGestureDeadline {
+            when,
+            key,
+            member,
+            element,
+            recognizer,
+            pointer,
+        } in due
+        {
+            // Raw factories and mounted GestureDetectors share an arena.
+            // Publish the mounted timers due by this raw deadline before
+            // it can retire their contenders. A frame can cross both the
+            // 100 ms tap-down and the 500 ms long-press deadline.
+            if previous_cutoff != Some(when) {
+                self.pump_mounted_pointer_timers(when);
+                previous_cutoff = Some(when);
+            }
             let disposition = self.input.gesture_arena.disposition(key, member);
             if !matches!(disposition, Some(GestureDisposition::Pending | GestureDisposition::Accepted)) {
                 continue;

@@ -2224,10 +2224,14 @@ impl WidgetTree {
     /// waits on a deadline, so the runtime keeps requesting frames until
     /// the press ends or the deadline fires.
     pub fn pump_gesture_timers(&mut self, now: Instant) -> bool {
+        let raw_pending = self.pump_raw_gesture_timers(now);
+        self.pump_mounted_pointer_timers(now) || raw_pending
+    }
+
+    pub(super) fn pump_mounted_pointer_timers(&mut self, now: Instant) -> bool {
         self.flush_single_tap_deadlines(now);
         let keys: Vec<GestureArenaKey> = self.input.active_gestures.keys().copied().collect();
-        let mut pending = self.pump_raw_gesture_timers(now)
-            || !self.input.deferred_single_taps.is_empty();
+        let mut pending = !self.input.deferred_single_taps.is_empty();
         for key in keys {
             let dispositions = self.input.gesture_arena.entries(key);
             let mut accepts = Vec::new();

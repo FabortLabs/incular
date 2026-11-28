@@ -20,3 +20,21 @@ press and release metadata for each variant.
 
 All four focused native tests passed. This backfills existing behavior;
 no gesture production code needed changing for these cases.
+
+## Pressure, held buttons, and shared timer ordering
+
+The pinned registrations at :343, :478, :540, :582, :671, and :742
+passed, including all three button variants in the tap-deadline and
+long-press release cases (10 original runs). The native scenes attach
+actual raw recognizer factories and use physical pointer metadata.
+A force press starts above 0.4, updates through a pressure dip, peaks
+above 0.85 once, and ends on release. It cannot take the arena after a
+long press or a horizontal drag wins. Primary and secondary holds stay
+independent, and raw long-press up waits for release on all three buttons.
+
+Before the fix, a delayed 500ms frame processed the raw hold first,
+discarding the mounted tap's already-due 100ms down callback and its
+subsequent cancellation. Mounted timers now advance through each due raw
+cutoff before the later raw recognizer can end that contention. The
+mounted control checks the 50ms, 100ms, and 500ms branches for each
+button. Five native press tests and 10 nearby raw semantics tests passed.
