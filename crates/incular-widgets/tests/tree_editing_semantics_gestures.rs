@@ -31,11 +31,16 @@ fn selectable_text_drag_uses_cached_parley_layout_and_copies_across_widgets() {
                     TextStyle::default(),
                     TextAlign::Start,
                 ),
-                Widget::selectable_text_styled(
-                    "עברית mixed 世界",
-                    TextStyle::default(),
-                    TextAlign::Start,
-                ),
+                Directionality::new(
+                    TextDirection::Rtl,
+                    Widget::selectable_text_styled(
+                        "עברית mixed 世界",
+                        TextStyle::default(),
+                        TextAlign::Start,
+                    )
+                    .with_key("rtl"),
+                )
+                .into(),
             ])
             .into(),
         ))
@@ -45,20 +50,24 @@ fn selectable_text_drag_uses_cached_parley_layout_and_copies_across_widgets() {
     let column = tree.children(area).unwrap()[0];
     let labels = tree.children(column).unwrap();
     let first = labels[0];
-    let second = labels[1];
+    let second = tree
+        .element_with_key(&"rtl".into())
+        .expect("mounted RTL label");
     let first_origin = tree.element_bounds(first).unwrap().origin;
     let second_origin = tree.element_bounds(second).unwrap().origin;
     assert!(tree.selectable_text_set_selection(first, first_origin, false));
-    // Overflow clicks resolve to the nearest caret. The second label is
-    // RTL-base, so its visual end is the far left and the nearest caret
-    // there is byte 11; the paragraph-final byte shares its only visual
-    // point with that boundary and stays reachable by keyboard motion.
-    assert!(tree.selectable_text_set_selection(
-        second,
-        second_origin + Offset::new(-10_000., 0.),
-        true,
-    ));
-    assert_eq!(controller.selected_text(), "Latin caféעברית ");
+    // Use a shaped RTL caret within the first word. The outside-left edge
+    // of the mixed-bidi line is not a portable proxy for that caret.
+    let layout = tree.text_layout(tree.render_id(second).unwrap()).unwrap();
+    let line = &layout.lines[0];
+    let end = "עבר".len();
+    let [(left, _)] = line.selection_spans(0, end)[..] else {
+        panic!("the Hebrew prefix should be one shaped run");
+    };
+    let caret = second_origin + Offset::new(left, line.top + line.height / 2.);
+    assert_eq!(tree.selectable_text_position_at(second, caret), Some(end));
+    assert!(tree.selectable_text_set_selection(second, caret, true));
+    assert_eq!(controller.selected_text(), "Latin caféעבר");
     let before = tree.text_diagnostics().layouts_requested;
     let _ = tree.paint();
     assert_eq!(tree.text_diagnostics().layouts_requested, before);
@@ -147,7 +156,10 @@ fn text_editing_restoration_round_trips_committed_text_and_selection_only() {
         scope.get_json(&key),
         Some(json!({
             "text": "sβeed",
-            "selection": { "base": 3, "extent": 3 },
+            "selection": {
+                "base": 3, "extent": 3, "affinity": "downstream",
+                "isDirectional": false, "isSet": true
+            },
         }))
     );
 

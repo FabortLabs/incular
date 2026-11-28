@@ -16,3 +16,9 @@ actions through the retained accessibility runtime.
   returning a complete fresh sequence each time.
 
 All five exact native cases passed.
+
+The adjacent 24-case editing/semantics target is green as well. Its
+older mixed-bidi fixture now chooses a measured RTL caret inside its
+intended Hebrew prefix instead of assuming a remote x coordinate lands
+on that character. The restoration fixture checks the existing complete
+selection metadata as well as verifying preedit is not persisted.
