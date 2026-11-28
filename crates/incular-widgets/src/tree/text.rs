@@ -1909,8 +1909,44 @@ impl WidgetTree {
     ) -> Option<ElementId> {
         let area = self.selection_area_ancestor(current)?;
         let target = self.selectable_pointer_drag_target(area, current, hit, point);
+        let target = self.selectable_inline_drag_edge(area, target, point).unwrap_or(target);
         self.selectable_text_set_selection(target, point, true)
             .then_some(target)
+    }
+
+    /// A point at the painted edge of a mixed paragraph may hit the outer
+    /// render box even though its first or last *selectable* is an inline
+    /// child. Use that child at the outer boundary before clamping to the
+    /// nearest literal fragment, which would otherwise omit its text.
+    fn selectable_inline_drag_edge(
+        &self,
+        area: ElementId,
+        target: ElementId,
+        point: Offset,
+    ) -> Option<ElementId> {
+        let element = self.elements.get(target.0)?;
+        let WidgetKind::Text { text, inline: Some(_), .. } = element.widget.kind() else {
+            return None;
+        };
+        if !text.starts_with('\u{fffc}') && !text.ends_with('\u{fffc}') {
+            return None;
+        }
+        let byte = self.selectable_text_affinity_at(target, point, true)?.0;
+        let members = self.selection_paint_order.get(&area)?;
+        let mut literal = members.iter().filter(|member| member.element == target);
+        let first = literal.next()?;
+        let last = literal.next_back().unwrap_or(first);
+        let belongs_to_target = |member: &&SelectionMember| {
+            member.element == target || self.is_ancestor(target, member.element)
+        };
+        let member = if byte < first.range.start {
+            members.iter().find(belongs_to_target)
+        } else if byte > last.range.end {
+            members.iter().rfind(belongs_to_target)
+        } else {
+            None
+        }?;
+        (member.element != target).then_some(member.element)
     }
 
     /// Extends a long-press drag from the original selected word while

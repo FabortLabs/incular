@@ -4620,7 +4620,7 @@ impl WidgetTree {
     }
 
     /// Whether `ancestor` is a strict ancestor of `element`.
-    fn is_ancestor(&self, ancestor: ElementId, element: ElementId) -> bool {
+    pub(super) fn is_ancestor(&self, ancestor: ElementId, element: ElementId) -> bool {
         let mut current = self.parent(element);
         while let Some(parent) = current {
             if parent == ancestor {

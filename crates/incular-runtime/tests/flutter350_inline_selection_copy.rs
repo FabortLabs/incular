@@ -2659,3 +2659,57 @@ fn double_click_drag_across_a_line_break_into_an_inline_widget_does_not_panic() 
         assert!(!paragraph_selections(&scene, "inner").is_empty(), "{platform:?}");
     }
 }
+
+#[test]
+fn reverse_mouse_drag_from_paragraph_corners_selects_all_nested_inline_fragments() {
+    use incular_config::TargetPlatform;
+    use incular_widgets::Column;
+
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Ios,
+        TargetPlatform::Linux,
+        TargetPlatform::MacOs,
+        TargetPlatform::Windows,
+    ] {
+        let labels = (1..=5).map(|index| {
+            let span = TextSpan::empty()
+                .child(WidgetSpan::new(1))
+                .child(TextSpan::new(format!("Item {index}")));
+            let inline_label = Widget::from(Text::new(format!("{index}. ")))
+                .with_key(format!("inner-{index}").as_str());
+            Widget::from(RichParagraph::new(RichText::new(span)).child(1, inline_label))
+                .with_key(format!("outer-{index}").as_str())
+        });
+        let mut scene = ParagraphScene::new(TextShortcutPlatform::Linux, Column::new(labels));
+        scene.runtime.set_text_target_platform(platform);
+        let bounds = |scene: &ParagraphScene, key: &str| {
+            let tree = scene.runtime.tree();
+            tree.element_bounds(tree.element_with_key(&key.into()).unwrap()).unwrap()
+        };
+        let lower = bounds(&scene, "outer-5");
+        let start = lower.origin + Offset::new(lower.size.width, lower.size.height);
+        let end = bounds(&scene, "outer-1").origin;
+        scene.mouse(PointerPhase::Down, start);
+        scene.frame();
+        scene.mouse(PointerPhase::Move, end);
+        scene.frame();
+        scene.mouse(PointerPhase::Up, end);
+        scene.frame();
+        for index in 1..=5 {
+            assert_eq!(
+                paragraph_selections(&scene, &format!("inner-{index}")),
+                [incular_text::TextSelection::new(3, 0)],
+                "{platform:?}: inner {index}",
+            );
+            let placeholder = '\u{fffc}'.len_utf8();
+            assert_eq!(
+                paragraph_selections(&scene, &format!("outer-{index}")),
+                [incular_text::TextSelection::new(placeholder + 6, placeholder)],
+                "{platform:?}: outer {index}",
+            );
+        }
+        assert_eq!(scene.controller.selected_text(), "1. Item 12. Item 23. Item 34. Item 45. Item 5");
+    }
+}

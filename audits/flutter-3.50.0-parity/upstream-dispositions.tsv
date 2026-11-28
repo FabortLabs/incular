@@ -4983,3 +4983,4 @@ packages/flutter/test/widgets/selectable_region_test.dart	1733	RenderParagraph s
 packages/flutter/test/widgets/selectable_region_test.dart	3876	mouse selection can handle widget span	paired-match	upstream-selectable-inline-mouse-drag.md
 packages/flutter/test/widgets/selectable_region_test.dart	3927	double click + drag mouse selection can handle widget span	paired-match	upstream-selectable-inline-mouse-drag.md
 packages/flutter/test/widgets/selectable_region_test.dart	3983	double click + drag mouse selection can handle widget span - multiline	paired-match	upstream-selectable-inline-mouse-drag.md
+packages/flutter/test/widgets/selectable_region_test.dart	6810	selects backwards across multiple Text widgets and WidgetSpans via mouse drag	paired-match	upstream-selectable-inline-corner-drag.md
