@@ -171,7 +171,7 @@ pub use app_shell::{
 };
 pub use asset_bundle::DefaultAssetBundle;
 pub use async_builders::{
-    AsyncSnapshot, AsyncWidgetBuilder, ConnectionState, FutureBuilder, StreamBuilder,
+    AsyncSnapshot, AsyncSnapshotDataError, AsyncWidgetBuilder, ConnectionState, FutureBuilder, StreamBuilder,
     StreamBuilderBase, StreamEvent, UiCompleter, UiFuture, UiStream, UiStreamController,
     UiStreamSubscription,
 };

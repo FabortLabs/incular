@@ -34,13 +34,23 @@ pub enum ConnectionState {
 }
 
 /// Flutter's `AsyncSnapshot`: the latest interaction with a future or
-/// stream. Data and error are exclusive except across a reconnection, where
-/// [`AsyncSnapshot::in_state`] keeps the previous one.
+/// stream. A reconnection changes the connection state while
+/// [`AsyncSnapshot::in_state`] keeps the previous data or error.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AsyncSnapshot<T, E> {
     pub connection_state: ConnectionState,
     pub data: Option<T>,
     pub error: Option<E>,
+    stack_trace: Option<Rc<str>>,
+}
+
+/// Why a snapshot cannot supply data. A computation failure retains the
+/// original error and its trace; a snapshot that has not produced any data
+/// is a separate case.
+#[derive(Debug, PartialEq, Eq)]
+pub enum AsyncSnapshotDataError<'a, E> {
+    Failed { error: &'a E, stack_trace: &'a str },
+    MissingData,
 }
 
 impl<T, E> AsyncSnapshot<T, E> {
@@ -51,6 +61,7 @@ impl<T, E> AsyncSnapshot<T, E> {
             connection_state: ConnectionState::None,
             data: None,
             error: None,
+            stack_trace: None,
         }
     }
 
@@ -61,6 +72,7 @@ impl<T, E> AsyncSnapshot<T, E> {
             connection_state: ConnectionState::Waiting,
             data: None,
             error: None,
+            stack_trace: None,
         }
     }
 
@@ -70,6 +82,7 @@ impl<T, E> AsyncSnapshot<T, E> {
             connection_state,
             data: Some(data),
             error: None,
+            stack_trace: None,
         }
     }
 
@@ -79,6 +92,44 @@ impl<T, E> AsyncSnapshot<T, E> {
             connection_state,
             data: None,
             error: Some(error),
+            stack_trace: None,
+        }
+    }
+
+    /// Records the caller's stack trace without replacing the typed error.
+    #[must_use]
+    pub fn with_error_and_stack_trace(
+        connection_state: ConnectionState,
+        error: E,
+        stack_trace: impl Into<Rc<str>>,
+    ) -> Self {
+        Self {
+            stack_trace: Some(stack_trace.into()),
+            ..Self::with_error(connection_state, error)
+        }
+    }
+
+    /// No trace for a data or empty snapshot; errors without a supplied
+    /// trace have an empty trace, like Flutter's `StackTrace.empty`.
+    #[must_use]
+    pub fn stack_trace(&self) -> Option<&str> {
+        self.error
+            .as_ref()
+            .map(|_| self.stack_trace.as_deref().unwrap_or_default())
+    }
+
+    /// Returns the present data, or reports the original failure and trace
+    /// without replacing either with the caller's stack.
+    pub fn require_data(&self) -> Result<&T, AsyncSnapshotDataError<'_, E>> {
+        if let Some(data) = &self.data {
+            return Ok(data);
+        }
+        match &self.error {
+            Some(error) => Err(AsyncSnapshotDataError::Failed {
+                error,
+                stack_trace: self.stack_trace.as_deref().unwrap_or_default(),
+            }),
+            None => Err(AsyncSnapshotDataError::MissingData),
         }
     }
 

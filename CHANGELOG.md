@@ -14,6 +14,11 @@ a version and date when publishing.
   exhaustive match on `FlutterTextInputClientEvent` must handle the new
   closure, focus, selector, autocorrection and toolbar variants.
 
+- `AsyncSnapshot::require_data` distinguishes a missing value from a failed
+  computation and retains an explicitly supplied stack trace. Construct
+  snapshots with `nothing`, `waiting`, `with_data` or the error constructors
+  instead of a struct literal.
+
 ### Changed
 
 - A raw obscured editor must be single-line. Mounting or updating an

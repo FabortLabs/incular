@@ -1,13 +1,83 @@
 //! Flutter's `FutureBuilder` and `StreamBuilder` (`widgets/async.dart`):
 //! the snapshot each build receives as the source completes or emits.
 
+use std::rc::Rc;
+
 use incular_config::Constraints;
 use incular_core::{Color, Size};
 use incular_widgets::internal::{ElementId, WidgetTree};
 use incular_widgets::{
-    AsyncSnapshot, ConnectionState, FutureBuilder, StreamBuilder, UiFuture, UiStreamController,
-    Widget,
+    AsyncSnapshot, AsyncSnapshotDataError, ConnectionState, FutureBuilder, StreamBuilder, UiFuture,
+    UiStreamController, Widget,
 };
+
+#[test]
+fn snapshot_require_data_borrows_the_original_error_and_stack_trace() {
+    let original_trace: Rc<str> = Rc::from("original caller -> async completion");
+    let original_error = Rc::new("boom");
+    let snapshot = AsyncSnapshot::<&str, _>::with_error_and_stack_trace(
+        ConnectionState::Done,
+        original_error.clone(),
+        original_trace.clone(),
+    );
+    let Err(AsyncSnapshotDataError::Failed { error, stack_trace }) = snapshot.require_data() else {
+        panic!("expected the original computation failure");
+    };
+    assert!(Rc::ptr_eq(error, &original_error));
+    assert!(std::ptr::eq(stack_trace, original_trace.as_ref()));
+
+    let pending = snapshot.in_state(ConnectionState::Waiting);
+    assert_eq!(pending.connection_state, ConnectionState::Waiting);
+    assert!(std::ptr::eq(
+        pending.stack_trace().unwrap(),
+        original_trace.as_ref()
+    ));
+}
+
+#[test]
+fn snapshot_require_data_returns_data_when_present() {
+    let snapshot = AsyncSnapshot::<_, &str>::with_data(ConnectionState::Done, "hello");
+    assert_eq!(snapshot.require_data(), Ok(&"hello"));
+    assert_eq!(snapshot.stack_trace(), None);
+}
+
+#[test]
+fn snapshot_require_data_distinguishes_failure_from_missing_data() {
+    let snapshot = AsyncSnapshot::<&str, _>::with_error(ConnectionState::Done, "error");
+    assert_eq!(
+        snapshot.require_data(),
+        Err(AsyncSnapshotDataError::Failed {
+            error: &"error",
+            stack_trace: "",
+        })
+    );
+    assert_eq!(
+        AsyncSnapshot::<&str, &str>::nothing().require_data(),
+        Err(AsyncSnapshotDataError::MissingData)
+    );
+}
+
+#[test]
+fn empty_snapshots_have_distinct_states_but_no_data_error_or_trace() {
+    for (snapshot, state) in [
+        (AsyncSnapshot::<u8, u8>::nothing(), ConnectionState::None),
+        (AsyncSnapshot::waiting(), ConnectionState::Waiting),
+    ] {
+        assert_eq!(snapshot.connection_state, state);
+        assert_eq!(snapshot.data, None);
+        assert_eq!(snapshot.error, None);
+        assert_eq!(snapshot.stack_trace(), None);
+    }
+}
+
+#[test]
+fn errors_without_a_trace_have_a_stable_empty_trace() {
+    let error = Rc::new("shared error");
+    let first = AsyncSnapshot::<u8, _>::with_error(ConnectionState::Done, error.clone());
+    let second = AsyncSnapshot::<u8, _>::with_error(ConnectionState::Done, error);
+    assert_eq!(first, second);
+    assert_eq!(first.stack_trace(), Some(""));
+}
 
 /// Encodes a snapshot as a box: the width is the data, or 100 plus the
 /// error, and the height the connection state.

@@ -300,7 +300,7 @@ pub mod prelude {
         AnimatedPhysicalModel, AnimatedPositioned, AnimatedPositionedDirectional,
         AnimatedRemovedItemBuilder, AnimatedRotation, AnimatedScale, AnimatedSize, AnimatedSlide,
         AnimatedSwitcher, AnimatedTransitionBuilder, AnnotatedRegion, ApplicationBootstrapHost,
-        ApplicationBootstrapOptions, ApplicationBootstrapSpec, AspectRatio, AsyncSnapshot,
+        ApplicationBootstrapOptions, ApplicationBootstrapSpec, AspectRatio, AsyncSnapshot, AsyncSnapshotDataError,
         AsyncWidgetBuilder, AutocompleteHighlightedOption, AutofillContextAction, AutofillGroup,
         AutomaticKeepAlive, AutomaticKeepAliveClient, AutomaticKeepAliveClientController,
         AutovalidateMode, AuxiliaryViewError, AuxiliaryViewHandle, AuxiliaryViewHost,

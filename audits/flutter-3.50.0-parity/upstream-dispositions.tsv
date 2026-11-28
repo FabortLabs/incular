@@ -4809,3 +4809,9 @@ packages/flutter/test/rendering/repaint_boundary_test.dart	47	Framework creates 
 packages/flutter/test/rendering/repaint_boundary_test.dart	54	Framework does not create an OffsetLayer for a non-repaint boundary	paired-match	upstream-repaint-boundary-updates.md#independent-compositing-layers
 packages/flutter/test/rendering/repaint_boundary_test.dart	61	Framework allows a non-repaint boundary to create own layer	paired-match	upstream-repaint-boundary-updates.md#independent-compositing-layers
 packages/flutter/test/rendering/repaint_boundary_test.dart	68	Framework ensures repaint boundary layer is not overwritten	reference-ran-incular-open	upstream-repaint-boundary-updates.md#independent-compositing-layers
+packages/flutter/test/widgets/async_test.dart	17	requiring data preserves the stackTrace	paired-match	upstream-async-builder-snapshots.md
+packages/flutter/test/widgets/async_test.dart	31	requiring data succeeds if data is present	paired-match	upstream-async-builder-snapshots.md
+packages/flutter/test/widgets/async_test.dart	37	requiring data fails if there is an error	paired-match	upstream-async-builder-snapshots.md
+packages/flutter/test/widgets/async_test.dart	43	requiring data fails if snapshot has neither data nor error	paired-match	upstream-async-builder-snapshots.md
+packages/flutter/test/widgets/async_test.dart	46	AsyncSnapshot basic constructors	paired-match	upstream-async-builder-snapshots.md
+packages/flutter/test/widgets/async_test.dart	56	withError uses empty stack trace if no stack trace is specified	paired-match	upstream-async-builder-snapshots.md
