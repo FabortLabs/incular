@@ -144,6 +144,12 @@ impl Visibility {
     }
 
     fn into_widget(self, report_visibility: bool, inherited_ticker: bool) -> Widget {
+        // Check the completed descriptor rather than prescribing an order
+        // for the builder setters. Visibility itself may still be true.
+        debug_assert!(
+            !self.maintain_focusability || self.maintain_state,
+            "Visibility maintain_focusability requires maintain_state",
+        );
         let replaces = !self.visible
             && !(self.maintain_state
                 || self.maintain_size

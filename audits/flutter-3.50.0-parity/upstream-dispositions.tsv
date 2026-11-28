@@ -161,7 +161,7 @@ packages/flutter/test/widgets/visibility_test.dart	507	Visibility does not force
 packages/flutter/test/widgets/visibility_test.dart	525	SliverVisibility does not force compositing when visible and maintain*	partial-match	upstream-clip-visibility-focus.md#visibility-ancestor-scope-and-owned-focus
 packages/flutter/test/widgets/visibility_test.dart	555	Visibility.of returns correct value	paired-match	upstream-clip-visibility-focus.md#visibility-ancestor-scope-and-owned-focus
 packages/flutter/test/widgets/visibility_test.dart	578	Visibility.of works when multiple Visibility widgets are in hierarchy	paired-match	upstream-clip-visibility-focus.md#visibility-ancestor-scope-and-owned-focus
-packages/flutter/test/widgets/visibility_test.dart	625	Visibility does not crash at zero area	partial-match	upstream-clip-visibility-focus.md
+packages/flutter/test/widgets/visibility_test.dart	625	Visibility does not crash at zero area	paired-match	upstream-clip-visibility-focus.md#visibility-focus-state-prerequisite-and-zero-physical-size
 packages/flutter/test/widgets/tap_region_test.dart	39	TapRegionSurface detects outside tap down events	paired-match	upstream-tap-absorber-delta-and-raw-image.md#primary-down-cancel-and-empty-hit-regions
 packages/flutter/test/widgets/tap_region_test.dart	113	TapRegionSurface detects outside tap up events	paired-match	upstream-tap-absorber-delta-and-raw-image.md
 packages/flutter/test/widgets/tap_region_test.dart	179	TapRegionSurface consumes outside taps when asked	paired-match	upstream-tap-absorber-delta-and-raw-image.md
@@ -4780,3 +4780,4 @@ packages/flutter/test/rendering/box_test.dart	316	Flex and padding	paired-match	
 packages/flutter/test/rendering/box_test.dart	349	should not have a 0 sized colored Box	partial-match	upstream-render-box-constraints.md
 packages/flutter/test/rendering/box_test.dart	433	UnconstrainedBox handles vertical overflow	paired-match	upstream-render-box-constraints.md
 packages/flutter/test/rendering/box_test.dart	450	UnconstrainedBox handles horizontal overflow	paired-match	upstream-render-box-constraints.md
+packages/flutter/test/widgets/visibility_test.dart	495	Visibility throws assertion error if maintainFocusability is true without maintainState	paired-match	upstream-clip-visibility-focus.md#visibility-focus-state-prerequisite-and-zero-physical-size

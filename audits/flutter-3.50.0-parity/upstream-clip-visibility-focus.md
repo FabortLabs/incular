@@ -207,3 +207,15 @@ can hand off while the combined value stays false, without an extra
 reader build. A core regression confirms watcher cleanup on detach.
 These focused controls cover the ticker-mode subcase, not the full :33
 matrix.
+
+## Visibility focus-state prerequisite and zero physical size
+
+Pinned :495 and :625 both pass. In a debug build the assembled
+Visibility descriptor now rejects maintaining focusability without
+retaining the child state, even when initially visible; the builder
+can set the two valid options in either order. The visible
+Placeholder case receives an actual zero-size host metrics event
+and takes the native view's logical constraints. It lays out at
+zero and keeps the original element when resized to a nonzero,
+scaled host view. The older constraint-only control remains as an
+additional check.
