@@ -4956,9 +4956,10 @@ impl Runtime {
         // action can take them without moving or editing that field.
         if let Some(focused) = self.focused.filter(|&id| !self.tree.is_text_field(id))
             && let Some(intent @ (TextIntent::ExtendToNextWordBoundary { .. }
-                | TextIntent::ExtendToLineBreak { .. })) = intent
+                | TextIntent::ExtendToLineBreak { .. }
+                | TextIntent::Copy | TextIntent::Cut | TextIntent::Paste)) = intent
         {
-            match self.override_text_motion_action(focused, intent) {
+            match self.override_default_text_action(focused, intent) {
                 KeyEventResult::Handled => {
                     self.frame_requested = true;
                     return true;
@@ -4981,10 +4982,9 @@ impl Runtime {
         let Some(controller) = self.tree.text_controller(field) else {
             return false;
         };
-        // Flutter's default movement actions are overridable from the focused
-        // context, whether the key binding is custom or built-in.
+        // Default editing actions can be overridden from the focused context.
         if let Some(intent) = intent {
-            match self.override_text_motion_action(field, intent) {
+            match self.override_default_text_action(field, intent) {
                 KeyEventResult::Handled => {
                     self.frame_requested = true;
                     return true;
@@ -5362,7 +5362,7 @@ impl Runtime {
                 self.dismiss_transients(incular_widgets::TransientDismissReason::Escape);
             }
             SelectorIntent::Edit(intent) => {
-                let overridden = self.override_text_motion_action(field, intent);
+                let overridden = self.override_default_text_action(field, intent);
                 if overridden != KeyEventResult::Ignored {
                     self.frame_requested |= overridden == KeyEventResult::Handled;
                     return;

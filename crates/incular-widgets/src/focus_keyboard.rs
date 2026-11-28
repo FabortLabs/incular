@@ -999,6 +999,39 @@ impl ExtendSelectionToLineBreakIntent {
     }
 }
 
+/// Requests copying the current selection, or cutting it after the
+/// clipboard write succeeds.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct CopySelectionTextIntent {
+    pub cause: incular_text::SelectionChangedCause,
+    pub collapse_selection: bool,
+}
+
+impl CopySelectionTextIntent {
+    pub const COPY: Self = Self {
+        cause: incular_text::SelectionChangedCause::Keyboard,
+        collapse_selection: false,
+    };
+
+    #[must_use]
+    pub const fn cut(cause: incular_text::SelectionChangedCause) -> Self {
+        Self { cause, collapse_selection: true }
+    }
+}
+
+/// Requests pasting clipboard text into the current selection.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct PasteTextIntent {
+    pub cause: incular_text::SelectionChangedCause,
+}
+
+impl PasteTextIntent {
+    #[must_use]
+    pub const fn new(cause: incular_text::SelectionChangedCause) -> Self {
+        Self { cause }
+    }
+}
+
 /// Built-in typed actions whose default implementation needs the runtime.
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

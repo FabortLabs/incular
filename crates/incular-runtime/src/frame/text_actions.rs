@@ -382,22 +382,37 @@ impl Runtime {
         true
     }
 
-    pub(super) fn override_text_motion_action(
+    pub(super) fn override_default_text_action(
         &self,
         focused: ElementId,
         intent: TextIntent,
     ) -> incular_widgets::KeyEventResult {
         use incular_widgets::{
-            ExtendSelectionByCharacterIntent, ExtendSelectionToLineBreakIntent,
-            ExtendSelectionToNextWordBoundaryIntent, KeyEventResult,
+            CopySelectionTextIntent, ExtendSelectionByCharacterIntent, ExtendSelectionToLineBreakIntent,
+            ExtendSelectionToNextWordBoundaryIntent, KeyEventResult, PasteTextIntent,
         };
         match intent {
-            TextIntent::ExtendByCharacter { forward, collapse } => self.tree
-                .dispatch_default_keyboard_intent(focused, ExtendSelectionByCharacterIntent::new(forward, collapse)),
-            TextIntent::ExtendToNextWordBoundary { forward, collapse } => self.tree
-                .dispatch_default_keyboard_intent(focused, ExtendSelectionToNextWordBoundaryIntent::new(forward, collapse)),
-            TextIntent::ExtendToLineBreak { forward, collapse, continues_at_wrap } => self.tree
-                .dispatch_default_keyboard_intent(focused, ExtendSelectionToLineBreakIntent::new(forward, collapse, continues_at_wrap)),
+            TextIntent::ExtendByCharacter { forward, collapse } => self.tree.dispatch_default_keyboard_intent(
+                focused,
+                ExtendSelectionByCharacterIntent::new(forward, collapse),
+            ),
+            TextIntent::ExtendToNextWordBoundary { forward, collapse } => self.tree.dispatch_default_keyboard_intent(
+                focused,
+                ExtendSelectionToNextWordBoundaryIntent::new(forward, collapse),
+            ),
+            TextIntent::ExtendToLineBreak { forward, collapse, continues_at_wrap } => self.tree.dispatch_default_keyboard_intent(
+                focused,
+                ExtendSelectionToLineBreakIntent::new(forward, collapse, continues_at_wrap),
+            ),
+            TextIntent::Copy => self.tree.dispatch_default_keyboard_intent(focused, CopySelectionTextIntent::COPY),
+            TextIntent::Cut => self.tree.dispatch_default_keyboard_intent(
+                focused,
+                CopySelectionTextIntent::cut(SelectionChangedCause::Keyboard),
+            ),
+            TextIntent::Paste => self.tree.dispatch_default_keyboard_intent(
+                focused,
+                PasteTextIntent::new(SelectionChangedCause::Keyboard),
+            ),
             _ => KeyEventResult::Ignored,
         }
     }

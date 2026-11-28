@@ -4760,3 +4760,5 @@ packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	384	line 
 packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	409	line modifier + arrowRight	paired-match	upstream-apple-ime-shortcuts.md#focus-belongs-to-the-ancestor-not-the-editor
 packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	434	word modifier + arrow key movement	paired-match	upstream-apple-ime-shortcuts.md#focus-belongs-to-the-ancestor-not-the-editor
 packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	482	line modifier + arrow key movement	paired-match	upstream-apple-ime-shortcuts.md#focus-belongs-to-the-ancestor-not-the-editor
+packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	1123	Clipboard shortcuts (Xerox/Apple)	paired-match	upstream-default-clipboard-actions.md
+packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	1168	Clipboard shortcuts (IBM CUA)	paired-match	upstream-default-clipboard-actions.md
