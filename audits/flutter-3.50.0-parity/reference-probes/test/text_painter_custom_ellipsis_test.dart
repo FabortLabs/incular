@@ -32,4 +32,27 @@ void main() {
     expect(painter.computeLineMetrics(), hasLength(2));
     painter.dispose();
   });
+
+  testWidgets('a capped multi-line marker still permits intrinsic word breaks', (
+    tester,
+  ) async {
+    final painter = TextPainter(
+      text: const TextSpan(
+        text: 'X X X X X',
+        style: TextStyle(inherit: false, fontSize: 10, fontFamily: 'Ahem'),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 2,
+      ellipsis: 'ee',
+    );
+    painter.layout();
+    expect(painter.minIntrinsicWidth, closeTo(10, 0.001));
+    expect(painter.maxIntrinsicWidth, closeTo(90, 0.001));
+    painter.layout(maxWidth: 35);
+    expect(painter.didExceedMaxLines, isTrue);
+    expect(painter.minIntrinsicWidth, closeTo(10, 0.001));
+    expect(painter.maxIntrinsicWidth, closeTo(90, 0.001));
+    painter.dispose();
+  });
+
 }

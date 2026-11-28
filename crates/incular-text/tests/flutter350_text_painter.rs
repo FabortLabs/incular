@@ -2271,3 +2271,27 @@ fn an_unpaintable_marker_keeps_first_source_cluster_carets() {
         }
     }
 }
+
+#[test]
+fn capped_multiline_ellipsis_still_permits_intrinsic_word_breaks() {
+    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
+        return;
+    };
+    let mut engine = TextEngine::new();
+    assert!(engine.register_font_bytes_as("Ahem Capped Marker", std::fs::read(path).unwrap()));
+    let style = TextStyle::default()
+        .font_family("Ahem Capped Marker")
+        .font_size(10.);
+    let mut painter = painter(TextSpan::new("X X X X X").style(style), TextDirection::Ltr);
+    painter.set_max_lines(Some(2)).unwrap();
+    painter.set_ellipsis(Some("ee".to_owned())).unwrap();
+    for width in [f32::INFINITY, 35.] {
+        painter.layout_with_engine(&mut engine, 0., width).unwrap();
+        assert!(
+            (painter.min_intrinsic_width().unwrap() - 10.).abs() < 0.001,
+            "width {width}"
+        );
+        assert!((painter.max_intrinsic_width().unwrap() - 90.).abs() < 0.001);
+        assert_eq!(painter.did_exceed_max_lines().unwrap(), width.is_finite());
+    }
+}

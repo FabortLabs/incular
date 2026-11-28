@@ -59,3 +59,11 @@ hit-test geometry, not a visible glyph or selection box. Four positions
 match for each width/direction combination both on a single line and
 after an earlier hard line break. The pinned probe and 66 focused
 native tests passed.
+
+A capped multiline painter is not subject to the uncapped ellipsis
+intrinsic-width rule. The pinned example with two lines, marker `ee`,
+and `X X X X X` reports 10/90 before and after constraining width to
+35; only the finite layout overflows. The [pinned SkParagraph
+implementation](https://raw.githubusercontent.com/google/skia/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/modules/skparagraph/src/ParagraphImpl.cpp#L205-L220)
+confirms why the single-line and uncapped cases differ. Both reference
+probes and 67 focused native cases passed.

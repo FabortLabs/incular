@@ -1054,8 +1054,9 @@ impl TextPainter {
         };
         // Width-only static queries do not need a second shaping pass.
         let min_intrinsic_width = measure_min_intrinsic.then(|| {
-            if self.max_lines == Some(1) || self.ellipsis.is_some() {
-                // Single-line or ellipsized paragraphs use the full intrinsic width.
+            if self.max_lines == Some(1) || (self.max_lines.is_none() && self.ellipsis.is_some()) {
+                // A single line or an uncapped ellipsis cannot take soft
+                // breaks. A capped multiline ellipsis still measures words.
                 intrinsic
             } else {
                 reusable
