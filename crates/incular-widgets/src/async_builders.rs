@@ -467,14 +467,22 @@ impl<T: Clone + 'static, E: Clone + 'static> From<FutureBuilder<T, E>> for Widge
 pub enum StreamEvent<T, E> {
     Data(T),
     Error(E),
+    ErrorWithStackTrace {
+        error: E,
+        stack_trace: Rc<str>,
+    },
     Done,
 }
 
-type StreamListener<T, E> = dyn Fn(&StreamEvent<T, E>);
+struct StreamListener<T, E> {
+    active: Cell<bool>,
+    callback: Box<dyn Fn(&StreamEvent<T, E>)>,
+}
 
 struct StreamCell<T, E> {
     listeners: RefCell<Vec<Weak<StreamListener<T, E>>>>,
     closed: Cell<bool>,
+    dispatching: Cell<bool>,
 }
 
 /// A sequence of UI-thread events, like a Dart broadcast `Stream`: events go
@@ -510,7 +518,13 @@ impl<T, E> fmt::Debug for UiStream<T, E> {
 /// `StreamSubscription.cancel` on drop.
 #[must_use = "dropping the subscription stops listening"]
 pub struct UiStreamSubscription<T, E> {
-    _listener: Rc<StreamListener<T, E>>,
+    listener: Rc<StreamListener<T, E>>,
+}
+
+impl<T, E> Drop for UiStreamSubscription<T, E> {
+    fn drop(&mut self) {
+        self.listener.active.set(false);
+    }
 }
 
 impl<T, E> UiStream<T, E> {
@@ -520,18 +534,19 @@ impl<T, E> UiStream<T, E> {
         &self,
         listener: impl Fn(&StreamEvent<T, E>) + 'static,
     ) -> UiStreamSubscription<T, E> {
-        let listener: Rc<StreamListener<T, E>> = Rc::new(listener);
+        let listener = Rc::new(StreamListener {
+            active: Cell::new(true),
+            callback: Box::new(listener),
+        });
         if self.cell.closed.get() {
-            listener(&StreamEvent::Done);
+            (listener.callback)(&StreamEvent::Done);
         } else {
             self.cell
                 .listeners
                 .borrow_mut()
                 .push(Rc::downgrade(&listener));
         }
-        UiStreamSubscription {
-            _listener: listener,
-        }
+        UiStreamSubscription { listener }
     }
 
     #[must_use]
@@ -540,7 +555,9 @@ impl<T, E> UiStream<T, E> {
     }
 }
 
-/// Adds events to a [`UiStream`], like Dart's `StreamController.broadcast`.
+/// Adds events synchronously to a broadcast [`UiStream`]. A reentrant
+/// send on this controller or a send after close is ignored: it cannot
+/// overtake the event being delivered or appear after Done.
 pub struct UiStreamController<T, E> {
     stream: UiStream<T, E>,
 }
@@ -559,6 +576,7 @@ impl<T, E> UiStreamController<T, E> {
                 cell: Rc::new(StreamCell {
                     listeners: RefCell::new(Vec::new()),
                     closed: Cell::new(false),
+                    dispatching: Cell::new(false),
                 }),
             },
         }
@@ -577,25 +595,58 @@ impl<T, E> UiStreamController<T, E> {
         self.dispatch(&StreamEvent::Error(error));
     }
 
+    /// Delivers an error with its original trace to listeners and builders.
+    pub fn add_error_with_stack_trace(&self, error: E, stack_trace: impl Into<Rc<str>>) {
+        self.dispatch(&StreamEvent::ErrorWithStackTrace {
+            error,
+            stack_trace: stack_trace.into(),
+        });
+    }
+
     /// Delivers [`StreamEvent::Done`] and drops every listener. Later events
     /// are ignored.
     pub fn close(&self) {
-        self.dispatch(&StreamEvent::Done);
-        self.stream.cell.closed.set(true);
-        self.stream.cell.listeners.borrow_mut().clear();
+        let cell = &self.stream.cell;
+        if cell.dispatching.get() || cell.closed.replace(true) {
+            return;
+        }
+        self.dispatch_event(&StreamEvent::Done);
     }
 
     fn dispatch(&self, event: &StreamEvent<T, E>) {
         if self.stream.cell.closed.get() {
             return;
         }
+        self.dispatch_event(event);
+    }
+
+    fn dispatch_event(&self, event: &StreamEvent<T, E>) {
+        let cell = &self.stream.cell;
+        // Synchronous broadcasts cannot start a second event while notifying
+        // the current listener list. Recover the guard if a callback panics.
+        if cell.dispatching.replace(true) {
+            return;
+        }
+        struct DispatchGuard<'a>(&'a Cell<bool>);
+        impl Drop for DispatchGuard<'_> {
+            fn drop(&mut self) {
+                self.0.set(false);
+            }
+        }
+        let _guard = DispatchGuard(&cell.dispatching);
         let listeners: Vec<_> = {
-            let mut listeners = self.stream.cell.listeners.borrow_mut();
+            let mut listeners = cell.listeners.borrow_mut();
             listeners.retain(|listener| listener.strong_count() > 0);
-            listeners.iter().filter_map(Weak::upgrade).collect()
+            let live = listeners.iter().filter_map(Weak::upgrade).collect();
+            if cell.closed.get() {
+                listeners.clear();
+            }
+            live
         };
         for listener in listeners {
-            listener(event);
+            if listener.active.get() {
+                (listener.callback)(event);
+            }
         }
     }
 }
@@ -625,6 +676,17 @@ pub trait StreamBuilderBase: Sized + 'static {
 
     fn after_error(&self, current: Self::Summary, _error: Self::Error) -> Self::Summary {
         current
+    }
+
+    /// A stream error with a supplied trace. Existing folds that do not
+    /// inspect traces continue to receive the error through `after_error`.
+    fn after_error_with_stack_trace(
+        &self,
+        current: Self::Summary,
+        error: Self::Error,
+        _stack_trace: Rc<str>,
+    ) -> Self::Summary {
+        self.after_error(current, error)
     }
 
     /// The stream closed.
@@ -708,6 +770,15 @@ where
                     }
                     StreamEvent::Error(error) => {
                         state.fold(|config, current| config.after_error(current, error.clone()));
+                    }
+                    StreamEvent::ErrorWithStackTrace { error, stack_trace } => {
+                        state.fold(|config, current| {
+                            config.after_error_with_stack_trace(
+                                current,
+                                error.clone(),
+                                stack_trace.clone(),
+                            )
+                        });
                     }
                     StreamEvent::Done => state.fold(B::after_done),
                 }
@@ -798,6 +869,15 @@ impl<T: Clone + 'static, E: Clone + 'static> StreamBuilderBase for StreamBuilder
 
     fn after_error(&self, _: AsyncSnapshot<T, E>, error: E) -> AsyncSnapshot<T, E> {
         AsyncSnapshot::with_error(ConnectionState::Active, error)
+    }
+
+    fn after_error_with_stack_trace(
+        &self,
+        _: AsyncSnapshot<T, E>,
+        error: E,
+        stack_trace: Rc<str>,
+    ) -> AsyncSnapshot<T, E> {
+        AsyncSnapshot::with_error_and_stack_trace(ConnectionState::Active, error, stack_trace)
     }
 
     fn after_done(&self, current: AsyncSnapshot<T, E>) -> AsyncSnapshot<T, E> {

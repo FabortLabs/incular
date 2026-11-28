@@ -4823,3 +4823,13 @@ packages/flutter/test/widgets/async_test.dart	170	tracks life-cycle of Future to
 packages/flutter/test/widgets/async_test.dart	186	tracks life-cycle of Future to error	paired-match	upstream-async-builder-snapshots.md#retained-futurebuilder
 packages/flutter/test/widgets/async_test.dart	202	runs the builder using given initial data	paired-match	upstream-async-builder-snapshots.md#retained-futurebuilder
 packages/flutter/test/widgets/async_test.dart	212	ignores initialData when reconfiguring	paired-match	upstream-async-builder-snapshots.md#retained-futurebuilder
+packages/flutter/test/widgets/async_test.dart	258	gracefully handles transition from null stream	paired-match	upstream-async-builder-snapshots.md#retained-streambuilder-and-custom-folds
+packages/flutter/test/widgets/async_test.dart	274	gracefully handles transition to null stream	paired-match	upstream-async-builder-snapshots.md#retained-streambuilder-and-custom-folds
+packages/flutter/test/widgets/async_test.dart	290	gracefully handles transition to other stream	paired-match	upstream-async-builder-snapshots.md#retained-streambuilder-and-custom-folds
+packages/flutter/test/widgets/async_test.dart	312	tracks events and errors of stream until completion	paired-match	upstream-async-builder-snapshots.md#retained-streambuilder-and-custom-folds
+packages/flutter/test/widgets/async_test.dart	344	runs the builder using given initial data	paired-match	upstream-async-builder-snapshots.md#retained-streambuilder-and-custom-folds
+packages/flutter/test/widgets/async_test.dart	354	ignores initialData when reconfiguring	paired-match	upstream-async-builder-snapshots.md#retained-streambuilder-and-custom-folds
+packages/flutter/test/widgets/async_test.dart	505	gracefully handles transition from null stream	paired-match	upstream-async-builder-snapshots.md#retained-streambuilder-and-custom-folds
+packages/flutter/test/widgets/async_test.dart	513	gracefully handles transition to null stream	paired-match	upstream-async-builder-snapshots.md#retained-streambuilder-and-custom-folds
+packages/flutter/test/widgets/async_test.dart	521	gracefully handles transition to other stream	paired-match	upstream-async-builder-snapshots.md#retained-streambuilder-and-custom-folds
+packages/flutter/test/widgets/async_test.dart	532	tracks events and errors until completion	paired-match	upstream-async-builder-snapshots.md#retained-streambuilder-and-custom-folds

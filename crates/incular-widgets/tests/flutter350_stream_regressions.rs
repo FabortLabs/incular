@@ -63,6 +63,7 @@ fn synchronous_broadcast_does_not_publish_a_reentrant_add() {
     let _first = controller.stream().listen(move |event| {
         if matches!(event, Event::Data(1)) {
             sender.add(2);
+            sender.add_error_with_stack_trace((), "not dispatched");
         }
     });
     let second = Rc::new(RefCell::new(Vec::new()));
@@ -74,6 +75,29 @@ fn synchronous_broadcast_does_not_publish_a_reentrant_add() {
     controller.add(1);
 
     assert_eq!(second.borrow().as_slice(), &[Event::Data(1)]);
+}
+
+#[test]
+fn a_listener_registered_from_inside_a_callback_starts_at_the_next_event() {
+    let controller = UiStreamController::<i32, ()>::new();
+    let stream = controller.stream();
+    let next = Rc::new(RefCell::new(None));
+    let register = next.clone();
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    let target = observed.clone();
+    let _first = stream.clone().listen(move |event| {
+        if matches!(event, Event::Data(1)) {
+            let target = target.clone();
+            *register.borrow_mut() = Some(stream.listen(move |event| {
+                target.borrow_mut().push(event.clone());
+            }));
+        }
+    });
+    controller.add(1);
+    assert!(observed.borrow().is_empty());
+    controller.add(2);
+    controller.close();
+    assert_eq!(observed.borrow().as_slice(), &[Event::Data(2), Event::Done]);
 }
 
 #[test]

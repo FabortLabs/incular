@@ -18,6 +18,9 @@ a version and date when publishing.
   computation and retains an explicitly supplied stack trace. Construct
   snapshots with `nothing`, `waiting`, `with_data` or the error constructors
   instead of a struct literal.
+- Futures and streams can carry an explicit failure trace to their mounted
+  builders. Exhaustive `StreamEvent` matches must handle
+  `ErrorWithStackTrace` in addition to ordinary `Error`.
 
 ### Changed
 
