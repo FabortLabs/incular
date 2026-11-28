@@ -921,8 +921,13 @@ impl RichText {
                 .overflow(self.overflow),
         );
         if let Some(base) = runs.first() {
-            engine.apply_discretionary_hyphens(
-                &mut layout, &text, &base.style, &runs, self.hyphens, max_width,
+            let _ = engine.apply_discretionary_hyphens(
+                &mut layout,
+                &text,
+                &base.style,
+                &runs,
+                self.hyphens,
+                max_width,
             );
         }
         layout
@@ -1033,8 +1038,13 @@ impl Text {
                 .max_lines(self.max_lines)
                 .overflow(self.overflow),
         );
-        engine.apply_discretionary_hyphens(
-            &mut layout, &self.text, &style, &[], self.hyphens, max_width,
+        let _ = engine.apply_discretionary_hyphens(
+            &mut layout,
+            &self.text,
+            &style,
+            &[],
+            self.hyphens,
+            max_width,
         );
         layout
     }

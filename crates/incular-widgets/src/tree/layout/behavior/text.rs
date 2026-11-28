@@ -682,11 +682,24 @@ pub(in crate::tree::layout) fn shape_render_paragraph(
             .map(|line| line.visible_advance)
             .fold(0., f32::max),
     };
+    let painted_width = engine.apply_discretionary_hyphens(
+        &mut layout,
+        text,
+        style,
+        spans.as_deref().unwrap_or_default(),
+        *hyphens,
+        width,
+    );
+    let measured_width = match (width_policy.basis(), painted_width) {
+        (incular_text::TextWidthBasis::LongestLine, Some(width)) => measured_width.max(width),
+        _ => measured_width,
+    };
     let alignment_width = measured_width.clamp(constraints.min_width(), constraints.max_width());
     if let Some(shaping_width) = width
-        && alignment_width < shaping_width
         && *align != TextAlign::Justify
-        && layout.lines.iter().any(|line| line.offset != 0.)
+        && (painted_width.is_some()
+            || (alignment_width < shaping_width
+                && layout.lines.iter().any(|line| line.offset != 0.)))
     {
         // Width basis selects the box, not the line breaks.
         incular_text::TextLayout::realign_fixed_width(
@@ -696,14 +709,6 @@ pub(in crate::tree::layout) fn shape_render_paragraph(
             *text_direction,
         );
     }
-    engine.apply_discretionary_hyphens(
-        &mut layout,
-        text,
-        style,
-        spans.as_deref().unwrap_or_default(),
-        *hyphens,
-        width,
-    );
     Some((layout, measured_width))
 }
 

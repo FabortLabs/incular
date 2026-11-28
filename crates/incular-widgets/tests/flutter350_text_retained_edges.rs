@@ -121,3 +121,79 @@ fn mounted_text_accepts_a_zero_size_box() {
     assert_eq!(tree.element_layout_size(element), Some(Size::ZERO));
     let _ = tree.paint();
 }
+
+#[test]
+fn longest_line_counts_the_drawn_soft_hyphen_without_changing_selection() {
+    use incular_core::Rect;
+    use incular_text::{Hyphens, TextWidthBasis};
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    let mut engine = TextEngine::with_system_fonts(false);
+    assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(font).unwrap()));
+    let style = TextStyle::default()
+        .font_family("FlutterTest")
+        .font_size(10.);
+    let key = Key::from("soft hyphen paragraph");
+    let make = |hyphens, align, direction| -> Widget {
+        let widget = Widget::from(
+            Text::new("abc\u{00ad}de")
+                .style(style.clone())
+                .text_direction(direction)
+                .text_width_basis(TextWidthBasis::LongestLine)
+                .align(align)
+                .hyphens(hyphens),
+        )
+        .with_key(key.clone());
+        Center::new(SizedBox::new().width(49.).child(Center::new(widget))).into()
+    };
+    let mut tree = WidgetTree::with_text_engine(engine);
+    let root = tree
+        .mount(make(Hyphens::Hidden, TextAlign::Left, TextDirection::Ltr))
+        .unwrap();
+    tree.layout(viewport()).unwrap();
+    let id = tree.element_with_key(&key).unwrap();
+    for (align, factor) in [
+        (TextAlign::Left, 0.),
+        (TextAlign::Center, 0.5),
+        (TextAlign::Right, 1.),
+    ] {
+        for direction in [TextDirection::Ltr, TextDirection::Rtl] {
+            for (mode, width, glyph_count) in [(Hyphens::Hidden, 30., 3), (Hyphens::Manual, 40., 4)]
+            {
+                tree.update(root, make(mode, align, direction)).unwrap();
+                tree.layout(viewport()).unwrap();
+                assert_eq!(tree.element_with_key(&key), Some(id));
+                assert_eq!(tree.element_layout_size(id), Some(Size::new(width, 20.)));
+                let layout = tree.text_layout(tree.render_id(id).unwrap()).unwrap();
+                assert_eq!(layout.lines.len(), 2);
+                assert_eq!(layout.lines[0].width, 30.);
+                assert_eq!(
+                    layout.lines[0]
+                        .glyphs
+                        .iter()
+                        .filter(|glyph| glyph.advance > 0.)
+                        .count(),
+                    glyph_count
+                );
+                let boxes = |start, end| {
+                    tree.paragraph_selection_boxes(id, TextRange::new(start, end))
+                        .unwrap()
+                };
+                assert_eq!(
+                    boxes(0, 3)[0].rect,
+                    Rect::from_origin_size(Offset::ZERO, Size::new(30., 10.)),
+                    "{direction:?} {align:?} {mode:?}"
+                );
+                assert_eq!(
+                    boxes(5, 7)[0].rect,
+                    Rect::from_origin_size(
+                        Offset::new((width - 20.) * factor, 10.),
+                        Size::new(20., 10.)
+                    ),
+                    "{direction:?} {align:?} {mode:?}"
+                );
+            }
+        }
+    }
+}

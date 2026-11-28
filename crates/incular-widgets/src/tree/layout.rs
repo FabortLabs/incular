@@ -136,9 +136,6 @@ fn preview_unbounded_axis(
     }
 }
 
-/// Child placements a layout behavior returns, parallel to its children.
-/// Most render objects have at most one child, so a single offset stays
-/// inline instead of costing an allocation per node on every relayout.
 /// WidgetSpan's render wrapper divides the paragraph's width constraint
 /// before measuring its child and constrains again after scaling its size.
 fn inline_scaler_child_bounds(constraints: Constraints, scale: f32) -> Constraints {
@@ -154,6 +151,9 @@ fn scaled_inline_size(size: Size, constraints: Constraints, scale: f32) -> Size 
     constraints.constrain(Size::new(size.width * scale, size.height * scale))
 }
 
+/// Child placements a layout behavior returns, parallel to its children.
+/// Most render objects have at most one child, so a single offset stays
+/// inline instead of costing an allocation per node on every relayout.
 #[derive(Debug)]
 pub(super) enum ChildOffsets {
     One(Offset),

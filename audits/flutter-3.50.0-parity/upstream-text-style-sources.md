@@ -58,3 +58,19 @@ engine and retained tree rather than comparing widget names.
 
 These four native cases and fourteen neighboring dry/intrinsic cases
 passed.
+
+## Discretionary mark width and alignment
+
+Two authored pinned Flutter probes check "abc\u00adde" at font size 10
+and loose width 49. Hidden marks produce a 30×20 paragraph; a painted
+manual mark expands it to 40×20. In both base directions, the first
+line's literal selection remains (0,0)–(30,10) for left, center and
+right alignment. The second line stays left, or shifts by half or all
+of the available width for center or right alignment. Native tests
+verify all twelve configurations, plus the drawn glyph count and
+unchanged metric width of the first literal line.
+
+The paint-only mark now contributes to the paragraph width and visual
+alignment without becoming selectable text or widening the line metric.
+Both Flutter probes and 77 focused native painter and mounted-text tests
+passed. Authored probes do not increment the original-test count.

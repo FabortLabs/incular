@@ -295,6 +295,9 @@ pub struct TextLayout {
     /// `getBoxesForPlaceholders`), in paragraph coordinates. Empty without
     /// placeholders.
     pub placeholders: Arc<[TextPlaceholderBox]>,
+    /// Signed paint-only advances by visual line. A negative advance
+    /// denotes a marker on the left of an RTL source edge.
+    pub(crate) discretionary_advances: Option<Arc<Vec<(usize, f32)>>>,
     pub(crate) selection_strut: Option<TextStrut>,
     pub(crate) selection_run_heights: Option<Arc<[SelectionRunHeight]>>,
 }
@@ -468,32 +471,52 @@ impl TextLayout {
         };
         let rtl = direction == TextDirection::Rtl;
         let no_source = layout.retained_source_end == 0;
-        let offset = |line: &TextLine| {
+        let marks = layout.discretionary_advances.clone();
+        let offset = |index, line: &TextLine| {
             // An empty paragraph can have a phantom space from shaping its
             // font sample, but the sample has no effect on visible alignment.
             if no_source && line.glyphs.is_empty() && line.clusters.is_empty() {
                 return width * factor;
             }
+            let advance = marks
+                .as_ref()
+                .and_then(|marks| {
+                    marks
+                        .binary_search_by_key(&index, |&(line, _)| line)
+                        .ok()
+                        .map(|i| marks[i].1)
+                })
+                .unwrap_or(0.);
             // Shaping includes hanging whitespace in the advance. It lies
             // outside the line's aligned body, on the left for RTL.
-            let free = width - line.width + line.hanging_advance;
+            let free = width - line.width + line.hanging_advance - advance.abs();
+            let left_marker = (-advance).max(0.);
             if rtl {
-                free.max(0.) * factor + free.min(0.) - line.hanging_advance
+                free.max(0.) * factor + free.min(0.) - line.hanging_advance + left_marker
             } else {
-                free.max(0.) * factor
+                free.max(0.) * factor + left_marker
             }
         };
-        if layout.lines.iter().all(|line| line.offset == offset(line)) {
+        if layout
+            .lines
+            .iter()
+            .enumerate()
+            .all(|(index, line)| line.offset == offset(index, line))
+        {
             return;
         }
         let layout = Arc::make_mut(layout);
         let lines = Arc::make_mut(&mut layout.lines);
-        let deltas: Vec<_> = lines.iter().map(|line| offset(line) - line.offset).collect();
-        for (line, &dx) in lines.iter_mut().zip(&deltas) {
+        let deltas: Vec<_> = lines
+            .iter()
+            .enumerate()
+            .map(|(index, line)| offset(index, line) - line.offset)
+            .collect();
+        for (index, (line, &dx)) in lines.iter_mut().zip(&deltas).enumerate() {
             if dx == 0. {
                 continue;
             }
-            line.offset = offset(line);
+            line.offset = offset(index, line);
             for cluster in Arc::make_mut(&mut line.clusters) {
                 cluster.left += dx;
                 cluster.right += dx;
@@ -1789,6 +1812,7 @@ impl TextEngine {
             color_runs: Arc::new([]),
             backgrounds: (!backgrounds.is_empty()).then(|| backgrounds.into()),
             placeholders: Arc::new([]),
+            discretionary_advances: None,
             selection_strut: options.strut,
             selection_run_heights: selection_run_heights(text, style, &[], options.height_behavior),
         };
@@ -2620,6 +2644,7 @@ impl TextEngine {
             color_runs: Arc::new([]),
             backgrounds: None,
             placeholders: placeholders.into(),
+            discretionary_advances: None,
             selection_strut: None,
             selection_run_heights: None,
         };

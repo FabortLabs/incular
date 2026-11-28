@@ -1119,6 +1119,12 @@ impl TextPainter {
             && self.has_soft_hyphen
             && shaped.lines.len() > 1)
             .then(|| paint_discretionary_hyphens(engine, &self.plain, &base, &runs, &mut shaped));
+        if hyphenated_width.is_some()
+            && self.alignment != TextAlign::Justify
+            && shaping_width.is_finite()
+        {
+            TextLayout::realign_fixed_width(&mut shaped, shaping_width, self.alignment, direction);
+        }
         let measured_width = match self.width_basis {
             TextWidthBasis::Parent => intrinsic,
             TextWidthBasis::LongestLine => hyphenated_width.unwrap_or_else(|| visual_width(&shaped)),
@@ -1583,6 +1589,7 @@ fn paint_discretionary_hyphens(
         width = width.max(line.visible_advance + advance);
         marks.push((
             index,
+            if rtl { -advance } else { advance },
             template
                 .runs
                 .iter()
@@ -1606,8 +1613,15 @@ fn paint_discretionary_hyphens(
         ));
     }
     if !marks.is_empty() {
-        let lines = Arc::make_mut(&mut Arc::make_mut(shaped).lines);
-        for (index, marks) in marks {
+        let layout = Arc::make_mut(shaped);
+        layout.discretionary_advances = Some(Arc::new(
+            marks
+                .iter()
+                .map(|(index, advance, _)| (*index, *advance))
+                .collect(),
+        ));
+        let lines = Arc::make_mut(&mut layout.lines);
+        for (index, _, marks) in marks {
             let line = &mut lines[index];
             line.glyphs = line
                 .glyphs
@@ -1623,6 +1637,7 @@ fn paint_discretionary_hyphens(
 
 impl TextEngine {
     /// Adds marks at taken soft-hyphen breaks without changing caret boxes.
+    /// Returns the resulting longest visual width when marks were considered.
     #[doc(hidden)]
     pub fn apply_discretionary_hyphens(
         &mut self,
@@ -1632,7 +1647,7 @@ impl TextEngine {
         runs: &[crate::StyledTextRun],
         mode: Hyphens,
         max_width: Option<f32>,
-    ) {
+    ) -> Option<f32> {
         const SOFT_HYPHEN: char = 0x00ad_u8 as char;
         if mode == Hyphens::Manual && layout.lines.len() > 1 && source.contains(SOFT_HYPHEN) {
             let advance = paint_discretionary_hyphens(self, source, style, runs, layout);
@@ -1640,6 +1655,9 @@ impl TextEngine {
             if advance > layout.metrics.size.width {
                 Arc::make_mut(layout).metrics.size.width = advance;
             }
+            Some(advance)
+        } else {
+            None
         }
     }
 }
