@@ -1011,3 +1011,122 @@ fn whole_rich_paragraph_selection_includes_inline_members_at_both_edges() {
     );
     assert_eq!(scene.controller.selected_text(), "猫");
 }
+
+#[test]
+fn mouse_drag_keeps_logical_ranges_across_ltr_rtl_and_ltr_paragraphs() {
+    use incular_text::TextSelection;
+    use incular_widgets::Column;
+
+    let mut scene = ParagraphScene::new(
+        TextShortcutPlatform::Linux,
+        Column::new([
+            Widget::from(Text::new("How are you?")).with_key("first"),
+            Widget::from(Text::new("جيد وانت؟").text_direction(TextDirection::Rtl)).with_key("rtl"),
+            Widget::from(Text::new("Fine, thank you.")).with_key("last"),
+        ]),
+    );
+    let tree = scene.runtime.tree();
+    let rtl = tree.element_with_key(&"rtl".into()).unwrap();
+    let bounds = tree.element_bounds(rtl).unwrap();
+    let layout = tree.text_layout(tree.render_id(rtl).unwrap()).unwrap();
+    let line = &layout.lines[0];
+    let rtl_end = "جيد و".len();
+    let [(left, _)] = line.selection_spans(0, rtl_end)[..] else {
+        panic!("Arabic sample should shape as a single right-to-left run");
+    };
+    let middle = bounds.origin + Offset::new(left, line.top + line.height / 2.);
+    assert_eq!(tree.selectable_text_position_at(rtl, middle), Some(rtl_end));
+
+    let selected = |scene: &ParagraphScene, label: &str| {
+        let tree = scene.runtime.tree();
+        tree.retained_paragraph_selections(tree.element_with_key(&label.into()).unwrap())
+    };
+    let start = scene.offset_of("first", 2);
+    scene.mouse(PointerPhase::Down, start);
+    let first_end = scene.offset_of("first", 4);
+    scene.mouse(PointerPhase::Move, first_end);
+    scene.frame();
+    assert_eq!(selected(&scene, "first"), [TextSelection::new(2, 4)]);
+
+    scene.mouse(PointerPhase::Move, middle);
+    scene.frame();
+    assert_eq!(selected(&scene, "first"), [TextSelection::new(2, 12)]);
+    assert_eq!(selected(&scene, "rtl"), [TextSelection::new(0, rtl_end)]);
+    assert_eq!(scene.controller.selected_text(), "w are you?جيد و");
+    assert_eq!(scene.controller.selection().range.unwrap().end_offset, 17);
+
+    let last_end = scene.offset_of("last", 6) + Offset::new(0., 1.);
+    scene.mouse(PointerPhase::Move, last_end);
+    scene.mouse(PointerPhase::Up, last_end);
+    scene.frame();
+    assert_eq!(selected(&scene, "first"), [TextSelection::new(2, 12)]);
+    assert_eq!(
+        selected(&scene, "rtl"),
+        [TextSelection::new(0, "جيد وانت؟".len())]
+    );
+    assert_eq!(selected(&scene, "last"), [TextSelection::new(0, 6)]);
+    assert_eq!(
+        scene.controller.selected_text(),
+        "w are you?جيد وانت؟Fine, "
+    );
+    assert_eq!(scene.controller.selection().range.unwrap().end_offset, 27);
+}
+
+#[test]
+fn copy_skips_a_nonselectable_widget_between_two_literal_fragments() {
+    use incular_config::TargetPlatform;
+    use incular_widgets::Placeholder;
+
+    for (platform, modifier) in [
+        (TargetPlatform::Android, Modifiers::CONTROL),
+        (TargetPlatform::Windows, Modifiers::CONTROL),
+        (TargetPlatform::Linux, Modifiers::CONTROL),
+        (TargetPlatform::Fuchsia, Modifiers::CONTROL),
+        (TargetPlatform::Ios, Modifiers::META),
+        (TargetPlatform::MacOs, Modifiers::META),
+    ] {
+        let span = TextSpan::new("How are you?")
+            .child(WidgetSpan::new(1))
+            .child(TextSpan::new("Fine, thank you."));
+        let rich = RichParagraph::new(RichText::new(span)).child(1, Placeholder::new());
+        let mut scene = ParagraphScene::new(
+            TextShortcutPlatform::Linux,
+            Align::new(Alignment::CENTER, Widget::from(rich).with_key("outer")),
+        );
+        scene.runtime.set_text_target_platform(platform);
+        let from = scene.offset_of("outer", 2);
+        let literal_start = "How are you?".len() + '\u{fffc}'.len_utf8();
+        let endpoint = literal_start + "Fine".len();
+        let tree = scene.runtime.tree();
+        let outer = tree.element_with_key(&"outer".into()).unwrap();
+        let bounds = tree.element_bounds(outer).unwrap();
+        let layout = tree.text_layout(tree.render_id(outer).unwrap()).unwrap();
+        let line = layout
+            .lines
+            .iter()
+            .find(|line| line.start <= literal_start && endpoint <= line.end)
+            .unwrap();
+        let [(_, right)] = line.selection_spans(literal_start, endpoint)[..] else {
+            panic!("the tail should have one shaped selection rectangle");
+        };
+        let to = bounds.origin + Offset::new(right, line.top + line.height / 2.);
+        assert_eq!(tree.selectable_text_position_at(outer, to), Some(endpoint));
+
+        scene.mouse(PointerPhase::Down, from);
+        scene.frame();
+        scene.mouse(PointerPhase::Move, to);
+        scene.mouse(PointerPhase::Up, to);
+        scene.frame();
+        region_keyboard_shortcut(&mut scene.runtime, Code::KeyC, modifier);
+        let data = scene
+            .runtime
+            .read_clipboard(TransferReadRequest::format(TransferFormat::PlainText))
+            .expect("copy should write the selected regions");
+        assert_eq!(
+            data.plain_text_value().unwrap().as_deref(),
+            Some("w are you?Fine"),
+            "{platform:?}"
+        );
+        assert_eq!(scene.controller.registered_child_count(), 2);
+    }
+}
