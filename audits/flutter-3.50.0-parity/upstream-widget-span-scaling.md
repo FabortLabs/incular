@@ -101,5 +101,5 @@ The first fixture also verifies the exact 800×600 logical root and
 the link rectangle (-4,-4)–(74,18), with the view's 3× device ratio
 retained separately from logical bounds.
 
-This completes the mounted comparisons for all 55 original cases
+This completes the paired comparisons for all 55 original cases
 registered in pinned `widgets/text_test.dart`.
