@@ -2351,3 +2351,34 @@ fn selection_listener_reports_widget_span_offsets_in_both_directions() {
     scene.finish_click(start);
     check(0, 0);
 }
+
+#[test]
+fn registering_plain_paragraphs_does_not_add_accessibility_focus_stops() {
+    use incular_semantics::SemanticActionKind as Action;
+    use incular_widgets::Column;
+
+    let row = |key: &'static str, label| Widget::from(Text::new(label)).with_key(key);
+    let mut scene = ParagraphScene::new(
+        TextShortcutPlatform::Linux,
+        Column::new([row("one", "Line one"), row("two", "Line two")]),
+    );
+    let one = scene.runtime.tree().element_with_key(&"one".into()).unwrap();
+    let point = scene.offset_of("one", 2);
+    scene.finish_click(point);
+    // The runtime can still route keyboard selection through its pressed
+    // paragraph. That synthetic focus does not belong in the semantic tree.
+    assert_eq!(scene.runtime.focused_element(), Some(one));
+
+    let semantics = scene.runtime.tree().semantics();
+    let mut labels = semantics.iter().filter_map(|(_, node)| {
+        node.label.as_deref().map(|label| {
+            assert!(!node.state.focusable);
+            assert!(!node.state.focused);
+            assert!(!node.actions.contains(&Action::Focus));
+            assert_eq!(node.state.text_direction, Some(TextDirection::Ltr));
+            label
+        })
+    }).collect::<Vec<_>>();
+    labels.sort_unstable();
+    assert_eq!(labels, ["Line one", "Line two"]);
+}

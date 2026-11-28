@@ -4952,3 +4952,4 @@ packages/flutter/test/widgets/selectable_region_test.dart	4636	can select all fr
 packages/flutter/test/widgets/selectable_region_test.dart	4680	can copy from toolbar	paired-match	upstream-selectable-toolbar-commands.md
 packages/flutter/test/widgets/selectable_region_test.dart	5468	can hide context menu with DismissIntent	paired-match	upstream-selectable-toolbar-commands.md
 packages/flutter/test/widgets/selectable_region_test.dart	5939	SelectionListener onSelectionChanged is accurate with WidgetSpans	paired-match	upstream-selectable-widgetspan-listener.md
+packages/flutter/test/widgets/selectable_region_test.dart	450	does not merge semantics node of the children	partial-mismatch	upstream-selectable-semantics-focus.md

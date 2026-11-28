@@ -1910,7 +1910,14 @@ impl WidgetTree {
         // when ShowOnScreen is absent from its explicit action list.
         state.implicit_show_on_screen = role.is_some() && self.has_scroll_ancestor(element);
         let focus_blocked = state.accessibility_focus_block_type.blocks_focus();
-        let keyboard_target = !focus_blocked && self.can_request_focus(element);
+        // A selection region uses paragraph-local focus internally to route
+        // pointer and keyboard selection. Flutter excludes the region focus
+        // wrapper from semantics and does not add a Focus action to each Text.
+        let selection_routing_only = matches!(
+            entry.widget.kind(), WidgetKind::Text { .. } | WidgetKind::SelectionArea { .. }
+        );
+        let keyboard_target =
+            !focus_blocked && !selection_routing_only && self.can_request_focus(element);
         let declared_focusable = state.declared_input_focusable();
         state.focusable = !focus_blocked
             && declared_focusable.unwrap_or(
