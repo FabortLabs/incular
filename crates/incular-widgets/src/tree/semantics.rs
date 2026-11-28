@@ -563,12 +563,14 @@ impl WidgetTree {
             let can_own_controls = can_own_control_relations(entry);
             let can_own_sliver_labels = self.sliver_label_annotation_candidate(visit.element, entry);
             let can_own_validation = can_own_validation_labels(entry);
+            let can_own_button_labels = can_own_button_labels(entry);
             let merges_child_fragments = merges_inline
                 || merges_nested_text
                 || can_own_hints
                 || can_own_controls
                 || can_own_sliver_labels
                 || can_own_validation
+                || can_own_button_labels
                 || can_own_blocked_labels(entry, block)
                 || super::focus::annotated_focus_node(entry.widget.kind()).is_some();
             let render = entry.render;
@@ -597,7 +599,8 @@ impl WidgetTree {
                         || can_own_hints
                         || can_own_sliver_labels
                         || can_own_controls
-                        || can_own_validation)
+                        || can_own_validation
+                        || can_own_button_labels)
                         && dirty.has_descendant_content(),
                 own_bounds: visit.force_bounds || dirty.own_bounds(),
                 bounds_below: visit.force_bounds || dirty.bounds_below(),
@@ -1293,6 +1296,7 @@ impl WidgetTree {
         } else if entry.widget.semantic_properties().merge_inline_paragraph
             || can_own_blocked_labels(entry, own_focus_block)
             || can_own_validation_labels(entry)
+            || can_own_button_labels(entry)
             || self.is_sliver_label_annotation_owner(element, entry)
         {
             SemanticTextMerge::CompatibleLabels
@@ -4405,6 +4409,21 @@ fn is_simple_semantic_text(entry: &Element) -> bool {
                         text_attributes: explicit.state.text_attributes.clone(),
                         ..SemanticState::default()
                     }
+        })
+}
+
+/// A raw Semantics button's role and action do not make compatible
+/// text fragments explicit children. Independent controls still split.
+fn can_own_button_labels(entry: &Element) -> bool {
+    entry
+        .widget
+        .semantic_properties()
+        .explicit
+        .as_ref()
+        .is_some_and(|node| {
+            node.role == SemanticRole::Button
+                && node.state.container
+                && !node.state.explicit_child_nodes
         })
 }
 
