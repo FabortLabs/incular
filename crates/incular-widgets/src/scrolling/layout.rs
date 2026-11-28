@@ -204,9 +204,60 @@ fn fixed_cache_slots(
         )
 }
 
+/// The laid-out box used by a prototype extent list. Local ID zero is
+/// reserved for the non-indexed box; list rows occupy IDs starting at one.
+pub(super) struct PrototypeExtent {
+    widget: Widget,
+    measured: Option<f32>,
+}
+
+impl PrototypeExtent {
+    pub(super) const ID: SliverChildId = SliverChildId(0);
+
+    pub(super) fn new(widget: Widget) -> Self {
+        Self {
+            widget,
+            measured: None,
+        }
+    }
+
+    pub(super) fn extent(&self, axis: Axis) -> f32 {
+        self.measured.unwrap_or_else(|| {
+            widget_main_extent_hint(&self.widget, axis).unwrap_or(DEFAULT_LAZY_ITEM_EXTENT)
+        })
+    }
+
+    pub(super) fn is_measured(&self) -> bool {
+        self.measured.is_some()
+    }
+
+    pub(super) fn record(&mut self, extent: f32) -> bool {
+        let next = Some(finite_non_negative(extent));
+        std::mem::replace(&mut self.measured, next) != next
+    }
+
+    pub(super) fn child(&self, constraints: SliverConstraints) -> SliverChildLayout {
+        SliverChildLayout {
+            id: Self::ID,
+            widget: self.widget.clone(),
+            semantic_index: None,
+            offset: 0.,
+            cross_offset: 0.,
+            constraints: sliver_child_constraints(
+                constraints.axis,
+                constraints.cross_axis_extent,
+                None,
+            ),
+            extent: self.extent(constraints.axis),
+            placement: SliverChildPlacement::MeasureOnly,
+        }
+    }
+}
+
 pub(super) struct FixedExtentRenderSliver {
     pub(super) item_count: usize,
     pub(super) item_extent: f32,
+    prototype: Option<PrototypeExtent>,
     pub(super) builder: Rc<dyn Fn(usize) -> Widget>,
     pub(super) widgets: HashMap<usize, Widget>,
     pub(super) find_child_index: Option<ListIndexLookup>,
@@ -221,10 +272,21 @@ impl FixedExtentRenderSliver {
         Self {
             item_count,
             item_extent: finite_non_negative(item_extent),
+            prototype: None,
             builder,
             widgets: HashMap::new(),
             find_child_index: None,
         }
+    }
+
+    pub(super) fn with_prototype(
+        item_count: usize,
+        prototype: Widget,
+        builder: Rc<dyn Fn(usize) -> Widget>,
+    ) -> Self {
+        let mut sliver = Self::new(item_count, 0., builder);
+        sliver.prototype = Some(PrototypeExtent::new(prototype));
+        sliver
     }
 
     fn child_widget(&mut self, index: usize) -> Widget {
@@ -257,14 +319,30 @@ impl RenderSliver for FixedExtentRenderSliver {
         Some(self)
     }
 
+    fn set_child_extent(&mut self, child: SliverChildId, extent: f32) -> bool {
+        child == PrototypeExtent::ID
+            && self
+                .prototype
+                .as_mut()
+                .is_some_and(|prototype| prototype.record(extent))
+    }
+
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
-        let metrics = FixedExtentSliverMetrics::new(self.item_count, f64::from(self.item_extent));
+        let item_extent = self
+            .prototype
+            .as_ref()
+            .map_or(self.item_extent, |p| p.extent(constraints.axis));
+        let metrics = FixedExtentSliverMetrics::new(self.item_count, f64::from(item_extent));
         let total = metrics.max_scroll_extent() as f32;
         let cache_start = (constraints.scroll_offset + constraints.cache_origin).max(0.);
         let cache_end = (cache_start + constraints.remaining_cache_extent).max(cache_start);
-        let range = metrics.cache_range_f32(cache_start, cache_end);
+        let range = if self.prototype.as_ref().is_some_and(|p| !p.is_measured()) {
+            0..0
+        } else {
+            metrics.cache_range_f32(cache_start, cache_end)
+        };
         let parked = retain_fixed_cache(&mut self.widgets, &range, self.item_count);
-        let children = fixed_cache_slots(range, &parked)
+        let mut children: Vec<_> = fixed_cache_slots(range, &parked)
             .map(|(index, placement)| {
                 let widget = self.child_widget(index);
                 SliverChildLayout {
@@ -276,13 +354,16 @@ impl RenderSliver for FixedExtentRenderSliver {
                     constraints: sliver_child_constraints(
                         constraints.axis,
                         constraints.cross_axis_extent,
-                        Some(self.item_extent),
+                        Some(item_extent),
                     ),
-                    extent: self.item_extent,
+                    extent: item_extent,
                     placement,
                 }
             })
             .collect();
+        if let Some(prototype) = &self.prototype {
+            children.push(prototype.child(constraints));
+        }
         SliverLayout {
             geometry: SliverGeometry::from_scroll_extent(constraints, total),
             children,

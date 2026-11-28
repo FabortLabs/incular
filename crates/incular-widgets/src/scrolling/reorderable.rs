@@ -448,7 +448,7 @@ impl ReorderableList {
 
     #[must_use]
     pub fn item_extent(mut self, extent: f32) -> Self {
-        self.item_extent = extent.is_finite().then_some(extent.max(1.));
+        self.item_extent = extent.is_finite().then_some(extent.max(0.));
         self.item_extent_builder = None;
         self.prototype_item = None;
         self

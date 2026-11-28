@@ -145,10 +145,18 @@ pub enum SliverChildPlacement {
     Flow,
     /// Keep the element alive outside the sliver cache without displaying it.
     Parked,
+    /// Lay out a prototype to obtain its size, without painting or input.
+    MeasureOnly,
     /// Pin to the viewport edge and paint above flowing content.
     Pinned,
     /// Use sliver-computed placement and paint above flowing content.
     Floating,
+}
+
+impl SliverChildPlacement {
+    pub(crate) const fn is_hidden(self) -> bool {
+        matches!(self, Self::Parked | Self::MeasureOnly)
+    }
 }
 
 /// Result of laying out one render sliver.

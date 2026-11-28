@@ -5014,3 +5014,6 @@ packages/flutter/test/widgets/list_view_test.dart	974	itemExtentBuilder should r
 packages/flutter/test/widgets/list_view_test.dart	1000	itemExtentBuilder test	partial-match	upstream-live-sliver-layout-extents.md
 packages/flutter/test/widgets/list_view_test.dart	1190	ListView.separated itemExtentBuilder works with different extents for items and separators	paired-match	upstream-live-sliver-layout-extents.md
 packages/flutter/test/widgets/reorderable_list_test.dart	1341	ReorderableList passes itemExtentBuilder to SliverReorderableList	paired-match	upstream-reorderable-live-extents.md
+packages/flutter/test/widgets/reorderable_list_test.dart	1402	if itemExtent is non-null, children have same extent in the scroll direction	paired-match	upstream-live-prototype-extent.md
+packages/flutter/test/widgets/reorderable_list_test.dart	1444	if prototypeItem is non-null, children have same extent in the scroll direction	paired-match	upstream-live-prototype-extent.md
+packages/flutter/test/widgets/reorderable_list_test.dart	2000	Tests that the item position is correct when prototypeItem or itemExtent are set	paired-match	upstream-live-prototype-extent.md

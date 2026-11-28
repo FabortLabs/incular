@@ -1870,7 +1870,7 @@ impl WidgetTree {
             if layer_changed {
                 node.parent_sliver_layers = placement;
             }
-            let parked = layout.placement == crate::scrolling::SliverChildPlacement::Parked;
+            let parked = layout.placement.is_hidden();
             let visibility_changed = node.parked != parked;
             node.parked = parked;
             if hit_clip_changed || visibility_changed {

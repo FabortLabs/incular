@@ -880,8 +880,10 @@ fn list_view_widget(value: ListView) -> Widget {
             };
             build_list_render_sliver(
                 children.len(),
-                automatic_keep_alive_builder(Rc::new(move |index| children[index].clone()), automatic),
-                value.scroll_direction,
+                automatic_keep_alive_builder(
+                    Rc::new(move |index| children[index].clone()),
+                    automatic,
+                ),
                 item_extent,
                 item_extent_builder,
                 prototype_item,
@@ -898,7 +900,6 @@ fn list_view_widget(value: ListView) -> Widget {
         } => build_list_render_sliver(
             item_count,
             automatic_keep_alive_builder(builder, automatic),
-            value.scroll_direction,
             item_extent,
             item_extent_builder,
             prototype_item,
@@ -963,7 +964,6 @@ fn uniform_explicit_item_extent(children: &[Widget], axis: Axis) -> Option<f32> 
 fn build_list_render_sliver(
     item_count: usize,
     builder: Rc<dyn Fn(usize) -> Widget>,
-    axis: Axis,
     item_extent: Option<f32>,
     item_extent_builder: Option<ListItemExtentBuilder>,
     prototype_item: Option<Widget>,
@@ -975,10 +975,7 @@ fn build_list_render_sliver(
         return Box::new(sliver);
     }
     if let Some(prototype) = prototype_item {
-        let extent = widget_main_extent_hint(&prototype, axis)
-            .unwrap_or(DEFAULT_LAZY_ITEM_EXTENT)
-            .max(1.);
-        let mut sliver = FixedExtentRenderSliver::new(item_count, extent, builder);
+        let mut sliver = FixedExtentRenderSliver::with_prototype(item_count, prototype, builder);
         sliver.find_child_index = find_child_index;
         return Box::new(sliver);
     }

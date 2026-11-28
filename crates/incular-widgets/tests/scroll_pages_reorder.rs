@@ -820,7 +820,7 @@ fn sliver_reorderable_list_extents_and_replacement() {
         SliverReorderableList::new(3, |_| Widget::box_(Size::new(80., 40.), Color::WHITE))
             .item_extent_builder(|index| 40. + index as f32 * 10.),
         SliverReorderableList::new(3, |_| Widget::box_(Size::new(80., 40.), Color::WHITE))
-            .prototype_item(Widget::box_(Size::new(80., 60.), Color::WHITE)),
+            .prototype_item(Widget::box_(Size::new(80., 60.), Color::WHITE).with_key("prototype")),
     ] {
         let mut tree = WidgetTree::new();
         let root = tree
@@ -828,7 +828,15 @@ fn sliver_reorderable_list_extents_and_replacement() {
             .expect("mount");
         tree.layout(Constraints::tight(Size::new(100., 300.)))
             .expect("layout");
-        assert_eq!(tree.children(root).expect("items").len(), 3);
+        let prototype = tree.element_with_key(&"prototype".into());
+        assert_eq!(
+            tree.children(root)
+                .expect("items")
+                .iter()
+                .filter(|&&child| Some(child) != prototype)
+                .count(),
+            3,
+        );
     }
     // Controller replacement swaps the attached order source.
     let first = SliverReorderController::new(3);

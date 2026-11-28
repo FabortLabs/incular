@@ -641,3 +641,108 @@ fn reorder_revises_varied_slot_geometry_after_a_pointer_drop() {
         .unwrap();
     assert_eq!(row_y(&tree, 3), 120.);
 }
+
+#[test]
+fn reorderable_fixed_and_prototype_extents_override_each_texts_requested_height() {
+    use incular_widgets::{Directionality, SizedBox, Text, TextDirection};
+
+    for prototype in [false, true] {
+        let list = ReorderableList::new(3, |index| {
+            SizedBox::new().height(20. + index as f32 * 10.).child(
+                ReorderableDragStartListener::new(
+                    index,
+                    Widget::from(Text::new(index.to_string()))
+                        .with_key(incular_widgets::internal::Key::Value(1000 + index as u64)),
+                ),
+            )
+        })
+        .on_reorder_item(|_, _| {});
+        let list = if prototype {
+            list.prototype_item(SizedBox::new().height(30.).child(Text::new("3")))
+        } else {
+            list.item_extent(30.)
+        };
+        let mut tree = WidgetTree::new();
+        tree.mount(Directionality::new(TextDirection::Ltr, list).into())
+            .unwrap();
+        tree.layout(Constraints::tight(Size::new(800., 600.)))
+            .unwrap();
+        for index in 0..3 {
+            let id = tree
+                .element_with_key(&incular_widgets::internal::Key::Value(1000 + index as u64))
+                .expect("intrinsic text is mounted");
+            assert_eq!(tree.element_bounds(id).unwrap().size.height, 30.);
+        }
+    }
+}
+
+#[test]
+fn raw_reorderable_keeps_the_second_rows_position_during_a_small_drag() {
+    use incular_widgets::{
+        CustomScrollView, Directionality, SizedBox, Sliver, SliverReorderableList, Text,
+        TextDirection,
+    };
+
+    for mode in 0..3 {
+        let started = Rc::new(RefCell::new(Vec::new()));
+        let list = SliverReorderableList::new(5, |index| {
+            let row = SizedBox::new().height(100.).child(
+                Widget::from(Text::new(index.to_string()))
+                    .with_key(incular_widgets::internal::Key::Value(1000 + index as u64)),
+            );
+            ReorderableDragStartListener::new(index, row)
+        })
+        .on_reorder_item(|_, _| {})
+        .on_reorder_start({
+            let started = started.clone();
+            move |index| started.borrow_mut().push(index)
+        });
+        let list = match mode {
+            1 => list.prototype_item(
+                SizedBox::new()
+                    .height(100.)
+                    .width(100.)
+                    .child(Text::new("prototype")),
+            ),
+            2 => list.item_extent(100.),
+            _ => list,
+        };
+        let slivers: Vec<Box<dyn Sliver>> = vec![Box::new(list)];
+        let scroll = CustomScrollView::new(slivers);
+        let mut tree = WidgetTree::new();
+        tree.mount(Directionality::new(TextDirection::Ltr, scroll).into())
+            .unwrap();
+        let size = Size::new(800., 600.);
+        tree.layout(Constraints::tight(size)).unwrap();
+        assert_eq!(row_y(&tree, 1), 100.);
+        let now = std::time::Instant::now();
+        dispatch(
+            &mut tree,
+            1,
+            now,
+            PointerPhase::Down,
+            Offset::new(400., 50.),
+        );
+        let hold = PointerGestureRecognizer::LONG_PRESS_TIMEOUT;
+        let at = now + hold;
+        tree.pump_gesture_timers(at);
+        dispatch(&mut tree, 1, at, PointerPhase::Move, Offset::new(400., 70.));
+        let _ = tree.tick_animations(at);
+        assert_eq!(
+            *started.borrow(),
+            [0],
+            "mode {mode} must actually start a drag"
+        );
+        tree.layout(Constraints::tight(size)).unwrap();
+        assert_eq!(row_y(&tree, 1), 100., "mode {mode}");
+        dispatch(
+            &mut tree,
+            1,
+            at + Duration::from_millis(1),
+            PointerPhase::Up,
+            Offset::new(400., 70.),
+        );
+        settle(&mut tree, at + Duration::from_millis(1), size);
+        assert_eq!(row_y(&tree, 1), 100., "mode {mode} after release");
+    }
+}

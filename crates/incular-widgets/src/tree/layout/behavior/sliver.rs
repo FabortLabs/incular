@@ -186,6 +186,9 @@ impl WidgetTree {
             if record_measurements {
                 pass_changed |= config.delegate.set_child_extent(layout.id, measured);
             }
+            if layout.placement.is_hidden() {
+                continue;
+            }
             // Flutter mirrors a reversed axis when painting
             // (`RenderViewport.computeAbsolutePaintOffset`): scroll position
             // `p` of a child with extent `e` sits at `content - p - e` in the

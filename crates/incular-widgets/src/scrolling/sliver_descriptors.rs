@@ -1381,19 +1381,12 @@ impl Sliver for SliverPrototypeExtentList {
     fn create_render_sliver(
         &self,
         _controller: &ScrollController,
-        axis: Axis,
+        _axis: Axis,
         _reverse: bool,
     ) -> Box<dyn RenderSliver> {
-        // Flutter's prototype sliver lays out one prototype and forces every
-        // child to that main-axis extent. Use explicit widget dimensions when
-        // available; constraint-dependent prototypes fall back to the normal
-        // warm-up estimate and are corrected by the retained child pass.
-        let prototype_extent = widget_main_extent_hint(&self.prototype_item, axis)
-            .unwrap_or(DEFAULT_LAZY_ITEM_EXTENT)
-            .max(1.);
-        Box::new(FixedExtentRenderSliver::new(
+        Box::new(FixedExtentRenderSliver::with_prototype(
             self.item_count,
-            prototype_extent,
+            self.prototype_item.clone(),
             self.builder.clone(),
         ))
     }

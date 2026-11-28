@@ -1,6 +1,10 @@
 use super::*;
-use super::{layout::LayoutExtentPrefix, reorderable};
+use super::{
+    layout::{LayoutExtentPrefix, PrototypeExtent},
+    reorderable,
+};
 use crate::advanced_slivers::{AnimatedItem, AnimatedItemBuilder, AnimatedItemPhase};
+use incular_scroll::FixedExtentSliverMetrics;
 
 /// Retained state for a reorderable sliver. The order stores logical item
 /// identities rather than visible slots, so moving an item preserves its
@@ -465,8 +469,13 @@ impl SliverReorderController {
 }
 
 enum ReorderExtentIndex {
-    Measured(MeasuredExtentIndex),
+    Measured {
+        index: MeasuredExtentIndex,
+        tight: bool,
+    },
+    Fixed(f32),
     Live(LayoutExtentPrefix),
+    Prototype(PrototypeExtent),
 }
 
 struct ReorderableRenderSliver {
@@ -536,27 +545,25 @@ impl ReorderableRenderSliver {
             Some(ListItemExtentBuilder::WithDimensions(builder)) => {
                 ReorderExtentIndex::Live(LayoutExtentPrefix::new(builder))
             }
-            Some(ListItemExtentBuilder::Indexed(builder)) => {
-                ReorderExtentIndex::Measured(MeasuredExtentIndex::with_estimates(
+            Some(ListItemExtentBuilder::Indexed(builder)) => ReorderExtentIndex::Measured {
+                index: MeasuredExtentIndex::with_estimates(
                     order.len(),
                     DEFAULT_LAZY_ITEM_EXTENT,
                     move |position| builder(position),
-                ))
-            }
+                ),
+                tight: true,
+            },
             None => {
-                let extent = item_extent.or_else(|| {
-                    prototype_item.map(|prototype| {
-                        widget_main_extent_hint(&prototype, axis)
-                            .unwrap_or(DEFAULT_LAZY_ITEM_EXTENT)
-                            .max(1.)
-                    })
-                });
-                ReorderExtentIndex::Measured(match extent {
-                    Some(extent) => {
-                        MeasuredExtentIndex::with_estimates(order.len(), extent, |_| extent)
+                if let Some(prototype) = prototype_item {
+                    ReorderExtentIndex::Prototype(PrototypeExtent::new(prototype))
+                } else if let Some(extent) = item_extent {
+                    ReorderExtentIndex::Fixed(extent)
+                } else {
+                    ReorderExtentIndex::Measured {
+                        index: MeasuredExtentIndex::new(order.len(), DEFAULT_LAZY_ITEM_EXTENT),
+                        tight: false,
                     }
-                    None => MeasuredExtentIndex::new(order.len(), DEFAULT_LAZY_ITEM_EXTENT),
-                })
+                }
             }
         };
         Self {
@@ -588,7 +595,8 @@ impl ReorderableRenderSliver {
         let next_order = self.controller.order();
         match &mut self.index {
             ReorderExtentIndex::Live(prefix) => prefix.invalidate(),
-            ReorderExtentIndex::Measured(index) if self.order.len() == next_order.len() => {
+            ReorderExtentIndex::Fixed(_) | ReorderExtentIndex::Prototype(_) => {}
+            ReorderExtentIndex::Measured { index, .. } if self.order.len() == next_order.len() => {
                 let mut current = self.order.clone();
                 for (destination, item) in next_order.iter().copied().enumerate() {
                     let Some(source) = current.iter().position(|candidate| *candidate == item)
@@ -603,7 +611,7 @@ impl ReorderableRenderSliver {
                     }
                 }
             }
-            ReorderExtentIndex::Measured(index) => index.set_len(next_order.len()),
+            ReorderExtentIndex::Measured { index, .. } => index.set_len(next_order.len()),
         }
         // A cached target captures its old destination position. Recreate the
         // lightweight drag wrappers after an order mutation while retaining
@@ -756,6 +764,10 @@ impl ReorderableRenderSliver {
 impl RenderSliver for ReorderableRenderSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         self.sync_controller();
+        let tight = !matches!(
+            self.index,
+            ReorderExtentIndex::Measured { tight: false, .. }
+        );
         let (range, total, offsets) = match &mut self.index {
             ReorderExtentIndex::Live(prefix) => {
                 let (range, total) = prefix.resolve(self.order.len(), constraints);
@@ -764,7 +776,28 @@ impl RenderSliver for ReorderableRenderSliver {
                     .collect();
                 (range, total, offsets)
             }
-            ReorderExtentIndex::Measured(index) => {
+            mode @ (ReorderExtentIndex::Fixed(_) | ReorderExtentIndex::Prototype(_)) => {
+                let (extent, measured) = match mode {
+                    ReorderExtentIndex::Fixed(extent) => (*extent, true),
+                    ReorderExtentIndex::Prototype(prototype) => {
+                        (prototype.extent(constraints.axis), prototype.is_measured())
+                    }
+                    _ => unreachable!(),
+                };
+                let metrics = FixedExtentSliverMetrics::new(self.order.len(), f64::from(extent));
+                let range = if measured {
+                    let start = (constraints.scroll_offset + constraints.cache_origin).max(0.);
+                    metrics
+                        .cache_range_f32(start, start + constraints.remaining_cache_extent.max(0.))
+                } else {
+                    0..0
+                };
+                let offsets = (range.start..=range.end)
+                    .map(|index| metrics.index_to_layout_offset(index) as f32)
+                    .collect();
+                (range, metrics.max_scroll_extent() as f32, offsets)
+            }
+            ReorderExtentIndex::Measured { index, .. } => {
                 let start = (constraints.scroll_offset + constraints.cache_origin).max(0.);
                 let range =
                     index.materialized_range(start, constraints.remaining_cache_extent.max(0.), 0.);
@@ -817,7 +850,7 @@ impl RenderSliver for ReorderableRenderSliver {
                     constraints: sliver_child_constraints(
                         constraints.axis,
                         constraints.cross_axis_extent,
-                        Some(extent),
+                        tight.then_some(extent),
                     ),
                     extent,
                     placement,
@@ -839,6 +872,9 @@ impl RenderSliver for ReorderableRenderSliver {
             let proxy = children.remove(at);
             children.push(proxy);
         }
+        if let ReorderExtentIndex::Prototype(prototype) = &self.index {
+            children.push(prototype.child(constraints));
+        }
         SliverLayout {
             geometry: SliverGeometry::from_scroll_extent(constraints, total),
             children,
@@ -847,27 +883,27 @@ impl RenderSliver for ReorderableRenderSliver {
     }
 
     fn set_child_extent(&mut self, child: SliverChildId, extent: f32) -> bool {
-        let Some(item) = child
-            .0
-            .checked_sub(1)
-            .and_then(|id| usize::try_from(id).ok())
-        else {
-            return false;
-        };
-        match &self.index {
-            ReorderExtentIndex::Live(_) => false,
-            ReorderExtentIndex::Measured(index) => self
-                .item_positions
-                .get(&item)
-                .copied()
-                .is_some_and(|position| index.set_measured_extent(position, extent)),
+        match &mut self.index {
+            ReorderExtentIndex::Live(_) | ReorderExtentIndex::Fixed(_) => false,
+            ReorderExtentIndex::Prototype(prototype) => {
+                child == PrototypeExtent::ID && prototype.record(extent)
+            }
+            ReorderExtentIndex::Measured { index, tight } => {
+                !*tight
+                    && child
+                        .item_index()
+                        .and_then(|item| self.item_positions.get(&item))
+                        .is_some_and(|position| index.set_measured_extent(*position, extent))
+            }
         }
     }
 
     fn revision(&self) -> u64 {
         let revision = match &self.index {
-            ReorderExtentIndex::Live(_) => 0,
-            ReorderExtentIndex::Measured(index) => index.revision(),
+            ReorderExtentIndex::Live(_)
+            | ReorderExtentIndex::Fixed(_)
+            | ReorderExtentIndex::Prototype(_) => 0,
+            ReorderExtentIndex::Measured { index, .. } => index.revision(),
         };
         self.controller
             .revision()
@@ -878,7 +914,9 @@ impl RenderSliver for ReorderableRenderSliver {
     fn scroll_layout_dependency(&self) -> SliverScrollDependency {
         match self.index {
             ReorderExtentIndex::Live(_) => SliverScrollDependency::ScrollOffset,
-            ReorderExtentIndex::Measured(_) => SliverScrollDependency::CacheWindow,
+            ReorderExtentIndex::Measured { .. }
+            | ReorderExtentIndex::Fixed(_)
+            | ReorderExtentIndex::Prototype(_) => SliverScrollDependency::CacheWindow,
         }
     }
 
@@ -987,7 +1025,7 @@ impl SliverReorderableList {
 
     #[must_use]
     pub fn item_extent(mut self, extent: f32) -> Self {
-        self.item_extent = extent.is_finite().then_some(extent.max(1.));
+        self.item_extent = extent.is_finite().then_some(extent.max(0.));
         self.item_extent_builder = None;
         self.prototype_item = None;
         self
