@@ -42,3 +42,21 @@ The custom collector matches the exact ordered strings, including
 Disconnection, replacement, and stale-source events also match.
 The existing synchronous-broadcast regressions were rerun and fixed
 alongside these tests. All 24 focused native tests passed.
+
+## Sharing a future with a stream
+
+All six pinned comparisons between FutureBuilder and StreamBuilder
+on a Future-derived stream pass in the native mounted fixture.
+Both builders wait for the same pending result, preserve initial data
+while waiting, and reach identical Done snapshots for data, errors
+with an empty trace, and errors with the exact supplied trace.
+They both remain disconnected when there is no source.
+
+Two authored controls also pass on pinned Flutter and Incular.
+Completion before the first subscription retains the only result;
+a cancelled subscription cannot receive it or be reopened. The
+native stream then ends and releases its completion forwarder.
+Repeated subscriptions report a typed error in Rust's `try_listen`
+instead of Dart's StateError. This tests snapshots and lifecycle,
+not Dart's microtask timing for already-completed futures.
+All 23 focused native builder checks passed.

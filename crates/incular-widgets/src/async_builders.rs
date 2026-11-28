@@ -153,7 +153,7 @@ impl<T, E> AsyncSnapshot<T, E> {
     }
 }
 
-type FutureCallback<T, E> = Box<dyn FnOnce(Result<T, E>)>;
+type FutureCallback<T, E> = Box<dyn FnOnce(FutureCompletion<T, E>)>;
 
 #[derive(Clone)]
 struct FutureCompletion<T, E> {
@@ -274,7 +274,14 @@ impl<T: Clone, E: Clone> UiFuture<T, E> {
         &self,
         callback: impl FnOnce(Result<T, E>) + 'static,
     ) -> Option<UiFutureSubscription<T, E>> {
-        let existing = self.cell.completion.borrow().as_ref().map(|completion| completion.outcome.clone());
+        self.listen_once_completion(move |completion| callback(completion.outcome))
+    }
+
+    fn listen_once_completion(
+        &self,
+        callback: impl FnOnce(FutureCompletion<T, E>) + 'static,
+    ) -> Option<UiFutureSubscription<T, E>> {
+        let existing = self.cell.completion.borrow().clone();
         if let Some(outcome) = existing {
             callback(outcome);
             return None;
@@ -288,6 +295,55 @@ impl<T: Clone, E: Clone> UiFuture<T, E> {
     #[must_use]
     pub fn is_completed(&self) -> bool {
         self.cell.completion.borrow().is_some()
+    }
+
+    /// Delivers this future's value or traced error, then Done, through a
+    /// new single-subscription stream. Completion before the first
+    /// subscription is held until that listener arrives.
+    #[must_use]
+    pub fn as_stream(&self) -> UiStream<T, E>
+    where
+        T: 'static,
+        E: 'static,
+    {
+        let stream = UiStream {
+            cell: Rc::new(StreamCell {
+                listeners: RefCell::new(Vec::new()),
+                closed: Cell::new(false),
+                dispatching: Cell::new(false),
+                from_future: Some(FutureStream {
+                    source: RefCell::new(Some(self.clone())),
+                    forwarding: RefCell::new(None),
+                    listened: Cell::new(false),
+                    buffered: RefCell::new(None),
+                }),
+            }),
+        };
+        let weak = Rc::downgrade(&stream.cell);
+        let forwarding = self.listen_once_completion(move |completion| {
+            let Some(cell) = weak.upgrade() else {
+                return;
+            };
+            let event = match (completion.outcome, completion.stack_trace) {
+                (Ok(data), _) => StreamEvent::Data(data),
+                (Err(error), None) => StreamEvent::Error(error),
+                (Err(error), Some(stack_trace)) => {
+                    StreamEvent::ErrorWithStackTrace { error, stack_trace }
+                }
+            };
+            let source = cell.from_future.as_ref().expect("future-backed stream");
+            let controller = UiStreamController { stream: UiStream { cell: cell.clone() } };
+            if source.listened.get() {
+                controller.dispatch(&event);
+            } else {
+                *source.buffered.borrow_mut() = Some(event);
+            }
+            controller.close();
+            source.forwarding.take();
+            source.source.take();
+        });
+        *stream.cell.from_future.as_ref().unwrap().forwarding.borrow_mut() = forwarding;
+        stream
     }
 }
 
@@ -329,8 +385,9 @@ impl<T: Clone, E: Clone> UiCompleter<T, E> {
             return false;
         }
         let callbacks = cell.callbacks.take();
-        let value = if callbacks.is_empty() { None } else { Some(outcome.clone()) };
-        *cell.completion.borrow_mut() = Some(FutureCompletion { outcome, stack_trace });
+        let completion = FutureCompletion { outcome, stack_trace };
+        let value = (!callbacks.is_empty()).then(|| completion.clone());
+        *cell.completion.borrow_mut() = Some(completion);
         cell.changes.notify();
         if let Some(value) = value {
             for (_, callback) in callbacks {
@@ -483,10 +540,18 @@ struct StreamCell<T, E> {
     listeners: RefCell<Vec<Weak<StreamListener<T, E>>>>,
     closed: Cell<bool>,
     dispatching: Cell<bool>,
+    from_future: Option<FutureStream<T, E>>,
 }
 
-/// A sequence of UI-thread events, like a Dart broadcast `Stream`: events go
-/// to the listeners present when they are added and are not buffered.
+struct FutureStream<T, E> {
+    source: RefCell<Option<UiFuture<T, E>>>,
+    forwarding: RefCell<Option<UiFutureSubscription<T, E>>>,
+    listened: Cell<bool>,
+    buffered: RefCell<Option<StreamEvent<T, E>>>,
+}
+
+/// A sequence of UI-thread events. A controller's stream broadcasts to
+/// active listeners; a stream obtained from a future permits one listener.
 pub struct UiStream<T, E> {
     cell: Rc<StreamCell<T, E>>,
 }
@@ -521,6 +586,11 @@ pub struct UiStreamSubscription<T, E> {
     listener: Rc<StreamListener<T, E>>,
 }
 
+/// Returned when listening twice to the same single-subscription stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("a future-backed stream permits only one subscription")]
+pub struct StreamAlreadyListened;
+
 impl<T, E> Drop for UiStreamSubscription<T, E> {
     fn drop(&mut self) {
         self.listener.active.set(false);
@@ -529,16 +599,36 @@ impl<T, E> Drop for UiStreamSubscription<T, E> {
 
 impl<T, E> UiStream<T, E> {
     /// Listens until the subscription is dropped. A closed stream delivers
-    /// [`StreamEvent::Done`] at once.
+    /// [`StreamEvent::Done`] at once, after any buffered future result.
+    ///
+    /// # Panics
+    /// Panics on a second subscription to a future-backed stream. Use
+    /// [`Self::try_listen`] to handle that mistake explicitly.
     pub fn listen(
         &self,
         listener: impl Fn(&StreamEvent<T, E>) + 'static,
     ) -> UiStreamSubscription<T, E> {
+        self.try_listen(listener).expect("a future-backed stream can be subscribed to once")
+    }
+
+    /// Listens, checking the single-subscription contract for future streams.
+    pub fn try_listen(
+        &self,
+        listener: impl Fn(&StreamEvent<T, E>) + 'static,
+    ) -> Result<UiStreamSubscription<T, E>, StreamAlreadyListened> {
+        let buffered = match &self.cell.from_future {
+            Some(source) if source.listened.replace(true) => return Err(StreamAlreadyListened),
+            Some(source) => source.buffered.borrow_mut().take(),
+            None => None,
+        };
         let listener = Rc::new(StreamListener {
             active: Cell::new(true),
             callback: Box::new(listener),
         });
         if self.cell.closed.get() {
+            if let Some(event) = buffered {
+                (listener.callback)(&event);
+            }
             (listener.callback)(&StreamEvent::Done);
         } else {
             self.cell
@@ -546,7 +636,7 @@ impl<T, E> UiStream<T, E> {
                 .borrow_mut()
                 .push(Rc::downgrade(&listener));
         }
-        UiStreamSubscription { listener }
+        Ok(UiStreamSubscription { listener })
     }
 
     #[must_use]
@@ -577,6 +667,7 @@ impl<T, E> UiStreamController<T, E> {
                     listeners: RefCell::new(Vec::new()),
                     closed: Cell::new(false),
                     dispatching: Cell::new(false),
+                    from_future: None,
                 }),
             },
         }

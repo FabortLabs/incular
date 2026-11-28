@@ -4833,3 +4833,9 @@ packages/flutter/test/widgets/async_test.dart	505	gracefully handles transition 
 packages/flutter/test/widgets/async_test.dart	513	gracefully handles transition to null stream	paired-match	upstream-async-builder-snapshots.md#retained-streambuilder-and-custom-folds
 packages/flutter/test/widgets/async_test.dart	521	gracefully handles transition to other stream	paired-match	upstream-async-builder-snapshots.md#retained-streambuilder-and-custom-folds
 packages/flutter/test/widgets/async_test.dart	532	tracks events and errors until completion	paired-match	upstream-async-builder-snapshots.md#retained-streambuilder-and-custom-folds
+packages/flutter/test/widgets/async_test.dart	379	when completing with data	paired-match	upstream-async-builder-snapshots.md#sharing-a-future-with-a-stream
+packages/flutter/test/widgets/async_test.dart	400	when completing with error and with empty stack trace	paired-match	upstream-async-builder-snapshots.md#sharing-a-future-with-a-stream
+packages/flutter/test/widgets/async_test.dart	423	when completing with error and with stack trace	paired-match	upstream-async-builder-snapshots.md#sharing-a-future-with-a-stream
+packages/flutter/test/widgets/async_test.dart	444	when Future is null	paired-match	upstream-async-builder-snapshots.md#sharing-a-future-with-a-stream
+packages/flutter/test/widgets/async_test.dart	458	when initialData is used with null Future and Stream	paired-match	upstream-async-builder-snapshots.md#sharing-a-future-with-a-stream
+packages/flutter/test/widgets/async_test.dart	474	when using initialData and completing with data	paired-match	upstream-async-builder-snapshots.md#sharing-a-future-with-a-stream
