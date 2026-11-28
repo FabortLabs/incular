@@ -881,6 +881,15 @@ pub(super) struct SelectableTapRun {
     delayed_word: bool,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct SelectableRegionHandleDrag {
+    region: ElementId,
+    moves_anchor: bool,
+    down: Offset,
+    origin: incular_widgets::TextSelectionHandle,
+    moved: bool,
+}
+
 impl Runtime {
     pub(super) fn notify_selectable_region_completed(&self, label: ElementId) {
         if let Some(notifier) = self.tree.selectable_region_status_notifier(label) {
@@ -899,6 +908,81 @@ impl Runtime {
             self.notify_selectable_region_completed(region);
         }
         selected
+    }
+
+    pub(super) fn selectable_region_handle_hit(
+        &self,
+        point: Offset,
+        kind: PointerDeviceKind,
+    ) -> Option<(ElementId, TextSelectionHandleEndpoint)> {
+        if !matches!(kind, PointerDeviceKind::Touch | PointerDeviceKind::Stylus | PointerDeviceKind::InvertedStylus) {
+            return None;
+        }
+        let region = self.active_selectable_handles?;
+        let endpoint = self.tree.selectable_region_handles_state(region)?.hit_test_endpoint(point)?;
+        Some((region, endpoint))
+    }
+
+    pub(super) fn route_selectable_region_handle(
+        &mut self,
+        phase: PointerPhase,
+        kind: PointerDeviceKind,
+        point: Offset,
+    ) -> Option<ElementId> {
+        match phase {
+            PointerPhase::Down => {
+                let (region, endpoint) = self.selectable_region_handle_hit(point, kind)?;
+                let handles = self.tree.selectable_region_handles_state(region)?.handles()?;
+                let start_moves_anchor = self.tree.selectable_region_start_handle_moves_anchor(region)?;
+                self.cancel_text_long_press();
+                self.selectable_taps = None;
+                self.selectable_keyboard_edge = None;
+                self.selectable_region_handle_drag = Some(SelectableRegionHandleDrag {
+                    region,
+                    moves_anchor: (endpoint == TextSelectionHandleEndpoint::Start) == start_moves_anchor,
+                    down: point,
+                    origin: handles.endpoint(endpoint)?,
+                    moved: false,
+                });
+                Some(region)
+            }
+            PointerPhase::Move => {
+                let mut drag = self.selectable_region_handle_drag?;
+                let delta = point - drag.down;
+                if delta != Offset::ZERO {
+                    if !drag.moved
+                        && let Some(menu) = self.tree.selectable_text_context_menu(drag.region)
+                    {
+                        menu.hide();
+                    }
+                    drag.moved = true;
+                    self.selectable_region_handle_drag = Some(drag);
+                    let height = self.tree.selectable_region_handle_geometry(drag.region)
+                        .zip(self.tree.selectable_region_start_handle_moves_anchor(drag.region))
+                        .and_then(|(handles, first_moves_anchor)| {
+                            if first_moves_anchor == drag.moves_anchor { Some(handles.start) } else { handles.end }
+                        })
+                        .map_or(drag.origin.line_height, |handle| handle.line_height);
+                    let target = drag.origin.anchor + delta - Offset::new(0., height * 0.5);
+                    if self.tree.drag_selectable_region_handle(drag.region, drag.moves_anchor, target).is_some() {
+                        self.show_selectable_region_handles(drag.region);
+                        self.mark_selectable_gesture_changing(drag.region);
+                        self.frame_requested = true;
+                    }
+                }
+                Some(drag.region)
+            }
+            PointerPhase::Up | PointerPhase::Cancel => {
+                let drag = self.selectable_region_handle_drag.take()?;
+                self.finalize_selectable_gesture();
+                if phase == PointerPhase::Up && drag.moved {
+                    self.show_selectable_touch_menu(drag.region, point);
+                    self.frame_requested = true;
+                }
+                Some(drag.region)
+            }
+            PointerPhase::Enter | PointerPhase::Exit => None,
+        }
     }
 
     fn show_selectable_region_handles(&mut self, target: ElementId) {
@@ -998,6 +1082,10 @@ impl Runtime {
         }
         if self.selectable_taps.is_some_and(|run| run.area == region) {
             self.selectable_taps = None;
+        }
+        if self.selectable_region_handle_drag.is_some_and(|drag| drag.region == region) {
+            self.selectable_region_handle_drag = None;
+            self.finalize_selectable_gesture();
         }
         if self.selectable_keyboard_edge.is_some_and(|edge| edge.area == region) {
             self.selectable_keyboard_edge = None;

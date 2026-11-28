@@ -368,6 +368,7 @@ pub struct Runtime {
     selectable_keyboard_edge: Option<text_actions::SelectableKeyboardEdge>,
     selectable_taps: Option<text_gestures::SelectableTapRun>,
     active_selectable_handles: Option<ElementId>,
+    selectable_region_handle_drag: Option<text_gestures::SelectableRegionHandleDrag>,
     pub(crate) secondary_text_press: Option<text_gestures::SecondaryTextPress>,
     /// `SelectableRegionState._lastSecondaryTapDownPosition`.
     pub(crate) last_selectable_secondary: Option<Offset>,
@@ -683,6 +684,7 @@ impl Runtime {
             selectable_keyboard_edge: None,
             selectable_taps: None,
             active_selectable_handles: None,
+            selectable_region_handle_drag: None,
             secondary_text_press: None,
             last_selectable_secondary: None,
             text_taps: None,
@@ -1462,6 +1464,7 @@ impl Runtime {
         self.pending_packet_cancels = None;
         self.captured_text_field = None;
         self.captured_selectable_text = None;
+        self.selectable_region_handle_drag = None;
         self.selectable_keyboard_edge = None;
         self.finalize_selectable_gesture();
         self.selectable_taps = None;
@@ -1525,6 +1528,7 @@ impl Runtime {
         self.text_input_caret_rect = None;
         self.captured_text_field = None;
         self.captured_selectable_text = None;
+        self.selectable_region_handle_drag = None;
         self.selectable_keyboard_edge = None;
         self.finalize_selectable_gesture();
         self.selectable_taps = None;
@@ -2970,8 +2974,9 @@ impl Runtime {
                 && self.text_menu_open_at(position));
         // A press on the focused field's handle is part of that field, so it
         // does not dismiss the field's toolbar.
-        let on_text_handle =
-            phase == PointerPhase::Down && self.text_handle_under(position, kind).is_some();
+        let on_text_handle = phase == PointerPhase::Down
+            && (self.text_handle_under(position, kind).is_some()
+                || self.selectable_region_handle_hit(position, kind).is_some());
         if phase == PointerPhase::Down
             && !on_text_handle
             && self.tree.dismiss_transients_for_pointer(position) > 0
@@ -2988,6 +2993,7 @@ impl Runtime {
         let hit = self.hit_for_pointer_event(gesture_window, raw_event, hover_capable);
         if cfg!(target_arch = "wasm32")
             && phase == PointerPhase::Down
+            && !on_text_handle
             && self.lifecycle == ApplicationLifecycle::Active
             && let Some(focused) = self.focused
             && let Some(region) = self.tree.selectable_keyboard_region(focused)
@@ -3067,6 +3073,12 @@ impl Runtime {
             PointerPhase::Enter | PointerPhase::Exit => false,
         };
 
+        if legacy_pointer
+            && let Some(element) = self.route_selectable_region_handle(phase, kind, position)
+        {
+            self.release_legacy_pointer(device, pointer, phase, primary_changed);
+            return Some(EventTarget { element, action: None });
+        }
         let now = self.input_now();
         if legacy_pointer
             && self.tree.explicit_scrollbar_pointer_with_hit(

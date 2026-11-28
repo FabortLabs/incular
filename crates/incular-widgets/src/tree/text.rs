@@ -1441,6 +1441,35 @@ impl WidgetTree {
         Some(crate::TextSelectionHandles { start: handle(first, true)?, end: Some(handle(last, false)?) })
     }
 
+    /// Maps the visually first handle to its retained directed edge.
+    #[doc(hidden)]
+    pub fn selectable_region_start_handle_moves_anchor(&self, area: ElementId) -> Option<bool> {
+        let selection = *self.static_selections.get(&area)?;
+        let members = self.selection_paint_order.get(&area)?;
+        Some(!SelectionSlice::new(self, members, selection)?.backward)
+    }
+
+    /// Moves exactly the captured directed endpoint. Crossing the other
+    /// endpoint changes the range's direction, not the identity of the drag.
+    #[doc(hidden)]
+    pub fn drag_selectable_region_handle(
+        &mut self,
+        area: ElementId,
+        moves_anchor: bool,
+        point: Offset,
+    ) -> Option<ElementId> {
+        let mut selection = *self.static_selections.get(&area)?;
+        let edge = if moves_anchor { &mut selection.anchor } else { &mut selection.extent };
+        let hit = self.selectable_text_at(point);
+        let target = self.selectable_pointer_drag_target(area, edge.element, hit, point);
+        let (byte, affinity, _) = self.selectable_text_affinity_at(target, point, true)?;
+        *edge = StaticSelectionPoint { element: target, byte, affinity };
+        self.keyboard_selection_carets.remove(&area);
+        self.static_selections.insert(area, selection);
+        self.sync_static_selection(area);
+        Some(target)
+    }
+
     /// Resolved locale used to shape a retained paragraph, in BCP 47 form.
     #[must_use]
     pub fn paragraph_locale(&self, id: ElementId) -> Option<&str> {
