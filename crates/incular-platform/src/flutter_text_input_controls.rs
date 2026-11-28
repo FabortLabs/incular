@@ -15,6 +15,7 @@ use crate::{
 };
 
 type ControlCallback = dyn Fn(&FlutterTextInputControlUpdate);
+type ClientCallback = dyn Fn(FlutterTextInputClientEvent) -> bool;
 
 /// Which keyboard UI is current. The platform transport remains attached
 /// even when a custom visual control is used or hidden.
@@ -48,6 +49,10 @@ pub enum FlutterTextInputClientEvent {
         new: FlutterTextInputControl,
     },
     EditingValue(AutofillEditingValue),
+    /// The host closed the connection. The client decides whether to acknowledge it.
+    ConnectionClosed,
+    /// The host requests focus from the most recently attached client.
+    FocusReceived,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -155,6 +160,8 @@ pub enum FlutterTextInputControlsError {
     Style(#[from] InvalidFlutterTextInputStyleNumber),
     #[error("expected a client ID and a text editing object")]
     InvalidEditingMessage,
+    #[error("expected a client ID for the text input lifecycle request")]
+    InvalidLifecycleMessage,
     #[error("attach and detach must go through the attachment operations")]
     InvalidUpdate,
     #[error("text input geometry must be finite")]
@@ -163,7 +170,7 @@ pub enum FlutterTextInputControlsError {
 
 struct Attachment {
     id: TextInputClientId,
-    client: Box<dyn Fn(FlutterTextInputClientEvent)>,
+    client: Rc<ClientCallback>,
     configuration: FlutterTextInputConfiguration,
     geometry: GeometryCache,
     editing: Option<AutofillEditingValue>,
@@ -220,6 +227,7 @@ impl GeometryCache {
 pub struct FlutterTextInputControls {
     current: FlutterTextInputControl,
     attached: Option<Attachment>,
+    last_client: Option<(TextInputClientId, Rc<ClientCallback>)>,
     next_client: u64,
     hide_pending: bool,
     web_protocol: bool,
@@ -233,6 +241,7 @@ impl FlutterTextInputControls {
         Self {
             current: FlutterTextInputControl::Platform,
             attached: None,
+            last_client: None,
             next_client: 1,
             hide_pending: false,
             web_protocol,
@@ -263,8 +272,21 @@ impl FlutterTextInputControls {
         configuration: FlutterTextInputConfiguration,
         client: impl Fn(FlutterTextInputClientEvent) + 'static,
     ) -> TextInputClientId {
+        self.attach_with_focus_response(configuration, move |event| {
+            client(event);
+            false
+        })
+    }
+
+    /// The callback's return value is used only for `FocusReceived` and is
+    /// sent back to the host as the result of that focus request.
+    pub fn attach_with_focus_response(
+        &mut self,
+        configuration: FlutterTextInputConfiguration,
+        client: impl Fn(FlutterTextInputClientEvent) -> bool + 'static,
+    ) -> TextInputClientId {
         let id = TextInputClientId::new(self.next_client);
-        let bound = self.attach_existing(id, configuration, client);
+        let bound = self.bind_client(id, configuration, Rc::new(client));
         assert!(bound, "text input client IDs exhausted");
         id
     }
@@ -277,6 +299,22 @@ impl FlutterTextInputControls {
         configuration: FlutterTextInputConfiguration,
         client: impl Fn(FlutterTextInputClientEvent) + 'static,
     ) -> bool {
+        self.bind_client(
+            id,
+            configuration,
+            Rc::new(move |event| {
+                client(event);
+                false
+            }),
+        )
+    }
+
+    fn bind_client(
+        &mut self,
+        id: TextInputClientId,
+        configuration: FlutterTextInputConfiguration,
+        client: Rc<ClientCallback>,
+    ) -> bool {
         if id.get() < self.next_client {
             return false;
         }
@@ -284,9 +322,10 @@ impl FlutterTextInputControls {
             return false;
         };
         self.next_client = next;
+        self.last_client = Some((id, client.clone()));
         self.attached = Some(Attachment {
             id,
-            client: Box::new(client),
+            client,
             configuration: configuration.clone(),
             geometry: GeometryCache::default(),
             editing: None,
@@ -315,6 +354,16 @@ impl FlutterTextInputControls {
         );
         self.attached = None;
         self.hide_pending = true;
+        true
+    }
+
+    /// Acknowledge a host closure without clearing or hiding the keyboard
+    /// again. The last client can still receive a host focus request.
+    pub fn connection_closed_received(&mut self, id: TextInputClientId) -> bool {
+        if !self.is_attached(id) {
+            return false;
+        }
+        self.attached = None;
         true
     }
 
@@ -484,6 +533,46 @@ impl FlutterTextInputControls {
         }
         (attachment.client)(FlutterTextInputClientEvent::EditingValue(value));
         Ok(Some(true))
+    }
+
+    /// Dispatches host closure and focus requests to the registered client.
+    /// Unrelated methods return `None`; a closure has a null wire reply,
+    /// and focus returns the client's result (false for a stale ID).
+    pub fn handle_platform_lifecycle(
+        &self,
+        data: &[u8],
+    ) -> Result<Option<Value>, FlutterTextInputControlsError> {
+        let call = JsonMethodCodec::decode_method_call(data)?;
+        let focus = match call.method.as_str() {
+            "TextInputClient.onFocusReceived" => true,
+            "TextInputClient.onConnectionClosed" => false,
+            _ => return Ok(None),
+        };
+        if !focus && self.attached.is_none() {
+            return Ok(Some(Value::Null));
+        }
+        use FlutterTextInputControlsError::InvalidLifecycleMessage;
+        let sender = call
+            .arguments
+            .as_array()
+            .and_then(|args| args.first())
+            .filter(|arg| arg.is_i64() || arg.is_u64())
+            .ok_or(InvalidLifecycleMessage)?;
+        if focus {
+            return Ok(Some(Value::Bool(
+                self.last_client
+                    .as_ref()
+                    .filter(|(id, _)| sender.as_u64() == Some(id.get()))
+                    .is_some_and(|(_, client)| client(FlutterTextInputClientEvent::FocusReceived)),
+            )));
+        }
+        if let Some(attached) = &self.attached
+            && (sender.as_u64() == Some(attached.id.get())
+                || (cfg!(debug_assertions) && sender.as_i64() == Some(-1)))
+        {
+            (attached.client)(FlutterTextInputClientEvent::ConnectionClosed);
+        }
+        Ok(Some(Value::Null))
     }
 
     /// Finishes autofill even when the last field is already detached.

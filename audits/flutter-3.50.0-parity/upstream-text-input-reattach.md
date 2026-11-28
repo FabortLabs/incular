@@ -158,11 +158,14 @@ and focus-scope tests passed. The scope test is authored.
 ## Platform lifecycle requests and the focused editor
 
 The three services originals at :777, :799, and :826 ran successfully.
-They use an injected fake client to record callback dispatch, including
-a focus request while a connection is still active. Incular instead
-routes wire messages to its mounted editor; it does not expose that
-arbitrary fake client interface. The originals are therefore partial,
-not counted as paired.
+The generic `FlutterTextInputControls` counterpart sends the same JSON
+method calls to an attached recording client. The closure notification
+does not unilaterally detach that client. A client can explicitly
+acknowledge a host closure without sending clear or hide, and the host
+can request focus from that same client before or after the acknowledgement.
+Focus requests propagate the client's boolean result without implying
+that it reattached. Superseded IDs do not dispatch to the replacement.
+All 14 focused native controls tests passed.
 
 The authored pinned mounted-editor control and all 11 focused Incular
 tests pass. While already focused, the mounted editor declines the
