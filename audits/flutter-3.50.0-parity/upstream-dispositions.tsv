@@ -4961,3 +4961,6 @@ packages/flutter/test/widgets/selectable_region_test.dart	1247	touch can select 
 packages/flutter/test/widgets/selectable_region_test.dart	1303	touch can select multiple widgets on double tap drag and return to origin word on mobile platforms	paired-match	upstream-selectable-touch-double-taps.md
 packages/flutter/test/widgets/selectable_region_test.dart	1371	touch can reverse selection across multiple widgets on double tap drag on mobile platforms	paired-match	upstream-selectable-touch-double-taps.md
 packages/flutter/test/widgets/selectable_region_test.dart	1426	touch cannot triple tap or triple tap drag on Android and iOS	paired-match	upstream-selectable-touch-double-taps.md
+packages/flutter/test/widgets/selectable_region_test.dart	1545	touch cannot select word-by-word on double tap drag when on Android web	paired-match	upstream-selectable-web-double-taps.md
+packages/flutter/test/widgets/selectable_region_test.dart	1593	touch can double tap + drag on iOS web	paired-match	upstream-selectable-web-double-taps.md
+packages/flutter/test/widgets/selectable_region_test.dart	1645	touch cannot double tap on iOS web	paired-match	upstream-selectable-web-double-taps.md

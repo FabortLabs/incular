@@ -80,7 +80,8 @@ pub async fn observation() -> String {
     outside_tap(true);
     outside_tap(false);
     browser_menu().await;
-    "Outside contact, native DOM text, disabled browser menu, and mobile fallback matched".into()
+    browser_touch_taps();
+    "Outside contact, DOM menu, mobile fallback, and web touch selection matched".into()
 }
 
 async fn browser_menu() {
@@ -207,4 +208,67 @@ async fn browser_menu() {
     }
     canvas.remove_event_listener_with_callback("contextmenu", default_handler.as_ref().unchecked_ref())
         .unwrap();
+}
+
+fn browser_touch_taps() {
+    use incular_text::{TextSelection, TextStyle};
+
+    let mount = |platform| {
+        let label = Widget::from(Text::new("How are you").style(
+            TextStyle::new().font_family("monospace").font_size(48.),
+        )).with_key("label");
+        let body = Center::new(Widget::selection_area(SelectionAreaController::new(), label));
+        let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, body).into()).unwrap();
+        runtime.set_text_target_platform(platform);
+        runtime.run_frame(view_size()).unwrap();
+        let label = runtime.tree().element_with_key(&"label".into()).unwrap();
+        (runtime, label)
+    };
+    let point = |runtime: &Runtime, label, offset| {
+        let tree = runtime.tree();
+        let (transform, size) = tree.element_geometry(label).unwrap();
+        let layout = tree.text_layout(tree.render_id(label).unwrap()).unwrap();
+        let x = layout.line_caret_positions(0).iter()
+            .find(|stop| stop.offset == offset).unwrap().x;
+        let point = transform.transform_point(Offset::new(x, size.height / 2.));
+        assert_eq!(tree.selectable_text_position_at(label, point), Some(offset));
+        point
+    };
+    let selected = |runtime: &Runtime, label| runtime.tree().selectable_text_editing_value(label).unwrap().1;
+    let touch = |runtime: &mut Runtime, phase, point| {
+        pointer(runtime, PointerDeviceKind::Touch, phase, point);
+        runtime.run_frame(view_size()).unwrap();
+    };
+
+    for platform in [TargetPlatform::Android, TargetPlatform::Fuchsia, TargetPlatform::Ios] {
+        let apple = platform == TargetPlatform::Ios;
+        let (mut runtime, label) = mount(platform);
+        let start = point(&runtime, label, 2);
+        touch(&mut runtime, PointerPhase::Down, start);
+        touch(&mut runtime, PointerPhase::Up, start);
+        assert_eq!(selected(&runtime, label), TextSelection::collapsed(2));
+        touch(&mut runtime, PointerPhase::Down, start);
+        assert_eq!(
+            selected(&runtime, label),
+            if apple { TextSelection::collapsed(2) } else { TextSelection::new(0, 3) },
+            "{platform:?}",
+        );
+        let mut end = start;
+        for (offset, extent) in [(3, 4), (4, 7), (7, 8), (8, 11), (1, 3)] {
+            end = point(&runtime, label, offset);
+            touch(&mut runtime, PointerPhase::Move, end);
+            assert_eq!(
+                selected(&runtime, label),
+                TextSelection::new(0, if apple { extent } else { 3 }),
+                "{platform:?} at {offset}",
+            );
+        }
+        touch(&mut runtime, PointerPhase::Up, end);
+    }
+    let (mut runtime, label) = mount(TargetPlatform::Ios);
+    let start = point(&runtime, label, 2);
+    for phase in [PointerPhase::Down, PointerPhase::Up, PointerPhase::Down, PointerPhase::Up] {
+        touch(&mut runtime, phase, start);
+    }
+    assert_eq!(selected(&runtime, label), TextSelection::collapsed(2));
 }
