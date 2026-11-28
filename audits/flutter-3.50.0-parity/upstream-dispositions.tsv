@@ -4989,3 +4989,4 @@ packages/flutter/test/widgets/selectable_region_test.dart	573	Vertical PageView 
 packages/flutter/test/widgets/selectable_region_test.dart	649	Vertical PageView beats SelectionArea child touch drag gestures on iOS	paired-match	upstream-selectable-page-drag-arbitration.md
 packages/flutter/test/widgets/selectable_region_test.dart	5882	Text processing actions are added to the toolbar	partial-match	upstream-selectable-process-text.md
 packages/flutter/test/rendering/cached_intrinsics_test.dart	76	Intrinsics cache	paired-match	upstream-cached-intrinsic-measurements.md
+packages/flutter/test/rendering/cached_intrinsics_test.dart	123	Cached baselines should be cleared if its parent re-layout	paired-match	upstream-cached-actual-baseline.md

@@ -63,3 +63,66 @@ fn intrinsic_measurements_are_memoized_by_axis_kind_and_cross_extent() {
     assert_eq!(tree.min_intrinsic_width(render, 100.), Some(36.));
     assert_eq!(calls.get(), 14);
 }
+
+#[test]
+fn actual_baselines_follow_constraint_changes_and_reuse_unchanged_child_layout() {
+    use incular_config::{Alignment, Constraints, TextDirection};
+    use incular_core::Size;
+    use incular_widgets::{Align, Baseline, Text};
+
+    let calls = Rc::new(Cell::new(0));
+    let measure = || {
+        let calls = Rc::clone(&calls);
+        Widget::from(ConstraintsTransformBox::new(
+            move |bounds| {
+                calls.set(calls.get() + 1);
+                Constraints::tight(bounds.biggest())
+            },
+            Align::new(Alignment::CENTER, Text::new("Hello").text_direction(TextDirection::Ltr)),
+        )).with_key("measured-child")
+    };
+    let baseline_parent = |target, measure| Widget::from(Baseline::new(target, measure))
+        .with_key("baseline-parent");
+    let box_for = |height, child| Widget::from(SizedBox::new().width(200.).height(height).child(child));
+    let measured = measure();
+    let parent = baseline_parent(0., measured.clone());
+    let view = Constraints::loose(Size::new(800., 600.));
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(box_for(200., parent.clone())).unwrap();
+    tree.layout(view).unwrap();
+    let parent_element = tree.element_with_key(&"baseline-parent".into()).unwrap();
+    let measured_element = tree.element_with_key(&"measured-child".into()).unwrap();
+    let parent_render = tree.render_id(parent_element).unwrap();
+    let measured_render = tree.render_id(measured_element).unwrap();
+    let check = |tree: &WidgetTree, target: f32| {
+        let child = tree.element_bounds(measured_element).unwrap();
+        let parent = tree.element_bounds(parent_element).unwrap();
+        let native_baseline = tree.baseline(measured_render).unwrap();
+        assert!((child.origin.y - parent.origin.y - (target - native_baseline)).abs() < 1e-4);
+        assert_eq!(tree.baseline(parent_render), Some(target));
+        native_baseline
+    };
+    assert_eq!(calls.get(), 1);
+    let first = check(&tree, 0.);
+
+    tree.update(root, box_for(300., parent)).unwrap();
+    tree.layout(view).unwrap();
+    assert_eq!(calls.get(), 2);
+    let second = check(&tree, 0.);
+    assert!((second - first - 50.).abs() < 1e-4);
+    assert_eq!(tree.render_needs_layout(parent_render), Some(false));
+
+    let measured = measure();
+    tree.update(measured_element, measured.clone()).unwrap();
+    assert_eq!(tree.render_needs_layout(parent_render), Some(true));
+    tree.layout(view).unwrap();
+    assert_eq!(tree.render_needs_layout(parent_render), Some(false));
+    assert_eq!(calls.get(), 3);
+    assert_eq!(check(&tree, 0.), second);
+
+    tree.update(parent_element, baseline_parent(7., measured)).unwrap();
+    assert_eq!(tree.render_needs_layout(parent_render), Some(true));
+    tree.layout(view).unwrap();
+    assert_eq!(calls.get(), 3, "the child's input constraints did not change");
+    assert_eq!(check(&tree, 7.), second);
+}
