@@ -9,6 +9,7 @@ use crate::{GestureAction, GestureCallbacks, GestureDecision, PointerEvent, RawP
 pub enum GestureRecognizerSemantics<'a> {
     Tap(&'a GestureCallbacks),
     LongPress(&'a GestureCallbacks),
+    Drag(crate::DragAxis, &'a GestureCallbacks),
 }
 
 /// A stateful recognizer owned by one mounted raw gesture detector.

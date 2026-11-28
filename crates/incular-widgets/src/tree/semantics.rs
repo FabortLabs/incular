@@ -3639,6 +3639,14 @@ fn gesture_can_execute(
         .is_some_and(|callbacks| gesture_supports(callbacks, policy, action))
 }
 
+/// Callbacks for one accessibility action, ordered as in Flutter's
+/// default delegate: its own recognizer, then the independent pan.
+#[derive(Default)]
+struct RawGestureAction<'a> {
+    directional: Option<&'a GestureCallbacks>,
+    pan: Option<&'a GestureCallbacks>,
+}
+
 /// Looks up a semantic gesture against the live descriptor, even if a stale
 /// accessibility projection is still showing a formerly available direction.
 impl WidgetTree {
@@ -3647,38 +3655,46 @@ impl WidgetTree {
         element: ElementId,
         kind: &WidgetKind,
         action: SemanticActionKind,
-    ) -> Option<&GestureCallbacks> {
-        use incular_gestures::GestureRecognizerSemantics;
-        if !matches!(
-            action,
-            SemanticActionKind::Activate | SemanticActionKind::LongPress
-        ) {
+    ) -> Option<RawGestureAction<'_>> {
+        use incular_gestures::{DragAxis, GestureRecognizerSemantics};
+        let requested_axis = semantic_drag_axis(action).map(|(axis, _)| match axis {
+            Axis::Horizontal => DragAxis::Horizontal,
+            Axis::Vertical => DragAxis::Vertical,
+        });
+        if requested_axis.is_none()
+            && !matches!(action, SemanticActionKind::Activate | SemanticActionKind::LongPress)
+        {
             return None;
         }
-        let WidgetKind::RawInput { kind, .. } = kind else {
-            return None;
-        };
+        let WidgetKind::RawInput { kind, .. } = kind else { return None };
         let crate::raw_input::RawInputKind::RawGestureDetector {
-            factories,
-            semantics: None,
-            exclude_from_semantics: false,
-            ..
-        } = kind.as_ref()
-        else {
-            return None;
-        };
+            factories, semantics: None, exclude_from_semantics: false, ..
+        } = kind.as_ref() else { return None };
         let recognizers = self.input.raw_recognizers.get(&element)?;
-        factories.iter().find_map(|factory| {
-            let behavior = recognizers.get(&factory.type_id())?.gesture_semantics()?;
-            match (action, behavior) {
-                (SemanticActionKind::Activate, GestureRecognizerSemantics::Tap(callbacks))
-                | (
-                    SemanticActionKind::LongPress,
-                    GestureRecognizerSemantics::LongPress(callbacks),
-                ) => Some(callbacks),
-                _ => None,
+        let mut bindings = RawGestureAction::default();
+        for factory in factories {
+            let Some(role) = recognizers.get(&factory.type_id())
+                .and_then(|recognizer| recognizer.gesture_semantics())
+            else { continue };
+            match role {
+                GestureRecognizerSemantics::Tap(callbacks) if action == SemanticActionKind::Activate => {
+                    bindings.directional = Some(callbacks);
+                    break;
+                }
+                GestureRecognizerSemantics::LongPress(callbacks) if action == SemanticActionKind::LongPress => {
+                    bindings.directional = Some(callbacks);
+                    break;
+                }
+                GestureRecognizerSemantics::Drag(DragAxis::Pan, callbacks) if requested_axis.is_some() => {
+                    bindings.pan.get_or_insert(callbacks);
+                }
+                GestureRecognizerSemantics::Drag(axis, callbacks) if requested_axis == Some(axis) => {
+                    bindings.directional.get_or_insert(callbacks);
+                }
+                _ => {}
             }
-        })
+        }
+        (bindings.directional.is_some() || bindings.pan.is_some()).then_some(bindings)
     }
 
     fn raw_default_gesture_handler(
@@ -3691,7 +3707,11 @@ impl WidgetTree {
             LongPressDownDetails, LongPressEndDetails, LongPressStartDetails, TapDownDetails,
             TapUpDetails, Velocity,
         };
-        let callbacks = self.raw_default_gesture_callbacks(id, entry.widget.kind(), action)?;
+        let bindings = self.raw_default_gesture_callbacks(id, entry.widget.kind(), action)?;
+        if semantic_drag_axis(action).is_some() {
+            return self.semantic_gesture_scroll_handler(entry, action, None, bindings.directional, bindings.pan);
+        }
+        let callbacks = bindings.directional?;
         let size = self.renders.get(entry.render.0)?.size;
         let local = Offset::new(size.width / 2., size.height / 2.);
         let global = self
@@ -3781,54 +3801,52 @@ impl WidgetTree {
         match action {
             SemanticActionKind::Activate => callbacks.on_tap.clone(),
             SemanticActionKind::LongPress => callbacks.on_long_press.clone(),
-            _ => {
-                let (axis, sign) = semantic_drag_axis(action)?;
-                let size = self.renders.get(element.render.0)?.size;
-                let primary_delta =
-                    axis.main_extent(size) * policy.unwrap_or_default().scroll_factor * sign;
-                let delta = axis.offset(primary_delta, 0.);
-                let world = self.render_world_transform(element.render);
-                let local_position = Offset::new(size.width / 2., size.height / 2.);
-                let global_position = world.transform_point(local_position);
-                let start = DragStartDetails {
-                    source_time: None,
-                    local_position,
-                    global_position,
-                    kind: None,
-                };
-                let update = DragUpdateDetails {
-                    source_time: None,
-                    delta,
-                    primary_delta: Some(primary_delta),
-                    global_position,
-                    // Flutter creates this update with only globalPosition.
-                    local_position: global_position,
-                    kind: incular_core::PointerDeviceKind::Unknown,
-                };
-                let local_end = local_position + delta;
-                let end = DragEndDetails {
-                    velocity: incular_gestures::Velocity::ZERO,
-                    primary_velocity: Some(0.),
-                    local_position: local_end,
-                    global_position: world.transform_point(local_end),
-                };
-                let directional =
-                    DragSemanticPhases::for_axis(callbacks, Some(axis)).bind(start, update, end);
-                let pan = DragSemanticPhases::for_axis(callbacks, None).bind(
-                    start,
-                    update,
-                    DragEndDetails {
-                        primary_velocity: None,
-                        ..end
-                    },
-                );
-                Some(Rc::new(move || {
-                    // Flutter dispatches the axis recognizer before the pan.
-                    directional();
-                    pan();
-                }))
-            }
+            _ => self.semantic_gesture_scroll_handler(element, action, policy, Some(callbacks), Some(callbacks)),
         }
+    }
+
+    fn semantic_gesture_scroll_handler(
+        &self,
+        element: &Element,
+        action: SemanticActionKind,
+        policy: Option<GestureSemanticPolicy>,
+        directional: Option<&GestureCallbacks>,
+        pan: Option<&GestureCallbacks>,
+    ) -> Option<Rc<dyn Fn() + 'static>> {
+        let (axis, sign) = semantic_drag_axis(action)?;
+        let size = self.renders.get(element.render.0)?.size;
+        let primary_delta = axis.main_extent(size) * policy.unwrap_or_default().scroll_factor * sign;
+        let delta = axis.offset(primary_delta, 0.);
+        let world = self.render_world_transform(element.render);
+        let local_position = Offset::new(size.width / 2., size.height / 2.);
+        let global_position = world.transform_point(local_position);
+        let start = DragStartDetails { source_time: None, local_position, global_position, kind: None };
+        let update = DragUpdateDetails {
+            source_time: None,
+            delta,
+            primary_delta: Some(primary_delta),
+            global_position,
+            // Flutter creates this update with only globalPosition.
+            local_position: global_position,
+            kind: incular_core::PointerDeviceKind::Unknown,
+        };
+        let local_end = local_position + delta;
+        let end = DragEndDetails {
+            velocity: incular_gestures::Velocity::ZERO,
+            primary_velocity: Some(0.),
+            local_position: local_end,
+            global_position: world.transform_point(local_end),
+        };
+        let directional = directional.map(|callbacks|
+            DragSemanticPhases::for_axis(callbacks, Some(axis)).bind(start, update, end)
+        );
+        let pan = pan.map(|callbacks|
+            DragSemanticPhases::for_axis(callbacks, None).bind(start, update, DragEndDetails { primary_velocity: None, ..end })
+        );
+        Some(Rc::new(move || {
+            if let Some(directional) = &directional { directional(); }
+            if let Some(pan) = &pan { pan(); }
+        }))
     }
 }
 

@@ -37,3 +37,21 @@ use the actual mounted local and global center. Both sequences invoke the
 configured callbacks without feeding simulated touches to the arena.
 All seven raw-gesture semantics cases and two adjacent semantic phase checks
 passed. Axis-specific and pan roles are a separate follow-up.
+
+## Default directional drag and pan
+
+The seven pinned originals at `gesture_detector_semantics_test.dart:144,
+551,571,615,702,722,747` passed. An installed horizontal or vertical
+recognizer advertises both directions on its own axis, even without
+callbacks. Pan advertises all four. Without either matching recognizer,
+the corresponding pair is absent. The actual callbacks use the mounted
+center and signed 0.8× widget extent. Axis-specific down/start/update/end
+run before the independent pan phases, regardless of factory order; only
+the axis-specific end has a primary velocity, zero.
+
+A stateful LayoutBuilder swaps the live horizontal factory for a tap
+factory during layout while preserving the raw detector's semantic
+identity. That frame installs the new handler and invalidates the retired
+scroll action. The builder revision, factory replacement, and action
+dispatch are all part of the real mounted runtime. All 16 focused raw,
+directional, and phase checks passed.

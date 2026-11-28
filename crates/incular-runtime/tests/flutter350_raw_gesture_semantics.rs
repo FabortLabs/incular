@@ -362,3 +362,244 @@ fn custom_override_and_built_in_recognizers_switch_both_ways_on_the_same_node() 
     assert_eq!(node, action_id(&runtime, SemanticActionKind::LongPress));
     assert!(runtime.dispatch_semantic_action(node, SemanticAction::LongPress));
 }
+
+#[test]
+fn default_directional_actions_distinguish_missing_axis_and_pan_even_with_no_callbacks() {
+    use incular_widgets::{
+        HorizontalDragGestureRecognizer, PanGestureRecognizer, VerticalDragGestureRecognizer,
+    };
+    let scene = |recognizer| {
+        let raw = RawGestureDetector::new(Container::new());
+        detector(match recognizer {
+            1 => raw.gesture(GestureRecognizerFactoryWithHandlers::<
+                HorizontalDragGestureRecognizer,
+            >::with_initializer(|_| {})),
+            2 => raw.gesture(GestureRecognizerFactoryWithHandlers::<
+                VerticalDragGestureRecognizer,
+            >::with_initializer(|_| {})),
+            3 => raw.gesture(
+                GestureRecognizerFactoryWithHandlers::<PanGestureRecognizer>::with_initializer(
+                    |_| {},
+                ),
+            ),
+            _ => raw,
+        })
+    };
+    use SemanticActionKind::{ScrollDown, ScrollLeft, ScrollRight, ScrollUp};
+    let mut runtime = Runtime::new(scene(0)).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let actions = [ScrollLeft, ScrollRight, ScrollUp, ScrollDown];
+    for (recognizer, expected) in [
+        (0, [false, false, false, false]),
+        (1, [true, true, false, false]),
+        (2, [false, false, true, true]),
+        (3, [true, true, true, true]),
+    ] {
+        runtime.schedule_update(root, scene(recognizer)).unwrap();
+        frame(&mut runtime);
+        let exposed = actions.map(|action| {
+            runtime
+                .tree()
+                .semantics()
+                .iter()
+                .any(|(_, node)| node.actions.contains(&action))
+        });
+        assert_eq!(exposed, expected, "{recognizer}");
+    }
+}
+
+#[test]
+fn axis_then_pan_receive_all_synthetic_phases_in_each_direction() {
+    use incular_widgets::{
+        HorizontalDragGestureRecognizer, PanGestureRecognizer, VerticalDragGestureRecognizer,
+    };
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let expected_delta = Rc::new(std::cell::Cell::new(Offset::ZERO));
+    macro_rules! callbacks {
+        ($down:ident, $start:ident, $update:ident, $end:ident, $prefix:literal, $is_pan:expr) => {{
+            GestureCallbacks {
+                $down: Some(Rc::new({
+                    let trace = trace.clone();
+                    move |d| {
+                        assert_eq!(d.local_position, Offset::new(50., 40.));
+                        assert_eq!(d.global_position, Offset::new(160., 110.));
+                        trace.borrow_mut().push(concat!($prefix, "Down"));
+                    }
+                })),
+                $start: Some(Rc::new({
+                    let trace = trace.clone();
+                    move |d| {
+                        assert_eq!(d.source_time, None);
+                        trace.borrow_mut().push(concat!($prefix, "Start"));
+                    }
+                })),
+                $update: Some(Rc::new({
+                    let trace = trace.clone();
+                    let expected_delta = expected_delta.clone();
+                    move |d| {
+                        let delta = expected_delta.get();
+                        assert_eq!(d.delta, delta);
+                        assert_eq!(
+                            d.primary_delta,
+                            Some(if delta.x == 0. { delta.y } else { delta.x })
+                        );
+                        assert_eq!(d.global_position, d.local_position);
+                        trace.borrow_mut().push(concat!($prefix, "Update"));
+                    }
+                })),
+                $end: Some(Rc::new({
+                    let trace = trace.clone();
+                    let expected_delta = expected_delta.clone();
+                    move |d| {
+                        assert_eq!(d.primary_velocity, if $is_pan { None } else { Some(0.) });
+                        assert_eq!(d.velocity.pixels_per_second, Offset::ZERO);
+                        assert_eq!(
+                            d.local_position,
+                            Offset::new(50., 40.) + expected_delta.get()
+                        );
+                        assert_eq!(
+                            d.global_position,
+                            Offset::new(160., 110.) + expected_delta.get()
+                        );
+                        trace.borrow_mut().push(concat!($prefix, "End"));
+                    }
+                })),
+                ..Default::default()
+            }
+        }};
+    }
+    let horizontal = callbacks!(
+        on_horizontal_drag_down,
+        on_horizontal_drag_start,
+        on_horizontal_drag_update,
+        on_horizontal_drag_end,
+        "H",
+        false
+    );
+    let vertical = callbacks!(
+        on_vertical_drag_down,
+        on_vertical_drag_start,
+        on_vertical_drag_update,
+        on_vertical_drag_end,
+        "V",
+        false
+    );
+    let pan = callbacks!(
+        on_pan_down,
+        on_pan_start,
+        on_pan_update,
+        on_pan_end,
+        "P",
+        true
+    );
+    let raw = RawGestureDetector::new(SizedBox::new().width(100.).height(80.))
+        // The delegate itself chooses axis before pan, even in this order.
+        .gesture(GestureRecognizerFactoryWithHandlers::new(
+            move || PanGestureRecognizer::new(pan.clone()),
+            |_| {},
+        ))
+        .gesture(GestureRecognizerFactoryWithHandlers::new(
+            move || HorizontalDragGestureRecognizer::new(horizontal.clone()),
+            |_| {},
+        ))
+        .gesture(GestureRecognizerFactoryWithHandlers::new(
+            move || VerticalDragGestureRecognizer::new(vertical.clone()),
+            |_| {},
+        ));
+    let mut runtime = Runtime::new(detector(raw)).unwrap();
+    frame(&mut runtime);
+    let node = action_id(&runtime, SemanticActionKind::ScrollLeft);
+    let horizontal = ["HDown", "HStart", "HUpdate", "HEnd"];
+    let vertical = ["VDown", "VStart", "VUpdate", "VEnd"];
+    for (action, delta, head) in [
+        (
+            SemanticAction::ScrollLeft,
+            Offset::new(-80., 0.),
+            horizontal,
+        ),
+        (
+            SemanticAction::ScrollRight,
+            Offset::new(80., 0.),
+            horizontal,
+        ),
+        (SemanticAction::ScrollUp, Offset::new(0., -64.), vertical),
+        (SemanticAction::ScrollDown, Offset::new(0., 64.), vertical),
+    ] {
+        expected_delta.set(delta);
+        assert!(runtime.dispatch_semantic_action(node, action));
+        assert_eq!(
+            trace.take(),
+            [head, ["PDown", "PStart", "PUpdate", "PEnd"]].concat()
+        );
+    }
+}
+
+#[test]
+fn replacing_recognizers_during_layout_refreshes_the_retained_semantic_handlers() {
+    use incular_widgets::{HorizontalDragGestureRecognizer, TapGestureRecognizer};
+    use std::cell::Cell;
+    let choose_tap = Rc::new(Cell::new(false));
+    let revision = Rc::new(Cell::new(0));
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let builds = Rc::new(Cell::new(0));
+    let view = Widget::stateful_layout_builder(revision.clone(), {
+        let choose_tap = choose_tap.clone();
+        let trace = trace.clone();
+        let builds = builds.clone();
+        move |_, _| {
+            builds.set(builds.get() + 1);
+            let raw = RawGestureDetector::new(SizedBox::square(100.));
+            if choose_tap.get() {
+                raw.gesture(GestureRecognizerFactoryWithHandlers::new(
+                    {
+                        let trace = trace.clone();
+                        move || {
+                            TapGestureRecognizer::new(GestureCallbacks {
+                                on_tap: Some(Rc::new({
+                                    let trace = trace.clone();
+                                    move || trace.borrow_mut().push("tap")
+                                })),
+                                ..Default::default()
+                            })
+                        }
+                    },
+                    |_| {},
+                ))
+                .into()
+            } else {
+                raw.gesture(GestureRecognizerFactoryWithHandlers::new(
+                    {
+                        let trace = trace.clone();
+                        move || {
+                            HorizontalDragGestureRecognizer::new(GestureCallbacks {
+                                on_horizontal_drag_start: Some(Rc::new({
+                                    let trace = trace.clone();
+                                    move |_| trace.borrow_mut().push("horizontal")
+                                })),
+                                ..Default::default()
+                            })
+                        }
+                    },
+                    |_| {},
+                ))
+                .into()
+            }
+        }
+    });
+    let mut runtime = Runtime::new(view).unwrap();
+    frame(&mut runtime);
+    assert_eq!(builds.get(), 1);
+    let node = action_id(&runtime, SemanticActionKind::ScrollLeft);
+    assert!(runtime.dispatch_semantic_action(node, SemanticAction::ScrollLeft));
+    assert_eq!(trace.take(), ["horizontal"]);
+
+    choose_tap.set(true);
+    revision.set(1);
+    assert_eq!(builds.get(), 1);
+    frame(&mut runtime);
+    assert_eq!(builds.get(), 2);
+    assert_eq!(node, action_id(&runtime, SemanticActionKind::Activate));
+    assert!(!runtime.dispatch_semantic_action(node, SemanticAction::ScrollLeft));
+    assert!(runtime.dispatch_semantic_action(node, SemanticAction::Activate));
+    assert_eq!(trace.take(), ["tap"]);
+}

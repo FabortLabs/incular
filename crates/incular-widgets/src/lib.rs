@@ -234,7 +234,10 @@ pub use incular_gestures::{
 };
 #[doc(hidden)]
 pub use incular_gestures::RawKeyDelivery;
-pub use incular_gestures::{ArenaGestureRecognizer, LongPressGestureRecognizer, TapGestureRecognizer};
+pub use incular_gestures::{
+    ArenaGestureRecognizer, HorizontalDragGestureRecognizer, LongPressGestureRecognizer,
+    PanGestureRecognizer, TapGestureRecognizer, VerticalDragGestureRecognizer,
+};
 pub use focus_keyboard::{
     DoNothingAction, DoNothingAndStopPropagationIntent, DoNothingIntent,
     ShortcutManager,

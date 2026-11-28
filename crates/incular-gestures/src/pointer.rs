@@ -1846,6 +1846,8 @@ impl DragGestureDetector {
     }
 }
 
+mod raw_axis;
+pub use raw_axis::{HorizontalDragGestureRecognizer, PanGestureRecognizer, VerticalDragGestureRecognizer};
 mod monodrag;
 #[doc(hidden)]
 pub use monodrag::DragBoundaryFrame;

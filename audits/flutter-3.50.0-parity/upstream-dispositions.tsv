@@ -4729,3 +4729,10 @@ packages/flutter/test/widgets/gesture_detector_semantics_test.dart	472	null when
 packages/flutter/test/widgets/gesture_detector_semantics_test.dart	488	non-null when there is LongPressGR with no callbacks	paired-match	upstream-raw-gesture-semantics.md#default-tap-and-long-press-delegates
 packages/flutter/test/widgets/gesture_detector_semantics_test.dart	506	a callback that correctly calls callbacks	paired-match	upstream-raw-gesture-semantics.md#default-tap-and-long-press-delegates
 packages/flutter/test/widgets/gesture_detector_semantics_test.dart	833	should update semantics notations when receiving new gestures	paired-match	upstream-raw-gesture-semantics.md#default-tap-and-long-press-delegates
+packages/flutter/test/widgets/gesture_detector_semantics_test.dart	144	Replacing recognizers should update semantic handlers	paired-match	upstream-raw-gesture-semantics.md#default-directional-drag-and-pan
+packages/flutter/test/widgets/gesture_detector_semantics_test.dart	551	null when there is no matching recognizers 	paired-match	upstream-raw-gesture-semantics.md#default-directional-drag-and-pan
+packages/flutter/test/widgets/gesture_detector_semantics_test.dart	571	non-null when there is either matching recognizer with no callbacks	paired-match	upstream-raw-gesture-semantics.md#default-directional-drag-and-pan
+packages/flutter/test/widgets/gesture_detector_semantics_test.dart	615	a callback that correctly calls callbacks	paired-match	upstream-raw-gesture-semantics.md#default-directional-drag-and-pan
+packages/flutter/test/widgets/gesture_detector_semantics_test.dart	702	null when there is no matching recognizers 	paired-match	upstream-raw-gesture-semantics.md#default-directional-drag-and-pan
+packages/flutter/test/widgets/gesture_detector_semantics_test.dart	722	non-null when there is either matching recognizer with no callbacks	paired-match	upstream-raw-gesture-semantics.md#default-directional-drag-and-pan
+packages/flutter/test/widgets/gesture_detector_semantics_test.dart	747	a callback that correctly calls callbacks	paired-match	upstream-raw-gesture-semantics.md#default-directional-drag-and-pan

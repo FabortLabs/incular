@@ -100,7 +100,10 @@ pub use tap_callback_error::{
 };
 #[doc(hidden)]
 pub use pointer::DragBoundaryFrame;
-pub use pointer::TapGestureRecognizer;
+pub use pointer::{
+    HorizontalDragGestureRecognizer, PanGestureRecognizer, TapGestureRecognizer,
+    VerticalDragGestureRecognizer,
+};
 pub use pointer::{
     DragAxis, DragGestureDetector, FlingLimits, GestureDetector, MonodragGestureRecognizer,
     MultitouchDragStrategy,
