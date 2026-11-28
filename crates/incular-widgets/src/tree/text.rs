@@ -3170,7 +3170,8 @@ impl WidgetTree {
     }
 
     /// Current individual retained render-paragraph selections, in UTF-8
-    /// coordinates. Direction is preserved for each selected member.
+    /// coordinates. Direction is preserved for each selected member, and the
+    /// paragraph owning a collapsed selection reports its zero-width range.
     #[doc(hidden)]
     pub fn retained_paragraph_selections(&self, element: ElementId) -> Vec<TextSelection> {
         let Some(area) = self.selection_area_ancestor(element) else { return Vec::new(); };
@@ -3184,6 +3185,9 @@ impl WidgetTree {
                 TextSelection::new(range.start, range.end)
             })
             .collect();
+        if slice.first == slice.last && entries[slice.first.0].element == element {
+            ranges.push(TextSelection::collapsed(slice.first.1));
+        }
         if let Some(state) = self.keyboard_selection_carets.get(&area)
             && state.selection == selection
         {
@@ -3191,7 +3195,8 @@ impl WidgetTree {
                 (point.element == element && selection_member_index(entries, point).is_some())
                     .then_some(TextSelection::collapsed(point.byte))
             }));
-            ranges.sort_by_key(|selection| selection.start());
+            ranges.sort_by_key(|selection| (selection.start(), selection.end()));
+            ranges.dedup();
         }
         ranges
     }

@@ -677,3 +677,93 @@ fn pointer_selection_changes_report_plain_text_including_a_collapsed_range() {
     assert!(scene.runtime.clear_selectable_region_selection(region));
     last(None);
 }
+
+fn resize_selection_scene(platform: TargetPlatform) -> Scene {
+    let label = Widget::from(Text::new("How are you doing today? Good, and you?")).with_key("text");
+    Scene::mount(
+        platform,
+        Align::new(Alignment::CENTER, label).into(),
+        "text",
+        |region| region,
+    )
+}
+
+fn mouse_at_text_offset(scene: &mut Scene, phase: PointerPhase, offset: usize) {
+    let point = scene.position(scene.label, offset, true) - Offset::new(0., 2.);
+    scene.pointer_kind_at(phase, point, PointerDeviceKind::Mouse);
+}
+
+#[test]
+fn a_moved_paragraph_recomputes_selection_rects_before_the_next_mouse_drag() {
+    const END: usize = "How are you doing today? Good, and you?".len();
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Ios,
+        TargetPlatform::Linux,
+        TargetPlatform::MacOs,
+        TargetPlatform::Windows,
+    ] {
+        let mut scene = resize_selection_scene(platform);
+        let position_before_resize = scene.position(scene.label, 2, true);
+        let drag_to_end = |scene: &mut Scene| {
+            mouse_at_text_offset(scene, PointerPhase::Down, 2);
+            scene.frame(16);
+            mouse_at_text_offset(scene, PointerPhase::Move, END);
+            scene.frame(16);
+            assert_eq!(scene.selection(), TextSelection::new(2, END), "{platform:?}");
+            mouse_at_text_offset(scene, PointerPhase::Up, END);
+            scene.settle();
+            assert_eq!(scene.selection(), TextSelection::new(2, END), "{platform:?}");
+        };
+        drag_to_end(&mut scene);
+        scene.resize(Size::new(800., 400.));
+        assert_eq!(
+            scene.position(scene.label, 2, true),
+            position_before_resize - Offset::new(0., 100.),
+            "{platform:?}",
+        );
+        let left = scene.position(scene.label, 0, true) - Offset::new(0., 2.);
+        let tree = scene.runtime.tree();
+        assert_eq!(
+            tree.selectable_text_at(left),
+            Some(scene.label),
+            "{platform:?}, point {left:?} bounds {:?} inner {:?}",
+            tree.element_bounds(scene.label),
+            tree.selectable_text_at(left + Offset::new(0.1, 0.)),
+        );
+        mouse_at_text_offset(&mut scene, PointerPhase::Down, 0);
+        scene.settle();
+        mouse_at_text_offset(&mut scene, PointerPhase::Up, 0);
+        scene.frame(400);
+        assert_eq!(
+            scene.runtime.tree().retained_paragraph_selections(scene.label),
+            [TextSelection::collapsed(0)],
+            "{platform:?}",
+        );
+        drag_to_end(&mut scene);
+    }
+}
+
+#[test]
+fn a_moved_paragraph_recomputes_word_hit_boxes_after_explicit_selection_clear() {
+    let mut scene = resize_selection_scene(TargetPlatform::Android);
+    let select_good = |scene: &mut Scene| {
+        for phase in [PointerPhase::Down, PointerPhase::Up, PointerPhase::Down, PointerPhase::Up] {
+            mouse_at_text_offset(scene, phase, 27);
+            scene.frame(16);
+        }
+        scene.settle();
+        assert_eq!(
+            scene.runtime.tree().retained_paragraph_selections(scene.label),
+            [TextSelection::new(25, 29)],
+        );
+    };
+    select_good(&mut scene);
+    scene.resize(Size::new(800., 400.));
+    let region = scene.runtime.tree().selectable_text_region(scene.label).unwrap();
+    assert!(scene.runtime.clear_selectable_region_selection(region));
+    scene.frame(400);
+    assert!(scene.runtime.tree().retained_paragraph_selections(scene.label).is_empty());
+    select_good(&mut scene);
+}
