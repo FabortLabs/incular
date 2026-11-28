@@ -6,7 +6,7 @@ use incular_semantics::{
     SemanticTextAttributes, SemanticsInputType, TextSelection,
 };
 use smart_default::SmartDefault;
-use std::{rc::Rc, sync::Arc};
+use std::{fmt, rc::Rc, sync::Arc};
 use typed_builder::TypedBuilder;
 
 use crate::{
@@ -72,6 +72,8 @@ pub struct Semantics {
     value: Option<AttributedString>,
     #[builder(default, setter(strip_option, into))]
     description: Option<AttributedString>,
+    #[builder(default, setter(skip))]
+    attributed_text_fields: u8,
     #[builder(default)]
     actions: Vec<SemanticAction>,
     #[builder(default, setter(skip))]
@@ -119,6 +121,10 @@ pub struct Semantics {
 }
 
 impl Semantics {
+    const TEXT_LABEL: u8 = 1;
+    const TEXT_VALUE: u8 = 2;
+    const TEXT_DESCRIPTION: u8 = 4;
+
     /// Sets the pronunciation locale for this annotation and its descendants.
     #[must_use]
     pub fn locale_for_subtree(mut self, locale: incular_config::Locale) -> Self {
@@ -152,6 +158,7 @@ impl Semantics {
             label: None,
             value: None,
             description: None,
+            attributed_text_fields: 0,
             actions: Vec::new(),
             custom_actions: Vec::new(),
             bound_callbacks: Vec::new(),
@@ -242,6 +249,7 @@ impl Semantics {
     #[must_use]
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(AttributedString::new(label));
+        self.attributed_text_fields &= !Self::TEXT_LABEL;
         self
     }
 
@@ -257,6 +265,7 @@ impl Semantics {
     #[must_use]
     pub fn value(mut self, value: impl Into<String>) -> Self {
         self.value = Some(AttributedString::new(value));
+        self.attributed_text_fields &= !Self::TEXT_VALUE;
         self
     }
 
@@ -264,6 +273,7 @@ impl Semantics {
     #[must_use]
     pub fn description(mut self, description: impl Into<String>) -> Self {
         self.description = Some(AttributedString::new(description));
+        self.attributed_text_fields &= !Self::TEXT_DESCRIPTION;
         self
     }
 
@@ -271,6 +281,7 @@ impl Semantics {
     #[must_use]
     pub fn attributed_label(mut self, label: AttributedString) -> Self {
         self.label = Some(label);
+        self.attributed_text_fields |= Self::TEXT_LABEL;
         self
     }
 
@@ -278,6 +289,7 @@ impl Semantics {
     #[must_use]
     pub fn attributed_value(mut self, value: AttributedString) -> Self {
         self.value = Some(value);
+        self.attributed_text_fields |= Self::TEXT_VALUE;
         self
     }
 
@@ -285,6 +297,7 @@ impl Semantics {
     #[must_use]
     pub fn attributed_hint(mut self, hint: AttributedString) -> Self {
         self.description = Some(hint);
+        self.attributed_text_fields |= Self::TEXT_DESCRIPTION;
         self
     }
 
@@ -1079,6 +1092,46 @@ impl Semantics {
             explicit = explicit.description(description.as_str());
         }
         Some(explicit)
+    }
+}
+
+impl fmt::Display for Semantics {
+    /// Describes the explicitly configured accessibility annotation.
+    /// This does not include inherited or merged descendant text.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "Semantics(container: {}, properties: SemanticsProperties",
+            self.state.container
+        )?;
+        if let Some(role) = self.role {
+            write!(f, ", role: {role:?}")?;
+        }
+        for (plain, attributed, property, flag) in [
+            ("label", "attributedLabel", &self.label, Self::TEXT_LABEL),
+            ("value", "attributedValue", &self.value, Self::TEXT_VALUE),
+            (
+                "hint",
+                "attributedHint",
+                &self.description,
+                Self::TEXT_DESCRIPTION,
+            ),
+        ] {
+            let Some(property) = property else { continue };
+            let styled =
+                self.attributed_text_fields & flag != 0 || !property.attributes().is_empty();
+            let name = if styled { attributed } else { plain };
+            if !styled || !property.as_str().is_empty() {
+                write!(f, ", {name}: {}", property.diagnostic_value())?;
+            }
+        }
+        f.write_str(")")
+    }
+}
+
+impl fmt::Debug for Semantics {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
     }
 }
 

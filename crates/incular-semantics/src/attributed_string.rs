@@ -145,6 +145,37 @@ impl AttributedString {
         &self.attributes
     }
 
+    /// Single-line semantic property text: quoted content followed by
+    /// the ordered speech spans only when they are present.
+    #[doc(hidden)]
+    pub fn diagnostic_value(&self) -> impl fmt::Display + '_ {
+        struct Value<'a>(&'a AttributedString);
+        impl fmt::Display for Value<'_> {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("\"")?;
+                for (index, line) in self.0.as_str().split('\n').enumerate() {
+                    if index != 0 {
+                        f.write_str("\\n")?;
+                    }
+                    f.write_str(line)?;
+                }
+                f.write_str("\"")?;
+                if !self.0.attributes().is_empty() {
+                    f.write_str(" [")?;
+                    for (index, attr) in self.0.attributes().iter().enumerate() {
+                        if index != 0 {
+                            f.write_str(", ")?;
+                        }
+                        write!(f, "{attr}")?;
+                    }
+                    f.write_str("]")?;
+                }
+                Ok(())
+            }
+        }
+        Value(self)
+    }
+
     /// Splits the string and attributes without cloning.
     #[must_use]
     pub fn into_parts(self) -> (String, Vec<StringAttribute>) {
