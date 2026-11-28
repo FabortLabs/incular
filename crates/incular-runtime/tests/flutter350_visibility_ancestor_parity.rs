@@ -1,7 +1,7 @@
 //! Pinned Visibility.of and owned Focus behaviors, exercised in the retained runtime.
 use incular_config::Constraints;
 use incular_core::{Color, Size};
-use incular_rendering::{DisplayList, PaintCommand};
+use incular_rendering::{DisplayList, LayerId, LayerKind, PaintCommand};
 use incular_runtime::Runtime;
 use incular_widgets::{
     Builder, Center, Directionality, Focus, Offstage, Text, TextDirection, Visibility, Widget,
@@ -175,7 +175,44 @@ fn visibility_maintain_keeps_an_owned_focus_node() {
     visibility_focus(true, true);
 }
 
-fn assert_no_opacity_layer(mut runtime: Runtime) {
+type LayerSignature = Vec<(std::mem::Discriminant<LayerKind>, usize)>;
+
+fn actual_layer_signature(runtime: &Runtime) -> (LayerSignature, usize) {
+    let layers = runtime.tree().compositor_layers();
+    let mut stack: Vec<LayerId> = layers.root().into_iter().collect();
+    let mut signature = Vec::new();
+    let mut identity_links = 0;
+    let mut text_pictures = 0;
+    let mut terminal_picture = false;
+    while let Some(id) = stack.pop() {
+        let (kind, children) = layers.layer(id).expect("a connected layer is live");
+        assert!(!matches!(kind, LayerKind::Opacity { .. }));
+        terminal_picture = matches!(kind, LayerKind::Picture { .. });
+        if let LayerKind::Picture { display_list, .. } = kind
+            && display_list
+                .commands()
+                .iter()
+                .any(|cmd| matches!(cmd, PaintCommand::GlyphRun { .. }))
+        {
+            text_pictures += 1;
+        }
+        if matches!(
+            kind, LayerKind::Transform { transform, sampling: None }
+            if *transform == incular_core::Transform::IDENTITY
+        ) && children.len() == 1
+        {
+            identity_links += 1;
+        } else {
+            signature.push((std::mem::discriminant(kind), children.len()));
+        }
+        stack.extend(children.iter().rev().copied());
+    }
+    assert!(terminal_picture, "the last retained layer paints the text");
+    assert_eq!(text_pictures, 1);
+    (signature, identity_links)
+}
+
+fn assert_no_opacity_layer(mut runtime: Runtime, mut bare: Runtime) {
     let display = frame(&mut runtime);
     assert_eq!(
         display
@@ -192,33 +229,48 @@ fn assert_no_opacity_layer(mut runtime: Runtime) {
             .iter()
             .any(|paint| matches!(paint, PaintCommand::PushOpacity { .. }))
     );
+    frame(&mut bare);
+    let (actual, actual_identity_links) = actual_layer_signature(&runtime);
+    let (reference, bare_identity_links) = actual_layer_signature(&bare);
+    assert_eq!(
+        actual, reference,
+        "maintaining visibility adds no paint/effect layer"
+    );
+    assert_eq!(
+        actual_identity_links,
+        bare_identity_links + 1,
+        "Incular currently retains one extra placement link for this wrapper",
+    );
 }
 
 #[test]
 fn maintaining_size_does_not_composite_visible_box_text() {
-    let host = Visibility::new(Text::new("hello").text_direction(TextDirection::Ltr))
+    let text = || Text::new("hello").text_direction(TextDirection::Ltr);
+    let host = Visibility::new(text())
         .maintain_state(true)
         .maintain_animation(true)
         .maintain_size(true);
-    assert_no_opacity_layer(Runtime::new(host.into()).unwrap());
+    assert_no_opacity_layer(
+        Runtime::new(host.into()).unwrap(),
+        Runtime::new(text().into()).unwrap(),
+    );
 }
 
 #[test]
 fn maintaining_size_does_not_composite_visible_sliver_text() {
     use incular_widgets::{
-        CustomScrollView, SliverChildListDelegate, SliverList, SliverVisibility,
+        CustomScrollView, Sliver, SliverChildListDelegate, SliverList, SliverVisibility,
     };
-    let child = SliverList::delegate(
-        SliverChildListDelegate::new([Text::new("hello").into()]).add_repaint_boundaries(false),
-    );
-    let sliver = SliverVisibility::new(true, child)
+    let child = || {
+        SliverList::delegate(
+            SliverChildListDelegate::new([Text::new("hello").into()]).add_repaint_boundaries(false),
+        )
+    };
+    let sliver = SliverVisibility::new(true, child())
         .maintain_state(true)
         .maintain_animation(true)
         .maintain_size(true);
-    assert_no_opacity_layer(
-        Runtime::new(scene(CustomScrollView::new([
-            Box::new(sliver) as Box<dyn incular_widgets::Sliver>
-        ])))
-        .unwrap(),
-    );
+    let mount =
+        |sliver: Box<dyn Sliver>| Runtime::new(scene(CustomScrollView::new([sliver]))).unwrap();
+    assert_no_opacity_layer(mount(Box::new(sliver)), mount(Box::new(child())));
 }

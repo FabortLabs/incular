@@ -237,3 +237,15 @@ interactivity while the retained arrangement is the same preserves
 state. A distinct authored Flutter and native control confirms that
 a GlobalKey still carries the original element across those changes
 in one build. All 18 focused checks passed.
+
+## Actual layer topology of visible maintenance
+
+The pinned :507 and :525 registrations pass at two and six Flutter
+layers, respectively. They remain partial. The native checks now walk
+the connected compositor tree in paint order, in addition to checking
+the flattened display list. Both the box and sliver produce one
+text-bearing picture, no opacity layer, and the same paint/effect
+topology as their bare controls. Each maintained Visibility also
+retains one additional identity placement link compared with its own
+bare control. This is not an additional offscreen paint pass, but it
+does prevent an exact structural layer-count pairing.
