@@ -12,8 +12,10 @@ impl WidgetTree {
         builds: &mut Vec<Collected>,
         edges: &mut Edges,
         detached: &mut Vec<SemanticNodeId>,
+        invalid_parent: &mut Option<(ElementId, ElementId)>,
     ) -> HitOrders {
         detached.clear();
+        *invalid_parent = None;
         let mut hit_orders = HitOrders::default();
         if self.tracked.semantic_traversal_links.is_empty() {
             return hit_orders;
@@ -59,11 +61,36 @@ impl WidgetTree {
         if changed_parents.is_empty() {
             return hit_orders;
         }
-        let attached = attached_nodes(&traversal_parent);
         // The browser expresses traversal with aria-owns rather than
         // changing DOM or framework ancestry. Other hosts graft the
         // semantic tree, preserving a separate physical hit order.
         let browser = cfg!(target_arch = "wasm32");
+        let mut physical_parents = vec![TOP_LEVEL; builds.len()];
+        for &(parent, _, child) in edges.iter() {
+            physical_parents[by_element[&child] as usize] = parent;
+        }
+        if !browser {
+            // Independently of any other grafts, a named traversal
+            // parent cannot lie inside its own child's hit-test subtree.
+            for (child, target) in traversal_parent.iter_mut().enumerate() {
+                if *target == DETACHED || *target == physical_parents[child] {
+                    continue;
+                }
+                let mut ancestor = *target;
+                while ancestor != TOP_LEVEL {
+                    if ancestor as usize == child {
+                        invalid_parent.get_or_insert((
+                            builds[*target as usize].element(),
+                            builds[child].element(),
+                        ));
+                        *target = DETACHED;
+                        break;
+                    }
+                    ancestor = physical_parents[ancestor as usize];
+                }
+            }
+        }
+        let attached = attached_nodes(&traversal_parent);
         // A removed parent can already be gone from the retained arena by
         // this pass. Seed removal from each pruned member, not only from its
         // previously published parent's children.
@@ -99,14 +126,6 @@ impl WidgetTree {
                 }
             }
         }
-        let physical_parents = browser.then(|| {
-            let mut parents = vec![TOP_LEVEL; builds.len()];
-            for &(parent, _, child) in edges.iter() {
-                parents[by_element[&child] as usize] = parent;
-            }
-            parents
-        });
-
         let mut relocated = vec![DETACHED; builds.len()];
         let mut next = 0;
         for (index, attached) in attached.iter().copied().enumerate() {
@@ -121,12 +140,12 @@ impl WidgetTree {
                 return false;
             }
             let mut target = traversal_parent[index];
-            if let Some(physical) = &physical_parents {
-                target = physical[index];
+            if browser {
+                target = physical_parents[index];
                 // A linked descendant may survive a pruned physical
                 // branch. Reattach it at its closest retained ancestor.
                 while target != TOP_LEVEL && !attached[target as usize] {
-                    target = physical[target as usize];
+                    target = physical_parents[target as usize];
                 }
             }
             *parent = if target == TOP_LEVEL {

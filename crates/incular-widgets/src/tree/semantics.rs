@@ -356,6 +356,7 @@ pub(super) struct SemanticsScratch {
     scrolls: Vec<ElementId>,
     named_traversal_last_pass: bool,
     named_traversal_detached: Vec<SemanticNodeId>,
+    invalid_traversal_parent: Option<(ElementId, ElementId)>,
 }
 
 impl WidgetTree {
@@ -424,8 +425,14 @@ impl WidgetTree {
     }
 
     pub fn update_semantics(&mut self) {
+        let _ = self.try_update_semantics();
+    }
+
+    /// Collects semantics, reporting an invalid native traversal graft.
+    /// The malformed branch is never published as a cycle.
+    pub fn try_update_semantics(&mut self) -> Result<(), TreeError> {
         if !self.semantics_enabled && self.tracked.semantics_debuggers.is_empty() {
-            return;
+            return Ok(());
         }
         self.flush_sliver_reclips();
         self.flush_focus_semantics_changes();
@@ -479,14 +486,14 @@ impl WidgetTree {
             self.semantic_role_issues.clear();
             self.semantics.set_root(None);
             self.semantic_point_order.clear();
-            return;
+            return Ok(());
         };
         if !full
             && !self
                 .render_live(root_render, "semantic root render must remain live")
                 .subtree_needs_semantics
         {
-            return;
+            return self.semantic_traversal_result();
         }
         self.refresh_semantics_block_reach();
         let _phase_guard = self.guard_phase_root(FramePhase::Semantics);
@@ -505,6 +512,7 @@ impl WidgetTree {
             &mut scratch.builds,
             &mut scratch.edges,
             &mut scratch.named_traversal_detached,
+            &mut scratch.invalid_traversal_parent,
         );
         self.apply_semantics(&mut scratch);
         self.apply_grafted_hit_orders(hit_orders);
@@ -519,6 +527,15 @@ impl WidgetTree {
         self.semantics_scratch = scratch;
         #[cfg(feature = "devtools")]
         self.devtools_trace_end(trace);
+        self.semantic_traversal_result()
+    }
+
+    fn semantic_traversal_result(&self) -> Result<(), TreeError> {
+        self.semantics_scratch
+            .invalid_traversal_parent
+            .map_or(Ok(()), |(parent, child)| {
+                Err(TreeError::InvalidSemanticTraversalParent { parent, child })
+            })
     }
 
     /// Walks the marked part of the tree from `root`, collecting a node for

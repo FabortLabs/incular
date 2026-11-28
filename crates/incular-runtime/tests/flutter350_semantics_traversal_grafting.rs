@@ -139,3 +139,75 @@ fn traversal_grafts_two_children_in_order_without_grafting_physical_hit_ancestry
     assert_graft(2, false);
     assert_graft(2, true);
 }
+
+#[test]
+fn a_named_traversal_parent_inside_the_physical_child_is_a_reported_frame_error() {
+    use incular_widgets::{GestureDetector, Text, internal::TreeError};
+    let scene = |invalid| {
+        let mut inner = Semantics::new(Text::new("Button Text")).label("parent_node");
+        if invalid {
+            inner = inner.traversal_parent_identifier("111");
+        }
+        let child = Widget::from(inner).with_key("named-parent");
+        let button = GestureDetector::new(child).on_tap(|| {});
+        let mut outer = Semantics::new(button).label("child_node");
+        if invalid {
+            outer = outer.traversal_child_identifier("111");
+        }
+        let branch = Widget::from(outer).with_key("named-child");
+        directional(
+            Semantics::new(Column::new([branch, SizedBox::square(10.).into()])).container(true),
+        )
+    };
+
+    let mut runtime = Runtime::new(scene(true)).unwrap();
+    let bounds = Constraints::tight(VIEW);
+    let invalid = |runtime: &mut Runtime| match runtime.run_frame(bounds) {
+        Err(error) => error,
+        Ok(_) => panic!("a physical descendant cannot own its ancestor in traversal order"),
+    };
+    let error = invalid(&mut runtime);
+    let tree = runtime.tree();
+    let parent = tree.element_with_key(&Key::from("named-parent")).unwrap();
+    let child = tree.element_with_key(&Key::from("named-child")).unwrap();
+    assert_eq!(
+        error,
+        TreeError::InvalidSemanticTraversalParent { parent, child }
+    );
+    let message = error.to_string();
+    let words: Vec<_> = message.split_whitespace().collect();
+    assert_eq!(words[0..2], ["The", "traversalParent"]);
+    assert!(words[2].parse::<u32>().is_ok());
+    assert_eq!(
+        words[3..10],
+        [
+            "cannot",
+            "be",
+            "the",
+            "child",
+            "of",
+            "the",
+            "traversalChild"
+        ]
+    );
+    assert!(words[10].parse::<u32>().is_ok());
+    assert_eq!(words[11..], ["in", "hit-test", "order"]);
+    assert!(tree.semantic_node_for_element(child).is_none());
+    assert_eq!(invalid(&mut runtime), error);
+
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene(false)).unwrap();
+    frame(&mut runtime);
+    let tree = runtime.tree();
+    assert!(
+        tree.semantics()
+            .iter()
+            .any(|(_, node)| node.label.as_deref() == Some("child_node"))
+    );
+    assert!(tree.semantics().iter().any(|(_, node)| {
+        node.label
+            .as_deref()
+            .is_some_and(|label| label.starts_with("parent_node"))
+    }));
+    tree.verify_invariants().unwrap();
+}

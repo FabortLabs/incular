@@ -267,6 +267,13 @@ pub enum TreeError {
     WarmUpFrameInProgress,
     #[error("element {0:?} is not mounted")]
     MissingElement(ElementId),
+    /// The named traversal edge points under its own physical subtree.
+    #[error(
+        "The traversalParent {parent_index} cannot be the child of the traversalChild {child_index} in hit-test order",
+        parent_index = .parent.0.index(),
+        child_index = .child.0.index()
+    )]
+    InvalidSemanticTraversalParent { parent: ElementId, child: ElementId },
     #[error("the source and destination are not in the same render tree")]
     UnrelatedRenderTrees,
     #[error(

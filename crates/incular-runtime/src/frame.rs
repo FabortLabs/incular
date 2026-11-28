@@ -6130,7 +6130,7 @@ impl Runtime {
         let _semantics_guard = tracing::info_span!("incular.semantics").entered();
         let semantics_span = profiling::PhaseSpan::start();
         self.sync_semantics_activation();
-        self.tree.update_semantics();
+        self.tree.try_update_semantics()?;
         let semantics = semantics_span.elapsed_us();
         drop(_semantics_guard);
         let _paint_guard = tracing::info_span!("incular.paint").entered();

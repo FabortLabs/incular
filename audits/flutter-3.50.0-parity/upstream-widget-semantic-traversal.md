@@ -34,11 +34,24 @@ callback. The browser probe bypasses unrelated Winit keyboard and
 wake callbacks but uses the real accessibility DOM publisher and
 action translation.
 
-Flutter :2411's specific descendant-cycle diagnostic and :2495's
-render object `siblingMergeGroups` delegate resize were verified
-only on Flutter. The existing native cycle-pruning controls use a
-different scene, so neither of those two originals is counted.
+## Rejecting an invalid descendant as the named owner
+
+Pinned :2411 passed on Linux; Flutter intentionally skips this
+diagnostic on Web. Previously Incular silently pruned the cyclic
+branch without reporting why. A native frame now returns a typed
+traversal error naming the offending mounted parent and child, with
+the same diagnostic wording and numeric element indices. The invalid
+branch does not appear in the accessibility graph. An unchanged
+invalid scene keeps reporting the error; removing the relation lets
+the same runtime publish the repaired branches again.
+
+:2495's render object `siblingMergeGroups` delegate resize was
+verified only on Flutter. The native API does not yet provide an
+equivalent arbitrary child-configuration delegate.
 
 The Rust WASM library built in the normal web package. The Chrome probe
 and 17 targeted native traversal, point dispatch and projection tests
 passed.
+
+The descendant error and 15 adjacent native traversal/projection
+checks passed after adding the diagnostic.
