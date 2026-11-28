@@ -1256,3 +1256,78 @@ fn quick_mobile_touch_drag_never_starts_or_finalizes_a_selection() {
         assert_eq!(scene.controller.selection().range, None, "{platform:?}");
     }
 }
+
+#[test]
+fn long_touch_drag_extends_across_paragraphs_by_whole_words() {
+    use incular_core::PointerDeviceKind::Touch;
+    use incular_text::TextSelection;
+    use incular_widgets::{Column, SelectableRegionSelectionStatus as Status};
+    use std::time::Duration;
+
+    let selected = |scene: &ParagraphScene, key: &str| {
+        let tree = scene.runtime.tree();
+        tree.retained_paragraph_selections(tree.element_with_key(&key.into()).unwrap())
+    };
+    for platform in [
+        TextShortcutPlatform::Linux,
+        TextShortcutPlatform::Android,
+        TextShortcutPlatform::Ios,
+    ] {
+        let label = |key: &'static str, text| Widget::from(Text::new(text)).with_key(key);
+        let mut scene = ParagraphScene::new(
+            platform,
+            Column::new([
+                label("first", "How are you?"),
+                label("second", "Good, and you?"),
+                label("third", "Fine, thank you."),
+            ]),
+        );
+        let status = scene.controller.selection_status_notifier();
+        let start = scene.offset_of("first", 6);
+        let end = scene.offset_of("second", 7);
+        scene.pointer(Touch, PointerPhase::Down, start);
+        scene.now += Duration::from_millis(484);
+        scene.frame();
+        assert_eq!(
+            selected(&scene, "first"),
+            [TextSelection::new(4, 7)],
+            "{platform:?}"
+        );
+        assert_eq!(scene.controller.selected_text(), "are", "{platform:?}");
+        assert_eq!(status.value(), Status::Changing, "{platform:?}");
+
+        scene.pointer(Touch, PointerPhase::Move, end);
+        scene.frame();
+        assert_eq!(
+            selected(&scene, "first"),
+            [TextSelection::new(4, 12)],
+            "{platform:?}"
+        );
+        assert_eq!(
+            selected(&scene, "second"),
+            [TextSelection::new(0, 9)],
+            "{platform:?}"
+        );
+        assert!(selected(&scene, "third").is_empty(), "{platform:?}");
+        assert_eq!(status.value(), Status::Changing, "{platform:?}");
+
+        scene.pointer(Touch, PointerPhase::Up, end);
+        scene.frame();
+        assert_eq!(
+            selected(&scene, "first"),
+            [TextSelection::new(4, 12)],
+            "{platform:?}"
+        );
+        assert_eq!(
+            selected(&scene, "second"),
+            [TextSelection::new(0, 9)],
+            "{platform:?}"
+        );
+        assert_eq!(status.value(), Status::Finalized, "{platform:?}");
+        assert_eq!(
+            scene.controller.selected_text(),
+            "are you?Good, and",
+            "{platform:?}"
+        );
+    }
+}

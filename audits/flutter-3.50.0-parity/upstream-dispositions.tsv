@@ -4927,3 +4927,4 @@ packages/flutter/test/widgets/selectable_region_test.dart	4265	widget span is ig
 packages/flutter/test/widgets/selectable_region_test.dart	4314	mouse can select across bidi text	paired-match	upstream-selectable-bidi-and-placeholder-copy.md
 packages/flutter/test/widgets/selectable_region_test.dart	1888	mouse drag finalizes the selection	paired-match	upstream-selectable-gesture-status.md
 packages/flutter/test/widgets/selectable_region_test.dart	1930	touch drag does not finalize selection on mobile platforms	paired-match	upstream-selectable-gesture-status.md
+packages/flutter/test/widgets/selectable_region_test.dart	4362	long press and drag touch moves selection word by word	paired-match	upstream-selectable-touch-word-drag.md
