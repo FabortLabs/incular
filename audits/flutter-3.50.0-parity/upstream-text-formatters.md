@@ -116,3 +116,17 @@ clamped while preserving affinity and direction, the invalid selection
 stays invalid, and active IME composition is retained or deferred under
 the same policy before commit. The existing byte-addressed editor
 continues to normalize UTF-8 ranges. All focused formatter targets passed.
+
+## Unselected and interior ranges in pattern filters
+
+The exact :62 original now pairs through the Flutter UTF-16 editing API.
+The four literal and regular-expression substitutions produce the same
+strings, preserve the signed -1 selection when absent, and remap the
+explicit 11–14 selection to the exact original ranges. Pattern
+partitioning is shared with the byte-native implementation; the ordinary
+scalar-deletion fast path is unchanged.
+
+The pinned equal-length Unicode probe preserves its raw offsets and
+composing range, including an endpoint that lands inside a replacement
+surrogate pair. The byte-native counterpart still uses safe Rust scalar
+boundaries. All 33 targeted pattern, filtering-edge, and length tests passed.

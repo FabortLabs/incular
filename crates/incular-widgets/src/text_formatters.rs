@@ -2,7 +2,7 @@
 
 use incular_config::TargetPlatform;
 use incular_text::{
-    FlutterTextEditingValue, TextEditingValue, TextRange, TextSelection,
+    FlutterTextEditingValue, FlutterTextSelection, TextEditingValue, TextRange, TextSelection,
     byte_offset_at_utf16_boundary,
 };
 use std::{ops::Range, rc::Rc};
@@ -127,27 +127,12 @@ impl TextInputFormatter for FilteringTextInputFormatter {
         _old_value: &TextEditingValue,
         new_value: &TextEditingValue,
     ) -> TextEditingValue {
-        let source = &new_value.text;
-        match &self.filter {
-            FilterPattern::Scalar(predicate) if self.replacement.is_none() => {
-                self.filter_scalars(new_value, predicate.as_ref())
-            }
-            FilterPattern::Scalar(predicate) => {
-                let matches = source.char_indices().filter_map(|(offset, ch)| {
-                    predicate(ch).then(|| offset..offset + ch.len_utf8())
-                });
-                self.filter_matches(new_value, matches)
-            }
-            FilterPattern::Literal(literal) => self.filter_matches(
-                new_value,
-                source
-                    .match_indices(literal.as_ref())
-                    .map(|(offset, value)| offset..offset + value.len()),
-            ),
-            FilterPattern::Regex(regex) => self.filter_matches(
-                new_value,
-                regex.find_iter(source).map(|found| found.range()),
-            ),
+        if let FilterPattern::Scalar(predicate) = &self.filter
+            && self.replacement.is_none()
+        {
+            self.filter_scalars(new_value, predicate.as_ref())
+        } else {
+            self.filter_matches(new_value)
         }
     }
 }
@@ -202,11 +187,7 @@ impl FilteringTextInputFormatter {
         }
     }
 
-    fn filter_matches(
-        &self,
-        value: &TextEditingValue,
-        matches: impl IntoIterator<Item = Range<usize>>,
-    ) -> TextEditingValue {
+    fn filter_matches(&self, value: &TextEditingValue) -> TextEditingValue {
         let source = &value.text;
         let selection = value.selection.clamp_to(source);
         let composing = value
@@ -223,7 +204,7 @@ impl FilteringTextInputFormatter {
         let mut output = String::with_capacity(source.len());
         let replacement = self.replacement.as_deref().unwrap_or_default();
         let replacement_units = replacement.encode_utf16().count();
-        let mut process = |range: Range<usize>, banned: bool| {
+        let process = |range: Range<usize>, banned: bool| {
             if range.is_empty() {
                 return;
             }
@@ -253,13 +234,7 @@ impl FilteringTextInputFormatter {
                 });
             }
         };
-        let mut end = 0;
-        for range in matches {
-            process(end..range.start, self.allow);
-            end = range.end;
-            process(range, !self.allow);
-        }
-        process(end..source.len(), self.allow);
+        self.visit_filter_regions(source, process);
         let [base, extent, begin, end] = mapped;
         TextEditingValue {
             text: output,
@@ -268,6 +243,121 @@ impl FilteringTextInputFormatter {
                 .zip(end)
                 .map(|(begin, end)| TextRange::new(begin, end))
                 .filter(|range| !range.is_empty()),
+        }
+    }
+
+    fn visit_filter_regions(&self, source: &str, mut visit: impl FnMut(Range<usize>, bool)) {
+        fn regions(
+            matches: impl Iterator<Item = Range<usize>>,
+            source_end: usize,
+            allow: bool,
+            visit: &mut impl FnMut(Range<usize>, bool),
+        ) {
+            let mut end = 0;
+            for range in matches {
+                visit(end..range.start, allow);
+                end = range.end;
+                visit(range, !allow);
+            }
+            visit(end..source_end, allow);
+        }
+        match &self.filter {
+            FilterPattern::Scalar(predicate) => regions(
+                source.char_indices().filter_map(|(offset, ch)| {
+                    predicate(ch).then(|| offset..offset + ch.len_utf8())
+                }),
+                source.len(),
+                self.allow,
+                &mut visit,
+            ),
+            FilterPattern::Literal(literal) => regions(
+                source
+                    .match_indices(literal.as_ref())
+                    .map(|(offset, value)| offset..offset + value.len()),
+                source.len(),
+                self.allow,
+                &mut visit,
+            ),
+            FilterPattern::Regex(regex) => regions(
+                regex.find_iter(source).map(|found| found.range()),
+                source.len(),
+                self.allow,
+                &mut visit,
+            ),
+        }
+    }
+
+    /// Applies the filter to Flutter editing state without converting its
+    /// UTF-16 offsets to byte indices. In particular, an absent selection
+    /// stays absent, and an equal-length replacement preserves interior
+    /// UTF-16 coordinates even when the UTF-8 representation changes.
+    #[must_use]
+    pub fn format_flutter_edit_update(
+        &self,
+        _old: &FlutterTextEditingValue,
+        new: &FlutterTextEditingValue,
+    ) -> FlutterTextEditingValue {
+        let selection = new.selection.is_valid().then_some(new.selection);
+        let composing = new
+            .composing
+            .filter(|range| range.is_valid() && !range.is_collapsed());
+        let original = [
+            selection.map(|s| s.base_offset),
+            selection.map(|s| s.extent_offset),
+            composing.and_then(|r| i64::try_from(r.start).ok()),
+            composing.and_then(|r| i64::try_from(r.end).ok()),
+        ];
+        let mut mapped = original;
+        let mut output = String::with_capacity(new.text.len());
+        let replacement = self.replacement.as_deref().unwrap_or_default();
+        let replacement_units = replacement.encode_utf16().count() as i64;
+        let mut start = 0i64;
+        self.visit_filter_regions(&new.text, |range, banned| {
+            if range.is_empty() {
+                return;
+            }
+            let source = &new.text[range];
+            let units = if source.is_ascii() {
+                source.len()
+            } else {
+                source.encode_utf16().count()
+            } as i64;
+            let end = start + units;
+            output.push_str(if banned { replacement } else { source });
+            if banned && replacement_units != units {
+                for (original, mapped) in original.into_iter().zip(&mut mapped) {
+                    if let (Some(offset), Some(current)) = (original, mapped) {
+                        let inserted = if offset <= start && offset < end {
+                            0
+                        } else {
+                            replacement_units
+                        };
+                        let removed = offset.clamp(start, end) - start;
+                        *current = current.saturating_add(inserted - removed);
+                    }
+                }
+            }
+            start = end;
+        });
+        let [base, extent, composing_start, composing_end] = mapped;
+        let selection = base.zip(extent).zip(selection).map_or_else(
+            || FlutterTextSelection::new(-1, -1),
+            |((base_offset, extent_offset), selection)| FlutterTextSelection {
+                base_offset,
+                extent_offset,
+                ..selection
+            },
+        );
+        let composing = composing_start
+            .zip(composing_end)
+            .filter(|(start, end)| start != end)
+            .and_then(|(start, end)| {
+                Some(TextRange::new(start.try_into().ok()?, end.try_into().ok()?))
+            });
+        FlutterTextEditingValue {
+            text: output,
+            selection,
+            composing,
         }
     }
 }
