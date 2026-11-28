@@ -14,8 +14,8 @@ use crate::{Widget, WidgetKind};
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
 pub struct RotatedBox {
     quarter_turns: i32,
-    #[builder(setter(into))]
-    child: Widget,
+    #[builder(default, setter(strip_option, into))]
+    child: Option<Widget>,
 }
 
 impl RotatedBox {
@@ -23,18 +23,24 @@ impl RotatedBox {
     pub fn new(quarter_turns: i32, child: impl Into<Widget>) -> Self {
         Self {
             quarter_turns,
-            child: child.into(),
+            child: Some(child.into()),
         }
+    }
+
+    /// An empty rotated box, with zero intrinsics and no paint child.
+    #[must_use]
+    pub const fn without_child(quarter_turns: i32) -> Self {
+        Self { quarter_turns, child: None }
     }
 }
 
 impl From<RotatedBox> for Widget {
     fn from(value: RotatedBox) -> Self {
-        let radians = (value.quarter_turns as f32) * std::f32::consts::FRAC_PI_2;
-        let rotated: Widget = crate::Transform::rotation(radians, value.child).into();
+        let radians = value.quarter_turns.rem_euclid(4) as f32 * std::f32::consts::FRAC_PI_2;
+        let rotated = value.child.map(|child| crate::Transform::rotation(radians, child).into());
         Widget::from_kind(WidgetKind::ProxyLayout {
             mode: ChildLayoutMode::QuarterTurns(value.quarter_turns),
-            child: Some(rotated),
+            child: rotated,
         })
     }
 }

@@ -239,6 +239,16 @@ impl WidgetTree {
                 .intrinsic_extent(axis, cross)
                 .or_else(|| child_extent(cross)),
             RenderKind::ProxyLayout {
+                mode: ChildLayoutMode::QuarterTurns(turns),
+            } => {
+                let child_axis = match (turns.rem_euclid(2), axis) {
+                    (0, axis) => axis,
+                    (_, Axis::Horizontal) => Axis::Vertical,
+                    (_, Axis::Vertical) => Axis::Horizontal,
+                };
+                query_child(child_axis, kind, cross)
+            }
+            RenderKind::ProxyLayout {
                 mode: ChildLayoutMode::MaxIntrinsicSize { maximum, minimum },
             } => match kind {
                 IntrinsicKind::Min => minimum

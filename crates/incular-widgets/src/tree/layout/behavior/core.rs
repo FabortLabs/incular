@@ -1,4 +1,4 @@
-use super::super::{intrinsics::forwards_intrinsic_child, *};
+use super::super::{intrinsics::{IntrinsicKind, forwards_intrinsic_child}, *};
 use crate::tree::widget::aligned_child_offset;
 
 fn invalid_constraint_transform(error: incular_config::ConstraintError) -> TreeError {
@@ -34,6 +34,18 @@ impl WidgetTree {
                 0.0,
                 Constraints::at_most(f32::INFINITY, f32::INFINITY),
             ),
+            RenderKind::ProxyLayout {
+                mode: ChildLayoutMode::QuarterTurns(_),
+            } => {
+                let cross = dimension.cross_extent(probe.biggest());
+                if let Some(extent) = self.dry_intrinsic_extent(child, dimension, IntrinsicKind::Max, cross) {
+                    return Ok(extent);
+                }
+                self.layout_render(child, probe)?;
+                return Ok(dimension.main_extent(
+                    self.render_live(child, "rotated intrinsic child remains live").size,
+                ));
+            }
             RenderKind::AspectRatio { ratio } => {
                 let cross_extent = if dimension.is_horizontal() {
                     probe.max_height()
