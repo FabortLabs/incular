@@ -502,3 +502,64 @@ fn focus_label_routes_tap_and_long_press_as_independent_semantic_actions() {
     assert!(focus.has_primary_focus());
     assert_eq!(*calls.borrow(), ["tap", "long press"]);
 }
+
+#[test]
+fn a_single_gesture_label_announces_tap_without_adding_focus() {
+    use incular_core::{
+        Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, time::Instant,
+    };
+    use incular_widgets::{GestureDetector, RawPointerEvent};
+    use std::{cell::Cell, rc::Rc, time::Duration};
+
+    let taps = Rc::new(Cell::new(0));
+    let build = |excluded| {
+        let taps = taps.clone();
+        let detector = GestureDetector::new(Text::new("Control"))
+            .on_tap(move || taps.set(taps.get() + 1))
+            .exclude_from_semantics(excluded);
+        Widget::from(Directionality::new(
+            TextDirection::Rtl,
+            Center::new(detector),
+        ))
+    };
+    let view = Constraints::tight(Size::new(800., 600.));
+    let mut runtime = Runtime::new(build(false)).unwrap();
+    runtime.run_frame(view).unwrap();
+    let id = semantic_text(&runtime, "Control");
+    let node = runtime.tree().semantics().node(id).unwrap();
+    assert_eq!(node.state.text_direction, Some(TextDirection::Rtl));
+    assert!(!node.state.focusable);
+    assert_eq!(node.actions.as_slice(), [SemanticActionKind::Activate]);
+    assert!(runtime.dispatch_semantic_action(id, SemanticAction::Activate));
+    assert_eq!(taps.get(), 1);
+
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, build(true)).unwrap();
+    runtime.run_frame(view).unwrap();
+    let id = semantic_text(&runtime, "Control");
+    let excluded = runtime.tree().semantics().node(id).unwrap();
+    assert!(excluded.actions.is_empty());
+    assert!(!excluded.state.focusable);
+    let bounds = excluded.bounds;
+    let point = bounds.origin + Offset::new(bounds.size.width / 2., bounds.size.height / 2.);
+    let start = Instant::now();
+    for (delay, phase, buttons) in [
+        (0, PointerPhase::Down, PRIMARY_POINTER_BUTTON),
+        (1, PointerPhase::Up, 0),
+    ] {
+        runtime.handle_raw_pointer_event(RawPointerEvent::new(
+            1,
+            1,
+            PointerDeviceKind::Touch,
+            buttons,
+            point,
+            phase,
+            start + Duration::from_millis(delay),
+        ));
+    }
+    assert_eq!(
+        taps.get(),
+        2,
+        "accessibility exclusion must not change pointer input"
+    );
+}

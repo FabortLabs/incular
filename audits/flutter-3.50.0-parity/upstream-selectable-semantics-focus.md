@@ -48,3 +48,16 @@ detector's supported action set, not just Tap, and resolves each
 action against the currently mounted gesture source. It still stops
 at explicit semantic boundaries and branching content. The authored
 probe and 70 targeted native cases passed.
+
+### Gesture labels without keyboard focus
+
+The pinned Flutter gesture probe confirms a plain, standalone gesture
+combines its RTL text label and Tap without advertising Focus.
+Excluding the gesture from semantics removes the Tap action, not the
+label or physical tap handler. Incular now treats this as the same
+single-label semantic chain even without a Focus ancestor. The probe
+passed on both sides with 71 targeted native focus, selection, and raw
+gesture tests. A broader native editing target had two existing
+failures (mixed-direction drag without explicit direction and an older
+restoration JSON expectation), reproduced unchanged on the previous
+published commit.

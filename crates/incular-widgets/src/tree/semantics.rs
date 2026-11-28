@@ -40,7 +40,7 @@ enum SemanticTextMerge {
     CompatibleControls,
     CompatibleNativeHeader,
     CompatibleActions,
-    FocusGesture {
+    GestureLabel {
         gesture: ElementId,
         label: ElementId,
     },
@@ -1278,13 +1278,15 @@ impl WidgetTree {
         let focus_annotation = (!outside_semantic_scope)
             .then(|| super::focus::annotated_focus_node(entry.widget.kind()))
             .flatten();
-        let focus_gesture = focus_annotation
-            .filter(|_| !joins_text_merge)
-            .and_then(|_| self.focus_gesture_label(element));
+        let gesture_label = (!joins_text_merge
+            && !outside_semantic_scope
+            && matches!(entry.widget.kind(), WidgetKind::Gesture { .. }))
+        .then(|| self.gesture_label(element))
+        .flatten();
         let own_text_merge = if joins_text_merge || outside_semantic_scope {
             SemanticTextMerge::None
-        } else if let Some((gesture, label, _)) = focus_gesture {
-            SemanticTextMerge::FocusGesture { gesture, label }
+        } else if let Some((gesture, label, _)) = gesture_label {
+            SemanticTextMerge::GestureLabel { gesture, label }
         } else if action_fragments.is_some() {
             SemanticTextMerge::CompatibleActions
         } else if entry.widget.semantic_properties().merge_inline_paragraph
@@ -1655,20 +1657,23 @@ impl WidgetTree {
         }
         let mut merged = MergedSemanticSummary::default();
         merged.add_custom_actions(&properties.callbacks);
+        if let Some((gesture, label, actions)) = gesture_label {
+            let source = self.element_live(label, "gesture label stays mounted");
+            if let Some(text) = element_own_label(source) {
+                merged.add_label(
+                    &text,
+                    self.semantic_label_direction(label, source),
+                    element_label_attributes(source),
+                );
+            }
+            // A gesture that owns the node has already advertised its own
+            // actions. A Focus owner is borrowing its descendant's actions.
+            if gesture != element && !self.pointer_actions_blocked(gesture) {
+                merged.standard_actions |= actions;
+            }
+        }
         if let Some(node) = focus_annotation {
-            if let Some((gesture, label, actions)) = focus_gesture {
-                let source = self.element_live(label, "focus label stays mounted");
-                if let Some(text) = element_own_label(source) {
-                    merged.add_label(
-                        &text,
-                        self.semantic_label_direction(label, source),
-                        element_label_attributes(source),
-                    );
-                }
-                if !self.pointer_actions_blocked(gesture) {
-                    merged.standard_actions |= actions;
-                }
-            } else {
+            if gesture_label.is_none() {
                 for &child in self.visible_semantic_children(element, entry).iter() {
                     self.push_focus_label_fragments(child, &mut merged);
                 }
@@ -2467,21 +2472,27 @@ impl WidgetTree {
             .is_some_and(|render| render.subtree_needs_semantics)
     }
 
-    /// Focus, the default semantics of one gesture detector, and a plain
-    /// label can describe one accessible control. Do not consume explicit
+    /// The label and actions of a single accessible gesture chain. If the
+    /// outer element is Focus, it can borrow that chain. Stop at independent
     /// annotations, nested focus targets, or sibling labels.
-    fn focus_gesture_label(&self, mut element: ElementId) -> Option<(ElementId, ElementId, u16)> {
+    fn gesture_label(&self, mut element: ElementId) -> Option<(ElementId, ElementId, u16)> {
         let mut entry = self.elements.get(element.0)?;
-        super::focus::annotated_focus_node(entry.widget.kind())?;
-        let props = entry.widget.semantic_properties();
-        if props.explicit.is_some()
-            || props.merge_descendants
-            || props.callbacks != SemanticCallbacks::default()
-        {
+        if !matches!(entry.widget.kind(), WidgetKind::Gesture { .. }) {
             return None;
         }
+        let properties = entry.widget.semantic_properties();
+        if properties != &Default::default() {
+            return None;
+        }
+        let mut gesture = if super::focus::annotated_focus_node(entry.widget.kind()).is_some() {
+            None
+        } else {
+            Some((
+                element,
+                gesture_action_mask(gesture_semantic_callbacks(entry.widget.kind())?)?,
+            ))
+        };
 
-        let mut gesture = None;
         loop {
             let children = self.visible_semantic_children(element, entry);
             let [child] = children.as_ref() else {
@@ -2500,24 +2511,13 @@ impl WidgetTree {
                     return gesture.map(|(id, actions)| (id, child, actions));
                 }
                 WidgetKind::Gesture { .. } if gesture.is_none() => {
-                    let callbacks = gesture_semantic_callbacks(kind)?;
                     if super::focus::annotated_focus_node(kind).is_some() {
                         return None;
                     }
-                    let mut mask = 0;
-                    for action in GestureSemanticPolicy::ACTIONS
-                        .into_iter()
-                        .filter(|&action| gesture_supports(callbacks, None, action))
-                    {
-                        let bit = MERGEABLE_SEMANTIC_ACTIONS
-                            .iter()
-                            .position(|&kind| kind == action)?;
-                        mask |= 1 << bit;
-                    }
-                    if mask == 0 {
-                        return None;
-                    }
-                    gesture = Some((child, mask));
+                    gesture = Some((
+                        child,
+                        gesture_action_mask(gesture_semantic_callbacks(kind)?)?,
+                    ));
                 }
                 _ if self.focus_semantics_boundary(element, entry) => return None,
                 _ => {}
@@ -2533,8 +2533,9 @@ impl WidgetTree {
         let bit = MERGEABLE_SEMANTIC_ACTIONS
             .iter()
             .position(|&kind| kind == action)?;
-        let (gesture, _, mask) = self.focus_gesture_label(element)?;
-        (mask & (1 << bit) != 0 && !self.pointer_actions_blocked(gesture)).then_some(gesture)
+        let (gesture, _, mask) = self.gesture_label(element)?;
+        (gesture != element && mask & (1 << bit) != 0 && !self.pointer_actions_blocked(gesture))
+            .then_some(gesture)
     }
 
     fn focus_semantics_boundary(&self, element: ElementId, entry: &Element) -> bool {
@@ -2826,7 +2827,7 @@ impl WidgetTree {
         if policy == SemanticTextMerge::CompatibleActions {
             return self.compatible_action_fragment_mask(element, entry).is_some();
         }
-        if let SemanticTextMerge::FocusGesture { gesture, label } = policy {
+        if let SemanticTextMerge::GestureLabel { gesture, label } = policy {
             return element == gesture
                 || element == label
                 || (self.can_contribute_merged_semantics(entry)
@@ -2898,7 +2899,7 @@ impl WidgetTree {
                     SemanticTextMerge::None
                     | SemanticTextMerge::NestedLabelAndHint
                     | SemanticTextMerge::CompatibleActions
-                    | SemanticTextMerge::FocusGesture { .. }
+                    | SemanticTextMerge::GestureLabel { .. }
                     | SemanticTextMerge::CompatibleNativeHeader
                     | SemanticTextMerge::CompatibleControls => false,
                     SemanticTextMerge::CompatibleLabels => {
@@ -3821,6 +3822,20 @@ fn gesture_supports(
                     || DragSemanticPhases::for_axis(callbacks, None).has_recognizer()
             }),
         }
+}
+
+fn gesture_action_mask(callbacks: &GestureCallbacks) -> Option<u16> {
+    let mut mask = 0;
+    for action in GestureSemanticPolicy::ACTIONS
+        .into_iter()
+        .filter(|&action| gesture_supports(callbacks, None, action))
+    {
+        let bit = MERGEABLE_SEMANTIC_ACTIONS
+            .iter()
+            .position(|&kind| kind == action)?;
+        mask |= 1 << bit;
+    }
+    (mask != 0).then_some(mask)
 }
 
 fn gesture_semantic_callbacks(kind: &WidgetKind) -> Option<&GestureCallbacks> {
