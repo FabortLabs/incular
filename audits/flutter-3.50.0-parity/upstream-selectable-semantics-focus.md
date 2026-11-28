@@ -27,7 +27,7 @@ inserted an unnamed Tap node and a separate, non-actionable text node.
 Incular retains the explicit outer Focus action as an independent
 boundary. A single unannotated text label under a default tap gesture
 shares one accessible node with its enclosing Focus. Extra semantic
-annotations, additional actions, competing focus targets and branches
+annotations, competing focus targets and branches
 with siblings are not collapsed by this rule.
 
 The mounted test checks the two separate plain labels, in order, with
@@ -37,3 +37,14 @@ Focus node. App-route wrapper nodes are outside this standalone
 widget fixture. A pinned authored probe also rebuilds the inner label
 and tap callback in place and checks its semantic ID and focus persist,
 and that activation dispatches the replacement callback.
+
+### More than one gesture action
+
+The pinned Flutter follow-up exposes Focus, Tap and LongPress on a
+single labeled node and invokes the two gesture callbacks independently.
+The native baseline lost Focus on the labeled node when the second
+gesture action appeared. The retained merge now carries the gesture
+detector's supported action set, not just Tap, and resolves each
+action against the currently mounted gesture source. It still stops
+at explicit semantic boundaries and branching content. The authored
+probe and 70 targeted native cases passed.

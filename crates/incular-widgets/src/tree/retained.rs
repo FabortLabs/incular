@@ -1796,6 +1796,10 @@ impl WidgetTree {
                 .callbacks
                 .callback(action)
                 .or_else(|| self.gesture_semantic_callback(id, element, action))
+                .or_else(|| {
+                    let gesture = self.focus_gesture_action_target(id, action)?;
+                    self.gesture_semantic_callback(gesture, self.elements.get(gesture.0)?, action)
+                })
                 .or_else(|| self.merged_compatible_action_callback(id, action))
         })
     }

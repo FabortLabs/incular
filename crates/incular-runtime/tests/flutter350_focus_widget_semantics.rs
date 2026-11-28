@@ -459,3 +459,46 @@ fn focused_semantic_gesture_keeps_its_id_and_dispatches_the_current_callback_aft
     assert!(runtime.dispatch_semantic_action(id, SemanticAction::Activate));
     assert_eq!(taps.get(), 2);
 }
+
+#[test]
+fn focus_label_routes_tap_and_long_press_as_independent_semantic_actions() {
+    use incular_widgets::{FocusableActionDetector, GestureDetector};
+    use std::{cell::RefCell, rc::Rc};
+
+    let focus = FocusNode::new();
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let gesture = GestureDetector::new(Text::new("Gesture label"))
+        .on_tap({
+            let calls = calls.clone();
+            move || calls.borrow_mut().push("tap")
+        })
+        .on_long_press({
+            let calls = calls.clone();
+            move || calls.borrow_mut().push("long press")
+        });
+    let root = Directionality::new(
+        TextDirection::Ltr,
+        FocusableActionDetector::new(gesture).focus_node(focus.clone()),
+    );
+    let mut runtime = Runtime::new(root.into()).unwrap();
+    let view = Constraints::tight(Size::new(800., 600.));
+    runtime.run_frame(view).unwrap();
+    let id = semantic_text(&runtime, "Gesture label");
+    let node = runtime.tree().semantics().node(id).unwrap();
+    for kind in [
+        SemanticActionKind::Focus,
+        SemanticActionKind::Activate,
+        SemanticActionKind::LongPress,
+    ] {
+        assert!(
+            node.actions.contains(&kind),
+            "missing {kind:?} on labeled node"
+        );
+    }
+    assert!(runtime.dispatch_semantic_action(id, SemanticAction::Focus));
+    assert!(runtime.dispatch_semantic_action(id, SemanticAction::Activate));
+    assert!(runtime.dispatch_semantic_action(id, SemanticAction::LongPress));
+    runtime.run_frame(view).unwrap();
+    assert!(focus.has_primary_focus());
+    assert_eq!(*calls.borrow(), ["tap", "long press"]);
+}

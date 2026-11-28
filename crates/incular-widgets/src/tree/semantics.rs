@@ -1283,7 +1283,7 @@ impl WidgetTree {
             .and_then(|_| self.focus_gesture_label(element));
         let own_text_merge = if joins_text_merge || outside_semantic_scope {
             SemanticTextMerge::None
-        } else if let Some((gesture, label)) = focus_gesture {
+        } else if let Some((gesture, label, _)) = focus_gesture {
             SemanticTextMerge::FocusGesture { gesture, label }
         } else if action_fragments.is_some() {
             SemanticTextMerge::CompatibleActions
@@ -1656,7 +1656,7 @@ impl WidgetTree {
         let mut merged = MergedSemanticSummary::default();
         merged.add_custom_actions(&properties.callbacks);
         if let Some(node) = focus_annotation {
-            if let Some((gesture, label)) = focus_gesture {
+            if let Some((gesture, label, actions)) = focus_gesture {
                 let source = self.element_live(label, "focus label stays mounted");
                 if let Some(text) = element_own_label(source) {
                     merged.add_label(
@@ -1665,12 +1665,8 @@ impl WidgetTree {
                         element_label_attributes(source),
                     );
                 }
-                if !self.pointer_actions_blocked(gesture)
-                    && let Some(bit) = MERGEABLE_SEMANTIC_ACTIONS
-                        .iter()
-                        .position(|&action| action == SemanticActionKind::Activate)
-                {
-                    merged.standard_actions |= 1 << bit;
+                if !self.pointer_actions_blocked(gesture) {
+                    merged.standard_actions |= actions;
                 }
             } else {
                 for &child in self.visible_semantic_children(element, entry).iter() {
@@ -2471,10 +2467,10 @@ impl WidgetTree {
             .is_some_and(|render| render.subtree_needs_semantics)
     }
 
-    /// Focus, a default semantic tap, and one plain label can describe the
-    /// same accessible control. Do not consume explicit semantics, competing
-    /// recognizers, nested focus targets, or sibling labels.
-    fn focus_gesture_label(&self, mut element: ElementId) -> Option<(ElementId, ElementId)> {
+    /// Focus, the default semantics of one gesture detector, and a plain
+    /// label can describe one accessible control. Do not consume explicit
+    /// annotations, nested focus targets, or sibling labels.
+    fn focus_gesture_label(&self, mut element: ElementId) -> Option<(ElementId, ElementId, u16)> {
         let mut entry = self.elements.get(element.0)?;
         super::focus::annotated_focus_node(entry.widget.kind())?;
         let props = entry.widget.semantic_properties();
@@ -2485,7 +2481,7 @@ impl WidgetTree {
             return None;
         }
 
-        let mut tap = None;
+        let mut gesture = None;
         loop {
             let children = self.visible_semantic_children(element, entry);
             let [child] = children.as_ref() else {
@@ -2500,24 +2496,45 @@ impl WidgetTree {
             }
             let kind = entry.widget.kind();
             match kind {
-                WidgetKind::Text { .. } => return tap.map(|gesture| (gesture, child)),
-                WidgetKind::Gesture { .. } if tap.is_none() => {
+                WidgetKind::Text { .. } => {
+                    return gesture.map(|(id, actions)| (id, child, actions));
+                }
+                WidgetKind::Gesture { .. } if gesture.is_none() => {
                     let callbacks = gesture_semantic_callbacks(kind)?;
-                    if super::focus::annotated_focus_node(kind).is_some()
-                        || !gesture_supports(callbacks, None, SemanticActionKind::Activate)
-                        || GestureSemanticPolicy::ACTIONS.into_iter().any(|action| {
-                            action != SemanticActionKind::Activate
-                                && gesture_supports(callbacks, None, action)
-                        })
-                    {
+                    if super::focus::annotated_focus_node(kind).is_some() {
                         return None;
                     }
-                    tap = Some(child);
+                    let mut mask = 0;
+                    for action in GestureSemanticPolicy::ACTIONS
+                        .into_iter()
+                        .filter(|&action| gesture_supports(callbacks, None, action))
+                    {
+                        let bit = MERGEABLE_SEMANTIC_ACTIONS
+                            .iter()
+                            .position(|&kind| kind == action)?;
+                        mask |= 1 << bit;
+                    }
+                    if mask == 0 {
+                        return None;
+                    }
+                    gesture = Some((child, mask));
                 }
                 _ if self.focus_semantics_boundary(element, entry) => return None,
                 _ => {}
             }
         }
+    }
+
+    pub(super) fn focus_gesture_action_target(
+        &self,
+        element: ElementId,
+        action: SemanticActionKind,
+    ) -> Option<ElementId> {
+        let bit = MERGEABLE_SEMANTIC_ACTIONS
+            .iter()
+            .position(|&kind| kind == action)?;
+        let (gesture, _, mask) = self.focus_gesture_label(element)?;
+        (mask & (1 << bit) != 0 && !self.pointer_actions_blocked(gesture)).then_some(gesture)
     }
 
     fn focus_semantics_boundary(&self, element: ElementId, entry: &Element) -> bool {
@@ -3235,10 +3252,7 @@ impl WidgetTree {
     pub fn semantic_activation_target(&self, element: ElementId) -> Option<ElementId> {
         let entry = self.elements.get(element.0)?;
         self.find_semantic_activation_target(element, absorbs_descendant_semantics(entry))
-            .or_else(|| {
-                let (gesture, _) = self.focus_gesture_label(element)?;
-                (!self.pointer_actions_blocked(gesture)).then_some(gesture)
-            })
+            .or_else(|| self.focus_gesture_action_target(element, SemanticActionKind::Activate))
             .or_else(|| self.merged_compatible_action_source(element, SemanticActionKind::Activate))
     }
 
