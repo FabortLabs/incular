@@ -5,7 +5,10 @@
 //! Flutter's `RenderViewport` and `RenderSliver` without making the scroll
 //! crate depend on widget or renderer types.
 
-use std::hash::{Hash, Hasher};
+use std::{
+    fmt,
+    hash::{Hash, Hasher},
+};
 
 use incular_config::{Axis, AxisDirection, EdgeInsets, TextDirection};
 use incular_core::{finite_non_negative, finite_or_zero};
@@ -189,6 +192,67 @@ pub enum SliverGeometryValidationError {
     MaxPaintTooSmall { maximum: f32, paint: f32 },
     #[error("sliver scrollOffsetCorrection must be nonzero when supplied")]
     ZeroCorrection,
+}
+
+/// Flutter's concise render diagnostics omit fields at their protocol
+/// defaults. Debug remains available for the complete Rust structure.
+impl fmt::Display for SliverGeometry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fn number(f: &mut fmt::Formatter<'_>, value: f32) -> fmt::Result {
+            if value == f32::INFINITY {
+                f.write_str("Infinity")
+            } else if value == f32::NEG_INFINITY {
+                f.write_str("-Infinity")
+            } else {
+                // Flutter's toStringAsFixed rounds midpoint decimals
+                // away from zero, unlike Rust's default decimal formatter.
+                let rounded = (f64::from(value) * 10.).round() / 10.;
+                write!(f, "{rounded:.1}")
+            }
+        }
+        fn field(f: &mut fmt::Formatter<'_>, name: &str, value: f32) -> fmt::Result {
+            write!(f, ", {name}: ")?;
+            number(f, value)
+        }
+
+        f.write_str("SliverGeometry(scrollExtent: ")?;
+        number(f, self.scroll_extent)?;
+        if self.paint_extent > 0. {
+            field(f, "paintExtent", self.paint_extent)?;
+            if !self.visible {
+                f.write_str(" but not painting")?;
+            }
+        } else if self.paint_extent == 0. {
+            if self.visible {
+                field(f, "paintExtent", self.paint_extent)?;
+            } else {
+                f.write_str(", hidden")?;
+            }
+        } else {
+            field(f, "paintExtent", self.paint_extent)?;
+            f.write_str(" (!)")?;
+        }
+        if self.paint_origin != 0. {
+            field(f, "paintOrigin", self.paint_origin)?;
+        }
+        if self.layout_extent != self.paint_extent {
+            field(f, "layoutExtent", self.layout_extent)?;
+        }
+        field(f, "maxPaintExtent", self.max_paint_extent)?;
+        if self.hit_test_extent != self.paint_extent {
+            field(f, "hitTestExtent", self.hit_test_extent)?;
+        }
+        if self.has_visual_overflow {
+            f.write_str(", hasVisualOverflow: true")?;
+        }
+        if let Some(offset) = self.scroll_offset_correction {
+            field(f, "scrollOffsetCorrection", offset)?;
+        }
+        if self.cache_extent != 0. {
+            field(f, "cacheExtent", self.cache_extent)?;
+        }
+        f.write_str(")")
+    }
 }
 
 impl Default for SliverGeometry {

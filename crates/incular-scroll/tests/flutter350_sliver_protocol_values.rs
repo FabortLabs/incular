@@ -122,3 +122,56 @@ fn sliver_geometry_reports_invalid_paint_bounds_without_altering_them() {
         Err(ZeroCorrection)
     );
 }
+
+#[test]
+fn sliver_geometry_display_matches_flutter_for_visible_hidden_and_default_values() {
+    assert_eq!(SliverGeometry::ZERO.to_string(),
+        "SliverGeometry(scrollExtent: 0.0, hidden, maxPaintExtent: 0.0)");
+    let visible = SliverGeometry {
+        scroll_extent: 100.,
+        paint_extent: 50.,
+        layout_extent: 20.,
+        hit_test_extent: 50.,
+        cache_extent: 20.,
+        visible: true,
+        ..SliverGeometry::ZERO
+    };
+    assert_eq!(visible.to_string(), concat!(
+        "SliverGeometry(scrollExtent: 100.0, paintExtent: 50.0, ",
+        "layoutExtent: 20.0, maxPaintExtent: 0.0, cacheExtent: 20.0)",
+    ));
+    let hidden = SliverGeometry {
+        scroll_extent: 100.,
+        layout_extent: 20.,
+        cache_extent: 20.,
+        ..SliverGeometry::ZERO
+    };
+    assert_eq!(hidden.to_string(), concat!(
+        "SliverGeometry(scrollExtent: 100.0, hidden, layoutExtent: 20.0, ",
+        "maxPaintExtent: 0.0, cacheExtent: 20.0)",
+    ));
+}
+
+#[test]
+fn sliver_diagnostics_keep_invalid_extents_explicit_visibility_and_fractional_details() {
+    let invalid = SliverGeometry {
+        paint_extent: -2., layout_extent: -2., hit_test_extent: -2., cache_extent: -2.,
+        ..SliverGeometry::ZERO
+    };
+    assert_eq!(invalid.to_string(), concat!(
+        "SliverGeometry(scrollExtent: 0.0, paintExtent: -2.0 (!), maxPaintExtent: 0.0, ",
+        "cacheExtent: -2.0)",
+    ));
+    assert_eq!(SliverGeometry { visible: true, ..SliverGeometry::ZERO }.to_string(),
+        "SliverGeometry(scrollExtent: 0.0, paintExtent: 0.0, maxPaintExtent: 0.0)");
+    let detailed = SliverGeometry {
+        scroll_extent: 13.25, paint_extent: 5., paint_origin: -1., layout_extent: 3.,
+        max_paint_extent: f32::INFINITY, hit_test_extent: 2., has_visual_overflow: true,
+        scroll_offset_correction: Some(-4.), cache_extent: 4.5, ..SliverGeometry::ZERO
+    };
+    assert_eq!(detailed.to_string(), concat!(
+        "SliverGeometry(scrollExtent: 13.3, paintExtent: 5.0 but not painting, paintOrigin: -1.0, ",
+        "layoutExtent: 3.0, maxPaintExtent: Infinity, hitTestExtent: 2.0, hasVisualOverflow: true, ",
+        "scrollOffsetCorrection: -4.0, cacheExtent: 4.5)",
+    ));
+}

@@ -5004,3 +5004,4 @@ packages/flutter/test/rendering/slivers_test.dart	767	precedingScrollExtent accu
 packages/flutter/test/rendering/slivers_test.dart	789	precedingScrollExtent is not impacted by scrollOffset	paired-match	upstream-sliver-preceding-scroll-extent.md
 packages/flutter/test/rendering/slivers_test.dart	713	Sliver paintBounds and semanticBounds - vertical	paired-match	upstream-sliver-paint-semantic-bounds.md
 packages/flutter/test/rendering/slivers_test.dart	732	Sliver paintBounds and semanticBounds - horizontal	paired-match	upstream-sliver-paint-semantic-bounds.md
+packages/flutter/test/rendering/slivers_test.dart	689	SliverGeometry toString	paired-match	upstream-sliver-geometry-display.md
