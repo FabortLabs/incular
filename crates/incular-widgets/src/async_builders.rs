@@ -155,8 +155,14 @@ impl<T, E> AsyncSnapshot<T, E> {
 
 type FutureCallback<T, E> = Box<dyn FnOnce(Result<T, E>)>;
 
+#[derive(Clone)]
+struct FutureCompletion<T, E> {
+    outcome: Result<T, E>,
+    stack_trace: Option<Rc<str>>,
+}
+
 struct FutureCell<T, E> {
-    outcome: RefCell<Option<Result<T, E>>>,
+    completion: RefCell<Option<FutureCompletion<T, E>>>,
     changes: DependencySource,
     callbacks: RefCell<Vec<(u64, FutureCallback<T, E>)>>,
 }
@@ -203,7 +209,7 @@ impl<T, E> fmt::Debug for UiFuture<T, E> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("UiFuture")
-            .field("completed", &self.cell.outcome.borrow().is_some())
+            .field("completed", &self.cell.completion.borrow().is_some())
             .finish()
     }
 }
@@ -214,7 +220,7 @@ impl<T: Clone, E: Clone> UiFuture<T, E> {
     pub fn pending() -> (Self, UiCompleter<T, E>) {
         let future = Self {
             cell: Rc::new(FutureCell {
-                outcome: RefCell::new(None),
+                completion: RefCell::new(None),
                 changes: DependencySource::default(),
                 callbacks: RefCell::default(),
             }),
@@ -241,12 +247,25 @@ impl<T: Clone, E: Clone> UiFuture<T, E> {
         future
     }
 
+    /// An already-failed future carrying the original trace.
+    #[must_use]
+    pub fn error_with_stack_trace(error: E, stack_trace: impl Into<Rc<str>>) -> Self {
+        let (future, completer) = Self::pending();
+        completer.complete_error_with_stack_trace(error, stack_trace);
+        future
+    }
+
     /// The outcome, if the future completed. Reading it inside a build
     /// makes that build depend on the completion.
     #[must_use]
     pub fn outcome(&self) -> Option<Result<T, E>> {
         self.cell.changes.track();
-        self.cell.outcome.borrow().clone()
+        self.cell.completion.borrow().as_ref().map(|completion| completion.outcome.clone())
+    }
+
+    fn completion(&self) -> Option<FutureCompletion<T, E>> {
+        self.cell.changes.track();
+        self.cell.completion.borrow().clone()
     }
 
     /// UI-thread completion for mounted effects that must not run in build.
@@ -255,7 +274,7 @@ impl<T: Clone, E: Clone> UiFuture<T, E> {
         &self,
         callback: impl FnOnce(Result<T, E>) + 'static,
     ) -> Option<UiFutureSubscription<T, E>> {
-        let existing = self.cell.outcome.borrow().clone();
+        let existing = self.cell.completion.borrow().as_ref().map(|completion| completion.outcome.clone());
         if let Some(outcome) = existing {
             callback(outcome);
             return None;
@@ -268,7 +287,7 @@ impl<T: Clone, E: Clone> UiFuture<T, E> {
 
     #[must_use]
     pub fn is_completed(&self) -> bool {
-        self.cell.outcome.borrow().is_some()
+        self.cell.completion.borrow().is_some()
     }
 }
 
@@ -286,22 +305,32 @@ impl<T: Clone, E: Clone> UiCompleter<T, E> {
 
     /// Returns false when the future had already completed.
     pub fn complete(&self, value: T) -> bool {
-        self.finish(Ok(value))
+        self.finish(Ok(value), None)
     }
 
     /// Returns false when the future had already completed.
     pub fn complete_error(&self, error: E) -> bool {
-        self.finish(Err(error))
+        self.finish(Err(error), None)
     }
 
-    fn finish(&self, outcome: Result<T, E>) -> bool {
+    /// Completes once with the original error and trace; a second completion
+    /// does not replace either.
+    pub fn complete_error_with_stack_trace(
+        &self,
+        error: E,
+        stack_trace: impl Into<Rc<str>>,
+    ) -> bool {
+        self.finish(Err(error), Some(stack_trace.into()))
+    }
+
+    fn finish(&self, outcome: Result<T, E>, stack_trace: Option<Rc<str>>) -> bool {
         let cell = &self.future.cell;
-        if cell.outcome.borrow().is_some() {
+        if cell.completion.borrow().is_some() {
             return false;
         }
         let callbacks = cell.callbacks.take();
         let value = if callbacks.is_empty() { None } else { Some(outcome.clone()) };
-        *cell.outcome.borrow_mut() = Some(outcome);
+        *cell.completion.borrow_mut() = Some(FutureCompletion { outcome, stack_trace });
         cell.changes.notify();
         if let Some(value) = value {
             for (_, callback) in callbacks {
@@ -397,10 +426,15 @@ impl<T: Clone + 'static, E: Clone + 'static> FutureBuilderState<T, E> {
         if let Some(future) = &config.future
             && current.connection_state == ConnectionState::Waiting
         {
-            match future.outcome() {
-                Some(Ok(data)) => current = AsyncSnapshot::with_data(ConnectionState::Done, data),
-                Some(Err(error)) => {
-                    current = AsyncSnapshot::with_error(ConnectionState::Done, error);
+            match future.completion() {
+                Some(FutureCompletion { outcome: Ok(data), .. }) => {
+                    current = AsyncSnapshot::with_data(ConnectionState::Done, data);
+                }
+                Some(FutureCompletion { outcome: Err(error), stack_trace }) => {
+                    current = AsyncSnapshot {
+                        stack_trace,
+                        ..AsyncSnapshot::with_error(ConnectionState::Done, error)
+                    };
                 }
                 None => {}
             }

@@ -4815,3 +4815,11 @@ packages/flutter/test/widgets/async_test.dart	37	requiring data fails if there i
 packages/flutter/test/widgets/async_test.dart	43	requiring data fails if snapshot has neither data nor error	paired-match	upstream-async-builder-snapshots.md
 packages/flutter/test/widgets/async_test.dart	46	AsyncSnapshot basic constructors	paired-match	upstream-async-builder-snapshots.md
 packages/flutter/test/widgets/async_test.dart	56	withError uses empty stack trace if no stack trace is specified	paired-match	upstream-async-builder-snapshots.md
+packages/flutter/test/widgets/async_test.dart	90	gives expected snapshot with SynchronousFuture	paired-match	upstream-async-builder-snapshots.md#retained-futurebuilder
+packages/flutter/test/widgets/async_test.dart	106	gracefully handles transition from null future	paired-match	upstream-async-builder-snapshots.md#retained-futurebuilder
+packages/flutter/test/widgets/async_test.dart	122	gracefully handles transition to null future	paired-match	upstream-async-builder-snapshots.md#retained-futurebuilder
+packages/flutter/test/widgets/async_test.dart	144	gracefully handles transition to other future	paired-match	upstream-async-builder-snapshots.md#retained-futurebuilder
+packages/flutter/test/widgets/async_test.dart	170	tracks life-cycle of Future to success	paired-match	upstream-async-builder-snapshots.md#retained-futurebuilder
+packages/flutter/test/widgets/async_test.dart	186	tracks life-cycle of Future to error	paired-match	upstream-async-builder-snapshots.md#retained-futurebuilder
+packages/flutter/test/widgets/async_test.dart	202	runs the builder using given initial data	paired-match	upstream-async-builder-snapshots.md#retained-futurebuilder
+packages/flutter/test/widgets/async_test.dart	212	ignores initialData when reconfiguring	paired-match	upstream-async-builder-snapshots.md#retained-futurebuilder
