@@ -4,9 +4,17 @@ error[E0521]: borrowed data escapes outside of function
 5 | fn from_borrowed(window: &support::Window) -> WindowSurfaceTarget {
   |                  ------  - let's call the lifetime of this reference `'1`
   |                  |
-  |                  `window` is a reference that is only valid in the function body
+  |                  `window` is only valid in the function body
 6 |     WindowSurfaceTarget::new(Arc::new(window))
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   |     |
   |     `window` escapes the function body here
   |     argument requires that `'1` must outlive `'static`
+  |
+note: `'static` lifetime requirement from `WindowSurfaceTarget::new` introduced here
+ --> src/surface.rs
+  |
+  | impl WindowSurfaceTarget {
+...
+  |     pub fn new<W: wgpu::DisplayAndWindowHandle + 'static>(window: std::sync::Arc<W>) -> Self {
+  |                                                  ^^^^^^^ lifetime requirement introduced here
