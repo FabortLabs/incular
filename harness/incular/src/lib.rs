@@ -14,7 +14,7 @@
 //! Flutter's `TestPointer` events do.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -125,6 +125,7 @@ pub struct FrameHarness {
     phase: Rc<Cell<u32>>,
     revision: Rc<Cell<u64>>,
     values: Vec<(String, Box<dyn Fn() -> f64>)>,
+    exact_f32_values: BTreeSet<String>,
     frames: Vec<Value>,
     touch_down: bool,
     touch_position: Offset,
@@ -153,6 +154,7 @@ impl FrameHarness {
             phase: Rc::new(Cell::new(0)),
             revision: Rc::new(Cell::new(0)),
             values: Vec::new(),
+            exact_f32_values: BTreeSet::new(),
             frames: Vec::new(),
             touch_down: false,
             touch_position: Offset::ZERO,
@@ -194,6 +196,14 @@ impl FrameHarness {
     /// Samples `read` after every frame as the value `name`.
     pub fn value(&mut self, name: &str, read: impl Fn() -> f64 + 'static) {
         self.values.push((name.to_owned(), Box::new(read)));
+    }
+
+    /// Samples a native binary32 value without changing the recorded number.
+    /// Comparison requires exactly the representable Flutter value (no extra
+    /// epsilon). Use only when the native API's public precision is binary32.
+    pub fn value_f32_exact(&mut self, name: &str, read: impl Fn() -> f32 + 'static) {
+        self.exact_f32_values.insert(name.to_owned());
+        self.value(name, move || f64::from(read()));
     }
 
     /// Mounts the scene at time zero and records frame 0.
@@ -497,7 +507,11 @@ impl FrameHarness {
         let dir = output_dir().join("frames").join("incular");
         std::fs::create_dir_all(&dir).expect("create trace dir");
         let path = dir.join(format!("{}.json", self.name));
-        std::fs::write(&path, trace_text(&self.name, &self.frames)).expect("write trace");
+        std::fs::write(
+            &path,
+            trace_text(&self.name, &self.frames, &self.exact_f32_values),
+        )
+        .expect("write trace");
         path
     }
 }
@@ -547,7 +561,7 @@ fn fill(tree: &WidgetTree, element: ElementId) -> Value {
             .render_id(id)
             .and_then(|render| tree.render_object_kind(render))
         {
-            Some(RenderKind::Box { color, .. }) => Some(*color),
+            Some(RenderKind::Box { color, .. } | RenderKind::Colored { color, .. }) => Some(*color),
             Some(RenderKind::Decorated {
                 background: Some(Brush::Solid(color)),
                 ..
@@ -588,10 +602,15 @@ fn number(value: impl Into<f64>) -> Value {
 
 /// One frame per line, so traces diff and grep by frame; the same layout
 /// the Flutter side writes.
-fn trace_text(name: &str, frames: &[Value]) -> String {
+fn trace_text(name: &str, frames: &[Value], exact_f32_values: &BTreeSet<String>) -> String {
     let frames: Vec<String> = frames.iter().map(Value::to_string).collect();
+    let precision = if exact_f32_values.is_empty() {
+        String::new()
+    } else {
+        format!(", \"exact_f32_values\": {}", json!(exact_f32_values))
+    };
     format!(
-        "{{\"scenario\": {}, \"frames\": [\n{}\n]}}\n",
+        "{{\"scenario\": {}{precision}, \"frames\": [\n{}\n]}}\n",
         Value::from(name),
         frames.join(",\n")
     )
@@ -687,6 +706,8 @@ pub struct Comparison {
     pub divergences: Vec<Divergence>,
     /// Frames compared.
     pub frames: usize,
+    /// Maximum raw unrounded difference for declared binary32 value fields.
+    pub exact_f32_raw_differences: BTreeMap<String, f64>,
 }
 
 impl Comparison {
@@ -697,12 +718,27 @@ impl Comparison {
     }
 }
 
-fn read_trace(path: &Path) -> Result<Vec<Value>, String> {
+struct Trace {
+    frames: Vec<Value>,
+    exact_f32_values: BTreeSet<String>,
+}
+
+fn read_trace(path: &Path) -> Result<Trace, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut trace: Value =
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let exact_f32_values = trace
+        .get_mut("exact_f32_values")
+        .map(Value::take)
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| format!("{}: exact_f32_values: {e}", path.display()))?
+        .unwrap_or_default();
     match trace.get_mut("frames").map(Value::take) {
-        Some(Value::Array(frames)) => Ok(frames),
+        Some(Value::Array(frames)) => Ok(Trace {
+            frames,
+            exact_f32_values,
+        }),
         _ => Err(format!("{}: no frames", path.display())),
     }
 }
@@ -756,6 +792,19 @@ fn number_diff(field: &str, index: usize, x: f64, y: f64, tol: &Tolerances) -> (
     (diff / tolerance.max(f64::MIN_POSITIVE), diff)
 }
 
+fn exact_native_f32_diff(flutter: &Value, incular: &Value) -> (bool, f64) {
+    if let (Some(reference), Some(native)) = (flutter.as_f64(), incular.as_f64()) {
+        (
+            native == f64::from(reference as f32),
+            (reference - native).abs(),
+        )
+    } else {
+        let equal = flutter == incular
+            && matches!(flutter.as_str(), Some("NaN" | "Infinity" | "-Infinity"));
+        (equal, if equal { 0. } else { f64::INFINITY })
+    }
+}
+
 /// Compares the Flutter and Incular traces of `scenario` frame by frame.
 #[must_use]
 pub fn compare(scenario: &str, flutter: &Path, incular: &Path, tol: &Tolerances) -> Comparison {
@@ -771,6 +820,11 @@ pub fn compare(scenario: &str, flutter: &Path, incular: &Path, tol: &Tolerances)
             return result;
         }
     };
+    let Trace {
+        frames: ours,
+        exact_f32_values,
+    } = ours;
+    let theirs = theirs.frames;
     if theirs.len() != ours.len() {
         result.structural.push(format!(
             "frame count: Flutter {} vs Incular {}",
@@ -846,8 +900,19 @@ pub fn compare(scenario: &str, flutter: &Path, incular: &Path, tol: &Tolerances)
         for name in names {
             let va = values_a.get(name).unwrap_or(&Value::Null);
             let vb = values_b.get(name).unwrap_or(&Value::Null);
-            let (scaled, raw) = field_diff("value", va, vb, tol);
-            if scaled > 1. {
+            let (matches, raw) = if exact_f32_values.contains(name) {
+                let (matches, raw) = exact_native_f32_diff(va, vb);
+                let max_raw = result
+                    .exact_f32_raw_differences
+                    .entry(name.clone())
+                    .or_default();
+                *max_raw = max_raw.max(raw);
+                (matches, raw)
+            } else {
+                let (scaled, raw) = field_diff("value", va, vb, tol);
+                (scaled <= 1., raw)
+            };
+            if !matches {
                 note(format!("value.{name}"), index, t_us, va, vb, raw);
             }
         }
@@ -884,6 +949,12 @@ pub fn report(comparisons: &[Comparison], tol: &Tolerances) -> String {
         for problem in &comparison.structural {
             let _ = writeln!(out, "- structural: {problem}");
         }
+        for (name, difference) in &comparison.exact_f32_raw_differences {
+            let _ = writeln!(
+                out,
+                "- `value.{name}`: exact rounded binary32 reference, max raw difference {difference:.12}."
+            );
+        }
         if !comparison.divergences.is_empty() {
             out.push_str(
                 "\n| field | first frame | t (ms) | Flutter | Incular | frames | max diff |\n\
@@ -906,4 +977,23 @@ pub fn report(comparisons: &[Comparison], tol: &Tolerances) -> String {
         out.push('\n');
     }
     out
+}
+
+#[cfg(test)]
+mod precision_tests {
+    use super::*;
+
+    #[test]
+    fn exact_binary32_comparison_accepts_only_the_nearest_native_float() {
+        let sample = 97856.20106027898_f64;
+        let native = sample as f32;
+        assert_eq!(native, 97856.203125);
+        let (matches, raw) = exact_native_f32_diff(&json!(sample), &json!(f64::from(native)));
+        assert!(matches);
+        assert!(raw > Tolerances::default().value);
+        for other in [native.next_up(), native.next_down()] {
+            assert!(!exact_native_f32_diff(&json!(sample), &json!(f64::from(other))).0);
+        }
+        assert!(!exact_native_f32_diff(&Value::Null, &Value::Null).0);
+    }
 }

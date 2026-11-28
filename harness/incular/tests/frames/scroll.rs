@@ -82,7 +82,7 @@ fn colored(color: Color) -> Widget {
 fn controller_jump_clamp(h: &mut FrameHarness) {
     let controller = ScrollController::new();
     let read = controller.clone();
-    h.value("offset", move || f64::from(read.offset()));
+    h.value_f32_exact("offset", move || read.offset());
     let read = controller.clone();
     h.value("max", move || f64::from(read.max_offset()));
     let view_controller = controller.clone();
