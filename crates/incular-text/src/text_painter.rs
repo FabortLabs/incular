@@ -354,7 +354,7 @@ impl TextLayout {
                 }
                 let right_edge = right.rect.origin.x + right.rect.size.width;
                 if right.direction == TextDirection::Ltr
-                    && right_edge >= line.offset + line.width - line.hanging_advance
+                    && right_edge >= line.offset + line.visible_advance
                     && right_edge < widest
                 {
                     let mut extension = right;
@@ -492,7 +492,7 @@ impl TextLayout {
                 let x = if rtl {
                     last.offset + last.hanging_advance - caret_width.max(0.)
                 } else {
-                    last.offset + last.width - last.hanging_advance
+                    last.offset + last.visible_advance
                 };
                 return Offset::new(
                     (x + context.paint_offset.x).clamp(0., context.content_width),
@@ -1159,7 +1159,7 @@ impl TextPainter {
                         }
                         + measured.paint_offset.x,
                     top: line.top,
-                    width: (line.width - line.hanging_advance).max(0.),
+                    width: line.visible_advance,
                     baseline: line.baseline,
                     ascent: line.ascent,
                     descent: line.descent,
@@ -1314,7 +1314,7 @@ fn visual_width(layout: &TextLayout) -> f32 {
     layout
         .lines
         .iter()
-        .map(|line| line.width - line.hanging_advance)
+        .map(|line| line.visible_advance)
         .fold(0., f32::max)
 }
 
@@ -1369,7 +1369,7 @@ fn paint_discretionary_hyphens(
             continue;
         };
         let advance = template.width;
-        let x = edge.map_or(line.offset + line.width - line.hanging_advance, |cluster| {
+        let x = edge.map_or(line.offset + line.visible_advance, |cluster| {
             if rtl {
                 cluster.left - advance
             } else {
@@ -1379,7 +1379,7 @@ fn paint_discretionary_hyphens(
         let snapped_baseline =
             |line: &crate::TextLine| line.top + (line.baseline - line.top).round();
         let dy = snapped_baseline(template) - snapped_baseline(line);
-        width = width.max(line.width - line.hanging_advance + advance);
+        width = width.max(line.visible_advance + advance);
         marks.push((
             index,
             template

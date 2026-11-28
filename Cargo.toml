@@ -202,3 +202,6 @@ incremental = false
 [patch.crates-io]
 wgpu = { path = "vendor/wgpu" }
 wgpu-core = { path = "vendor/wgpu-core" }
+
+# Flutter preserves the actual width but hangs all breakable Unicode space separators.
+parley_engine = { path = "vendor/parley_engine" }

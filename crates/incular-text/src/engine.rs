@@ -133,12 +133,22 @@ impl TextLine {
     }
 }
 
+fn is_breakable_unicode_separator(c: char) -> bool {
+    matches!(c, '\u{1680}' | '\u{2000}'..='\u{2006}' | '\u{2008}'..='\u{200a}' | '\u{205f}' | '\u{3000}')
+}
+
+fn hangs_at_flutter_line_end(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\r' | '\n' | '\u{2028}' | '\u{2029}') || is_breakable_unicode_separator(c)
+}
+
 #[derive(Clone, Debug)]
 pub struct TextLine {
     pub runs: Arc<[Arc<GlyphRun>]>,
     pub glyphs: Arc<[GlyphPosition]>,
     pub clusters: Arc<[TextClusterSpan]>,
     pub width: f32,
+    /// Unshifted visible advance, excluding the logically trailing whitespace.
+    pub visible_advance: f32,
     /// Logically trailing whitespace that remains available to the caret.
     pub hanging_advance: f32,
     /// Horizontal alignment offset in text-area coordinates. Glyph and
@@ -1673,6 +1683,7 @@ impl TextEngine {
                         })
                         .collect(),
                     width: line.width,
+                    visible_advance: line.visible_advance,
                     hanging_advance: line.hanging_advance,
                     offset: line.offset,
                     top: line.top + height,
@@ -1698,6 +1709,7 @@ impl TextEngine {
                 glyphs: Arc::new([]),
                 clusters: Arc::new([]),
                 width: 0.,
+                visible_advance: 0.,
                 hanging_advance: 0.,
                 offset: 0.,
                 top: 0.,
@@ -2146,6 +2158,7 @@ impl TextEngine {
                 line.glyphs = Arc::new([]);
                 line.clusters = Arc::new([]);
                 line.width = 0.0;
+                line.visible_advance = 0.;
                 line.offset = offset;
             }
             translated.metrics.size.width = 0.0;
@@ -2177,6 +2190,18 @@ impl TextEngine {
         for (line_index, line) in layout.lines().enumerate() {
             let metrics = line.metrics();
             let range = line.text_range();
+            // Separators with fractional advances can round up the full
+            // line before subtraction, losing a bit of the visible prefix.
+            // For such suffixes accumulate the original cluster advances
+            // separately, without touching the whitespace or its carets.
+            let precise_end = (metrics.hanging_advance > 0.)
+                .then(|| text.get(range.clone()))
+                .flatten()
+                .and_then(|source| {
+                    let content = source.trim_end_matches(hangs_at_flutter_line_end);
+                    source[content.len()..].chars().any(is_breakable_unicode_separator)
+                        .then_some(range.start + content.len())
+                });
             // Inline boxes in visual order. Cluster advances skip them, so
             // the cluster walk below steps over each box it reaches.
             let mut line_boxes: Vec<TextPlaceholderBox> = line
@@ -2199,6 +2224,10 @@ impl TextEngine {
                 })
                 .collect();
             line_boxes.sort_by(|a, b| a.rect.origin.x.total_cmp(&b.rect.origin.x));
+            let mut precise_advance: f64 = precise_end.map_or(0., |end| {
+                line_boxes.iter().filter(|placed| placed.index < end)
+                    .map(|placed| f64::from(placed.rect.size.width)).sum()
+            });
             let mut next_box = 0;
             let mut runs: Vec<Arc<GlyphRun>> = Vec::new();
             let mut glyphs = Vec::new();
@@ -2254,7 +2283,11 @@ impl TextEngine {
                     // Keep the logical line endpoint through their ranges so
                     // a final ligature component does not lose its caret stop.
                     caret_end = caret_end.max(cluster_range.end);
-                    let edge = cluster_x + cluster.advance();
+                    let advance = cluster.advance();
+                    if precise_end.is_some_and(|end| cluster_range.start < end) {
+                        precise_advance += f64::from(advance);
+                    }
+                    let edge = cluster_x + advance;
                     let ligature_start = cluster.is_ligature_start();
                     let ligature_continuation = cluster.is_ligature_continuation();
                     let mut cluster_glyphs = cluster.glyphs();
@@ -2435,6 +2468,10 @@ impl TextEngine {
                 glyphs,
                 clusters: cluster_spans,
                 width: metrics.advance,
+                visible_advance: precise_end.map_or_else(
+                    || (metrics.advance - metrics.hanging_advance).max(0.),
+                    |_| precise_advance as f32,
+                ),
                 hanging_advance: metrics.hanging_advance,
                 offset: metrics.offset,
                 top: metrics.block_min_coord,
@@ -2456,6 +2493,7 @@ impl TextEngine {
                 glyphs: Arc::new([]),
                 clusters: Arc::new([]),
                 width: 0.0,
+                visible_advance: 0.0,
                 hanging_advance: 0.0,
                 offset: 0.0,
                 top: 0.0,

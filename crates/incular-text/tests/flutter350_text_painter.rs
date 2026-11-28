@@ -1797,7 +1797,6 @@ fn invalid_utf16_replaces_the_entire_run_and_reports_once_without_failing_layout
 }
 
 #[test]
-#[ignore = "Parley wraps non-ASCII Unicode breakable space separators instead of hanging them"]
 fn text_caret_preserves_unicode_trailing_space_policies_at_tight_width() {
     let Some((mut engine, style)) = centered_width_ahem() else {
         return;
@@ -1973,4 +1972,24 @@ fn strut_height_style_without_a_strut_uses_each_runs_line_height() {
         (b.rect.origin.y, b.rect.origin.y + b.rect.size.height)
     }).collect();
     assert_eq!(heights, [(7.5, 27.5), (0., 30.), (19.5, 23.5)]);
+}
+
+#[test]
+fn breakable_unicode_separators_keep_real_hard_and_soft_line_boundaries() {
+    let Some((mut engine, style)) = centered_width_ahem() else {
+        return;
+    };
+    for space in ['\u{1680}', '\u{2000}', '\u{2009}'] {
+        for (text, expected) in [
+            (format!("A{space}"), vec![(14., true)]),
+            (format!("A{space}\nB"), vec![(14., true), (14., true)]),
+            (format!("A{space}B"), vec![(14., false), (14., true)]),
+        ] {
+            let mut p = painter(TextSpan::new(text.clone()).style(style.clone()), TextDirection::Ltr);
+            p.layout_with_engine(&mut engine, 0., 14.).unwrap();
+            let actual: Vec<_> = p.line_metrics().unwrap()
+                .iter().map(|line| (line.width, line.hard_break)).collect();
+            assert_eq!(actual, expected, "{text:?}");
+        }
+    }
 }

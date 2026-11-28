@@ -315,21 +315,27 @@ INCULAR_FLUTTER_REPLACEMENT_FONT_PATH="$PWD/.tmp/FlutterTest-replacement.ttf" \
   cargo test --locked --offline -j1 -p incular-text --test flutter350_text_painter invalid_utf16 -- --test-threads=1
 ```
 
-## Open: non-ASCII hanging separators
+## Breakable Unicode hanging separators
 
-The original caret/Unicode whitespace registration passes in Flutter
-but remains open in Incular. At 14 px, Parley wraps U+1680 to a second
-line instead of keeping the space in the first line's trailing
-geometry. The pinned probe additionally distinguishes paragraph end,
-hard newline and soft wrap for U+1680, U+2000 and U+2009. The exact
-native regression is retained as an ignored test, with zero parity
-credit until the line count and visible advance pass. To reproduce:
+The pinned `painting/text_painter_test.dart:123` passed, as did the
+native contract with the pinned Ahem font at 14 px. All 14 breakable
+space separators stay in the enclosing line's trailing geometry:
+the first visible glyph retains an exact 14 px advance, the terminal
+caret still follows the full shaped advance, and the whitespace
+cannot create a phantom second line. The three no-break spaces are
+not reclassified. The shaped UTF-16 prefix and emoji checks in the
+original also pass.
 
-```sh
-INCULAR_FLUTTER_AHEM_PATH="$PWD/.tmp/flutter/packages/flutter_tools/static/Ahem.ttf" \
-  cargo test --locked --offline -j1 -p incular-text --test flutter350_text_painter \
-  text_caret_preserves_unicode_trailing_space_policies_at_tight_width -- --ignored --test-threads=1
-```
+The authored paired probe checks paragraph end, actual newline and
+soft wrap for U+1680, U+2000 and U+2009. Parley's layout already owns
+hanging-space behavior; the workspace pins a minimal engine patch
+that routes the correct separators to that branch without changing
+font spacing or substituting text. A separate retained visible
+advance avoids the one-ULP loss from subtracting a rounded full
+advance and the fractional whitespace advance. The focused painter
+and selection-spans targets passed (63 tests). This applies to builds
+from this workspace; Cargo does not inherit a dependency's
+workspace-level registry patches in separately published builds.
 
 ## Bidi hard boundaries and forced wraps
 

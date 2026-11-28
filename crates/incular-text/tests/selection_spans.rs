@@ -26,6 +26,7 @@ fn synthetic_line(spans: &[(u32, u32, f32, f32)]) -> TextLine {
             })
             .collect(),
         width: 40.,
+        visible_advance: 40.,
         hanging_advance: 0.,
         offset: 0.,
         top: 0.,
@@ -90,6 +91,7 @@ fn synthetic_empty_line_yields_caret_point() {
         glyphs: Arc::new([]),
         clusters: Arc::new([]),
         width: 0.,
+        visible_advance: 0.,
         hanging_advance: 0.,
         offset: 5.,
         top: 0.,
