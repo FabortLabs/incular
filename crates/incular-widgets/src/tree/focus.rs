@@ -817,6 +817,24 @@ impl WidgetTree {
         include_implicit: bool,
         mut item: impl FnMut(ElementId, Option<&incular_gestures::FocusNode>) -> Option<T>,
     ) -> Vec<T> {
+        // A FocusScope can add a semantic container in front of its
+        // actual focus boundary. An explicit query on the public scope
+        // starts at that boundary, which is not its own descendant.
+        let root = root.map(|id| {
+            let Some(element) = self.elements.get(id.0) else {
+                return id;
+            };
+            if element.widget.semantic_properties().wraps_focus_scope
+                && let [anchor] = element.children.as_slice()
+                && self
+                    .focus_boundary_at(*anchor)
+                    .is_some_and(|node| node.scope_owner().is_some())
+            {
+                *anchor
+            } else {
+                id
+            }
+        });
         let Some(start) = root.or(self.root) else {
             return Vec::new();
         };

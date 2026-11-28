@@ -443,6 +443,11 @@ impl Widget {
         self
     }
 
+    pub(crate) fn with_focus_scope_wrapper(mut self) -> Self {
+        self.semantic_properties_mut().wraps_focus_scope = true;
+        self
+    }
+
     /// Marks this retained subtree as the initial focus scope.
     #[doc(hidden)]
     pub(crate) fn with_focus_scope_autofocus(mut self, autofocus: bool) -> Self {

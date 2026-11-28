@@ -1617,3 +1617,39 @@ fn explicit_focus_parent_can_change_without_losing_primary_focus_or_reordering_s
     assert!(events.borrow().iter().all(|focused| *focused), "reparenting must not report a transient blur");
     drop(subscription);
 }
+
+#[test]
+fn only_the_framework_scope_wrapper_proxies_queries_to_its_focus_anchor() {
+    use incular_widgets::{Column, Semantics};
+
+    let child = FocusNode::new();
+    let scope = FocusScopeNode::new();
+    let external = Widget::from(
+        Semantics::new(
+            FocusScope::with_external_focus_node(
+                Focus::with_external_focus_node(SizedBox::shrink(), child.clone()),
+                scope.clone(),
+            )
+            .include_semantics(false),
+        )
+        .explicit_child_nodes(true)
+        .container(true),
+    )
+    .with_key("ordinary-semantics");
+    let mut runtime = Runtime::new(Column::new([external]).into()).unwrap();
+    runtime
+        .run_frame(Constraints::tight(Size::new(160., 100.)))
+        .unwrap();
+    let wrapper = runtime
+        .tree()
+        .element_with_key(&"ordinary-semantics".into())
+        .unwrap();
+    assert_eq!(
+        runtime.tree().focus_traversal_descendants(Some(wrapper)),
+        [child, scope.scope_focus_node()]
+    );
+    assert_eq!(
+        runtime.tree().focus_traversal_children(Some(wrapper)),
+        [scope.scope_focus_node()]
+    );
+}

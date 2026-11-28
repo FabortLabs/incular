@@ -296,6 +296,9 @@ pub(crate) struct SemanticProperties {
     pub(super) exclude_focus_traversal: bool,
     pub(super) undo_history_max_entries: Option<usize>,
     pub(super) autofill_group: Option<incular_platform::autofill::AutofillContextAction>,
+    /// Associates the synthesized semantic wrapper of a FocusScope with
+    /// its actual focus anchor below that wrapper.
+    pub(super) wraps_focus_scope: bool,
     pub(super) focus_scope_autofocus: bool,
     pub(super) navigation_scope_autofocus: bool,
     pub(super) text_input_type: Option<TextInputTypeHint>,

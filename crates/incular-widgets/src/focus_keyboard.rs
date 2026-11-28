@@ -786,10 +786,12 @@ impl From<FocusScope> for Widget {
             widget
         };
         let scope = if value.include_semantics {
-            crate::Semantics::new(scope)
-                .explicit_child_nodes(true)
-                .focusable(false)
-                .into()
+            Widget::from(
+                crate::Semantics::new(scope)
+                    .explicit_child_nodes(true)
+                    .focusable(false),
+            )
+            .with_focus_scope_wrapper()
         } else {
             scope
         };
