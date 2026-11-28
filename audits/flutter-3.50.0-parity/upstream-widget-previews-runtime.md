@@ -332,3 +332,25 @@ inert. Disconnecting removes link roles without removing frame text and
 suppresses already-rendered pointer targets before the next frame.
 Reconnecting restores the links. The host owns URI resolution; this
 pair does not cover render-layout exception isolation, which is separate.
+
+## Isolated preview layout failures
+
+The four pinned scaffold originals `error_widget_test.dart:122,163,221,261`
+passed. Incular now contains failures to the layout of the affected gallery
+entry. The failing expansion reports once; the first frame shows an inert
+placeholder with no paint, semantics, or pointer handlers from the failed
+child. The second frame installs the diagnostic. Headers and healthy entries
+remain outside the boundary. The runtime keeps that frame request on the
+affected window, so composing another window cannot consume it.
+
+The row case uses neutral EditableText rather than Material TextField, and
+recovers on the application's real reassembly route with the same descriptor,
+restoring focus eligibility. A throwing custom single-child layout delegate
+preserves the original message rather than replacing it with the unconstrained
+hint. The CustomPaint case uses Incular's `fill_to_constraints` (the equivalent
+of Flutter's infinite preferred size); a bounded preview still accepts it.
+
+All 51 focused native gallery, diagnostic, composition, sizing, and hot-reload
+checks passed. This covers the scaffold's stated behavior, not Material
+TextField or its decorations, Dart stack-frame decoding, or panics in the
+framework itself.

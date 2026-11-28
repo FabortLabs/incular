@@ -48,6 +48,9 @@ impl WidgetTree {
             #[cfg(debug_assertions)]
             debug_oversized_images: None,
             unmounted: Vec::new(),
+            preview_layout_active: false,
+            pending_preview_error_cards: Vec::new(),
+            preview_layout_reports: Vec::new(),
             text_editing_callback_errors: Rc::new(RefCell::new(Vec::new())),
             autofill_registry: None,
             autofill_context_completions: Vec::new(),

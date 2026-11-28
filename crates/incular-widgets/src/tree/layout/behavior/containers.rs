@@ -768,6 +768,21 @@ impl WidgetTree {
 
     /// `RenderCustomSingleChildLayoutBox`, `RenderCustomMultiChildLayoutBox`
     /// and `RenderFlow`.
+    fn call_preview_layout<T>(&self, callback: impl FnOnce() -> T) -> Result<T, TreeError> {
+        if !self.preview_layout_active {
+            return Ok(callback());
+        }
+        // Contain preview code, never the tree's own mutation or assertions.
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(callback)).map_err(|payload| {
+            let message = payload
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| payload.downcast_ref::<&'static str>().copied())
+                .unwrap_or("custom layout callback panicked");
+            TreeError::PreviewLayoutCallback(message.to_owned())
+        })
+    }
+
     fn layout_custom(
         &mut self,
         id: RenderObjectId,
@@ -778,15 +793,19 @@ impl WidgetTree {
         match delegate {
             CustomLayoutDelegate::Single(delegate) => {
                 let delegate = delegate.get();
-                let size = constraints.constrain(delegate.get_size(constraints));
+                let size = constraints
+                    .constrain(self.call_preview_layout(|| delegate.get_size(constraints))?);
                 let Some(&child) = children.first() else {
                     return Ok((size, ChildOffsets::default()));
                 };
-                self.layout_render(child, delegate.get_constraints_for_child(constraints))?;
+                let child_constraints =
+                    self.call_preview_layout(|| delegate.get_constraints_for_child(constraints))?;
+                self.layout_render(child, child_constraints)?;
                 let child_size = self
                     .render_live(child, "retained render must remain live")
                     .size;
-                let offset = delegate.get_position_for_child(size, child_size);
+                let offset =
+                    self.call_preview_layout(|| delegate.get_position_for_child(size, child_size))?;
                 Ok((size, ChildOffsets::One(offset)))
             }
             CustomLayoutDelegate::ChildSized(layout) => {
@@ -794,14 +813,16 @@ impl WidgetTree {
                     self.set_layout_overflow(id, false);
                     self.render_live_mut(id, "child-sized layout remains live")
                         .baseline = None;
-                    let (size, _) = layout.layout(constraints, Size::ZERO);
+                    let (size, _) =
+                        self.call_preview_layout(|| layout.layout(constraints, Size::ZERO))?;
                     return Ok((constraints.constrain(size), ChildOffsets::default()));
                 };
                 self.layout_render(child, constraints)?;
                 let child_size = self
                     .render_live(child, "retained render must remain live")
                     .size;
-                let (size, offset) = layout.layout(constraints, child_size);
+                let (size, offset) =
+                    self.call_preview_layout(|| layout.layout(constraints, child_size))?;
                 let size = constraints.constrain(size);
                 if layout.reflows() && size != child_size {
                     self.layout_render(child, Constraints::tight(size))?;
@@ -823,7 +844,8 @@ impl WidgetTree {
             }
             CustomLayoutDelegate::Multi(delegate) => {
                 let delegate = delegate.get();
-                let size = constraints.constrain(delegate.get_size(constraints));
+                let size = constraints
+                    .constrain(self.call_preview_layout(|| delegate.get_size(constraints))?);
                 let mut ids = HashMap::with_capacity(children.len());
                 for (index, &child) in children.iter().enumerate() {
                     let render = self.parent_data_render(child, constraints)?;
@@ -878,11 +900,14 @@ impl WidgetTree {
             }
             CustomLayoutDelegate::Flow(delegate) => {
                 let delegate = delegate.get();
-                let size = constraints.constrain(delegate.get_size(constraints));
+                let size = constraints
+                    .constrain(self.call_preview_layout(|| delegate.get_size(constraints))?);
                 for (index, &child) in children.iter().enumerate() {
                     self.layout_render(
                         child,
-                        delegate.get_constraints_for_child(index, constraints),
+                        self.call_preview_layout(|| {
+                            delegate.get_constraints_for_child(index, constraints)
+                        })?,
                     )?;
                 }
                 // Child constraints are resolved here, but the paint

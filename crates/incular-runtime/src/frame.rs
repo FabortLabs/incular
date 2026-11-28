@@ -2155,7 +2155,10 @@ impl Runtime {
             || self.tree.has_pending_application_fonts()
             || self.tree.has_pending_system_fonts()
             || self.tree.has_pending_scroll_animations()
-            || self.next_frame_deadline().is_some_and(|deadline| deadline <= Instant::now())
+            || self.tree.has_pending_preview_error_cards()
+            || self
+                .next_frame_deadline()
+                .is_some_and(|deadline| deadline <= Instant::now())
             || incular_animation::scheduler::has_scheduled_frame()
             || (self.lifecycle != ApplicationLifecycle::Suspended
                 && incular_animation::scheduler::has_ready_scheduled_task())
@@ -5913,6 +5916,7 @@ impl Runtime {
     #[cfg(feature = "hot-reload")]
     pub(crate) fn reassemble(&mut self) {
         self.warm_up_packet_lock = true;
+        self.tree.retry_failed_preview_layouts();
         // Hot reload shows changed enter animations right away.
         incular_widgets::motion::replay_enter_animations();
         let root = self.application_root;

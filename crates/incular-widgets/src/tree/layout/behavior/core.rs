@@ -130,13 +130,25 @@ impl WidgetTree {
                 (constraints.constrain(desired), ChildOffsets::default())
             }
             // Flutter `RenderCustomPaint`: no preferred size fills the constraints.
-            RenderKind::CustomPaint { desired, .. } => (
-                desired.map_or_else(
-                    || constraints.biggest(),
-                    |desired| constraints.constrain(desired),
-                ),
-                ChildOffsets::default(),
-            ),
+            RenderKind::CustomPaint { desired, .. } => {
+                if self.preview_layout_active
+                    && desired.is_none()
+                    && let Some(dimension) =
+                        super::super::preview_unbounded_axis(constraints, true, true)
+                {
+                    return Err(TreeError::UnboundedPreviewLayout {
+                        widget: "RenderCustomPaint",
+                        dimension,
+                    });
+                }
+                (
+                    desired.map_or_else(
+                        || constraints.biggest(),
+                        |desired| constraints.constrain(desired),
+                    ),
+                    ChildOffsets::default(),
+                )
+            }
             RenderKind::Colored { .. } | RenderKind::Decorated { .. } => {
                 let desired = match kind {
                     RenderKind::Decorated { desired, .. } => *desired,

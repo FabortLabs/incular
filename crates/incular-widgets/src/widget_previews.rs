@@ -4,7 +4,10 @@
 //! for preview annotations nor starts a preview server.
 
 mod diagnostic;
-pub use diagnostic::{PreviewDiagnostic, PreviewDiagnosticFrame, PreviewSourceLocation};
+pub use diagnostic::{
+    PreviewDiagnostic, PreviewDiagnosticFrame, PreviewLayoutError, PreviewSourceLocation,
+};
+pub(crate) use diagnostic::{PreviewLayoutFailure, contain_layout};
 pub mod file_filter;
 mod gallery;
 pub use gallery::{PreviewGallery, PreviewGalleryEntry};

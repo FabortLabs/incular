@@ -12,6 +12,20 @@ use super::rendering::{
 };
 use super::text::with_text_field_display;
 
+fn preview_unbounded_axis(
+    constraints: Constraints,
+    width: bool,
+    height: bool,
+) -> Option<&'static str> {
+    if width && !constraints.is_width_bounded() {
+        Some("width")
+    } else if height && !constraints.is_height_bounded() {
+        Some("height")
+    } else {
+        None
+    }
+}
+
 /// Child placements a layout behavior returns, parallel to its children.
 /// Most render objects have at most one child, so a single offset stays
 /// inline instead of costing an allocation per node on every relayout.
@@ -111,6 +125,17 @@ impl WidgetTree {
         self.refresh_sliver_ranges();
         self.refresh_wheel_ranges();
         self.refresh_stateful_layout_builders();
+        self.preview_layout_reports.clear();
+        for element in std::mem::take(&mut self.pending_preview_error_cards) {
+            if let Some(node) = self.elements.get_mut(element.0)
+                && let Some(state) = node.auxiliary_state.as_mut()
+                && state.preview_layout_failure.is_some()
+            {
+                state.layout_builder_constraints = None;
+                let render = node.render;
+                self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
+            }
+        }
         if let Some(root) = self.root.and_then(|id| self.render_id(id)) {
             self.layout_render(root, constraints)?;
         }
@@ -1234,6 +1259,117 @@ impl WidgetTree {
             current = node.parent;
         }
     }
+    /// Drains the isolated preview layout failures from the most recent layout.
+    pub fn take_preview_layout_errors(
+        &mut self,
+    ) -> Vec<crate::widget_previews::PreviewLayoutError> {
+        std::mem::take(&mut self.preview_layout_reports)
+    }
+
+    /// Whether an isolated failure is waiting for its next-frame card.
+    #[doc(hidden)]
+    pub fn has_pending_preview_error_cards(&self) -> bool {
+        !self.pending_preview_error_cards.is_empty()
+    }
+
+    /// Reattempts failed previews on hot reload even when the descriptor is
+    /// unchanged. Healthy previews and their controls keep their state.
+    #[doc(hidden)]
+    pub fn retry_failed_preview_layouts(&mut self) {
+        self.pending_preview_error_cards.clear();
+        let mut retries = Vec::new();
+        for (_, element) in self.elements.iter_mut() {
+            if let Some(state) = element.auxiliary_state.as_mut()
+                && state.preview_layout_failure.take().is_some()
+            {
+                state.layout_builder_constraints = None;
+                retries.push(element.render);
+            }
+        }
+        for render in retries {
+            self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
+        }
+    }
+
+    fn prepare_preview_layout_builder(
+        &mut self,
+        id: RenderObjectId,
+        constraints: Constraints,
+    ) -> Result<(), TreeError> {
+        let element = self.element_for_render(id);
+        let policy = element
+            .and_then(|id| self.elements.get(id.0))
+            .and_then(|node| match node.widget.kind() {
+                WidgetKind::LayoutBuilder { preview_layout, .. } => Some(*preview_layout),
+                _ => None,
+            })
+            .unwrap_or_default();
+        if self.preview_layout_active
+            && let PreviewLayoutPolicy::Expand { width, height } = policy
+            && let Some(dimension) = preview_unbounded_axis(constraints, width, height)
+        {
+            return Err(TreeError::UnboundedPreviewLayout {
+                widget: "SizedBox",
+                dimension,
+            });
+        }
+        self.materialize_layout_builder(id, constraints)?;
+        let Some(element) = element.filter(|_| policy == PreviewLayoutPolicy::Boundary) else {
+            return Ok(());
+        };
+        let node = self.element_live(element, "preview layout boundary");
+        if node
+            .auxiliary_state
+            .as_ref()
+            .is_some_and(|state| state.preview_layout_failure.is_some())
+        {
+            return Ok(());
+        }
+        let child_count = node.children.len();
+        let Some(&child) = self
+            .render_live(id, "preview layout boundary")
+            .children
+            .first()
+        else {
+            return Ok(());
+        };
+        let previous = std::mem::replace(&mut self.preview_layout_active, true);
+        let result = self.layout_render(child, constraints);
+        self.preview_layout_active = previous;
+        let Err(error) = result else {
+            return Ok(());
+        };
+        let report = crate::widget_previews::PreviewLayoutError {
+            unconstrained: matches!(
+                error,
+                TreeError::UnboundedPreviewLayout { .. } | TreeError::UnboundedFlex { .. }
+            ),
+            original: error.to_string(),
+        };
+        let size = if constraints.is_width_bounded() && constraints.is_height_bounded() {
+            constraints.biggest()
+        } else {
+            constraints.constrain(Size::new(400., 400.))
+        };
+        // Reconcile away the unlaid subtree before paint, hit-testing or
+        // semantics. Like Flutter, the first frame uses a blank placeholder;
+        // the diagnostic is mounted on the subsequent frame.
+        let placeholder = Widget::from_kind(WidgetKind::Box {
+            size,
+            color: incular_core::Color::TRANSPARENT,
+        });
+        self.replace_layout_builder_child(element, placeholder, child_count)?;
+        let node = self.element_live_mut(element, "preview layout boundary");
+        node.auxiliary_state_mut().preview_layout_failure =
+            Some(crate::widget_previews::PreviewLayoutFailure {
+                error: report.clone(),
+                size,
+            });
+        self.preview_layout_reports.push(report);
+        self.pending_preview_error_cards.push(element);
+        Ok(())
+    }
+
     pub(super) fn layout_render(
         &mut self,
         id: RenderObjectId,
@@ -1275,7 +1411,7 @@ impl WidgetTree {
                 .kind(),
             RenderKind::LayoutBuilder
         ) {
-            self.materialize_layout_builder(id, constraints)?;
+            self.prepare_preview_layout_builder(id, constraints)?;
         }
         if self.renders.get(id.0).is_some_and(|render| {
             matches!(

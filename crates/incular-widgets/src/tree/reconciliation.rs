@@ -2198,7 +2198,14 @@ impl WidgetTree {
             )
         });
         let _build_guard = self.guard_element(FramePhase::Build, element_id);
-        let (builder, build_context, revision_value, previous_revision, previous_child_count) = {
+        let (
+            builder,
+            build_context,
+            revision_value,
+            previous_revision,
+            previous_child_count,
+            failure,
+        ) = {
             let element = self.element_live(element_id, "layout-builder element must remain live");
             let WidgetKind::LayoutBuilder {
                 builder,
@@ -2234,6 +2241,10 @@ impl WidgetTree {
                 revision_value,
                 previous_revision,
                 element.children.len(),
+                element
+                    .auxiliary_state
+                    .as_ref()
+                    .and_then(|state| state.preview_layout_failure.clone()),
             )
         };
         if revision_value != previous_revision {
@@ -2246,9 +2257,26 @@ impl WidgetTree {
             self.invalidate_enclosing_sliver_measurement(element_id);
         }
         let child = build_context.build(|context| {
+            if let Some(failure) = failure {
+                return failure.widget();
+            }
             let context = BuildContext::new(context);
             builder(&context, constraints)
         });
+        self.replace_layout_builder_child(element_id, child, previous_child_count)?;
+        let element = self.element_live_mut(element_id, "layout-builder element must remain live");
+        let auxiliary = element.auxiliary_state_mut();
+        auxiliary.layout_builder_constraints = Some(constraints);
+        auxiliary.layout_builder_revision = revision_value;
+        Ok(())
+    }
+
+    pub(super) fn replace_layout_builder_child(
+        &mut self,
+        element_id: ElementId,
+        child: Widget,
+        previous_child_count: usize,
+    ) -> Result<(), TreeError> {
         let old_keys = vec![(); previous_child_count];
         let reconciled = self.reconcile_dynamic_children(
             element_id,
@@ -2262,9 +2290,6 @@ impl WidgetTree {
         )?;
         let element = self.element_live_mut(element_id, "layout-builder element must remain live");
         element.children = reconciled.children;
-        let auxiliary = element.auxiliary_state_mut();
-        auxiliary.layout_builder_constraints = Some(constraints);
-        auxiliary.layout_builder_revision = revision_value;
         self.sync_render_children(element_id);
         Ok(())
     }

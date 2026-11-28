@@ -88,6 +88,59 @@ impl PreviewDiagnostic {
     }
 }
 
+/// A failure reported by an individual preview during layout, separately
+/// from the error card that is built for its next frame.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreviewLayoutError {
+    /// Whether the preview tried to fill an unbounded axis.
+    pub unconstrained: bool,
+    /// The original diagnostic, not replaced by the gallery's advice.
+    pub original: String,
+}
+
+impl std::fmt::Display for PreviewLayoutError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.unconstrained {
+            writeln!(
+                f,
+                "A widget preview was rendered with unconstrained dimensions."
+            )?;
+            write!(f, "Original error: ")?;
+        }
+        f.write_str(&self.original)
+    }
+}
+
+impl std::error::Error for PreviewLayoutError {}
+
+#[derive(Clone)]
+pub(crate) struct PreviewLayoutFailure {
+    pub error: PreviewLayoutError,
+    pub size: incular_core::Size,
+}
+
+impl PreviewLayoutFailure {
+    pub fn widget(&self) -> Widget {
+        let message = if self.error.unconstrained {
+            "The widget preview has unconstrained dimensions (e.g. infinite width or height).\nSpecify a fixed size in the preview annotation or wrap the widget in a SizedBox with explicit dimensions."
+        } else {
+            &self.error.original
+        };
+        SizedBox::from_dimensions(
+            Some(self.size.width),
+            Some(self.size.height),
+            Some(PreviewDiagnostic::new(message, [], self.size.height)),
+        )
+        .into()
+    }
+}
+
+/// The name, group and other previews are outside the layout error boundary.
+pub(crate) fn contain_layout(child: Widget) -> Widget {
+    Widget::layout_builder(move |_, _| child.clone())
+        .with_preview_layout_policy(crate::tree::PreviewLayoutPolicy::Boundary)
+}
+
 fn frame_widget(frame: &PreviewDiagnosticFrame, editor: Option<&EditorNavigation>) -> Widget {
     let text = Text::new(frame.text.as_str());
     match (frame.source.as_ref(), editor) {

@@ -302,6 +302,15 @@ pub enum TreeError {
         #[source]
         source: Box<TreeError>,
     },
+    #[doc(hidden)]
+    #[error("{widget} was given unbounded {dimension} during layout")]
+    UnboundedPreviewLayout {
+        widget: &'static str,
+        dimension: &'static str,
+    },
+    #[doc(hidden)]
+    #[error("{0}")]
+    PreviewLayoutCallback(String),
     #[error("invalid {widget} configuration: {reason}")]
     InvalidWidgetConfiguration {
         widget: &'static str,
@@ -439,6 +448,7 @@ struct ElementAuxiliaryState {
     spell_check_refresh_on_enable: bool,
     layout_builder_constraints: Option<Constraints>,
     layout_builder_revision: u64,
+    preview_layout_failure: Option<crate::widget_previews::PreviewLayoutFailure>,
     indexed_visibility: Option<Box<IndexedVisibilityBinding>>,
     implicit_keep_alive: Option<crate::advanced_slivers::ImplicitAutomaticKeepAlive>,
 }
@@ -458,6 +468,7 @@ impl Element {
         if let Some(state) = self.auxiliary_state.as_mut() {
             state.layout_builder_constraints = None;
             state.layout_builder_revision = 0;
+            state.preview_layout_failure = None;
         }
     }
 
@@ -1584,6 +1595,17 @@ struct InputState {
 /// Fastest animation time scale DevTools (or an app) may request.
 pub const MAX_ANIMATION_TIME_SCALE: f32 = 4.;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PreviewLayoutPolicy {
+    #[default]
+    Normal,
+    Boundary,
+    Expand {
+        width: bool,
+        height: bool,
+    },
+}
+
 /// Persistent UI state. IDs become invalid immediately after unmount.
 pub struct WidgetTree {
     /// Stable identity distinguishing attachment owners across trees
@@ -1608,6 +1630,9 @@ pub struct WidgetTree {
     #[cfg(debug_assertions)]
     debug_oversized_images: Option<Box<DebugOversizedImages>>,
     unmounted: Vec<ElementId>,
+    preview_layout_active: bool,
+    pending_preview_error_cards: Vec<ElementId>,
+    preview_layout_reports: Vec<crate::widget_previews::PreviewLayoutError>,
     text_editing_callback_errors: Rc<RefCell<Vec<TextEditingCallbackError>>>,
     autofill_registry: Option<Box<autofill::AutofillRegistry>>,
     autofill_context_completions: Vec<incular_platform::autofill::AutofillContextAction>,

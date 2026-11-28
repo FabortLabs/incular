@@ -100,7 +100,7 @@ impl From<PreviewGallery> for Widget {
                     groups.push((name.to_owned(), Vec::new()));
                     groups.len() - 1
                 });
-            let child = entry.preview.compose(entry.child);
+            let child = super::contain_layout(entry.preview.compose(entry.child));
             let child = if let Some(title) = entry.preview.name() {
                 Column::new([Widget::from(Text::new(title)), child])
                     .main_axis_size(MainAxisSize::Min)

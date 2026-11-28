@@ -319,6 +319,16 @@ impl WidgetTree {
                     ref misspelled_text_style,
                     ..
                 } = **field;
+                if self.preview_layout_active
+                    && force_line
+                    && desired.width == 0.
+                    && !constraints.is_width_bounded()
+                {
+                    return Err(TreeError::UnboundedPreviewLayout {
+                        widget: "RenderEditable",
+                        dimension: "width",
+                    });
+                }
                 let paragraphs = paragraph_layout && multiline && max_lines.is_none();
                 // Flutter `buildTextSpan`: an obscured field shows bullets, so
                 // spell check styling never reaches it.

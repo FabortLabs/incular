@@ -139,7 +139,15 @@ impl From<SizedBox> for Widget {
         let h = value.height;
         let is_expand = w == Some(f32::INFINITY) && h == Some(f32::INFINITY);
         if is_expand && value.child.is_none() {
-            return Align::new(Alignment::CENTER, SizedBox::shrink()).into();
+            // An empty expanding box retains its existing shrink fallback outside
+            // the preview host, but the host diagnoses a requested infinity.
+            return Widget::layout_builder(|_, _| {
+                Align::new(Alignment::CENTER, SizedBox::shrink()).into()
+            })
+            .with_preview_layout_policy(crate::tree::PreviewLayoutPolicy::Expand {
+                width: true,
+                height: true,
+            });
         }
         let child = value.child.unwrap_or_else(|| {
             Widget::from_kind(WidgetKind::Box {
@@ -177,7 +185,7 @@ impl From<SizedBox> for Widget {
         let fill_width = w == Some(f32::INFINITY);
         let fill_height = h == Some(f32::INFINITY);
         if fill_width || fill_height {
-            return LayoutBuilder::new(move |_, incoming| {
+            return Widget::layout_builder(move |_, incoming| {
                 let mut fitted = constraints;
                 if fill_width && incoming.is_width_bounded() {
                     fitted = Constraints::new(
@@ -197,7 +205,10 @@ impl From<SizedBox> for Widget {
                 }
                 ConstrainedBox::new(fitted, child.clone()).into()
             })
-            .into();
+            .with_preview_layout_policy(crate::tree::PreviewLayoutPolicy::Expand {
+                width: fill_width,
+                height: fill_height,
+            });
         }
         if has_constraints {
             ConstrainedBox::new(constraints, child).into()
@@ -555,6 +566,7 @@ impl LayoutBuilder {
 impl From<LayoutBuilder> for Widget {
     fn from(value: LayoutBuilder) -> Self {
         Widget::from_kind(WidgetKind::LayoutBuilder {
+            preview_layout: Default::default(),
             builder: value.builder,
             environment: None,
             environment_boundary: false,
@@ -603,6 +615,7 @@ impl Builder {
 impl From<Builder> for Widget {
     fn from(value: Builder) -> Self {
         Widget::from_kind(WidgetKind::LayoutBuilder {
+            preview_layout: Default::default(),
             builder: value.builder,
             environment: None,
             environment_boundary: false,

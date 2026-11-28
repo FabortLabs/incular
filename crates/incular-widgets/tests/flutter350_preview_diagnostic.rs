@@ -160,3 +160,184 @@ fn failed_factory_keeps_preview_name_and_only_live_editor_links_open_sources() {
     tap(&mut tree, point, 9);
     assert_eq!(navigation.borrow().last(), Some(&file));
 }
+
+fn labels_containing(tree: &WidgetTree, text: &str) -> usize {
+    tree.semantics()
+        .iter()
+        .filter(|(_, node)| {
+            node.label
+                .as_deref()
+                .is_some_and(|label| label.contains(text))
+        })
+        .count()
+}
+
+fn gallery_with_preview(
+    title: &str,
+    child: impl Into<incular_widgets::Widget>,
+) -> incular_widgets::Widget {
+    let mut preview = PreviewBuilder::new();
+    preview.name = Some(title.into());
+    Directionality::new(
+        TextDirection::Ltr,
+        PreviewGallery::new(
+            [
+                PreviewGalleryEntry::new(preview.build(), child),
+                PreviewGalleryEntry::new(Preview::default(), Text::new("Healthy preview")),
+            ],
+            "https://flutter.dev/to/widget-previews",
+        ),
+    )
+    .into()
+}
+
+#[test]
+fn unconstrained_preview_reports_first_and_cannot_hit_an_unlaid_subtree() {
+    use incular_widgets::{GestureDetector, HitTestBehavior, SizedBox, Widget};
+    let hit_count = Rc::new(std::cell::Cell::new(0));
+    let bad: Widget = SizedBox::expand().child(Text::new("Unlaid preview")).into();
+    let bad = GestureDetector::new(bad)
+        .behavior(HitTestBehavior::Opaque)
+        .on_tap({
+            let hit_count = hit_count.clone();
+            move || hit_count.set(hit_count.get() + 1)
+        });
+    let mut tree = WidgetTree::new();
+    tree.mount(gallery_with_preview("Unbounded", bad)).unwrap();
+    layout(&mut tree);
+    let errors = tree.take_preview_layout_errors();
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].unconstrained);
+    assert!(
+        errors[0]
+            .to_string()
+            .contains("A widget preview was rendered with unconstrained dimensions.")
+    );
+    assert_eq!(labels_containing(&tree, "unconstrained dimensions"), 0);
+    assert_eq!(labels_containing(&tree, "Unlaid preview"), 0);
+    let (_, title_at, _) = node(&tree, "Unbounded");
+    tap(
+        &mut tree,
+        Offset::new(title_at.x + 20., title_at.y + 100.),
+        19,
+    );
+    assert_eq!(hit_count.get(), 0);
+    assert!(tree.take_preview_layout_errors().is_empty());
+    let _ = tree.paint();
+    layout(&mut tree);
+    assert_eq!(labels_containing(&tree, "unconstrained dimensions"), 1);
+    assert!(tree.take_preview_layout_errors().is_empty());
+    assert_eq!(labels_containing(&tree, "Healthy preview"), 1);
+}
+
+#[test]
+fn preview_editable_in_row_recovers_after_reassembly_of_same_descriptor() {
+    use incular_widgets::{Builder, EditableText, FocusNode, Row, SizedBox, TextEditingController};
+    let fixed = Rc::new(std::cell::Cell::new(false));
+    let editor_focus = FocusNode::new();
+    let preview = Builder::new({
+        let fixed = fixed.clone();
+        let editor_focus = editor_focus.clone();
+        let controller = TextEditingController::with_text("Recovered editor");
+        move |_| {
+            let editor = EditableText::new(controller.clone()).focus_node(editor_focus.clone());
+            if fixed.get() {
+                SizedBox::new().width(200.).child(editor).into()
+            } else {
+                Row::new([editor]).into()
+            }
+        }
+    });
+    let mut tree = WidgetTree::new();
+    tree.mount(gallery_with_preview("Editor", preview)).unwrap();
+    layout(&mut tree);
+    let errors = tree.take_preview_layout_errors();
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].original.contains("RenderEditable"));
+    layout(&mut tree);
+    assert_eq!(labels_containing(&tree, "unconstrained dimensions"), 1);
+    assert!(
+        tree.focusable_elements()
+            .iter()
+            .all(|&id| tree.focus_node_at(id).as_ref() != Some(&editor_focus))
+    );
+    fixed.set(true);
+    tree.retry_failed_preview_layouts();
+    layout(&mut tree);
+    assert!(tree.take_preview_layout_errors().is_empty());
+    assert_eq!(labels_containing(&tree, "unconstrained dimensions"), 0);
+    assert!(
+        tree.focusable_elements()
+            .iter()
+            .any(|&id| tree.focus_node_at(id).as_ref() == Some(&editor_focus))
+    );
+    assert_eq!(labels_containing(&tree, "Healthy preview"), 1);
+}
+
+#[test]
+fn custom_preview_layout_error_keeps_its_original_message() {
+    use incular_widgets::{CustomSingleChildLayout, SingleChildLayoutDelegate, SizedBox};
+    struct Throws;
+    impl SingleChildLayoutDelegate for Throws {
+        fn get_size(&self, _: Constraints) -> Size {
+            panic!("Bad state: custom layout failure");
+        }
+        fn should_relayout(&self, _: &Self) -> bool {
+            false
+        }
+    }
+    let mut tree = WidgetTree::new();
+    let bad = CustomSingleChildLayout::new(Throws, SizedBox::shrink());
+    tree.mount(gallery_with_preview("Custom layout", bad))
+        .unwrap();
+    layout(&mut tree);
+    let errors = tree.take_preview_layout_errors();
+    assert_eq!(errors.len(), 1);
+    assert!(!errors[0].unconstrained);
+    assert_eq!(errors[0].to_string(), "Bad state: custom layout failure");
+    assert_eq!(labels_containing(&tree, "custom layout failure"), 0);
+    layout(&mut tree);
+    assert_eq!(
+        labels_containing(&tree, "Bad state: custom layout failure"),
+        1
+    );
+    assert_eq!(labels_containing(&tree, "unconstrained dimensions"), 0);
+    assert_eq!(labels_containing(&tree, "Healthy preview"), 1);
+}
+
+#[test]
+fn infinite_custom_paint_preserves_its_header_and_a_finite_preview_still_renders() {
+    use incular_widgets::{CustomPaint, Row};
+    let paint = || CustomPaint::new(Size::ZERO, Default::default()).fill_to_constraints();
+    let mut tree = WidgetTree::new();
+    let bad = Row::new([paint()]);
+    tree.mount(gallery_with_preview("InfiniteCustomPaintPreview", bad))
+        .unwrap();
+    layout(&mut tree);
+    let errors = tree.take_preview_layout_errors();
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].original.contains("RenderCustomPaint"));
+    layout(&mut tree);
+    assert!(tree.take_preview_layout_errors().is_empty());
+    assert_eq!(labels_containing(&tree, "unconstrained dimensions"), 1);
+    assert_eq!(labels_containing(&tree, "InfiniteCustomPaintPreview"), 1);
+    assert_eq!(labels_containing(&tree, "Healthy preview"), 1);
+
+    let mut finite = PreviewBuilder::new();
+    finite.size = Some(Size::new(120., 60.));
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        Directionality::new(
+            TextDirection::Ltr,
+            PreviewGallery::new(
+                [PreviewGalleryEntry::new(finite.build(), paint())],
+                "https://flutter.dev",
+            ),
+        )
+        .into(),
+    )
+    .unwrap();
+    layout(&mut tree);
+    assert!(tree.take_preview_layout_errors().is_empty());
+    assert_eq!(labels_containing(&tree, "unconstrained dimensions"), 0);
+}

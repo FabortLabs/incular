@@ -1917,6 +1917,7 @@ impl PartialEq for WidgetKind {
                     retained: k,
                     static_child: _,
                     direction_requirement: m,
+                    preview_layout: policy_a,
                 },
                 Self::LayoutBuilder {
                     builder: b,
@@ -1927,6 +1928,7 @@ impl PartialEq for WidgetKind {
                     retained: l,
                     static_child: _,
                     direction_requirement: n,
+                    preview_layout: policy_b,
                 },
             ) => {
                 Rc::ptr_eq(a, b)
@@ -1940,6 +1942,7 @@ impl PartialEq for WidgetKind {
                     && i == j
                     && same_rc(k, l)
                     && m == n
+                    && policy_a == policy_b
             }
             (
                 Self::Visibility {

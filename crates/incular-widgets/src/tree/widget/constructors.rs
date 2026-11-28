@@ -1170,6 +1170,7 @@ impl Widget {
         Self::from_node(WidgetNode {
             key: None,
             kind: WidgetKind::LayoutBuilder {
+                preview_layout: Default::default(),
                 builder: Rc::new(builder),
                 environment: None,
                 environment_boundary: false,
@@ -1183,6 +1184,17 @@ impl Widget {
         })
     }
 
+    pub(crate) fn with_preview_layout_policy(
+        mut self,
+        policy: super::super::PreviewLayoutPolicy,
+    ) -> Self {
+        let WidgetKind::LayoutBuilder { preview_layout, .. } = self.kind_mut() else {
+            unreachable!("preview layout policies are applied to builders");
+        };
+        *preview_layout = policy;
+        self
+    }
+
     /// Wraps a child in a retained typed inherited scope. The wrapper is
     /// transparent to layout and paint; descendant builders read the value
     /// through their explicit [`BuildContext`].
@@ -1191,6 +1203,7 @@ impl Widget {
         Self::from_node(WidgetNode {
             key: None,
             kind: WidgetKind::LayoutBuilder {
+                preview_layout: Default::default(),
                 builder: Rc::new({
                     let child = child.clone();
                     move |_, _| child.clone()
@@ -1211,6 +1224,7 @@ impl Widget {
         Self::from_node(WidgetNode {
             key: None,
             kind: WidgetKind::LayoutBuilder {
+                preview_layout: Default::default(),
                 builder: Rc::new({
                     let child = child.clone();
                     move |_, _| child.clone()
@@ -1234,6 +1248,7 @@ impl Widget {
         Self::from_node(WidgetNode {
             key: None,
             kind: WidgetKind::LayoutBuilder {
+                preview_layout: Default::default(),
                 builder: Rc::new({
                     let child = child.clone();
                     move |_, _| child.clone()
@@ -1263,6 +1278,7 @@ impl Widget {
         Self::from_node(WidgetNode {
             key: None,
             kind: WidgetKind::LayoutBuilder {
+                preview_layout: Default::default(),
                 builder: Rc::new(builder),
                 environment: None,
                 environment_boundary: false,
@@ -1309,6 +1325,7 @@ impl Widget {
         Self::from_node(WidgetNode {
             key: None,
             kind: WidgetKind::LayoutBuilder {
+                preview_layout: Default::default(),
                 builder: Rc::new(move |context, constraints| {
                     let state = builder_slot.get_or_init(&init);
                     build(&state, context, constraints)
@@ -1358,6 +1375,7 @@ impl Widget {
         Self::from_node(WidgetNode {
             key: None,
             kind: WidgetKind::LayoutBuilder {
+                preview_layout: Default::default(),
                 builder: factory(slot.clone()),
                 environment: None,
                 environment_boundary: false,
@@ -1403,6 +1421,7 @@ impl Widget {
         Self::from_node(WidgetNode {
             key: None,
             kind: WidgetKind::LayoutBuilder {
+                preview_layout: Default::default(),
                 builder: Rc::new(move |context, _| builder(context)),
                 environment: None,
                 environment_boundary: false,

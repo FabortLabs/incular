@@ -136,3 +136,64 @@ fn pointer_events_wait_until_the_reassembled_root_is_drawn() {
     tap(&mut application);
     assert_eq!(*log.borrow(), ["before", "after", "after", "after"]);
 }
+
+#[test]
+fn reassemble_retries_failed_preview_without_replacing_its_descriptor() {
+    use incular_config::TextDirection;
+    use incular_widgets::{
+        Builder, Directionality, EditableText, Row, SizedBox, TextEditingController,
+        widget_previews::{Preview, PreviewGallery, PreviewGalleryEntry},
+    };
+    let fixed = Rc::new(Cell::new(false));
+    let preview = Builder::new({
+        let fixed = fixed.clone();
+        let text = TextEditingController::with_text("Recovered editor");
+        move |_| {
+            let editor = EditableText::new(text.clone());
+            if fixed.get() {
+                SizedBox::new().width(200.).child(editor).into()
+            } else {
+                Row::new([editor]).into()
+            }
+        }
+    });
+    let gallery = Widget::from(Directionality::new(
+        TextDirection::Ltr,
+        PreviewGallery::new(
+            [PreviewGalleryEntry::new(Preview::default(), preview)],
+            "https://flutter.dev",
+        ),
+    ));
+    let mut application = Application::new(move |_| gallery.clone()).unwrap();
+    let primary = application.primary_window();
+    let secondary_builds = Rc::new(Cell::new(0));
+    let secondary = application
+        .open_window_with(WindowOptions::default(), counting_root(&secondary_builds))
+        .unwrap()
+        .id();
+    application.set_semantics_enabled(primary, true);
+
+    frame(&mut application, primary);
+    assert!(
+        !application
+            .debug_dump_semantics()
+            .contains("unconstrained dimensions")
+    );
+    assert!(application.frame_requested(primary));
+    // A different window's next frame cannot consume the preview's request.
+    frame(&mut application, secondary);
+    assert!(application.frame_requested(primary));
+    frame(&mut application, primary);
+    assert!(
+        application
+            .debug_dump_semantics()
+            .contains("unconstrained dimensions")
+    );
+
+    fixed.set(true);
+    application.reassemble();
+    frame(&mut application, primary);
+    let semantics = application.debug_dump_semantics();
+    assert!(!semantics.contains("unconstrained dimensions"));
+    assert!(semantics.contains("Recovered editor"), "{semantics}");
+}
