@@ -189,6 +189,7 @@ pub fn preview_file_filter_toggle<T: 'static, E: 'static>(
 pub struct PreviewSearchControls {
     search: incular_widgets::widget_previews::search::PreviewSearch,
     focus_node: incular_widgets::FocusNode,
+    on_last_field: Option<std::rc::Rc<dyn Fn(&'static str)>>,
 }
 
 impl PreviewSearchControls {
@@ -197,6 +198,7 @@ impl PreviewSearchControls {
         Self {
             search,
             focus_node: incular_widgets::FocusNode::new(),
+            on_last_field: None,
         }
     }
 
@@ -205,13 +207,22 @@ impl PreviewSearchControls {
         self.focus_node = node;
         self
     }
+
+    /// Lets the host surface the notice when the last active field is selected.
+    #[must_use]
+    pub fn on_last_field(mut self, notify: impl Fn(&'static str) + 'static) -> Self {
+        self.on_last_field = Some(std::rc::Rc::new(notify));
+        self
+    }
 }
 
 impl From<PreviewSearchControls> for Widget {
     fn from(controls: PreviewSearchControls) -> Self {
         use incular_widgets::{
-            EditableText, Expanded, GestureDetector, HitTestBehavior, Semantics, TextFieldTapRegion,
+            EditableText, ExcludeSemantics, Expanded, GestureDetector, HitTestBehavior, Semantics,
+            TextFieldTapRegion,
         };
+        let menu = search_fields_menu(controls.search.clone(), controls.on_last_field);
         let input = Builder::new({
             let editor = controls.search.editing_controller();
             let focus = controls.focus_node;
@@ -252,8 +263,130 @@ impl From<PreviewSearchControls> for Widget {
             )))
             .with_key("preview.search.clear")
         });
-        Row::new([Widget::from(Expanded::new(input)), clear.into()]).into()
+        let icon = Widget::from(ExcludeSemantics::new(
+            SizedBox::from_size(incular_core::Size::new(26., 26.)).child(
+                incular_widgets::Center::new(Builder::new(|context| {
+                    search_icon(
+                        crate::theme::current_control_theme(context)
+                            .colors
+                            .foreground_muted,
+                    )
+                })),
+            ),
+        ))
+        .with_key("preview.search.icon");
+        let field = Widget::from(Row::new([icon, Expanded::new(input).into(), clear.into()]))
+            .with_key("preview.search.field");
+        Row::new([Widget::from(Expanded::new(field)), menu]).into()
     }
+}
+
+fn search_icon(color: incular_core::Color) -> Widget {
+    use incular_core::{Offset, Rect, Size};
+    use incular_rendering::{Canvas, CornerRadii, LineCap, PathBuilder, Stroke};
+    use std::sync::Arc;
+
+    let mut path = PathBuilder::default();
+    path.rounded_rect(
+        Rect::from_origin_size(Offset::new(2., 2.), Size::new(9., 9.)),
+        CornerRadii::uniform(4.5),
+    )
+    .move_to(Offset::new(10., 10.))
+    .line_to(Offset::new(14., 14.));
+    let mut canvas = Canvas::default();
+    canvas.stroke_path(
+        Arc::new(path.build()),
+        color,
+        Stroke {
+            width: 1.5,
+            cap: LineCap::Round,
+            ..Stroke::default()
+        },
+    );
+    incular_widgets::CustomPaint::new(Size::new(16., 16.), canvas.finish()).into()
+}
+
+fn search_fields_menu(
+    search: incular_widgets::widget_previews::search::PreviewSearch,
+    on_last_field: Option<std::rc::Rc<dyn Fn(&'static str)>>,
+) -> Widget {
+    use incular_config::TransientRole;
+    use incular_widgets::{
+        Column, OverlayPortal, widget_previews::search::PreviewSearchField as Field,
+    };
+
+    const FIELDS: [(Field, &str, &str); 4] = [
+        (Field::Group, "Group name", "preview.search.field.group"),
+        (Field::Name, "Preview name", "preview.search.field.name"),
+        (
+            Field::Script,
+            "Containing script",
+            "preview.search.field.script",
+        ),
+        (
+            Field::Package,
+            "Containing package",
+            "preview.search.field.package",
+        ),
+    ];
+    let open = ValueNotifier::new(false);
+    Builder::new(move |context| {
+        let checked_all = FIELDS
+            .iter()
+            .all(|(field, _, _)| search.field_enabled(*field));
+        let trigger = Button::new("Search fields")
+            .variant(if checked_all {
+                ButtonVariant::Ghost
+            } else {
+                ButtonVariant::Default
+            })
+            .on_click({
+                let open = open.clone();
+                move || {
+                    open.set_value(!open.value());
+                }
+            });
+        let trigger = Widget::from(RawTooltip::new("Search fields", trigger))
+            .with_key("preview.search.filters");
+        let visible = open.value();
+        let mut portal = OverlayPortal::new(trigger)
+            .role(TransientRole::Menu)
+            .show(visible)
+            .on_dismiss({
+                let open = open.clone();
+                move |_| {
+                    open.set_value(false);
+                }
+            });
+        if visible {
+            let theme = crate::theme::current_control_theme(context);
+            let items = FIELDS.map(|(field, label, key)| {
+                let search = search.clone();
+                let open = open.clone();
+                let on_last_field = on_last_field.clone();
+                Widget::from(
+                    crate::Checkbox::new(search.field_enabled(field))
+                        .label(label)
+                        .on_changed(move |_| {
+                            open.set_value(false);
+                            if !search.toggle_field(field) {
+                                if let Some(notify) = &on_last_field {
+                                    notify("At least one search field must remain enabled.");
+                                }
+                            }
+                        }),
+                )
+                .with_key(key)
+            });
+            let content = Column::new(items).main_axis_size(incular_config::MainAxisSize::Min);
+            portal = portal.overlay_child(incular_widgets::ColoredBox::new(
+                theme.colors.background,
+                content,
+            ));
+        }
+        portal.into()
+    })
+    .into()
 }
 
 /// Restarts just the mounted preview, not the host or any other preview.

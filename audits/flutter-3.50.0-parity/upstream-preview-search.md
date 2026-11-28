@@ -15,3 +15,24 @@ script, and package fields. Disabling the last searchable field is
 rejected. This batch checks the search model and the editable/clear
 UI; it does not claim the separate search-fields popup presentation.
 Three focused and ten adjacent preview tests passed.
+
+## Search field popup
+
+The authored pinned scaffold probe
+`reference-probes/scaffold/preview_search_fields_reference_test.dart`
+uses the real controller with a fake Editor transport. Pointer selections
+close the menu, toggle the four individual search fields, and leave the
+query unchanged. The last checker cannot be turned off and the scaffold
+shows the corresponding warning.
+
+The neutral Incular popup uses the same retained search model as the
+editor and preview filtering. Actual pointer selections change which
+preview results render, close the popup, and emit the equivalent warning
+through the host-provided presentation callback. When reopened, it uses
+the current field state. The search prefix icon is vector painted, not
+dependent on an installed icon font, and is excluded from accessibility.
+Native geometry covers all six widths from the responsive scaffold test
+as well as typing and clearing without losing the focused editor.
+
+Five focused native tests passed. This authored interaction and the
+search-only geometry do not credit the separate combined toolbar case.
