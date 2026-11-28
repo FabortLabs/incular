@@ -33,6 +33,10 @@ struct Scene {
 
 impl Scene {
     fn new(platform: TargetPlatform, text: &str, font: &[u8]) -> Self {
+        Self::with_alignment(platform, text, font, TextAlign::Right)
+    }
+
+    fn with_alignment(platform: TargetPlatform, text: &str, font: &[u8], align: TextAlign) -> Self {
         const FONT: &str = "FlutterTest editor Home End";
         incular_text::register_application_font_as(FONT, font.to_vec());
         let controller = TextEditingController::with_text(text);
@@ -44,7 +48,7 @@ impl Scene {
             .focus_node(focus.clone())
             .autofocus(true)
             .text_direction(TextDirection::Ltr)
-            .text_align(TextAlign::Right)
+            .text_align(align)
             .max_lines(Some(10))
             .style(TextStyle::new().font_size(14.).font_family(FONT))
             .on_selection_changed(move |_, cause| seen.set(Some(cause)));
@@ -81,10 +85,25 @@ impl Scene {
         } else {
             (Modifiers::CONTROL, NamedKey::Control, Code::ControlLeft)
         };
+        self.modified_chord(
+            code,
+            named,
+            shift,
+            primary.then_some((primary_flag, primary_key, primary_code)),
+        );
+    }
+
+    fn modified_chord(
+        &mut self,
+        code: Code,
+        named: NamedKey,
+        shift: bool,
+        extra: Option<(Modifiers, NamedKey, Code)>,
+    ) {
         let mut modifiers = Modifiers::empty();
         let mut keys = Vec::new();
-        if primary {
-            keys.push((primary_flag, KeyboardKey::Named(primary_key), primary_code));
+        if let Some((flag, key, code)) = extra {
+            keys.push((flag, KeyboardKey::Named(key), code));
         }
         if shift {
             keys.push((
@@ -117,6 +136,36 @@ impl Scene {
             });
         }
         self.frame();
+    }
+
+    fn shift_arrow(&mut self, right: bool, by_word: bool) {
+        let (code, named) = if right {
+            (Code::ArrowRight, NamedKey::ArrowRight)
+        } else {
+            (Code::ArrowLeft, NamedKey::ArrowLeft)
+        };
+        let extra = match (self.apple(), by_word) {
+            (true, true) | (false, false) => (Modifiers::ALT, NamedKey::Alt, Code::AltLeft),
+            (true, false) => (Modifiers::META, NamedKey::Meta, Code::MetaLeft),
+            (false, true) => (Modifiers::CONTROL, NamedKey::Control, Code::ControlLeft),
+        };
+        self.modified_chord(code, named, true, Some(extra));
+    }
+
+    fn set_range(&mut self, base: usize, extent: usize, affinity: TextAffinity) {
+        self.controller
+            .set_selection_with_affinity(TextSelection::new(base, extent), affinity);
+        self.frame();
+        self.expect_range(base, extent);
+    }
+
+    fn expect_range(&self, base: usize, extent: usize) {
+        assert_eq!(
+            self.controller.selection(),
+            TextSelection::new(base, extent),
+            "{:?}",
+            self.platform
+        );
     }
 
     fn enter_second_line(&mut self, offset: usize) {
@@ -465,4 +514,122 @@ fn repeated_shift_end_keeps_the_anchor_and_follows_the_platform_wrap_policy() {
             "{platform:?}"
         );
     }
+}
+
+const WORDS: &str = "word word word";
+const MULTILINE: &str = "word word word\nword word\nword";
+
+#[test]
+fn shift_word_navigation_preserves_the_anchor_and_obeys_apple_reversal() {
+    let Some(font) = font() else { return };
+    for platform in PLATFORMS {
+        let mut scene = Scene::with_alignment(platform, WORDS, &font, TextAlign::Left);
+        scene.set_range(7, 9, TextAffinity::Upstream);
+        scene.shift_arrow(true, true);
+        scene.expect_range(7, 14);
+        scene.shift_arrow(false, true);
+        scene.expect_range(7, 10);
+        scene.shift_arrow(false, true);
+        if scene.apple() {
+            scene.expect_range(7, 7);
+            scene.shift_arrow(false, true);
+        }
+        scene.expect_range(7, 5);
+        scene.shift_arrow(false, true);
+        scene.expect_range(7, 0);
+        scene.shift_arrow(true, true);
+        scene.expect_range(7, 4);
+        scene.shift_arrow(true, true);
+        if scene.apple() {
+            scene.expect_range(7, 7);
+            scene.shift_arrow(true, true);
+        }
+        scene.expect_range(7, 9);
+    }
+}
+
+#[test]
+fn shift_line_navigation_respects_real_newlines_and_platform_anchor_rules() {
+    let Some(font) = font() else { return };
+    for platform in PLATFORMS {
+        let mut scene = Scene::with_alignment(platform, MULTILINE, &font, TextAlign::Left);
+        scene.set_range(17, 22, TextAffinity::Upstream);
+        for _ in 0..3 {
+            scene.shift_arrow(true, false);
+        }
+        scene.expect_range(17, 24);
+        for _ in 0..3 {
+            scene.shift_arrow(false, false);
+        }
+        if scene.apple() {
+            scene.expect_range(15, 24);
+        } else {
+            scene.expect_range(17, 15);
+        }
+
+        scene.set_range(24, 24, TextAffinity::Upstream);
+        scene.shift_arrow(true, false);
+        scene.expect_range(24, 24);
+        scene.shift_arrow(false, false);
+        scene.expect_range(24, 15);
+
+        scene.set_range(15, 15, TextAffinity::Downstream);
+        scene.shift_arrow(false, false);
+        scene.expect_range(15, 15);
+        scene.shift_arrow(true, false);
+        scene.expect_range(15, 24);
+    }
+}
+
+#[test]
+fn mac_line_expansion_can_grow_both_edges_on_different_lines() {
+    let Some(font) = font() else { return };
+    let mut scene = Scene::with_alignment(TargetPlatform::MacOs, MULTILINE, &font, TextAlign::Left);
+    scene.set_range(17, 26, TextAffinity::Upstream);
+    scene.shift_arrow(true, false);
+    scene.expect_range(17, 29);
+    for _ in 0..3 {
+        scene.shift_arrow(true, false);
+    }
+    scene.expect_range(17, 29);
+    scene.shift_arrow(false, false);
+    scene.expect_range(15, 29);
+    for _ in 0..3 {
+        scene.shift_arrow(false, false);
+    }
+    scene.expect_range(15, 29);
+}
+
+#[test]
+fn mac_line_expansion_preserves_direction_and_the_opposite_extent() {
+    let Some(font) = font() else { return };
+    let text = "Now is the time for all good people to come to the aid of their country";
+    let mut scene = Scene::with_alignment(TargetPlatform::MacOs, text, &font, TextAlign::Left);
+    for (base, extent, directions, expected) in [
+        (10, 10, &[false][..], (10, 0)),
+        (10, 10, &[true][..], (10, 29)),
+        (10, 10, &[false, true][..], (29, 0)),
+        (10, 10, &[true, false][..], (0, 29)),
+        (12, 8, &[false][..], (12, 0)),
+        (12, 8, &[true][..], (29, 8)),
+        (8, 12, &[true][..], (8, 29)),
+        (8, 12, &[false][..], (0, 12)),
+    ] {
+        scene.set_range(base, extent, TextAffinity::Downstream);
+        for &right in directions {
+            scene.shift_arrow(right, false);
+        }
+        scene.expect_range(expected.0, expected.1);
+    }
+}
+
+#[test]
+fn mac_shift_home_then_end_expands_from_one_direction_to_the_other() {
+    let Some(font) = font() else { return };
+    let mut scene = Scene::with_alignment(TargetPlatform::MacOs, WORDS, &font, TextAlign::Left);
+    scene.set_range(7, 9, TextAffinity::Upstream);
+    scene.key(Code::Home, NamedKey::Home, true);
+    scene.expect_range(9, 0);
+    scene.key(Code::End, NamedKey::End, true);
+    scene.expect_range(0, 14);
 }

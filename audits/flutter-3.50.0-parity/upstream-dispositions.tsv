@@ -4866,3 +4866,8 @@ packages/flutter/test/widgets/editable_text_test.dart	9145	control + home/end ke
 packages/flutter/test/widgets/editable_text_test.dart	9229	control + shift + home/end keys	paired-match	upstream-editable-home-end.md
 packages/flutter/test/widgets/editable_text_test.dart	8792	shift + home keys and wordwraps	paired-match	upstream-editable-home-end.md#shift-selection-across-soft-wraps
 packages/flutter/test/widgets/editable_text_test.dart	8921	shift + end keys and wordwraps	paired-match	upstream-editable-home-end.md#shift-selection-across-soft-wraps
+packages/flutter/test/widgets/editable_text_test.dart	12391	navigating by word	paired-match	upstream-editable-home-end.md#word-and-line-selection-shortcuts
+packages/flutter/test/widgets/editable_text_test.dart	12537	navigating multiline text	paired-match	upstream-editable-home-end.md#word-and-line-selection-shortcuts
+packages/flutter/test/widgets/editable_text_test.dart	12691	Mac's expand by line behavior on multiple lines	paired-match	upstream-editable-home-end.md#word-and-line-selection-shortcuts
+packages/flutter/test/widgets/editable_text_test.dart	12792	Mac's expand extent position	paired-match	upstream-editable-home-end.md#word-and-line-selection-shortcuts
+packages/flutter/test/widgets/editable_text_test.dart	12973	expanding selection to start/end single line	paired-match	upstream-editable-home-end.md#word-and-line-selection-shortcuts

@@ -56,3 +56,20 @@ untouched and sends no selection callback; Windows extends each
 range once and reports the keyboard cause. No upstream credit
 is added for that authored case. The complete native Home/End
 fixture now passes 12 tests.
+
+## Word and line selection shortcuts
+
+Pinned originals :12391 and :12537 passed on all six platforms.
+:12691, :12792, and :12973 passed on their macOS variant.
+The selection inputs are retained raw editors; the key sequences
+use the same platform modifiers (Alt/Control for words, Command/Alt
+for lines).
+
+The word sequence exercises shrink, extension and reversal in both
+directions. Apple collapses at the anchor before extending past it;
+other platforms extend directly past it. Across hard line breaks,
+repeated line operations stop at the boundary. Apple's expansion
+grows the farther range edge without replacing the opposite extent,
+while the non-Apple commands keep the original anchor. The eight
+macOS wrapped-range orderings and the opposite-direction document
+expansion also match. All 17 native counterparts passed.
