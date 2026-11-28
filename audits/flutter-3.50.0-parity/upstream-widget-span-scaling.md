@@ -54,3 +54,21 @@ label, link role and activation but is marked hidden. An accessibility
 ShowOnScreen request reveals the fragment's own rectangle, not the
 larger paragraph, and updates the same node to visible after scrolling.
 The new case and 17 adjacent runtime text and viewport tests passed.
+
+## Empty, combined and replaced spoken fragments
+
+All four pinned `widgets/text_test.dart:662,702,809,857` originals
+passed. A visually nonempty span with an explicitly empty spoken label
+still has its own extent and does not absorb the following link. Plain
+neighboring spans combine on their own side of the link. A replacement
+label changes only what is spoken, not the adjoining link or literal
+text geometry.
+
+The pure hard-break span in the overflowing fixture is also retained.
+The authored `text_blank_line_semantics_geometry_test.dart` Flutter
+probes verify two 14 px zero-width boxes, including propagation across
+mixed nonempty and empty lines. Mounted native checks verify their
+exact padded accessibility union in LTR and RTL and with preceding
+visible text. Hard breaks do not create any glyph width or add boxes to
+the editor's ordinary visual selection API. Nineteen focused native
+fragment and inline-scaling checks passed.

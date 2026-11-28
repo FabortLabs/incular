@@ -227,23 +227,18 @@ impl WidgetTree {
             let _ = self.take_paragraph_semantic_parts(paragraph);
             return;
         };
-        let (direction, inline) = match entry.widget.kind() {
-            WidgetKind::Text { .. } => {
-                let render =
-                    self.render_live(entry.render, "semantic paragraph render remains live");
-                let RenderKind::Text {
-                    text_direction,
-                    inline,
-                    ..
-                } = render.object.kind()
-                else {
-                    return;
-                };
-                (*text_direction, inline.clone())
-            }
-            _ => return,
-        };
         let render = self.render_live(entry.render, "semantic paragraph render remains live");
+        let kind = render.object.shared_kind();
+        let RenderKind::Text {
+            text,
+            text_direction: direction,
+            inline,
+            ..
+        } = kind.as_ref()
+        else {
+            return;
+        };
+        let direction = *direction;
         let Some(layout) = render.text_layout().cloned() else {
             return;
         };
@@ -320,7 +315,7 @@ impl WidgetTree {
                 }
             };
             let Some((bounds, trailing_direction)) =
-                paragraph_text_bounds(&layout, bytes, constraints)
+                paragraph_text_bounds(&layout, text, bytes, constraints, direction)
             else {
                 continue;
             };
@@ -383,26 +378,93 @@ impl WidgetTree {
 
 fn paragraph_text_bounds(
     layout: &TextLayout,
+    text: &str,
     bytes: &std::ops::Range<usize>,
     constraints: Constraints,
+    direction: TextDirection,
 ) -> Option<(Rect, TextDirection)> {
-    let rects = layout.tight_selection_boxes(incular_text::TextRange::new(bytes.start, bytes.end));
+    let end = bytes.end.min(layout.retained_source_end());
+    if bytes.start >= end {
+        return None;
+    }
+    let rects = layout.tight_selection_boxes(incular_text::TextRange::new(bytes.start, end));
+    let mut last = rects.last().map(|box_| (box_.rect, box_.direction));
     let (mut left, mut top, mut right, mut bottom) = (
         f32::INFINITY,
         f32::INFINITY,
         f32::NEG_INFINITY,
         f32::NEG_INFINITY,
     );
-    let trailing_direction = rects.last()?.direction;
+    let mut include = |rect: Rect| {
+        left = left.min(rect.origin.x);
+        top = top.min(rect.origin.y);
+        right = right.max(rect.origin.x + rect.size.width);
+        bottom = bottom.max(rect.origin.y + rect.size.height);
+    };
     for box_ in rects {
-        left = left.min(box_.rect.origin.x);
-        top = top.min(box_.rect.origin.y);
-        right = right.max(box_.rect.origin.x + box_.rect.size.width);
-        bottom = bottom.max(box_.rect.origin.y + box_.rect.size.height);
+        include(box_.rect);
     }
-    if !left.is_finite() {
-        return None;
+
+    // Flutter gives each selected hard separator a zero-width box at
+    // the end of its own visual line. In particular, a sequence of blank
+    // lines is still announced, but never gains clickable glyph width.
+    if text
+        .get(bytes.start..end)
+        .is_some_and(|source| source.chars().any(is_hard_break))
+    {
+        let first = layout.lines.partition_point(|line| line.end <= bytes.start);
+        for line in layout.lines[first..]
+            .iter()
+            .take_while(|line| line.start < end)
+        {
+            if line.end > end {
+                break;
+            }
+            let suffix = text.get(line.start..line.end)?;
+            let Some(ch) = suffix.chars().next_back().filter(|&ch| is_hard_break(ch)) else {
+                continue;
+            };
+            let break_width = if suffix.ends_with("\r\n") {
+                2
+            } else {
+                ch.len_utf8()
+            };
+            let break_start = line.end - break_width;
+            if break_start < bytes.start {
+                continue;
+            }
+            let x = line.offset
+                + if direction == TextDirection::Ltr {
+                    line.width
+                } else {
+                    0.
+                };
+            let font = layout.font_run_at(break_start).or_else(|| {
+                (break_start > line.start)
+                    .then(|| layout.font_run_at(break_start - 1))
+                    .flatten()
+            });
+            let (y, height) = font.map_or((line.top, line.height), |font| {
+                (line.baseline - font.caret_ascent, font.caret_height)
+            });
+            let gap = Rect::from_origin_size(Offset::new(x, y), Size::new(0., height));
+            include(gap);
+
+            // The rect order is by visual line, then visual horizontal
+            // position. An RTL separator at the leading x of a nonempty
+            // line precedes the nonempty selection boxes on that line.
+            if last.is_none_or(|(rect, _)| {
+                rect.origin.y + rect.size.height <= line.top
+                    || (direction == TextDirection::Ltr
+                        && rect.origin.y < line.top + line.height
+                        && rect.origin.y + rect.size.height > line.top
+                        && rect.origin.x + rect.size.width <= x)
+            }) {
+                last = Some((gap, direction));
+            }
+        }
     }
+    let trailing_direction = last?.1;
     // Flutter pads the span range on each side for easier accessibility
     // targeting; the padding does not affect glyphs or pointer hit testing.
     let width = (right - left).min(constraints.max_width());
@@ -420,4 +482,11 @@ fn paragraph_text_bounds(
         ),
         trailing_direction,
     ))
+}
+
+fn is_hard_break(ch: char) -> bool {
+    matches!(
+        ch,
+        '\n' | '\r' | '\u{85}' | '\u{b}' | '\u{c}' | '\u{2028}' | '\u{2029}'
+    )
 }
