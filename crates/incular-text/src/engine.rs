@@ -1263,7 +1263,9 @@ impl TextEngine {
     }
 
     /// The same content-width measure for styled runs and inline boxes.
-    pub(crate) fn intrinsic_widths_rich(
+    #[doc(hidden)]
+    #[must_use]
+    pub fn intrinsic_widths_rich(
         &mut self,
         text: &str,
         style: &TextStyle,

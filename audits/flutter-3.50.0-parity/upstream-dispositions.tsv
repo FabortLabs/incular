@@ -5065,3 +5065,5 @@ packages/flutter/test/widgets/text_test.dart	662	semanticsLabel can be shorter t
 packages/flutter/test/widgets/text_test.dart	702	recognizers split semantic node	paired-match	upstream-widget-span-scaling.md#empty-combined-and-replaced-spoken-fragments
 packages/flutter/test/widgets/text_test.dart	809	recognizers split semantic node when TextSpan overflows	paired-match	upstream-widget-span-scaling.md#empty-combined-and-replaced-spoken-fragments
 packages/flutter/test/widgets/text_test.dart	857	recognizers split semantic nodes with text span labels	paired-match	upstream-widget-span-scaling.md#empty-combined-and-replaced-spoken-fragments
+packages/flutter/test/widgets/text_test.dart	1621	RenderParagraph intrinsic width	paired-match	upstream-widget-span-scaling.md#dry-and-intrinsic-layout-with-real-inline-widgets
+packages/flutter/test/widgets/text_test.dart	1662	can compute intrinsic width and height for widget span with text scaling	paired-match	upstream-widget-span-scaling.md#dry-and-intrinsic-layout-with-real-inline-widgets

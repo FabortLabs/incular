@@ -46,6 +46,22 @@ impl WidgetTree {
                     self.render_live(child, "rotated intrinsic child remains live").size,
                 ));
             }
+            RenderKind::Text { .. } | RenderKind::InlineScale { .. } => {
+                let cross = match dimension {
+                    Axis::Horizontal => probe.max_height(),
+                    Axis::Vertical => probe.max_width(),
+                };
+                if let Some(extent) =
+                    self.dry_intrinsic_extent(child, dimension, IntrinsicKind::Max, cross)
+                {
+                    return Ok(extent);
+                }
+                self.layout_render(child, probe)?;
+                return Ok(dimension.main_extent(
+                    self.render_live(child, "intrinsic paragraph remains live")
+                        .size,
+                ));
+            }
             RenderKind::AspectRatio { ratio } => {
                 let cross_extent = if dimension.is_horizontal() {
                     probe.max_height()

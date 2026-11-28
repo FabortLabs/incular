@@ -72,3 +72,20 @@ exact padded accessibility union in LTR and RTL and with preceding
 visible text. Hard breaks do not create any glyph width or add boxes to
 the editor's ordinary visual selection API. Nineteen focused native
 fragment and inline-scaling checks passed.
+
+## Dry and intrinsic layout with real inline widgets
+
+Both pinned originals `widgets/text_test.dart:1621,1662` passed.
+A paragraph around the original 200 px vertical Wrap is laid out at
+264 px by IntrinsicWidth; its explicit maximum intrinsic width is
+264 px and its minimum is 200 px. With the nested "one two" paragraph,
+intrinsic heights under 100 px are 14 px at 1× and 56 px at 2×.
+Unwrapped intrinsic widths are 98 and 196 px, respectively. These
+measurements retain the same mounted paragraph, child geometry and
+cached live layout even when alternate constraints are queried.
+
+The dry path measures actual inline children with the prescribed
+constraints before shaping. An intrinsic width ignores the child's
+height; an intrinsic height uses its dry size and applicable
+baseline. The same real inline geometry is available to dry size
+and baseline queries. Thirty-eight targeted native tests passed.

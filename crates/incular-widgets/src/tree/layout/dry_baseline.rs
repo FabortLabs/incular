@@ -89,9 +89,7 @@ impl WidgetTree {
                     baseline.map(|value| value * scale),
                 ))
             }
-            RenderKind::Text { .. } if node.children.is_empty() => {
-                self.dry_leaf_paragraph_metrics(id, constraints)
-            }
+            RenderKind::Text { .. } => self.dry_paragraph_metrics(id, constraints),
             RenderKind::Constrained {
                 constraints: bounds,
                 fill_axes,

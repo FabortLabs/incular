@@ -136,28 +136,11 @@ impl WidgetTree {
             RenderKind::Flex { flex, .. } => {
                 self.dry_flex_intrinsic_extent(&node.children, flex, axis, kind, cross)
             }
-            RenderKind::Text {
-                text,
-                style,
-                text_direction,
-                spans,
-                ..
-            } if node.children.is_empty() => match axis {
-                Axis::Horizontal if spans.is_none() => {
-                    let mut engine = self.text_engine.borrow_mut();
-                    if engine.has_pending_application_fonts() {
-                        self.dry_shape_refreshed_fonts.set(true);
-                    }
-                    let widths = engine.intrinsic_widths(text, style, *text_direction);
-                    Some(match kind {
-                        IntrinsicKind::Min => widths.min,
-                        IntrinsicKind::Max => widths.max,
-                    })
-                }
+            RenderKind::Text { .. } => match axis {
+                Axis::Horizontal => self.dry_paragraph_intrinsic_width(node, kind),
                 Axis::Vertical => self
-                    .dry_leaf_paragraph_metrics(id, Constraints::at_most(cross, f32::INFINITY))
+                    .dry_paragraph_metrics(id, Constraints::at_most(cross, f32::INFINITY))
                     .map(|(size, _)| size.height),
-                _ => None,
             },
             RenderKind::CustomPaint { desired, .. } => {
                 // Fill-to-constraints is an unbounded preferred size, not
@@ -349,8 +332,8 @@ impl WidgetTree {
                 incular_layout::AspectRatio::new(*ratio),
             ),
             RenderKind::Wrap { wrap, .. } => self.dry_wrap_size(&node.children, wrap, constraints),
-            RenderKind::Text { .. } if node.children.is_empty() => self
-                .dry_leaf_paragraph_metrics(id, constraints)
+            RenderKind::Text { .. } => self
+                .dry_paragraph_metrics(id, constraints)
                 .map(|(size, _)| size),
             RenderKind::ProxyLayout {
                 mode: ChildLayoutMode::QuarterTurns(turns),
@@ -382,7 +365,67 @@ impl WidgetTree {
         }
     }
 
-    pub(super) fn dry_leaf_paragraph_metrics(
+    fn dry_paragraph_intrinsic_width(&self, node: &RenderNode, kind: IntrinsicKind) -> Option<f32> {
+        let RenderKind::Text {
+            text,
+            style,
+            text_direction,
+            spans,
+            inline,
+            max_lines,
+            overflow,
+            ..
+        } = node.object.kind()
+        else {
+            return None;
+        };
+        let placeholders =
+            self.measured_dry_placeholders(node, inline.as_deref(), |child, _| {
+                // Flutter ignores the paragraph's supplied height when querying
+                // an inline child's intrinsic width. Its vertical size is unused.
+                let width =
+                    self.dry_intrinsic_extent(child, Axis::Horizontal, kind, f32::INFINITY)?;
+                Some((Size::new(width, 0.), None))
+            })?;
+        let mut engine = self.text_engine.borrow_mut();
+        if engine.has_pending_application_fonts() {
+            self.dry_shape_refreshed_fonts.set(true);
+        }
+        let widths = engine.intrinsic_widths_rich(
+            text,
+            style,
+            *text_direction,
+            spans.as_deref().unwrap_or_default(),
+            &placeholders,
+        );
+        let cannot_break =
+            *max_lines == Some(1) || (max_lines.is_none() && *overflow == TextOverflow::Ellipsis);
+        Some(match kind {
+            IntrinsicKind::Min if !cannot_break => widths.min,
+            _ => widths.max,
+        })
+    }
+
+    fn measured_dry_placeholders(
+        &self,
+        node: &RenderNode,
+        inline: Option<&InlinePlaceholders>,
+        probe: impl Fn(RenderObjectId, &incular_text::TextPlaceholder) -> Option<(Size, Option<f32>)>,
+    ) -> Option<Vec<incular_text::TextPlaceholder>> {
+        let Some(inline) = inline else {
+            return Some(Vec::new());
+        };
+        let mut placeholders = inline.placeholders.to_vec();
+        for (&child, &slot) in node.children.iter().zip(inline.slots.iter()) {
+            let placeholder = placeholders.get_mut(slot)?;
+            let (size, baseline) = with_recursive_tree_stack(|| probe(child, placeholder))?;
+            placeholder.size = size;
+            placeholder.baseline = baseline;
+        }
+        Some(placeholders)
+    }
+
+    pub(super) fn dry_paragraph_metrics(
         &self,
         id: RenderObjectId,
         constraints: Constraints,
@@ -391,9 +434,14 @@ impl WidgetTree {
         let RenderKind::Text { inline, .. } = node.object.kind() else {
             return None;
         };
-        let placeholders = inline
-            .as_ref()
-            .map_or(&[][..], |inline| &inline.placeholders);
+        let children = Constraints::at_most(constraints.max_width(), f32::INFINITY);
+        let placeholders =
+            self.measured_dry_placeholders(node, inline.as_deref(), |child, box_| {
+                let baseline = box_.alignment == incular_text::WidgetSpanAlignment::Baseline;
+                self.dry_size_and_baseline(child, children, baseline)
+            })?;
+        // Measure all children before taking the text engine borrow. They can
+        // contain another paragraph with the same engine.
         let mut engine = self.text_engine.borrow_mut();
         if engine.has_pending_application_fonts() {
             // Shaping syncs the collection. The next frame must still
@@ -403,7 +451,7 @@ impl WidgetTree {
         let (layout, paragraph_width) = super::behavior::shape_render_paragraph(
             &mut engine,
             node.object.kind(),
-            placeholders,
+            &placeholders,
             constraints,
         )?;
         Some((
