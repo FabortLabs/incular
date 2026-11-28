@@ -368,6 +368,7 @@ pub struct Runtime {
     selectable_keyboard_edge: Option<text_actions::SelectableKeyboardEdge>,
     selectable_taps: Option<text_gestures::SelectableTapRun>,
     active_selectable_handles: Option<ElementId>,
+    active_selectable_toolbar: Option<ElementId>,
     selectable_region_handle_drag: Option<text_gestures::SelectableRegionHandleDrag>,
     pub(crate) secondary_text_press: Option<text_gestures::SecondaryTextPress>,
     /// `SelectableRegionState._lastSecondaryTapDownPosition`.
@@ -684,6 +685,7 @@ impl Runtime {
             selectable_keyboard_edge: None,
             selectable_taps: None,
             active_selectable_handles: None,
+            active_selectable_toolbar: None,
             selectable_region_handle_drag: None,
             secondary_text_press: None,
             last_selectable_secondary: None,
@@ -1225,25 +1227,29 @@ impl Runtime {
             return false;
         }
         let changed = environment_change_mask(&previous, &environment);
-        if let Some(field) = self.focused.filter(|&field| self.tree.is_text_field(field))
-            && matches!(
-                self.text_shortcut_platform,
-                TextShortcutPlatform::Android | TextShortcutPlatform::Ios
-            )
+        let landscape = |size: Size| {
+            (size.width.is_finite() && size.height.is_finite()
+                && size.width > 0. && size.height > 0.)
+                .then_some(size.width > size.height)
+        };
+        if landscape(previous.viewport).zip(landscape(environment.viewport))
+            .is_some_and(|(before, after)| before != after)
         {
-            let landscape = |size: Size| {
-                (size.width.is_finite() && size.height.is_finite()
-                    && size.width > 0. && size.height > 0.)
-                    .then_some(size.width > size.height)
-            };
-            if landscape(previous.viewport).zip(landscape(environment.viewport))
-                .is_some_and(|(before, after)| before != after)
+            if let Some(field) = self.focused.filter(|&field| self.tree.is_text_field(field))
+                && matches!(self.text_shortcut_platform, TextShortcutPlatform::Android | TextShortcutPlatform::Ios)
             {
                 self.editable_toolbar_restore = None;
                 if self.text_shortcut_platform == TextShortcutPlatform::Ios {
                     self.hide_text_field_toolbar_only(field);
                 } else {
                     self.hide_text_field_overlays(field);
+                }
+            }
+            if let Some(region) = self.active_selectable_toolbar.or(self.active_selectable_handles) {
+                match self.text_target_platform {
+                    TargetPlatform::Android => { self.hide_selectable_region_toolbar(region); }
+                    TargetPlatform::Ios => { self.hide_selectable_region_toolbar_only(region); }
+                    _ => {}
                 }
             }
         }

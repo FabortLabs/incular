@@ -4974,3 +4974,4 @@ packages/flutter/test/widgets/selectable_region_test.dart	4589	can drag end sele
 packages/flutter/test/widgets/selectable_region_test.dart	1052	dragging handle or selecting word triggers haptic feedback on Android	paired-match	upstream-selectable-haptics-and-toolbar-handles.md
 packages/flutter/test/widgets/selectable_region_test.dart	5572	the selection behavior when clicking `Copy` item in mobile platforms	paired-match	upstream-selectable-haptics-and-toolbar-handles.md
 packages/flutter/test/widgets/selectable_region_test.dart	5630	the handles do not disappear when clicking `Select all` item in mobile platforms	paired-match	upstream-selectable-haptics-and-toolbar-handles.md
+packages/flutter/test/widgets/selectable_region_test.dart	5414	toolbar is hidden on Android and iOS when orientation changes	paired-match	upstream-selectable-region-orientation.md

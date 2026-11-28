@@ -273,7 +273,9 @@ impl Runtime {
         }
         if let Some(menu) = menu {
             let items = self.selectable_text_context_menu_items(label, position);
-            menu.show(TextSelectionToolbarAnchors::at(position), items);
+            if menu.show(TextSelectionToolbarAnchors::at(position), items) {
+                self.active_selectable_toolbar = self.tree.selectable_text_region(label);
+            }
         }
         self.frame_requested = true;
         true
@@ -1064,8 +1066,14 @@ impl Runtime {
         if self.tree.selectable_keyboard_region(region) != Some(region) {
             return false;
         }
-        let hidden = self.tree.selectable_text_context_menu(region).is_some_and(|menu| menu.hide())
-            | self.hide_selectable_region_handles(region);
+        self.hide_selectable_region_toolbar_only(region) | self.hide_selectable_region_handles(region)
+    }
+
+    pub(super) fn hide_selectable_region_toolbar_only(&mut self, region: ElementId) -> bool {
+        if self.active_selectable_toolbar == Some(region) {
+            self.active_selectable_toolbar = None;
+        }
+        let hidden = self.tree.selectable_text_context_menu(region).is_some_and(|menu| menu.hide());
         self.frame_requested |= hidden;
         hidden
     }
@@ -2411,7 +2419,9 @@ impl Runtime {
         }
         if let Some(menu) = self.tree.selectable_text_context_menu(label) {
             let items = self.selectable_text_context_menu_items(label, position);
-            menu.show(TextSelectionToolbarAnchors::at(position), items);
+            if menu.show(TextSelectionToolbarAnchors::at(position), items) {
+                self.active_selectable_toolbar = self.tree.selectable_text_region(label);
+            }
         }
     }
 

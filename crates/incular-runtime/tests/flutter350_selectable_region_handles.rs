@@ -17,6 +17,7 @@ struct Scene {
     runtime: Runtime,
     label: ElementId,
     time: Instant,
+    size: Size,
     builds: Rc<RefCell<Vec<&'static str>>>,
     menu: Rc<RefCell<Option<TextContextMenu>>>,
 }
@@ -74,14 +75,19 @@ impl Scene {
         runtime.set_text_target_platform(platform);
         runtime.set_clipboard(Box::<incular_platform::MemoryClipboard>::default());
         let time = Instant::now();
+        let size = Size::new(800., 600.);
+        let mut environment = runtime.environment();
+        environment.viewport = size;
+        runtime.set_environment(environment);
         runtime
-            .run_frame_at(Constraints::tight(Size::new(800., 600.)), time)
+            .run_frame_at(Constraints::tight(size), time)
             .unwrap();
         let label = runtime.tree().element_with_key(&label_key.into()).unwrap();
         Self {
             runtime,
             label,
             time,
+            size,
             builds,
             menu,
         }
@@ -90,8 +96,16 @@ impl Scene {
     fn frame(&mut self, millis: u64) {
         self.time += Duration::from_millis(millis);
         self.runtime
-            .run_frame_at(Constraints::tight(Size::new(800., 600.)), self.time)
+            .run_frame_at(Constraints::tight(self.size), self.time)
             .unwrap();
+    }
+
+    fn resize(&mut self, size: Size) {
+        self.size = size;
+        let mut environment = self.runtime.environment();
+        environment.viewport = size;
+        self.runtime.set_environment(environment);
+        self.settle();
     }
 
     fn position(&self, label: ElementId, offset: usize, tip: bool) -> Offset {
@@ -476,5 +490,30 @@ fn mobile_copy_and_select_all_preserve_or_remove_the_correct_handles() {
         let scene = press_toolbar_button(scene, index);
         assert_eq!(scene.selection(), TextSelection::new(0, 12));
         assert!(scene.visible("start") && scene.visible("end") && scene.visible("toolbar"));
+    }
+}
+
+#[test]
+fn orientation_change_hides_the_mobile_toolbar_and_only_android_hides_handles() {
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Ios,
+        TargetPlatform::Fuchsia,
+    ] {
+        let mut scene = Scene::new(platform);
+        start_word_selection(&mut scene, 6);
+        assert_eq!(scene.selection(), TextSelection::new(4, 7));
+        assert!(scene.visible("toolbar") && scene.visible("start") && scene.visible("end"));
+        scene.resize(Size::new(1000., 750.));
+        assert!(scene.visible("toolbar"), "landscape resize is not rotation");
+
+        scene.resize(Size::new(1800., 2400.));
+        assert_eq!(scene.selection(), TextSelection::new(4, 7));
+        assert_eq!(
+            scene.visible("toolbar"),
+            platform == TargetPlatform::Fuchsia
+        );
+        assert_eq!(scene.visible("start"), platform != TargetPlatform::Android);
+        assert_eq!(scene.visible("end"), platform != TargetPlatform::Android);
     }
 }
