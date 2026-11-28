@@ -554,3 +554,48 @@ fn zero_height_fill_can_have_paint_budget_without_painting_area_or_exposing_the_
         assert!(settled, "released spring must settle");
     }
 }
+
+fn verify_adapter_visible_bounds(axis: Axis) {
+    use incular_core::{Offset, Rect};
+    use incular_rendering::PaintCommand;
+    use incular_widgets::Semantics;
+
+    const PAINT: Color = Color::rgba(11, 152, 203, 255);
+    let (requested, expected) = match axis {
+        Axis::Vertical => (Size::new(400., 150.), Size::new(800., 150.)),
+        Axis::Horizontal => (Size::new(150., 400.), Size::new(150., 600.)),
+    };
+    let body = Semantics::new(Widget::box_(requested, PAINT))
+        .container(true).label("sliver body");
+    let (adapter, sample) = Record::new(SliverToBoxAdapter::new(body));
+    let viewport = CustomScrollView::new([Box::new(adapter) as Box<dyn Sliver>])
+        .scroll_direction(axis);
+    let mut rt = Runtime::new(Directionality::new(TextDirection::Ltr, viewport).into()).unwrap();
+    rt.set_platform_semantics_enabled(true);
+    let (display, _) = rt.run_frame(Constraints::tight(Size::new(800., 600.))).unwrap();
+
+    let (constraints, geometry, _) = sample.get().unwrap();
+    assert_eq!(constraints.axis, axis);
+    assert_eq!(geometry.paint_extent, 150.);
+    assert!(geometry.visible);
+    let expected = Rect::from_origin_size(Offset::ZERO, expected);
+    let paints = display.commands().iter().filter_map(|command| match command {
+        PaintCommand::Rect { rect, color } if *color == PAINT => Some(*rect),
+        _ => None,
+    }).collect::<Vec<_>>();
+    assert_eq!(paints, [expected]);
+    let semantics = rt.tree().semantics().iter()
+        .find(|(_, node)| node.label.as_deref() == Some("sliver body")).unwrap().1;
+    assert_eq!(semantics.bounds, expected);
+    assert!(!semantics.state.hidden);
+}
+
+#[test]
+fn vertical_adapter_paint_and_semantics_share_the_cross_axis_bounds() {
+    verify_adapter_visible_bounds(Axis::Vertical);
+}
+
+#[test]
+fn horizontal_adapter_paint_and_semantics_share_the_cross_axis_bounds() {
+    verify_adapter_visible_bounds(Axis::Horizontal);
+}

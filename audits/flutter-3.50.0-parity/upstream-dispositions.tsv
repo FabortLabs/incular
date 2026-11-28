@@ -5002,3 +5002,5 @@ packages/flutter/test/rendering/paragraph_test.dart	1572	can just update the ges
 packages/flutter/test/rendering/slivers_test.dart	752	precedingScrollExtent is 0.0 for first Sliver in list	paired-match	upstream-sliver-preceding-scroll-extent.md
 packages/flutter/test/rendering/slivers_test.dart	767	precedingScrollExtent accumulates over multiple Slivers	paired-match	upstream-sliver-preceding-scroll-extent.md
 packages/flutter/test/rendering/slivers_test.dart	789	precedingScrollExtent is not impacted by scrollOffset	paired-match	upstream-sliver-preceding-scroll-extent.md
+packages/flutter/test/rendering/slivers_test.dart	713	Sliver paintBounds and semanticBounds - vertical	paired-match	upstream-sliver-paint-semantic-bounds.md
+packages/flutter/test/rendering/slivers_test.dart	732	Sliver paintBounds and semanticBounds - horizontal	paired-match	upstream-sliver-paint-semantic-bounds.md
