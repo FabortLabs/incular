@@ -9,7 +9,8 @@ use incular_core::{
 use incular_runtime::Runtime;
 use incular_text::{TextSelection, TextStyle};
 use incular_widgets::{
-    Align, Column, Directionality, Positioned, SelectableRegion, SelectionHandleType, SizedBox,
+    Align, Column, Directionality, Positioned, SelectableRegion, SelectionAreaController,
+    SelectionHandleType, SizedBox,
     Text, TextContextMenu, TextMagnifierConfiguration, TextSelectionHandlesState, Widget, internal::ElementId,
 };
 
@@ -140,11 +141,15 @@ impl Scene {
     }
 
     fn pointer_at(&mut self, phase: PointerPhase, position: Offset) {
+        self.pointer_kind_at(phase, position, PointerDeviceKind::Touch);
+    }
+
+    fn pointer_kind_at(&mut self, phase: PointerPhase, position: Offset, kind: PointerDeviceKind) {
         let _ = self.runtime.handle_input_at(
             InputEvent::PointerWithMetadata {
                 pointer: 1,
                 device: 1,
-                kind: PointerDeviceKind::Touch,
+                kind,
                 buttons: if phase == PointerPhase::Up {
                     0
                 } else {
@@ -580,4 +585,95 @@ fn dragging_a_selectable_handle_mounts_updates_and_dismisses_its_magnifier() {
         scene.settle();
         assert!(!scene.visible("lens"));
     }
+}
+
+#[test]
+fn pointer_selection_changes_report_plain_text_including_a_collapsed_range() {
+    let controller = SelectionAreaController::new();
+    let recorded = Rc::new(RefCell::new(Vec::new()));
+    controller.set_selection_changed_listener({
+        let recorded = Rc::clone(&recorded);
+        move |content| recorded.borrow_mut().push(content.map(|text| text.plain_text))
+    });
+    let style = TextStyle::new().font_family("monospace").font_size(48.);
+    let text = Widget::from(Text::new("How are you").style(style)).with_key("text");
+    let mut scene = Scene::mount_configured(
+        TargetPlatform::Android,
+        Align::new(Alignment::CENTER, text).into(),
+        "text",
+        |region| region,
+        |region| region.controller(controller.clone()),
+    );
+    let mouse = |scene: &mut Scene, phase, offset| {
+        let point = scene.position(scene.label, offset, true) - Offset::new(0., 2.);
+        scene.pointer_kind_at(phase, point, PointerDeviceKind::Mouse);
+    };
+    let last = |text: Option<&str>| {
+        assert_eq!(
+            recorded.borrow().last().map(|value| value.as_deref()),
+            Some(text),
+        );
+    };
+
+    mouse(&mut scene, PointerPhase::Down, 4);
+    assert!(recorded.borrow().is_empty());
+    mouse(&mut scene, PointerPhase::Move, 7);
+    last(Some("are"));
+    mouse(&mut scene, PointerPhase::Move, 10);
+    last(Some("are yo"));
+    let calls_before_up = recorded.borrow().len();
+    mouse(&mut scene, PointerPhase::Up, 10);
+    assert_eq!(recorded.borrow().len(), calls_before_up);
+
+    mouse(&mut scene, PointerPhase::Down, 3);
+    mouse(&mut scene, PointerPhase::Up, 3);
+    scene.frame(400);
+    last(Some(""));
+    mouse(&mut scene, PointerPhase::Down, 3);
+    mouse(&mut scene, PointerPhase::Move, 0);
+    last(Some("How"));
+    mouse(&mut scene, PointerPhase::Up, 0);
+    last(Some("How"));
+
+    for phase in [PointerPhase::Down, PointerPhase::Up, PointerPhase::Down] {
+        mouse(&mut scene, phase, 6);
+    }
+    last(Some("are"));
+    mouse(&mut scene, PointerPhase::Up, 6);
+    scene.frame(400);
+    mouse(&mut scene, PointerPhase::Down, 0);
+    mouse(&mut scene, PointerPhase::Up, 0);
+    scene.frame(400);
+    last(Some(""));
+
+    scene.pointer(PointerPhase::Down, 1);
+    scene.frame(500);
+    last(Some("How"));
+    scene.pointer(PointerPhase::Move, 5);
+    last(Some("How are"));
+    scene.pointer(PointerPhase::Up, 5);
+    scene.settle();
+    last(Some("How are"));
+
+    scene.pointer(PointerPhase::Down, 9);
+    scene.frame(500);
+    last(Some("you"));
+    scene.pointer(PointerPhase::Up, 9);
+    scene.settle();
+    let handles = scene.handles().handles().unwrap();
+    let start = scene.position(scene.label, 4, true);
+    let end = scene.position(scene.label, 6, true);
+    scene.pointer_at(PointerPhase::Down, handles.start.anchor);
+    scene.pointer_at(PointerPhase::Move, start);
+    last(Some("are you"));
+    scene.pointer_at(PointerPhase::Up, start);
+    scene.settle();
+    scene.pointer_at(PointerPhase::Down, handles.end.unwrap().anchor);
+    scene.pointer_at(PointerPhase::Move, end);
+    last(Some("ar"));
+    scene.pointer_at(PointerPhase::Up, end);
+
+    let region = scene.runtime.tree().selectable_text_region(scene.label).unwrap();
+    assert!(scene.runtime.clear_selectable_region_selection(region));
+    last(None);
 }

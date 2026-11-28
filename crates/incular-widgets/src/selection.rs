@@ -306,8 +306,8 @@ struct SelectionAreaState {
     next_geometry_listener: u64,
     geometry_listeners: BTreeMap<u64, GeometryListener>,
     geometry_listener_snapshot: Rc<[GeometryListener]>,
-    /// `SelectionArea.onSelectionChanged`: called with the selected content
-    /// whenever the selected text changes; `None` once it is empty.
+    /// `SelectionArea.onSelectionChanged`: a collapsed range has empty
+    /// content; a cleared selection has no content.
     selection_changed: Option<Rc<dyn Fn(Option<SelectedContent>) + 'static>>,
 }
 
@@ -447,8 +447,9 @@ impl SelectionAreaController {
     }
 
     /// Sets the content callback of `SelectionArea.onSelectionChanged`. It runs
-    /// only when the selected text changes, with the new content (or `None`
-    /// when nothing is selected). Setting it again replaces the previous callback.
+    /// only when the optional selected text changes. A collapsed selection
+    /// reports empty text; a cleared selection reports `None`. Setting it
+    /// again replaces the previous callback.
     pub fn set_selection_changed_listener(
         &self,
         listener: impl Fn(Option<SelectedContent>) + 'static,
@@ -508,16 +509,13 @@ impl SelectionAreaController {
             {
                 return;
             }
-            let content_changed = state.selected_text != selected_text;
-            let content = content_changed
-                .then(|| {
-                    state.selection_changed.clone().map(|callback| {
-                        let content = (!selected_text.is_empty())
-                            .then(|| SelectedContent::new(selected_text.clone()));
-                        (callback, content)
-                    })
-                })
-                .flatten();
+            let had_selection = state.geometry.status != SelectionStatus::None;
+            let has_selection = geometry.status != SelectionStatus::None;
+            let content = state.selection_changed.as_ref().and_then(|callback| {
+                let before = had_selection.then_some(state.selected_text.as_str());
+                let after = has_selection.then_some(selected_text.as_str());
+                (before != after).then(|| (Rc::clone(callback), after.map(SelectedContent::new)))
+            });
             state.selected_text = selected_text;
             state.range = range;
             state.geometry = geometry;

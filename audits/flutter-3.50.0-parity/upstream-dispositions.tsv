@@ -4976,3 +4976,4 @@ packages/flutter/test/widgets/selectable_region_test.dart	5572	the selection beh
 packages/flutter/test/widgets/selectable_region_test.dart	5630	the handles do not disappear when clicking `Select all` item in mobile platforms	paired-match	upstream-selectable-haptics-and-toolbar-handles.md
 packages/flutter/test/widgets/selectable_region_test.dart	5414	toolbar is hidden on Android and iOS when orientation changes	paired-match	upstream-selectable-region-orientation.md
 packages/flutter/test/widgets/selectable_region_test.dart	5346	Can drag handles to show, unshow, and update magnifier	paired-match	upstream-selectable-region-magnifier.md
+packages/flutter/test/widgets/selectable_region_test.dart	6180	onSelectionChange is called when the selection changes through gestures	paired-match	upstream-selectable-gesture-content-callback.md
