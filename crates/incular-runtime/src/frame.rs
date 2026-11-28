@@ -3133,8 +3133,14 @@ impl Runtime {
             || other_button_event
             || self.tree.has_active_pointer_gesture(gesture_window, device, pointer);
         let ordinary_target = if ordinary_gesture_allowed {
-            self.tree
-                .dispatch_pointer_gesture_raw_with_hit(gesture_window, raw_event, &hit)
+            let selection_drag = (phase == PointerPhase::Down && legacy_pointer
+                && kind == PointerDeviceKind::Touch)
+                .then(|| self.tree.selectable_text_for_hit(&hit))
+                .flatten()
+                .filter(|&label| self.selectable_word_drag_candidate(label, position, kind, device));
+            self.tree.dispatch_pointer_gesture_raw_with_selection_drag(
+                gesture_window, raw_event, &hit, selection_drag,
+            )
         } else {
             None
         };
@@ -3225,6 +3231,7 @@ impl Runtime {
                 if let Some(label) = self
                     .captured_selectable_text
                     .filter(|_| !long_press_owns_move)
+                    && self.tree.selectable_word_drag_can_update(gesture_window, device, pointer)
                     && let Some(target) = self.selectable_text_primary_drag(
                         label,
                         selectable_target,

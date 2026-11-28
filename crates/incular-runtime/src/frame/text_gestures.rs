@@ -1144,6 +1144,56 @@ impl Runtime {
         }
     }
 
+    fn next_selectable_tap_count(
+        &self,
+        area: ElementId,
+        position: Offset,
+        kind: PointerDeviceKind,
+        device: u64,
+    ) -> u32 {
+        use incular_widgets::internal::gesture_constants::{DOUBLE_TAP_SLOP, DOUBLE_TAP_TIMEOUT};
+        let now = self.input_now();
+        self.selectable_taps
+            .filter(|run| {
+                let delta = position - run.down;
+                run.area == area
+                    && run.kind == kind
+                    && run.device == device
+                    && run.last_up.is_some_and(|up| now.saturating_duration_since(up) <= DOUBLE_TAP_TIMEOUT)
+                    && delta.x.hypot(delta.y) <= DOUBLE_TAP_SLOP
+            })
+            .map_or(1, |run| run.count.saturating_add(1))
+    }
+
+    fn effective_selectable_tap_count(&self, count: u32, mobile_touch: bool) -> u32 {
+        match self.text_shortcut_platform {
+            TextShortcutPlatform::Android if mobile_touch => 1 + (count - 1) % 2,
+            TextShortcutPlatform::Linux | TextShortcutPlatform::Android => 1 + (count - 1) % 3,
+            _ => count.min(3),
+        }
+    }
+
+    /// On native mobile, only the second touch enters a drag race with an
+    /// ancestor scrollable. An ordinary finger swipe must remain scrollable.
+    pub(super) fn selectable_word_drag_candidate(
+        &self,
+        label: ElementId,
+        position: Offset,
+        kind: PointerDeviceKind,
+        device: u64,
+    ) -> bool {
+        if cfg!(target_arch = "wasm32") || kind != PointerDeviceKind::Touch
+            || !self.defers_single_selectable_tap(kind)
+        {
+            return false;
+        }
+        let Some(area) = self.tree.selectable_text_region(label) else {
+            return false;
+        };
+        let count = self.next_selectable_tap_count(area, position, kind, device);
+        self.effective_selectable_tap_count(count, true) == 2
+    }
+
     pub(super) fn selectable_text_primary_down(
         &mut self,
         label: ElementId,
@@ -1151,7 +1201,6 @@ impl Runtime {
         kind: PointerDeviceKind,
         device: u64,
     ) -> bool {
-        use incular_widgets::internal::gesture_constants::{DOUBLE_TAP_SLOP, DOUBLE_TAP_TIMEOUT};
         self.selectable_keyboard_edge = None;
         let mobile_touch = kind == PointerDeviceKind::Touch && self.defers_single_selectable_tap(kind);
         let area = if kind == PointerDeviceKind::Mouse || mobile_touch {
@@ -1167,25 +1216,8 @@ impl Runtime {
             }
             return self.tree.selectable_text_set_selection(label, position, false);
         };
-        let now = self.input_now();
-        let count = self
-            .selectable_taps
-            .filter(|run| {
-                let delta = position - run.down;
-                run.area == area
-                    && run.kind == kind
-                    && run.device == device
-                    && run
-                        .last_up
-                        .is_some_and(|up| now.saturating_duration_since(up) <= DOUBLE_TAP_TIMEOUT)
-                    && delta.x.hypot(delta.y) <= DOUBLE_TAP_SLOP
-            })
-            .map_or(1, |run| run.count.saturating_add(1));
-        let effective = match self.text_shortcut_platform {
-            TextShortcutPlatform::Android if mobile_touch => 1 + (count - 1) % 2,
-            TextShortcutPlatform::Linux | TextShortcutPlatform::Android => 1 + (count - 1) % 3,
-            _ => count.min(3),
-        };
+        let count = self.next_selectable_tap_count(area, position, kind, device);
+        let effective = self.effective_selectable_tap_count(count, mobile_touch);
         let delayed_word = effective == 2
             && mobile_touch
             && cfg!(target_arch = "wasm32")

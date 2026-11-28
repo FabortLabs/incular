@@ -1261,6 +1261,9 @@ struct ActiveGestureMember {
 struct ActiveGesture {
     element: ElementId,
     members: Vec<ActiveGestureMember>,
+    /// A second touch may take horizontal motion from an ancestor scroll.
+    /// The recognizer lives here; the runtime applies accepted selection.
+    selectable_word_drag: Option<GestureArenaMember>,
     cancelled_elements: FastHashSet<ElementId>,
     start: Offset,
     /// An accepted Draggable attempt that found its source at capacity.

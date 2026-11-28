@@ -767,3 +767,105 @@ fn a_moved_paragraph_recomputes_word_hit_boxes_after_explicit_selection_clear() 
     assert!(scene.runtime.tree().retained_paragraph_selections(scene.label).is_empty());
     select_good(&mut scene);
 }
+
+fn page_view_competes_with_selection(platform: TargetPlatform, axis: incular_config::Axis) {
+    use incular_config::Axis;
+    use incular_widgets::{Center, PageController, PageView};
+
+    const TEXT: &str = "abc def ghi jkl mno pqr stu vwx yz";
+    let page = PageController::new();
+    let label = Widget::from(Text::new(TEXT)).with_key("text");
+    // The upstream fixture uses empty selection handles, so the second
+    // drag competes against the region rather than an overlaid handle.
+    let region = SelectableRegion::new(label);
+    let view = PageView::new([
+        Widget::from(Center::new(region)),
+        Center::new(Text::new("Page 2")).into(),
+    ])
+    .controller(page.clone())
+    .scroll_direction(axis);
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap();
+    runtime.set_text_target_platform(platform);
+    let size = Size::new(800., 600.);
+    let mut time = Instant::now();
+    runtime.run_frame_at(Constraints::tight(size), time).unwrap();
+    let label = runtime.tree().element_with_key(&"text".into()).unwrap();
+    let point = |runtime: &Runtime, offset| {
+        let tree = runtime.tree();
+        let (transform, _) = tree.element_geometry(label).unwrap();
+        let layout = tree.text_layout(tree.render_id(label).unwrap()).unwrap();
+        let x = layout.line_caret_positions(0).into_iter()
+            .find(|stop| stop.offset == offset).unwrap().x;
+        let line = &layout.lines[0];
+        transform.transform_point(Offset::new(x, line.top + line.height - 2.))
+    };
+    let g = point(&runtime, TEXT.find('g').unwrap());
+    let p = point(&runtime, TEXT.find('p').unwrap());
+    let send = |runtime: &mut Runtime, time: &mut Instant, pointer, phase, position| {
+        *time += Duration::from_millis(16);
+        let _ = runtime.handle_input_at(InputEvent::PointerWithMetadata {
+            phase, pointer, device: 1, position, kind: PointerDeviceKind::Touch,
+            buttons: if phase == PointerPhase::Up { 0 } else { PRIMARY_POINTER_BUTTON },
+            button: (phase != PointerPhase::Move).then_some(PRIMARY_POINTER_BUTTON),
+            sample: Default::default(),
+        }, *time);
+        runtime.run_frame_at(Constraints::tight(size), *time).unwrap();
+    };
+    for (pointer, phase, position) in [
+        (1, PointerPhase::Down, g),
+        (1, PointerPhase::Up, g),
+        (2, PointerPhase::Down, g),
+        (2, PointerPhase::Move, p),
+        (2, PointerPhase::Up, p),
+    ] {
+        send(&mut runtime, &mut time, pointer, phase, position);
+    }
+    for _ in 0..50 {
+        time += Duration::from_millis(16);
+        runtime.run_frame_at(Constraints::tight(size), time).unwrap();
+    }
+    assert_eq!(runtime.tree().retained_paragraph_selections(label), [
+        TextSelection::new(TEXT.find('g').unwrap(), TEXT.find('p').unwrap() + 3),
+    ], "{platform:?} {axis:?}");
+    assert_eq!(page.page(), Some(0.), "{platform:?} {axis:?}");
+
+    let bounds = runtime.tree().element_bounds(label).unwrap();
+    let middle = bounds.origin + Offset::new(bounds.size.width / 2., bounds.size.height / 2.);
+    let start = if axis == Axis::Horizontal {
+        Offset::new(bounds.origin.x + bounds.size.width - 0.1, middle.y)
+    } else {
+        middle
+    };
+    send(&mut runtime, &mut time, 3, PointerPhase::Down, start);
+    let displacements = if axis == Axis::Horizontal {
+        [Offset::new(-200., 0.), Offset::new(-300., 0.), Offset::new(-400., 0.), Offset::new(-500., 0.)]
+    } else {
+        [Offset::new(0., -200.), Offset::new(5., -300.), Offset::new(-10., -400.), Offset::new(0., -500.)]
+    };
+    for displacement in displacements {
+        send(&mut runtime, &mut time, 3, PointerPhase::Move, start + displacement);
+    }
+    send(&mut runtime, &mut time, 3, PointerPhase::Up, start + displacements[3]);
+    for _ in 0..80 {
+        time += Duration::from_millis(16);
+        runtime.run_frame_at(Constraints::tight(size), time).unwrap();
+    }
+    assert_eq!(page.page(), Some(1.), "{platform:?} {axis:?}");
+}
+
+#[test]
+fn horizontal_ios_page_scroll_yields_to_double_touch_selection_but_not_plain_pan() {
+    page_view_competes_with_selection(TargetPlatform::Ios, incular_config::Axis::Horizontal);
+}
+
+#[test]
+fn vertical_android_and_fuchsia_page_scroll_yields_to_selection_but_not_plain_pan() {
+    for platform in [TargetPlatform::Android, TargetPlatform::Fuchsia] {
+        page_view_competes_with_selection(platform, incular_config::Axis::Vertical);
+    }
+}
+
+#[test]
+fn vertical_ios_page_scroll_yields_to_double_touch_selection_but_not_plain_pan() {
+    page_view_competes_with_selection(TargetPlatform::Ios, incular_config::Axis::Vertical);
+}

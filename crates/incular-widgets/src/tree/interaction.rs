@@ -743,6 +743,7 @@ impl WidgetTree {
             false,
             hit.target(),
             hit.coincident_gestures(),
+            None,
         )
     }
     /// [`Self::dispatch_pointer_gesture_in_window`] over a hit test the
@@ -765,6 +766,7 @@ impl WidgetTree {
             false,
             hit.target(),
             hit.coincident_gestures(),
+            None,
         )
     }
     /// [`Self::dispatch_pointer_gesture_with_hit`] for a press that carries its
@@ -790,6 +792,7 @@ impl WidgetTree {
             false,
             hit.target(),
             hit.coincident_gestures(),
+            None,
         )
     }
     /// [`Self::dispatch_pointer_gesture_with_hit_buttons`] for an event that
@@ -817,6 +820,7 @@ impl WidgetTree {
             false,
             hit.target(),
             hit.coincident_gestures(),
+            None,
         )
     }
     /// Routes a complete pointer sample to the retained detector arena.
@@ -826,6 +830,19 @@ impl WidgetTree {
         window: u64,
         raw: crate::raw_input::RawPointerEvent,
         hit: &PointerHitTest,
+    ) -> Option<ElementId> {
+        self.dispatch_pointer_gesture_raw_with_selection_drag(window, raw, hit, None)
+    }
+
+    /// Routes the runtime's second-touch selection candidate alongside an
+    /// ancestor scroll recognizer. The drag still has to win the arena.
+    #[doc(hidden)]
+    pub fn dispatch_pointer_gesture_raw_with_selection_drag(
+        &mut self,
+        window: u64,
+        raw: crate::raw_input::RawPointerEvent,
+        hit: &PointerHitTest,
+        selection: Option<ElementId>,
     ) -> Option<ElementId> {
         self.dispatch_pointer_gesture_with_target(
             window,
@@ -837,7 +854,17 @@ impl WidgetTree {
             raw.synthesized,
             hit.target(),
             hit.coincident_gestures(),
+            selection,
         )
+    }
+
+    #[doc(hidden)]
+    pub fn selectable_word_drag_can_update(&self, window: u64, device: u64, pointer: u64) -> bool {
+        let key = GestureArenaKey::pointer_device(window, device, pointer);
+        self.input.active_gestures.get(&key).and_then(|gesture| gesture.selectable_word_drag)
+            .is_none_or(|member| {
+                self.input.gesture_arena.disposition(key, member) == Some(GestureDisposition::Accepted)
+            })
     }
 
     /// Whether a physical pointer has joined the ordinary gesture arena.
@@ -924,6 +951,7 @@ impl WidgetTree {
         synthesized: bool,
         target: Option<RenderObjectId>,
         coincident_gestures: &[ElementId],
+        selection_drag: Option<ElementId>,
     ) -> Option<ElementId> {
         use incular_core::{PointerDeviceKind, PointerPhase};
 
@@ -963,6 +991,7 @@ impl WidgetTree {
             let mut active = ActiveGesture {
                 element,
                 members: Vec::new(),
+                selectable_word_drag: None,
                 cancelled_elements: FastHashSet::default(),
                 start: event.position,
                 drag_refused: false,
@@ -1307,6 +1336,39 @@ impl WidgetTree {
                 if let Some((viewport, controller, axis, reverse, physics)) = chain.first() {
                     let (viewport, controller, axis, reverse, physics) =
                         (*viewport, controller.clone(), *axis, *reverse, *physics);
+                    if active.members.is_empty()
+                        && let Some(selection) = selection_drag
+                        && self.is_ancestor(viewport, selection)
+                    {
+                        // Match Flutter's TapAndHorizontalDrag on the
+                        // second touch. Enter before the parent so an
+                        // equal-axis claim resolves to the child.
+                        let callbacks = GestureCallbacks {
+                            on_horizontal_drag_update: Some(Rc::new(|_| {})),
+                            drag_start_behavior: incular_core::DragStartBehavior::Down,
+                            ..GestureCallbacks::default()
+                        };
+                        let mut recognizer = PointerGestureRecognizer::new(callbacks);
+                        recognizer.set_gesture_settings(self.gesture_settings_at(selection));
+                        let _ = recognizer.observe_raw(crate::raw_input::RawPointerEvent {
+                            synthesized,
+                            ..crate::raw_input::RawPointerEvent::new(
+                                event.pointer, device, kind, buttons, event.position,
+                                event.phase, event.time,
+                            )
+                        });
+                        let member = self.input.gesture_arena.add(key, false);
+                        active.selectable_word_drag = Some(member);
+                        active.members.push(ActiveGestureMember {
+                            element: selection,
+                            member,
+                            kind: RetainedGestureKind::Pointer,
+                            recognizer: Some(recognizer),
+                            force_press: None,
+                            live_tap_buttons: None,
+                            on_cancel: None,
+                        });
+                    }
                     let remainder = Rc::new(std::cell::Cell::new(0.0f32));
                     let carried = physics.carried_momentum(held_velocity);
                     let carried_velocity =
@@ -1466,16 +1528,19 @@ impl WidgetTree {
             // this retained member list. A scrollable above it is not
             // uncontested and must wait for motion instead of swallowing
             // the editor's release before it can place the caret.
-            let editor_tap_competes = scroll_only && primary
-                && self.text_field_ancestor(hit).is_some_and(|editor| {
+            let selectable_tap_competes = kind == PointerDeviceKind::Touch
+                && self.selectable_text_ancestor(hit).is_some();
+            let runtime_tap_competes = scroll_only && primary
+                && (selectable_tap_competes || self.text_field_ancestor(hit).is_some_and(|editor| {
                     self.can_request_focus(editor)
                         && (!self.text_field_renderer_ignores_pointer(editor)
                             || self.text_field_has_selection_gesture_builder(editor))
-                });
+                }));
+            let runtime_passes_down = scroll_only || active.selectable_word_drag.is_some();
             let sole_press = active.members.len() == 1
                 && !active.yields_taps
                 && !nested_scroll
-                && !editor_tap_competes
+                && !runtime_tap_competes
                 && active.quiet_taps.is_empty();
             self.input.active_gestures.insert(key, active);
             self.input.pointer_captures.insert(key, element);
@@ -1518,8 +1583,8 @@ impl WidgetTree {
             } else if sole_press {
                 self.accept_sole_press(key);
             }
-            if scroll_only {
-                // A pending scroll-only press claims nothing yet: buttons,
+            if runtime_passes_down {
+                // A pending scroll-only or selectable-text press claims nothing yet: buttons,
                 // fields, and hover keep working until the drag actually
                 // accepts and drives. The stream and capture above still
                 // stand, so later moves reach slop evaluation. With
