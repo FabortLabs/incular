@@ -18,7 +18,7 @@ pub mod restart;
 use std::rc::Rc;
 
 use incular_config::{Alignment, Axis, Brightness, Locale, LocaleResolver, LocalizationCatalog};
-use incular_core::{Offset, Size};
+use incular_core::{Offset, Size, ValueNotifier};
 
 use crate::custom_layout::{ChildSizedLayout, CustomLayoutDelegate};
 use crate::{
@@ -295,6 +295,26 @@ impl Preview {
     /// MediaQuery still receives the requested size, as in Flutter's host.
     #[must_use]
     pub fn compose(&self, child: impl Into<Widget>) -> Widget {
+        self.compose_inner(child.into(), None)
+    }
+
+    /// Composes a preview with an interactive brightness value managed by the
+    /// host. Unlike the static descriptor, controls can change this value
+    /// without remounting the preview or affecting neighboring previews.
+    #[must_use]
+    pub fn compose_with_brightness(
+        &self,
+        child: impl Into<Widget>,
+        brightness: ValueNotifier<Brightness>,
+    ) -> Widget {
+        self.compose_inner(child.into(), Some(brightness))
+    }
+
+    fn compose_inner(
+        &self,
+        child: Widget,
+        brightness_override: Option<ValueNotifier<Brightness>>,
+    ) -> Widget {
         let mut child = self.wrap(child);
         if let Some(factory) = &self.0.theme {
             let theme = factory();
@@ -311,7 +331,11 @@ impl Preview {
         }
         let text_scale = self.0.text_scale_factor;
         let brightness = self.0.brightness;
-        if size.is_some() || text_scale.is_some() || brightness.is_some() {
+        if size.is_some()
+            || text_scale.is_some()
+            || brightness.is_some()
+            || brightness_override.is_some()
+        {
             child = Builder::new(move |context| {
                 let mut data = context.effective_media_query();
                 if let Some(size) = size {
@@ -320,7 +344,11 @@ impl Preview {
                 if let Some(text_scale) = text_scale {
                     data.text_scale = text_scale;
                 }
-                if let Some(brightness) = brightness {
+                if let Some(brightness) = brightness_override
+                    .as_ref()
+                    .map(ValueNotifier::value)
+                    .or(brightness)
+                {
                     data.brightness = brightness;
                 }
                 MediaQuery::new(data, child.clone()).into()

@@ -1,8 +1,11 @@
 //! Design-system-neutral controls for a widget preview host.
 
-use incular_config::MainAxisSize;
-use incular_core::Transform;
-use incular_widgets::{Builder, RawTooltip, Row, SizedBox, Text, TransformationController, Widget};
+use incular_config::{Brightness, WrapAlignment, WrapCrossAlignment};
+use incular_core::{Transform, ValueNotifier};
+use incular_widgets::{
+    Builder, RawTooltip, Row, SizedBox, Text, TransformationController, Widget, Wrap,
+    widget_previews::restart::PreviewSoftRestart,
+};
 
 use crate::{Button, ButtonVariant, slider};
 
@@ -100,7 +103,7 @@ impl From<PreviewZoomControls> for Widget {
             let out = controls.clone();
             let input = controls.clone();
             let reset = controls.clone();
-            Row::new([
+            Wrap::new([
                 button(
                     "Zoom out",
                     "preview.zoom.out",
@@ -123,7 +126,10 @@ impl From<PreviewZoomControls> for Widget {
                 Widget::from(SizedBox::new().width(42.).child(Text::new(&label)))
                     .with_key("preview.zoom.percentage"),
             ])
-            .main_axis_size(MainAxisSize::Min)
+            .spacing(2.)
+            .run_spacing(4.)
+            .alignment(WrapAlignment::Center)
+            .cross_axis_alignment(WrapCrossAlignment::Center)
             .into()
         })
         .into()
@@ -257,4 +263,62 @@ pub fn preview_soft_restart_button(
     button("Hot restart", "preview.restart.soft", true, move || {
         restart.request();
     })
+}
+
+/// The three controls associated with a single preview. Share the backing
+/// values with the preview's viewport, brightness scope, and restart boundary.
+#[derive(Clone)]
+pub struct PreviewCardControls {
+    zoom: PreviewZoomControls,
+    brightness: ValueNotifier<Brightness>,
+    restart: PreviewSoftRestart,
+}
+
+impl PreviewCardControls {
+    #[must_use]
+    pub fn new(
+        transform: TransformationController,
+        brightness: ValueNotifier<Brightness>,
+        restart: PreviewSoftRestart,
+    ) -> Self {
+        Self {
+            zoom: PreviewZoomControls::new(transform),
+            brightness,
+            restart,
+        }
+    }
+}
+
+impl From<PreviewCardControls> for Widget {
+    fn from(controls: PreviewCardControls) -> Self {
+        let brightness = controls.brightness;
+        let toggle = Builder::new(move |_| {
+            let label = match brightness.value() {
+                Brightness::Light => "Switch to dark mode",
+                Brightness::Dark => "Switch to light mode",
+            };
+            let brightness = brightness.clone();
+            button(label, "preview.brightness.toggle", true, move || {
+                let next = match brightness.value() {
+                    Brightness::Light => Brightness::Dark,
+                    Brightness::Dark => Brightness::Light,
+                };
+                brightness.set_value(next);
+            })
+        });
+        Wrap::new([
+            Widget::from(controls.zoom).with_key("preview.zoom.controls"),
+            Wrap::new([toggle.into(), preview_soft_restart_button(controls.restart)])
+                .spacing(10.)
+                .run_spacing(8.)
+                .alignment(WrapAlignment::Center)
+                .cross_axis_alignment(WrapCrossAlignment::Center)
+                .into(),
+        ])
+        .spacing(16.)
+        .run_spacing(8.)
+        .alignment(WrapAlignment::Center)
+        .cross_axis_alignment(WrapCrossAlignment::Center)
+        .into()
+    }
 }

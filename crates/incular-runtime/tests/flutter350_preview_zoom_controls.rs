@@ -176,3 +176,145 @@ fn accessibility_steps_the_slider_without_rounding_the_shared_transform_to_the_t
     let actual = scene.controller.value().coefficients()[0] as f32;
     assert!((actual - (1.253_125 + increment)).abs() < 0.000_001);
 }
+
+#[test]
+fn preview_card_controls_fit_all_six_upstream_window_widths_and_still_work() {
+    use incular_config::{Brightness, EdgeInsets, MainAxisSize};
+    use incular_controls::widget_previews::PreviewCardControls;
+    use incular_core::{Rect, ValueNotifier};
+    use incular_widgets::{
+        Builder, Column, Padding, Text, Widget,
+        widget_previews::{PreviewBuilder, ZoomablePreviewArea, restart::PreviewSoftRestart},
+    };
+
+    for width in [250., 300., 350., 400., 520., 560.] {
+        let transform = TransformationController::new();
+        let brightness = ValueNotifier::new(Brightness::Light);
+        let restart = PreviewSoftRestart::default();
+        let content = PreviewBuilder::new().build().compose_with_brightness(
+            restart.wrap(|| {
+                Builder::new(|context| {
+                    Text::new(match context.media_query_platform_brightness().unwrap() {
+                        Brightness::Light => "Light preview content",
+                        Brightness::Dark => "Dark preview content",
+                    })
+                    .into()
+                })
+                .into()
+            }),
+            brightness.clone(),
+        );
+        let card = Column::new([
+            Widget::from(ZoomablePreviewArea::new(content, transform.clone())),
+            PreviewCardControls::new(transform.clone(), brightness.clone(), restart.clone()).into(),
+        ])
+        .main_axis_size(MainAxisSize::Min);
+        let root = Directionality::new(
+            TextDirection::Ltr,
+            Padding::new(EdgeInsets::symmetric(32., 16.), card),
+        );
+        let mut runtime = Runtime::new(root.into()).unwrap();
+        runtime.set_platform_semantics_enabled(true);
+        let constraints = Constraints::tight(Size::new(width, 800.));
+        let mut now = Instant::now();
+        let frame = |runtime: &mut Runtime, now: &mut Instant| {
+            *now += Duration::from_millis(20);
+            runtime.run_frame_at(constraints, *now).unwrap();
+        };
+        let bounds = |runtime: &Runtime, key: &str| -> Rect {
+            let tree = runtime.tree();
+            tree.element_bounds(
+                tree.element_with_key(&key.into())
+                    .unwrap_or_else(|| panic!("missing {key} at width {width}")),
+            )
+            .unwrap()
+        };
+        let assert_fits = |runtime: &Runtime, keys: &[&str]| {
+            let mut seen = Vec::new();
+            for key in keys {
+                let rect = bounds(runtime, key);
+                assert!(
+                    rect.size.width > 0. && rect.size.height > 0.,
+                    "empty {key} at width {width}"
+                );
+                assert!(
+                    rect.origin.x >= 0. && rect.origin.x + rect.size.width <= width,
+                    "{key} overflows width {width}: {rect:?}"
+                );
+                assert!(rect.origin.y >= 0. && rect.origin.y + rect.size.height <= 800.);
+                assert!(
+                    seen.iter().all(|previous| !rect.intersects(*previous)),
+                    "{key} {rect:?} overlaps another control at width {width}: {seen:?}"
+                );
+                seen.push(rect);
+            }
+        };
+        let tap = |runtime: &mut Runtime, now: &mut Instant, key| {
+            let rect = bounds(runtime, key);
+            let point = rect.origin + Offset::new(rect.size.width / 2., rect.size.height / 2.);
+            for phase in [PointerPhase::Down, PointerPhase::Up] {
+                *now += Duration::from_millis(1);
+                let _ = runtime.handle_input_at(
+                    InputEvent::Pointer {
+                        phase,
+                        position: point,
+                    },
+                    *now,
+                );
+            }
+        };
+        frame(&mut runtime, &mut now);
+        assert_fits(
+            &runtime,
+            &[
+                "preview.zoom.controls",
+                "preview.brightness.toggle",
+                "preview.restart.soft",
+            ],
+        );
+        assert_fits(
+            &runtime,
+            &[
+                "preview.zoom.out",
+                "preview.zoom.slider",
+                "preview.zoom.in",
+                "preview.zoom.reset",
+                "preview.zoom.percentage",
+                "preview.brightness.toggle",
+                "preview.restart.soft",
+            ],
+        );
+        tap(&mut runtime, &mut now, "preview.zoom.in");
+        frame(&mut runtime, &mut now);
+        tap(&mut runtime, &mut now, "preview.brightness.toggle");
+        frame(&mut runtime, &mut now);
+        let dark_preview_is_visible = |runtime: &Runtime| {
+            runtime
+                .tree()
+                .semantics()
+                .iter()
+                .any(|(_, node)| node.label.as_deref() == Some("Dark preview content"))
+        };
+        assert!(dark_preview_is_visible(&runtime), "at width {width}");
+        assert!(
+            runtime
+                .tree()
+                .semantics()
+                .iter()
+                .any(|(_, node)| node.state.tooltip.as_deref() == Some("Switch to light mode"))
+        );
+        tap(&mut runtime, &mut now, "preview.restart.soft");
+        assert_eq!(
+            transform.value(),
+            Transform::scale(1.25),
+            "at width {width}"
+        );
+        assert_eq!(brightness.value(), Brightness::Dark, "at width {width}");
+        assert!(restart.is_restarting(), "at width {width}");
+        frame(&mut runtime, &mut now);
+        assert!(!dark_preview_is_visible(&runtime), "at width {width}");
+        frame(&mut runtime, &mut now);
+        assert!(dark_preview_is_visible(&runtime), "at width {width}");
+        assert_eq!(transform.value(), Transform::scale(1.25));
+    }
+}
