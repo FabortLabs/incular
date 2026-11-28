@@ -100,3 +100,55 @@ fn ignore_baseline_placeholder_can_layout_at_zero_area() {
     tree.layout(Constraints::tight(Size::ZERO)).unwrap();
     assert_eq!(metrics(&tree, IGNORED), (0., Size::ZERO, None));
 }
+
+fn check_flutter_test_font_control(surface_row: bool) {
+    use incular_config::Axis;
+    use incular_widgets::Flex;
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    let family = "Exact RenderFlex FlutterTest baseline";
+    incular_text::register_application_font_as(family, std::fs::read(font).unwrap());
+    let a = keyed(
+        Text::new("a")
+            .text_direction(TextDirection::Ltr)
+            .style(TextStyle::new().font_family(family).font_size(128.)),
+        LARGE,
+    );
+    let b = keyed(
+        Text::new("b")
+            .text_direction(TextDirection::Ltr)
+            .style(TextStyle::new().font_family(family).font_size(32.)),
+        SMALL,
+    );
+    let scene: Widget = if surface_row {
+        Row::new([a, b])
+            .cross_axis_alignment(CrossAxisAlignment::Baseline)
+            .text_direction(TextDirection::Ltr)
+            .into()
+    } else {
+        Flex::new(Axis::Horizontal, [a, b])
+            .cross_axis_alignment(CrossAxisAlignment::Baseline)
+            .text_direction(TextDirection::Ltr)
+            .into()
+    };
+    let mut tree = WidgetTree::new();
+    tree.mount(scene).unwrap();
+    tree.layout(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    let (large_y, _, large_baseline) = metrics(&tree, LARGE);
+    let (small_y, _, small_baseline) = metrics(&tree, SMALL);
+    assert_eq!((large_baseline, small_baseline), (Some(96.), Some(24.)));
+    assert_eq!((large_y, small_y), (0., 72.));
+}
+
+#[test]
+fn render_flex_control_places_the_smaller_flutter_test_paragraph_at_y_72() {
+    check_flutter_test_font_control(false);
+}
+
+#[test]
+fn row_control_places_the_smaller_flutter_test_paragraph_at_y_72() {
+    check_flutter_test_font_control(true);
+}
