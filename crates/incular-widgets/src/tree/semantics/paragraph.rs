@@ -253,6 +253,7 @@ impl WidgetTree {
         let mut old = self.take_paragraph_semantic_parts(paragraph).into_iter();
         let actions_blocked = self.pointer_actions_blocked(paragraph);
         let mut current = Vec::new();
+        let mut current_direction = direction;
         for part in parts.iter() {
             let (bytes, label, identifier, attributes, gesture) = match part {
                 ParagraphSemanticPart::Text {
@@ -269,9 +270,15 @@ impl WidgetTree {
                     continue;
                 }
             };
-            let Some(bounds) = paragraph_text_bounds(&layout, bytes, constraints) else {
+            let Some((bounds, trailing_direction)) =
+                paragraph_text_bounds(&layout, bytes, constraints)
+            else {
                 continue;
             };
+            // Flutter starts from the paragraph direction then carries the
+            // final visual selection box's direction to the next fragment.
+            let fragment_direction = current_direction;
+            current_direction = trailing_direction;
             let action = gesture.as_ref().map(|gesture| match gesture.kind {
                 TextSpanGestureKind::LongPress => SemanticActionKind::LongPress,
                 TextSpanGestureKind::Tap | TextSpanGestureKind::DoubleTap => SemanticActionKind::Activate,
@@ -296,7 +303,7 @@ impl WidgetTree {
                 state: SemanticState {
                     identifier: identifier.clone(),
                     text_attributes: attributes.clone(),
-                    text_direction: Some(direction),
+                    text_direction: Some(fragment_direction),
                     blocked_user_actions,
                     ..SemanticState::default()
                 },
@@ -326,7 +333,7 @@ fn paragraph_text_bounds(
     layout: &TextLayout,
     bytes: &std::ops::Range<usize>,
     constraints: Constraints,
-) -> Option<Rect> {
+) -> Option<(Rect, TextDirection)> {
     let rects = layout.tight_selection_boxes(incular_text::TextRange::new(bytes.start, bytes.end));
     let (mut left, mut top, mut right, mut bottom) = (
         f32::INFINITY,
@@ -334,6 +341,7 @@ fn paragraph_text_bounds(
         f32::NEG_INFINITY,
         f32::NEG_INFINITY,
     );
+    let trailing_direction = rects.last()?.direction;
     for box_ in rects {
         left = left.min(box_.rect.origin.x);
         top = top.min(box_.rect.origin.y);
@@ -353,8 +361,11 @@ fn paragraph_text_bounds(
     let rounded_top = top.floor() - 4.;
     let rounded_right = (left + width).ceil() + 4.;
     let rounded_bottom = (top + height).ceil() + 4.;
-    Some(Rect::from_origin_size(
-        Offset::new(rounded_left, rounded_top),
-        Size::new(rounded_right - rounded_left, rounded_bottom - rounded_top),
+    Some((
+        Rect::from_origin_size(
+            Offset::new(rounded_left, rounded_top),
+            Size::new(rounded_right - rounded_left, rounded_bottom - rounded_top),
+        ),
+        trailing_direction,
     ))
 }

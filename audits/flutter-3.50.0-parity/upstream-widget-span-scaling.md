@@ -33,3 +33,14 @@ surrounding text accessibility rectangles cover just their own tight
 exact Flutter rectangles. Before the fix the first rectangle started
 at y=-4 and covered the full 80 px line, instead of starting at y=48.
 The focused paragraph and inline accessibility regressions also passed.
+
+## Links across mixed reading directions
+
+The pinned originals `widgets/text_test.dart:902,975` passed. Native
+accessibility preserves the five logical fragments through the exact bidi
+embedding and override controls, and matches all five reference rectangles.
+Each subsequent fragment uses the previous fragment's last visual box
+direction, rather than the containing paragraph's LTR direction. The Tap
+recognizer exposes an accessible link and the LongPress recognizer exposes
+long press without assigning link role. The plain "click me" rich-text
+fixture exposes a single link. The 16 focused native cases passed.

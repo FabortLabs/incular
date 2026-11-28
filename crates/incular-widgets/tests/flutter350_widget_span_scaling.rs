@@ -180,3 +180,104 @@ fn paragraph_semantics_interleave_scaled_inline_child_with_link_and_spoken_fragm
         }
     }
 }
+
+#[test]
+fn a_tap_recognizer_creates_a_link_in_ambient_rich_text() {
+    use incular_semantics::{Role, SemanticActionKind};
+    use incular_text::{TextSpanGesture, TextSpanGestureKind};
+    let mut tree = WidgetTree::new();
+    let link =
+        TextSpan::new("click me").recognizer(TextSpanGesture::new(TextSpanGestureKind::Tap, || {}));
+    tree.mount(
+        Text::rich(TextSpan::new("").child(link))
+            .text_direction(TextDirection::Ltr)
+            .into(),
+    )
+    .unwrap();
+    tree.layout(viewport()).unwrap();
+    tree.update_semantics();
+    let graph = tree.semantics();
+    let [root] = graph.roots() else {
+        panic!("expected one rich paragraph boundary")
+    };
+    let [link] = graph.node(*root).unwrap().children.as_slice() else {
+        panic!("expected one link")
+    };
+    let link = graph.node(*link).unwrap();
+    assert_eq!(
+        (link.label.as_deref(), link.role, link.state.text_direction),
+        (Some("click me"), Role::Link, Some(TextDirection::Ltr))
+    );
+    assert!(link.supports_action(SemanticActionKind::Activate));
+}
+
+#[test]
+fn bidi_fragments_keep_logical_order_and_flutter_accessibility_rectangles() {
+    use incular_core::Rect;
+    use incular_semantics::{Role, SemanticActionKind};
+    use incular_text::{TextSpanGesture, TextSpanGestureKind};
+    let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    let mut engine = TextEngine::with_system_fonts(false);
+    assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(path).unwrap()));
+    const A: &str = "hello world\u{202b}\u{202e} ";
+    const B: &str = "BOY";
+    const C: &str = " HOW DO\u{202c} you \u{202e} DO ";
+    const D: &str = "SIR";
+    const E: &str = "\u{202c}\u{202c} good bye";
+    let span = TextSpan::new("")
+        .style(TextStyle::default().font_family("FlutterTest"))
+        .child(TextSpan::new(A))
+        .child(
+            TextSpan::new(B)
+                .recognizer(TextSpanGesture::new(TextSpanGestureKind::LongPress, || {})),
+        )
+        .child(TextSpan::new(C))
+        .child(TextSpan::new(D).recognizer(TextSpanGesture::new(TextSpanGestureKind::Tap, || {})))
+        .child(TextSpan::new(E));
+    let rich = RichParagraph::new(RichText::new(span)).text_direction(TextDirection::Ltr);
+    let mut tree = WidgetTree::with_text_engine(engine);
+    tree.mount(rich.into()).unwrap();
+    tree.layout(viewport()).unwrap();
+    tree.update_semantics();
+    let graph = tree.semantics();
+    let [root] = graph.roots() else {
+        panic!("expected one rich paragraph boundary")
+    };
+    let root = graph.node(*root).unwrap();
+    assert_eq!(root.bounds.size, Size::new(800., 600.));
+    let nodes: Vec<_> = root
+        .children
+        .iter()
+        .map(|&id| graph.node(id).unwrap())
+        .collect();
+    assert_eq!(
+        nodes
+            .iter()
+            .filter_map(|node| node.label.as_deref())
+            .collect::<Vec<_>>(),
+        [A, B, C, D, E]
+    );
+    assert!(nodes[1].supports_action(SemanticActionKind::LongPress));
+    assert!(nodes[3].supports_action(SemanticActionKind::Activate));
+    assert_eq!(nodes[3].role, Role::Link);
+    let geometry = nodes
+        .iter()
+        .map(|node| (node.state.text_direction, node.bounds))
+        .collect::<Vec<_>>();
+    let expected = [
+        (TextDirection::Ltr, -4., 480.),
+        (TextDirection::Rtl, 416., 466.),
+        (TextDirection::Rtl, 192., 424.),
+        (TextDirection::Rtl, 150., 200.),
+        (TextDirection::Rtl, 472., 606.),
+    ]
+    .map(|(dir, left, right)| {
+        (
+            Some(dir),
+            Rect::from_origin_size(Offset::new(left, -4.), Size::new(right - left, 22.)),
+        )
+    });
+    assert_eq!(geometry, expected);
+}
