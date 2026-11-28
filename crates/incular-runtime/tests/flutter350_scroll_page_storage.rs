@@ -137,3 +137,120 @@ fn a_saved_explicit_page_storage_key_beats_the_controllers_initial_offset() {
     runtime.run_frame(bounds).unwrap();
     assert_eq!(controller.offset(), 800.);
 }
+
+fn check_live_bucket_change(explicit_key: bool) {
+    let a = PageStorageBucket::default();
+    let b = PageStorageBucket::default();
+    let key = PageStorageKey::new("scroll viewport");
+    let bounds = Constraints::tight(Size::new(800., 600.));
+    let scene = |bucket: &PageStorageBucket, controller: &ScrollController| {
+        let list = ListView::new([SizedBox::new().height(2_000.)]).controller(controller.clone());
+        let list = if explicit_key {
+            Widget::from(list.page_storage_key(key.clone()))
+        } else {
+            Widget::from(KeyedSubtree::new(key.clone(), list))
+        };
+        PageStorage::with_bucket(bucket.clone(), list).into()
+    };
+    let seed = ScrollController::new();
+    let mut seed_view = Runtime::new(scene(&b, &seed)).unwrap();
+    seed_view.run_frame(bounds).unwrap();
+    assert!(seed.jump_to(50.));
+    drop(seed_view);
+    assert_eq!(b.read_state(&key), Some(serde_json::json!(50.0)));
+
+    let live = ScrollController::new();
+    let mut rt = Runtime::new(scene(&a, &live)).unwrap();
+    rt.run_frame(bounds).unwrap();
+    let attachment = live.attachment_id().unwrap();
+    assert!(live.jump_to(200.));
+    rt.run_frame(bounds).unwrap();
+    assert_eq!(a.read_state(&key), Some(serde_json::json!(200.0)));
+    let root = rt.tree().root().unwrap();
+    rt.schedule_update(root, scene(&b, &live)).unwrap();
+    rt.run_frame(bounds).unwrap();
+    assert_eq!(live.attachment_id(), Some(attachment));
+    assert_eq!(
+        live.offset(),
+        200.,
+        "scope change cannot restore an already mounted position"
+    );
+
+    assert!(live.jump_to(500.));
+    rt.run_frame(bounds).unwrap();
+    assert_eq!(a.read_state(&key), Some(serde_json::json!(200.0)));
+    assert_eq!(b.read_state(&key), Some(serde_json::json!(500.0)));
+    drop(rt);
+    for (bucket, expected) in [(&a, 200.), (&b, 500.)] {
+        let restored = ScrollController::new();
+        let mut mounted = Runtime::new(scene(bucket, &restored)).unwrap();
+        mounted.run_frame(bounds).unwrap();
+        assert_eq!(restored.offset(), expected);
+    }
+}
+
+#[test]
+fn mounted_scroll_saves_into_a_replacement_ancestor_bucket_without_restoring_it() {
+    check_live_bucket_change(false);
+}
+
+#[test]
+fn mounted_scroll_applies_the_same_bucket_change_to_explicit_addresses() {
+    check_live_bucket_change(true);
+}
+
+#[test]
+fn moving_one_global_viewport_rekeys_saves_without_restoring_or_reattaching() {
+    use incular_config::TextDirection;
+    use incular_widgets::{Directionality, GlobalKey, Row};
+
+    let a = PageStorageBucket::default();
+    let b = PageStorageBucket::default();
+    let left_address = PageStorageKey::new("left scroll");
+    let right_address = PageStorageKey::new("right scroll");
+    let controller = ScrollController::new();
+    let global = GlobalKey::new();
+    let key = Key::from(global);
+    let viewport = Widget::from(
+        ListView::new([SizedBox::new().height(2_000.)]).controller(controller.clone()),
+    )
+    .with_key(global);
+    let pane = |bucket: &PageStorageBucket, address: &PageStorageKey, selected: bool| {
+        let child = if selected {
+            Widget::from(KeyedSubtree::new(address.clone(), viewport.clone()))
+        } else {
+            SizedBox::shrink().into()
+        };
+        Widget::from(
+            SizedBox::new()
+                .width(400.)
+                .child(PageStorage::with_bucket(bucket.clone(), child)),
+        )
+    };
+    let scene = |right: bool| {
+        Directionality::new(
+            TextDirection::Ltr,
+            Row::new([
+                pane(&a, &left_address, !right),
+                pane(&b, &right_address, right),
+            ]),
+        )
+        .into()
+    };
+    let bounds = Constraints::tight(Size::new(800., 600.));
+    let mut runtime = Runtime::new(scene(false)).unwrap();
+    runtime.run_frame(bounds).unwrap();
+    let element = runtime.tree().element_with_key(&key).unwrap();
+    let attachment = controller.attachment_id().unwrap();
+    assert!(controller.jump_to(200.));
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene(true)).unwrap();
+    runtime.run_frame(bounds).unwrap();
+    assert_eq!(runtime.tree().element_with_key(&key), Some(element));
+    assert_eq!(controller.attachment_id(), Some(attachment));
+    assert_eq!(controller.offset(), 200.);
+    assert!(controller.jump_to(500.));
+    assert_eq!(a.read_state(&left_address), Some(serde_json::json!(200.0)));
+    assert_eq!(b.read_state(&right_address), Some(serde_json::json!(500.0)));
+    assert!(b.read_state(&left_address).is_none());
+}

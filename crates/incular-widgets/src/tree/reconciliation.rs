@@ -529,6 +529,7 @@ impl WidgetTree {
                 }
                 element.reset_layout_builder_state();
             }
+            self.refresh_reparented_scroll_storage(id, render);
             self.sync_detector_navigation(id);
             if matches!(widget.kind(), WidgetKind::TextField(spec) if spec.spell_check.is_some()) {
                 self.sync_spell_check(id);
@@ -2720,7 +2721,7 @@ impl WidgetTree {
             }
             drop(storage);
             if page_position.is_none() {
-                self.bind_scroll_storage(element, controller);
+                self.bind_scroll_storage(element, controller, true);
             }
             self.announce_viewport_attachments(element);
             return Ok(());
@@ -2730,7 +2731,7 @@ impl WidgetTree {
             Ok(attachment) => {
                 self.scroll_attachments.insert(element, vec![attachment]);
                 if page_position.is_none() {
-                    self.bind_scroll_storage(element, controller);
+                    self.bind_scroll_storage(element, controller, true);
                 }
                 self.announce_viewport_attachments(element);
                 Ok(())
@@ -2739,12 +2740,32 @@ impl WidgetTree {
         }
     }
 
-    fn bind_scroll_storage(&mut self, element: ElementId, controller: &ScrollController) {
+    fn refresh_reparented_scroll_storage(&mut self, element: ElementId, render: RenderObjectId) {
+        let Some(leases) = self.scroll_attachments.get(&element) else { return };
+        let [lease] = leases.as_slice() else { return };
+        let ordinary = match self.renders.get(render.0).map(|node| node.object.kind()) {
+            Some(RenderKind::Scroll { .. }) => true,
+            Some(RenderKind::SliverViewport { config }) => config.physics.page_geometry_fraction().is_none(),
+            _ => false,
+        };
+        if ordinary {
+            let controller = lease.controller().clone();
+            self.bind_scroll_storage(element, &controller, false);
+        }
+    }
+
+    fn bind_scroll_storage(
+        &mut self,
+        element: ElementId,
+        controller: &ScrollController,
+        restore_initial: bool,
+    ) {
+        self.scroll_storage.remove(&element);
         if !controller.keep_scroll_offset() {
             return;
         }
         let Some(entry) = self.elements.get(element.0) else { return };
-        let context = &entry.build_context;
+        let context = entry.build_context.clone();
         let Some(bucket) = context.read::<crate::PageStorageBucket>() else { return };
         if entry.parent
             .and_then(|parent| self.elements.get(parent.0))
@@ -2773,7 +2794,9 @@ impl WidgetTree {
             return;
         }
         let key = crate::PageStorageIdentifier::new(keys);
-        if let Some(offset) = bucket.read_state(key.clone()).and_then(|value| value.as_f64()) {
+        if restore_initial
+            && let Some(offset) = bucket.read_state(key.clone()).and_then(|value| value.as_f64())
+        {
             // A saved value replaces initialScrollOffset; a deferred jump
             // leaves the old initial value queued for the next metrics pass.
             controller.configure_initial_scroll_offset(offset as f32);
@@ -2785,7 +2808,9 @@ impl WidgetTree {
                 incular_scroll::ScrollNotificationType::Update => live.current_activity_id().is_none(),
                 _ => false,
             };
-            if settled {
+            // In-place bucket updates change this retained scope's value,
+            // without reallocating the context or walking its descendants.
+            if settled && let Some(bucket) = context.read::<crate::PageStorageBucket>() {
                 bucket.write_state(key.clone(), f64::from(live.offset()));
             }
             false

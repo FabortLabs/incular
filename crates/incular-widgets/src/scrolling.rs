@@ -190,12 +190,10 @@ fn keep_scroll_offset(
             .map(|(bucket, _)| bucket.clone());
         if bucket != current {
             *subscription.borrow_mut() = bucket.map(|bucket| {
-                if let Some(offset) = bucket.read_state(&key).and_then(|value| value.as_f64()) {
-                    if controller.attachment_id().is_none() {
-                        controller.configure_initial_scroll_offset(offset as f32);
-                    } else {
-                        controller.deferred_jump_to(offset as f32);
-                    }
+                if controller.attachment_id().is_none()
+                    && let Some(offset) = bucket.read_state(&key).and_then(|value| value.as_f64())
+                {
+                    controller.configure_initial_scroll_offset(offset as f32);
                 }
                 let listener = {
                     let bucket = bucket.clone();

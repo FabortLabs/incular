@@ -16,3 +16,21 @@ it on a subsequent metrics pass. Existing explicit storage keys
 also use this startup ordering. Native controls verify separated
 nested branches, the nearest bucket boundary, and that neither a
 detached controller nor an opted-out viewport can overwrite the record.
+
+## Bound storage changes without resetting mounted pixels
+
+Two authored pinned tests cover a live bucket replacement and moving
+a globally keyed list between addresses. Replacing bucket A with
+bucket B seeded at 50 keeps the live viewport at 200. Its next jump
+to 500 saves in B only. Fresh mounts recover 200 from A and 500 from
+B. Structural reparenting also keeps the keyed element and pixels;
+Flutter rebuilds its ScrollPosition instance in that case, while
+Incular retains its native metric lease.
+
+The automatic save path resolves the bucket from the live inherited
+context at each settled save. Topology changes replace that context
+and the address without running startup restoration. An explicit
+descriptor key likewise switches destinations without jumping to an
+old value. Both pinned controls and all eight targeted native tests
+pass. This strengthens the existing storage pairing without adding
+another upstream registration.
