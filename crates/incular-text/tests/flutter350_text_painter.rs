@@ -1993,3 +1993,87 @@ fn breakable_unicode_separators_keep_real_hard_and_soft_line_boundaries() {
         }
     }
 }
+
+#[test]
+fn min_and_max_intrinsic_widths_use_the_shaped_ahem_breaks() {
+    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
+        return;
+    };
+    let mut engine = TextEngine::new();
+    assert!(engine.register_font_bytes_as("Ahem Intrinsics", std::fs::read(path).unwrap()));
+    let style = TextStyle::default()
+        .font_family("Ahem Intrinsics")
+        .font_size(10.);
+    for (source, limit, min, max) in [
+        ("X X X", None, 10., 50.),
+        ("X X X", Some(1), 50., 50.),
+        ("X X XXXX", Some(2), 40., 80.),
+        ("X X XXXX XX", Some(2), 40., 110.),
+        ("XXXXXXXX XXXX XX X", Some(2), 80., 180.),
+        ("X XX XXXX XXXXXXXX", Some(2), 80., 180.),
+        ("XX  ", None, 20., 40.),
+        ("", None, 0., 0.),
+        ("XX\nXXX X", None, 30., 50.),
+    ] {
+        let mut painter = painter(
+            TextSpan::new(source).style(style.clone()),
+            TextDirection::Ltr,
+        );
+        painter.set_max_lines(limit).unwrap();
+        assert_eq!(
+            painter.min_intrinsic_width(),
+            Err(TextPainterError::NeedsLayout)
+        );
+        painter
+            .layout_with_engine(&mut engine, 0., f32::INFINITY)
+            .unwrap();
+        let assert_widths = |painter: &TextPainter| {
+            let got_min = painter.min_intrinsic_width().unwrap();
+            let got_max = painter.max_intrinsic_width().unwrap();
+            assert!(
+                (got_min - min).abs() < 0.001,
+                "{source:?} {limit:?}: min {got_min} != {min}"
+            );
+            assert!(
+                (got_max - max).abs() < 0.001,
+                "{source:?} {limit:?}: max {got_max} != {max}"
+            );
+        };
+        assert_widths(&painter);
+        // Width changes without a new paragraph retain its intrinsic values.
+        if limit != Some(2) {
+            painter.layout_with_engine(&mut engine, 20., 35.).unwrap();
+            assert_widths(&painter);
+        }
+        painter.dispose().unwrap();
+        assert_eq!(
+            painter.min_intrinsic_width(),
+            Err(TextPainterError::Disposed)
+        );
+    }
+}
+
+#[test]
+fn intrinsic_breaks_measure_inline_widget_width_with_the_surrounding_runs() {
+    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
+        return;
+    };
+    let mut engine = TextEngine::new();
+    assert!(engine.register_font_bytes_as("Ahem Inline Intrinsics", std::fs::read(path).unwrap()));
+    let style = TextStyle::default()
+        .font_family("Ahem Inline Intrinsics")
+        .font_size(10.);
+    let mut painter = painter(
+        TextSpan::empty().style(style).children([
+            InlineSpan::from(TextSpan::new("X ")),
+            InlineSpan::from(WidgetSpan::sized(1, Size::new(120., 40.))),
+            InlineSpan::from(TextSpan::new(" X")),
+        ]),
+        TextDirection::Ltr,
+    );
+    painter
+        .layout_with_engine(&mut engine, 0., f32::INFINITY)
+        .unwrap();
+    assert!((painter.min_intrinsic_width().unwrap() - 120.).abs() < 0.001);
+    assert!((painter.max_intrinsic_width().unwrap() - 160.).abs() < 0.001);
+}

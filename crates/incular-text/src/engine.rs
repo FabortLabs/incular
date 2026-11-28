@@ -1254,13 +1254,28 @@ impl TextEngine {
         style: &TextStyle,
         direction: TextDirection,
     ) -> TextIntrinsicWidths {
+        self.intrinsic_widths_rich(text, style, direction, &[], &[])
+    }
+
+    /// The same content-width measure for styled runs and inline boxes.
+    pub(crate) fn intrinsic_widths_rich(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        direction: TextDirection,
+        runs: &[StyledTextRun],
+        placeholders: &[TextPlaceholder],
+    ) -> TextIntrinsicWidths {
         if text.is_empty() {
             return TextIntrinsicWidths { min: 0., max: 0. };
         }
         self.sync_application_fonts();
-        // A shape prepared for wrapping retains normal word break
-        // opportunities; no specific width or line count is imposed.
-        let layout = self.shape_paragraph(text, style, Some(0.), Some(direction), &[]);
+        // Keep the paragraph's soft word breaks, but never impose a viewport.
+        // Inline boxes participate in the same break scan as shaped glyphs.
+        debug_assert!(self.placeholders.is_empty());
+        self.placeholders.extend_from_slice(placeholders);
+        let layout = self.shape_paragraph(text, style, Some(0.), Some(direction), runs);
+        self.placeholders.clear();
         let widths = layout.calculate_content_widths();
         TextIntrinsicWidths { min: widths.min, max: widths.max }
     }

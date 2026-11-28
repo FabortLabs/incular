@@ -607,6 +607,7 @@ struct MeasuredText {
     generation: u64,
     shaped: Arc<TextLayout>,
     content_width: f32,
+    min_intrinsic_width: Option<f32>,
     max_intrinsic_width: f32,
     preferred_line_height: f32,
     preferred_baseline: f32,
@@ -709,7 +710,7 @@ impl TextPainter {
         max_width: f32,
     ) -> Result<f32, TextPainterError> {
         let mut painter = Self::with_span(text, direction);
-        painter.layout(min_width, max_width)?;
+        TextEngine::with_shared(|engine| painter.measure(engine, min_width, max_width, false))?;
         painter.width()
     }
 
@@ -721,7 +722,7 @@ impl TextPainter {
         max_width: f32,
     ) -> Result<f32, TextPainterError> {
         let mut painter = Self::with_span(text, direction);
-        painter.layout(min_width, max_width)?;
+        TextEngine::with_shared(|engine| painter.measure(engine, min_width, max_width, false))?;
         painter.max_intrinsic_width()
     }
 
@@ -879,6 +880,16 @@ impl TextPainter {
         min_width: f32,
         max_width: f32,
     ) -> Result<(), TextPainterError> {
+        self.measure(engine, min_width, max_width, true)
+    }
+
+    fn measure(
+        &mut self,
+        engine: &mut TextEngine,
+        min_width: f32,
+        max_width: f32,
+        measure_min_intrinsic: bool,
+    ) -> Result<(), TextPainterError> {
         if self.disposed {
             return Err(TextPainterError::Disposed);
         }
@@ -991,6 +1002,27 @@ impl TextPainter {
             };
             (intrinsic, shaped, intrinsic)
         };
+        // Width-only static queries do not need a second shaping pass.
+        let min_intrinsic_width = measure_min_intrinsic.then(|| {
+            if self.max_lines == Some(1) {
+                // A single-line paragraph cannot take any soft breaks.
+                intrinsic
+            } else {
+                reusable
+                    .and_then(|last| last.min_intrinsic_width)
+                    .unwrap_or_else(|| {
+                        engine
+                            .intrinsic_widths_rich(
+                                &self.plain,
+                                &base,
+                                direction,
+                                &runs,
+                                &placeholders,
+                            )
+                            .min
+                    })
+            }
+        });
         let hyphenated_width = (self.hyphens == Hyphens::Manual
             && self.has_soft_hyphen
             && shaped.lines.len() > 1)
@@ -1012,6 +1044,7 @@ impl TextPainter {
             generation,
             content_width: measured_width,
             shaped,
+            min_intrinsic_width,
             max_intrinsic_width: intrinsic,
             preferred_line_height,
             preferred_baseline,
@@ -1045,6 +1078,15 @@ impl TextPainter {
     /// Returns a finite size suitable for a retained layout box.
     pub fn size(&self) -> Result<Size, TextPainterError> {
         Size::maybe_new(self.width()?, self.height()?).ok_or(TextPainterError::UnboundedSize)
+    }
+
+    /// Natural minimum width of the shaped paragraph when soft breaks are
+    /// taken. For a paragraph constrained to a single line it is the same
+    /// as [Self::max_intrinsic_width].
+    pub fn min_intrinsic_width(&self) -> Result<f32, TextPainterError> {
+        self.measured()?
+            .min_intrinsic_width
+            .ok_or(TextPainterError::NeedsLayout)
     }
 
     pub fn max_intrinsic_width(&self) -> Result<f32, TextPainterError> {

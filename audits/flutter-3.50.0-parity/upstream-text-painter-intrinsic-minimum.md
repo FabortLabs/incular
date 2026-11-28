@@ -1,0 +1,25 @@
+# TextPainter minimum intrinsic width
+
+An authored test against pinned Flutter 3.50.0 measures the actual
+Ahem advances at 10 logical px. Incular now exposes minimum intrinsic
+width next to its existing maximum. The minimum uses shaped word-break
+opportunities (10 for `X X X`), not the current box width; limiting the
+paragraph to a single line makes it the full 50. Hard breaks, trailing
+spaces, empty paragraphs and unbounded two-line-configured sources
+match, including 40/110 for `X X XXXX XX` and 80/180 for
+`XXXXXXXX XXXX XX X`. A 120-pixel inline box between two shaped
+styled fragments contributes 120 to the minimum and 160 to the
+maximum. Invalidated/disposed painters cannot return old metrics.
+
+The extra intrinsic shape is computed once per paragraph/font
+generation and reused across constraint changes. Width-only static
+queries do not perform that extra measurement. The two authored
+Flutter cases and 63 targeted Incular cases passed, with a final
+focused run asserting the inline-box maximum numerically.
+
+The upstream registration `painting/text_painter_test.dart:1007`
+is explicitly skipped and is not credited. The current pinned reference
+also exposed a distinction not included in this change: with maxLines
+2 and a 35-pixel clamp, `X X XXXX` reports minimum 10 instead of its
+unbounded 40. This pass does not claim width-dependent minimums for
+clipped multi-line paragraphs or custom ellipsis.
