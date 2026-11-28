@@ -5017,3 +5017,9 @@ packages/flutter/test/widgets/reorderable_list_test.dart	1341	ReorderableList pa
 packages/flutter/test/widgets/reorderable_list_test.dart	1402	if itemExtent is non-null, children have same extent in the scroll direction	paired-match	upstream-live-prototype-extent.md
 packages/flutter/test/widgets/reorderable_list_test.dart	1444	if prototypeItem is non-null, children have same extent in the scroll direction	paired-match	upstream-live-prototype-extent.md
 packages/flutter/test/widgets/reorderable_list_test.dart	2000	Tests that the item position is correct when prototypeItem or itemExtent are set	paired-match	upstream-live-prototype-extent.md
+packages/flutter/test/widgets/reorderable_list_test.dart	221	Do not crash when dragging with two fingers simultaneously	paired-match	upstream-reorderable-lifecycle.md
+packages/flutter/test/widgets/reorderable_list_test.dart	294	zero itemCount should not build widget	paired-match	upstream-reorderable-lifecycle.md
+packages/flutter/test/widgets/reorderable_list_test.dart	1674	SliverReorderableList properly disposes items	paired-match	upstream-reorderable-lifecycle.md
+packages/flutter/test/widgets/reorderable_list_test.dart	2130	ReorderableList does not crash at zero area	paired-match	upstream-reorderable-lifecycle.md
+packages/flutter/test/widgets/reorderable_list_test.dart	2147	ReorderableDragStartListener does not crash at zero area	paired-match	upstream-reorderable-lifecycle.md
+packages/flutter/test/widgets/reorderable_list_test.dart	2160	ReorderableDelayedDragStartListener does not crash at zero area	paired-match	upstream-reorderable-lifecycle.md
