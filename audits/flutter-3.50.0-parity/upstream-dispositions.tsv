@@ -4738,3 +4738,4 @@ packages/flutter/test/widgets/gesture_detector_semantics_test.dart	722	non-null 
 packages/flutter/test/widgets/gesture_detector_semantics_test.dart	747	a callback that correctly calls callbacks	paired-match	upstream-raw-gesture-semantics.md#default-directional-drag-and-pan
 packages/flutter/test/widgets/box_decoration_test.dart	577	Border avoids clipping edges when possible	partial-match	upstream-opaque-border-fringe.md
 packages/flutter/test/widgets/shape_decoration_test.dart	150	OutlinedBorder avoids clipping edges when possible	partial-match	upstream-opaque-border-fringe.md
+packages/flutter/test/widgets/editable_text_test.dart	297	default text selection width style	partial-match	upstream-editable-selection-paint.md#default-width-with-a-fully-selected-two-line-editor

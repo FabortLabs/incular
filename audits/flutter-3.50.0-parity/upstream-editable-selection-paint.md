@@ -82,3 +82,15 @@ the range, focus and render identity after it. All 21 nearby native
 handle and reveal tests passed. The original remains partial because
 its additional absolute Padding coordinates include Material's handle
 artwork, outside the parity scope.
+
+## Default width with a fully selected two-line editor
+
+All six platform variants of the pinned :297 registration ran but skipped
+the PNG comparison. The companion `editable_default_selection_width_test.dart`
+checks the real neutral EditableText with the original text, yellow selection,
+14px FlutterTest metrics and 2× line height. Each desktop and mobile platform
+variant keeps the default width Tight. Actual highlighted rectangles are
+(0,10.5)–(70,33.25) and (0,33.25)–(182,56), with no focus request.
+The native fixture records the same color and rectangles in both whole
+and segmented paragraph layout. All 25 targeted native checks passed.
+This covers the selection geometry, not the original platform Goldens.

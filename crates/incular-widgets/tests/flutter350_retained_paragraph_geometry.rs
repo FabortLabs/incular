@@ -1034,3 +1034,55 @@ fn inline_selection_keeps_each_of_nine_boxes_across_three_wrapped_lines() {
         }
     }
 }
+
+#[test]
+fn default_editable_selection_paints_the_two_tight_widths_in_the_original_scene() {
+    use incular_core::Color;
+    use incular_rendering::PaintCommand;
+    use incular_text::{BoxWidthStyle, TextEditingController, TextSelection};
+    use incular_widgets::EditableText;
+
+    const SOURCE: &str = "a b c\na b c d e f g";
+    const HIGHLIGHT: Color = Color::from_argb32(0xffffff00);
+    for segmented in [false, true] {
+        let Some((style, engine)) = flutter_test_style() else {
+            return;
+        };
+        let controller = TextEditingController::with_text(SOURCE);
+        let editable = EditableText::new(controller.clone())
+            .text_direction(TextDirection::Ltr)
+            .max_lines(None)
+            .paragraph_layout(segmented)
+            .style(style.font_size(14.).line_height_multiplier(2.))
+            .selection_color(HIGHLIGHT);
+        assert_eq!(
+            editable.configured_selection_width_style(),
+            BoxWidthStyle::Tight
+        );
+        let mut tree = WidgetTree::with_text_engine(engine);
+        tree.mount(editable.into()).unwrap();
+        let constraints = Constraints::tight(Size::new(800., 600.));
+        tree.layout(constraints).unwrap();
+        controller.set_selection(TextSelection::new(0, SOURCE.len()));
+        tree.layout(constraints).unwrap();
+        let highlights: Vec<_> = tree
+            .paint()
+            .commands()
+            .iter()
+            .filter_map(|command| match command {
+                PaintCommand::Rect { rect, color }
+                    if *color == HIGHLIGHT && rect.size.width > 0. =>
+                {
+                    Some(edges(*rect))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            highlights,
+            [[0., 10.5, 70., 33.25], [0., 33.25, 182., 56.]],
+            "segmented={segmented}",
+        );
+        assert_eq!(tree.focused_keyboard_element(), None);
+    }
+}
