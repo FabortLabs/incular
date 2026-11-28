@@ -84,7 +84,7 @@ impl WidgetTree {
             semantic_bounds_insets: FastHashMap::default(),
             table_semantic_wrappers: FastHashMap::default(),
             paragraph_semantic_nodes: FastHashMap::default(),
-            paragraph_semantic_gestures: FastHashMap::default(),
+            paragraph_semantic_targets: FastHashMap::default(),
             viewport_semantic_panes: FastHashMap::default(),
             semantics_block_reach: FastHashSet::default(),
             semantics_full_pass: true,

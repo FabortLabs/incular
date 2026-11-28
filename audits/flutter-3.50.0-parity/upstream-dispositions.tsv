@@ -5060,3 +5060,4 @@ packages/flutter/test/widgets/text_test.dart	1011	inline widgets generate semant
 packages/flutter/test/widgets/text_test.dart	1066	inline widgets semantic nodes scale	paired-match	upstream-widget-span-scaling.md#accessibility-order-and-tight-fragment-bounds
 packages/flutter/test/widgets/text_test.dart	902	recognizers split semantic node - bidi	paired-match	upstream-widget-span-scaling.md#links-across-mixed-reading-directions
 packages/flutter/test/widgets/text_test.dart	975	TapGesture recognizers contribute link semantics	paired-match	upstream-widget-span-scaling.md#links-across-mixed-reading-directions
+packages/flutter/test/widgets/text_test.dart	745	semantic nodes of offscreen recognizers are marked hidden	paired-match	upstream-widget-span-scaling.md#offscreen-link-reveal

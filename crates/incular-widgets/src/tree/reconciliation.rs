@@ -3220,7 +3220,7 @@ impl WidgetTree {
                     }
                     if let Some(parts) = self.paragraph_semantic_nodes.remove(&id) {
                         for part in parts {
-                            self.paragraph_semantic_gestures.remove(&part);
+                            self.paragraph_semantic_targets.remove(&part);
                             let _ = self.semantics.remove(part);
                         }
                     }

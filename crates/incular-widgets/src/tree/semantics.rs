@@ -384,7 +384,7 @@ impl WidgetTree {
                 }
             }
             self.semantics.set_root(None);
-            self.paragraph_semantic_gestures.clear();
+            self.paragraph_semantic_targets.clear();
             self.semantic_point_order.clear();
             // Marks recorded while the graph is released are not kept up to
             // date, so the next pass collects everything.
@@ -1079,7 +1079,7 @@ impl WidgetTree {
             }
             if let Some(node) = self.semantics.remove(id) {
                 self.semantic_point_order.remove(&Some(id));
-                self.paragraph_semantic_gestures.remove(&id);
+                self.paragraph_semantic_targets.remove(&id);
                 removed_any = true;
                 detached.extend(node.children);
             }
@@ -3430,13 +3430,22 @@ impl WidgetTree {
         action: &SemanticAction,
     ) -> Option<SemanticNodeId> {
         if let Some(paint_order) = self.semantic_point_order.get(&parent) {
-            return paint_order.iter().rev().find_map(|&(_, child)| {
-                self.semantic_action_in_subtree(child, position, action)
-            }).or_else(|| {
-                // Literal text spans have no render children in paint order.
-                children.iter().rev().filter(|id| self.paragraph_semantic_gestures.contains_key(id))
-                    .find_map(|&child| self.semantic_action_in_subtree(child, position, action))
-            });
+            return paint_order
+                .iter()
+                .rev()
+                .find_map(|&(_, child)| self.semantic_action_in_subtree(child, position, action))
+                .or_else(|| {
+                    // Literal text spans have no render children in paint order.
+                    children
+                        .iter()
+                        .rev()
+                        .filter(|id| {
+                            self.paragraph_semantic_targets
+                                .get(id)
+                                .is_some_and(|(_, gesture)| gesture.is_some())
+                        })
+                        .find_map(|&child| self.semantic_action_in_subtree(child, position, action))
+                });
         }
         children.iter().rev().find_map(|&child| {
             self.semantic_action_in_subtree(child, position, action)

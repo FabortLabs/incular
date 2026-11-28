@@ -44,3 +44,13 @@ direction, rather than the containing paragraph's LTR direction. The Tap
 recognizer exposes an accessible link and the LongPress recognizer exposes
 long press without assigning link role. The plain "click me" rich-text
 fixture exposes a single link. The 16 focused native cases passed.
+
+## Offscreen link reveal
+
+Pinned `widgets/text_test.dart:745` passes. The native runtime mounts the
+original 200 px text and blank lines in a single-child scroll viewport.
+The visible text remains announced; the offscreen link retains its
+label, link role and activation but is marked hidden. An accessibility
+ShowOnScreen request reveals the fragment's own rectangle, not the
+larger paragraph, and updates the same node to visible after scrolling.
+The new case and 17 adjacent runtime text and viewport tests passed.

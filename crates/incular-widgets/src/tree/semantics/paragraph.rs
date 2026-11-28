@@ -84,16 +84,63 @@ impl WidgetTree {
         node: SemanticNodeId,
         action: SemanticActionKind,
     ) -> Option<TextSpanGesture> {
-        let (owner, gesture) = self.paragraph_semantic_gestures.get(&node)?;
+        let (owner, gesture) = self.paragraph_semantic_targets.get(&node)?;
         (self.semantics.node(node)?.actions.contains(&action)
             && !self.pointer_actions_blocked(*owner))
-            .then(|| gesture.clone())
+        .then(|| gesture.clone())
+        .flatten()
+    }
+
+    /// Reveals an independently announced fragment, rather than the
+    /// entire paragraph (which may already extend through the viewport).
+    #[doc(hidden)]
+    pub fn semantic_show_paragraph_fragment_on_screen(&self, node: SemanticNodeId) -> bool {
+        let Some(((owner, _), fragment)) = self
+            .paragraph_semantic_targets
+            .get(&node)
+            .zip(self.semantics.node(node))
+        else {
+            return false;
+        };
+        fragment.state.implicit_show_on_screen
+            && self.reveal_semantic_bounds(*owner, fragment.bounds)
+    }
+
+    fn paragraph_ancestor_paint_clip(&self, paragraph: ElementId) -> Option<Rect> {
+        let mut ancestor = self.parent(paragraph);
+        let mut visible: Option<Rect> = None;
+        while let Some(owner) = ancestor {
+            let entry = self.elements.get(owner.0)?;
+            let render = self.renders.get(entry.render.0)?;
+            let kind = render.object.kind();
+            let clip = match kind {
+                RenderKind::Scroll { clip_behavior, .. } if *clip_behavior != Clip::None => {
+                    Some(Rect::from_origin_size(Offset::ZERO, render.size))
+                }
+                RenderKind::SliverViewport { config } if config.clip_behavior != Clip::None => {
+                    Some(Rect::from_origin_size(Offset::ZERO, render.size))
+                }
+                _ => render
+                    .object
+                    .layers
+                    .approximate_box_paint_clip(kind, render.size),
+            };
+            if let Some(clip) = clip {
+                let world = self.render_world_transform(entry.render);
+                let bounds = world.transform_rect_bbox(clip);
+                visible = Some(visible.map_or(bounds, |outer| {
+                    outer.intersection(bounds).unwrap_or_default()
+                }));
+            }
+            ancestor = entry.parent;
+        }
+        visible
     }
 
     fn take_paragraph_semantic_parts(&mut self, paragraph: ElementId) -> Vec<SemanticNodeId> {
         let parts = self.paragraph_semantic_nodes.remove(&paragraph).unwrap_or_default();
         for id in &parts {
-            self.paragraph_semantic_gestures.remove(id);
+            self.paragraph_semantic_targets.remove(id);
         }
         parts
     }
@@ -252,6 +299,8 @@ impl WidgetTree {
         child_ids.clear();
         let mut old = self.take_paragraph_semantic_parts(paragraph).into_iter();
         let actions_blocked = self.pointer_actions_blocked(paragraph);
+        let paint_clip = self.paragraph_ancestor_paint_clip(paragraph);
+        let implicit_show_on_screen = self.has_scroll_ancestor(paragraph);
         let mut current = Vec::new();
         let mut current_direction = direction;
         for part in parts.iter() {
@@ -287,6 +336,8 @@ impl WidgetTree {
             if actions_blocked && let Some(action) = action {
                 blocked_user_actions.add(action);
             }
+            let bounds = world.transform_rect_bbox(bounds);
+            let hidden = paint_clip.is_some_and(|clip| !semantic_clip_overlaps(clip, bounds));
             let node = SemanticNode {
                 id: parent,
                 role: if gesture.as_ref().is_some_and(|gesture| {
@@ -299,8 +350,10 @@ impl WidgetTree {
                 label: Some(label.clone()),
                 value: None,
                 description: None,
-                bounds: world.transform_rect_bbox(bounds),
+                bounds,
                 state: SemanticState {
+                    hidden,
+                    implicit_show_on_screen,
                     identifier: identifier.clone(),
                     text_attributes: attributes.clone(),
                     text_direction: Some(fragment_direction),
@@ -316,9 +369,8 @@ impl WidgetTree {
             } else {
                 self.semantics.insert(node)
             };
-            if let Some(gesture) = gesture {
-                self.paragraph_semantic_gestures.insert(id, (paragraph, gesture.clone()));
-            }
+            self.paragraph_semantic_targets
+                .insert(id, (paragraph, gesture.clone()));
             current.push(id);
             child_ids.push(id);
         }
