@@ -387,3 +387,13 @@ and cites Flutter issue #87536. Neither the fixture nor its skip gate
 was modified. These are inventoried but do not add paired coverage.
 The three enabled registrations in this file retain their independent
 behavior comparisons, including real line boxes and caret affinities.
+
+## Registered but disabled originals
+
+The pinned Flutter runner selected both remaining registrations in
+`painting/text_painter_test.dart` and explicitly reported both skipped.
+The full-strength Devanagari caret case at line 397 is disabled upstream;
+the separate piecewise caret case is already paired. The capped
+paragraph intrinsic-dimensions case at line 1007 is also disabled.
+Its width-dependent minimum is not claimed as a match. The audit now
+accounts for all 66 registrations: 64 paired and two reference skips.

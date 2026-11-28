@@ -224,11 +224,11 @@ import sys
 expected = Counter(sys.argv[1:])
 reported = []
 for line in Path("result.log").read_text(encoding="utf-8").splitlines():
-    match = re.fullmatch(r"\d+:\d+ \+\d+: (.+)", line)
+    match = re.fullmatch(r"\d+:\d+ \+\d+(?: ~\d+)?: (.+)", line)
     if not match:
         continue
     name = match[1]
-    if name.startswith("loading ") or name == "All tests passed!":
+    if name.startswith("loading ") or name in {"All tests passed!", "All tests skipped."}:
         continue
     # Expanded reporting prefixes group lifecycle hooks with the group path.
     # A requested test whose literal name ends this way still counts.

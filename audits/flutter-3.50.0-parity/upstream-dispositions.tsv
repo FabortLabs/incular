@@ -5075,3 +5075,5 @@ packages/flutter/test/widgets/text_test.dart	1370	WidgetSpans with no semantic i
 packages/flutter/test/widgets/text_test.dart	1437	WidgetSpans with no semantic information are elided from semantics - case 2	paired-match	upstream-widget-span-scaling.md#inline-semantics-elision
 packages/flutter/test/widgets/text_test.dart	1491	WidgetSpans with no semantic information are elided from semantics - case 3	paired-match	upstream-widget-span-scaling.md#inline-semantics-elision
 packages/flutter/test/widgets/text_test.dart	1551	WidgetSpans with no semantic information are elided from semantics - case 4	paired-match	upstream-widget-span-scaling.md#inline-semantics-elision
+packages/flutter/test/painting/text_painter_test.dart	397	TextPainter caret Devanagari test, full strength	reference-skipped	upstream-text-painter.md#registered-but-disabled-originals
+packages/flutter/test/painting/text_painter_test.dart	1007	TextPainter intrinsic dimensions	reference-skipped	upstream-text-painter.md#registered-but-disabled-originals
