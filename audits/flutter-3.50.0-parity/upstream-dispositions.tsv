@@ -4937,3 +4937,4 @@ packages/flutter/test/widgets/selectable_region_test.dart	3186	right-click mouse
 packages/flutter/test/widgets/selectable_region_test.dart	3272	right-click mouse at the same position as previous right-click toggles the context menu on macOS	paired-match	upstream-selectable-apple-secondary.md
 packages/flutter/test/widgets/selectable_region_test.dart	3380	right-click mouse shows the context menu at position on Android, Fuchsia, and Windows	paired-match	upstream-selectable-nonapple-secondary.md
 packages/flutter/test/widgets/selectable_region_test.dart	3508	right-click mouse toggles the context menu on Linux	paired-match	upstream-selectable-nonapple-secondary.md
+packages/flutter/test/widgets/selectable_region_test.dart	3026	single tap on the previous selection toggles the toolbar on iOS	paired-match	upstream-selectable-ios-toolbar-toggle.md

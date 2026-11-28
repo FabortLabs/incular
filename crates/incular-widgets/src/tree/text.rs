@@ -1966,6 +1966,28 @@ impl WidgetTree {
         })
     }
 
+    /// Tests the view-space bounds of a region's current visual selection.
+    #[doc(hidden)]
+    pub fn selectable_region_selection_contains(&self, label: ElementId, point: Offset) -> bool {
+        let Some(area) = self.selection_area_ancestor(label) else {
+            return false;
+        };
+        let Some(controller) = self.selection_area_controller(area) else {
+            return false;
+        };
+        let Some(render) = self.render_id(area) else {
+            return false;
+        };
+        let transform = self.render_world_transform(render);
+        controller.selection_geometry().selection_rects.into_iter().any(|rect| {
+            let bounds = transform.transform_rect_bbox(rect);
+            point.x >= bounds.origin.x
+                && point.x < bounds.origin.x + bounds.size.width
+                && point.y >= bounds.origin.y
+                && point.y < bounds.origin.y + bounds.size.height
+        })
+    }
+
     pub(super) fn selectable_text_word_at(
         &self,
         id: ElementId,

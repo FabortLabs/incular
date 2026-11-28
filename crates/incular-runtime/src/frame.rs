@@ -362,6 +362,8 @@ pub struct Runtime {
     /// builder) cannot move the active text input client on Down.
     pending_mobile_text_touch: Option<text_gestures::PendingMobileTextTouch>,
     pub(crate) captured_selectable_text: Option<ElementId>,
+    // A transient may close on pointer down before a region's iOS tap is accepted.
+    selectable_tap_menu_was_showing: bool,
     selection_gesture_status: Option<incular_widgets::SelectableRegionSelectionStatusNotifier>,
     selectable_mouse_taps: Option<text_gestures::SelectableMouseTapRun>,
     pub(crate) secondary_text_press: Option<text_gestures::SecondaryTextPress>,
@@ -671,6 +673,7 @@ impl Runtime {
             captured_text_field: None,
             pending_mobile_text_touch: None,
             captured_selectable_text: None,
+            selectable_tap_menu_was_showing: false,
             selection_gesture_status: None,
             selectable_mouse_taps: None,
             secondary_text_press: None,
@@ -2938,6 +2941,12 @@ impl Runtime {
                 || (self.text_shortcut_platform == TextShortcutPlatform::Ios
                     && matches!(kind, PointerDeviceKind::Touch | PointerDeviceKind::Unknown)))
             && self.text_menu_open_at(position);
+        let selectable_tap_menu_was_showing = text_menu_was_showing
+            || (phase == PointerPhase::Down
+                && self.text_shortcut_platform == TextShortcutPlatform::Ios
+                && kind == PointerDeviceKind::Mouse
+                && button == Some(PRIMARY_POINTER_BUTTON)
+                && self.text_menu_open_at(position));
         // A press on the focused field's handle is part of that field, so it
         // does not dismiss the field's toolbar.
         let on_text_handle =
@@ -3197,6 +3206,7 @@ impl Runtime {
                 if let Some(label) = selectable_target {
                     self.set_focus(Some(label));
                     self.captured_selectable_text = Some(label);
+                    self.selectable_tap_menu_was_showing = selectable_tap_menu_was_showing;
                     if self.selectable_text_primary_down(label, position, kind, device) {
                         if touch {
                             self.text_long_press_begin(
@@ -3398,7 +3408,14 @@ impl Runtime {
                     self.text_field_primary_up(position, kind, was_long_press);
                 }
                 if let Some(label) = self.captured_selectable_text.take() {
-                    self.selectable_text_primary_up(label, position, kind, pending_label_tap);
+                    let was_showing = std::mem::take(&mut self.selectable_tap_menu_was_showing);
+                    self.selectable_text_primary_up(
+                        label,
+                        position,
+                        kind,
+                        pending_label_tap,
+                        was_showing,
+                    );
                 }
                 self.finalize_selectable_gesture();
                 let pressed = self.pressed_button.take();

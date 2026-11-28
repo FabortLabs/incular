@@ -1635,3 +1635,56 @@ fn non_apple_secondary_click_uses_the_platform_toolbar_and_collapse_rules() {
         assert!(!toolbar(&scene));
     }
 }
+
+#[test]
+fn ios_tapping_an_existing_selection_toggles_the_toolbar_without_collapsing() {
+    use incular_core::PointerDeviceKind::Touch;
+    use incular_text::TextSelection;
+    use incular_widgets::{Column, ContextMenuButtonType as Button, SelectableRegion, SizedBox};
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+
+    let items = Rc::new(RefCell::new(Vec::new()));
+    let region = SelectableRegion::new(Column::new([
+        Widget::from(Text::new("How are you?")).with_key("first"),
+        Text::new("Good, and you?").into(),
+        Text::new("Fine, thank you.").into(),
+    ]))
+    .context_menu_builder({
+        let items = Rc::clone(&items);
+        move |_, menu| {
+            *items.borrow_mut() = menu.button_items.iter().map(|item| item.button_type()).collect();
+            Widget::from(SizedBox::shrink()).with_key("toolbar")
+        }
+    });
+    let mut scene = ParagraphScene::new(TextShortcutPlatform::Ios, region);
+    let toolbar = |scene: &ParagraphScene| {
+        scene.runtime.tree().element_with_key(&"toolbar".into()).is_some()
+    };
+    let inside = scene.offset_of("first", 2);
+    assert!(!toolbar(&scene));
+    scene.pointer(Touch, PointerPhase::Down, inside);
+    scene.now += Duration::from_millis(484);
+    scene.frame();
+    scene.pointer(Touch, PointerPhase::Up, inside);
+    scene.frame();
+    assert_eq!(scene.selection_of("first"), TextSelection::new(0, 3));
+    assert!(toolbar(&scene));
+    assert!(items.borrow().contains(&Button::Copy));
+    assert!(items.borrow().contains(&Button::SelectAll));
+
+    let tap = |scene: &mut ParagraphScene, point| {
+        scene.pointer(Touch, PointerPhase::Down, point);
+        scene.frame();
+        scene.pointer(Touch, PointerPhase::Up, point);
+        scene.frame();
+    };
+    for expected in [false, true] {
+        tap(&mut scene, inside);
+        assert_eq!(scene.selection_of("first"), TextSelection::new(0, 3));
+        assert_eq!(toolbar(&scene), expected);
+    }
+    let outside = scene.offset_of("first", 9);
+    tap(&mut scene, outside);
+    assert_eq!(scene.selection_of("first"), TextSelection::collapsed(9));
+    assert!(!toolbar(&scene));
+}

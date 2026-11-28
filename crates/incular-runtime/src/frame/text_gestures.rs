@@ -964,15 +964,41 @@ impl Runtime {
         Some(target)
     }
 
+    fn toggle_ios_selection_toolbar_on_tap(
+        &mut self,
+        label: ElementId,
+        point: Offset,
+        was_showing: bool,
+    ) -> bool {
+        if self.text_shortcut_platform != TextShortcutPlatform::Ios
+            || !self.tree.selectable_region_selection_contains(label, point)
+        {
+            return false;
+        }
+        if let Some(menu) = self.tree.selectable_text_context_menu(label) {
+            if was_showing {
+                menu.hide();
+            } else {
+                self.show_selectable_touch_menu(label, point);
+            }
+            self.frame_requested = true;
+        }
+        true
+    }
+
     pub(super) fn selectable_text_primary_up(
         &mut self,
         label: ElementId,
         position: Offset,
         kind: PointerDeviceKind,
         pending_label_tap: bool,
+        menu_was_showing: bool,
     ) {
         if kind == PointerDeviceKind::Touch && self.defers_single_selectable_tap(kind) {
-            if pending_label_tap && self.tree.selectable_text_set_selection(label, position, false) {
+            if pending_label_tap
+                && !self.toggle_ios_selection_toolbar_on_tap(label, position, menu_was_showing)
+                && self.tree.selectable_text_set_selection(label, position, false)
+            {
                 self.mark_selectable_gesture_changing(label);
             }
             return;
@@ -989,7 +1015,10 @@ impl Runtime {
             self.selectable_mouse_taps = None;
         } else {
             run.last_up = Some(now);
-            if run.deferred && self.tree.selectable_text_set_selection(label, position, false) {
+            if run.deferred
+                && !self.toggle_ios_selection_toolbar_on_tap(label, position, menu_was_showing)
+                && self.tree.selectable_text_set_selection(label, position, false)
+            {
                 self.mark_selectable_gesture_changing(label);
             }
         }
@@ -2033,6 +2062,13 @@ impl Runtime {
         )
     }
 
+    fn show_selectable_touch_menu(&mut self, label: ElementId, position: Offset) {
+        if let Some(menu) = self.tree.selectable_text_context_menu(label) {
+            let items = self.selectable_text_context_menu_items(label);
+            menu.show(TextSelectionToolbarAnchors::at(position), items);
+        }
+    }
+
     /// `onSingleLongTapEnd` and `_handleTouchLongPressEnd`: a started long
     /// press shows the context menu, for touch and stylus on text fields.
     pub(super) fn text_long_press_end(&mut self, position: Offset) {
@@ -2061,12 +2097,7 @@ impl Runtime {
                     self.show_text_field_touch_menu(field, position);
                 }
             }
-            LongPressTarget::Label(label) => {
-                if let Some(menu) = self.tree.selectable_text_context_menu(label) {
-                    let items = self.selectable_text_context_menu_items(label);
-                    menu.show(TextSelectionToolbarAnchors::at(position), items);
-                }
-            }
+            LongPressTarget::Label(label) => self.show_selectable_touch_menu(label, position),
         }
         self.frame_requested = true;
     }
