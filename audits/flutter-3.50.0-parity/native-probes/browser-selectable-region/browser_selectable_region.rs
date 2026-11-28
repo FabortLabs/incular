@@ -13,6 +13,8 @@ use incular_widgets::{
 use std::{cell::Cell, rc::Rc};
 use wasm_bindgen::{JsCast, closure::Closure, prelude::*};
 
+mod route_focus;
+
 fn view_size() -> Constraints {
     Constraints::tight(Size::new(800., 600.))
 }
@@ -84,7 +86,8 @@ pub async fn observation() -> String {
     browser_touch_taps();
     browser_handle_drag();
     paragraph_device_ratio();
-    "Outside contact, DOM menu, mobile fallback, touch selection, Fuchsia handles, and paragraph DPI matched".into()
+    route_focus::check();
+    "Outside contact, DOM menu, mobile fallback, touch selection, Fuchsia handles, paragraph DPI, and default web route focus matched".into()
 }
 
 async fn browser_menu() {

@@ -17,7 +17,7 @@ import json
 import sys
 from pathlib import Path
 
-names = ["incular_config", "incular_core", "incular_platform", "incular_runtime", "incular_text", "incular_widgets", "js_sys", "wasm_bindgen", "wasm_bindgen_futures", "web_sys"]
+names = ["incular_config", "incular_core", "incular_navigation", "incular_platform", "incular_runtime", "incular_text", "incular_widgets", "js_sys", "wasm_bindgen", "wasm_bindgen_futures", "web_sys"]
 libraries = {}
 paths = set()
 for line in Path(sys.argv[1]).read_text().splitlines():
@@ -34,10 +34,10 @@ for name in names:
 print(*sorted(paths), sep="\n")
 PY
 )
-(( ${#artifacts[@]} >= 11 ))
+(( ${#artifacts[@]} >= 12 ))
 args=()
-for library in "${artifacts[@]:0:10}"; do args+=(--extern "$library"); done
-for directory in "${artifacts[@]:10}"; do args+=(-L "dependency=$directory"); done
+for library in "${artifacts[@]:0:11}"; do args+=(--extern "$library"); done
+for directory in "${artifacts[@]:11}"; do args+=(-L "dependency=$directory"); done
 CARGO_MANIFEST_DIR="$here" CARGO_PKG_NAME=browser_selectable_region_probe CARGO_PKG_VERSION=0.1.0 \
   rustc --edition 2024 --crate-type cdylib --target wasm32-unknown-unknown \
   -C debuginfo=0 -C opt-level=1 "${args[@]}" \
