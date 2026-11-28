@@ -93,3 +93,12 @@ The compositor no longer inflates empty source bounds or emits a
 PushDropShadow/PopEffect pair for them, though it keeps retained IDs
 and still visits ordinary children. The comparison targets effective
 compositing, not native layer class names or the look of the shadow.
+
+## Detached mouse annotation updates
+
+Pinned :609 replaces opacity and all three callbacks before attaching
+the render mouse region. The native region descriptor accepts the same
+updates with no owner and no events. After mounting two overlapping
+regions, the updated nonopaque region lets the lower region enter and
+delivers only its replacement enter/hover/exit handlers. The old
+closures never run. All ten focused native mouse-region regressions passed.

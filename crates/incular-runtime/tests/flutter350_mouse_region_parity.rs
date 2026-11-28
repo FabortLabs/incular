@@ -357,3 +357,36 @@ fn editable_cursor_override_then_default_wins_over_a_hovered_ancestor() {
     update(&mut runtime, build(Some(MouseCursor::Defer)));
     assert_eq!(runtime.effective_mouse_cursor(), MouseCursor::NotAllowed);
 }
+
+#[test]
+fn detached_mouse_region_can_replace_callbacks_and_opacity_before_mounting() {
+    let log = PaintLog::default();
+    let track = |action| {
+        let log = log.clone();
+        move |_| log.borrow_mut().push(action)
+    };
+    // No runtime, render arena or mouse-tracker owner exists yet.
+    let detached = MouseRegion::new(SizedBox::square(20.))
+        .on_enter(track("discarded enter"))
+        .on_hover(track("discarded hover"))
+        .on_exit(track("discarded exit"));
+    let detached = detached
+        .opaque(false)
+        .on_enter(track("new enter"))
+        .on_hover(track("new hover"))
+        .on_exit(track("new exit"));
+    assert!(log.take().is_empty());
+
+    let bottom = MouseRegion::new(SizedBox::square(20.)).on_enter(track("lower enter"));
+    let mut runtime =
+        Runtime::new(Stack::new([top_left(bottom), top_left(detached)]).into()).unwrap();
+    frame(&mut runtime);
+    assert!(log.take().is_empty());
+    connect_mouse(&mut runtime, Offset::new(40., 40.));
+    move_mouse(&mut runtime, 5., 5.);
+    let mut inside = log.take();
+    inside.sort_unstable();
+    assert_eq!(inside, ["lower enter", "new enter", "new hover"]);
+    move_mouse(&mut runtime, 40., 40.);
+    assert_eq!(log.take(), ["new exit"]);
+}

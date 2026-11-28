@@ -4690,3 +4690,4 @@ packages/flutter/test/rendering/proxy_box_test.dart	167	RenderRepaintBoundary ca
 packages/flutter/test/rendering/proxy_box_test.dart	258	RenderRepaintBoundary can capture images of itself synchronously	paired-match	upstream-repaint-boundary-capture.md
 packages/flutter/test/painting/text_style_test.dart	305	TextStyle with text direction	paired-match	upstream-paragraph-style.md
 packages/flutter/test/painting/text_style_test.dart	606	TextStyle strut textScaler	paired-match	upstream-paragraph-style.md
+packages/flutter/test/rendering/proxy_box_test.dart	609	RenderMouseRegion can change properties when detached	paired-match	upstream-render-proxies.md#detached-mouse-annotation-updates
