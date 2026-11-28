@@ -2294,3 +2294,60 @@ fn selection_toolbar_buttons_copy_or_select_all_from_actual_taps() {
         }
     }
 }
+
+#[test]
+fn selection_listener_reports_widget_span_offsets_in_both_directions() {
+    use incular_widgets::{
+        Column, SelectedContentRange, SelectionListener, SelectionListenerNotifier, SelectionStatus,
+    };
+
+    let notifier = SelectionListenerNotifier::new();
+    let span = TextSpan::new("Hello world, ").child(WidgetSpan::new(1));
+    let rich = RichParagraph::new(RichText::new(span)).child(
+        1,
+        Widget::from(Text::new("how are you today.")).with_key("inline"),
+    );
+    let mut scene = ParagraphScene::new(
+        TextShortcutPlatform::Linux,
+        SelectionListener::new(
+            notifier.clone(),
+            Column::new([Widget::from(rich).with_key("outer")]),
+        ),
+    );
+    let check = |from, to| {
+        let selection = notifier.selection();
+        assert_eq!(selection.range, Some(SelectedContentRange::new(from, to)));
+        assert_eq!(
+            selection.status,
+            if from == to { SelectionStatus::Collapsed } else { SelectionStatus::Uncollapsed },
+        );
+    };
+
+    let start = scene.offset_of("outer", 0);
+    scene.mouse(PointerPhase::Down, start);
+    for (key, byte, to) in [("outer", 1, 1), ("outer", 10, 10), ("inline", 10, 23)] {
+        let point = scene.offset_of(key, byte);
+        scene.mouse(PointerPhase::Move, point);
+        scene.frame();
+        check(0, to);
+    }
+    let end = scene.offset_of("inline", 10);
+    scene.mouse(PointerPhase::Up, end);
+    scene.frame();
+    check(0, 23);
+
+    let point = scene.offset_of("inline", 3);
+    scene.finish_click(point);
+    check(16, 16);
+    scene.now += std::time::Duration::from_millis(301);
+    let point = scene.offset_of("inline", 4);
+    scene.mouse(PointerPhase::Down, point);
+    scene.mouse(PointerPhase::Move, start);
+    scene.frame();
+    check(17, 0);
+    scene.mouse(PointerPhase::Up, start);
+    scene.frame();
+    check(17, 0);
+    scene.finish_click(start);
+    check(0, 0);
+}

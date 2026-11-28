@@ -4951,3 +4951,4 @@ packages/flutter/test/widgets/selectable_region_test.dart	5819	can clear selecti
 packages/flutter/test/widgets/selectable_region_test.dart	4636	can select all from toolbar	paired-match	upstream-selectable-toolbar-commands.md
 packages/flutter/test/widgets/selectable_region_test.dart	4680	can copy from toolbar	paired-match	upstream-selectable-toolbar-commands.md
 packages/flutter/test/widgets/selectable_region_test.dart	5468	can hide context menu with DismissIntent	paired-match	upstream-selectable-toolbar-commands.md
+packages/flutter/test/widgets/selectable_region_test.dart	5939	SelectionListener onSelectionChanged is accurate with WidgetSpans	paired-match	upstream-selectable-widgetspan-listener.md
