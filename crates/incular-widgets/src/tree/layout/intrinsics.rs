@@ -96,6 +96,30 @@ impl WidgetTree {
         if cross.is_nan() || cross < 0. {
             return None;
         }
+        // A newly registered font can change any descendant measurement.
+        // Bypass old entries until the font refresh invalidates the tree.
+        if self.has_pending_application_fonts() {
+            return self.compute_dry_intrinsic_extent(id, axis, kind, cross);
+        }
+        let extent = if cross == 0. { 0 } else { cross.to_bits() };
+        let key = (axis, matches!(kind, IntrinsicKind::Max), extent);
+        if let Some(value) = self.intrinsic_extent_cache.borrow()
+            .get(&id).and_then(|items| items.get(&key)).copied()
+        {
+            return Some(value);
+        }
+        let value = self.compute_dry_intrinsic_extent(id, axis, kind, cross)?;
+        self.intrinsic_extent_cache.borrow_mut().entry(id).or_default().insert(key, value);
+        Some(value)
+    }
+
+    fn compute_dry_intrinsic_extent(
+        &self,
+        id: RenderObjectId,
+        axis: Axis,
+        kind: IntrinsicKind,
+        cross: f32,
+    ) -> Option<f32> {
         let node = self.renders.get(id.0)?;
         let query_child = |axis, kind, cross| match node.children.first() {
             Some(&child) => {

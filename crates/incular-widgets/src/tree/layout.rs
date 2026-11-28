@@ -1249,11 +1249,15 @@ impl WidgetTree {
         } else {
             self.diagnostics.dirty_queue_insertions += 1;
         }
+        let needs_layout = flags.contains(DirtyFlags::LAYOUT);
         let mut current = Some(id);
         while let Some(render) = current {
+            if needs_layout {
+                self.intrinsic_extent_cache.get_mut().remove(&render);
+            }
             let node = self.render_live_mut(render, "dirty propagation render must remain live");
             node.dirty.insert(flags);
-            current = if propagate_layout && flags.contains(DirtyFlags::LAYOUT) {
+            current = if propagate_layout && needs_layout {
                 node.parent
             } else {
                 None

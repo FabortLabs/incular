@@ -3247,6 +3247,7 @@ impl WidgetTree {
                     #[cfg(debug_assertions)]
                     self.forget_flex_overflow(render_id);
                     self.forget_explicit_scrollbar(render_id);
+                    self.intrinsic_extent_cache.get_mut().remove(&render_id);
                     if let Some(render) = self.renders.remove(render_id.0) {
                         render.object.layers.remove(&mut self.compositor);
                     }
@@ -3515,6 +3516,15 @@ impl WidgetTree {
             changed
         };
         if children_changed {
+            // Descendant insertions/removals change dry results even before
+            // the next layout pass (including lazy and global-key moves).
+            if !self.intrinsic_extent_cache.get_mut().is_empty() {
+                let mut current = Some(render);
+                while let Some(id) = current {
+                    self.intrinsic_extent_cache.get_mut().remove(&id);
+                    current = self.renders.get(id.0).and_then(|node| node.parent);
+                }
+            }
             if self
                 .hosted_focus_nodes
                 .as_ref()
