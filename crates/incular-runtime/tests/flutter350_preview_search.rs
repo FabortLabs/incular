@@ -258,3 +258,150 @@ fn empty_and_populated_search_geometry_preserves_editor_at_narrow_toolbar_widths
         assert!(!scene.has_key(CLEAR));
     }
 }
+
+#[test]
+fn empty_preview_toolbar_stays_usable_and_keeps_search_focus_at_every_reference_width() {
+    use std::cell::Cell;
+
+    use incular_controls::widget_previews::{PreviewLayout, PreviewToolbar};
+    use incular_core::{Rect, ValueNotifier};
+    use incular_widgets::widget_previews::{
+        PreviewGallery,
+        file_filter::{PreviewFileFilter, PreviewPathStyle},
+    };
+
+    let search = PreviewSearch::default();
+    let focus = FocusNode::new();
+    let picker = PreviewSearchControls::new(search.clone()).focus_node(focus.clone());
+    let layout = ValueNotifier::new(PreviewLayout::default());
+    let inspector = ValueNotifier::new(false);
+    let restart_count = Rc::new(Cell::new(0));
+    let filter = PreviewFileFilter::<()>::new(PreviewPathStyle::Posix, true, Some(true), []);
+    let preference_writes = Rc::new(RefCell::new(Vec::new()));
+    let toolbar = PreviewToolbar::new(picker, layout.clone(), inspector.clone(), {
+        let restart_count = restart_count.clone();
+        move || restart_count.set(restart_count.get() + 1)
+    })
+    .file_filter(
+        filter.clone(),
+        {
+            let writes = preference_writes.clone();
+            move |key, value| {
+                writes.borrow_mut().push((key, value));
+                Ok::<_, ()>(())
+            }
+        },
+        |()| panic!("the in-memory preference store always accepts writes"),
+    );
+    let root = Directionality::new(
+        TextDirection::Ltr,
+        Column::new([
+            Widget::from(PreviewGallery::new(
+                [],
+                "https://docs.flutter.dev/tools/widget-previewer",
+            )),
+            toolbar.into(),
+        ]),
+    );
+    let mut runtime = Runtime::new(root.into()).unwrap();
+    runtime.set_platform_semantics_enabled(true);
+    let fit = |runtime: &Runtime, width, keys: &[&str]| {
+        let mut rectangles = Vec::<Rect>::new();
+        for key in keys {
+            let id = runtime
+                .tree()
+                .element_with_key(&(*key).into())
+                .unwrap_or_else(|| panic!("did not mount {key} at width {width}"));
+            let rect = runtime.tree().element_bounds(id).unwrap();
+            assert!(rect.size.width > 0. && rect.size.height > 0.);
+            assert!(
+                rect.origin.x >= 0. && rect.origin.x + rect.size.width <= width,
+                "{key} exceeds the window at {width}: {rect:?}"
+            );
+            assert!(rect.origin.y >= 0. && rect.origin.y + rect.size.height <= 800.);
+            assert!(
+                rectangles.iter().all(|other| !other.intersects(rect)),
+                "{key} overlaps another toolbar control at width {width}"
+            );
+            rectangles.push(rect);
+        }
+        rectangles
+    };
+    let frame = |runtime: &mut Runtime, width| {
+        runtime
+            .run_frame(Constraints::tight(Size::new(width, 800.)))
+            .unwrap();
+    };
+    let tap = |runtime: &mut Runtime, key: &str| {
+        let id = runtime.tree().element_with_key(&key.into()).unwrap();
+        let rect = runtime.tree().element_bounds(id).unwrap();
+        let position = rect.origin + Offset::new(rect.size.width / 2., rect.size.height / 2.);
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let _ = runtime.handle_input(InputEvent::Pointer { position, phase });
+        }
+    };
+
+    frame(&mut runtime, 250.);
+    tap(&mut runtime, EDITOR);
+    let editor = runtime.tree().element_with_key(&EDITOR.into()).unwrap();
+    assert!(focus.has_focus());
+    for width in [250., 300., 350., 400., 520., 560., 250.] {
+        frame(&mut runtime, width);
+        fit(
+            &runtime,
+            width,
+            &[
+                "preview.layout.selector",
+                "preview.filter.selected-file",
+                "preview.search.controls",
+                "preview.inspector.toggle",
+                "preview.restart.host",
+            ],
+        );
+        assert!(
+            fit(&runtime, width, &["preview.search.field", FILTERS])[0]
+                .size
+                .width
+                >= 80.
+        );
+        assert_eq!(
+            runtime.tree().element_with_key(&EDITOR.into()),
+            Some(editor)
+        );
+        assert!(focus.has_focus(), "search focus dropped at width {width}");
+        let _ = runtime.handle_input(InputEvent::Text("test query".to_owned()));
+        frame(&mut runtime, width);
+        assert_eq!(search.query(), "test query");
+        fit(&runtime, width, &["preview.search.icon", CLEAR, FILTERS]);
+        tap(&mut runtime, CLEAR);
+        frame(&mut runtime, width);
+        assert!(search.query().is_empty());
+    }
+    filter.set_editor_available(false);
+    frame(&mut runtime, 250.);
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&"preview.filter.selected-file".into())
+            .is_none()
+    );
+    assert!(focus.has_focus());
+    assert_eq!(
+        runtime.tree().element_with_key(&EDITOR.into()),
+        Some(editor)
+    );
+
+    filter.set_editor_available(true);
+    frame(&mut runtime, 250.);
+    tap(&mut runtime, "preview.filter.selected-file");
+    assert_eq!(
+        preference_writes.borrow().as_slice(),
+        [("filterBySelectedFile", false)]
+    );
+    tap(&mut runtime, "preview.layout.list");
+    assert_eq!(layout.value(), PreviewLayout::List);
+    tap(&mut runtime, "preview.inspector.toggle");
+    assert!(inspector.value());
+    tap(&mut runtime, "preview.restart.host");
+    assert_eq!(restart_count.get(), 1);
+}

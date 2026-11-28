@@ -455,3 +455,137 @@ impl From<PreviewCardControls> for Widget {
         .into()
     }
 }
+
+/// Layout mode selected by the widget preview toolbar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PreviewLayout {
+    #[default]
+    Grid,
+    List,
+}
+
+type FileFilterControl = (Widget, std::rc::Rc<dyn Fn() -> bool>);
+
+/// Controls for the entire preview host, including its empty state. The host
+/// uses the shared layout and inspector values to render its preview pane.
+#[derive(Clone)]
+pub struct PreviewToolbar {
+    search: PreviewSearchControls,
+    layout: ValueNotifier<PreviewLayout>,
+    inspector_visible: ValueNotifier<bool>,
+    restart: std::rc::Rc<dyn Fn()>,
+    file_filter: Option<FileFilterControl>,
+}
+
+impl PreviewToolbar {
+    #[must_use]
+    pub fn new(
+        search: PreviewSearchControls,
+        layout: ValueNotifier<PreviewLayout>,
+        inspector_visible: ValueNotifier<bool>,
+        restart: impl Fn() + 'static,
+    ) -> Self {
+        Self {
+            search,
+            layout,
+            inspector_visible,
+            restart: std::rc::Rc::new(restart),
+            file_filter: None,
+        }
+    }
+
+    /// Installs the selected-file control only while an Editor service is
+    /// available. Hiding it must not remove or defocus the search field.
+    #[must_use]
+    pub fn file_filter<T: 'static, E: 'static>(
+        mut self,
+        filter: incular_widgets::widget_previews::file_filter::PreviewFileFilter<T>,
+        persist: impl Fn(&'static str, bool) -> Result<(), E> + 'static,
+        on_error: impl Fn(E) + 'static,
+    ) -> Self {
+        let visibility = filter.clone();
+        self.file_filter = Some((
+            preview_file_filter_toggle(filter, persist, on_error),
+            std::rc::Rc::new(move || visibility.toggle_visible()),
+        ));
+        self
+    }
+}
+
+impl From<PreviewToolbar> for Widget {
+    fn from(toolbar: PreviewToolbar) -> Self {
+        use incular_config::EdgeInsets;
+        use incular_widgets::{LayoutBuilder, Padding, Semantics};
+
+        let search = Widget::from(toolbar.search);
+        let layout = Builder::new(move |_| {
+            let selected = toolbar.layout.value();
+            let make = |label, mode| {
+                let layout = toolbar.layout.clone();
+                let has_mode = selected == mode;
+                let button = Button::new(label)
+                    .variant(if has_mode {
+                        ButtonVariant::Default
+                    } else {
+                        ButtonVariant::Ghost
+                    })
+                    .on_click(move || {
+                        layout.set_value(mode);
+                    });
+                Widget::from(Semantics::new(button).selected(has_mode))
+            };
+            Wrap::new([
+                make("Grid", PreviewLayout::Grid).with_key("preview.layout.grid"),
+                make("List", PreviewLayout::List).with_key("preview.layout.list"),
+            ])
+            .spacing(2.)
+            .run_spacing(8.)
+            .into()
+        });
+        let inspector = Builder::new(move |_| {
+            let selected = toolbar.inspector_visible.value();
+            let visible = toolbar.inspector_visible.clone();
+            let button = Button::new("Widget Inspector")
+                .variant(if selected {
+                    ButtonVariant::Default
+                } else {
+                    ButtonVariant::Ghost
+                })
+                .on_click(move || {
+                    visible.set_value(!visible.value());
+                });
+            Widget::from(Semantics::new(button).selected(selected))
+        });
+        let layout = Widget::from(layout).with_key("preview.layout.selector");
+        let inspector = Widget::from(inspector).with_key("preview.inspector.toggle");
+        let restart = previewer_restart_button(move || (toolbar.restart)());
+        let file_filter = toolbar.file_filter;
+        Padding::new(
+            EdgeInsets::from_ltrb(20., 0., 20., 20.),
+            LayoutBuilder::new(move |_, constraints| {
+                let width = constraints.max_width();
+                let search_width = if width < 480. { width } else { 218. };
+                // Keep the same parent and the same keyed children when the
+                // available width changes. Search focus and canvas scroll
+                // must not be rebuilt just to rearrange the controls.
+                let file = file_filter.as_ref().filter(|(_, visible)| visible());
+                let children = [
+                    Some(
+                        Widget::from(SizedBox::new().width(search_width).child(search.clone()))
+                            .with_key("preview.search.controls"),
+                    ),
+                    Some(layout.clone()),
+                    file.map(|(widget, _)| widget.clone().with_key("preview.file-filter.controls")),
+                    Some(inspector.clone()),
+                    Some(restart.clone()),
+                ];
+                Wrap::new(children.into_iter().flatten())
+                    .spacing(10.)
+                    .run_spacing(8.)
+                    .cross_axis_alignment(WrapCrossAlignment::Center)
+                    .into()
+            }),
+        )
+        .into()
+    }
+}
