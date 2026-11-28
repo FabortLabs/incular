@@ -5035,3 +5035,10 @@ packages/flutter/test/widgets/text_test.dart	23	DefaultTextStyle.merge correctly
 packages/flutter/test/widgets/text_test.dart	1235	textWidthBasis affects the width of a Text widget	paired-match	upstream-default-text-style.md#paragraph-width-and-paint
 packages/flutter/test/widgets/text_test.dart	1269	textWidthBasis with textAlign still obeys parent alignment	paired-match	upstream-default-text-style.md#paragraph-width-and-paint
 packages/flutter/test/widgets/text_test.dart	1319	textWidthBasis.longestLine confines the width of the paragraph when given loose constraints	paired-match	upstream-default-text-style.md#paragraph-width-and-paint
+packages/flutter/test/widgets/text_test.dart	1167	Overflow is clipping correctly - short text with overflow: clip	paired-match	upstream-default-text-style.md#overflow-paint-and-whitespace
+packages/flutter/test/widgets/text_test.dart	1175	Overflow is clipping correctly - long text with overflow: ellipsis	paired-match	upstream-default-text-style.md#overflow-paint-and-whitespace
+packages/flutter/test/widgets/text_test.dart	1187	Overflow is clipping correctly - short text with overflow: ellipsis	paired-match	upstream-default-text-style.md#overflow-paint-and-whitespace
+packages/flutter/test/widgets/text_test.dart	1195	Overflow is clipping correctly - long text with overflow: fade	paired-match	upstream-default-text-style.md#overflow-paint-and-whitespace
+packages/flutter/test/widgets/text_test.dart	1207	Overflow is clipping correctly - short text with overflow: fade	paired-match	upstream-default-text-style.md#overflow-paint-and-whitespace
+packages/flutter/test/widgets/text_test.dart	1215	Overflow is clipping correctly - long text with overflow: visible	paired-match	upstream-default-text-style.md#overflow-paint-and-whitespace
+packages/flutter/test/widgets/text_test.dart	1227	Overflow is clipping correctly - short text with overflow: visible	paired-match	upstream-default-text-style.md#overflow-paint-and-whitespace

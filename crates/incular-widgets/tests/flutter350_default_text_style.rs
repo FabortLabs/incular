@@ -392,3 +392,149 @@ fn longest_line_confines_rtl_rich_paragraph_under_loose_constraints() {
         );
     }
 }
+
+#[test]
+fn original_text_overflow_fixtures_clip_only_the_expected_paragraphs() {
+    use incular_core::{Offset, Rect};
+    use incular_rendering::{BlendMode, Brush, PaintCommand};
+    use incular_widgets::{Center, Directionality, SizedBox};
+    let Some((engine, style)) = pinned_engine() else {
+        return;
+    };
+    let mut tree = WidgetTree::with_text_engine(engine);
+    let key = Key::from("original text overflow");
+    let describe = |text: &str, mode| -> Widget {
+        Directionality::new(
+            TextDirection::Ltr,
+            Center::new(
+                SizedBox::new().width(50.).height(50.).child(
+                    Widget::from(Text::new(text).style(style.clone()).overflow(mode))
+                        .with_key(key.clone()),
+                ),
+            ),
+        )
+        .into()
+    };
+
+    const SHORT: &str = "Hi";
+    const LONG: &str = "a long long long long text, should be clip";
+    let root = tree.mount(describe(SHORT, TextOverflow::Clip)).unwrap();
+    let mut retained = None;
+    for (source, mode, clips, masks) in [
+        (SHORT, TextOverflow::Clip, false, false),
+        (LONG, TextOverflow::Ellipsis, true, false),
+        (SHORT, TextOverflow::Ellipsis, false, false),
+        (LONG, TextOverflow::Fade, true, true),
+        (SHORT, TextOverflow::Fade, false, false),
+        (LONG, TextOverflow::Visible, false, false),
+        (SHORT, TextOverflow::Visible, false, false),
+    ] {
+        tree.update(root, describe(source, mode)).unwrap();
+        tree.layout(Constraints::tight(Size::new(800., 600.)))
+            .unwrap();
+        let paragraph = tree.element_with_key(&key).unwrap();
+        assert_eq!(paragraph, *retained.get_or_insert(paragraph));
+        assert_eq!(
+            tree.element_layout_size(paragraph),
+            Some(Size::new(50., 50.))
+        );
+        let bounds = tree.element_bounds(paragraph).unwrap();
+        assert_eq!(bounds.origin, Offset::new(375., 275.));
+        let frame = tree.paint();
+        let commands = frame.commands();
+        let clip_indices: Vec<_> = commands
+            .iter()
+            .enumerate()
+            .filter_map(|(index, op)| match op {
+                PaintCommand::PushClip { rect } => {
+                    assert_eq!(
+                        *rect,
+                        Rect::from_origin_size(bounds.origin, Size::new(50., 50.))
+                    );
+                    Some(index)
+                }
+                _ => None,
+            })
+            .collect();
+        let glyph_index = commands
+            .iter()
+            .position(|op| matches!(op, PaintCommand::GlyphRun { .. }))
+            .unwrap();
+        assert_eq!(
+            clip_indices.len(),
+            usize::from(clips),
+            "{source:?} {mode:?}"
+        );
+        if let Some(&index) = clip_indices.first() {
+            assert!(index < glyph_index);
+            assert!(
+                commands[glyph_index..]
+                    .iter()
+                    .any(|op| matches!(op, PaintCommand::PopClip))
+            );
+        }
+        let gradients: Vec<_> = commands
+            .iter()
+            .filter_map(|op| match op {
+                PaintCommand::PushShaderMask {
+                    shader: Brush::LinearGradient(gradient),
+                    blend_mode,
+                    mask_size,
+                    ..
+                } => Some((gradient, *blend_mode, *mask_size)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(gradients.len(), usize::from(masks), "{source:?} {mode:?}");
+        if let Some((gradient, blend, size)) = gradients.first() {
+            assert_eq!(*blend, BlendMode::Modulate);
+            assert_eq!(*size, Size::new(50., 50.));
+            assert_eq!(gradient.start, Offset::new(0., 43.));
+            assert_eq!(gradient.end, Offset::new(0., 50.));
+        }
+    }
+}
+
+#[test]
+fn longest_line_does_not_clip_unpainted_trailing_spaces() {
+    use incular_rendering::PaintCommand;
+    use incular_text::TextRange;
+    use incular_widgets::{Center, SizedBox};
+    let Some((engine, style)) = pinned_engine() else {
+        return;
+    };
+    let mut tree = WidgetTree::with_text_engine(engine);
+    let key = Key::from("longest line with trailing whitespace");
+    let make = |direction| -> Widget {
+        let text = Text::new("Hi   ")
+            .style(style.clone())
+            .text_direction(direction)
+            .soft_wrap(false)
+            .overflow(TextOverflow::Fade)
+            .text_width_basis(TextWidthBasis::LongestLine);
+        Center::new(
+            SizedBox::new()
+                .width(200.)
+                .child(Center::new(Widget::from(text).with_key(key.clone()))),
+        )
+        .into()
+    };
+    let root = tree.mount(make(TextDirection::Ltr)).unwrap();
+    for direction in [TextDirection::Ltr, TextDirection::Rtl] {
+        tree.update(root, make(direction)).unwrap();
+        tree.layout(Constraints::tight(Size::new(800., 600.)))
+            .unwrap();
+        let element = tree.element_with_key(&key).unwrap();
+        assert_eq!(tree.element_layout_size(element), Some(Size::new(28., 14.)));
+        let boxes = tree
+            .paragraph_selection_boxes(element, TextRange::new(0, 2))
+            .unwrap();
+        assert_eq!(boxes.len(), 1);
+        assert_eq!(boxes[0].rect.origin.x + boxes[0].rect.size.width, 28.);
+        let frame = tree.paint();
+        assert!(frame.commands().iter().all(|op| !matches!(
+            op,
+            PaintCommand::PushClip { .. } | PaintCommand::PushShaderMask { .. }
+        )));
+    }
+}

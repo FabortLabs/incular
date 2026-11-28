@@ -36,3 +36,20 @@ The paired native cases are in
 All six named pinned originals and six native counterparts passed. Run the
 native target with `INCULAR_FLUTTER_TEST_FONT_PATH` set to the extracted
 pinned tester font so the three geometry cases actually execute.
+
+## Overflow paint and whitespace
+
+The seven pinned `widgets/text_test.dart:1167–1227` cases distinguish real
+overflow from a requested mode: the fitting text paints without a clip
+in every case; long text paints through a 50×50 clip for ellipsis and
+fade, but not for visible overflow. The native test checks the exact
+paragraph-local clip (translated by its center placement), the clip
+scope around actual glyphs, and the modulated vertical fade in the
+overflowing Fade case. Updating the same mounted paragraph removes the
+clip and mask when they are no longer needed.
+
+The authored `text_width_basis_clip_probe_test.dart` passes against the
+pinned Flutter engine. A no-wrap, longest-line paragraph containing
+`"Hi   "` measures 28×14, keeps the visible selection edge at 28, and
+does not clip or fade in either direction. Incular's mounted geometry
+and emitted paint commands match; no implementation change was needed.
