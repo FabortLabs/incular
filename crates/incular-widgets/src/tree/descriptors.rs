@@ -697,6 +697,7 @@ pub struct Text {
     text: String,
     style: Arc<TextStyle>,
     align: Option<TextAlign>,
+    text_width_basis: Option<incular_text::TextWidthBasis>,
     soft_wrap: Option<bool>,
     max_lines: Option<Option<usize>>,
     overflow: Option<TextOverflow>,
@@ -719,6 +720,7 @@ impl Text {
             text: text.into(),
             style: DEFAULT_STYLE.clone(),
             align: None,
+            text_width_basis: None,
             soft_wrap: None,
             max_lines: None,
             overflow: None,
@@ -825,6 +827,13 @@ impl Text {
         self.align = Some(align);
         self
     }
+    /// Sets the paragraph width basis, otherwise inherited from DefaultTextStyle.
+    #[must_use]
+    pub fn text_width_basis(mut self, basis: incular_text::TextWidthBasis) -> Self {
+        self.text_width_basis = Some(basis);
+        self
+    }
+
     /// Enables or disables Parley's soft line breaking at the allocated width.
     /// Without it the nearest [`DefaultTextStyle`](crate::DefaultTextStyle)
     /// value applies, else `true`.
@@ -874,6 +883,7 @@ impl From<Text> for Widget {
             style,
             TextParagraphPolicy {
                 align: value.align,
+                text_width_basis: value.text_width_basis,
                 soft_wrap: value.soft_wrap,
                 max_lines: value.max_lines,
                 overflow: value.overflow,
@@ -1045,6 +1055,7 @@ fn rich_text_widget(
         Arc::new(style),
         TextParagraphPolicy {
             align: Some(value.text_align),
+            text_width_basis: Some(value.text_width_basis),
             soft_wrap: Some(value.soft_wrap),
             max_lines: Some(value.max_lines),
             overflow: Some(value.overflow),

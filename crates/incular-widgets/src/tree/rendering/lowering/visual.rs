@@ -95,6 +95,7 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
             text,
             style,
             align,
+            text_width_basis,
             soft_wrap,
             max_lines,
             overflow,
@@ -127,7 +128,12 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
                     direction,
                 ),
                 text_direction: direction,
-                soft_wrap: soft_wrap.or(defaults.soft_wrap).unwrap_or(true),
+                width_policy: ParagraphWidthPolicy::new(
+                    soft_wrap.or(defaults.soft_wrap).unwrap_or(true),
+                    text_width_basis
+                        .or(defaults.width_basis)
+                        .unwrap_or_default(),
+                ),
                 max_lines: max_lines.unwrap_or(defaults.max_lines),
                 overflow: overflow.or(defaults.overflow).unwrap_or(TextOverflow::Clip),
                 device_pixel_ratio: device_pixel_ratio.unwrap_or_else(|| {

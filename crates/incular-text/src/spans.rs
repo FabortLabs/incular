@@ -822,6 +822,7 @@ pub struct RichText {
     pub overflow: TextOverflow,
     pub selection_color: Option<incular_core::Color>,
     pub hyphens: Hyphens,
+    pub text_width_basis: crate::TextWidthBasis,
 }
 
 impl RichText {
@@ -836,6 +837,7 @@ impl RichText {
             overflow: TextOverflow::Clip,
             selection_color: None,
             hyphens: Hyphens::Manual,
+            text_width_basis: crate::TextWidthBasis::Parent,
         }
     }
 
@@ -848,6 +850,12 @@ impl RichText {
     #[must_use]
     pub fn align(self, text_align: TextAlign) -> Self {
         self.text_align(text_align)
+    }
+
+    #[must_use]
+    pub fn text_width_basis(mut self, basis: crate::TextWidthBasis) -> Self {
+        self.text_width_basis = basis;
+        self
     }
 
     #[must_use]

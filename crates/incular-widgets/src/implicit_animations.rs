@@ -1510,6 +1510,13 @@ impl AnimatedDefaultTextStyle {
         self
     }
 
+    /// Updates the paragraph width basis immediately, without interpolation.
+    #[must_use]
+    pub fn text_width_basis(mut self, basis: incular_text::TextWidthBasis) -> Self {
+        self.paragraph.width_basis = Some(basis);
+        self
+    }
+
     /// Updates paragraph height behavior immediately, without interpolation.
     #[must_use]
     pub fn text_height_behavior(mut self, behavior: TextHeightBehavior) -> Self {

@@ -696,6 +696,41 @@ pub struct TextFieldRender {
     pub(crate) paragraph_layout: bool,
 }
 
+/// A compact paragraph policy so adding a width basis does not grow every
+/// retained render descriptor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParagraphWidthPolicy {
+    WrapParent,
+    WrapLongestLine,
+    NoWrapParent,
+    NoWrapLongestLine,
+}
+
+impl ParagraphWidthPolicy {
+    pub(crate) fn new(wrap: bool, basis: incular_text::TextWidthBasis) -> Self {
+        use incular_text::TextWidthBasis;
+        match (wrap, basis) {
+            (true, TextWidthBasis::Parent) => Self::WrapParent,
+            (true, TextWidthBasis::LongestLine) => Self::WrapLongestLine,
+            (false, TextWidthBasis::Parent) => Self::NoWrapParent,
+            (false, TextWidthBasis::LongestLine) => Self::NoWrapLongestLine,
+        }
+    }
+
+    pub fn soft_wrap(self) -> bool {
+        matches!(self, Self::WrapParent | Self::WrapLongestLine)
+    }
+
+    pub fn basis(self) -> incular_text::TextWidthBasis {
+        match self {
+            Self::WrapParent | Self::NoWrapParent => incular_text::TextWidthBasis::Parent,
+            Self::WrapLongestLine | Self::NoWrapLongestLine => {
+                incular_text::TextWidthBasis::LongestLine
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum RenderKind {
     Box {
@@ -893,7 +928,7 @@ pub enum RenderKind {
         style: Arc<TextStyle>,
         align: TextAlign,
         text_direction: TextDirection,
-        soft_wrap: bool,
+        width_policy: ParagraphWidthPolicy,
         max_lines: Option<usize>,
         overflow: TextOverflow,
         /// View pixels per logical pixel, separate from text scaling.

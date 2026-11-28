@@ -692,6 +692,7 @@ pub enum ChildLayoutMode {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct TextParagraphPolicy {
     pub(crate) align: Option<TextAlign>,
+    pub(crate) text_width_basis: Option<incular_text::TextWidthBasis>,
     pub(crate) soft_wrap: Option<bool>,
     pub(crate) max_lines: Option<Option<usize>>,
     pub(crate) overflow: Option<TextOverflow>,
@@ -789,6 +790,7 @@ pub(crate) enum WidgetKind {
         style: Arc<TextStyle>,
         /// `None` inherits the ambient `DefaultTextStyle` policy (Flutter null).
         align: Option<TextAlign>,
+        text_width_basis: Option<incular_text::TextWidthBasis>,
         soft_wrap: Option<bool>,
         /// `None` inherits; `Some(None)` is an explicit unlimited paragraph.
         max_lines: Option<Option<usize>>,

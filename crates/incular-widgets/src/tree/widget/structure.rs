@@ -80,6 +80,7 @@ impl std::fmt::Debug for WidgetKind {
                 text,
                 style,
                 align,
+                text_width_basis,
                 soft_wrap,
                 max_lines,
                 overflow,
@@ -99,6 +100,7 @@ impl std::fmt::Debug for WidgetKind {
                 .field("style", style)
                 .field("text_direction", text_direction)
                 .field("align", align)
+                .field("text_width_basis", text_width_basis)
                 .field("soft_wrap", soft_wrap)
                 .field("max_lines", max_lines)
                 .field("overflow", overflow)
@@ -1192,6 +1194,7 @@ impl PartialEq for WidgetKind {
                     text: a,
                     style: b,
                     align: c,
+                    text_width_basis: left_width_basis,
                     soft_wrap: d,
                     max_lines: e,
                     overflow: f,
@@ -1210,6 +1213,7 @@ impl PartialEq for WidgetKind {
                     text: g,
                     style: h,
                     align: i,
+                    text_width_basis: right_width_basis,
                     soft_wrap: j,
                     max_lines: k,
                     overflow: l,
@@ -1231,6 +1235,7 @@ impl PartialEq for WidgetKind {
                     && d == j
                     && e == k
                     && f == l
+                    && left_width_basis == right_width_basis
                     && source_selection_color == target_selection_color
                     && source_pixel_ratio == target_pixel_ratio
                     && m == n

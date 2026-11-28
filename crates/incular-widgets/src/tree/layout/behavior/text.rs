@@ -261,14 +261,15 @@ impl WidgetTree {
                 let _external_call = self
                     .recursion_diagnostics
                     .external_text_call("TextEngine::layout_with_options", text);
-                let layout = shape_render_paragraph(
+                let (layout, paragraph_width) = shape_render_paragraph(
                     self.text_engine.get_mut(),
                     kind,
                     &placeholders,
                     constraints,
                 )
                 .expect("text layout receives a paragraph");
-                let size = constraints.constrain(layout.metrics.size);
+                let size =
+                    constraints.constrain(Size::new(paragraph_width, layout.metrics.size.height));
                 let needs_clip = overflow != TextOverflow::Visible
                     && (size.width < layout.metrics.size.width
                         || size.height < layout.metrics.size.height
@@ -609,13 +610,13 @@ pub(in crate::tree::layout) fn shape_render_paragraph(
     kind: &RenderKind,
     placeholders: &[incular_text::TextPlaceholder],
     constraints: Constraints,
-) -> Option<Arc<incular_text::TextLayout>> {
+) -> Option<(Arc<incular_text::TextLayout>, f32)> {
     let RenderKind::Text {
         text,
         style,
         align,
         text_direction,
-        soft_wrap,
+        width_policy,
         max_lines,
         overflow,
         height_behavior,
@@ -631,7 +632,7 @@ pub(in crate::tree::layout) fn shape_render_paragraph(
     // Fade and Visible. The render box clamps the resulting width; the
     // painter must keep every hard line unless an explicit maxLines cuts it.
     let width = (constraints.is_width_bounded()
-        && (*soft_wrap || *overflow == TextOverflow::Ellipsis))
+        && (width_policy.soft_wrap() || *overflow == TextOverflow::Ellipsis))
         .then_some(constraints.max_width());
     let strut = strut
         .as_ref()
@@ -639,21 +640,61 @@ pub(in crate::tree::layout) fn shape_render_paragraph(
     let options = |width| {
         TextLayoutOptions::new(width, *align)
             .text_direction(*text_direction)
-            .soft_wrap(*soft_wrap || *overflow == TextOverflow::Ellipsis)
+            .soft_wrap(width_policy.soft_wrap() || *overflow == TextOverflow::Ellipsis)
             .max_lines(*max_lines)
             .overflow(*overflow)
             .height_behavior(*height_behavior)
             .strut(strut)
     };
-    let mut shape = |width| match spans {
-        Some(runs) => engine.layout_rich_with_options(text, runs, placeholders, options(width)),
-        None => engine.layout_with_options(text, style, options(width)),
+    let mut shape = |width, intrinsic| {
+        let mut options = options(width);
+        if intrinsic {
+            options = options.max_lines(None).overflow(TextOverflow::Visible);
+        }
+        match spans {
+            Some(runs) => engine.layout_rich_with_options(text, runs, placeholders, options),
+            None => engine.layout_with_options(text, style, options),
+        }
     };
-    let mut layout = shape(width);
-    if width.is_some()
-        && let Some(shrunk) = shrink_wrapped_text_width(&layout, constraints)
+    let mut layout = shape(width, false);
+    let natural = |layout: &incular_text::TextLayout| {
+        layout
+            .lines
+            .iter()
+            .map(|line| line.width)
+            .fold(0., f32::max)
+    };
+    let measured_width = match width_policy.basis() {
+        incular_text::TextWidthBasis::Parent => {
+            // A single untruncated line already reveals its intrinsic width.
+            // Wrapped or capped text needs the unbounded, uncapped widths.
+            if (width.is_some() && layout.lines.len() > 1)
+                || layout.retained_source_end() < text.len()
+            {
+                natural(&shape(None, true))
+            } else {
+                natural(&layout)
+            }
+        }
+        incular_text::TextWidthBasis::LongestLine => layout
+            .lines
+            .iter()
+            .map(|line| line.visible_advance)
+            .fold(0., f32::max),
+    };
+    let alignment_width = measured_width.clamp(constraints.min_width(), constraints.max_width());
+    if let Some(shaping_width) = width
+        && alignment_width < shaping_width
+        && *align != TextAlign::Justify
+        && layout.lines.iter().any(|line| line.offset != 0.)
     {
-        layout = shape(Some(shrunk));
+        // Width basis selects the box, not the line breaks.
+        incular_text::TextLayout::realign_fixed_width(
+            &mut layout,
+            alignment_width,
+            *align,
+            *text_direction,
+        );
     }
     engine.apply_discretionary_hyphens(
         &mut layout,
@@ -663,7 +704,7 @@ pub(in crate::tree::layout) fn shape_render_paragraph(
         *hyphens,
         width,
     );
-    Some(layout)
+    Some((layout, measured_width))
 }
 
 /// The width a paragraph must be laid out again at when its box shrink-wraps

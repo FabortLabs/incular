@@ -5029,3 +5029,9 @@ packages/flutter/test/widgets/gesture_detector_test.dart	901	horizontal drag	pai
 packages/flutter/test/widgets/gesture_detector_test.dart	956	vertical drag	paired-match	upstream-default-gesture-semantics.md
 packages/flutter/test/widgets/gesture_detector_test.dart	1011	pan	paired-match	upstream-default-gesture-semantics.md
 packages/flutter/test/painting/text_style_test.dart	106	TextStyle control test	partial-match	upstream-text-style-diagnostics.md#nullable-styles-and-control-values
+packages/flutter/test/widgets/default_text_style_test.dart	11	DefaultTextStyle changes propagate to Text	paired-match	upstream-default-text-style.md#inherited-and-animated-styles
+packages/flutter/test/widgets/default_text_style_test.dart	41	AnimatedDefaultTextStyle changes propagate to Text	paired-match	upstream-default-text-style.md#inherited-and-animated-styles
+packages/flutter/test/widgets/text_test.dart	23	DefaultTextStyle.merge correctly merges arguments	paired-match	upstream-default-text-style.md#inherited-and-animated-styles
+packages/flutter/test/widgets/text_test.dart	1235	textWidthBasis affects the width of a Text widget	paired-match	upstream-default-text-style.md#paragraph-width-and-paint
+packages/flutter/test/widgets/text_test.dart	1269	textWidthBasis with textAlign still obeys parent alignment	paired-match	upstream-default-text-style.md#paragraph-width-and-paint
+packages/flutter/test/widgets/text_test.dart	1319	textWidthBasis.longestLine confines the width of the paragraph when given loose constraints	paired-match	upstream-default-text-style.md#paragraph-width-and-paint

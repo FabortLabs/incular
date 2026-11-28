@@ -389,14 +389,14 @@ impl WidgetTree {
             // invalidate previously measured text geometry.
             self.dry_shape_refreshed_fonts.set(true);
         }
-        let layout = super::behavior::shape_render_paragraph(
+        let (layout, paragraph_width) = super::behavior::shape_render_paragraph(
             &mut engine,
             node.object.kind(),
             placeholders,
             constraints,
         )?;
         Some((
-            constraints.constrain(layout.metrics.size),
+            constraints.constrain(Size::new(paragraph_width, layout.metrics.size.height)),
             Some(layout.metrics.baseline),
         ))
     }

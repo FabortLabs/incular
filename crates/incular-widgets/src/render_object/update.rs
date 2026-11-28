@@ -340,7 +340,7 @@ fn text_paint_only_change(
             style: old_style,
             align: old_align,
             text_direction: old_direction,
-            soft_wrap: old_soft_wrap,
+            width_policy: old_width_policy,
             max_lines: old_max_lines,
             overflow: old_overflow,
             height_behavior: old_height_behavior,
@@ -355,7 +355,7 @@ fn text_paint_only_change(
             style: new_style,
             align: new_align,
             text_direction: new_direction,
-            soft_wrap: new_soft_wrap,
+            width_policy: new_width_policy,
             max_lines: new_max_lines,
             overflow: new_overflow,
             height_behavior: new_height_behavior,
@@ -372,7 +372,7 @@ fn text_paint_only_change(
     old_text == new_text
         && (allow_alignment || old_align == new_align)
         && old_direction == new_direction
-        && old_soft_wrap == new_soft_wrap
+        && old_width_policy == new_width_policy
         && old_max_lines == new_max_lines
         && old_overflow == new_overflow
         && old_height_behavior == new_height_behavior

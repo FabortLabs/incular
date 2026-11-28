@@ -518,6 +518,11 @@ impl TextLayout {
                 background.rect.origin.x += deltas[background.line];
             }
         }
+        if !layout.placeholders.is_empty() {
+            for placed in Arc::make_mut(&mut layout.placeholders) {
+                placed.rect.origin.x += deltas[placed.line];
+            }
+        }
         if let Some(carets) = layout.caret_positions.get_mut() {
             // Join controls need the original full caret map, before their
             // invisible clusters were excluded from selection coverage.

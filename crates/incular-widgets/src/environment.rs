@@ -6,7 +6,9 @@ use incular_config::{
 };
 use incular_core::Color;
 use incular_scroll::{ScrollController, ScrollPhysics};
-use incular_text::{TextAlign, TextHeightBehavior, TextOverflow, TextScaler, TextStyle};
+use incular_text::{
+    TextAlign, TextHeightBehavior, TextOverflow, TextScaler, TextStyle, TextWidthBasis,
+};
 use std::{any::Any, rc::Rc};
 use typed_builder::TypedBuilder;
 
@@ -561,6 +563,7 @@ pub struct DefaultTextParagraph {
     pub(crate) max_lines: Option<usize>,
     pub(crate) overflow: Option<TextOverflow>,
     pub(crate) height_behavior: Option<TextHeightBehavior>,
+    pub(crate) width_basis: Option<TextWidthBasis>,
 }
 
 impl DefaultTextStyle {
@@ -602,6 +605,13 @@ impl DefaultTextStyle {
         self
     }
 
+    /// Selects the width measurement for descendant paragraphs.
+    #[must_use]
+    pub fn text_width_basis(mut self, basis: TextWidthBasis) -> Self {
+        self.paragraph.width_basis = Some(basis);
+        self
+    }
+
     /// Applies paragraph height behavior before considering any surrounding
     /// `DefaultTextHeightBehavior`. An explicit value on `Text` still wins.
     #[must_use]
@@ -613,6 +623,33 @@ impl DefaultTextStyle {
     #[must_use]
     pub fn style(&self) -> &TextStyle {
         &self.style
+    }
+
+    /// Merges the supplied style and paragraph preferences into the ambient
+    /// defaults. Ordinary DefaultTextStyle replaces them instead.
+    #[must_use]
+    pub fn merge(self) -> Widget {
+        Builder::new(move |context| {
+            let parent = context
+                .depend_on::<DefaultTextParagraph>()
+                .unwrap_or_default();
+            let style = context.depend_on_shared::<TextStyle>().map_or_else(
+                || TextStyle::default().merge(&self.style),
+                |base| base.merge(&self.style),
+            );
+            let overrides = self.paragraph;
+            Self::new(style, self.child.clone())
+                .with_paragraph(DefaultTextParagraph {
+                    align: overrides.align.or(parent.align),
+                    soft_wrap: overrides.soft_wrap.or(parent.soft_wrap),
+                    max_lines: overrides.max_lines.or(parent.max_lines),
+                    overflow: overrides.overflow.or(parent.overflow),
+                    height_behavior: overrides.height_behavior.or(parent.height_behavior),
+                    width_basis: overrides.width_basis.or(parent.width_basis),
+                })
+                .into()
+        })
+        .into()
     }
 
     /// Sets every paragraph option at once; used by the animated variant.
