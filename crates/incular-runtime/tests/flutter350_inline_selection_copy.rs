@@ -774,3 +774,78 @@ fn character_drag_crosses_three_labels_and_skips_disabled_text() {
     }
     scene.mouse(PointerPhase::Up, scene.offset_of("first", 6));
 }
+
+#[test]
+fn triple_click_drag_crosses_widgets_and_retains_direction_on_return_to_origin() {
+    use incular_widgets::{Column, SelectedContentRange};
+
+    const FIRST: &str = "How are you?\nThis is the first text widget.";
+    const MIDDLE: &str = "Good, and you?\nThis is the second text widget.";
+    const LAST: &str = "Fine, thank you.\nThis is the third text widget.";
+    let combined = [FIRST, MIDDLE, LAST].concat();
+    let text = |label, key: &'static str| Widget::from(Text::new(label)).with_key(key);
+    let new = || {
+        ParagraphScene::new(
+            TextShortcutPlatform::Linux,
+            Column::new([
+                text(FIRST, "first"),
+                text(MIDDLE, "middle"),
+                text(LAST, "last"),
+            ]),
+        )
+    };
+    let check = |scene: &ParagraphScene, anchor: usize, extent: usize| {
+        assert_eq!(
+            scene.controller.selection().range,
+            Some(SelectedContentRange::new(anchor, extent))
+        );
+        assert_eq!(
+            scene.controller.selected_text(),
+            combined[anchor.min(extent)..anchor.max(extent)]
+        );
+    };
+    type Move = (&'static str, usize, usize, usize);
+    let cases: [&[Move]; 3] = [
+        &[
+            ("first", 2, 0, 13),
+            ("first", 14, 0, 43),
+            ("middle", 5, 0, 58),
+            ("middle", 16, 0, 89),
+            ("last", 6, 0, 106),
+            ("last", 18, 0, 136),
+        ],
+        &[
+            ("middle", 2, 43, 58),
+            ("first", 14, 58, 13),
+            ("first", 5, 58, 0),
+            ("middle", 2, 58, 43),
+            ("last", 6, 43, 106),
+            ("last", 18, 43, 136),
+            ("middle", 5, 43, 58),
+        ],
+        &[
+            ("last", 18, 106, 136),
+            ("last", 4, 136, 89),
+            ("middle", 5, 136, 43),
+            ("first", 6, 136, 0),
+        ],
+    ];
+    for case in cases {
+        let mut scene = new();
+        let (key, offset, anchor, extent) = case[0];
+        let start = scene.offset_of(key, offset);
+        scene.finish_click(start);
+        scene.finish_click(start);
+        scene.mouse(PointerPhase::Down, start);
+        check(&scene, anchor, extent);
+        let mut previous = start;
+        for &(key, byte, anchor, extent) in &case[1..] {
+            previous = scene.offset_of(key, byte);
+            scene.mouse(PointerPhase::Move, previous);
+            check(&scene, anchor, extent);
+        }
+        scene.mouse(PointerPhase::Up, previous);
+        let (_, _, anchor, extent) = case.last().unwrap();
+        check(&scene, *anchor, *extent);
+    }
+}

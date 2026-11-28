@@ -2020,6 +2020,13 @@ impl WidgetTree {
             (anchor_unit.start(), unit_end)
         } else if (target_index, byte) < (anchor_index, anchor_unit.start()) {
             (anchor_unit.end(), unit_start)
+        } else if self.static_selections.get(&area).is_some_and(|previous| {
+            // A drag returning to its original unit still has the same
+            // active edge. Reversing it here would flip the directed range
+            // even though no boundary was crossed.
+            previous.anchor.element == anchor && previous.anchor.byte == anchor_unit.end()
+        }) {
+            (anchor_unit.end(), anchor_unit.start())
         } else {
             (anchor_unit.start(), anchor_unit.end())
         };

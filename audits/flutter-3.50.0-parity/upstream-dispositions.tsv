@@ -4917,3 +4917,6 @@ packages/flutter/test/widgets/selectable_region_test.dart	1839	mouse can select 
 packages/flutter/test/widgets/selectable_region_test.dart	2603	mouse can select multiple widgets	paired-match	upstream-selectable-character-drags.md
 packages/flutter/test/widgets/selectable_region_test.dart	2815	mouse can work with disabled container	paired-match	upstream-selectable-character-drags.md
 packages/flutter/test/widgets/selectable_region_test.dart	2863	mouse can reverse selection	paired-match	upstream-selectable-character-drags.md
+packages/flutter/test/widgets/selectable_region_test.dart	2368	mouse can select multiple widgets on triple click drag	paired-match	upstream-selectable-paragraph-drag-direction.md
+packages/flutter/test/widgets/selectable_region_test.dart	2449	mouse can select multiple widgets on triple click drag and return to origin paragraph	paired-match	upstream-selectable-paragraph-drag-direction.md
+packages/flutter/test/widgets/selectable_region_test.dart	2541	mouse can reverse selection across multiple widgets on triple click drag	paired-match	upstream-selectable-paragraph-drag-direction.md
