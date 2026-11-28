@@ -4935,3 +4935,5 @@ packages/flutter/test/widgets/selectable_region_test.dart	4171	can select word w
 packages/flutter/test/widgets/selectable_region_test.dart	3099	right-click mouse can select word at position on Apple platforms	paired-match	upstream-selectable-apple-secondary.md
 packages/flutter/test/widgets/selectable_region_test.dart	3186	right-click mouse on an active selection does not clear the selection in other selectables on Apple platforms	paired-match	upstream-selectable-apple-secondary.md
 packages/flutter/test/widgets/selectable_region_test.dart	3272	right-click mouse at the same position as previous right-click toggles the context menu on macOS	paired-match	upstream-selectable-apple-secondary.md
+packages/flutter/test/widgets/selectable_region_test.dart	3380	right-click mouse shows the context menu at position on Android, Fuchsia, and Windows	paired-match	upstream-selectable-nonapple-secondary.md
+packages/flutter/test/widgets/selectable_region_test.dart	3508	right-click mouse toggles the context menu on Linux	paired-match	upstream-selectable-nonapple-secondary.md

@@ -1547,3 +1547,91 @@ fn apple_secondary_click_selects_words_and_macos_toggles_at_the_same_point() {
         assert!(!toolbar(&scene), "{platform:?}");
     }
 }
+
+#[test]
+fn non_apple_secondary_click_uses_the_platform_toolbar_and_collapse_rules() {
+    use incular_config::TargetPlatform;
+    use incular_text::TextSelection;
+    use incular_widgets::{
+        ContextMenuButtonType as Button, SelectableRegion, SizedBox, TextContextMenu,
+    };
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Windows,
+        TargetPlatform::Linux,
+    ] {
+        let linux = platform == TargetPlatform::Linux;
+        let built = Rc::new(RefCell::new(None::<TextContextMenu>));
+        let region = SelectableRegion::new(Align::new(
+            Alignment::CENTER,
+            Widget::from(Text::new("How are you")).with_key("text"),
+        ))
+        .context_menu_builder({
+            let built = Rc::clone(&built);
+            move |_, menu| {
+                *built.borrow_mut() = Some(menu.clone());
+                Widget::from(SizedBox::shrink()).with_key("toolbar")
+            }
+        });
+        let mut scene = ParagraphScene::new(TextShortcutPlatform::Linux, region);
+        scene.runtime.set_text_target_platform(platform);
+        let toolbar = |scene: &ParagraphScene| {
+            scene.runtime.tree().element_with_key(&"toolbar".into()).is_some()
+        };
+        assert!(!toolbar(&scene));
+        assert!(built.borrow().is_none());
+        let sequence = [
+            (2, 2, true),
+            (6, if linux { 2 } else { 6 }, !linux),
+            (9, 9, true),
+        ];
+        for (click, selection, visible) in sequence {
+            let at = scene.offset_of("text", click);
+            secondary_mouse_click(&mut scene, at);
+            assert_eq!(scene.selection_of("text"), TextSelection::collapsed(selection));
+            assert_eq!(toolbar(&scene), visible, "{platform:?} {click}");
+            if visible {
+                let menu = built.borrow();
+                let menu = menu.as_ref().unwrap();
+                assert_eq!(menu.anchors.primary_anchor, at);
+                assert_eq!(menu.button_items.len(), 1);
+                assert_eq!(menu.button_items[0].button_type(), Button::SelectAll);
+            }
+        }
+
+        let one = scene.offset_of("text", 1);
+        scene.finish_click(one);
+        assert_eq!(scene.selection_of("text"), TextSelection::collapsed(1));
+        assert!(!toolbar(&scene));
+
+        // Wait out Flutter's primary multi-tap interval before the drag.
+        scene.now += Duration::from_millis(301);
+        let start = scene.offset_of("text", 0);
+        let end = scene.offset_of("text", 5);
+        scene.mouse(PointerPhase::Down, start);
+        scene.mouse(PointerPhase::Move, end);
+        scene.mouse(PointerPhase::Up, end);
+        scene.frame();
+        assert_eq!(scene.selection_of("text"), TextSelection::new(0, 5));
+        let inside = scene.offset_of("text", 2);
+        secondary_mouse_click(&mut scene, inside);
+        assert_eq!(scene.selection_of("text"), TextSelection::new(0, 5));
+        assert!(toolbar(&scene));
+
+        let outside = scene.offset_of("text", 7);
+        secondary_mouse_click(&mut scene, outside);
+        if linux {
+            assert_eq!(scene.selection_of("text"), TextSelection::new(0, 5));
+            assert!(!toolbar(&scene));
+            secondary_mouse_click(&mut scene, outside);
+        }
+        assert_eq!(scene.selection_of("text"), TextSelection::collapsed(7));
+        assert!(toolbar(&scene));
+        scene.finish_click(one);
+        assert_eq!(scene.selection_of("text"), TextSelection::collapsed(1));
+        assert!(!toolbar(&scene));
+    }
+}
