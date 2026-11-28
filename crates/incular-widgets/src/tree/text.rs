@@ -1900,6 +1900,15 @@ impl WidgetTree {
         id: ElementId,
         point: Offset,
     ) -> Option<TextSelection> {
+        let selection = self.selectable_text_word_at(id, point)?;
+        self.selectable_text_select(id, selection).then_some(selection)
+    }
+
+    pub(super) fn selectable_text_word_at(
+        &self,
+        id: ElementId,
+        point: Offset,
+    ) -> Option<TextSelection> {
         let (byte, affinity) = self.selectable_text_affinity_position_at(id, point)?;
         let text = self.selectable_text_value(id)?;
         let probe = match affinity {
@@ -1910,8 +1919,7 @@ impl WidgetTree {
             incular_text::TextAffinity::Downstream => byte,
         };
         let (start, end) = incular_text::word_boundary_at(text, probe);
-        let selection = TextSelection::new(start, end);
-        self.selectable_text_select(id, selection).then_some(selection)
+        Some(TextSelection::new(start, end))
     }
 
     /// Extends a static selection from a fixed anchor word to the word under
@@ -2711,8 +2719,11 @@ impl WidgetTree {
                 continue;
             };
             let transform = area_transform.then(self.render_world_transform(render));
+            let len = self.selectable_text_value(*element).map_or(0, str::len);
             rects.extend(
-                selection_rects(&layout, range, 0., 0., 0.)
+                self.paragraph_fragment_ranges(render, len)
+                    .filter_map(|fragment| intersect_paragraph_selection(fragment, range))
+                    .flat_map(|range| selection_rects(&layout, range, 0., 0., 0.))
                     .map(|rect| transform.transform_rect_bbox(rect)),
             );
         }
@@ -2863,7 +2874,11 @@ impl WidgetTree {
                                         .is_some_and(|child| child.registered_child_count() != 0)
                             })
                             .count();
-                        let total = entries.len() + nested;
+                        let total = entries.iter().map(|entry| {
+                            let len = self.selectable_text_value(*entry).map_or(0, str::len);
+                            self.render_id(*entry)
+                                .map_or(0, |render| self.paragraph_fragment_ranges(render, len).count())
+                        }).sum::<usize>() + nested;
                         controller.set_registered_child_count(total);
                         self.sync_external_selection_registration(area, total != 0);
                     }
@@ -4548,6 +4563,12 @@ fn composing_text_bounds(layout: &dyn TextGeometry, range: TextRange, text: &str
     (left <= right).then(|| {
         Rect::from_origin_size(Offset::new(left, top), Size::new(right - left, bottom - top))
     })
+}
+
+pub(super) fn intersect_paragraph_selection(fragment: TextRange, selection: TextRange) -> Option<TextRange> {
+    let start = fragment.start.max(selection.start);
+    let end = fragment.end.min(selection.end);
+    (start < end).then(|| TextRange::new(start, end))
 }
 
 pub(super) fn selection_rects<'a>(

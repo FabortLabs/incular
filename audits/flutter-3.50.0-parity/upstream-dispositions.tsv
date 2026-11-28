@@ -4883,3 +4883,4 @@ packages/flutter/test/rendering/paragraph_test.dart	1360	can granularly extend s
 packages/flutter/test/rendering/paragraph_test.dart	1411	can granularly extend selection when no active selection	paired-match	upstream-paragraph-selection-events.md
 packages/flutter/test/rendering/paragraph_test.dart	1460	can directionally extend selection	paired-match	upstream-paragraph-selection-events.md
 packages/flutter/test/rendering/paragraph_test.dart	1517	can directionally extend selection when no selection	paired-match	upstream-paragraph-selection-events.md
+packages/flutter/test/rendering/paragraph_test.dart	1185	can handle select all when contains widget span	paired-match	upstream-paragraph-selection-events.md#text-fragments-separated-by-a-widgetspan

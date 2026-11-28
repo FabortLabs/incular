@@ -4,6 +4,56 @@ use crate::{SelectionEvent, SelectionExtendDirection, SelectionResult, TextGranu
 use incular_text::{TextAffinity, TextBoundaryKind, TextSelection};
 
 impl WidgetTree {
+    /// Selectable text fragments, in source order. A WidgetSpan is
+    /// represented by its child, not by a selectable replacement character
+    /// in the parent paragraph. These ranges use UTF-8 source bytes.
+    #[must_use]
+    pub fn paragraph_selection_fragments(&self, paragraph: ElementId) -> Option<Vec<TextRange>> {
+        self.selection_area_ancestor(paragraph)?;
+        let render = self.render_id(paragraph)?;
+        let len = self.selectable_text_value(paragraph)?.len();
+        Some(self.paragraph_fragment_ranges(render, len).collect())
+    }
+
+    /// Dispatches a selection event to one text fragment of a paragraph.
+    /// Commands are bounded to the text on that side of any WidgetSpan.
+    pub fn dispatch_paragraph_fragment_selection_event(
+        &mut self,
+        paragraph: ElementId,
+        fragment: usize,
+        event: SelectionEvent,
+    ) -> Option<SelectionResult> {
+        let render = self.render_id(paragraph)?;
+        let len = self.selectable_text_value(paragraph)?.len();
+        let bounds = self.paragraph_fragment_ranges(render, len).nth(fragment)?;
+        self.dispatch_selection_in_paragraph_range(paragraph, bounds, event)
+    }
+
+    pub(super) fn paragraph_fragment_ranges(
+        &self,
+        render: RenderObjectId,
+        len: usize,
+    ) -> impl Iterator<Item = TextRange> + '_ {
+        let boxes = match self.renders.get(render.0).map(|node| node.object.kind()) {
+            Some(RenderKind::Text {
+                inline: Some(inline),
+                ..
+            }) => &inline.placeholders[..],
+            _ => &[],
+        };
+        boxes
+            .iter()
+            .map(|placeholder| placeholder.index)
+            .chain(std::iter::once(len))
+            .scan(0, move |start, end| {
+                let end = end.min(len);
+                let fragment = TextRange::new((*start).min(end), end);
+                *start = (end + '\u{fffc}'.len_utf8()).min(len);
+                Some(fragment)
+            })
+            .filter(|range| range.start < range.end)
+    }
+
     /// Dispatches a rendering selection event to a mounted paragraph.
     /// The paragraph keeps its logical range while the owning selection area
     /// synchronizes selected content, highlight paint and handle geometry.
@@ -12,9 +62,18 @@ impl WidgetTree {
         paragraph: ElementId,
         event: SelectionEvent,
     ) -> Option<SelectionResult> {
-        let area = self.selection_area_ancestor(paragraph)?;
         let len = self.selectable_text_value(paragraph)?.len();
-        if len == 0 {
+        self.dispatch_selection_in_paragraph_range(paragraph, TextRange::new(0, len), event)
+    }
+
+    fn dispatch_selection_in_paragraph_range(
+        &mut self,
+        paragraph: ElementId,
+        bounds: TextRange,
+        event: SelectionEvent,
+    ) -> Option<SelectionResult> {
+        let area = self.selection_area_ancestor(paragraph)?;
+        if bounds.start == bounds.end {
             return None;
         }
         match event {
@@ -23,11 +82,21 @@ impl WidgetTree {
                 return Some(SelectionResult::None);
             }
             SelectionEvent::SelectAll => {
-                self.selectable_text_select(paragraph, TextSelection::new(0, len));
+                self.selectable_text_select(
+                    paragraph,
+                    TextSelection::new(bounds.start, bounds.end),
+                );
                 return Some(SelectionResult::None);
             }
             SelectionEvent::SelectWord { position } => {
-                self.selectable_text_select_word_at(paragraph, position)?;
+                let range = self.selectable_text_word_at(paragraph, position)?;
+                self.selectable_text_select(
+                    paragraph,
+                    TextSelection::new(
+                        range.start().clamp(bounds.start, bounds.end),
+                        range.end().clamp(bounds.start, bounds.end),
+                    ),
+                );
                 return Some(SelectionResult::None);
             }
             _ => {}
@@ -44,7 +113,7 @@ impl WidgetTree {
         };
         let initial = StaticSelectionPoint {
             element: paragraph,
-            byte: if forward { 0 } else { len },
+            byte: if forward { bounds.start } else { bounds.end },
             affinity: if forward {
                 TextAffinity::Downstream
             } else {
@@ -62,20 +131,21 @@ impl WidgetTree {
         } else {
             &mut selection.anchor
         };
-        let position = if edge.element == paragraph {
-            *edge
-        } else {
-            initial
-        };
+        let position =
+            if edge.element == paragraph && (bounds.start..=bounds.end).contains(&edge.byte) {
+                *edge
+            } else {
+                initial
+            };
         let (byte, affinity, result) = match event {
             SelectionEvent::GranularlyExtend { granularity, .. } => {
-                self.extend_paragraph_granularly(position, forward, granularity)?
+                self.extend_paragraph_granularly(position, bounds, forward, granularity)?
             }
             SelectionEvent::DirectionallyExtend { direction, dx, .. } => {
                 if direction.vertical() && existing.is_none() {
                     return None;
                 }
-                self.extend_paragraph_directionally(position, direction, dx)?
+                self.extend_paragraph_directionally(position, bounds, direction, dx)?
             }
             _ => unreachable!("non-extend events returned above"),
         };
@@ -92,14 +162,14 @@ impl WidgetTree {
     fn extend_paragraph_granularly(
         &self,
         position: StaticSelectionPoint,
+        bounds: TextRange,
         forward: bool,
         granularity: TextGranularity,
     ) -> Option<(usize, TextAffinity, SelectionResult)> {
         let paragraph = position.element;
         let text = self.selectable_text_value(paragraph)?;
-        let len = text.len();
-        let byte = text.floor_char_boundary(position.byte.min(len));
-        if (forward && byte == len) || (!forward && byte == 0) {
+        let byte = text.floor_char_boundary(position.byte.clamp(bounds.start, bounds.end));
+        if (forward && byte == bounds.end) || (!forward && byte == bounds.start) {
             return Some((byte, position.affinity, movement_boundary(forward)));
         }
         let target = match granularity {
@@ -112,9 +182,9 @@ impl WidgetTree {
             }
             TextGranularity::Document => {
                 if forward {
-                    len
+                    bounds.end
                 } else {
-                    0
+                    bounds.start
                 }
             }
             TextGranularity::Line => {
@@ -130,12 +200,17 @@ impl WidgetTree {
         } else {
             SelectionResult::End
         };
-        Some((target, TextAffinity::Downstream, result))
+        Some((
+            target.clamp(bounds.start, bounds.end),
+            TextAffinity::Downstream,
+            result,
+        ))
     }
 
     fn extend_paragraph_directionally(
         &self,
         position: StaticSelectionPoint,
+        bounds: TextRange,
         direction: SelectionExtendDirection,
         dx: f32,
     ) -> Option<(usize, TextAffinity, SelectionResult)> {
@@ -143,7 +218,6 @@ impl WidgetTree {
         let render = self.render_id(paragraph)?;
         let node = self.renders.get(render.0)?;
         let layout = node.text_layout()?;
-        let max_byte = self.selectable_text_value(paragraph)?.len();
         let Some(inverse) = self.render_world_transform(render).inverse() else {
             return Some((
                 position.byte,
@@ -155,24 +229,31 @@ impl WidgetTree {
         if !x.is_finite() {
             return None;
         }
-        let line =
-            super::text::line_for_caret(layout, position.byte.min(max_byte), position.affinity);
+        let line = super::text::line_for_caret(
+            layout,
+            position.byte.clamp(bounds.start, bounds.end),
+            position.affinity,
+        );
         let target_line = match direction {
             SelectionExtendDirection::PreviousLine if line == 0 => {
-                return Some((0, TextAffinity::Downstream, SelectionResult::Previous));
+                return Some((
+                    bounds.start,
+                    TextAffinity::Downstream,
+                    SelectionResult::Previous,
+                ));
             }
             SelectionExtendDirection::NextLine if line + 1 == layout.lines.len() => {
-                return Some((max_byte, TextAffinity::Upstream, SelectionResult::Next));
+                return Some((bounds.end, TextAffinity::Upstream, SelectionResult::Next));
             }
             SelectionExtendDirection::PreviousLine => line - 1,
             SelectionExtendDirection::NextLine => line + 1,
             SelectionExtendDirection::Forward | SelectionExtendDirection::Backward => line,
         };
         let (byte, affinity) = super::text::caret_for_line_position(layout, target_line, x);
-        let byte = byte.min(max_byte);
-        let result = if direction.vertical() && byte == 0 {
+        let byte = byte.clamp(bounds.start, bounds.end);
+        let result = if direction.vertical() && byte == bounds.start {
             SelectionResult::Previous
-        } else if direction.vertical() && byte == max_byte {
+        } else if direction.vertical() && byte == bounds.end {
             SelectionResult::Next
         } else {
             SelectionResult::End

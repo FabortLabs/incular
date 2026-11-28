@@ -1151,12 +1151,15 @@ impl WidgetTree {
         else {
             return;
         };
-        let RenderKind::Text { selection_color, .. } =
+        let RenderKind::Text { selection_color, text, .. } =
             self.render_live(id, "selected paragraph").object.kind()
         else {
             return;
         };
-        for rect in selection_rects(layout, selection, 0., 0., 0.) {
+        for rect in self.paragraph_fragment_ranges(id, text.len())
+            .filter_map(|fragment| super::text::intersect_paragraph_selection(fragment, selection))
+            .flat_map(|range| selection_rects(layout, range, 0., 0., 0.))
+        {
             cache.push(PaintCommand::Rect {
                 rect,
                 color: *selection_color,

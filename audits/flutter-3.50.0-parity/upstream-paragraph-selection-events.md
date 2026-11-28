@@ -41,3 +41,25 @@ that y=34 is an inner line regardless of the host's font. The two
 drags use the same interior hit and still assert a complete
 partition with no overlap or gap. All seven native pointer tests
 passed. These authored corrections add no upstream registration.
+
+## Text fragments separated by a WidgetSpan
+
+Pinned `rendering/paragraph_test.dart:1185` passed. The mounted
+native paragraph registers its two nonempty text fragments, and
+each responds to Select All with an uncollapsed selection, one
+highlight rectangle and the correct selected string. No command
+on a fragment can extend through the inline widget by accident.
+
+The authored Flutter probe reads actual pixels: the interiors of
+both selected text fragments show the expected opaque color, while
+the middle of the reserved widget box stays white. Incular's real
+paint list and selection geometry likewise contain two independent
+rectangles with no coverage through the widget's box. In the
+mounted native area, selecting the whole paragraph still copies the
+inline child's visible text without exposing the replacement marker.
+That rendered selection and the native clipboard representation are
+tested independently.
+
+All 58 focused native fragment, selection, paragraph, and registry
+checks passed. The authored pixel and boundary controls do not add
+an upstream registration.
