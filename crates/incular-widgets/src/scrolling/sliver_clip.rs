@@ -1,5 +1,5 @@
 use incular_config::Axis;
-use incular_core::{Offset, Rect};
+use incular_core::{Offset, Rect, time::Instant};
 use incular_rendering::RRect;
 use incular_scroll::{SliverConstraints, SliverGeometry};
 
@@ -133,7 +133,6 @@ use std::{
     cell::RefCell,
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
-    time::Instant,
 };
 
 /// A rectangular clip around an entire scrollable sliver.
