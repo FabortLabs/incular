@@ -1,6 +1,13 @@
 use super::super::{intrinsics::forwards_intrinsic_child, *};
 use crate::tree::widget::aligned_child_offset;
 
+fn invalid_constraint_transform(error: incular_config::ConstraintError) -> TreeError {
+    TreeError::InvalidWidgetConfiguration {
+        widget: "ConstraintsTransformBox",
+        reason: format!("transformed constraints are not normalized: {error:?}"),
+    }
+}
+
 impl WidgetTree {
     fn probe_intrinsic_extent(
         &mut self,
@@ -65,6 +72,21 @@ impl WidgetTree {
                     self.probe_intrinsic_extent(grandchild, dimension, probe)
                 })
                 .map(|extent| extent * factor);
+            }
+            RenderKind::Unconstrained { constrained_axis, transform, .. } => {
+                let Some(&grandchild) = node.children.first() else {
+                    return Ok(0.);
+                };
+                let cross = match dimension {
+                    Axis::Horizontal => probe.max_height(),
+                    Axis::Vertical => probe.max_width(),
+                };
+                let child_probe = transformed_unconstrained_intrinsic_probe(
+                    dimension, cross, *constrained_axis, transform.as_ref(),
+                ).map_err(invalid_constraint_transform)?;
+                return with_recursive_tree_stack(|| {
+                    self.probe_intrinsic_extent(grandchild, dimension, child_probe)
+                });
             }
             RenderKind::Padding { padding } => {
                 let horizontal = padding.horizontal();
@@ -379,18 +401,9 @@ impl WidgetTree {
                 clip_behavior,
             } => {
                 let measured = if let Some(&child) = children.first() {
-                    let child_constraints = if let Some(transform) = transform {
-                        (transform.0)(constraints).map_err(|error| {
-                            TreeError::InvalidWidgetConfiguration {
-                                widget: "ConstraintsTransformBox",
-                                reason: format!(
-                                    "transformed constraints are not normalized: {error:?}"
-                                ),
-                            }
-                        })?
-                    } else {
-                        unconstrained_constraints(constraints, constrained_axis)
-                    };
+                    let child_constraints = transformed_unconstrained_bounds(
+                        constraints, constrained_axis, transform.as_ref(),
+                    ).map_err(invalid_constraint_transform)?;
                     self.layout_render(child, child_constraints)?;
                     let child = self.render_live(child, "retained render must remain live");
                     Some((child.size, child.baseline))

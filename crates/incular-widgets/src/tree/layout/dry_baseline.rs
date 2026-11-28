@@ -153,6 +153,16 @@ impl WidgetTree {
                 );
                 Some((layout.size, child_baseline.map(|_| *baseline)))
             }
+            RenderKind::Unconstrained { constrained_axis, alignment, transform, .. } => {
+                if node.children.is_empty() {
+                    return Some((constraints.smallest(), None));
+                }
+                let bounds = transformed_unconstrained_bounds(
+                    constraints, *constrained_axis, transform.as_ref(),
+                ).ok()?;
+                let measured = child(bounds)?;
+                Some(shifted(measured, *alignment, constraints.constrain(measured.0)))
+            }
             RenderKind::Overflow {
                 min_width,
                 max_width,

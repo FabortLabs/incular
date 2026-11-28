@@ -4775,3 +4775,8 @@ packages/flutter/test/widgets/scroll_controller_test.dart	14	ScrollController co
 packages/flutter/test/widgets/scroll_controller_test.dart	132	ScrollController control test	paired-match	upstream-scroll-controller-lifecycle.md#updating-a-mounted-grids-column-count
 packages/flutter/test/widgets/scroll_controller_test.dart	204	Read operations on ScrollControllers with more than one position fail	reference-ran-incular-open	upstream-scroll-controller-lifecycle.md#updating-a-mounted-grids-column-count
 packages/flutter/test/widgets/scroll_controller_test.dart	293	Scroll controllers notify when the position changes	reference-ran-incular-open	upstream-scroll-controller-lifecycle.md#updating-a-mounted-grids-column-count
+packages/flutter/test/rendering/box_test.dart	85	should size to render view	paired-match	upstream-render-box-constraints.md
+packages/flutter/test/rendering/box_test.dart	316	Flex and padding	paired-match	upstream-render-box-constraints.md
+packages/flutter/test/rendering/box_test.dart	349	should not have a 0 sized colored Box	partial-match	upstream-render-box-constraints.md
+packages/flutter/test/rendering/box_test.dart	433	UnconstrainedBox handles vertical overflow	paired-match	upstream-render-box-constraints.md
+packages/flutter/test/rendering/box_test.dart	450	UnconstrainedBox handles horizontal overflow	paired-match	upstream-render-box-constraints.md

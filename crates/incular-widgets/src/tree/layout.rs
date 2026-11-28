@@ -12,6 +12,36 @@ use super::rendering::{
 };
 use super::text::with_text_field_display;
 
+fn transformed_unconstrained_bounds(
+    parent: Constraints,
+    constrained_axis: Option<Axis>,
+    transform: Option<&ConstraintMapper>,
+) -> Result<Constraints, incular_config::ConstraintError> {
+    match transform {
+        Some(transform) => (transform.0)(parent),
+        None => Ok(unconstrained_constraints(parent, constrained_axis)),
+    }
+}
+
+fn transformed_unconstrained_intrinsic_probe(
+    axis: Axis,
+    cross: f32,
+    constrained_axis: Option<Axis>,
+    transform: Option<&ConstraintMapper>,
+) -> Result<Constraints, incular_config::ConstraintError> {
+    let probe = match axis {
+        Axis::Horizontal => Constraints::at_most(f32::INFINITY, cross),
+        Axis::Vertical => Constraints::at_most(cross, f32::INFINITY),
+    };
+    let transformed = transformed_unconstrained_bounds(probe, constrained_axis, transform)?;
+    // RenderConstraintsTransformBox forwards only the transformed
+    // maximum of the other axis, not any requested bound on this result.
+    Ok(match axis {
+        Axis::Horizontal => Constraints::at_most(f32::INFINITY, transformed.max_height()),
+        Axis::Vertical => Constraints::at_most(transformed.max_width(), f32::INFINITY),
+    })
+}
+
 fn preview_unbounded_axis(
     constraints: Constraints,
     width: bool,

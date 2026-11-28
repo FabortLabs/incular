@@ -53,7 +53,8 @@ impl WidgetTree {
     ///
     /// Use positive infinity for an unbounded height. Returns `None` for an
     /// invalid height, a stale render ID, or a render kind without dry
-    /// intrinsic support. This does not execute layout callbacks.
+    /// intrinsic support. This does not lay out children, though a
+    /// constraints transform may run to obtain the cross-axis bound.
     #[must_use]
     pub fn min_intrinsic_width(&self, id: RenderObjectId, height: f32) -> Option<f32> {
         self.dry_intrinsic_extent(id, Axis::Horizontal, IntrinsicKind::Min, height)
@@ -179,6 +180,15 @@ impl WidgetTree {
                     natural
                 })
             }
+            RenderKind::Unconstrained { constrained_axis, transform, .. } => {
+                let probe = transformed_unconstrained_intrinsic_probe(
+                    axis, cross, *constrained_axis, transform.as_ref(),
+                ).ok()?;
+                child_extent(match axis {
+                    Axis::Horizontal => probe.max_height(),
+                    Axis::Vertical => probe.max_width(),
+                })
+            }
             RenderKind::Wrap { wrap, .. } if wrap.direction == axis => {
                 let mut extent = 0.0f32;
                 for &child in &node.children {
@@ -282,6 +292,15 @@ impl WidgetTree {
                 constraints,
                 *additional,
             )),
+            RenderKind::Unconstrained { constrained_axis, transform, .. } => {
+                if node.children.is_empty() {
+                    return Some(constraints.smallest());
+                }
+                let bounds = transformed_unconstrained_bounds(
+                    constraints, *constrained_axis, transform.as_ref(),
+                ).ok()?;
+                child(bounds).map(|size| constraints.constrain(size))
+            }
             RenderKind::Flex { flex, .. } => self
                 .dry_flex_metrics(&node.children, flex, constraints, false)
                 .map(|(size, _)| size),
