@@ -115,3 +115,16 @@ stops, and command counts through default-disabled, enabled,
 one stroked path primitive for all four shapes. These are command
 recording comparisons, not GPU screenshots or nested-clip stacking
 comparisons.
+
+## Retained debug clip scopes
+
+Pinned `widgets/clip_test.dart:354` passed. At 800×600 the default
+ClipRect clips the actual Placeholder stroke and adds no other
+paint. With debugging turned on, the frame adds exactly one
+outline and one label after the clip restores. An authored native
+control nests two clips: the inner outline and label are outside
+their own clip but inside the parent's clip, and the outer marks
+follow the parent's restore. An unchanged debug frame reuses the
+same retained display buffer without repainting. A custom
+clipper's live notification updates both the raster clip and the
+retained debug outline, with no additional child layout.

@@ -326,7 +326,11 @@ impl WidgetTree {
     pub fn set_debug_paint_clip_shapes(&mut self, enabled: bool) -> bool {
         #[cfg(debug_assertions)]
         {
-            std::mem::replace(&mut self.debug_paint_clip_shapes, enabled) != enabled
+            if std::mem::replace(&mut self.debug_paint_clip_shapes, enabled) == enabled {
+                return false;
+            }
+            self.invalidate_debug_clip_shapes();
+            true
         }
         #[cfg(not(debug_assertions))]
         {
@@ -387,10 +391,6 @@ impl WidgetTree {
             self.lifted_scene = Some((scene, lifted.clone()));
             lifted
         };
-        #[cfg(debug_assertions)]
-        if self.debug_paint_clip_shapes {
-            self.paint_debug_clip_shapes(&mut output);
-        }
         self.paint_semantics_debugger_overlay(&mut output);
         if !self.view_transitions.is_empty() {
             let size = self
@@ -1284,8 +1284,10 @@ impl WidgetTree {
                 .object
                 .layers
                 .has_debug_foreground_picture();
-            if overflow || focus_color.is_some() || existing {
+            let clip_outline = self.debug_clip_outline(id);
+            if overflow || focus_color.is_some() || existing || clip_outline.is_some() {
                 picture.clear();
+                let clip_label = clip_outline.map(|outline| self.paint_debug_clip_shape(outline, &mut picture));
                 if overflow {
                     self.paint_debug_overflow_indicator(id, &kind, size, &mut picture);
                 }
@@ -1298,7 +1300,19 @@ impl WidgetTree {
                         border: Border::new(3.0, color),
                     });
                 }
-                let bounds = painted_bounds(picture.commands(), size);
+                let mut bounds = painted_bounds(picture.commands(), size);
+                if let Some(label) = clip_label {
+                    let left = bounds.origin.x.min(label.origin.x);
+                    let top = bounds.origin.y.min(label.origin.y);
+                    let right = (bounds.origin.x + bounds.size.width)
+                        .max(label.origin.x + label.size.width);
+                    let bottom = (bounds.origin.y + bounds.size.height)
+                        .max(label.origin.y + label.size.height);
+                    bounds = Rect::from_origin_size(
+                        Offset::new(left, top),
+                        Size::new(right - left, bottom - top),
+                    );
+                }
                 let node = self.renders.get_mut(id.0).expect("render remains live while painting");
                 let resync = node.object.layers.update_debug_foreground_picture(
                     &mut self.compositor,

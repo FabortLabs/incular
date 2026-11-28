@@ -908,6 +908,10 @@ impl WidgetTree {
         );
         let content_transform = self.content_transform(render);
         layers.update_from_kind(&mut self.compositor, &kind, size, content_transform);
+        #[cfg(debug_assertions)]
+        if self.debug_paint_clip_shapes && super::debug_clip_shapes::is_debug_clip_proxy(&kind) {
+            self.invalidate_debug_clip_shape(render);
+        }
         if layers.has_box_semantic_clip(&kind) {
             // A live reclip can change the accessibility rectangle without
             // changing the retained widget or any child's layout.
@@ -1334,6 +1338,11 @@ impl WidgetTree {
                 }
                 self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
             }
+        }
+        #[cfg(debug_assertions)]
+        if self.debug_paint_clip_shapes && super::debug_clip_shapes::is_debug_clip_proxy(&new_kind) {
+            // The child or clip mode can change without a normal picture repaint.
+            self.invalidate_debug_clip_shape(render);
         }
         self.sync_custom_painter_repaint(render);
         // Semantic configuration lives on the widget and is inherited by

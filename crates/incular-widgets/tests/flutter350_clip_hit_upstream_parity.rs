@@ -446,3 +446,47 @@ fn custom_rect_hit_clip_persists_across_paint_policy_changes_and_excludes_traili
     tap(&mut tree, Offset::new(20., 20.), start, 5);
     assert_eq!(log.borrow().as_slice(), ["clip", "tap", "tap", "tap"]);
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn retained_debug_shape_uses_the_same_live_reclip_as_the_child() {
+    use incular_rendering::Brush;
+
+    let clipper = observable_rect(50., 100.);
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        ClipRect::new(Placeholder::new())
+            .custom_clipper(clipper.clone())
+            .into(),
+    )
+    .unwrap();
+    tree.set_debug_paint_clip_shapes(true);
+    let assert_geometry = |tree: &mut WidgetTree, expected| {
+        let list = tree.paint();
+        assert!(list.commands().iter().any(
+            |command| matches!(command, PaintCommand::PushClip { rect } if *rect == expected)
+        ));
+        let outlines: Vec<_> = list
+            .commands()
+            .iter()
+            .filter_map(|command| match command {
+                PaintCommand::StrokePath {
+                    path,
+                    brush: Brush::LinearGradient(_),
+                    ..
+                } => path.tight_bounds(),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(outlines, [expected]);
+    };
+    layout(&mut tree);
+    assert_geometry(&mut tree, clipper.geometry.get());
+    let before = tree.diagnostics();
+    let next = Rect::from_origin_size(Offset::new(47., 52.), Size::new(163., 97.));
+    clipper.geometry.set(next);
+    clipper.changed.notify();
+    layout(&mut tree);
+    assert_geometry(&mut tree, next);
+    assert_eq!(tree.diagnostics().layouts, before.layouts);
+}

@@ -542,3 +542,94 @@ fn explicit_clip_diagnostics_draw_one_real_outline_and_label_only_when_clipping(
         paint(&mut tree, 0, 0);
     }
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn debug_clip_outlines_keep_paint_order_and_inherit_ancestor_clips() {
+    use incular_rendering::Brush;
+    use incular_widgets::{ClipRect, Placeholder};
+
+    let magenta = Color::rgba(255, 0, 255, 255);
+    let classify = |list: &DisplayList| {
+        let mut depth = 0usize;
+        let mut events = Vec::new();
+        for command in list.commands() {
+            match command {
+                PaintCommand::PushClip { rect } => {
+                    depth += 1;
+                    events.push(("begin clip", depth, Some(*rect)));
+                }
+                PaintCommand::PopClip => {
+                    events.push(("end clip", depth, None));
+                    depth -= 1;
+                }
+                PaintCommand::StrokePath { path, brush, .. } => match brush {
+                    Brush::LinearGradient(_) => {
+                        events.push(("outline", depth, path.tight_bounds()))
+                    }
+                    Brush::Solid(_) => events.push(("placeholder", depth, None)),
+                    _ => {}
+                },
+                PaintCommand::GlyphRun { color, .. } if *color == magenta => {
+                    events.push(("label", depth, None));
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(depth, 0);
+        events
+    };
+    let size = Size::new(800., 600.);
+    let expected = Some(Rect::from_origin_size(Offset::ZERO, size));
+
+    // Flutter's original ClipRect/Placeholder registration at 800×600.
+    let mut single = WidgetTree::new();
+    single
+        .mount(ClipRect::new(Placeholder::new()).into())
+        .unwrap();
+    single.layout(Constraints::tight(size)).unwrap();
+    let without = classify(&single.paint());
+    assert!(without.contains(&("placeholder", 1, None)), "{without:?}");
+    assert_eq!(without.first(), Some(&("begin clip", 1, expected)));
+    assert_eq!(without.last(), Some(&("end clip", 1, None)));
+    single.set_debug_paint_clip_shapes(true);
+    let with = classify(&single.paint());
+    assert_eq!(with[..without.len()], without);
+    assert_eq!(
+        with[without.len()..],
+        [("outline", 0, expected), ("label", 0, None)]
+    );
+
+    // The inner mark belongs to the outer clip's content, while the
+    // outer mark sits after its own clip so its label can extend above it.
+    let mut nested = WidgetTree::new();
+    nested
+        .mount(ClipRect::new(ClipRect::new(Placeholder::new())).into())
+        .unwrap();
+    nested.layout(Constraints::tight(size)).unwrap();
+    nested.set_debug_paint_clip_shapes(true);
+    let first = nested.paint();
+    let events = classify(&first);
+    assert!(events.contains(&("placeholder", 2, None)), "{events:?}");
+    assert!(
+        events.ends_with(&[
+            ("end clip", 2, None),
+            ("outline", 1, expected),
+            ("label", 1, None),
+            ("end clip", 1, None),
+            ("outline", 0, expected),
+            ("label", 0, None),
+        ]),
+        "{events:?}"
+    );
+    let before = nested.diagnostics().paints;
+    let second = nested.paint();
+    assert!(first.shares_buffer(&second));
+    assert_eq!(nested.diagnostics().paints, before);
+    nested.set_debug_paint_clip_shapes(false);
+    assert!(
+        classify(&nested.paint())
+            .iter()
+            .all(|(name, _, _)| matches!(*name, "begin clip" | "end clip" | "placeholder"))
+    );
+}
