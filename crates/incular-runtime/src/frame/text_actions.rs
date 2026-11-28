@@ -819,6 +819,47 @@ impl Runtime {
         }
     }
 
+    pub(super) fn run_selectable_region_granular_intent(
+        &mut self,
+        target: ElementId,
+        intent: TextIntent,
+    ) -> Option<bool> {
+        use incular_widgets::TextGranularity as Unit;
+        use TextIntent::{
+            ExpandToDocumentBoundary, ExpandToLineBreak, ExtendByCharacter, ExtendToDocumentBoundary,
+            ExtendToLineBreak, ExtendToNextWordBoundary, ExtendToNextWordBoundaryOrCaretLocation,
+        };
+
+        let area = self.tree.selectable_keyboard_region(target)?;
+        let (forward, collapse, unit) = match intent {
+            ExtendByCharacter { forward, collapse } => (forward, collapse, Unit::Character),
+            ExtendToNextWordBoundary { forward, collapse } => (forward, collapse, Unit::Word),
+            ExtendToNextWordBoundaryOrCaretLocation { forward } => (forward, false, Unit::Word),
+            ExtendToLineBreak { forward, collapse, .. } => (forward, collapse, Unit::Line),
+            ExpandToLineBreak { forward } => (forward, false, Unit::Line),
+            ExtendToDocumentBoundary { forward, collapse } => (forward, collapse, Unit::Document),
+            ExpandToDocumentBoundary { forward } => (forward, false, Unit::Document),
+            _ => return None,
+        };
+        // Unlike an EditableText, a SelectableRegion does not collapse on
+        // these plain arrows. Its Actions still consume the shortcut.
+        if !collapse {
+            let previous = self.selectable_keyboard_edge
+                .filter(|&(owner, _)| owner == area)
+                .map(|(_, extent)| extent);
+            if let Some(extent) =
+                self.tree.extend_selectable_region_granularly(area, forward, previous, unit)
+            {
+                self.selectable_keyboard_edge = Some((area, extent));
+                if let Some(notifier) = self.tree.selectable_region_status_notifier(target) {
+                    notifier.mark_changing();
+                    notifier.finalize();
+                }
+            }
+        }
+        Some(true)
+    }
+
     /// Runs the key's text-editing intent on a focused `SelectableText`.
     /// Flutter's `SelectableText` is a read-only `EditableText`, so it shares
     /// the platform's `DefaultTextEditingShortcuts`; the editing intents
@@ -839,6 +880,9 @@ impl Runtime {
         let Some(intent) = resolve(self.text_shortcut_platform, event.code, effective_modifiers) else {
             return false;
         };
+        if let Some(handled) = self.run_selectable_region_granular_intent(label, intent) {
+            return handled;
+        }
         let Some((text, selection, foreign_anchor)) =
             self.tree.selectable_text_editing_value(label)
         else {
@@ -871,7 +915,10 @@ impl Runtime {
                     _ => false,
                 };
             }
-            SelectAll => return self.tree.selectable_text_select_all(label),
+            SelectAll => {
+                self.selectable_keyboard_edge = None;
+                return self.tree.selectable_text_select_all(label);
+            },
             ExtendByCharacter { forward, collapse } => {
                 if !selection.is_collapsed() && collapse {
                     TextSelection::collapsed(if forward {

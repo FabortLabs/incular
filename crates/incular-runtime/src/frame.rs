@@ -365,6 +365,8 @@ pub struct Runtime {
     // A transient may close on pointer down before a region's iOS tap is accepted.
     selectable_tap_menu_was_showing: bool,
     selection_gesture_status: Option<incular_widgets::SelectableRegionSelectionStatusNotifier>,
+    // Region and whether the physical keyboard is adjusting its extent.
+    selectable_keyboard_edge: Option<(ElementId, bool)>,
     selectable_mouse_taps: Option<text_gestures::SelectableMouseTapRun>,
     pub(crate) secondary_text_press: Option<text_gestures::SecondaryTextPress>,
     /// `SelectableRegionState._lastSecondaryTapDownPosition`.
@@ -675,6 +677,7 @@ impl Runtime {
             captured_selectable_text: None,
             selectable_tap_menu_was_showing: false,
             selection_gesture_status: None,
+            selectable_keyboard_edge: None,
             selectable_mouse_taps: None,
             secondary_text_press: None,
             last_selectable_secondary: None,
@@ -1452,6 +1455,7 @@ impl Runtime {
         self.pending_packet_cancels = None;
         self.captured_text_field = None;
         self.captured_selectable_text = None;
+        self.selectable_keyboard_edge = None;
         self.finalize_selectable_gesture();
         self.selectable_mouse_taps = None;
         self.hovered_button = None;
@@ -1514,6 +1518,7 @@ impl Runtime {
         self.text_input_caret_rect = None;
         self.captured_text_field = None;
         self.captured_selectable_text = None;
+        self.selectable_keyboard_edge = None;
         self.finalize_selectable_gesture();
         self.selectable_mouse_taps = None;
         self.hovered_button = None;
@@ -5035,8 +5040,13 @@ impl Runtime {
                 KeyEventResult::Ignored => {}
             }
             if self.tree.is_selectable_region_focus(focused) {
+                if let Some(handled) = self.run_selectable_region_granular_intent(focused, intent) {
+                    self.frame_requested |= handled;
+                    return handled;
+                }
                 let handled = match intent {
                     crate::text_shortcuts::TextIntent::SelectAll => {
+                        self.selectable_keyboard_edge = None;
                         self.tree.selectable_text_select_all(focused)
                     }
                     crate::text_shortcuts::TextIntent::Copy => {

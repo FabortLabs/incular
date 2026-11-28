@@ -183,6 +183,7 @@ impl Runtime {
         toolbar_visible: bool,
     ) -> bool {
         let previous = self.last_selectable_secondary.replace(position);
+        self.selectable_keyboard_edge = None;
         self.set_focus(Some(label));
         let menu = self.tree.selectable_text_context_menu(label);
         let hide = |runtime: &mut Self| {
@@ -851,6 +852,7 @@ impl Runtime {
         device: u64,
     ) -> bool {
         use incular_widgets::internal::gesture_constants::{DOUBLE_TAP_SLOP, DOUBLE_TAP_TIMEOUT};
+        self.selectable_keyboard_edge = None;
         let area = if kind == PointerDeviceKind::Mouse {
             self.tree.selectable_text_region(label)
         } else {

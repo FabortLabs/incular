@@ -1828,6 +1828,73 @@ impl WidgetTree {
             .then_some(target)
     }
 
+    /// The actual region owning keyboard selection, excluding standalone
+    /// read-only editors and delegates without a SelectionArea.
+    #[doc(hidden)]
+    pub fn selectable_keyboard_region(&self, target: ElementId) -> Option<ElementId> {
+        if matches!(
+            self.elements.get(target.0)?.widget.kind(),
+            WidgetKind::SelectableText { .. }
+        ) {
+            return None;
+        }
+        let area = self.selection_area_ancestor(target)?;
+        matches!(self.elements.get(area.0)?.widget.kind(), WidgetKind::SelectionArea { .. })
+            .then_some(area)
+    }
+
+    /// Extends one selection edge across the region's ordered fragments.
+    /// Returns the edge used, so successive keys keep the same edge after
+    /// a reversal. A document move can traverse all remaining fragments.
+    #[doc(hidden)]
+    pub fn extend_selectable_region_granularly(
+        &mut self,
+        area: ElementId,
+        forward: bool,
+        adjusting_extent: Option<bool>,
+        granularity: crate::TextGranularity,
+    ) -> Option<bool> {
+        let mut selection = *self.static_selections.get(&area)?;
+        let members = self.selection_paint_order.get(&area)?;
+        let adjusting_extent = adjusting_extent.unwrap_or_else(|| {
+            let locate = |point| {
+                self.selection_point(area, members, selection, point, SelectionHandleType::Collapsed)
+                    .map(|point| point.local_position)
+            };
+            let reversed = locate(selection.anchor).zip(locate(selection.extent))
+                .is_some_and(|(start, end)| start.y > end.y || (start.y == end.y && start.x > end.x));
+            forward != reversed
+        });
+        let edge = if adjusting_extent { &mut selection.extent } else { &mut selection.anchor };
+        let mut position = *edge;
+        let mut index = selection_member_index(members, position)?;
+        loop {
+            let member = members[index];
+            let (byte, affinity, result) =
+                self.extend_paragraph_granularly(position, member.range, forward, granularity)?;
+            *edge = StaticSelectionPoint { element: member.element, byte, affinity };
+            let adjacent = match result {
+                SelectionResult::Next if forward => index.checked_add(1),
+                SelectionResult::Previous if !forward => index.checked_sub(1),
+                _ => None,
+            };
+            let Some((next_index, next)) =
+                adjacent.and_then(|index| members.get(index).map(|next| (index, next)))
+            else {
+                break;
+            };
+            index = next_index;
+            position = StaticSelectionPoint {
+                element: next.element,
+                byte: if forward { next.range.start } else { next.range.end },
+                affinity: if forward { TextAffinity::Downstream } else { TextAffinity::Upstream },
+            };
+        }
+        self.static_selections.insert(area, selection);
+        self.sync_static_selection(area);
+        Some(adjusting_extent)
+    }
+
     /// The boundary used for consecutive clicks across selectable labels.
     #[doc(hidden)]
     pub fn selectable_text_region(&self, id: ElementId) -> Option<ElementId> {

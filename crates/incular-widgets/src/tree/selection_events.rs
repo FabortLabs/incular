@@ -159,7 +159,7 @@ impl WidgetTree {
         Some(result)
     }
 
-    fn extend_paragraph_granularly(
+    pub(super) fn extend_paragraph_granularly(
         &self,
         position: StaticSelectionPoint,
         bounds: TextRange,

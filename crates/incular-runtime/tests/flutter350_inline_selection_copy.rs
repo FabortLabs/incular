@@ -1688,3 +1688,140 @@ fn ios_tapping_an_existing_selection_toggles_the_toolbar_without_collapsing() {
     assert_eq!(scene.selection_of("first"), TextSelection::collapsed(9));
     assert!(!toolbar(&scene));
 }
+
+#[test]
+fn shift_arrows_extend_the_same_character_edge_before_reversing_direction() {
+    use incular_config::TargetPlatform;
+    use incular_text::TextSelection;
+    use incular_widgets::SelectableRegionSelectionStatus as Status;
+    use std::{cell::RefCell, rc::Rc};
+
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Ios,
+        TargetPlatform::Linux,
+        TargetPlatform::MacOs,
+        TargetPlatform::Windows,
+    ] {
+        let mut scene = keyboard_selection_scene(platform);
+        drag_keyed_paragraph(&mut scene, "first", 2, 6);
+        assert_eq!(
+            paragraph_selections(&scene, "first"),
+            [TextSelection::new(2, 6)]
+        );
+        let notifications = Rc::new(RefCell::new(Vec::new()));
+        let status = scene.controller.selection_status_notifier();
+        let _subscription = status.add_listener({
+            let status = status.clone();
+            let notifications = Rc::clone(&notifications);
+            move || notifications.borrow_mut().push(status.value())
+        });
+
+        for extent in 7..=12 {
+            region_keyboard_shortcut(&mut scene.runtime, Code::ArrowRight, Modifiers::SHIFT);
+            scene.frame();
+            assert_eq!(
+                paragraph_selections(&scene, "first"),
+                [TextSelection::new(2, extent)],
+                "{platform:?}"
+            );
+        }
+        for extent in (7..=11).rev() {
+            region_keyboard_shortcut(&mut scene.runtime, Code::ArrowLeft, Modifiers::SHIFT);
+            scene.frame();
+            assert_eq!(
+                paragraph_selections(&scene, "first"),
+                [TextSelection::new(2, extent)],
+                "{platform:?}"
+            );
+        }
+        assert!(paragraph_selections(&scene, "second").is_empty());
+        assert_eq!(
+            notifications.borrow().as_slice(),
+            [Status::Changing, Status::Finalized].repeat(11)
+        );
+        region_keyboard_shortcut(&mut scene.runtime, Code::ArrowLeft, Modifiers::empty());
+        assert_eq!(
+            paragraph_selections(&scene, "first"),
+            [TextSelection::new(2, 7)]
+        );
+        assert_eq!(notifications.borrow().len(), 22);
+    }
+}
+
+fn keyboard_selection_scene(platform: incular_config::TargetPlatform) -> ParagraphScene {
+    use incular_widgets::Column;
+
+    let label = |key: &'static str, text| Widget::from(Text::new(text)).with_key(key);
+    let mut scene = ParagraphScene::new(
+        TextShortcutPlatform::Linux,
+        Column::new([
+            label("first", "How are you?"),
+            label("second", "Good, and you?"),
+            label("third", "Fine, thank you."),
+        ]),
+    );
+    scene.runtime.set_text_target_platform(platform);
+    scene
+}
+
+fn drag_keyed_paragraph(scene: &mut ParagraphScene, key: &str, from: usize, to: usize) {
+    let start = scene.offset_of(key, from);
+    let end = scene.offset_of(key, to);
+    scene.mouse(PointerPhase::Down, start);
+    scene.frame();
+    scene.mouse(PointerPhase::Move, end);
+    scene.mouse(PointerPhase::Up, end);
+    scene.frame();
+}
+
+#[test]
+fn keyboard_selection_reaches_the_previous_paragraph_without_losing_original_extent() {
+    use incular_config::TargetPlatform;
+    use incular_text::TextSelection;
+
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Ios,
+        TargetPlatform::Linux,
+        TargetPlatform::MacOs,
+        TargetPlatform::Windows,
+    ] {
+        let mut scene = keyboard_selection_scene(platform);
+        drag_keyed_paragraph(&mut scene, "third", 2, 6);
+        assert_eq!(
+            paragraph_selections(&scene, "third"),
+            [TextSelection::new(2, 6)]
+        );
+        let line_modifier = if matches!(platform, TargetPlatform::Ios | TargetPlatform::MacOs) {
+            Modifiers::META
+        } else {
+            Modifiers::ALT
+        };
+        region_keyboard_shortcut(
+            &mut scene.runtime,
+            Code::ArrowLeft,
+            Modifiers::SHIFT | line_modifier,
+        );
+        scene.frame();
+        assert_eq!(
+            paragraph_selections(&scene, "third"),
+            [TextSelection::new(0, 6)],
+            "{platform:?}"
+        );
+        region_keyboard_shortcut(&mut scene.runtime, Code::ArrowLeft, Modifiers::SHIFT);
+        scene.frame();
+        assert_eq!(
+            paragraph_selections(&scene, "third"),
+            [TextSelection::new(0, 6)],
+            "{platform:?}"
+        );
+        assert_eq!(
+            paragraph_selections(&scene, "second"),
+            [TextSelection::new(13, 14)],
+            "{platform:?}"
+        );
+    }
+}
