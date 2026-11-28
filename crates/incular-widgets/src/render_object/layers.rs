@@ -282,6 +282,7 @@ pub(crate) enum LayerAttachment {
     Paragraph {
         shadow: Option<LayerId>,
         fade: Option<Rc<ParagraphFadeLayers>>,
+        clip: Option<LayerId>,
     },
     ColorFilter {
         layer: LayerId,
@@ -511,6 +512,7 @@ impl RenderLayers {
                 shadow: crate::utilities::layered_text_shadow(&style.shadows)
                     .map(|shadow| compositor.create_drop_shadow(text_shadow_effect(shadow))),
                 fade: None,
+                clip: None,
             },
             WidgetKind::ColorFiltered { filter, .. } => {
                 let layer = compositor.create_color_filter(**filter);
@@ -663,13 +665,13 @@ impl RenderLayers {
     }
 
     pub(crate) fn owned_ids(&self) -> [Option<LayerId>; 6] {
-        if let LayerAttachment::Paragraph { shadow, ref fade } = self.attachment {
+        if let LayerAttachment::Paragraph { shadow, ref fade, clip } = self.attachment {
             return [
                 Some(self.root),
                 self.picture,
                 shadow,
                 fade.as_ref().map(|fade| fade.mask),
-                fade.as_ref().map(|fade| fade.clip),
+                fade.as_ref().map(|fade| fade.clip).or(clip),
                 fade.as_ref().map(|fade| fade.selection),
             ];
         }
@@ -780,7 +782,10 @@ impl RenderLayers {
                 compositor.remove(content);
                 compositor.remove(clip);
             }
-            LayerAttachment::Paragraph { shadow, fade } => {
+            LayerAttachment::Paragraph { shadow, fade, clip } => {
+                if let Some(clip) = clip {
+                    compositor.remove(clip);
+                }
                 if let Some(shadow) = shadow {
                     compositor.remove(shadow);
                 }
@@ -842,27 +847,48 @@ impl RenderLayers {
         }
     }
 
-    /// Lazily owns the three extra layers only while Fade actually clips.
-    /// Returns whether children need reconnecting through the new topology.
-    pub(crate) fn update_paragraph_fade(
+    /// Changes the retained clip for glyphs, shadows, and inline children.
+    /// Fade additionally masks the clipped text separately from its selection.
+    /// Returns whether children must reconnect through a different topology.
+    pub(crate) fn update_paragraph_overflow(
         &mut self,
         compositor: &mut LayerTree,
+        needs_clip: bool,
         brush: Option<Brush>,
         size: Size,
     ) -> bool {
-        let LayerAttachment::Paragraph { fade, .. } = &mut self.attachment else {
+        let LayerAttachment::Paragraph { fade, clip, .. } = &mut self.attachment else {
             return false;
         };
-        let Some(brush) = brush else {
-            let Some(old) = fade.take() else {
-                return false;
-            };
-            compositor.remove(old.mask);
-            compositor.remove(old.clip);
-            compositor.remove(old.selection);
-            return true;
-        };
         let bounds = Rect::from_origin_size(Offset::ZERO, size);
+        let Some(brush) = brush else {
+            let mut reconnect = false;
+            if let Some(old) = fade.take() {
+                compositor.remove(old.mask);
+                compositor.remove(old.clip);
+                compositor.remove(old.selection);
+                reconnect = true;
+            }
+            match (needs_clip, *clip) {
+                (true, Some(layer)) => {
+                    compositor.update_clip(layer, bounds);
+                }
+                (true, None) => {
+                    *clip = Some(compositor.create_clip_rect(bounds));
+                    reconnect = true;
+                }
+                (false, Some(layer)) => {
+                    compositor.remove(layer);
+                    *clip = None;
+                    reconnect = true;
+                }
+                (false, None) => {}
+            }
+            return reconnect;
+        };
+        if let Some(layer) = clip.take() {
+            compositor.remove(layer);
+        }
         let mode = incular_rendering::BlendMode::Modulate;
         if let Some(existing) = fade {
             compositor.update_clip(existing.clip, bounds);
@@ -1148,6 +1174,9 @@ impl RenderLayers {
                 compositor.set_children(fade.clip, layers);
                 compositor.set_children(fade.mask, vec![fade.clip]);
                 compositor.set_children(self.root, vec![fade.selection, fade.mask]);
+            } else if let LayerAttachment::Paragraph { clip: Some(clip), .. } = &self.attachment {
+                compositor.set_children(*clip, layers);
+                compositor.set_children(self.root, vec![*clip]);
             } else {
                 compositor.set_children(self.root, layers);
             }

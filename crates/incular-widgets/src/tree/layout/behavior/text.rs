@@ -269,7 +269,11 @@ impl WidgetTree {
                 )
                 .expect("text layout receives a paragraph");
                 let size = constraints.constrain(layout.metrics.size);
-                let mask = if overflow == TextOverflow::Fade {
+                let needs_clip = overflow != TextOverflow::Visible
+                    && (size.width < layout.metrics.size.width
+                        || size.height < layout.metrics.size.height
+                        || layout.overflowed);
+                let mask = if needs_clip && overflow == TextOverflow::Fade {
                     paragraph_overflow_mask(
                         self.text_engine.get_mut(), style, text_direction, &layout, size,
                     )
@@ -278,7 +282,9 @@ impl WidgetTree {
                 };
                 let node = self.renders.get_mut(id.0).expect("retained text remains live");
                 let reconnect =
-                    node.object.layers.update_paragraph_fade(&mut self.compositor, mask, size);
+                    node.object.layers.update_paragraph_overflow(
+                        &mut self.compositor, needs_clip, mask, size,
+                    );
                 node.set_text_layout(layout.clone());
                 node.set_fixed_text_alignment_width(width.filter(|width| {
                     inline.is_none() && *width == constraints.min_width()

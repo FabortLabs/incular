@@ -1086,3 +1086,90 @@ fn default_editable_selection_paints_the_two_tight_widths_in_the_original_scene(
         assert_eq!(tree.focused_keyboard_element(), None);
     }
 }
+
+#[test]
+fn paragraph_overflow_clips_inline_paint_only_when_needed_on_the_retained_render() {
+    use incular_core::Color;
+    use incular_rendering::PaintCommand;
+    use incular_text::TextOverflow;
+    use incular_widgets::{RichParagraph, SizedBox, WidgetSpan};
+
+    let Some((style, engine)) = flutter_test_style() else {
+        return;
+    };
+    let paragraph_key = GlobalKey::new();
+    let inline_color = Color::from_argb32(0xff26835f);
+    let build = |height, overflow| {
+        let span = TextSpan::new("A")
+            .style(style.clone().font_size(14.))
+            .child(WidgetSpan::new(7));
+        let rich = RichParagraph::new(RichText::new(span).overflow(overflow))
+            .child(7, Widget::box_(Size::new(20., 20.), inline_color));
+        let paragraph = Widget::from(rich).with_key(paragraph_key);
+        Widget::from(Directionality::new(
+            TextDirection::Ltr,
+            Align::new(
+                Alignment::TOP_LEFT,
+                SizedBox::new().height(height).child(paragraph),
+            ),
+        ))
+    };
+    let mut tree = WidgetTree::with_text_engine(engine);
+    let root = tree.mount(build(40., TextOverflow::Clip)).unwrap();
+    let mut retained_render = None;
+    for (height, overflow, should_clip) in [
+        (40., TextOverflow::Clip, false),
+        (8., TextOverflow::Clip, true),
+        (8., TextOverflow::Ellipsis, true),
+        (8., TextOverflow::Visible, false),
+        (40., TextOverflow::Clip, false),
+    ] {
+        tree.update(root, build(height, overflow)).unwrap();
+        tree.layout(Constraints::loose(Size::new(800., 600.)))
+            .unwrap();
+        let paragraph = tree.element_with_key(&paragraph_key.into()).unwrap();
+        let render = tree.render_id(paragraph).unwrap();
+        assert_eq!(render, *retained_render.get_or_insert(render));
+        let bounds =
+            Rect::from_origin_size(Offset::ZERO, tree.element_layout_size(paragraph).unwrap());
+        let painted = tree.paint();
+        let mut clips = Vec::new();
+        let mut saw_inline = false;
+        let mut saw_glyphs = false;
+        for command in painted.commands() {
+            match command {
+                PaintCommand::PushClip { rect } => clips.push(*rect),
+                PaintCommand::PopClip => {
+                    clips.pop().expect("balanced paragraph clip");
+                }
+                PaintCommand::Rect { color, .. } if *color == inline_color => {
+                    saw_inline = true;
+                    assert_eq!(
+                        clips.as_slice(),
+                        if should_clip {
+                            std::slice::from_ref(&bounds)
+                        } else {
+                            &[]
+                        },
+                        "inline: {overflow:?} at height {height}"
+                    );
+                }
+                PaintCommand::GlyphRun { .. } => {
+                    saw_glyphs = true;
+                    assert_eq!(
+                        clips.as_slice(),
+                        if should_clip {
+                            std::slice::from_ref(&bounds)
+                        } else {
+                            &[]
+                        },
+                        "glyphs: {overflow:?} at height {height}"
+                    );
+                }
+                _ => {}
+            }
+        }
+        assert!(clips.is_empty());
+        assert!(saw_inline && saw_glyphs, "{overflow:?} at height {height}");
+    }
+}

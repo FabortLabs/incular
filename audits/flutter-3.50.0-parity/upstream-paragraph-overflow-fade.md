@@ -27,3 +27,23 @@ assertions, not an Incular window screenshot or pixel golden.
 
 All 42 focused native paragraph, inline span, shader, and text
 shadow tests passed with the pinned font fixture.
+
+## Fit and clipping under live constraints
+
+The pinned authored `paragraph_live_clipping_test.dart` uses the same
+retained RichText and actual inline colored box as the parent height
+changes from 40 to 8 logical px and back. A fitting ordinary Clip
+paragraph adds no clip. At 8 px, both Clip and Ellipsis clip to their
+real bounds; Visible deliberately allows overflow. The test observes
+the inline draw itself, rather than merely checking the clip setting.
+
+Previously the Clip option always clipped the glyph picture, even
+when the paragraph fit, but did not clip its independently retained
+inline children. Ellipsis omitted a needed clip when the parent cut
+through a retained line. The native compositor now attaches a single
+clip around both glyph and inline layers only while overflow requires
+it. Active Fade continues to isolate glyphs and inline content in the
+mask, with the selection highlight outside the mask. Retained renderer
+identity, live clip toggling, actual glyph and inline draws, selection
+ordering, and text shadows passed across 34 focused native tests.
+The authored fixture does not add an upstream registration.

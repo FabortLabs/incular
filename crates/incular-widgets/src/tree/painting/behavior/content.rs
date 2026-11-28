@@ -17,18 +17,12 @@ impl WidgetTree {
         match *kind {
             RenderKind::Text {
                 ref style,
-                overflow,
                 ..
             } => {
                 if let Some(layout) = self
                     .render_live(id, "retained render must remain live")
                     .text_layout_cloned()
                 {
-                    if overflow == TextOverflow::Clip {
-                        cache.push(PaintCommand::PushClip {
-                            rect: Rect::from_origin_size(Offset::ZERO, size),
-                        });
-                    }
                     // An active fade has its own selection picture below
                     // the mask. The glyph source must not contain it.
                     if self
@@ -49,9 +43,6 @@ impl WidgetTree {
                         .is_some();
                     push_text_shadows(cache, &layout, &style.shadows, layered);
                     push_styled_layout_runs(cache, &layout, style.effective_foreground_color());
-                    if overflow == TextOverflow::Clip {
-                        cache.push(PaintCommand::PopClip);
-                    }
                 }
             }
             RenderKind::SelectableText { ref style, .. } => {
