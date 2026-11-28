@@ -469,6 +469,7 @@ pub struct SelectableRegion {
     controller: Option<SelectionAreaController>,
     context_menu_builder: Option<EditableTextContextMenuBuilder>,
     selection_handle_builder: Option<crate::TextSelectionHandleBuilder>,
+    magnifier_configuration: crate::TextMagnifierConfiguration,
 }
 
 impl fmt::Debug for SelectableRegion {
@@ -481,6 +482,7 @@ impl fmt::Debug for SelectableRegion {
                 &self.context_menu_builder.is_some(),
             )
             .field("has_selection_handle_builder", &self.selection_handle_builder.is_some())
+            .field("has_magnifier_builder", &self.magnifier_configuration.has_builder())
             .finish()
     }
 }
@@ -495,6 +497,7 @@ impl PartialEq for SelectableRegion {
                 (Some(a), Some(b)) => Rc::ptr_eq(a, b),
                 _ => false,
             }
+            && self.magnifier_configuration == other.magnifier_configuration
             && match (&self.selection_handle_builder, &other.selection_handle_builder) {
                 (None, None) => true,
                 (Some(a), Some(b)) => Rc::ptr_eq(a, b),
@@ -512,6 +515,7 @@ impl SelectableRegion {
             controller: None,
             context_menu_builder: None,
             selection_handle_builder: None,
+            magnifier_configuration: crate::TextMagnifierConfiguration::disabled(),
         }
     }
 
@@ -541,6 +545,17 @@ impl SelectableRegion {
         self
     }
 
+    /// Configures the magnifier driven by selection-handle drags. Disabled
+    /// by default, and only used when selection handles are supplied.
+    #[must_use]
+    pub fn magnifier_configuration(
+        mut self,
+        configuration: crate::TextMagnifierConfiguration,
+    ) -> Self {
+        self.magnifier_configuration = configuration;
+        self
+    }
+
     /// Builds the selection toolbar at the supplied anchors. The menu model
     /// contains the platform's ordered actions without prescribing a style.
     #[must_use]
@@ -561,6 +576,7 @@ impl From<SelectableRegion> for Widget {
             value.focus_node,
             value.context_menu_builder,
             value.selection_handle_builder,
+            value.magnifier_configuration,
         )
     }
 }

@@ -872,7 +872,7 @@ impl Widget {
     }
     #[must_use]
     pub fn selection_area(controller: SelectionAreaController, child: Self) -> Self {
-        Self::configured_selection_area(controller, child, None, None, None)
+        Self::configured_selection_area(controller, child, None, None, None, Default::default())
     }
 
     /// A selection area whose secondary click opens the menu `builder`
@@ -883,7 +883,7 @@ impl Widget {
         child: Self,
         builder: crate::EditableTextContextMenuBuilder,
     ) -> Self {
-        Self::configured_selection_area(controller, child, None, Some(builder), None)
+        Self::configured_selection_area(controller, child, None, Some(builder), None, Default::default())
     }
 
     pub(crate) fn configured_selection_area(
@@ -892,6 +892,7 @@ impl Widget {
         focus_node: Option<crate::FocusNode>,
         builder: Option<crate::EditableTextContextMenuBuilder>,
         handle_builder: Option<crate::TextSelectionHandleBuilder>,
+        magnifier: crate::TextMagnifierConfiguration,
     ) -> Self {
         let create = move |context_menu, selection_handles| {
             Self::from_node(WidgetNode {
@@ -913,7 +914,7 @@ impl Widget {
                     move |state| create(menu.clone(), Some(state)),
                     crate::text_selection_handles::HandleOverlayBuilder::Individual(builder.clone()),
                     None,
-                    crate::TextMagnifierConfiguration::disabled(),
+                    magnifier.clone(),
                 )
             } else {
                 create(menu, None)

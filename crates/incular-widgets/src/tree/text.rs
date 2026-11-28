@@ -1449,6 +1449,52 @@ impl WidgetTree {
         Some(!SelectionSlice::new(self, members, selection)?.backward)
     }
 
+    /// Projects the moving selection edge into the magnifier without snapping
+    /// the reported gesture itself. Both bounds cover the full region.
+    #[doc(hidden)]
+    pub fn update_selectable_region_magnifier(
+        &self,
+        area: ElementId,
+        moves_anchor: bool,
+        gesture: Offset,
+    ) -> bool {
+        let Some(state) = self
+            .selectable_region_handles_state(area)
+            .and_then(|state| state.magnifier())
+        else {
+            return false;
+        };
+        let info = (|| {
+            let handles = self.selectable_region_handle_geometry(area)?;
+            let first_moves_anchor = self.selectable_region_start_handle_moves_anchor(area)?;
+            let handle = if first_moves_anchor == moves_anchor {
+                handles.start
+            } else {
+                handles.end?
+            };
+            let (transform, size) = self.element_geometry(area)?;
+            let bounds = Rect::from_origin_size(transform.transform_point(Offset::ZERO), size);
+            let caret_rect = Rect::from_origin_size(
+                handle.anchor - Offset::new(0., handle.line_height),
+                Size::new(0., handle.line_height),
+            );
+            Some(crate::MagnifierInfo {
+                global_gesture_position: gesture,
+                current_line_boundaries: bounds,
+                caret_rect,
+                field_bounds: bounds,
+            })
+        })();
+        state.set_info(info)
+    }
+
+    #[doc(hidden)]
+    pub fn hide_selectable_region_magnifier(&self, area: ElementId) -> bool {
+        self.selectable_region_handles_state(area)
+            .and_then(|state| state.magnifier())
+            .is_some_and(|state| state.set_info(None))
+    }
+
     /// Moves exactly the captured directed endpoint. Crossing the other
     /// endpoint changes the range's direction, not the identity of the drag.
     #[doc(hidden)]

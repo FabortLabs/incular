@@ -91,6 +91,17 @@ pub struct TextMagnifierConfiguration {
     should_display_handles_in_magnifier: bool,
 }
 
+impl PartialEq for TextMagnifierConfiguration {
+    fn eq(&self, other: &Self) -> bool {
+        self.should_display_handles_in_magnifier == other.should_display_handles_in_magnifier
+            && match (&self.magnifier_builder, &other.magnifier_builder) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                _ => false,
+            }
+    }
+}
+
 impl Default for TextMagnifierConfiguration {
     fn default() -> Self {
         Self::disabled()

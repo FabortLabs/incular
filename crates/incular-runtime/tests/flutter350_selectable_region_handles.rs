@@ -10,7 +10,7 @@ use incular_runtime::Runtime;
 use incular_text::{TextSelection, TextStyle};
 use incular_widgets::{
     Align, Column, Directionality, Positioned, SelectableRegion, SelectionHandleType, SizedBox,
-    Text, TextContextMenu, TextSelectionHandlesState, Widget, internal::ElementId,
+    Text, TextContextMenu, TextMagnifierConfiguration, TextSelectionHandlesState, Widget, internal::ElementId,
 };
 
 struct Scene {
@@ -38,6 +38,16 @@ impl Scene {
         text: Widget,
         label_key: &str,
         wrap: impl FnOnce(Widget) -> Widget,
+    ) -> Self {
+        Self::mount_configured(platform, text, label_key, wrap, |region| region)
+    }
+
+    fn mount_configured(
+        platform: TargetPlatform,
+        text: Widget,
+        label_key: &str,
+        wrap: impl FnOnce(Widget) -> Widget,
+        configure: impl FnOnce(SelectableRegion) -> SelectableRegion,
     ) -> Self {
         let builds = Rc::new(RefCell::new(Vec::new()));
         let menu = Rc::new(RefCell::new(None));
@@ -70,7 +80,7 @@ impl Scene {
                 }
             });
         let mut runtime =
-            Runtime::new(Directionality::new(TextDirection::Ltr, wrap(region.into())).into())
+            Runtime::new(Directionality::new(TextDirection::Ltr, wrap(configure(region).into())).into())
                 .unwrap();
         runtime.set_text_target_platform(platform);
         runtime.set_clipboard(Box::<incular_platform::MemoryClipboard>::default());
@@ -515,5 +525,59 @@ fn orientation_change_hides_the_mobile_toolbar_and_only_android_hides_handles() 
         );
         assert_eq!(scene.visible("start"), platform != TargetPlatform::Android);
         assert_eq!(scene.visible("end"), platform != TargetPlatform::Android);
+    }
+}
+
+#[test]
+fn dragging_a_selectable_handle_mounts_updates_and_dismisses_its_magnifier() {
+    const TEXT: &str = "Monkeys and rabbits in my soup";
+    for finish in [PointerPhase::Up, PointerPhase::Cancel] {
+        let info = Rc::new(RefCell::new(None));
+        let magnifier = TextMagnifierConfiguration::new({
+            let info = Rc::clone(&info);
+            move |current| {
+                *info.borrow_mut() = Some(current);
+                Some(Widget::from(SizedBox::from_size(Size::new(20., 10.))).with_key("lens"))
+            }
+        });
+        let mut scene = Scene::mount_configured(
+            TargetPlatform::Android,
+            Widget::from(Text::new(TEXT)).with_key("text"),
+            "text",
+            |region| region,
+            |region| region.magnifier_configuration(magnifier),
+        );
+        let at = |scene: &Scene, offset| scene.position(scene.label, offset, true) - Offset::new(0., 2.);
+        scene.pointer_at(PointerPhase::Down, at(&scene, TEXT.len() / 2));
+        scene.frame(500);
+        scene.pointer_at(PointerPhase::Up, at(&scene, TEXT.len() / 2));
+        scene.frame(500);
+        scene.settle();
+        assert_eq!(scene.selection(), TextSelection::new(12, 19));
+        assert!(!scene.visible("lens"));
+
+        let original = scene.handles().handles().unwrap().start;
+        scene.pointer_at(PointerPhase::Down, original.anchor);
+        let first = at(&scene, TEXT.len() - 2);
+        scene.pointer_at(PointerPhase::Move, first);
+        scene.settle();
+        assert!(scene.visible("lens"));
+        let first_info = info.borrow().unwrap();
+        assert_eq!(first_info.global_gesture_position, first);
+        assert_eq!(first_info.current_line_boundaries, first_info.field_bounds);
+        let first_handle = scene.handles().handles().unwrap().end.unwrap();
+        assert_eq!(first_info.caret_rect.size, Size::new(0., first_handle.line_height));
+        assert_eq!(first_info.caret_rect.origin + Offset::new(0., first_handle.line_height), first_handle.anchor);
+
+        let second = at(&scene, TEXT.len());
+        scene.pointer_at(PointerPhase::Move, second);
+        scene.settle();
+        assert!(scene.visible("lens"));
+        let second_info = info.borrow().unwrap();
+        assert_eq!(second_info.global_gesture_position, second);
+        assert_ne!(second_info.caret_rect, first_info.caret_rect);
+        scene.pointer_at(finish, second);
+        scene.settle();
+        assert!(!scene.visible("lens"));
     }
 }

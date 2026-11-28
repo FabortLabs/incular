@@ -951,7 +951,7 @@ impl Runtime {
             PointerPhase::Move => {
                 let mut drag = self.selectable_region_handle_drag?;
                 let delta = point - drag.down;
-                if delta != Offset::ZERO {
+                if drag.moved || delta != Offset::ZERO {
                     if !drag.moved
                         && let Some(menu) = self.tree.selectable_text_context_menu(drag.region)
                     {
@@ -973,6 +973,9 @@ impl Runtime {
                             self.tree.emit_haptic_feedback(incular_platform::HapticFeedbackType::SelectionClick);
                         }
                         self.show_selectable_region_handles(drag.region);
+                        self.tree.update_selectable_region_magnifier(
+                            drag.region, drag.moves_anchor, point,
+                        );
                         self.mark_selectable_gesture_changing(drag.region);
                         self.frame_requested = true;
                     }
@@ -981,6 +984,7 @@ impl Runtime {
             }
             PointerPhase::Up | PointerPhase::Cancel => {
                 let drag = self.selectable_region_handle_drag.take()?;
+                self.frame_requested |= self.tree.hide_selectable_region_magnifier(drag.region);
                 self.finalize_selectable_gesture();
                 if phase == PointerPhase::Up && drag.moved {
                     self.show_selectable_touch_menu(drag.region, point);
@@ -1016,7 +1020,8 @@ impl Runtime {
             return false;
         }
         self.active_selectable_handles = None;
-        let changed = self.tree.selectable_region_handles_state(region).is_some_and(|state| state.hide());
+        let changed = self.tree.hide_selectable_region_magnifier(region)
+            | self.tree.selectable_region_handles_state(region).is_some_and(|state| state.hide());
         self.frame_requested |= changed;
         changed
     }
