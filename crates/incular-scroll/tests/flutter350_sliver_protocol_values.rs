@@ -251,3 +251,42 @@ fn a_valid_sliver_allows_negative_overlap_and_an_explicit_perpendicular_axis() {
     assert!(wrong_axis.contains("ScrollDirection.reverse"));
     assert!(wrong_axis.contains("overlap: -5.0"));
 }
+
+#[test]
+fn sliver_layout_dimensions_hash_all_four_fields_in_flutter_order() {
+    use incular_scroll::SliverLayoutDimensions;
+
+    #[derive(Default)]
+    struct Trace(Vec<u8>);
+    impl Hasher for Trace {
+        fn finish(&self) -> u64 { 0 }
+        fn write(&mut self, bytes: &[u8]) {
+            self.0.extend_from_slice(bytes);
+        }
+    }
+    let inputs = SliverConstraints {
+        scroll_offset: 1., preceding_scroll_extent: 2., viewport_main_axis_extent: 3.,
+        cross_axis_extent: 4., ..constraints()
+    };
+    let dimensions = inputs.layout_dimensions();
+    assert_eq!(dimensions, SliverLayoutDimensions {
+        scroll_offset: 1., preceding_scroll_extent: 2., viewport_main_axis_extent: 3.,
+        cross_axis_extent: 4.,
+    });
+    let mut actual = Trace::default();
+    dimensions.hash(&mut actual);
+    let mut expected = Trace::default();
+    for value in [1_f32, 2., 3., 4.] {
+        value.to_bits().hash(&mut expected);
+    }
+    assert_eq!(actual.0, expected.0);
+
+    let positive = SliverLayoutDimensions { scroll_offset: 0., ..dimensions };
+    let negative = SliverLayoutDimensions { scroll_offset: -0., ..dimensions };
+    assert_eq!(positive, negative);
+    let mut a = Trace::default();
+    let mut b = Trace::default();
+    positive.hash(&mut a);
+    negative.hash(&mut b);
+    assert_eq!(a.0, b.0);
+}

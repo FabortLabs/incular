@@ -49,6 +49,28 @@ pub const fn apply_growth_direction_to_axis_direction(
     }
 }
 
+/// The four dimensions an item-extent builder can read during sliver layout.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SliverLayoutDimensions {
+    pub scroll_offset: f32,
+    pub preceding_scroll_extent: f32,
+    pub viewport_main_axis_extent: f32,
+    pub cross_axis_extent: f32,
+}
+
+impl Hash for SliverLayoutDimensions {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        for value in [
+            self.scroll_offset,
+            self.preceding_scroll_extent,
+            self.viewport_main_axis_extent,
+            self.cross_axis_extent,
+        ] {
+            (if value == 0. { 0 } else { value.to_bits() }).hash(state);
+        }
+    }
+}
+
 /// The user's scroll direction reported in a sliver diagnostic. It is
 /// distinct from the viewport's physical axis and growth direction.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -165,6 +187,17 @@ impl SliverConstraints {
             self.growth_direction.reversed()
         } else {
             self.growth_direction
+        }
+    }
+
+    /// Projects the current constraints into their item-extent dimensions.
+    #[must_use]
+    pub const fn layout_dimensions(self) -> SliverLayoutDimensions {
+        SliverLayoutDimensions {
+            scroll_offset: self.scroll_offset,
+            preceding_scroll_extent: self.preceding_scroll_extent,
+            viewport_main_axis_extent: self.viewport_main_axis_extent,
+            cross_axis_extent: self.cross_axis_extent,
         }
     }
 

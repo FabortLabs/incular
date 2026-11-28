@@ -44,5 +44,6 @@ pub use scrollbar::{
 };
 pub use sliver::{
     SliverConstraints, SliverConstraintsValidationError, SliverGeometry, SliverGeometryValidationError,
-    SliverGrowthDirection, SliverUserScrollDirection, apply_growth_direction_to_axis_direction,
+    SliverGrowthDirection, SliverLayoutDimensions, SliverUserScrollDirection,
+    apply_growth_direction_to_axis_direction,
 };
