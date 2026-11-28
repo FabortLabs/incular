@@ -94,6 +94,7 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
         WidgetKind::Text {
             text,
             style,
+            style_source,
             align,
             text_width_basis,
             soft_wrap,
@@ -113,13 +114,32 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
             // Unstated paragraph options inherit the nearest DefaultTextStyle.
             // Flutter: `textScaler ?? MediaQuery.textScalerOf(context)`.
             let scaler = text_scaler.unwrap_or_else(|| environment_text_scaler(context));
-            let defaults = context.depend::<DefaultTextParagraph>().unwrap_or_default();
+            let uses_ambient = *style_source == crate::tree::specs::TextStyleSource::Inherited;
+            let (defaults, resolved_style) = if uses_ambient {
+                (
+                    context.depend::<DefaultTextParagraph>().unwrap_or_default(),
+                    shared_text_style(style, context, Some(scaler)),
+                )
+            } else {
+                // Raw RichText already specifies next-to-engine spans.
+                // Only the higher-level Text widget applies inherited typography.
+                let scaled = if scaler.scale(style.size).to_bits() == style.size.to_bits() {
+                    Arc::clone(style)
+                } else {
+                    Arc::new(style.scaled(scaler))
+                };
+                (DefaultTextParagraph::default(), scaled)
+            };
+            let resolved_overflow = overflow
+                .or_else(|| uses_ambient.then_some(resolved_style.overflow).flatten())
+                .or(defaults.overflow)
+                .unwrap_or(TextOverflow::Clip);
             let direction = text_direction
                 .or_else(|| context.depend::<TextDirection>())
                 .unwrap_or(TextDirection::Ltr);
             RenderKind::Text {
                 text: text.clone(),
-                style: shared_text_style(style, context, Some(scaler)),
+                style: resolved_style,
                 // Start/End are direction-relative; the paragraph's resolved
                 // text direction (explicit, else the ambient `Directionality`,
                 // which build validation requires) makes them physical.
@@ -135,7 +155,7 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
                         .unwrap_or_default(),
                 ),
                 max_lines: max_lines.unwrap_or(defaults.max_lines),
-                overflow: overflow.or(defaults.overflow).unwrap_or(TextOverflow::Clip),
+                overflow: resolved_overflow,
                 device_pixel_ratio: device_pixel_ratio.unwrap_or_else(|| {
                     let context = crate::BuildContext::new(context);
                     context.media_query_device_pixel_ratio().unwrap_or_else(|| context.scale_factor())
@@ -147,13 +167,21 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
                 hyphens: *hyphens,
                 height_behavior: text_height_behavior
                     .or(defaults.height_behavior)
-                    .or_else(|| context.depend::<TextHeightBehavior>())
+                    .or_else(|| {
+                        uses_ambient
+                            .then(|| context.depend::<TextHeightBehavior>())
+                            .flatten()
+                    })
                     .unwrap_or_default(),
                 spans: spans.as_ref().map(|runs| {
                     runs.iter()
                         .map(|run| StyledTextRun {
                             text: run.text.clone(),
-                            style: resolve_text_style(&run.style, context).scaled(scaler),
+                            style: if uses_ambient {
+                                resolve_text_style(&run.style, context).scaled(scaler)
+                            } else {
+                                run.style.scaled(scaler)
+                            },
                             range: run.range.clone(),
                         })
                         .collect::<Arc<[_]>>()

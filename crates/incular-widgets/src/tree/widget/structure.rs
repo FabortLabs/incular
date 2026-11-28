@@ -79,6 +79,7 @@ impl std::fmt::Debug for WidgetKind {
             Self::Text {
                 text,
                 style,
+                style_source,
                 align,
                 text_width_basis,
                 soft_wrap,
@@ -98,6 +99,7 @@ impl std::fmt::Debug for WidgetKind {
                 .debug_struct("Text")
                 .field("text", text)
                 .field("style", style)
+                .field("style_source", style_source)
                 .field("text_direction", text_direction)
                 .field("align", align)
                 .field("text_width_basis", text_width_basis)
@@ -1193,6 +1195,7 @@ impl PartialEq for WidgetKind {
                 Self::Text {
                     text: a,
                     style: b,
+                    style_source: left_style_source,
                     align: c,
                     text_width_basis: left_width_basis,
                     soft_wrap: d,
@@ -1212,6 +1215,7 @@ impl PartialEq for WidgetKind {
                 Self::Text {
                     text: g,
                     style: h,
+                    style_source: right_style_source,
                     align: i,
                     text_width_basis: right_width_basis,
                     soft_wrap: j,
@@ -1235,6 +1239,7 @@ impl PartialEq for WidgetKind {
                     && d == j
                     && e == k
                     && f == l
+                    && left_style_source == right_style_source
                     && left_width_basis == right_width_basis
                     && source_selection_color == target_selection_color
                     && source_pixel_ratio == target_pixel_ratio

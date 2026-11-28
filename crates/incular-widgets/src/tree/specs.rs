@@ -686,11 +686,19 @@ pub enum ChildLayoutMode {
     QuarterTurns(i32),
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum TextStyleSource {
+    #[default]
+    Inherited,
+    Explicit,
+}
+
 /// The paragraph options a `Text` states. `None` inherits the ambient
 /// `DefaultTextStyle` (Flutter null) and is resolved during lowering. For
 /// `max_lines`, `None` inherits and `Some(None)` is an explicit unlimited.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct TextParagraphPolicy {
+    pub(crate) style_source: TextStyleSource,
     pub(crate) align: Option<TextAlign>,
     pub(crate) text_width_basis: Option<incular_text::TextWidthBasis>,
     pub(crate) soft_wrap: Option<bool>,
@@ -788,6 +796,7 @@ pub(crate) enum WidgetKind {
     Text {
         text: String,
         style: Arc<TextStyle>,
+        style_source: TextStyleSource,
         /// `None` inherits the ambient `DefaultTextStyle` policy (Flutter null).
         align: Option<TextAlign>,
         text_width_basis: Option<incular_text::TextWidthBasis>,

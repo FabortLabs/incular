@@ -5047,3 +5047,6 @@ packages/flutter/test/widgets/text_test.dart	176	Text respects media query	paire
 packages/flutter/test/widgets/text_test.dart	196	Text respects textScaleFactor with default font size	paired-match	upstream-text-media-scaling.md
 packages/flutter/test/widgets/text_test.dart	218	Text respects textScaleFactor with explicit font size	paired-match	upstream-text-media-scaling.md
 packages/flutter/test/widgets/text_test.dart	251	Text throws a nice error message if there's no Directionality	paired-match	upstream-text-media-scaling.md
+packages/flutter/test/widgets/text_test.dart	147	RichText ignores MediaQueryData.lineHeightScaleFactorOverride, MediaQueryData.letterSpacingOverride, and MediaQueryData.wordSpacingOverride	paired-match	upstream-text-style-sources.md
+packages/flutter/test/widgets/text_test.dart	1137	receives fontFamilyFallback and package from DefaultTextStyle	paired-match	upstream-text-style-sources.md
+packages/flutter/test/widgets/text_test.dart	1715	Text uses TextStyle.overflow	paired-match	upstream-text-style-sources.md

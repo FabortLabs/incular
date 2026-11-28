@@ -4,7 +4,9 @@
 
 use super::super::*;
 use super::{Widget, WidgetAllocation, WidgetChildren, WidgetNode};
-use crate::tree::specs::{EditChanged, EditTransform, SemanticBoundsInsets, TextParagraphPolicy};
+use crate::tree::specs::{
+    EditChanged, EditTransform, SemanticBoundsInsets, TextParagraphPolicy, TextStyleSource,
+};
 
 impl Widget {
     fn from_node(node: WidgetNode) -> Self {
@@ -799,6 +801,7 @@ impl Widget {
             kind: WidgetKind::Text {
                 text: text.into(),
                 style: Arc::new(style),
+                style_source: TextStyleSource::Inherited,
                 align: Some(align),
                 text_width_basis: Some(incular_text::TextWidthBasis::Parent),
                 soft_wrap: Some(true),
@@ -839,6 +842,7 @@ impl Widget {
             kind: WidgetKind::Text {
                 text: text.into(),
                 style,
+                style_source: paragraph.style_source,
                 align: paragraph.align,
                 text_width_basis: paragraph.text_width_basis,
                 soft_wrap: paragraph.soft_wrap,

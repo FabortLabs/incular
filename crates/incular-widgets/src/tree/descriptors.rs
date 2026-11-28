@@ -3,7 +3,9 @@
 //! Public descriptor types lower into the opaque `Widget` transport. Mutable mounted state continues to live exclusively in `WidgetTree`.
 
 use super::*;
-use crate::tree::specs::{AppPrivateCommandCallback, EditableOutsideTap, TextParagraphPolicy};
+use crate::tree::specs::{
+    AppPrivateCommandCallback, EditableOutsideTap, TextParagraphPolicy, TextStyleSource,
+};
 
 /// Renderer-neutral image sizing policy (maps to Flutter's `BoxFit`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -891,6 +893,7 @@ impl From<Text> for Widget {
             value.text,
             style,
             TextParagraphPolicy {
+                style_source: TextStyleSource::Inherited,
                 align: value.align,
                 text_width_basis: value.text_width_basis,
                 soft_wrap: value.soft_wrap,
@@ -1065,6 +1068,7 @@ fn rich_text_widget(
         value.plain_text(),
         Arc::new(style),
         TextParagraphPolicy {
+            style_source: TextStyleSource::Explicit,
             align: Some(value.text_align),
             text_width_basis: Some(value.text_width_basis),
             soft_wrap: Some(value.soft_wrap),
