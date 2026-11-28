@@ -8,6 +8,7 @@ usage() {
     '       bash run-reference-linux.sh web-editable widgets/editable_text_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-basic widgets/basic_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh tooling WIDGET_PREVIEW_FILE_test.dart "Exact full test name" [...]' \
+    '       bash run-reference-linux.sh web-scaffold WIDGET_PREVIEW_FILE_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh scaffold WIDGET_PREVIEW_FILE_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh scaffold-probe FILE_test.dart "Exact full test name" [...]' >&2
   exit 2
@@ -32,7 +33,7 @@ case "$mode" in
     [[ "$test_file" =~ ^[a-z0-9_]+_test\.dart$ ]] || usage
     fixture="$audit/reference-probes/test/$test_file"
     ;;
-  upstream|web-text-input|web-editable|web-basic|tooling|scaffold|scaffold-probe)
+  upstream|web-text-input|web-editable|web-basic|web-scaffold|tooling|scaffold|scaffold-probe)
     (( $# >= 1 && $# <= 5 )) || usage
     if [[ "$mode" == tooling ]]; then
       [[ "$test_file" =~ ^([a-z0-9_]+/)*[a-z0-9_]+_test\.dart$ ]] || usage
@@ -48,10 +49,10 @@ case "$mode" in
           fixture="$tool_root/test/commands.shard/hermetic/widget_preview/$test_file"
           ;;
       esac
-    elif [[ "$mode" == scaffold || "$mode" == scaffold-probe ]]; then
+    elif [[ "$mode" == scaffold || "$mode" == web-scaffold || "$mode" == scaffold-probe ]]; then
       [[ "$test_file" =~ ^[a-z0-9_]+_test\.dart$ ]] || usage
       scaffold_root="$flutter_root/dev/integration_tests/widget_preview_scaffold"
-      if [[ "$mode" == scaffold ]]; then
+      if [[ "$mode" != scaffold-probe ]]; then
         fixture="$scaffold_root/test/$test_file"
       else
         fixture="$audit/reference-probes/scaffold/$test_file"
@@ -90,7 +91,7 @@ if [[ "$mode" == probe ]]; then
   cp -- "$audit/reference-probes/pubspec.yaml" "$scratch/pubspec.yaml"
   cp -- "$fixture" "$scratch/test/$test_file"
   fixture="test/$test_file"
-elif [[ "$mode" == scaffold || "$mode" == scaffold-probe ]]; then
+elif [[ "$mode" == scaffold || "$mode" == web-scaffold || "$mode" == scaffold-probe ]]; then
   cp -R -- "$scaffold_root/lib" "$scaffold_root/test" "$scratch/"
   if [[ "$mode" == scaffold-probe ]]; then
     cp -- "$fixture" "$scratch/test/$test_file"

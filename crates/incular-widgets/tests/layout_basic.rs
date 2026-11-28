@@ -100,3 +100,86 @@ fn split_view_builder_keeps_callback_private_and_children_generic() {
 
     assert_eq!(Widget::from(split).debug_type_name(), "Flex");
 }
+
+#[test]
+fn split_divider_guard_lives_through_rebuild_and_drops_on_cancel_or_unmount() {
+    use std::{cell::RefCell, rc::Rc};
+
+    use incular_core::{PRIMARY_POINTER_BUTTON, PointerPhase, time::Instant};
+    use incular_widgets::{
+        Directionality,
+        internal::{PointerDeviceKind, RawPointerEvent},
+    };
+
+    struct Guard(Rc<RefCell<Vec<&'static str>>>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            self.0.borrow_mut().push("release");
+        }
+    }
+
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let document: Widget = Directionality::new(
+        TextDirection::Ltr,
+        SplitView::horizontal(SizedBox::expand(), SizedBox::expand()).divider_drag_guard({
+            let events = events.clone();
+            move || {
+                events.borrow_mut().push("acquire");
+                Guard(events.clone())
+            }
+        }),
+    )
+    .into();
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(document.clone()).unwrap();
+    let c = Constraints::tight(Size::new(200., 100.));
+    tree.layout(c).unwrap();
+    let _ = tree.paint();
+    let dispatch = |tree: &mut WidgetTree, id, phase, x| {
+        let buttons = if phase == PointerPhase::Down || phase == PointerPhase::Move {
+            PRIMARY_POINTER_BUTTON
+        } else {
+            0
+        };
+        let button = (phase == PointerPhase::Down || phase == PointerPhase::Up)
+            .then_some(PRIMARY_POINTER_BUTTON);
+        let position = Offset::new(x, 40.);
+        let event = RawPointerEvent::new(
+            0,
+            id,
+            PointerDeviceKind::Mouse,
+            buttons,
+            position,
+            phase,
+            Instant::now(),
+        )
+        .with_button(button);
+        let hit = tree.pointer_hit_test(position);
+        let _ = tree.dispatch_raw_pointer_with_hit(1, event, &hit);
+        let _ = tree.dispatch_pointer_gesture_raw_with_hit(1, event, &hit);
+        tree.settle_uncontested_raw_arena(1, event);
+    };
+    dispatch(&mut tree, 1, PointerPhase::Down, 40.);
+    dispatch(&mut tree, 1, PointerPhase::Up, 40.);
+    assert!(events.borrow().is_empty());
+    dispatch(&mut tree, 2, PointerPhase::Down, 100.);
+    assert_eq!(events.borrow().as_slice(), ["acquire"]);
+    tree.update(root, document.clone()).unwrap();
+    tree.layout(c).unwrap();
+    let _ = tree.paint();
+    assert_eq!(events.borrow().as_slice(), ["acquire"]);
+    dispatch(&mut tree, 2, PointerPhase::Move, 145.);
+    dispatch(&mut tree, 2, PointerPhase::Cancel, 145.);
+    assert_eq!(events.borrow().as_slice(), ["acquire", "release"]);
+    dispatch(&mut tree, 3, PointerPhase::Down, 100.);
+    assert_eq!(
+        events.borrow().as_slice(),
+        ["acquire", "release", "acquire"]
+    );
+    tree.mount(SizedBox::shrink().into()).unwrap();
+    assert_eq!(
+        events.borrow().as_slice(),
+        ["acquire", "release", "acquire", "release"]
+    );
+    drop(document);
+}

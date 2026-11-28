@@ -32,7 +32,10 @@ url = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
-web-sys = { workspace = true, features = ["Element", "Event", "EventTarget", "Navigator", "Window"] }
+web-sys = { workspace = true, features = [
+    "CssStyleDeclaration", "Document", "Element", "Event", "EventTarget",
+    "HtmlElement", "Navigator", "NodeList", "Window",
+] }
 
 [package.metadata.docs.rs]
 all-features = true

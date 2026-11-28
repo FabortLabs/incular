@@ -1,7 +1,13 @@
 //! Dual-pane split-view layout primitives.
 
+use std::{
+    any::Any,
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
 use incular_config::{Alignment, Axis, Constraints};
-use incular_core::Color;
+use incular_core::{Color, DragStartBehavior};
 use typed_builder::TypedBuilder;
 
 use super::SizedBox;
@@ -17,6 +23,8 @@ pub enum SplitPosition {
     /// Proportional fraction (0.0 .. 1.0) between panes.
     Fraction(f32),
 }
+
+type DragGuardFactory = Rc<dyn Fn() -> Box<dyn Any>>;
 
 /// A resizable dual-pane container separated by an interactive divider.
 #[derive(Clone, TypedBuilder)]
@@ -43,7 +51,11 @@ pub struct SplitView {
     #[builder(default, setter(strip_option))]
     divider_color: Option<Color>,
     #[builder(default, setter(skip))]
-    pub(super) on_split_changed: Option<std::rc::Rc<dyn Fn(f32)>>,
+    pub(super) on_split_changed: Option<Rc<dyn Fn(f32)>>,
+    #[builder(default)]
+    drag_start_behavior: DragStartBehavior,
+    #[builder(default, setter(skip))]
+    drag_guard: Option<DragGuardFactory>,
 }
 
 impl SplitView {
@@ -62,6 +74,8 @@ impl SplitView {
             divider_visual_extent: 1.0,
             divider_color: None,
             on_split_changed: None,
+            drag_start_behavior: DragStartBehavior::Start,
+            drag_guard: None,
         }
     }
 
@@ -80,6 +94,8 @@ impl SplitView {
             divider_visual_extent: 1.0,
             divider_color: None,
             on_split_changed: None,
+            drag_start_behavior: DragStartBehavior::Start,
+            drag_guard: None,
         }
     }
 
@@ -166,18 +182,60 @@ impl SplitView {
     }
 
     /// Called for every divider drag update with the main-axis movement since
-    /// the previous update (Flutter `DragUpdateDetails.primaryDelta`). The drag
-    /// starts where the pointer was accepted, so the first report follows the
-    /// movement that crossed the slop.
+    /// the previous update (Flutter `DragUpdateDetails.primaryDelta`). By
+    /// default, the first update starts where the gesture was accepted. Use
+    /// `drag_start_behavior` to include the initial movement.
     #[must_use]
     pub fn on_split_changed(mut self, callback: impl Fn(f32) + 'static) -> Self {
-        self.on_split_changed = Some(std::rc::Rc::new(callback));
+        self.on_split_changed = Some(Rc::new(callback));
+        self
+    }
+
+    /// Selects whether drag deltas include movement used to win the gesture.
+    #[must_use]
+    pub fn drag_start_behavior(mut self, behavior: DragStartBehavior) -> Self {
+        self.drag_start_behavior = behavior;
+        self
+    }
+
+    /// Owns a resource for each accepted divider drag. The resource is
+    /// released on pointer up, cancel, or when the divider unmounts.
+    #[must_use]
+    pub fn divider_drag_guard<G: 'static>(mut self, acquire: impl Fn() -> G + 'static) -> Self {
+        self.drag_guard = Some(Rc::new(move || Box::new(acquire())));
         self
     }
 }
 
+#[derive(Default)]
+struct DividerDrag(RefCell<Option<Box<dyn Any>>>);
+
+impl crate::tree::RetainedState for DividerDrag {
+    const DISPOSE_ON_UNMOUNT: bool = true;
+
+    fn dispose(&self) {
+        let guard = self.0.take();
+        drop(guard);
+    }
+
+    fn rebind_revision(&self, _: Rc<Cell<u64>>) {}
+}
+
 impl From<SplitView> for Widget {
-    fn from(view: SplitView) -> Self {
+    fn from(mut view: SplitView) -> Self {
+        let Some(acquire) = view.drag_guard.take() else {
+            return view.build(None);
+        };
+        Widget::mount_scoped_builder(
+            |_| DividerDrag::default(),
+            move |state, _| view.clone().build(Some((state.clone(), acquire.clone()))),
+        )
+    }
+}
+
+impl SplitView {
+    fn build(self, drag: Option<(Rc<DividerDrag>, DragGuardFactory)>) -> Widget {
+        let view = self;
         let callback = view.on_split_changed.clone();
         let axis = view.axis;
         let hit_thickness = view.divider_hit_extent.max(1.0);
@@ -209,7 +267,7 @@ impl From<SplitView> for Widget {
                 SizedBox::new().into()
             };
 
-        let divider = crate::GestureDetector::new(
+        let mut divider = crate::GestureDetector::new(
             crate::Container::new()
                 .constraints(hit_constraints)
                 .alignment(Alignment::CENTER)
@@ -218,6 +276,7 @@ impl From<SplitView> for Widget {
         // The divider strip paints at most a thin visual line; the whole hit
         // extent must still take the drag, as Flutter split dividers do.
         .behavior(crate::gestures::HitTestBehavior::Opaque)
+        .drag_start_behavior(view.drag_start_behavior)
         .on_pan_update(move |details: crate::gestures::DragUpdateDetails| {
             if let Some(ref cb) = callback {
                 cb(if axis == Axis::Horizontal {
@@ -227,6 +286,20 @@ impl From<SplitView> for Widget {
                 });
             }
         });
+
+        if let Some((state, acquire)) = drag {
+            let start = state.clone();
+            let end = state.clone();
+            let cancel = state;
+            divider = divider
+                .on_pan_start(move |_| {
+                    if start.0.borrow().is_none() {
+                        *start.0.borrow_mut() = Some(acquire());
+                    }
+                })
+                .on_pan_end(move |_| drop(end.0.take()))
+                .on_pan_cancel(move || drop(cancel.0.take()));
+        }
 
         match view.position {
             SplitPosition::FromStart(extent) => {

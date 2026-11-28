@@ -390,6 +390,17 @@ impl Preview {
     }
 }
 
+/// Applies the preview host's divider behavior to its two-pane split.
+/// The divider owns iframe pointer suppression only during the active drag.
+#[must_use]
+pub fn preview_split_view(split: crate::layout::SplitView) -> Widget {
+    split
+        .divider_hit_extent(12.)
+        .drag_start_behavior(incular_core::DragStartBehavior::Down)
+        .divider_drag_guard(incular_platform::suppress_browser_iframe_pointer_events)
+        .into()
+}
+
 /// Displays a preview in two independent scroll axes. Zoom changes the
 /// child's painted size and the scroll extents, but does not reflow its
 /// layout. A construction error bypasses both scrolling and scaling.
