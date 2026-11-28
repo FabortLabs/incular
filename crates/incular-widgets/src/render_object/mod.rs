@@ -516,14 +516,10 @@ impl RenderObjectPayload {
     pub(crate) fn replace_kind(&mut self, kind: RenderKind) {
         if let RenderFeatureState::Text(state) = &mut self.feature
             && state.paragraph_handle_bindings().is_some()
-            && let (
-                RenderKind::Text { text: old, .. },
-                RenderKind::Text { text: new, .. },
-            ) = (self.kind.as_ref(), &kind)
-            && old != new
+            && !update::paragraph_span_layout_is_unchanged(&self.kind, &kind)
         {
-            // A text replacement retires the old selectable fragments;
-            // paint will detach any leader layers they used to publish.
+            // A layout-level span replacement retires the old selectable
+            // fragments; paint detaches any leaders they used to publish.
             state.set_paragraph_handle_bindings(None);
         }
         self.feature.reconcile_for_kind(&kind);

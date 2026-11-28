@@ -75,3 +75,15 @@ without publishing unselected or explicitly unbound endpoints.
 
 The optional bindings are packed with the other rich-paragraph
 state, preserving the existing render-state size budget.
+
+### Span replacement and handle lifetime
+
+A pinned authored control changed only one explicit span's font size
+from 14 to 20, keeping the same characters and retained paragraph.
+Flutter retires its old selectable fragment and unlinks both handles;
+selecting the replacement fragment does not revive them. Native used
+to keep both links because its cleanup only compared the flattened
+string. It now compares the source runs' layout-affecting properties
+as well. A color-only change and a parent width relayout retain the
+links in both engines. Native passed 29 focused paragraph tests after
+the fix. This is an authored regression, not a new registration.

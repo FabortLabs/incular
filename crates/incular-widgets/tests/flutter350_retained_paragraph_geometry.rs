@@ -1360,3 +1360,65 @@ fn paragraph_linking_one_fragment_does_not_publish_an_unselected_sibling() {
     let _ = tree.paint();
     assert!(!first.is_linked() && !second.is_linked());
 }
+
+#[test]
+fn layout_changing_span_replacement_retires_links_even_with_identical_text() {
+    use incular_core::Color;
+    use incular_rendering::LayerLink;
+    use incular_widgets::{SelectionEvent, SizedBox};
+
+    let Some((style, engine)) = flutter_test_style() else {
+        return;
+    };
+    let key = GlobalKey::new();
+    let controller = SelectionAreaController::new();
+    let build = |width, font_size, color| {
+        let text = RichText::new(
+            TextSpan::empty()
+                .child(TextSpan::new("abc").style(style.clone().font_size(font_size).color(color))),
+        );
+        let paragraph = Widget::from(text).with_key(key);
+        let body = SizedBox::new().width(width).child(paragraph);
+        Widget::from(Directionality::new(
+            TextDirection::Ltr,
+            Widget::selection_area(controller.clone(), body.into()),
+        ))
+    };
+    let green = Color::from_argb32(0xff448844);
+    let limits = Constraints::loose(Size::new(200., 600.));
+    let mut tree = WidgetTree::with_text_engine(engine);
+    let root = tree.mount(build(100., 14., Color::BLACK)).unwrap();
+    tree.layout(limits).unwrap();
+    let paragraph = tree.element_with_key(&key.into()).unwrap();
+    let render = tree.render_id(paragraph).unwrap();
+    let start = LayerLink::new();
+    let end = LayerLink::new();
+    assert!(tree.set_paragraph_fragment_handle_links(
+        paragraph,
+        0,
+        Some(start.clone()),
+        Some(end.clone())
+    ));
+    tree.dispatch_paragraph_fragment_selection_event(paragraph, 0, SelectionEvent::SelectAll)
+        .unwrap();
+    let _ = tree.paint();
+    assert!(start.is_linked() && end.is_linked());
+
+    for (width, size, expected) in [(100., 14., true), (120., 14., true), (120., 20., false)] {
+        tree.update(root, build(width, size, green)).unwrap();
+        tree.layout(limits).unwrap();
+        assert_eq!(tree.render_id(paragraph), Some(render));
+        assert_eq!(tree.element_layout_size(paragraph).unwrap().width, width);
+        let _ = tree.paint();
+        assert_eq!(
+            start.is_linked(),
+            expected,
+            "start: width {width}, font {size}"
+        );
+        assert_eq!(end.is_linked(), expected, "end: width {width}, font {size}");
+    }
+    tree.dispatch_paragraph_fragment_selection_event(paragraph, 0, SelectionEvent::SelectAll)
+        .unwrap();
+    let _ = tree.paint();
+    assert!(!start.is_linked() && !end.is_linked());
+}

@@ -63,6 +63,75 @@ void main() {
       expect(end.leader, isNull);
     },
   );
+  testWidgets(
+    'only a layout-changing span replacement retires existing links',
+    (tester) async {
+      final registrar = _Registrar();
+      final key = GlobalKey();
+      final start = LayerLink();
+      final end = LayerLink();
+      Future<void> paragraph(double width, double fontSize, Color color) =>
+          tester.pumpWidget(
+            Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: width,
+                child: RichText(
+                  key: key,
+                  textDirection: TextDirection.ltr,
+                  selectionRegistrar: registrar,
+                  selectionColor: const Color(0xaf6694e8),
+                  text: TextSpan(
+                    children: [
+                      TextSpan(
+                        text: 'abc',
+                        style: TextStyle(
+                          fontFamily: 'Ahem',
+                          fontSize: fontSize,
+                          color: color,
+                          height: 1,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+      const black = Color(0xff000000);
+      const green = Color(0xff448844);
+      await paragraph(100, 14, black);
+      final render = tester.renderObject<RenderParagraph>(find.byKey(key));
+      final first = registrar.fragments.single;
+      first.pushHandleLayers(start, end);
+      first.dispatchSelectionEvent(const SelectAllSelectionEvent());
+      await tester.pump();
+      expect(start.leader, isNotNull);
+      expect(end.leader, isNotNull);
+
+      await paragraph(100, 14, green);
+      expect(registrar.fragments.single, same(first));
+      expect(start.leader, isNotNull);
+      expect(end.leader, isNotNull);
+
+      await paragraph(120, 14, green);
+      expect(render.size.width, 120);
+      expect(registrar.fragments.single, same(first));
+      expect(start.leader, isNotNull);
+      expect(end.leader, isNotNull);
+
+      await paragraph(120, 20, green);
+      expect(tester.renderObject(find.byKey(key)), same(render));
+      final replacement = registrar.fragments.single;
+      expect(replacement, isNot(same(first)));
+      expect(start.leader, isNull);
+      expect(end.leader, isNull);
+      replacement.dispatchSelectionEvent(const SelectAllSelectionEvent());
+      await tester.pump();
+      expect(start.leader, isNull);
+      expect(end.leader, isNull);
+    },
+  );
 }
 
 class _Registrar implements SelectionRegistrar {

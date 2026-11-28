@@ -285,6 +285,50 @@ fn image_paint_only_change(old: &RenderKind, new: &RenderKind) -> bool {
     )
 }
 
+/// Selectable fragment identity follows the source spans, not whether the
+/// paragraph happens to perform layout. Parent constraints, alignment and
+/// line-limit properties can remeasure the same fragments without replacing them.
+pub(super) fn paragraph_span_layout_is_unchanged(old: &RenderKind, new: &RenderKind) -> bool {
+    let (
+        RenderKind::Text { text: old_text, style: old_style, spans: old_runs, inline: old_inline, .. },
+        RenderKind::Text { text: new_text, style: new_style, spans: new_runs, inline: new_inline, .. },
+    ) = (old, new)
+    else {
+        return false;
+    };
+    old_text == new_text
+        && old_inline == new_inline
+        && span_style_layout_is_unchanged(old_style, new_style)
+        && match (old_runs.as_deref(), new_runs.as_deref()) {
+            (None, None) => true,
+            (Some(old), Some(new)) => {
+                old.len() == new.len() && old.iter().zip(new).all(|(a, b)| {
+                    a.range == b.range
+                        && a.text == b.text
+                        && span_style_layout_is_unchanged(&a.style, &b.style)
+                })
+            }
+            _ => false,
+        }
+}
+
+/// Flutter TextStyle.compareTo classifies these properties as paint, even
+/// if the native backend internally re-records layout for a background.
+fn span_style_layout_is_unchanged(old: &incular_text::TextStyle, new: &incular_text::TextStyle) -> bool {
+    if old == new {
+        return true;
+    }
+    let mut comparable = old.clone();
+    comparable.has_explicit_color = new.has_explicit_color;
+    comparable.color = new.color;
+    comparable.background_color = new.background_color;
+    comparable.decoration = new.decoration;
+    comparable.decoration_color = new.decoration_color;
+    comparable.decoration_style = new.decoration_style;
+    comparable.decoration_thickness = new.decoration_thickness;
+    comparable == *new
+}
+
 fn text_paint_only_change(
     old: &RenderKind,
     new: &RenderKind,
