@@ -370,3 +370,99 @@ fn mac_shift_home_and_end_expand_a_range_to_both_document_edges() {
         TextSelection::new(0, WRAPPED.len())
     );
 }
+
+#[test]
+fn a_wrapped_range_uses_its_extent_side_rather_than_the_stored_affinity() {
+    let Some(font) = font() else { return };
+    for platform in [TargetPlatform::Linux, TargetPlatform::Windows] {
+        let mut scene = Scene::new(platform, WRAPPED, &font);
+        let windows = platform == TargetPlatform::Windows;
+        scene
+            .controller
+            .set_selection_with_affinity(TextSelection::new(32, 58), TextAffinity::Downstream);
+        scene.frame();
+        scene.cause.set(None);
+        scene.key(Code::End, NamedKey::End, true);
+        assert_eq!(
+            scene.controller.selection(),
+            TextSelection::new(32, if windows { 84 } else { 58 }),
+            "{platform:?}"
+        );
+        assert_eq!(
+            scene.cause.get(),
+            windows.then_some(SelectionChangedCause::Keyboard)
+        );
+
+        scene
+            .controller
+            .set_selection_with_affinity(TextSelection::new(32, 29), TextAffinity::Upstream);
+        scene.frame();
+        scene.cause.set(None);
+        scene.key(Code::Home, NamedKey::Home, true);
+        assert_eq!(
+            scene.controller.selection(),
+            TextSelection::new(32, if windows { 0 } else { 29 }),
+            "{platform:?}"
+        );
+        assert_eq!(
+            scene.cause.get(),
+            windows.then_some(SelectionChangedCause::Keyboard)
+        );
+    }
+}
+
+#[test]
+fn repeated_shift_home_keeps_the_anchor_and_follows_the_platform_wrap_policy() {
+    let Some(font) = font() else { return };
+    for platform in PLATFORMS {
+        let mut scene = Scene::new(platform, WRAPPED, &font);
+        scene.enter_second_line(32);
+        scene.key(Code::Home, NamedKey::Home, true);
+        assert_eq!(
+            scene.controller.selection(),
+            TextSelection::new(32, if scene.apple() { 0 } else { 29 }),
+            "{platform:?}"
+        );
+        assert_eq!(scene.controller.text(), WRAPPED);
+        scene.key(Code::Home, NamedKey::Home, true);
+        assert_eq!(
+            scene.controller.selection(),
+            TextSelection::new(
+                32,
+                if platform == TargetPlatform::Linux {
+                    29
+                } else {
+                    0
+                }
+            ),
+            "{platform:?}"
+        );
+    }
+}
+
+#[test]
+fn repeated_shift_end_keeps_the_anchor_and_follows_the_platform_wrap_policy() {
+    let Some(font) = font() else { return };
+    for platform in PLATFORMS {
+        let mut scene = Scene::new(platform, WRAPPED, &font);
+        scene.enter_second_line(32);
+        scene.key(Code::End, NamedKey::End, true);
+        assert_eq!(
+            scene.controller.selection(),
+            TextSelection::new(32, if scene.apple() { WRAPPED.len() } else { 58 }),
+            "{platform:?}"
+        );
+        assert_eq!(scene.controller.text(), WRAPPED);
+        scene.key(Code::End, NamedKey::End, true);
+        let end = match platform {
+            TargetPlatform::Ios | TargetPlatform::MacOs => WRAPPED.len(),
+            TargetPlatform::Linux => 58,
+            _ => 84,
+        };
+        assert_eq!(
+            scene.controller.selection(),
+            TextSelection::new(32, end),
+            "{platform:?}"
+        );
+    }
+}

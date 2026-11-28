@@ -4864,3 +4864,5 @@ packages/flutter/test/widgets/editable_text_test.dart	8734	home/end keys scrolli
 packages/flutter/test/widgets/editable_text_test.dart	9067	shift + home/end keys to document boundary (Mac only)	paired-match	upstream-editable-home-end.md
 packages/flutter/test/widgets/editable_text_test.dart	9145	control + home/end keys	paired-match	upstream-editable-home-end.md
 packages/flutter/test/widgets/editable_text_test.dart	9229	control + shift + home/end keys	paired-match	upstream-editable-home-end.md
+packages/flutter/test/widgets/editable_text_test.dart	8792	shift + home keys and wordwraps	paired-match	upstream-editable-home-end.md#shift-selection-across-soft-wraps
+packages/flutter/test/widgets/editable_text_test.dart	8921	shift + end keys and wordwraps	paired-match	upstream-editable-home-end.md#shift-selection-across-soft-wraps

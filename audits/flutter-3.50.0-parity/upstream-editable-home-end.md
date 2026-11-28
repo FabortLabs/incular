@@ -35,3 +35,24 @@ affinity from that equality.
 
 The nine focused counterparts passed, as did 49 neighboring native
 shortcut, deletion, and scroll regressions.
+
+## Shift selection across soft wraps
+
+The originals :8792 and :8921 passed for all six platforms.
+Both Shift keys preserve anchor 32. Repeated Home stays at
+29 on Linux, reaches 0 on Windows, Android, and Fuchsia, and
+expands to document start on Apple platforms. Repeated End
+similarly stays at 58 on Linux, continues to 84 on the three
+wrap-continuing platforms, and stays at the document end on
+Apple platforms.
+
+The authored `editable_wrapped_range_affinity_test.dart` fixture
+also sets an existing range's stored affinity to the opposite of
+its visual extent. Previously Linux Shift+End extended (32, 58)
+to (32, 84) even though the current line had already ended. The
+line command now derives the affinity of the selection edge from
+its direction, as Flutter does. Linux leaves both tested ranges
+untouched and sends no selection callback; Windows extends each
+range once and reports the keyboard cause. No upstream credit
+is added for that authored case. The complete native Home/End
+fixture now passes 12 tests.

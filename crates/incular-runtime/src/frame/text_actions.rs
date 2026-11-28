@@ -751,10 +751,13 @@ impl Runtime {
                 collapse,
                 continues_at_wrap,
             } => {
-                let (target, affinity) = self.line_boundary(
+                let affinity =
+                    Self::selection_edge_affinity(selection, false, controller.caret_affinity());
+                let (target, affinity) = self.line_boundary_at(
                     field,
                     controller,
                     selection.extent,
+                    affinity,
                     forward,
                     continues_at_wrap,
                     obscured,
@@ -764,11 +767,11 @@ impl Runtime {
             }
             ExpandToLineBreak { forward } => {
                 let from = Self::expand_origin(selection, forward);
-                let affinity = if from == selection.base {
-                    TextAffinity::Downstream
-                } else {
-                    controller.caret_affinity()
-                };
+                let affinity = Self::selection_edge_affinity(
+                    selection,
+                    from == selection.base,
+                    controller.caret_affinity(),
+                );
                 let (target, affinity) = self
                     .line_boundary_at(field, controller, from, affinity, forward, false, obscured);
                 let expanded = expand_to(selection, target, selection.is_collapsed());
@@ -986,6 +989,23 @@ impl Runtime {
             selection.base
         } else {
             selection.extent
+        }
+    }
+
+    /// The range's leading edge belongs to the following line and its
+    /// trailing edge to the preceding line at a shared wrap offset.
+    /// Flutter's stored selection affinity applies only to a caret.
+    fn selection_edge_affinity(
+        selection: TextSelection,
+        base: bool,
+        caret: TextAffinity,
+    ) -> TextAffinity {
+        if selection.is_collapsed() {
+            caret
+        } else if (selection.base < selection.extent) == base {
+            TextAffinity::Downstream
+        } else {
+            TextAffinity::Upstream
         }
     }
 
