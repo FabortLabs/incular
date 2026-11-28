@@ -155,11 +155,46 @@ fn restoring_obscuring_while_focused_repaints_every_glyph_as_a_mask() {
 #[test]
 fn touching_the_middle_utf16_bullet_preserves_the_caret_but_edits_whole_scalars() {
     use incular_core::{PRIMARY_POINTER_BUTTON, PointerDeviceKind, time::Instant};
+    use incular_platform::{
+        FlutterTextInputConfiguration, FlutterTextInputControls, TextInputCommand,
+    };
     use incular_widgets::RawPointerEvent;
     use std::time::Duration;
 
     let (mut runtime, controller) = editor(true);
     let field = runtime.focused_element().unwrap();
+    let client = runtime
+        .take_text_input_commands()
+        .into_iter()
+        .find_map(|command| match command {
+            TextInputCommand::SetClient { configuration, .. } => Some(configuration.client),
+            _ => None,
+        })
+        .expect("masked editor attached");
+    let mut host = FlutterTextInputControls::new(false);
+    assert!(host.attach_existing(client, FlutterTextInputConfiguration::default(), |_| {}));
+    let mut expect_wire = |runtime: &Runtime, column: i64| {
+        assert!(
+            runtime
+                .publish_flutter_text_input_snapshot(&mut host)
+                .unwrap()
+        );
+        let calls = host.take_platform_calls();
+        let edits: Vec<_> = calls
+            .iter()
+            .filter(|call| call.method == "TextInput.setEditingState")
+            .collect();
+        assert_eq!(edits.len(), 1, "{calls:?}");
+        assert_eq!(edits[0].arguments["selectionBase"], column);
+        assert_eq!(edits[0].arguments["selectionExtent"], column);
+        assert!(
+            !runtime
+                .publish_flutter_text_input_snapshot(&mut host)
+                .unwrap()
+        );
+        assert!(host.take_platform_calls().is_empty());
+    };
+
     let window = Constraints::tight(Size::new(240., 50.));
     let start = Instant::now();
     let mut time = 0;
@@ -226,12 +261,16 @@ fn touching_the_middle_utf16_bullet_preserves_the_caret_but_edits_whole_scalars(
         assert!((caret(runtime).origin.x - middle.x).abs() < 0.01);
     };
     tap(&mut runtime);
+    expect_wire(&runtime, 7);
     key(&mut runtime, NamedKey::ArrowLeft, Code::ArrowLeft);
     assert_eq!(selection(), 6);
+    expect_wire(&runtime, 6);
 
     tap(&mut runtime);
+    expect_wire(&runtime, 7);
     key(&mut runtime, NamedKey::ArrowRight, Code::ArrowRight);
     assert_eq!(selection(), 8);
+    expect_wire(&runtime, 8);
 
     tap(&mut runtime);
     key(&mut runtime, NamedKey::Backspace, Code::Backspace);

@@ -187,3 +187,19 @@ retaining a selected range, and spelling toolbar interactions.
 The raw field, pointer-selection and spell-check regressions all
 passed (8, 7 and 7 respectively). This change does not audit the
 styled wrappers' visual design.
+
+### Exact masked caret on the attached text-input wire
+
+The authored Flutter `obscured_editor_utf16_wire_test.dart` passed and
+observed actual TextInput.setEditingState arguments for columns 7, 6, 7,
+and 8, with no duplicate update after an unchanged frame.
+
+The mounted native masked-family regression now attaches a recording
+Flutter-compatible text host and checks the same four values after the
+actual tap and arrow events. Before the fix, the controller and painted
+caret reported column 7, but the outgoing message reported byte-aligned
+column 8. The shared wire encoder now reads the controller's exact UTF-16
+selection (including unset, direction, and affinity). Its native drawing
+and UTF-8 edit boundaries are unchanged. All 28 focused masked editor,
+full text-input channel, and mounted autofill checks passed. This is extra
+evidence for the existing pair and does not increase the original count.

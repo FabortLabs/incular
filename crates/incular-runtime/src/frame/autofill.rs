@@ -459,17 +459,18 @@ fn editor_wire(
     composing: Option<TextRange>,
 ) -> AutofillEditingValue {
     let units = |i| text[..i].encode_utf16().count() as i64;
+    // The renderer keeps a safe UTF-8 boundary, but Flutter can position
+    // a collapsed caret at either UTF-16 code unit of a masked scalar.
+    let selection = controller.flutter_selection();
     AutofillEditingValue {
         text: text.to_owned(),
-        selection: controller
-            .selection_if_set()
-            .map_or((-1, -1), |s| (units(s.base), units(s.extent))),
+        selection: (selection.base_offset, selection.extent_offset),
         composing: composing.map_or((-1, -1), |range| (units(range.start), units(range.end))),
-        selection_affinity: match controller.caret_affinity() {
+        selection_affinity: match selection.affinity {
             TextAffinity::Upstream => AutofillSelectionAffinity::Upstream,
             TextAffinity::Downstream => AutofillSelectionAffinity::Downstream,
         },
-        selection_is_directional: controller.selection_is_directional(),
+        selection_is_directional: selection.is_directional,
     }
 }
 
