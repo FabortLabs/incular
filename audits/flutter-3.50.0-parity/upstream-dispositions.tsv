@@ -4736,3 +4736,5 @@ packages/flutter/test/widgets/gesture_detector_semantics_test.dart	615	a callbac
 packages/flutter/test/widgets/gesture_detector_semantics_test.dart	702	null when there is no matching recognizers 	paired-match	upstream-raw-gesture-semantics.md#default-directional-drag-and-pan
 packages/flutter/test/widgets/gesture_detector_semantics_test.dart	722	non-null when there is either matching recognizer with no callbacks	paired-match	upstream-raw-gesture-semantics.md#default-directional-drag-and-pan
 packages/flutter/test/widgets/gesture_detector_semantics_test.dart	747	a callback that correctly calls callbacks	paired-match	upstream-raw-gesture-semantics.md#default-directional-drag-and-pan
+packages/flutter/test/widgets/box_decoration_test.dart	577	Border avoids clipping edges when possible	partial-match	upstream-opaque-border-fringe.md
+packages/flutter/test/widgets/shape_decoration_test.dart	150	OutlinedBorder avoids clipping edges when possible	partial-match	upstream-opaque-border-fringe.md
