@@ -4841,3 +4841,8 @@ packages/flutter/test/widgets/async_test.dart	458	when initialData is used with 
 packages/flutter/test/widgets/async_test.dart	474	when using initialData and completing with data	paired-match	upstream-async-builder-snapshots.md#sharing-a-future-with-a-stream
 packages/flutter/test/widgets/scrollable_test.dart	82	hitTestBehavior is respected	paired-match	upstream-scroll-hit-behavior.md
 packages/flutter/test/widgets/scrollable_test.dart	143	hitTestBehavior.translucent lets widgets underneath catch the hit	paired-match	upstream-scroll-hit-behavior.md
+packages/flutter/test/widgets/scrollable_test.dart	435	Scroll pointer signals are handled on Fuchsia	paired-match	upstream-scroll-wheel-basics.md
+packages/flutter/test/widgets/scrollable_test.dart	487	Scroll pointer signals are ignored when scrolling is disabled	paired-match	upstream-scroll-wheel-basics.md
+packages/flutter/test/widgets/scrollable_test.dart	615	Scrolls in correct direction when scroll axis is reversed	paired-match	upstream-scroll-wheel-basics.md
+packages/flutter/test/widgets/scrollable_test.dart	1149	Zero offset pointer scroll should not trigger an assertion.	paired-match	upstream-scroll-wheel-basics.md
+packages/flutter/test/widgets/scrollable_test.dart	1787	Scrollable does not crash at zero area	paired-match	upstream-scroll-wheel-basics.md
