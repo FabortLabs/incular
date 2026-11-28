@@ -87,3 +87,15 @@ string. It now compares the source runs' layout-affecting properties
 as well. A color-only change and a parent width relayout retain the
 links in both engines. Native passed 29 focused paragraph tests after
 the fix. This is an authored regression, not a new registration.
+
+### Overlapping inline content paints above the text
+
+The pinned authored `paragraph_inline_paint_order_test.dart`
+mounts an inline painter 14 px after the first glyph, then draws
+its marker 14 px back into that glyph. Flutter records the paragraph
+first and the overlapping painter after it, both in Clip and Fade.
+Incular had assembled these two retained pictures in reverse order.
+It now retains the same paint order as Flutter while keeping both
+draws inside an active mask. Selection retains its pre-text placement;
+Banner still paints above its child. The one direct native regression,
+29 paragraph checks and four text-shadow checks passed.

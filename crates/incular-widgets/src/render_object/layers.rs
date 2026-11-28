@@ -1262,11 +1262,23 @@ impl RenderLayers {
         }
         if matches!(kind, RenderKind::Banner { .. } | RenderKind::Text { .. }) {
             let mut layers = child_layers;
-            if let (Some(shadow), Some(picture)) = (self.shadow(), self.picture) {
-                compositor.set_children(shadow, vec![picture]);
-                layers.push(shadow);
-            } else {
-                layers.extend(self.picture);
+            let picture = self.picture.map(|picture| {
+                if let Some(shadow) = self.shadow() {
+                    compositor.set_children(shadow, vec![picture]);
+                    shadow
+                } else {
+                    picture
+                }
+            });
+            if let Some(picture) = picture {
+                if matches!(kind, RenderKind::Text { .. }) {
+                    // Flutter paints shaped text (and its selection, when
+                    // unfaded) before separately retained inline children.
+                    layers.insert(0, picture);
+                } else {
+                    // A Banner deliberately paints above its child.
+                    layers.push(picture);
+                }
             }
             if let LayerAttachment::Paragraph { fade: Some(fade), .. } = &self.attachment {
                 compositor.set_children(fade.clip, layers);
