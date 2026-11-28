@@ -1271,3 +1271,68 @@ fn a_batch_lease_cannot_suppress_a_different_editors_input_connection() {
     assert!(!old_focus.has_primary_focus());
     assert!(new_focus.has_primary_focus());
 }
+
+#[test]
+fn focused_full_edit_uses_raw_utf16_origin_to_decide_whether_to_keep_affinity() {
+    use incular_text::TextAffinity;
+    use std::{cell::RefCell, rc::Rc};
+
+    let controller = TextEditingController::with_text("before");
+    let focus = FocusNode::new();
+    let mut runtime = Runtime::new(field(&controller, &focus, true).into()).unwrap();
+    frame(&mut runtime);
+    let client = attached(&mut runtime);
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    let _observe = controller.observe({
+        let observed = observed.clone();
+        let controller = controller.clone();
+        move |_| observed.borrow_mut().push(controller.flutter_selection())
+    });
+    let mut apply = |offset, affinity| {
+        assert_eq!(
+            runtime
+                .handle_flutter_text_input_editing_call(&update(
+                    json!(client.get()),
+                    json!({
+                        "text":"a🦄z", "selectionBase":offset, "selectionExtent":offset,
+                        "selectionAffinity":affinity,
+                    }),
+                ))
+                .unwrap(),
+            Some(true)
+        );
+        frame(&mut runtime);
+        assert!(
+            !runtime
+                .take_text_input_commands()
+                .iter()
+                .any(|cmd| matches!(cmd, TextInputCommand::Update { .. }))
+        );
+    };
+    apply(2, "TextAffinity.upstream");
+    assert_eq!(controller.flutter_selection().extent_offset, 2);
+    assert_eq!(controller.selection(), TextSelection::collapsed(1));
+    assert_eq!(controller.caret_affinity(), TextAffinity::Upstream);
+
+    apply(2, "TextAffinity.downstream");
+    assert_eq!(controller.flutter_selection().extent_offset, 2);
+    assert_eq!(controller.selection(), TextSelection::collapsed(1));
+    assert_eq!(controller.caret_affinity(), TextAffinity::Upstream);
+    assert_eq!(observed.borrow().len(), 1);
+
+    apply(1, "TextAffinity.downstream");
+    assert_eq!(controller.flutter_selection().extent_offset, 1);
+    assert_eq!(controller.selection(), TextSelection::collapsed(1));
+    assert_eq!(controller.caret_affinity(), TextAffinity::Downstream);
+    assert_eq!(observed.borrow().len(), 2);
+    apply(2, "TextAffinity.downstream");
+    assert_eq!(controller.flutter_selection().extent_offset, 2);
+    assert_eq!(controller.selection(), TextSelection::collapsed(5));
+    assert_eq!(controller.caret_affinity(), TextAffinity::Downstream);
+    let observed = observed.borrow();
+    assert_eq!(observed.len(), 3);
+    assert_eq!(observed[0].extent_offset, 2);
+    assert_eq!(observed[1].extent_offset, 1);
+    assert_eq!(observed[2].extent_offset, 2);
+    assert!(focus.has_primary_focus());
+}

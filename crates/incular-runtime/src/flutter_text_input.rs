@@ -9,7 +9,7 @@ use incular_platform::{
     TextInputState,
     message_codecs::{JsonMethodCodec, JsonMethodCodecError, MethodCall},
 };
-use incular_text::{FlutterTextDeltaError, FlutterTextEditingDelta, TextAffinity};
+use incular_text::{FlutterTextDeltaError, FlutterTextEditingDelta, TextAffinity, project_flutter_caret};
 use serde_json::{Map, Value, json};
 
 /// The default inbound `flutter/textinput` handler for an opt-in Flutter
@@ -295,9 +295,15 @@ fn editing_endpoint(
     }
 }
 
+pub(crate) struct FlutterFullEditingMetadata {
+    pub(crate) affinity: TextAffinity,
+    pub(crate) directional: bool,
+    pub(crate) interior_units: Option<usize>,
+}
+
 fn decode_full_editing_state(
     data: &Value,
-) -> Result<(TextInputState, TextAffinity, bool), FlutterTextInputEditingError> {
+) -> Result<(TextInputState, FlutterFullEditingMetadata), FlutterTextInputEditingError> {
     use FlutterTextInputEditingError::{InvalidArguments, InvalidField, ReversedComposition};
     let fields = data.as_object().ok_or(InvalidArguments)?;
     let text = fields
@@ -321,10 +327,17 @@ fn decode_full_editing_state(
     };
     let base = read_offset("selectionBase")?;
     let extent = read_offset("selectionExtent")?;
+    let mut interior_units = None;
     let (selection_start, selection_end) = if (base, extent) == (-1, -1) {
         // A mounted native editor represents absent selection as an
         // unselected caret at the end, never as an invalid byte index.
         (text.len(), text.len())
+    } else if base == extent
+        && let Some(units) = usize::try_from(base).ok()
+        && let Some((byte, interior)) = project_flutter_caret(text, units, affinity)
+    {
+        interior_units = interior.map(|_| units);
+        (byte, byte)
     } else {
         let start = editing_endpoint(text, base.min(extent), "selection", "start")?;
         let end = editing_endpoint(text, base.max(extent), "selection", "end")?;
@@ -354,8 +367,11 @@ fn decode_full_editing_state(
             selection_end,
             composing,
         },
-        affinity,
-        directional,
+        FlutterFullEditingMetadata {
+            affinity,
+            directional,
+            interior_units,
+        },
     ))
 }
 
@@ -528,13 +544,8 @@ impl crate::Runtime {
         if !sender_matches(sender, active).ok_or(InvalidArguments)? {
             return Ok(Some(false));
         }
-        let (state, affinity, directional) =
-            decode_full_editing_state(args.get(1).ok_or(InvalidArguments)?)?;
-        self.handle_text_editing_state_with_metadata(
-            state,
-            Some((affinity, directional)),
-            scribble_in_progress,
-        );
+        let (state, metadata) = decode_full_editing_state(args.get(1).ok_or(InvalidArguments)?)?;
+        self.handle_text_editing_state_with_metadata(state, Some(metadata), scribble_in_progress);
         Ok(Some(true))
     }
 

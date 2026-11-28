@@ -5482,7 +5482,7 @@ impl Runtime {
     pub(crate) fn handle_text_editing_state_with_metadata(
         &mut self,
         state: TextInputState,
-        metadata: Option<(incular_text::TextAffinity, bool)>,
+        metadata: Option<crate::flutter_text_input::FlutterFullEditingMetadata>,
         scribble_in_progress: bool,
     ) {
         self.editing_diagnostics.ime_events += 1;
@@ -5505,21 +5505,34 @@ impl Runtime {
         });
         let previous_selection = self.observed_editor_selection(owner.field);
         let _notifications = previous_selection.is_some().then(|| controller.batch_user_edit_notifications());
-        let refresh_caret = if let Some((affinity, directional)) = metadata {
-            // EditableTextState keeps the visual caret side when an IME
-            // reports a different affinity without moving its origin.
+        let refresh_caret = if let Some(metadata) = metadata {
+            // Flutter compares the UTF-16 origin. Two distinct offsets may
+            // project to the same byte, and an affinity change can move that
+            // projection without changing the actual origin.
+            let existing_interior = controller.interior_flutter_caret().map(|(units, _)| units);
             let keep_affinity = controller.with_value(|current| {
                 current.text == value.text
                     && current.selection.is_collapsed() == value.selection.is_collapsed()
-                    && current.selection.start() == value.selection.start()
+                    && match (existing_interior, metadata.interior_units) {
+                        (None, None) => current.selection.start() == value.selection.start(),
+                        (old, new) => old == new,
+                    }
             });
             let affinity = if keep_affinity {
                 controller.caret_affinity()
             } else {
-                affinity
+                metadata.affinity
             };
+            if affinity != metadata.affinity
+                && let Some(units) = metadata.interior_units
+                && let Some((byte, _)) = incular_text::project_flutter_caret(&value.text, units, affinity)
+            {
+                value.selection = TextSelection::collapsed(byte);
+            }
             let before = controller.revisions();
-            controller.apply_platform_editing_value(value.clone(), true, affinity, directional);
+            controller.apply_platform_editing_value_with_interior_caret(
+                value.clone(), true, affinity, metadata.directional, metadata.interior_units,
+            );
             // A formatter may reject a text change. Still publish the
             // corrected state to the IME in that case.
             had_preedit || text_changed || controller.revisions() != before

@@ -77,3 +77,20 @@ is not duplicated, and changing a view ID then reverting it before the
 frame sends nothing. The default native path does not acquire a Flutter
 ID. The test uses two retained runtimes and their protocol bindings, not
 two OS window surfaces. Three focused native targets passed 14 tests.
+
+## Collapsed UTF-16 editing origin
+
+The pinned Flutter VM control
+`reference-probes/test/full_input_utf16_interior_test.dart` delivers
+whole editing values through the focused platform channel. A collapsed
+offset between two surrogate code units survives. An affinity-only
+update at that same raw origin keeps the current visual affinity and
+does not notify again. Moving to a distinct UTF-16 offset that projects
+to the same byte still changes the selection and trusts the incoming
+affinity.
+
+The mounted native control verifies all four updates, their programmatic
+notifications, unchanged focus, and no redundant native IME editing
+command. Noncollapsed selections and composing ranges still require
+valid UTF-8 boundaries for the retained editor. The control is authored
+supplemental evidence, not an additional upstream registration.
