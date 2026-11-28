@@ -5106,3 +5106,8 @@ packages/flutter/test/widgets/semantics_merge_test.dart	16	MergeSemantics	paired
 packages/flutter/test/widgets/semantics_merge_test.dart	102	MergeSemantics works if other nodes are implicitly merged into its node	paired-match	upstream-merge-semantics.md
 packages/flutter/test/widgets/semantics_merge_test.dart	144	LinkUri from child is passed up to the parent when merging nodes	paired-match	upstream-merge-semantics.md
 packages/flutter/test/widgets/semantics_merge_test.dart	199	MergeSemantics with child delegate	reference-ran-incular-open	upstream-merge-semantics.md
+packages/flutter/test/widgets/semantics_test.dart	118	Detach and reattach assert	paired-match	upstream-widget-semantic-traversal.md
+packages/flutter/test/widgets/semantics_test.dart	2258	semantics grafting in traversal order	partial-match	upstream-widget-semantic-traversal.md
+packages/flutter/test/widgets/semantics_test.dart	2330	semantics grafting in traversal order with multiple same traversalChildIdentifier	partial-match	upstream-widget-semantic-traversal.md
+packages/flutter/test/widgets/semantics_test.dart	2411	no grafting in traversal order when traversal child is the parent of its traversal parent	reference-ran-incular-open	upstream-widget-semantic-traversal.md
+packages/flutter/test/widgets/semantics_test.dart	2495	explicit sibling semantics nodes in siblingMergeGroups update geometry on layout resize	reference-ran-incular-open	upstream-widget-semantic-traversal.md

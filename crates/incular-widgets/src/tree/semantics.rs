@@ -3516,6 +3516,17 @@ impl WidgetTree {
         ))
     }
 
+    /// The physical point-dispatch order of children under the implicit
+    /// semantic root, independently of named traversal grafting.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn semantic_inverse_hit_test_roots(&self) -> Vec<SemanticNodeId> {
+        self.semantic_point_order.get(&None).map_or_else(
+            || self.semantics.roots().to_vec(),
+            |order| order.iter().map(|&(_, child)| child).collect(),
+        )
+    }
+
     /// Selects a retained semantic action target at a logical window point.
     #[doc(hidden)]
     #[must_use]
