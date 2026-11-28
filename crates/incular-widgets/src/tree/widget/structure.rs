@@ -812,6 +812,7 @@ impl PartialEq for TextFieldSpec {
             && self.show_cursor == other.show_cursor
             && self.paint_cursor_above_text == other.paint_cursor_above_text
             && self.painters == other.painters
+            && self.selection_handle_links == other.selection_handle_links
             && self.cursor_color == other.cursor_color
             && self.mouse_cursor == other.mouse_cursor
             && self.background_cursor_color == other.background_cursor_color

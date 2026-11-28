@@ -1279,6 +1279,7 @@ pub struct EditableText {
     show_cursor: Option<bool>,
     paint_cursor_above_text: bool,
     painters: Option<Rc<crate::editable_paint::EditorPainters>>,
+    selection_handle_links: Option<Rc<[incular_rendering::LayerLink; 2]>>,
     cursor_color: Color,
     mouse_cursor: Option<crate::MouseCursor>,
     background_cursor_color: Option<Color>,
@@ -1377,6 +1378,7 @@ impl EditableText {
             show_cursor: None,
             paint_cursor_above_text: false,
             painters: None,
+            selection_handle_links: None,
             cursor_color: Color::WHITE,
             mouse_cursor: None,
             background_cursor_color: None,
@@ -2139,6 +2141,18 @@ impl EditableText {
         self
     }
 
+    /// Publishes composited links at the selection endpoints for independent
+    /// overlays. This adds no visible handles on its own.
+    #[must_use]
+    pub fn selection_handle_links(
+        mut self,
+        start: incular_rendering::LayerLink,
+        end: incular_rendering::LayerLink,
+    ) -> Self {
+        self.selection_handle_links = Some(Rc::new([start, end]));
+        self
+    }
+
     /// Builds one positioned handle at a time. Each endpoint is clamped
     /// to the editor viewport and fades independently at its boundary.
     #[must_use]
@@ -2486,6 +2500,7 @@ impl From<EditableText> for Widget {
             show_cursor: value.show_cursor.unwrap_or(!value.read_only),
             paint_cursor_above_text: value.paint_cursor_above_text,
             painters: value.painters,
+            selection_handle_links: value.selection_handle_links,
             cursor_color: value.cursor_color,
             mouse_cursor: value.mouse_cursor,
             background_cursor_color: value.background_cursor_color,

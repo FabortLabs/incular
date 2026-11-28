@@ -73,6 +73,7 @@ enum AttachmentSpec {
     Blur,
     DropShadow,
     Paragraph { shadow: bool },
+    Editable,
     ColorFilter,
     Blend,
     RasterEffects(u8),
@@ -133,6 +134,7 @@ impl LayerSpec {
             WidgetKind::Text { style, .. } => AttachmentSpec::Paragraph {
                 shadow: crate::utilities::layered_text_shadow(&style.shadows).is_some(),
             },
+            WidgetKind::TextField(_) => AttachmentSpec::Editable,
             WidgetKind::ColorFiltered { .. } => AttachmentSpec::ColorFilter,
             WidgetKind::Blend { .. } => AttachmentSpec::Blend,
             WidgetKind::Image {
@@ -284,6 +286,9 @@ pub(crate) enum LayerAttachment {
         fade: Option<Rc<ParagraphFadeLayers>>,
         clip: Option<LayerId>,
     },
+    Editable {
+        handles: [Option<LayerId>; 2],
+    },
     ColorFilter {
         layer: LayerId,
     },
@@ -311,7 +316,7 @@ pub(crate) enum LayerAttachment {
 impl LayerAttachment {
     pub(crate) fn primary_layer(&self) -> Option<LayerId> {
         match self {
-            Self::Direct | Self::Paragraph { .. } => None,
+            Self::Direct | Self::Paragraph { .. } | Self::Editable { .. } => None,
             Self::RasterEffects(layers) => layers.blend.or(layers.opacity).or(layers.filter),
             Self::Transform { layer }
             | Self::Opacity { layer }
@@ -514,6 +519,10 @@ impl RenderLayers {
                 fade: None,
                 clip: None,
             },
+            WidgetKind::TextField(_) => {
+                compositor.set_children(root, picture.into_iter().collect());
+                LayerAttachment::Editable { handles: [None; 2] }
+            }
             WidgetKind::ColorFiltered { filter, .. } => {
                 let layer = compositor.create_color_filter(**filter);
                 compositor.set_children(root, vec![layer]);
@@ -642,6 +651,7 @@ impl RenderLayers {
             LayerAttachment::Paragraph { shadow, .. } => AttachmentSpec::Paragraph {
                 shadow: shadow.is_some(),
             },
+            LayerAttachment::Editable { .. } => AttachmentSpec::Editable,
             LayerAttachment::ColorFilter { .. } => AttachmentSpec::ColorFilter,
             LayerAttachment::Blend { .. } => AttachmentSpec::Blend,
             LayerAttachment::RasterEffects(ref layers) => {
@@ -688,6 +698,7 @@ impl RenderLayers {
         let (attachment_a, attachment_b) = match self.attachment {
             LayerAttachment::Direct => (None, None),
             LayerAttachment::Clip { clip, content, .. } => (Some(clip), Some(content)),
+            LayerAttachment::Editable { handles } => (handles[0], handles[1]),
             ref attachment => (attachment.primary_layer(), None),
         };
         [
@@ -778,6 +789,11 @@ impl RenderLayers {
         }
         match std::mem::replace(&mut self.attachment, LayerAttachment::Direct) {
             LayerAttachment::Direct => {}
+            LayerAttachment::Editable { handles } => {
+                for handle in handles.into_iter().flatten() {
+                    compositor.remove(handle);
+                }
+            }
             LayerAttachment::Clip { clip, content, .. } => {
                 compositor.remove(content);
                 compositor.remove(clip);
@@ -838,6 +854,38 @@ impl RenderLayers {
             LayerAttachment::Paragraph { shadow, .. } => shadow,
             _ => None,
         }
+    }
+
+    pub(crate) fn update_editable_handle_leaders(
+        &mut self,
+        compositor: &mut LayerTree,
+        links: Option<&[incular_rendering::LayerLink; 2]>,
+        positions: [Option<Offset>; 2],
+    ) -> bool {
+        let LayerAttachment::Editable { handles } = &mut self.attachment else {
+            return false;
+        };
+        let mut reconnect = false;
+        for (index, (layer, position)) in handles.iter_mut().zip(positions).enumerate() {
+            let pair = links.map(|links| &links[index]).zip(position);
+            match (*layer, pair) {
+                (Some(id), Some((link, position))) => {
+                    compositor.update_leader(id, link.clone(), Size::ZERO);
+                    compositor.update_leader_offset(id, position);
+                }
+                (None, Some((link, position))) => {
+                    *layer = Some(compositor.create_leader_at(link.clone(), Size::ZERO, position));
+                    reconnect = true;
+                }
+                (Some(id), None) => {
+                    compositor.remove(id);
+                    *layer = None;
+                    reconnect = true;
+                }
+                (None, None) => {}
+            }
+        }
+        reconnect
     }
 
     pub(crate) fn paragraph_selection_picture(&self) -> Option<LayerId> {
@@ -1183,14 +1231,21 @@ impl RenderLayers {
             return;
         }
         match self.attachment {
-            LayerAttachment::Direct => {
+            LayerAttachment::Direct | LayerAttachment::Editable { .. } => {
+                let handles = match self.attachment {
+                    LayerAttachment::Editable { handles } => handles,
+                    _ => [None; 2],
+                };
                 let mut layers = Vec::with_capacity(
-                    child_layers.len() + 1 + usize::from(self.foreground_picture.is_some()),
+                    child_layers.len() + 1 + usize::from(self.foreground_picture.is_some())
+                        + handles.iter().flatten().count(),
                 );
                 layers.extend(self.picture);
                 layers.append(&mut child_layers);
                 layers.extend(self.foreground_picture);
                 layers.extend(self.debug_foreground_picture());
+                // Handle leaders remain outside the editor picture's clip.
+                layers.extend(handles.into_iter().flatten());
                 compositor.set_children(self.root, layers);
             }
             LayerAttachment::Clip { content, .. }

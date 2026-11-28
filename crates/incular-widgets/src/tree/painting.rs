@@ -1253,6 +1253,50 @@ impl WidgetTree {
         self.paint_scratch = picture;
     }
 
+    fn update_editable_handle_leaders(
+        &mut self,
+        id: RenderObjectId,
+        field: &TextFieldRender,
+        size: Size,
+    ) {
+        let Some(element) = self.element_for_render(id) else {
+            return;
+        };
+        let links = field.selection_handle_links.as_deref();
+        let positions = links
+            .and_then(|_| {
+                let selection = field.controller.selection_if_set()?;
+                let points = self.editable_selection_endpoints(
+                    element,
+                    selection,
+                    field.controller.caret_affinity(),
+                )?;
+                let clamp = |point: crate::TextSelectionPoint| {
+                    Offset::new(
+                        point.point.x.clamp(0., size.width),
+                        point.point.y.clamp(0., size.height),
+                    )
+                };
+                let start = points.first().copied().map(clamp);
+                let end = if selection.is_collapsed() {
+                    start
+                } else {
+                    points.get(1).copied().map(clamp)
+                };
+                Some([start, end])
+            })
+            .unwrap_or([None; 2]);
+        let node = self
+            .renders
+            .get_mut(id.0)
+            .expect("editable remains live during painting");
+        if node.object.layers.update_editable_handle_leaders(
+            &mut self.compositor, links, positions,
+        ) {
+            self.sync_render_children(element);
+        }
+    }
+
     fn repaint_pictures(&mut self, id: RenderObjectId) {
         let node = self.render_live(id, "retained render must remain live");
         let (kind, size) = (node.object.shared_kind(), node.size);
@@ -1306,6 +1350,9 @@ impl WidgetTree {
         if let Some(layer) = picture_layer {
             self.compositor
                 .update_picture_if_changed(layer, &picture, bounds);
+        }
+        if let RenderKind::TextField(field) = &*kind {
+            self.update_editable_handle_leaders(id, field, size);
         }
         #[cfg(debug_assertions)]
         if matches!(&*kind, RenderKind::Image { .. }) {

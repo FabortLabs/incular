@@ -83,12 +83,20 @@ an explicit keyboard or semantic override. With the pinned Ahem font at
 10 px, the default single-line viewport measures exactly 10 px even
 when the controller holds ten newline-terminated lines.
 
-The pinned :200 comparison remains partial. The exposed collapsed
-handle moves from (0, 20) to (100, 220)
-when the editor's origin moves by (100, 200); this is actual retained
-selection geometry, not Flutter's pair of internal LeaderLayers.
-All four direct native tests and two adjacent handle-reveal tests
-passed with the pinned font, including the repository-checkout fallback.
+Pinned :200 passed. The raw editor now optionally publishes two
+composited handle links. In the mounted native fixture both real
+leader layers paint at (0, 20), then at (100, 220) when the parent
+translates the editor by (100, 200). A collapsed value still presents
+only one visible handle; publishing two links does not draw a second one.
+
+The pinned authored `editable_handle_links_test.dart` and the native
+retained control also verify a reversed selection with endpoints
+(120, 220) and (180, 220), link replacement without remounting, immediate
+retirement when the selection is unset, and re-publication on the same
+point when a caret is restored. Native also removes links when the
+optional configuration is dropped. Endpoints are editor-local, clamped
+to its bounds, then transformed through its real paint placement.
+Sixteen focused native tests passed.
 
 
 ## Actual height of a taller styled child

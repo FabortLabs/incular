@@ -607,6 +607,7 @@ pub struct TextFieldSpec {
     pub(crate) show_cursor: bool,
     pub(crate) paint_cursor_above_text: bool,
     pub(crate) painters: Option<Rc<crate::editable_paint::EditorPainters>>,
+    pub(crate) selection_handle_links: Option<Rc<[incular_rendering::LayerLink; 2]>>,
     pub(crate) cursor_color: Color,
     pub(crate) mouse_cursor: Option<crate::MouseCursor>,
     pub(crate) background_cursor_color: Option<Color>,

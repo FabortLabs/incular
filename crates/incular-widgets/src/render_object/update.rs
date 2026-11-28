@@ -96,6 +96,15 @@ fn invalidation_for_change(old: &RenderKind, new: &RenderKind) -> Invalidation {
         }
     }
     if let (RenderKind::TextField(old), RenderKind::TextField(new)) = (old, new)
+        && old.selection_handle_links != new.selection_handle_links
+    {
+        let mut normalized = (**new).clone();
+        normalized.selection_handle_links = old.selection_handle_links.clone();
+        if **old == normalized {
+            return I::PAINT;
+        }
+    }
+    if let (RenderKind::TextField(old), RenderKind::TextField(new)) = (old, new)
         && old.fixed_scroll_offset != new.fixed_scroll_offset
     {
         let mut normalized = (**new).clone();

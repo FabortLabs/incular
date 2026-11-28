@@ -86,10 +86,13 @@ fn translated_raw_editor_moves_its_collapsed_selection_anchor_by_the_paint_offse
         let controller = TextEditingController::with_text("text");
         controller.set_selection(TextSelection::collapsed(0));
         let key = GlobalKey::new();
+        let start = incular_rendering::LayerLink::new();
+        let end = incular_rendering::LayerLink::new();
         let editor = Widget::from(
             EditableText::new(controller)
                 .text_direction(TextDirection::Ltr)
                 .cursor_width(1.)
+                .selection_handle_links(start.clone(), end.clone())
                 .style(style.clone().height(Some(1.))),
         )
         .with_key(key);
@@ -101,7 +104,32 @@ fn translated_raw_editor_moves_its_collapsed_selection_anchor_by_the_paint_offse
             .tree()
             .text_field_selection_handle_geometry(id)
             .unwrap();
-        assert!(handles.end.is_none());
+        assert!(
+            handles.end.is_none(),
+            "a collapsed selection still shows only one handle"
+        );
+        let layers = runtime.tree().compositor_layers();
+        let root = layers.root().unwrap();
+        let mut pending = vec![root];
+        let mut leader_order = Vec::new();
+        while let Some(id) = pending.pop() {
+            let (layer, children) = layers.layer(id).unwrap();
+            if let incular_rendering::LayerKind::Leader { link, .. } = layer {
+                leader_order.push(link.clone());
+            }
+            pending.extend(children.iter().rev());
+        }
+        assert_eq!(leader_order, [start.clone(), end.clone()]);
+        for link in [&start, &end] {
+            let (transform, size) = layers
+                .leader_placement(link)
+                .expect("published editable leader");
+            assert_eq!(size, Size::ZERO);
+            assert_eq!(
+                transform.transform_point(Offset::ZERO),
+                handles.start.anchor
+            );
+        }
         handles.start.anchor
     };
     assert_eq!(anchor(Offset::ZERO), Offset::new(0., 20.));
@@ -534,4 +562,70 @@ fn mounted_editor_resolves_inherited_and_explicit_height_behavior_independently(
         heights.push(runtime.tree().element_bounds(id).unwrap().size.height);
     }
     assert_eq!(heights, [25., 20., 40., 25.]);
+}
+
+#[test]
+fn editable_leaders_rebind_and_retire_with_the_live_selection() {
+    use incular_rendering::LayerLink;
+
+    let Some(style) = ahem_style(20.) else {
+        return;
+    };
+    let controller = TextEditingController::with_text("text");
+    let key = GlobalKey::new();
+    let first = [LayerLink::new(), LayerLink::new()];
+    let replacement = [LayerLink::new(), LayerLink::new()];
+    let build = |links: Option<&[LayerLink; 2]>| {
+        let mut editor = EditableText::new(controller.clone())
+            .text_direction(TextDirection::Ltr)
+            .style(style.clone().height(Some(1.)));
+        if let Some([start, end]) = links {
+            editor = editor.selection_handle_links(start.clone(), end.clone());
+        }
+        let editor = Widget::from(editor).with_key(key);
+        Widget::from(Padding::new(EdgeInsets::only(100., 200., 0., 0.), editor))
+    };
+    let mut runtime = Runtime::new(build(Some(&first))).unwrap();
+    let positioned = |runtime: &Runtime, links: &[LayerLink; 2]| {
+        links.each_ref().map(|link| {
+            runtime
+                .tree()
+                .compositor_layers()
+                .leader_placement(link)
+                .map(|(transform, _)| transform.transform_point(Offset::ZERO))
+        })
+    };
+    frame(&mut runtime);
+    let root = runtime.tree().root().unwrap();
+    let original_editor = runtime.tree().element_with_key(&key.into()).unwrap();
+    assert_eq!(positioned(&runtime, &first), [None; 2]);
+    controller.set_selection(TextSelection::new(4, 1));
+    frame(&mut runtime);
+    let points = [Some(Offset::new(120., 220.)), Some(Offset::new(180., 220.))];
+    assert_eq!(positioned(&runtime, &first), points);
+
+    runtime
+        .schedule_update(root, build(Some(&replacement)))
+        .unwrap();
+    frame(&mut runtime);
+    assert_eq!(
+        runtime.tree().element_with_key(&key.into()),
+        Some(original_editor)
+    );
+    assert_eq!(positioned(&runtime, &first), [None; 2]);
+    assert_eq!(positioned(&runtime, &replacement), points);
+
+    controller.clear_selection();
+    frame(&mut runtime);
+    assert_eq!(positioned(&runtime, &replacement), [None; 2]);
+
+    controller.set_selection(TextSelection::collapsed(0));
+    frame(&mut runtime);
+    assert_eq!(
+        positioned(&runtime, &replacement),
+        [Some(Offset::new(100., 220.)); 2]
+    );
+    runtime.schedule_update(root, build(None)).unwrap();
+    frame(&mut runtime);
+    assert_eq!(positioned(&runtime, &replacement), [None; 2]);
 }
