@@ -49,7 +49,10 @@ fn scene(variant: u8) -> Widget {
 
 #[test]
 fn regular_semantics_matches_all_four_pinned_flag_snapshots() {
-    let mut runtime = Runtime::new(scene(0)).unwrap();
+    // The explicit-child annotation sometimes needs a proxy around its child.
+    // Update through a stable parent instead of directly replacing that proxy.
+    let view = |variant| SizedBox::expand().child(scene(variant)).into();
+    let mut runtime = Runtime::new(view(0)).unwrap();
     runtime.run_frame(Constraints::tight(BOUNDS)).unwrap();
     let root = runtime.tree().root().unwrap();
     let flags = [
@@ -65,7 +68,7 @@ fn regular_semantics_matches_all_four_pinned_flag_snapshots() {
         Flag::Image,
     ];
     for variant in 0..4 {
-        runtime.schedule_update(root, scene(variant)).unwrap();
+        runtime.schedule_update(root, view(variant)).unwrap();
         runtime.run_frame(Constraints::tight(BOUNDS)).unwrap();
         let tree = runtime.tree().semantics();
         let semantic = tree.node(tree.root().unwrap()).unwrap();

@@ -6,6 +6,7 @@ usage() {
     '       bash run-reference-linux.sh upstream LIBRARY/FILE_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-text-input services/text_input_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-editable widgets/editable_text_test.dart "Exact full test name" [...]' \
+    '       bash run-reference-linux.sh web-basic widgets/basic_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh tooling WIDGET_PREVIEW_FILE_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh scaffold WIDGET_PREVIEW_FILE_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh scaffold-probe FILE_test.dart "Exact full test name" [...]' >&2
@@ -31,7 +32,7 @@ case "$mode" in
     [[ "$test_file" =~ ^[a-z0-9_]+_test\.dart$ ]] || usage
     fixture="$audit/reference-probes/test/$test_file"
     ;;
-  upstream|web-text-input|web-editable|tooling|scaffold|scaffold-probe)
+  upstream|web-text-input|web-editable|web-basic|tooling|scaffold|scaffold-probe)
     (( $# >= 1 && $# <= 5 )) || usage
     if [[ "$mode" == tooling ]]; then
       [[ "$test_file" =~ ^([a-z0-9_]+/)*[a-z0-9_]+_test\.dart$ ]] || usage
@@ -57,7 +58,8 @@ case "$mode" in
       fi
     else
       if [[ "$mode" == web-text-input && "$test_file" != services/text_input_test.dart ]] ||
-         [[ "$mode" == web-editable && "$test_file" != widgets/editable_text_test.dart ]]; then
+         [[ "$mode" == web-editable && "$test_file" != widgets/editable_text_test.dart ]] ||
+         [[ "$mode" == web-basic && "$test_file" != widgets/basic_test.dart ]]; then
         usage
       fi
       [[ "$test_file" =~ ^(animation|foundation|gestures|painting|physics|rendering|scheduler|semantics|services|widget_previews|widgets)/([a-z0-9_]+/)*[a-z0-9_]+_test\.dart$ ]] || usage
@@ -110,7 +112,7 @@ manifest = manifest.replace("  flutter_tools:\n    path: ../../../packages/flutt
 print(manifest)
 PYTHON
   fixture="test/$test_file"
-elif [[ "$mode" == upstream || "$mode" == web-text-input || "$mode" == web-editable ]]; then
+elif [[ "$mode" == upstream || "$mode" == web-* ]]; then
   python3 - "$flutter_root/packages/flutter_goldens" > "$scratch/pubspec.yaml" <<'PY'
 import json
 import sys
@@ -128,7 +130,7 @@ dev_dependencies:
   flutter_goldens:
     path: """ + json.dumps(sys.argv[1]))
 PY
-  if [[ "$mode" == web-text-input || "$mode" == web-editable ]]; then
+  if [[ "$mode" == web-* ]]; then
     # The browser compiler cannot import tests outside its package root.
     # Copy only this fixture and its pinned local helper/config files.
     source_root="$flutter_root/packages/flutter/test"
@@ -136,8 +138,10 @@ PY
     mkdir -p "$destination"
     if [[ "$mode" == web-text-input ]]; then
       cp "$fixture" "$source_root/services/text_input_utils.dart" "$destination/"
-    else
+    elif [[ "$mode" == web-editable ]]; then
       cp "$fixture" "$source_root/widgets/"{clipboard_utils,editable_text_tester,editable_text_utils,live_text_utils,semantics_tester}.dart "$destination/"
+    else
+      cp "$fixture" "$source_root/widgets/button_tester.dart" "$destination/"
     fi
     cp "$source_root/flutter_test_config.dart" "$source_root"/_goldens_{io,web}.dart "$scratch/test/"
     cmp "$fixture" "$scratch/test/$test_file"
@@ -189,10 +193,10 @@ else
   fi
 
   test_args=(--no-pub --concurrency=1 --reporter expanded)
-  if [[ "$mode" == web-text-input || "$mode" == web-editable ]]; then
+  if [[ "$mode" == web-* ]]; then
     test_args=(--no-pub --platform chrome --reporter expanded)
   fi
-  if [[ "$mode" == upstream || "$mode" == web-text-input || "$mode" == web-editable || "$mode" == scaffold || "$mode" == scaffold-probe ]]; then
+  if [[ "$mode" == upstream || "$mode" == web-* || "$mode" == scaffold || "$mode" == scaffold-probe ]]; then
     test_args+=(--name "$pattern")
   fi
   "$flutter" test "${test_args[@]}" "$fixture" 2>&1 | tee result.log

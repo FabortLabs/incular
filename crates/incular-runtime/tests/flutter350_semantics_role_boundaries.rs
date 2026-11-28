@@ -72,6 +72,66 @@ fn dialog_and_keyboard_key_have_two_distinct_nodes() {
     );
 }
 
+#[test]
+fn legacy_header_inside_a_dialog_is_a_native_trait_not_a_child_role() {
+    let header = Semantics::new(Placeholder::new()).header(true);
+    let mut runtime = mounted(Semantics::new(header).role(Role::Dialog));
+    let root = runtime.tree().root().unwrap();
+    let tree = runtime.tree().semantics();
+    let (id, dialog) = tree
+        .iter()
+        .find(|(_, node)| node.role == Role::Dialog)
+        .unwrap();
+    assert_eq!(
+        dialog
+            .state
+            .annotation_flags
+            .get(SemanticAnnotationFlag::Header),
+        Some(true)
+    );
+    assert!(dialog.children.is_empty());
+    assert_eq!(tree.root(), Some(id));
+
+    let header = Semantics::new(Placeholder::new()).header(true);
+    runtime
+        .schedule_update(
+            root,
+            Semantics::new(header)
+                .role(Role::Dialog)
+                .explicit_child_nodes(true)
+                .into(),
+        )
+        .unwrap();
+    runtime
+        .run_frame(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    let tree = runtime.tree().semantics();
+    let (id, dialog) = tree
+        .iter()
+        .find(|(_, node)| node.role == Role::Dialog)
+        .unwrap();
+    assert_eq!(tree.root(), Some(id));
+    assert_ne!(
+        dialog
+            .state
+            .annotation_flags
+            .get(SemanticAnnotationFlag::Header),
+        Some(true)
+    );
+    let [child] = dialog.children.as_slice() else {
+        panic!("explicit child boundary must retain one heading");
+    };
+    let heading = tree.node(*child).unwrap();
+    assert_eq!(heading.role, Role::Heading);
+    assert_eq!(
+        heading
+            .state
+            .annotation_flags
+            .get(SemanticAnnotationFlag::Header),
+        Some(true)
+    );
+}
+
 fn mounted(child: Semantics) -> Runtime {
     let mut runtime = Runtime::new(child.into()).unwrap();
     runtime

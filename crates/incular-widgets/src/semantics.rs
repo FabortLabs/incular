@@ -682,9 +682,6 @@ impl Semantics {
         self.state
             .annotation_flags
             .set(SemanticAnnotationFlag::Header, is_header);
-        if is_header {
-            self.role = Some(SemanticRole::Heading);
-        }
         self
     }
 
@@ -1061,7 +1058,15 @@ impl Semantics {
         if !has_metadata {
             return None;
         }
-        let role = self.role.unwrap_or(SemanticRole::GenericContainer);
+        let role = self.role.unwrap_or_else(|| {
+            if cfg!(all(target_arch = "wasm32", target_os = "unknown"))
+                && self.state.annotation_flags.get(SemanticAnnotationFlag::Header) == Some(true)
+            {
+                SemanticRole::Heading
+            } else {
+                SemanticRole::GenericContainer
+            }
+        });
         let attributes = |item: &Option<AttributedString>| {
             item.as_ref()
                 .map_or_else(Vec::new, |item| item.attributes().to_vec())

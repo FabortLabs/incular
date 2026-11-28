@@ -12,7 +12,8 @@
 use super::*;
 use incular_semantics::{
     AccessibilityFocusBlockType, CustomSemanticsAction, CustomSemanticsActionId, SemanticAction,
-    SemanticAnnotationFlags, SemanticValidationResult, SemanticsHitTestBehavior, SemanticsInputType,
+    SemanticAnnotationFlag, SemanticAnnotationFlags, SemanticValidationResult,
+    SemanticsHitTestBehavior, SemanticsInputType,
     StringAttribute,
 };
 use std::{borrow::Cow, rc::Rc};
@@ -37,6 +38,7 @@ enum SemanticTextMerge {
     CompatibleLabels,
     NestedLabelAndHint,
     CompatibleControls,
+    CompatibleNativeHeader,
     CompatibleActions,
     HintAndValue {
         take_value: bool,
@@ -1296,6 +1298,8 @@ impl WidgetTree {
             SemanticTextMerge::HintAndValue { take_value }
         } else if !entry.children.is_empty() && is_simple_semantic_text(entry) {
             SemanticTextMerge::NestedLabelAndHint
+        } else if can_own_native_header(entry) {
+            SemanticTextMerge::CompatibleNativeHeader
         } else {
             SemanticTextMerge::None
         };
@@ -1688,6 +1692,13 @@ impl WidgetTree {
                 self.push_compatible_controls(child, &mut merged.controls_nodes);
             }
         }
+        if own_text_merge == SemanticTextMerge::CompatibleNativeHeader
+            && self.visible_semantic_children(element, entry)
+                .iter()
+                .any(|&child| self.has_compatible_native_header(child))
+        {
+            merged.annotation_flags.set(SemanticAnnotationFlag::Header, true);
+        }
         if let Some(fragments) = action_fragments {
             if let Some(own) = element_own_label(entry) {
                 merged.add_label(
@@ -1844,7 +1855,10 @@ impl WidgetTree {
             SemanticState::absorb_controls_nodes(&mut state.controls_nodes, controls);
         }
         state.accessibility_focus_block_type = own_focus_block.merge(merged.focus_block);
-        if state.heading_level.is_some() && role == Some(SemanticRole::GenericContainer) {
+        if role == Some(SemanticRole::GenericContainer)
+            && (state.heading_level.is_some()
+                || state.annotation_flags.get(SemanticAnnotationFlag::Header) == Some(true))
+        {
             role = Some(SemanticRole::Heading);
         }
         // A native adapter must never advertise an action that the retained
@@ -2710,6 +2724,26 @@ impl WidgetTree {
                 }
                 // Incompatible annotations keep their independent node.
                 let state = &explicit.state;
+                if policy == SemanticTextMerge::CompatibleNativeHeader {
+                    return explicit.role == SemanticRole::GenericContainer
+                        && element_own_label(entry).is_none()
+                        && explicit.value.is_none()
+                        && explicit.description.is_none()
+                        && explicit.actions.is_empty()
+                        && bare_header_state(state)
+                        && !matches!(
+                            kind,
+                            WidgetKind::Button(_)
+                                | WidgetKind::Image { .. }
+                                | WidgetKind::Gesture { .. }
+                                | WidgetKind::RawInput { .. }
+                                | WidgetKind::TextField(_)
+                                | WidgetKind::SelectableText { .. }
+                                | WidgetKind::Scroll { .. }
+                                | WidgetKind::SliverViewport { .. }
+                                | WidgetKind::Table { .. }
+                        );
+                }
                 if policy == SemanticTextMerge::CompatibleControls {
                     return explicit.role == SemanticRole::GenericContainer
                         && explicit.label.is_none()
@@ -2732,6 +2766,7 @@ impl WidgetTree {
                     SemanticTextMerge::None
                     | SemanticTextMerge::NestedLabelAndHint
                     | SemanticTextMerge::CompatibleActions
+                    | SemanticTextMerge::CompatibleNativeHeader
                     | SemanticTextMerge::CompatibleControls => false,
                     SemanticTextMerge::CompatibleLabels => {
                         (explicit.label.is_some() || validation != SemanticValidationResult::None)
@@ -2794,6 +2829,23 @@ impl WidgetTree {
                     ) || element_own_label(entry).is_none())
             }
         }
+    }
+
+    fn has_compatible_native_header(&self, element: ElementId) -> bool {
+        let Some(entry) = self.elements.get(element.0) else {
+            return false;
+        };
+        if !self.can_merge_text_fragment(element, entry, SemanticTextMerge::CompatibleNativeHeader) {
+            return false;
+        }
+        if entry.widget.semantic_properties().explicit.is_some() {
+            return true;
+        }
+        with_recursive_tree_stack(|| {
+            self.visible_semantic_children(element, entry)
+                .iter()
+                .any(|&child| self.has_compatible_native_header(child))
+        })
     }
 
     fn push_nested_semantic_text(
@@ -4039,6 +4091,23 @@ fn can_own_blocked_labels(entry: &Element, block: AccessibilityFocusBlockType) -
     block == AccessibilityFocusBlockType::BlockSubtree
         && entry.widget.semantic_properties().explicit.is_some()
         && !keeps_explicit_child_nodes(entry)
+}
+
+fn bare_header_state(state: &SemanticState) -> bool {
+    let mut flags = SemanticAnnotationFlags::default();
+    flags.set(SemanticAnnotationFlag::Header, true);
+    *state == SemanticState {
+        annotation_flags: flags,
+        ..SemanticState::default()
+    }
+}
+
+fn can_own_native_header(entry: &Element) -> bool {
+    !cfg!(all(target_arch = "wasm32", target_os = "unknown"))
+        && !entry.children.is_empty()
+        && !keeps_explicit_child_nodes(entry)
+        && entry.widget.semantic_properties().explicit.as_ref()
+            .is_some_and(|node| node.role != SemanticRole::GenericContainer)
 }
 
 /// A non-boundary annotation can absorb the label whose validity it

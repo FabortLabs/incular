@@ -4037,7 +4037,7 @@ packages/flutter/test/widgets/basic_test.dart	701	Semantics can merge attributed
 packages/flutter/test/widgets/basic_test.dart	446	Semantics does not merge role - scopes route	paired-match	upstream-basic-semantic-boundaries.md
 packages/flutter/test/widgets/basic_test.dart	506	Semantics does not merge role - slider	paired-match	upstream-basic-semantic-boundaries.md
 packages/flutter/test/widgets/basic_test.dart	540	Semantics does not merge role - scopes route	paired-match	upstream-basic-semantic-boundaries.md
-packages/flutter/test/widgets/basic_test.dart	468	Semantics does not merge role - header on web	reference-ran-incular-open	upstream-basic-semantic-boundaries.md
+packages/flutter/test/widgets/basic_test.dart	468	Semantics does not merge role - header on web	paired-match	upstream-basic-semantic-boundaries.md#legacy-header-trait-on-native-and-web
 packages/flutter/test/widgets/basic_test.dart	832	multiple baseline aligned children	paired-match	upstream-flex-retained-placement.md
 packages/flutter/test/widgets/basic_test.dart	896	baseline aligned children account for a larger, no-baseline child size	paired-match	upstream-flex-retained-placement.md
 packages/flutter/test/widgets/basic_test.dart	962	UnconstrainedBox toString	paired-match	upstream-constraints-transform.md
