@@ -106,6 +106,9 @@ pub struct Semantics {
     state: SemanticState,
     #[builder(default)]
     block_user_actions: bool,
+    /// Explicit true and false keep the same annotation when toggled.
+    #[builder(default, setter(strip_option))]
+    exclude_semantics: Option<bool>,
     #[builder(default, setter(skip))]
     // The outer option keeps the explicit annotation when a caller clears
     // its tag, so handling that update does not remount the subtree.
@@ -137,6 +140,14 @@ impl Semantics {
     #[must_use]
     pub fn block_user_actions(mut self, block: bool) -> Self {
         self.block_user_actions = block;
+        self
+    }
+
+    /// Keeps this annotation but includes or excludes its child's semantic
+    /// subtree. This does not disable layout, paint, or ordinary input.
+    #[must_use]
+    pub fn exclude_semantics(mut self, exclude: bool) -> Self {
+        self.exclude_semantics = Some(exclude);
         self
     }
 
@@ -175,6 +186,7 @@ impl Semantics {
             on_dismiss: None,
             state: SemanticState::default(),
             block_user_actions: false,
+            exclude_semantics: None,
             tag_for_children: None,
             locale_for_subtree: None,
             traversal_parent_identifier: None,
@@ -1154,6 +1166,10 @@ impl From<Semantics> for Widget {
             .child
             .unwrap_or_else(|| crate::SizedBox::shrink().into());
         let tags_children = value.tag_for_children.is_some();
+        let configures_exclusion = value.exclude_semantics.is_some();
+        if value.exclude_semantics == Some(true) {
+            widget = widget.exclude_semantics();
+        }
         // An independently bound focus action cannot be placed on the very
         // node whose own Focus widget also publishes its keyboard action.
         let conflicts_with_child_focus = value
@@ -1163,6 +1179,7 @@ impl From<Semantics> for Widget {
             && matches!(widget.kind(), WidgetKind::Gesture { callbacks, .. }
                 if callbacks.annotates_focus && callbacks.include_semantics && callbacks.focus_node.is_some());
         if tags_children
+            || configures_exclusion
             || (explicit.is_some()
                 && ((value.state.container && !widget.blocks_preceding_semantic_siblings())
                     || value.state.explicit_child_nodes
@@ -1174,6 +1191,7 @@ impl From<Semantics> for Widget {
             // child's type and from changes to explicitChildNodes. A
             // direct BlockSemantics is already the owning sibling boundary.
             // An excluded child must not exclude its parent's annotation.
+            // Keep the same owning annotation across explicit exclusion toggles.
             widget = Widget::from_kind(WidgetKind::ProxyLayout {
                 mode: ChildLayoutMode::SemanticAnnotation,
                 child: Some(widget),
