@@ -724,3 +724,162 @@ fn a_native_selector_batch_cannot_edit_a_different_focus_target() {
     assert_eq!(first.text(), "first");
     assert_eq!(second.text(), "second");
 }
+
+#[test]
+fn a_closed_connection_reopens_after_tapping_another_field_with_the_same_focus_node() {
+    use incular_core::{InputEvent, Offset, PointerPhase};
+    use incular_widgets::{
+        Directionality, FocusScope, FocusScopeNode, ListView, ScrollController, TextInputTypeHint,
+    };
+
+    let controller = TextEditingController::new();
+    let node = FocusNode::new();
+    let scope = FocusScopeNode::new();
+    let scroll = ScrollController::new();
+    let rows = [
+        Widget::from(field(&controller, &node, false).input_type(TextInputTypeHint::Text))
+            .with_key("name"),
+        Widget::from(field(&controller, &node, false).input_type(TextInputTypeHint::Phone))
+            .with_key("phone"),
+    ]
+    .into_iter()
+    .chain((2..40).map(|_| Widget::from(SizedBox::shrink())));
+    let editors = ListView::new(rows)
+        .item_extent(40.)
+        .cache_extent(0.)
+        .controller(scroll.clone());
+    let mut runtime = Runtime::new(
+        Directionality::new(
+            TextDirection::Ltr,
+            FocusScope::new(editors).node(scope).autofocus(true),
+        )
+        .into(),
+    )
+    .unwrap();
+    frame(&mut runtime);
+    let tap = |runtime: &mut Runtime, y| {
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let _ = runtime.handle_input(InputEvent::Pointer {
+                phase,
+                position: Offset::new(15., y),
+            });
+        }
+        frame(runtime);
+    };
+    let name = runtime.tree().element_with_key(&"name".into()).unwrap();
+    let phone = runtime.tree().element_with_key(&"phone".into()).unwrap();
+    tap(&mut runtime, 20.);
+    let before = attached(&mut runtime);
+    assert_eq!(runtime.focused_element(), Some(name));
+    assert_eq!(
+        runtime
+            .flutter_text_input_configuration()
+            .unwrap()
+            .1
+            .input_type,
+        TextInputTypeHint::Text
+    );
+    assert!(node.has_focus());
+    controller.set_text("test");
+    frame(&mut runtime);
+    assert!(runtime.take_text_input_commands().iter().any(|command| {
+        matches!(command, TextInputCommand::Update { client, state }
+            if *client == before && state.text == "test")
+    }));
+    assert!(platform_call(&mut runtime, "onConnectionClosed", before));
+    frame(&mut runtime);
+    assert!(!node.has_focus());
+    assert!(runtime.take_text_input_commands().is_empty());
+
+    tap(&mut runtime, 60.);
+    let after = attached(&mut runtime);
+    assert_ne!(after, before);
+    assert_eq!(runtime.focused_element(), Some(phone));
+    assert_eq!(
+        runtime
+            .flutter_text_input_configuration()
+            .unwrap()
+            .1
+            .input_type,
+        TextInputTypeHint::Phone
+    );
+    assert!(node.has_focus());
+    controller.set_text("650123123");
+    frame(&mut runtime);
+    assert!(runtime.take_text_input_commands().iter().any(|command| {
+        matches!(command, TextInputCommand::Update { client, state }
+            if *client == after && state.text == "650123123")
+    }));
+    assert!(!platform_call(&mut runtime, "onConnectionClosed", before));
+
+    assert!(scroll.jump_to(600.));
+    frame(&mut runtime);
+    assert_eq!(runtime.tree().element_with_key(&"name".into()), Some(name));
+    assert_eq!(
+        runtime.tree().element_with_key(&"phone".into()),
+        Some(phone)
+    );
+    assert_eq!(runtime.focused_element(), Some(phone));
+
+    assert!(platform_call(&mut runtime, "onConnectionClosed", after));
+    frame(&mut runtime);
+    assert!(runtime.tree().element_with_key(&"name".into()).is_none());
+    assert!(runtime.tree().element_with_key(&"phone".into()).is_none());
+    assert!(runtime.take_text_input_commands().is_empty());
+}
+
+#[test]
+fn a_shared_editor_mounted_during_focus_joins_the_keep_alive_set() {
+    use incular_widgets::{ListView, ScrollController};
+
+    let controller = TextEditingController::with_text("draft");
+    let focus = FocusNode::new();
+    let scroll = ScrollController::new();
+    let editors = (0..40).map(|index| match index {
+        0 => Widget::from(field(&controller, &focus, true)).with_key("earlier"),
+        3 => Widget::from(field(&controller, &focus, false)).with_key("late alias"),
+        _ => Widget::from(SizedBox::shrink()),
+    });
+    let widget = ListView::new(editors)
+        .item_extent(40.)
+        .cache_extent(0.)
+        .controller(scroll.clone());
+    let mut runtime = Runtime::new(widget.into()).unwrap();
+    frame(&mut runtime);
+    let first = runtime.tree().element_with_key(&"earlier".into()).unwrap();
+    assert_eq!(runtime.focused_element(), Some(first));
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&"late alias".into())
+            .is_none()
+    );
+    let client = attached(&mut runtime);
+
+    assert!(scroll.jump_to(120.));
+    frame(&mut runtime);
+    let late = runtime
+        .tree()
+        .element_with_key(&"late alias".into())
+        .unwrap();
+    assert!(!runtime.take_text_input_commands().iter().any(|command| {
+        matches!(command, TextInputCommand::SetClient { .. } | TextInputCommand::Show { .. })
+    }), "mounting an alias must not reattach the active keyboard");
+    assert!(scroll.jump_to(600.));
+    frame(&mut runtime);
+    assert_eq!(runtime.focused_element(), Some(first));
+    assert_eq!(
+        runtime.tree().element_with_key(&"late alias".into()),
+        Some(late)
+    );
+
+    assert!(platform_call(&mut runtime, "onConnectionClosed", client));
+    frame(&mut runtime);
+    assert!(runtime.tree().element_with_key(&"earlier".into()).is_none());
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&"late alias".into())
+            .is_none()
+    );
+}

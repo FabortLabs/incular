@@ -676,9 +676,33 @@ impl WidgetTree {
                 changed.push(node.clone());
             }
         }
+        // Multiple mounted editors may observe the same focused node.
+        // They all keep their sliver row alive, but only the actual target
+        // owns the keyboard, caret and input client.
+        let mut editor_keep_alive_aliases = Vec::new();
+        if next.iter().any(|(node, _)| node.has_multiple_host_attachments()) {
+            editor_keep_alive_aliases.extend(self.text_field_elements().filter(|&id| {
+                Some(id) != target
+                    && hosted.get(&id).is_some_and(|binding| {
+                        next.iter().any(|(node, _)| binding.node() == node)
+                    })
+            }));
+        }
+        let previous_aliases = std::mem::take(&mut self.hosted_focus_chain.editor_keep_alive_aliases);
+        for &id in &previous_aliases {
+            if Some(id) != target && !editor_keep_alive_aliases.contains(&id) {
+                self.set_editor_sliver_keep_alive(id, false);
+            }
+        }
+        for &id in &editor_keep_alive_aliases {
+            if !previous_aliases.contains(&id) {
+                self.set_editor_sliver_keep_alive(id, true);
+            }
+        }
         self.hosted_focus_chain = HostedFocusChain {
             target,
             entries: next,
+            editor_keep_alive_aliases,
             dirty: false,
         };
         for node in &changed {

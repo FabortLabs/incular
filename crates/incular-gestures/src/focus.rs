@@ -512,6 +512,13 @@ impl FocusNode {
         self.state.requested.get().is_some()
     }
 
+    /// Whether multiple retained targets currently observe this node.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_multiple_host_attachments(&self) -> bool {
+        self.state.host_attachment_count.get() > 1
+    }
+
     /// Registers this node with a runtime that settles requests at its next
     /// input or frame boundary. A detached node cannot grant itself focus.
     #[doc(hidden)]

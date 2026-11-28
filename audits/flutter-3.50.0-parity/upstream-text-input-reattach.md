@@ -79,11 +79,31 @@ detaches as before. The authored Flutter probe and 16 targeted Rust
 cases passed.
 
 Together with the close and native tap controls above, this completes
-the single-editor close and reopen cases. The other-field original
-still uses a shared FocusNode across two fields and remains partial.
+the single-editor close and reopen cases. The other-field original also requires a shared FocusNode across two
+fields; the targeted comparison is below.
 The original that inserts a large item before a kept keyed editor
 passed on Flutter only; keyed remapping plus offscreen repaint is still
 a distinct comparison.
+
+## Shared focus keeps both editor rows alive
+
+Pinned `widgets/editable_text_test.dart:2445` now pairs. The runtime
+uses the same FocusNode and editing controller for two real fields in
+a scrolling scope. A tap on the first attaches a Text client and
+sends the new draft. The host closes silently; tapping the other
+field attaches a fresh Phone client and delivers the next edit.
+Stale client messages cannot affect the replacement.
+
+The pinned authored `shared_focus_editor_connection_test.dart` proves
+both already mounted editors retain their identities outside a
+zero-extent cache while their shared node is focused. It also covers a
+second editor first mounted during the existing focus. Native had
+retained only the active target. The hosted focus chain now retains
+the other live observers' rows without attaching another input client
+or painting a second active caret. Clearing focus releases both
+automatic holds. The single-node path does not scan all editors.
+The two authored Flutter cases and sixteen focused runtime tests
+passed.
 
 ## Keyed editor rebuild with skipped layout
 

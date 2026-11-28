@@ -1846,6 +1846,7 @@ impl WidgetTree {
 struct HostedFocusChain {
     target: Option<ElementId>,
     entries: Vec<(incular_gestures::FocusNode, bool)>,
+    editor_keep_alive_aliases: Vec<ElementId>,
     dirty: bool,
 }
 
