@@ -7,7 +7,8 @@ use incular_platform::{BrowserContextMenu, DomBrowserSelection, DomContextMenuMe
     PlatformEvent, PlatformLifecycle};
 use incular_runtime::{Runtime, TextShortcutPlatform};
 use incular_widgets::{
-    Center, Directionality, SelectableRegion, SelectionAreaController, SizedBox, Text, Widget,
+    Center, Directionality, Positioned, SelectableRegion, SelectionAreaController,
+    SelectionHandleType, SizedBox, Text, Widget,
 };
 use std::{cell::Cell, rc::Rc};
 use wasm_bindgen::{JsCast, closure::Closure, prelude::*};
@@ -81,7 +82,8 @@ pub async fn observation() -> String {
     outside_tap(false);
     browser_menu().await;
     browser_touch_taps();
-    "Outside contact, DOM menu, mobile fallback, and web touch selection matched".into()
+    browser_handle_drag();
+    "Outside contact, DOM menu, mobile fallback, web touch selection, and Fuchsia handle drags matched".into()
 }
 
 async fn browser_menu() {
@@ -271,4 +273,71 @@ fn browser_touch_taps() {
         touch(&mut runtime, phase, start);
     }
     assert_eq!(selected(&runtime, label), TextSelection::collapsed(2));
+}
+
+fn browser_handle_drag() {
+    use incular_text::{TextSelection, TextStyle};
+    use std::time::Duration;
+
+    let canvas = web_sys::window().unwrap().document().unwrap()
+        .get_element_by_id("surface").unwrap();
+    let label = Widget::from(Text::new("Hello world, how are you today?")
+        .style(TextStyle::new().font_size(24.))).with_key("handle-text");
+    let widget = SelectableRegion::new(Center::new(label))
+        .context_menu_builder(|_, _| Widget::from(SizedBox::shrink()).with_key("handle-toolbar"))
+        .selection_handle_builder(|_, handle| {
+            let name = match handle.handle_type {
+                SelectionHandleType::Left => "handle-start",
+                SelectionHandleType::Right => "handle-end",
+                SelectionHandleType::Collapsed => "handle-collapsed",
+            };
+            let rect = handle.rect();
+            Widget::from(Positioned::new(SizedBox::from_size(rect.size))
+                .left(rect.origin.x).top(rect.origin.y)).with_key(name)
+        });
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, widget).into()).unwrap();
+    runtime.set_text_target_platform(TargetPlatform::Fuchsia);
+    runtime.set_browser_selection(Box::new(DomBrowserSelection::new(canvas)));
+    let mut time = Instant::now();
+    runtime.run_frame_at(view_size(), time).unwrap();
+    let label = runtime.tree().element_with_key(&"handle-text".into()).unwrap();
+    let at = |runtime: &Runtime, offset| {
+        let tree = runtime.tree();
+        let (transform, _) = tree.element_geometry(label).unwrap();
+        let layout = tree.text_layout(tree.render_id(label).unwrap()).unwrap();
+        let x = layout.line_caret_positions(0).iter()
+            .find(|stop| stop.offset == offset).unwrap().x;
+        let line = &layout.lines[0];
+        transform.transform_point(Offset::new(x + 1., line.top + line.height - 2.))
+    };
+    let visible = |runtime: &Runtime, key: &str| runtime.tree().element_with_key(&key.into()).is_some();
+    let check = |runtime: &Runtime, begin, end| {
+        let tree = runtime.tree();
+        assert_eq!(tree.retained_paragraph_selections(label), [TextSelection::new(begin, end)]);
+        assert!(visible(runtime, "handle-start") && visible(runtime, "handle-end"));
+        assert!(!visible(runtime, "handle-toolbar"));
+    };
+    let first = at(&runtime, 7);
+    pointer(&mut runtime, PointerDeviceKind::Touch, PointerPhase::Down, first);
+    time += Duration::from_millis(600);
+    runtime.run_frame_at(view_size(), time).unwrap();
+    pointer(&mut runtime, PointerDeviceKind::Touch, PointerPhase::Up, first);
+    time += Duration::from_millis(500);
+    runtime.run_frame_at(view_size(), time).unwrap();
+    check(&runtime, 6, 11);
+
+    for (start, target, expected) in [(true, 1, (1, 11)), (false, 20, (1, 20))] {
+        let handles = runtime.tree().selectable_region_handles_state(label).unwrap().handles().unwrap();
+        let origin = if start { handles.start.anchor } else { handles.end.unwrap().anchor };
+        let destination = at(&runtime, target);
+        pointer(&mut runtime, PointerDeviceKind::Touch, PointerPhase::Down, origin);
+        pointer(&mut runtime, PointerDeviceKind::Touch, PointerPhase::Move, destination);
+        time += Duration::from_millis(150);
+        runtime.run_frame_at(view_size(), time).unwrap();
+        assert!(!visible(&runtime, "handle-toolbar"));
+        pointer(&mut runtime, PointerDeviceKind::Touch, PointerPhase::Up, destination);
+        time += Duration::from_millis(150);
+        runtime.run_frame_at(view_size(), time).unwrap();
+        check(&runtime, expected.0, expected.1);
+    }
 }

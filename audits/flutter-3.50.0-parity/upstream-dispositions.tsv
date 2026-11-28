@@ -4977,3 +4977,4 @@ packages/flutter/test/widgets/selectable_region_test.dart	5630	the handles do no
 packages/flutter/test/widgets/selectable_region_test.dart	5414	toolbar is hidden on Android and iOS when orientation changes	paired-match	upstream-selectable-region-orientation.md
 packages/flutter/test/widgets/selectable_region_test.dart	5346	Can drag handles to show, unshow, and update magnifier	paired-match	upstream-selectable-region-magnifier.md
 packages/flutter/test/widgets/selectable_region_test.dart	6180	onSelectionChange is called when the selection changes through gestures	paired-match	upstream-selectable-gesture-content-callback.md
+packages/flutter/test/widgets/selectable_region_test.dart	775	ending a drag on a selection handle does not show the context menu on mobile web	paired-match	upstream-selectable-fuchsia-web-handle-menu.md
