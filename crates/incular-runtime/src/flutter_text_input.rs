@@ -24,15 +24,19 @@ impl FlutterTextInputBinding {
         FlutterJsonMethodChannel::new(FlutterDeltaTextInputConnection::CHANNEL);
 
     /// Registers or replaces the local text-input channel handler. The
-    /// messenger does not keep the runtime alive. Route inbound platform
-    /// messages on the UI turn outside of a mutable runtime borrow.
+    /// messenger does not keep the runtime alive. While the handler is
+    /// installed it owns Apple IME shortcut delivery for focused editors.
+    /// Install and route inbound messages outside a runtime borrow.
     #[must_use]
     pub fn install(inbound: &FlutterInboundMessenger, runtime: &Rc<RefCell<crate::Runtime>>) -> Self {
+        let binding_lifetime = Rc::new(());
+        runtime.borrow_mut().flutter_text_input_binding = Rc::downgrade(&binding_lifetime);
         let runtime = Rc::downgrade(runtime);
         let scribble = Rc::new(RefCell::new(FlutterScribbleRegistry::new()));
         Self::CHANNEL.set_method_call_handler(inbound, {
             let scribble = scribble.clone();
             move |call, reply| {
+                let _binding_lifetime = &binding_lifetime;
                 let result = if let Some(runtime) = runtime.upgrade() {
                     match (runtime.try_borrow_mut(), scribble.try_borrow_mut()) {
                         (Ok(mut runtime), Ok(mut scribble)) => {

@@ -142,6 +142,50 @@ pub(crate) fn resolve(
         .or_else(|| common(code, chord))
 }
 
+/// Apple Flutter embedders deliver these focused-editor chords through
+/// IME or selector updates. The raw key must not edit the text a second time.
+pub(crate) fn delegates_to_apple_ime(
+    platform: TextShortcutPlatform,
+    code: Code,
+    modifiers: Modifiers,
+) -> bool {
+    if !platform.is_apple() {
+        return false;
+    }
+    let control = modifiers.ctrl();
+    let alt = modifiers.alt();
+    let shift = modifiers.shift();
+    let meta = modifiers.meta();
+    if matches!(code, Code::Backspace | Code::Delete) {
+        // Plain and Option deletion, but never Command-to-line-boundary.
+        return !control && !meta;
+    }
+    if platform != TextShortcutPlatform::MacOs {
+        return false;
+    }
+
+    let chord = (control, alt, shift, meta);
+    match code {
+        Code::ArrowLeft | Code::ArrowRight => matches!(
+            chord,
+            (false, false, _, false)
+                | (true, false, _, false)
+                | (false, true, _, false)
+                | (false, false, _, true)
+        ),
+        Code::ArrowUp | Code::ArrowDown => matches!(
+            chord,
+            (false, false, false, false)
+                | (false, true, _, false)
+                | (false, false, false, true)
+        ),
+        Code::PageUp | Code::PageDown | Code::Tab => !control && !alt && !meta,
+        Code::Home | Code::End => !alt && !meta && !(control && shift),
+        Code::Escape | Code::Space | Code::Enter => !control && !alt && !shift && !meta,
+        _ => false,
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Chord {
     ctrl: bool,

@@ -4745,3 +4745,12 @@ packages/flutter/test/widgets/gesture_detector_test.dart	540	Primary and seconda
 packages/flutter/test/widgets/gesture_detector_test.dart	582	Force Press Callback called after force press	paired-match	upstream-mounted-gesture-detectors.md#pressure-held-buttons-and-shared-timer-ordering
 packages/flutter/test/widgets/gesture_detector_test.dart	671	Force Press Callback not called if long press triggered before force press	paired-match	upstream-mounted-gesture-detectors.md#pressure-held-buttons-and-shared-timer-ordering
 packages/flutter/test/widgets/gesture_detector_test.dart	742	Force Press Callback not called if drag triggered before force press	paired-match	upstream-mounted-gesture-detectors.md#pressure-held-buttons-and-shared-timer-ordering
+packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	60	backspace with and without word modifier	paired-match	upstream-apple-ime-shortcuts.md
+packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	84	delete with and without word modifier	paired-match	upstream-apple-ime-shortcuts.md
+packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	108	Exception: deleting to line boundary is handled by the framework	paired-match	upstream-apple-ime-shortcuts.md
+packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	139	word modifier + arrowLeft	paired-match	upstream-apple-ime-shortcuts.md
+packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	164	word modifier + arrowRight	paired-match	upstream-apple-ime-shortcuts.md
+packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	189	line modifier + arrowLeft	paired-match	upstream-apple-ime-shortcuts.md
+packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	214	line modifier + arrowRight	paired-match	upstream-apple-ime-shortcuts.md
+packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	239	word modifier + arrow key movement	paired-match	upstream-apple-ime-shortcuts.md
+packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	285	line modifier + arrow key movement	paired-match	upstream-apple-ime-shortcuts.md

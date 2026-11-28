@@ -412,6 +412,7 @@ pub struct Runtime {
     next_text_input_client: u64,
     pub(crate) text_input_configuration: Option<TextInputConfiguration>,
     pub(crate) flutter_text_input_view_id: Option<i64>,
+    pub(crate) flutter_text_input_binding: Weak<()>,
     sent_flutter_text_input_view_id: Option<i64>,
     pub(crate) text_input_state: Option<TextInputState>,
     pub(crate) text_input_caret_rect: Option<Rect>,
@@ -706,6 +707,7 @@ impl Runtime {
             next_text_input_client: 1,
             text_input_configuration: None,
             flutter_text_input_view_id: None,
+            flutter_text_input_binding: Weak::new(),
             sent_flutter_text_input_view_id: None,
             text_input_state: None,
             text_input_caret_rect: None,
@@ -4858,6 +4860,19 @@ impl Runtime {
             .and_then(|(before, _)| before.iter().rev().find(|key| !key.synthesized))
             .map_or(event, |key| key.event.clone());
         if !event.state.is_down() {
+            return false;
+        }
+        // Flutter's editor-local disabling shortcut forwards the key to
+        // the Apple text host rather than invoking a second local edit.
+        // Native Incular shells without that handler keep their fallback.
+        if self.flutter_text_input_binding.strong_count() != 0
+            && self.focused.is_some_and(|id| self.tree.is_text_field(id))
+            && crate::text_shortcuts::delegates_to_apple_ime(
+                self.text_shortcut_platform,
+                event.code,
+                event.modifiers,
+            )
+        {
             return false;
         }
         if event.code == Code::Escape
