@@ -4839,3 +4839,5 @@ packages/flutter/test/widgets/async_test.dart	423	when completing with error and
 packages/flutter/test/widgets/async_test.dart	444	when Future is null	paired-match	upstream-async-builder-snapshots.md#sharing-a-future-with-a-stream
 packages/flutter/test/widgets/async_test.dart	458	when initialData is used with null Future and Stream	paired-match	upstream-async-builder-snapshots.md#sharing-a-future-with-a-stream
 packages/flutter/test/widgets/async_test.dart	474	when using initialData and completing with data	paired-match	upstream-async-builder-snapshots.md#sharing-a-future-with-a-stream
+packages/flutter/test/widgets/scrollable_test.dart	82	hitTestBehavior is respected	paired-match	upstream-scroll-hit-behavior.md
+packages/flutter/test/widgets/scrollable_test.dart	143	hitTestBehavior.translucent lets widgets underneath catch the hit	paired-match	upstream-scroll-hit-behavior.md

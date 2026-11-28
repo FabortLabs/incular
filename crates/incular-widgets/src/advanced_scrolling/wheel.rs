@@ -640,6 +640,7 @@ pub struct WheelViewportConfig<T> {
     over_under_center_opacity: f32,
     render_children_outside_viewport: bool,
     clip_behavior: Clip,
+    hit_test_behavior: crate::HitTestBehavior,
     delegate: WheelChildDelegate<T>,
     change_reporting_behavior: ChangeReportingBehavior,
     on_selected_item_changed: Option<Rc<dyn Fn(usize)>>,
@@ -659,6 +660,7 @@ impl<T: std::fmt::Debug> std::fmt::Debug for WheelViewportConfig<T> {
                 &self.render_children_outside_viewport,
             )
             .field("clip_behavior", &self.clip_behavior)
+            .field("hit_test_behavior", &self.hit_test_behavior)
             .finish_non_exhaustive()
     }
 }
@@ -674,6 +676,7 @@ impl<T: PartialEq> PartialEq for WheelViewportConfig<T> {
             && self.over_under_center_opacity == other.over_under_center_opacity
             && self.render_children_outside_viewport == other.render_children_outside_viewport
             && self.clip_behavior == other.clip_behavior
+            && self.hit_test_behavior == other.hit_test_behavior
             && wheel_delegate_eq(&self.delegate, &other.delegate)
             && self.change_reporting_behavior == other.change_reporting_behavior
             && same_rc(
@@ -790,6 +793,7 @@ impl<T> ListWheelViewport<T> {
             over_under_center_opacity: self.over_under_center_opacity,
             render_children_outside_viewport: self.render_children_outside_viewport,
             clip_behavior: self.clip_behavior,
+            hit_test_behavior: crate::HitTestBehavior::DeferToChild,
             delegate: self.delegate,
             change_reporting_behavior: self.change_reporting_behavior,
             on_selected_item_changed: self.on_selected_item_changed,
@@ -1160,6 +1164,10 @@ impl<T: Clone> WheelViewportConfig<T> {
         (&self.controller, self.physics)
     }
 
+    pub(crate) const fn hit_test_behavior(&self) -> crate::HitTestBehavior {
+        self.hit_test_behavior
+    }
+
     /// Revision of the shared scroll controller. The retained tree polls
     /// this before layout (like sliver viewports) so an externally driven
     /// jump, settle, or drag re-prepares the materialized child window.
@@ -1195,6 +1203,7 @@ impl<T: Clone> WheelViewportConfig<T> {
 /// A convenience wrapper corresponding to Flutter's `ListWheelScrollView`.
 pub struct ListWheelScrollView<T> {
     viewport: ListWheelViewport<T>,
+    hit_test_behavior: crate::HitTestBehavior,
 }
 
 impl<T> ListWheelScrollView<T> {
@@ -1209,7 +1218,10 @@ impl<T> ListWheelScrollView<T> {
         // Flutter's ListWheelScrollView defaults to Clip.hardEdge, while the
         // RenderListWheelViewport it wraps defaults to Clip.none.
         viewport.clip_behavior = Clip::HardEdge;
-        Self { viewport }
+        Self {
+            viewport,
+            hit_test_behavior: crate::HitTestBehavior::Opaque,
+        }
     }
 
     /// Returns the viewport model for configuration and layout.
@@ -1223,8 +1235,17 @@ impl<T> ListWheelScrollView<T> {
         &mut self.viewport
     }
 
+    /// Sets the scroll surface's hit policy, which defaults to opaque.
+    #[must_use]
+    pub fn hit_test_behavior(mut self, behavior: crate::HitTestBehavior) -> Self {
+        self.hit_test_behavior = behavior;
+        self
+    }
+
     pub(crate) fn into_retained_config(self) -> WheelViewportConfig<T> {
-        self.viewport.into_retained_config()
+        let mut config = self.viewport.into_retained_config();
+        config.hit_test_behavior = self.hit_test_behavior;
+        config
     }
 
     /// Lays out the wheel, under the same checked-publication rule as

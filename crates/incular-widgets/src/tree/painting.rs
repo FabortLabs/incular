@@ -53,7 +53,8 @@ pub struct PointerHitTest {
     raw: Vec<ElementId>,
     pointer_spans: Vec<SpanPointerHit>,
     target: Option<RenderObjectId>,
-    // Translucent siblings and pointer-only taps share the ordinary arena.
+    // Translucent siblings, scroll surfaces and pointer-only taps share
+    // the ordinary arena.
     coincident_gestures: Vec<ElementId>,
 }
 
@@ -165,6 +166,15 @@ fn claims_own_bounds(kind: Option<&WidgetKind>) -> bool {
                 | WidgetKind::ListWheelScrollView { .. }
         )
     )
+}
+
+fn scroll_view_hit_policy(kind: Option<&WidgetKind>) -> Option<crate::HitTestBehavior> {
+    match kind? {
+        WidgetKind::Scroll { hit_test_behavior, .. } => Some(*hit_test_behavior),
+        WidgetKind::SliverViewport { config } => Some(config.hit_test_behavior),
+        WidgetKind::ListWheelScrollView { config } => Some(config.hit_test_behavior()),
+        _ => None,
+    }
 }
 
 /// Kinds that paint a surface of their own and therefore hit themselves even
@@ -480,6 +490,13 @@ impl WidgetTree {
         self.root
             .and_then(|id| self.render_id(id))
             .and_then(|id| self.hit_test_render(id, point, Offset::ZERO))
+    }
+
+    /// The hit policy of this exact retained scroll view, excluding layout
+    /// wrappers or underlying viewports that do not own a scroll gesture.
+    #[must_use]
+    pub fn scroll_hit_test_behavior(&self, element: ElementId) -> Option<crate::HitTestBehavior> {
+        scroll_view_hit_policy(self.elements.get(element.0).map(|entry| entry.widget.kind()))
     }
 
     /// The retained target in a transient popup. An overlay built from its
@@ -878,6 +895,7 @@ impl WidgetTree {
             }
         } else {
             use crate::gestures::HitTestBehavior::{Opaque, Translucent};
+            let scroll_behavior = scroll_view_hit_policy(kind);
             if let (Some(element), Some(WidgetKind::Gesture { behavior, callbacks, .. })) =
                 (element, kind)
                 && (*behavior == Translucent || callbacks.on_any_tap.is_some())
@@ -886,6 +904,11 @@ impl WidgetTree {
             }
             if let (Some(element), Some(WidgetKind::Draggable { behavior: Translucent, .. })) =
                 (element, kind)
+            {
+                result.coincident_gestures.push(element);
+            }
+            if let Some(element) = element
+                && scroll_behavior == Some(Translucent)
             {
                 result.coincident_gestures.push(element);
             }
@@ -898,15 +921,15 @@ impl WidgetTree {
                     | WidgetKind::Draggable { behavior: Opaque, .. }
                     | WidgetKind::DragTarget { behavior: Opaque, .. })
             );
-            result.accepts_hit |= match kind {
-                Some(WidgetKind::Gesture { behavior, .. })
-                | Some(WidgetKind::Scroll {
-                    hit_test_behavior: behavior,
-                    ..
-                }) => *behavior == Opaque,
-                Some(WidgetKind::SliverViewport { config }) => config.hit_test_behavior == Opaque,
-                _ => self_hit,
+            result.accepts_hit |= if let Some(policy) = scroll_behavior {
+                policy == Opaque
+            } else {
+                match kind {
+                    Some(WidgetKind::Gesture { behavior, .. }) => *behavior == Opaque,
+                    _ => self_hit,
+                }
             };
+            result.blocks_siblings |= scroll_behavior.is_some() && result.accepts_hit;
         }
         // Flutter's rule for overlays: leaves hit themselves, and a widget
         // with children only through them unless its hit-test behavior
@@ -2129,6 +2152,9 @@ fn bounded_debug_text(text: &str, limit: usize) -> std::borrow::Cow<'_, str> {
 /// Whether a render none of whose children claimed the point is itself the
 /// retained hit target.
 fn retained_self_hit(kind: Option<&WidgetKind>) -> bool {
+    if let Some(policy) = scroll_view_hit_policy(kind) {
+        return policy == crate::HitTestBehavior::Opaque;
+    }
     match kind {
         Some(WidgetKind::Gesture { behavior, .. }) => {
             *behavior != crate::gestures::HitTestBehavior::DeferToChild
@@ -2145,13 +2171,6 @@ fn retained_self_hit(kind: Option<&WidgetKind>) -> bool {
                 Some(opaque) => opaque && kind.hit_test_behavior() == Opaque,
                 None => kind.hit_test_behavior() != DeferToChild,
             }
-        }
-        // Flutter `Scrollable.hitTestBehavior` (default opaque).
-        Some(WidgetKind::Scroll {
-            hit_test_behavior, ..
-        }) => *hit_test_behavior != crate::gestures::HitTestBehavior::DeferToChild,
-        Some(WidgetKind::SliverViewport { config }) => {
-            config.hit_test_behavior != crate::gestures::HitTestBehavior::DeferToChild
         }
         // Positioned supplies parent layout data; it has no independent
         // hit surface when its child (for example IgnorePointer) declines.

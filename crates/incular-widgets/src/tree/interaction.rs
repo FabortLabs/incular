@@ -1245,7 +1245,21 @@ impl WidgetTree {
             // gesture; each ancestor viewport joins the remainder chain
             // and moves only what the inner viewports could not consume.
             if primary && !self.input.scroll_brackets.contains_key(&key) {
-                let mut chain = self.scrollable_viewport_chain(hit);
+                let mut chain = self
+                    .foreground_scroll_surfaces(Some(hit), coincident_gestures)
+                    .find_map(|viewport| {
+                        let chain = self.scrollable_viewport_chain(viewport);
+                        let &(element, ref controller, _, _, physics) = chain.first()?;
+                        (element == viewport
+                            && self.viewport_scroll_behavior(viewport).accepts_drag(kind)
+                            && physics.should_accept_user_offset(
+                                controller.offset(),
+                                controller.min_offset(),
+                                controller.max_offset(),
+                            ))
+                        .then_some(chain)
+                    })
+                    .unwrap_or_else(|| self.scrollable_viewport_chain(hit));
                 // Flutter `ScrollBehavior.dragDevices`: a viewport whose
                 // behavior does not drag-scroll for this device kind does
                 // not join the drag (by default the mouse does not).
@@ -2360,6 +2374,11 @@ impl WidgetTree {
             let mut ordered = Vec::with_capacity(elements.len() + coincident_gestures.len());
             let mut next_ancestor = 0;
             for &candidate in coincident_gestures {
+                if self.scroll_hit_test_behavior(candidate).is_some() {
+                    // Scroll surfaces use a separate recognizer chain, not
+                    // the ordinary tap and application-gesture callbacks.
+                    continue;
+                }
                 if let Some(relative) = elements[next_ancestor..].iter().position(|&id| id == candidate) {
                     let next = next_ancestor + relative + 1;
                     ordered.extend_from_slice(&elements[next_ancestor..next]);
@@ -4490,6 +4509,17 @@ impl WidgetTree {
             current = self.parent(parent);
         }
         false
+    }
+
+    fn foreground_scroll_surfaces<'a>(
+        &'a self,
+        hit: Option<ElementId>,
+        coincident: &'a [ElementId],
+    ) -> impl Iterator<Item = ElementId> + 'a {
+        coincident.iter().copied().filter(move |&candidate| {
+            self.scroll_hit_test_behavior(candidate) == Some(crate::HitTestBehavior::Translucent)
+                && hit.is_none_or(|hit| candidate != hit && !self.is_ancestor(candidate, hit))
+        })
     }
 
     /// The innermost scroll viewport under `point` that a wheel `delta`
