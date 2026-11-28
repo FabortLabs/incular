@@ -11,7 +11,7 @@ use std::{cell::RefCell, rc::Rc};
 use incular_config::{Axis, Clip, EdgeInsets, WidgetDefaults};
 use incular_scroll::{ScrollController, ScrollPhysics};
 
-use super::Sliver;
+use super::{ListItemExtentBuilder, Sliver};
 use crate::{Listener, SliverReorderController, SliverReorderableList, Widget};
 use crate::{tree::Key, tree::WidgetKind};
 
@@ -348,7 +348,7 @@ pub struct ReorderableList {
     on_reorder_start: Option<Rc<dyn Fn(usize)>>,
     on_reorder_end: Option<Rc<dyn Fn(usize)>>,
     item_extent: Option<f32>,
-    item_extent_builder: Option<Rc<dyn Fn(usize) -> f32>>,
+    item_extent_builder: Option<ListItemExtentBuilder>,
     prototype_item: Option<Widget>,
     scroll_direction: Axis,
     reverse: bool,
@@ -456,7 +456,20 @@ impl ReorderableList {
 
     #[must_use]
     pub fn item_extent_builder(mut self, builder: impl Fn(usize) -> f32 + 'static) -> Self {
-        self.item_extent_builder = Some(Rc::new(builder));
+        self.item_extent_builder = Some(ListItemExtentBuilder::Indexed(Rc::new(builder)));
+        self.item_extent = None;
+        self.prototype_item = None;
+        self
+    }
+
+    /// Constrains each visual slot using its live sliver layout dimensions.
+    /// Returning `None` ends the list at that slot.
+    #[must_use]
+    pub fn item_extent_builder_with_dimensions(
+        mut self,
+        builder: impl Fn(usize, incular_scroll::SliverLayoutDimensions) -> Option<f32> + 'static,
+    ) -> Self {
+        self.item_extent_builder = Some(ListItemExtentBuilder::WithDimensions(Rc::new(builder)));
         self.item_extent = None;
         self.prototype_item = None;
         self
@@ -536,7 +549,15 @@ impl From<ReorderableList> for Widget {
         if let Some(item_extent) = value.item_extent {
             sliver = sliver.item_extent(item_extent);
         } else if let Some(item_extent_builder) = value.item_extent_builder {
-            sliver = sliver.item_extent_builder(move |index| item_extent_builder(index));
+            sliver = match item_extent_builder {
+                ListItemExtentBuilder::Indexed(builder) => {
+                    sliver.item_extent_builder(move |index| builder(index))
+                }
+                ListItemExtentBuilder::WithDimensions(builder) => sliver
+                    .item_extent_builder_with_dimensions(move |index, dimensions| {
+                        builder(index, dimensions)
+                    }),
+            };
         } else if let Some(prototype_item) = value.prototype_item {
             sliver = sliver.prototype_item(prototype_item);
         }

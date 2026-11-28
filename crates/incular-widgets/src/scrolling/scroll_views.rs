@@ -439,12 +439,6 @@ fn automatic_keep_alive_builder(
     }
 }
 
-#[derive(Clone)]
-enum ListItemExtentBuilder {
-    Indexed(Rc<dyn Fn(usize) -> f32>),
-    WithDimensions(ExtentForLayout),
-}
-
 /// A first-class list descriptor supporting static children and lazy virtualized item builders.
 #[derive(Clone, TypedBuilder)]
 #[builder(builder_method(name = typed_builder))]

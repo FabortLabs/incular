@@ -5013,3 +5013,4 @@ packages/flutter/test/rendering/slivers_test.dart	15	RenderViewport basic test -
 packages/flutter/test/widgets/list_view_test.dart	974	itemExtentBuilder should respect item count	paired-match	upstream-live-sliver-layout-extents.md
 packages/flutter/test/widgets/list_view_test.dart	1000	itemExtentBuilder test	partial-match	upstream-live-sliver-layout-extents.md
 packages/flutter/test/widgets/list_view_test.dart	1190	ListView.separated itemExtentBuilder works with different extents for items and separators	paired-match	upstream-live-sliver-layout-extents.md
+packages/flutter/test/widgets/reorderable_list_test.dart	1341	ReorderableList passes itemExtentBuilder to SliverReorderableList	paired-match	upstream-reorderable-live-extents.md

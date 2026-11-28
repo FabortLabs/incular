@@ -535,3 +535,109 @@ fn reorder_drag_moves_a_proxy_opens_a_gap_and_reports_after_the_drop() {
         assert!((row_y(&tree, index) - 60. * index as f32).abs() < 0.01);
     }
 }
+
+#[test]
+fn box_reorderable_passes_dimensioned_extents_down_to_intrinsic_children() {
+    let extents = [10., 20., 30., 40., 50.];
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let list = ReorderableList::new(extents.len(), |index| {
+        Widget::from(incular_widgets::Text::new(format!("Item {index}")))
+            .with_key(incular_widgets::internal::Key::Value(1000 + index as u64))
+    })
+    .item_extent_builder_with_dimensions({
+        let seen = seen.clone();
+        move |index, dimensions| {
+            seen.borrow_mut().push((index, dimensions));
+            Some(extents[index])
+        }
+    })
+    .on_reorder_item(|_, _| {});
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        incular_widgets::Directionality::new(incular_widgets::TextDirection::Ltr, list).into(),
+    )
+    .unwrap();
+    assert!(seen.borrow().is_empty());
+    tree.layout(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+
+    let mut top = 0.;
+    for (index, extent) in extents.into_iter().enumerate() {
+        let id = tree
+            .element_with_key(&incular_widgets::internal::Key::Value(1000 + index as u64))
+            .expect("text is mounted");
+        assert_eq!(tree.element_bounds(id).unwrap().size.height, extent);
+        assert_eq!(row_y(&tree, index), top);
+        top += extent;
+    }
+    let seen = seen.borrow();
+    assert_eq!(seen.len(), 5);
+    for (index, &(called_index, dimensions)) in seen.iter().enumerate() {
+        assert_eq!(called_index, index);
+        assert_eq!(dimensions.viewport_main_axis_extent, 600.);
+        assert_eq!(dimensions.cross_axis_extent, 800.);
+        assert_eq!(dimensions.scroll_offset, 0.);
+        assert_eq!(dimensions.preceding_scroll_extent, 0.);
+    }
+}
+
+#[test]
+fn reorder_revises_varied_slot_geometry_after_a_pointer_drop() {
+    let extents = Rc::new(RefCell::new(vec![10., 20., 30., 40., 50.]));
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let list = ReorderableList::new(5, |index| {
+        ReorderableDragStartListener::new(index, keyed_row(index))
+    })
+    .item_extent_builder_with_dimensions({
+        let extents = extents.clone();
+        let seen = seen.clone();
+        move |index, dimensions| {
+            let extent = extents.borrow()[index] + (dimensions.cross_axis_extent - 100.) / 10.;
+            seen.borrow_mut().push((index, extent));
+            Some(extent)
+        }
+    })
+    .on_reorder_item({
+        let extents = extents.clone();
+        move |from, to| {
+            let mut extents = extents.borrow_mut();
+            let extent = extents.remove(from);
+            extents.insert(to, extent);
+        }
+    });
+    let order = list.reorder_controller();
+    let mut tree = WidgetTree::new();
+    tree.mount(list.into()).unwrap();
+    let size = Size::new(100., 180.);
+    tree.layout(Constraints::tight(size)).unwrap();
+    assert_eq!(row_y(&tree, 4), 100.);
+
+    let now = std::time::Instant::now();
+    for (ms, phase, y) in [
+        (0, PointerPhase::Down, 5.),
+        (1, PointerPhase::Move, 9.),
+        (2, PointerPhase::Move, 165.),
+        (3, PointerPhase::Up, 165.),
+    ] {
+        dispatch(
+            &mut tree,
+            1,
+            now + Duration::from_millis(ms),
+            phase,
+            Offset::new(10., y),
+        );
+    }
+    assert_eq!(order.order(), [0, 1, 2, 3, 4]);
+    settle(&mut tree, now + Duration::from_millis(3), size);
+    assert_eq!(order.order(), [1, 2, 3, 4, 0]);
+    assert_eq!(*extents.borrow(), [20., 30., 40., 50., 10.]);
+    assert_eq!(row_y(&tree, 4), 140.);
+    assert_eq!(
+        &seen.borrow()[seen.borrow().len() - 5..],
+        &[(0, 20.), (1, 30.), (2, 40.), (3, 50.), (4, 10.)]
+    );
+
+    tree.layout(Constraints::tight(Size::new(200., 180.)))
+        .unwrap();
+    assert_eq!(row_y(&tree, 3), 120.);
+}

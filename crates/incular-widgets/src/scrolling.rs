@@ -29,6 +29,12 @@ struct ListIndexLookup {
 
 type ExtentForLayout = Rc<dyn Fn(usize, incular_scroll::SliverLayoutDimensions) -> Option<f32>>;
 
+#[derive(Clone)]
+enum ListItemExtentBuilder {
+    Indexed(Rc<dyn Fn(usize) -> f32>),
+    WithDimensions(ExtentForLayout),
+}
+
 type SliverLayoutBuilderFn = Rc<dyn Fn(SliverConstraints) -> Widget>;
 
 /// How far a keyboard or programmatic scroll action should move.

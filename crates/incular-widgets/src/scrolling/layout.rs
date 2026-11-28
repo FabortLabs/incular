@@ -291,43 +291,61 @@ impl RenderSliver for FixedExtentRenderSliver {
     }
 }
 
-/// Explicit extents evaluated with the current sliver dimensions. The
-/// prefix is built once per distinct input and searched logarithmically;
-/// seeking never instantiates the item widgets before the cache window.
-pub(super) struct LayoutExtentRenderSliver {
-    pub(super) item_count: usize,
+/// Exact prefix of callback-driven extents for one set of live dimensions.
+/// An arbitrary extent callback needs a prefix scan to locate an offset,
+/// but only the rows through the cache end are queried.
+pub(super) struct LayoutExtentPrefix {
     extent_for_layout: ExtentForLayout,
-    pub(super) builder: Rc<dyn Fn(usize) -> Widget>,
-    pub(super) widgets: HashMap<usize, Widget>,
-    pub(super) find_child_index: Option<ListIndexLookup>,
     dimensions: Option<incular_scroll::SliverLayoutDimensions>,
     prefix: Vec<f64>,
     complete: bool,
 }
 
-impl LayoutExtentRenderSliver {
-    pub(super) fn new(
-        item_count: usize,
-        extent_for_layout: ExtentForLayout,
-        builder: Rc<dyn Fn(usize) -> Widget>,
-    ) -> Self {
+impl LayoutExtentPrefix {
+    pub(super) fn new(extent_for_layout: ExtentForLayout) -> Self {
         Self {
-            item_count, extent_for_layout, builder,
-            widgets: HashMap::new(), find_child_index: None,
-            dimensions: None, prefix: Vec::new(), complete: false,
+            extent_for_layout,
+            dimensions: None,
+            prefix: vec![0.],
+            complete: false,
         }
     }
 
-    fn update_prefix(&mut self, dimensions: incular_scroll::SliverLayoutDimensions, end: f32) {
+    pub(super) fn invalidate(&mut self) {
+        self.dimensions = None;
+    }
+
+    pub(super) fn child_count(&self, item_count: usize) -> usize {
+        if self.complete {
+            self.prefix.len() - 1
+        } else {
+            item_count
+        }
+    }
+
+    pub(super) fn edge(&self, index: usize) -> f32 {
+        self.prefix[index].min(f64::from(f32::MAX)) as f32
+    }
+
+    pub(super) fn resolve(
+        &mut self,
+        item_count: usize,
+        constraints: SliverConstraints,
+    ) -> (std::ops::Range<usize>, f32) {
+        let start = (constraints.scroll_offset + constraints.cache_origin).max(0.);
+        let end = (start + constraints.remaining_cache_extent).max(start);
+        let dimensions = constraints.layout_dimensions();
         if self.dimensions != Some(dimensions) {
             self.dimensions = Some(dimensions);
             self.prefix.clear();
             self.prefix.push(0.);
             self.complete = false;
         }
-        while !self.complete && (self.prefix.len() == 1 || *self.prefix.last().unwrap() < f64::from(end)) {
+        while !self.complete
+            && (self.prefix.len() == 1 || *self.prefix.last().unwrap() < f64::from(end))
+        {
             let index = self.prefix.len() - 1;
-            if index >= self.item_count {
+            if index >= item_count {
                 self.complete = true;
                 break;
             }
@@ -337,37 +355,58 @@ impl LayoutExtentRenderSliver {
             };
             let offset = *self.prefix.last().unwrap() + f64::from(finite_non_negative(extent));
             self.prefix.push(offset);
-            self.complete = index + 1 == self.item_count;
+            self.complete = index + 1 == item_count;
+        }
+        let tails = &self.prefix[1..];
+        let count = tails.len();
+        // When the cache starts exactly at a nonzero item boundary,
+        // Flutter's variable-extent search keeps the preceding item.
+        let at = |offset: f32| {
+            tails
+                .partition_point(|&trailing| trailing < f64::from(offset))
+                .min(count.saturating_sub(1))
+        };
+        let range = at(start)..(at(end) + 1).min(count);
+        let last = self.prefix[range.end];
+        let total = if self.complete || range.is_empty() {
+            *self.prefix.last().unwrap()
+        } else {
+            // Estimate the unseen tail from the current window's exact average.
+            let average = (last - self.prefix[range.start]) / range.len() as f64;
+            last + (item_count - range.end) as f64 * average
+        };
+        (range, total.min(f64::from(f32::MAX)) as f32)
+    }
+}
+
+pub(super) struct LayoutExtentRenderSliver {
+    pub(super) item_count: usize,
+    extents: LayoutExtentPrefix,
+    pub(super) builder: Rc<dyn Fn(usize) -> Widget>,
+    pub(super) widgets: HashMap<usize, Widget>,
+    pub(super) find_child_index: Option<ListIndexLookup>,
+}
+
+impl LayoutExtentRenderSliver {
+    pub(super) fn new(
+        item_count: usize,
+        extent_for_layout: ExtentForLayout,
+        builder: Rc<dyn Fn(usize) -> Widget>,
+    ) -> Self {
+        Self {
+            item_count,
+            extents: LayoutExtentPrefix::new(extent_for_layout),
+            builder,
+            widgets: HashMap::new(),
+            find_child_index: None,
         }
     }
 }
 
 impl RenderSliver for LayoutExtentRenderSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
-        let cache_start = (constraints.scroll_offset + constraints.cache_origin).max(0.);
-        let cache_end = (cache_start + constraints.remaining_cache_extent).max(cache_start);
-        self.update_prefix(constraints.layout_dimensions(), cache_end);
-        let tails = &self.prefix[1..];
-        let count = tails.len();
-        // Flutter's variable-extent search keeps the preceding item when
-        // the cache starts exactly at a nonzero item boundary.
-        let at = |offset: f32| {
-            tails.partition_point(|&trailing| trailing < f64::from(offset))
-                .min(count.saturating_sub(1))
-        };
-        let range = at(cache_start)..(at(cache_end) + 1).min(count);
-        let total_count = if self.complete { count } else { self.item_count };
-        let end_offset = self.prefix[range.end];
-        let total = if self.complete || range.is_empty() {
-            // When the builder ended or we've reached the declared count, the
-            // whole prefix is known even if the current cache covers less of it.
-            *self.prefix.last().unwrap()
-        } else {
-            // Like Flutter's default sliver child manager, estimate the rows
-            // beyond the cache from this window's measured average.
-            let average = (end_offset - self.prefix[range.start]) / range.len() as f64;
-            end_offset + (total_count - range.end) as f64 * average
-        }.min(f64::from(f32::MAX));
+        let (range, total) = self.extents.resolve(self.item_count, constraints);
+        let total_count = self.extents.child_count(self.item_count);
         let parked = retain_fixed_cache(&mut self.widgets, &range, total_count);
         let children = fixed_cache_slots(range, &parked)
             .map(|(index, placement)| {
@@ -375,8 +414,13 @@ impl RenderSliver for LayoutExtentRenderSliver {
                     .or_insert_with(|| (self.builder)(index)).clone();
                 // Parked children outside this prefix keep their retained
                 // layout and are not measured, painted or hit-tested.
-                let leading = self.prefix.get(index).copied().unwrap_or_default();
-                let trailing = self.prefix.get(index + 1).copied().unwrap_or(leading);
+                let leading = self.extents.prefix.get(index).copied().unwrap_or_default();
+                let trailing = self
+                    .extents
+                    .prefix
+                    .get(index + 1)
+                    .copied()
+                    .unwrap_or(leading);
                 let extent = (trailing - leading) as f32;
                 SliverChildLayout {
                     id: SliverChildId::list_item(index),
@@ -391,7 +435,7 @@ impl RenderSliver for LayoutExtentRenderSliver {
                 }
             })
             .collect();
-        let mut geometry = SliverGeometry::from_scroll_extent(constraints, total as f32);
+        let mut geometry = SliverGeometry::from_scroll_extent(constraints, total);
         geometry.has_visual_overflow |= constraints.overlap != 0.;
         SliverLayout { geometry, children, absorbed_overlap: 0. }
     }
@@ -410,7 +454,7 @@ impl RenderSliver for LayoutExtentRenderSliver {
     }
 
     fn child_count(&self) -> Option<usize> {
-        Some(if self.complete { self.prefix.len().saturating_sub(1) } else { self.item_count })
+        Some(self.extents.child_count(self.item_count))
     }
 
     fn scroll_layout_dependency(&self) -> SliverScrollDependency {
