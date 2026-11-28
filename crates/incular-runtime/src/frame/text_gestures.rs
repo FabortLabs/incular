@@ -918,6 +918,13 @@ pub(super) struct SelectableTapRun {
     delayed_word: bool,
 }
 
+pub(super) struct SelectableSpanPress {
+    pub(super) label: ElementId,
+    pub(super) position: Offset,
+    pub(super) device: u64,
+    pub(super) menu_was_showing: bool,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct SelectableRegionHandleDrag {
     region: ElementId,
@@ -1125,6 +1132,11 @@ impl Runtime {
         if self.tree.selectable_keyboard_region(region) != Some(region) {
             return false;
         }
+        if self.pending_selectable_span_press.as_ref().is_some_and(|press| {
+            self.tree.selectable_text_region(press.label) == Some(region)
+        }) {
+            self.pending_selectable_span_press = None;
+        }
         if self.captured_selectable_text.is_some_and(|label| {
             self.tree.selectable_text_region(label) == Some(region)
         }) {
@@ -1177,6 +1189,26 @@ impl Runtime {
         if let Some(status) = self.selection_gesture_status.take() {
             status.finalize();
         }
+    }
+
+    /// The literal recognizer lost to mouse dragging. Use the original
+    /// down position as the anchor; do not give a successful link tap focus
+    /// or a collapsed range before the race has resolved.
+    pub(super) fn begin_deferred_selectable_span_drag(&mut self) {
+        let Some(press) = self.pending_selectable_span_press.take() else {
+            return;
+        };
+        if self.tree.selectable_keyboard_region(press.label).is_none() {
+            return;
+        }
+        self.cancel_text_long_press();
+        self.set_focus(Some(press.label));
+        self.captured_selectable_text = Some(press.label);
+        self.selectable_tap_menu_was_showing = press.menu_was_showing;
+        self.selectable_text_primary_down(
+            press.label, press.position, PointerDeviceKind::Mouse, press.device,
+        );
+        self.frame_requested = true;
     }
 
     fn next_selectable_tap_count(

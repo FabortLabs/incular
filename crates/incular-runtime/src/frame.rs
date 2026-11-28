@@ -367,6 +367,7 @@ pub struct Runtime {
     selection_gesture_status: Option<incular_widgets::SelectableRegionSelectionStatusNotifier>,
     selectable_keyboard_edge: Option<text_actions::SelectableKeyboardEdge>,
     selectable_taps: Option<text_gestures::SelectableTapRun>,
+    pending_selectable_span_press: Option<text_gestures::SelectableSpanPress>,
     active_selectable_handles: Option<ElementId>,
     active_selectable_toolbar: Option<ElementId>,
     selectable_region_handle_drag: Option<text_gestures::SelectableRegionHandleDrag>,
@@ -687,6 +688,7 @@ impl Runtime {
             selection_gesture_status: None,
             selectable_keyboard_edge: None,
             selectable_taps: None,
+            pending_selectable_span_press: None,
             active_selectable_handles: None,
             active_selectable_toolbar: None,
             selectable_region_handle_drag: None,
@@ -3186,6 +3188,7 @@ impl Runtime {
             self.frame_requested = true;
             if active_primary && phase != PointerPhase::Down {
                 self.cancel_pending_mobile_text_touch();
+                self.pending_selectable_span_press = None;
             }
             // A drag, long press or scroll that wins the arena after the
             // press reached a button cancels the button (Flutter's
@@ -3210,6 +3213,7 @@ impl Runtime {
         if let Some(element) = raw_target {
             if active_primary && phase != PointerPhase::Down {
                 self.cancel_pending_mobile_text_touch();
+                self.pending_selectable_span_press = None;
             }
             self.frame_requested = true;
             self.release_legacy_pointer(device, pointer, phase, primary_changed);
@@ -3264,10 +3268,16 @@ impl Runtime {
                     self.text_field_primary_drag(field, position, kind);
                     self.frame_requested = true;
                 }
+                if self.pending_selectable_span_press.is_some()
+                    && self.tree.selectable_drag_defers_press(gesture_window, device, pointer)
+                    && self.tree.selectable_drag_can_update(gesture_window, device, pointer)
+                {
+                    self.begin_deferred_selectable_span_drag();
+                }
                 if let Some(label) = self
                     .captured_selectable_text
                     .filter(|_| !long_press_owns_move)
-                    && self.tree.selectable_word_drag_can_update(gesture_window, device, pointer)
+                    && self.tree.selectable_drag_can_update(gesture_window, device, pointer)
                     && let Some(target) = self.selectable_text_primary_drag(
                         label,
                         selectable_target,
@@ -3285,6 +3295,7 @@ impl Runtime {
                 target.map(|(element, action)| EventTarget { element, action })
             }
             PointerPhase::Down => {
+                self.pending_selectable_span_press = None;
                 if selectable_target.is_none()
                     || self.selectable_taps.is_some_and(|run| run.kind != kind)
                 {
@@ -3309,6 +3320,14 @@ impl Runtime {
                     });
                 }
                 if let Some(label) = selectable_target {
+                    if self.tree.selectable_drag_defers_press(gesture_window, device, pointer) {
+                        self.captured_selectable_text = None;
+                        self.pending_selectable_span_press = Some(text_gestures::SelectableSpanPress {
+                            label, position, device,
+                            menu_was_showing: selectable_tap_menu_was_showing,
+                        });
+                        return Some(EventTarget { element: label, action: None });
+                    }
                     self.set_focus(Some(label));
                     self.captured_selectable_text = Some(label);
                     self.selectable_tap_menu_was_showing = selectable_tap_menu_was_showing;
@@ -3473,6 +3492,7 @@ impl Runtime {
                 target.map(|(element, action)| EventTarget { element, action })
             }
             PointerPhase::Up => {
+                self.pending_selectable_span_press = None;
                 if self.finish_editable_scroll_drag() {
                     self.release_legacy_pointer(device, pointer, phase, primary_changed);
                     return None;
@@ -3549,6 +3569,7 @@ impl Runtime {
                 }
             }
             PointerPhase::Cancel => {
+                self.pending_selectable_span_press = None;
                 self.captured_text_field = None;
                 self.cancel_text_long_press();
                 self.cancel_text_handle_drag();

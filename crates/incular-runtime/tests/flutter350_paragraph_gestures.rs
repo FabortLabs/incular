@@ -214,3 +214,59 @@ fn ignoring_pointer_masks_span_actions_but_keeps_the_spoken_label() {
     assert!(runtime.dispatch_semantic_action(restored, SemanticAction::Activate));
     assert_eq!(calls.load(Relaxed), 1);
 }
+
+#[test]
+fn a_selectable_link_activates_on_click_but_yields_a_mouse_drag_to_text_selection() {
+    use incular_config::{Alignment, TargetPlatform};
+    use incular_core::{
+        InputEvent, Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase,
+        time::{Duration, Instant},
+    };
+    use incular_text::{TextSelection, TextStyle};
+    use incular_widgets::{Align, SelectableRegion, SelectionAreaController};
+
+    let activations = Arc::new(AtomicUsize::new(0));
+    let controller = SelectionAreaController::new();
+    let span = TextSpan::empty().style(TextStyle::new().font_size(48.))
+        .child(TextSpan::new("link").recognizer(action(TextSpanGestureKind::Tap, &activations)))
+        .child(TextSpan::new(" other words"));
+    let widget = Align::new(Alignment::CENTER, SelectableRegion::new(
+        paragraph(span, TextDirection::Ltr),
+    ).controller(controller.clone()));
+    let mut rt = Runtime::new(widget.into()).unwrap();
+    rt.set_text_target_platform(TargetPlatform::Android);
+    let started = Instant::now();
+    rt.run_frame_at(viewport(), started).unwrap();
+    let tree = rt.tree();
+    let label = tree.element_with_key(&"literal-paragraph".into()).unwrap();
+    let (transform, _) = tree.element_geometry(label).unwrap();
+    let layout = tree.text_layout(tree.render_id(label).unwrap()).unwrap();
+    let at = |byte| {
+        let line = &layout.lines[0];
+        let [(left, _)] = line.selection_spans(byte, byte + 1)[..] else { unreachable!() };
+        transform.transform_point(Offset::new(left + 1., line.top + line.height / 2.))
+    };
+    let (from, to) = (at(1), at(10));
+    let send = |rt: &mut Runtime, pointer, phase, position, millis| {
+        let _ = rt.handle_input_at(
+            InputEvent::PointerWithMetadata {
+                pointer, device: 1, phase, position, kind: PointerDeviceKind::Mouse,
+                buttons: if phase == PointerPhase::Up { 0 } else { PRIMARY_POINTER_BUTTON },
+                button: (phase != PointerPhase::Move).then_some(PRIMARY_POINTER_BUTTON),
+                sample: Default::default(),
+            },
+            started + Duration::from_millis(millis),
+        );
+    };
+    send(&mut rt, 1, PointerPhase::Down, from, 10);
+    send(&mut rt, 1, PointerPhase::Up, from, 30);
+    assert_eq!(activations.load(Relaxed), 1);
+    assert!(controller.selection().range.is_none(), "a link click does not change selection");
+
+    send(&mut rt, 2, PointerPhase::Down, from, 400);
+    send(&mut rt, 2, PointerPhase::Move, to, 420);
+    send(&mut rt, 2, PointerPhase::Up, to, 440);
+    assert_eq!(activations.load(Relaxed), 1);
+    assert_eq!(controller.selected_text(), "ink other");
+    assert_eq!(rt.tree().retained_paragraph_selections(label), [TextSelection::new(1, 10)]);
+}
