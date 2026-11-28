@@ -23,3 +23,18 @@ also exposed a distinction not included in this change: with maxLines
 2 and a 35-pixel clamp, `X X XXXX` reports minimum 10 instead of its
 unbounded 40. This pass does not claim width-dependent minimums for
 clipped multi-line paragraphs or custom ellipsis.
+
+## Explicit overflow markers
+
+A later pinned Flutter probe supplies the two-glyph ellipsis `ee` to
+`XXXXXX` under width 35. The visible line paints one source glyph
+and both shaped marker glyphs; the source line metric is 10, and only
+the first byte can return a selection box. The plain source stays
+`XXXXXX`; both intrinsic widths are 60. Removing the marker restores
+ordinary two-line wrapping with no overflow.
+
+Incular now supports this on the retained TextPainter. An explicit
+marker shares real shaping and style runs with the paragraph but
+cannot overwrite the standard ellipsis cache. The source range,
+overflow flag, line metrics and selection boxes exclude the synthetic
+suffix. The pinned probe and 64 focused painter/bidi tests passed.

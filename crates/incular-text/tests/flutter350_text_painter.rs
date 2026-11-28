@@ -2077,3 +2077,54 @@ fn intrinsic_breaks_measure_inline_widget_width_with_the_surrounding_runs() {
     assert!((painter.min_intrinsic_width().unwrap() - 120.).abs() < 0.001);
     assert!((painter.max_intrinsic_width().unwrap() - 160.).abs() < 0.001);
 }
+
+#[test]
+fn custom_ellipsis_consumes_shaped_advance_but_does_not_extend_selection() {
+    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
+        return;
+    };
+    let mut engine = TextEngine::new();
+    assert!(engine.register_font_bytes_as("Ahem Marker Test", std::fs::read(path).unwrap()));
+    let style = TextStyle::default()
+        .font_family("Ahem Marker Test")
+        .font_size(10.);
+    let mut painter = painter(TextSpan::new("XXXXXX").style(style), TextDirection::Ltr);
+    painter.set_ellipsis(Some("ee".to_owned())).unwrap();
+    painter.layout_with_engine(&mut engine, 0., 35.).unwrap();
+    assert!(painter.did_exceed_max_lines().unwrap());
+    assert_eq!(painter.shaped_layout().unwrap().glyph_count(), 3);
+    assert_eq!(painter.shaped_layout().unwrap().retained_source_end(), 1);
+    let line = painter.line_metrics().unwrap()[0];
+    assert_eq!(line.end, 1);
+    assert!((line.width - 10.).abs() < 0.001);
+    assert!((painter.min_intrinsic_width().unwrap() - 60.).abs() < 0.001);
+    assert!((painter.max_intrinsic_width().unwrap() - 60.).abs() < 0.001);
+    assert_eq!(painter.plain_text(), "XXXXXX");
+    assert_eq!(
+        painter
+            .tight_boxes_for_selection(TextRange::new(0, 1))
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        painter
+            .tight_boxes_for_selection(TextRange::new(1, 2))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        painter.set_ellipsis(Some(String::new())),
+        Err(TextPainterError::InvalidEllipsis)
+    );
+    assert_eq!(painter.ellipsis(), Some("ee"));
+
+    painter.set_ellipsis(None).unwrap();
+    assert_eq!(
+        painter.min_intrinsic_width(),
+        Err(TextPainterError::NeedsLayout)
+    );
+    painter.layout_with_engine(&mut engine, 0., 35.).unwrap();
+    assert!(!painter.did_exceed_max_lines().unwrap());
+    assert_eq!(painter.line_metrics().unwrap().len(), 2);
+}

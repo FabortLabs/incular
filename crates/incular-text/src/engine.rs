@@ -1341,6 +1341,29 @@ impl TextEngine {
         Arc::new(layout)
     }
 
+    /// Measures a painter's explicit marker using the same font and paragraph
+    /// geometry as every other overflow mode. Custom marker text must not
+    /// share a cache entry with the standard U+2026 policy.
+    pub(crate) fn layout_rich_with_ellipsis(
+        &mut self,
+        text: &str,
+        base: &TextStyle,
+        runs: &[StyledTextRun],
+        placeholders: &[TextPlaceholder],
+        options: TextLayoutOptions,
+        marker: &str,
+    ) -> Arc<TextLayout> {
+        debug_assert!(!marker.is_empty());
+        self.diagnostics.layouts_requested += 1;
+        self.sync_application_fonts();
+        self.tick_pools();
+        debug_assert!(self.placeholders.is_empty());
+        self.placeholders.extend_from_slice(placeholders);
+        let layout = self.shape_and_wrap_with_ellipsis(text, base, options, runs, marker);
+        self.placeholders.clear();
+        Arc::new(layout)
+    }
+
     /// Resolves a [`StrutStyle`](crate::StrutStyle) against the paragraph's base style into
     /// line metrics, as SkParagraph does: the strut font's ascent and
     /// descent, scaled so they sum to `height * fontSize` when a height is
@@ -1826,6 +1849,17 @@ impl TextEngine {
         options: TextLayoutOptions,
         runs: &[StyledTextRun],
     ) -> TextLayout {
+        self.shape_and_wrap_with_ellipsis(text, style, options, runs, "\u{2026}")
+    }
+
+    fn shape_and_wrap_with_ellipsis(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        options: TextLayoutOptions,
+        runs: &[StyledTextRun],
+        marker: &str,
+    ) -> TextLayout {
         // Without an explicit cap Flutter's ellipsis does not introduce
         // soft breaks. Preserve hard lines up through the first line that
         // cannot fit, and ellipsize that line rather than wrapping it.
@@ -1873,7 +1907,7 @@ impl TextEngine {
             TextOverflow::Visible => layout,
             TextOverflow::Clip | TextOverflow::Fade => clipped_layout(layout, limit),
             TextOverflow::Ellipsis => {
-                self.ellipsized_layout(text, style, options, limit, runs, &layout)
+                self.ellipsized_layout(text, style, options, limit, runs, &layout, marker)
             }
         }
     }
@@ -1886,6 +1920,7 @@ impl TextEngine {
         limit: usize,
         runs: &[StyledTextRun],
         initial: &TextLayout,
+        marker: &str,
     ) -> TextLayout {
         if limit == 0 {
             return clipped_layout(
@@ -1920,12 +1955,12 @@ impl TextEngine {
             .take_while(|&boundary| boundary <= end)
             .filter(|&boundary| boundary >= start)
             .collect();
-        let mut candidate = String::with_capacity(end + '\u{2026}'.len_utf8());
+        let mut candidate = String::with_capacity(end + marker.len());
 
         for end in boundaries.into_iter().rev() {
             candidate.clear();
             candidate.push_str(&text[..end]);
-            candidate.push('\u{2026}');
+            candidate.push_str(marker);
             // The ellipsis always enters Parley as source text and is shaped
             // with the selected/fallback font stack, never appended as a raw
             // renderer glyph or a byte-truncated source suffix.

@@ -21,6 +21,7 @@ pub enum TextPainterError {
     MissingText,
     MissingTextDirection,
     InvalidMaxLines,
+    InvalidEllipsis,
     InvalidWidth,
     UnboundedSize,
     InvalidPlaceholderCount,
@@ -35,6 +36,7 @@ impl fmt::Display for TextPainterError {
             Self::MissingText => "TextPainter requires text before layout",
             Self::MissingTextDirection => "TextPainter requires a text direction before layout",
             Self::InvalidMaxLines => "TextPainter max lines must be positive",
+            Self::InvalidEllipsis => "TextPainter ellipsis must not be empty",
             Self::InvalidWidth => "invalid TextPainter width constraints",
             Self::UnboundedSize => "TextPainter reports an unbounded width, not a finite Size",
             Self::InvalidPlaceholderCount => "TextPainter needs one size for each inline widget span",
@@ -640,6 +642,7 @@ pub struct TextPainter {
     alignment: TextAlign,
     width_basis: TextWidthBasis,
     max_lines: Option<usize>,
+    ellipsis: Option<String>,
     default_style: TextStyle,
     scaler: TextScaler,
     strut_style: Option<StrutStyle>,
@@ -666,6 +669,7 @@ impl Default for TextPainter {
             alignment: TextAlign::default(),
             width_basis: TextWidthBasis::default(),
             max_lines: None,
+            ellipsis: None,
             default_style: TextStyle::default(),
             scaler: TextScaler::default(),
             strut_style: None,
@@ -796,6 +800,27 @@ impl TextPainter {
             self.width_basis = basis;
             self.mark_needs_layout();
         }
+    }
+
+    /// Overrides the marker painted when the paragraph exceeds its width or
+    /// line limit. `None` restores normal wrapping and clipping.
+    pub fn set_ellipsis(&mut self, ellipsis: Option<String>) -> Result<(), TextPainterError> {
+        if self.disposed {
+            return Err(TextPainterError::Disposed);
+        }
+        if ellipsis.as_deref() == Some("") {
+            return Err(TextPainterError::InvalidEllipsis);
+        }
+        if self.ellipsis != ellipsis {
+            self.ellipsis = ellipsis;
+            self.mark_needs_layout();
+        }
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn ellipsis(&self) -> Option<&str> {
+        self.ellipsis.as_deref()
     }
 
     /// Caps the number of laid-out lines without changing the source text.
@@ -950,18 +975,33 @@ impl TextPainter {
             },
             |last| (last.preferred_line_height, last.preferred_baseline),
         );
-        let measure = |engine: &mut TextEngine, width, max_lines: Option<usize>| {
+        let measure = |engine: &mut TextEngine, width: Option<f32>, max_lines: Option<usize>| {
+            let marker = self
+                .ellipsis
+                .as_deref()
+                .filter(|_| width.is_some() || max_lines.is_some());
             let options = TextLayoutOptions::new(width, self.alignment)
                 .text_direction(direction)
                 .max_lines(max_lines)
-                .overflow(if max_lines.is_some() {
+                .overflow(if marker.is_some() {
+                    TextOverflow::Ellipsis
+                } else if max_lines.is_some() {
                     TextOverflow::Clip
                 } else {
                     TextOverflow::Visible
                 })
                 .strut(strut)
                 .height_behavior(self.height_behavior.unwrap_or_default());
-            if runs.is_empty() && placeholders.is_empty() {
+            if let Some(marker) = marker.filter(|&marker| marker != "\u{2026}") {
+                engine.layout_rich_with_ellipsis(
+                    &self.plain,
+                    &base,
+                    &runs,
+                    &placeholders,
+                    options,
+                    marker,
+                )
+            } else if runs.is_empty() && placeholders.is_empty() {
                 engine.layout_with_options(&self.plain, &base, options)
             } else {
                 engine.layout_rich_with_options(&self.plain, &runs, &placeholders, options)
@@ -1004,8 +1044,8 @@ impl TextPainter {
         };
         // Width-only static queries do not need a second shaping pass.
         let min_intrinsic_width = measure_min_intrinsic.then(|| {
-            if self.max_lines == Some(1) {
-                // A single-line paragraph cannot take any soft breaks.
+            if self.max_lines == Some(1) || self.ellipsis.is_some() {
+                // Single-line or ellipsized paragraphs use the full intrinsic width.
                 intrinsic
             } else {
                 reusable
@@ -1160,11 +1200,7 @@ impl TextPainter {
     /// synthetic empty line after a final newline does not count as overflow.
     pub fn did_exceed_max_lines(&self) -> Result<bool, TextPainterError> {
         let layout = &self.measured()?.shaped;
-        Ok(layout.overflowed
-            && layout
-                .lines
-                .last()
-                .is_some_and(|line| line.end < self.plain.len()))
+        Ok(layout.overflowed && layout.retained_source_end() < self.plain.len())
     }
 
     pub fn shaped_layout(&self) -> Result<&Arc<TextLayout>, TextPainterError> {
@@ -1177,13 +1213,14 @@ impl TextPainter {
         let measured = self.measured()?;
         Ok(measured.lines.get_or_init(|| {
             let lines = &measured.shaped.lines;
+            let source_end = measured.shaped.retained_source_end();
             lines
                 .iter()
                 .enumerate()
                 .map(|(i, line)| TextPainterLine {
                     line_number: i,
                     start: line.start,
-                    end: line.end,
+                    end: line.end.min(source_end),
                     hard_break: line.caret_end < line.end
                         || matches!(
                             self.plain.as_bytes().get(line.caret_end),
@@ -1201,7 +1238,19 @@ impl TextPainter {
                         }
                         + measured.paint_offset.x,
                     top: line.top,
-                    width: line.visible_advance,
+                    width: if line.end > source_end && self.ellipsis.is_some() {
+                        // Flutter reports the retained source advance here;
+                        // the synthetic marker still participates in paint.
+                        let marker_width: f32 = line
+                            .clusters
+                            .iter()
+                            .filter(|cluster| cluster.start as usize >= source_end)
+                            .map(|cluster| cluster.right - cluster.left)
+                            .sum();
+                        (line.visible_advance - marker_width).max(0.)
+                    } else {
+                        line.visible_advance
+                    },
                     baseline: line.baseline,
                     ascent: line.ascent,
                     descent: line.descent,
