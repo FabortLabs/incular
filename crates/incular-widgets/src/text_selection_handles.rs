@@ -467,7 +467,9 @@ pub(crate) fn with_text_selection_handles(
                     (start.controller.clone(), end.controller.clone())
                 });
                 let handles_in_lens = magnifier.displays_handles_in_magnifier();
-                portal = portal.overlay_child_layout_builder(move |context, _| {
+                // Placement may run more than once to settle overlay
+                // geometry. Reuse the logical builder during those passes.
+                let content = Widget::from(crate::Builder::new(move |context| {
                     let handles = handles.map(|handles| {
                         // A handle belongs to its editor's tap region.
                         let child = match (&builder, &opacities) {
@@ -505,7 +507,8 @@ pub(crate) fn with_text_selection_handles(
                         (Some(widget), None) | (None, Some(widget)) => widget,
                         (None, None) => SizedBox::shrink().into(),
                     }
-                });
+                }));
+                portal = portal.overlay_child_layout_builder(move |_, _| content.clone());
             }
             Stack::new([
                 child(state.clone()),

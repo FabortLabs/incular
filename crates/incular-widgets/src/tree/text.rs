@@ -1393,6 +1393,54 @@ impl WidgetTree {
         }
     }
 
+    /// Retained handle overlay attached to a selectable region, if supplied.
+    #[doc(hidden)]
+    pub fn selectable_region_handles_state(
+        &self,
+        target: ElementId,
+    ) -> Option<Rc<crate::TextSelectionHandlesState>> {
+        let area = self.selection_area_ancestor(target)?;
+        match self.elements.get(area.0)?.widget.kind() {
+            WidgetKind::SelectionArea { selection_handles, .. } => selection_handles.clone(),
+            _ => None,
+        }
+    }
+
+    /// Computes handle anchors from the selected fragments' shaped glyphs.
+    #[doc(hidden)]
+    pub fn selectable_region_handle_geometry(
+        &self,
+        target: ElementId,
+    ) -> Option<crate::TextSelectionHandles> {
+        let area = self.selection_area_ancestor(target)?;
+        let selection = *self.static_selections.get(&area)?;
+        let members = self.selection_paint_order.get(&area)?;
+        let slice = SelectionSlice::new(self, members, selection)?;
+        let mut selected = members.iter().enumerate().filter_map(|(index, member)| {
+            Some((member.element, slice.range(index, member.range)?))
+        });
+        let first = selected.next()?;
+        let last = selected.next_back().unwrap_or(first);
+        let handle = |(element, range): (ElementId, TextRange), first| {
+            let render = self.render_id(element)?;
+            let layout = self.renders.get(render.0)?.text_layout()?;
+            let (x, y, height, direction) =
+                editor_selection_edge(layout.as_ref(), range.start, range.end, first)?;
+            let transform = self.render_world_transform(render);
+            let line = Rect::from_origin_size(Offset::new(x, y - height), Size::new(0., height));
+            Some(crate::TextSelectionHandle {
+                handle_type: match (first, direction) {
+                    (true, TextDirection::Ltr) | (false, TextDirection::Rtl) => SelectionHandleType::Left,
+                    _ => SelectionHandleType::Right,
+                },
+                anchor: transform.transform_point(Offset::new(x, y)),
+                line_height: transform.transform_rect_bbox(line).size.height,
+                direction,
+            })
+        };
+        Some(crate::TextSelectionHandles { start: handle(first, true)?, end: Some(handle(last, false)?) })
+    }
+
     /// Resolved locale used to shape a retained paragraph, in BCP 47 form.
     #[must_use]
     pub fn paragraph_locale(&self, id: ElementId) -> Option<&str> {

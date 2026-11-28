@@ -347,6 +347,7 @@ impl Runtime {
                             // Mobile retains the toolbar after Select All;
                             // the desktop action leaves it dismissed.
                             runtime.set_focus(Some(label));
+                            runtime.show_selectable_region_handles(label);
                             runtime.show_selectable_touch_menu(label, position);
                         }
                         runtime.frame_requested = true;
@@ -900,6 +901,58 @@ impl Runtime {
         selected
     }
 
+    fn show_selectable_region_handles(&mut self, target: ElementId) {
+        let Some(region) = self.tree.selectable_keyboard_region(target) else {
+            return;
+        };
+        let Some(state) = self.tree.selectable_region_handles_state(region) else {
+            return;
+        };
+        let Some(handles) = self.tree.selectable_region_handle_geometry(region) else {
+            return;
+        };
+        if state.is_showing() {
+            self.frame_requested |= state.update(handles);
+        } else {
+            state.show(handles);
+            self.frame_requested = true;
+        }
+        self.active_selectable_handles = Some(region);
+    }
+
+    pub(super) fn hide_selectable_region_handles(&mut self, region: ElementId) -> bool {
+        if self.active_selectable_handles != Some(region) {
+            return false;
+        }
+        self.active_selectable_handles = None;
+        let changed = self.tree.selectable_region_handles_state(region).is_some_and(|state| state.hide());
+        self.frame_requested |= changed;
+        changed
+    }
+
+    pub(super) fn sync_selectable_region_handles(&mut self, now: Instant) -> bool {
+        let Some(region) = self.active_selectable_handles else {
+            return false;
+        };
+        let Some(state) = self.tree.selectable_region_handles_state(region) else {
+            self.active_selectable_handles = None;
+            return false;
+        };
+        let Some(handles) = self.tree.selectable_region_handle_geometry(region) else {
+            return self.hide_selectable_region_handles(region);
+        };
+        let size = self.environment.borrow().viewport;
+        let within_view = |point: Offset| {
+            size.width <= 0. || size.height <= 0.
+                || (point.x >= 0. && point.y >= 0. && point.x <= size.width && point.y <= size.height)
+        };
+        state.update_individual_viewport(incular_widgets::TextSelectionHandleViewport {
+            handles,
+            start_in_viewport: within_view(handles.start.anchor),
+            end_in_viewport: handles.end.is_some_and(|end| within_view(end.anchor)),
+        }, now)
+    }
+
     /// Selects all content as a selection-toolbar action (rather than
     /// a keyboard shortcut) and presents the region's usual toolbar.
     pub fn select_all_from_selectable_region_toolbar(&mut self, region: ElementId) -> bool {
@@ -908,6 +961,7 @@ impl Runtime {
         {
             return false;
         }
+        self.show_selectable_region_handles(region);
         if let Some(bounds) = self.tree.element_bounds(region) {
             let point = bounds.origin + Offset::new(bounds.size.width / 2., bounds.size.height / 2.);
             self.show_selectable_touch_menu(region, point);
@@ -921,7 +975,8 @@ impl Runtime {
         if self.tree.selectable_keyboard_region(region) != Some(region) {
             return false;
         }
-        let hidden = self.tree.selectable_text_context_menu(region).is_some_and(|menu| menu.hide());
+        let hidden = self.tree.selectable_text_context_menu(region).is_some_and(|menu| menu.hide())
+            | self.hide_selectable_region_handles(region);
         self.frame_requested |= hidden;
         hidden
     }
@@ -948,6 +1003,7 @@ impl Runtime {
             self.selectable_keyboard_edge = None;
         }
         let changed = self.tree.selectable_text_clear_selection(region);
+        self.hide_selectable_region_handles(region);
         if self.browser_selection_region == Some(region) {
             self.clear_browser_selection_projection();
         }
@@ -1173,6 +1229,7 @@ impl Runtime {
                     self.mark_selectable_gesture_changing(label);
                 }
             } else if effective == 2 && run.is_some_and(|run| run.unit.is_some()) {
+                self.show_selectable_region_handles(label);
                 let dragged = run.is_some_and(|run| run.dragged);
                 if dragged || !self.toggle_ios_selection_toolbar_on_tap(
                     label, position, menu_was_showing,
@@ -2033,6 +2090,9 @@ impl Runtime {
                     self.mark_selectable_gesture_changing(label);
                 }
                 self.set_focus(Some(label));
+                if self.text_target_platform != TargetPlatform::Android {
+                    self.show_selectable_region_handles(label);
+                }
             }
         }
         self.text_long_press = Some(press);
@@ -2289,7 +2349,10 @@ impl Runtime {
                     self.show_text_field_touch_menu(field, position);
                 }
             }
-            LongPressTarget::Label(label) => self.show_selectable_touch_menu(label, position),
+            LongPressTarget::Label(label) => {
+                self.show_selectable_region_handles(label);
+                self.show_selectable_touch_menu(label, position);
+            }
         }
         self.frame_requested = true;
     }

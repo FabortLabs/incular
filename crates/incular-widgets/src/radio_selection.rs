@@ -468,6 +468,7 @@ pub struct SelectableRegion {
     focus_node: Option<crate::FocusNode>,
     controller: Option<SelectionAreaController>,
     context_menu_builder: Option<EditableTextContextMenuBuilder>,
+    selection_handle_builder: Option<crate::TextSelectionHandleBuilder>,
 }
 
 impl fmt::Debug for SelectableRegion {
@@ -479,6 +480,7 @@ impl fmt::Debug for SelectableRegion {
                 "has_context_menu_builder",
                 &self.context_menu_builder.is_some(),
             )
+            .field("has_selection_handle_builder", &self.selection_handle_builder.is_some())
             .finish()
     }
 }
@@ -489,6 +491,11 @@ impl PartialEq for SelectableRegion {
             && self.focus_node == other.focus_node
             && self.controller == other.controller
             && match (&self.context_menu_builder, &other.context_menu_builder) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                _ => false,
+            }
+            && match (&self.selection_handle_builder, &other.selection_handle_builder) {
                 (None, None) => true,
                 (Some(a), Some(b)) => Rc::ptr_eq(a, b),
                 _ => false,
@@ -504,6 +511,7 @@ impl SelectableRegion {
             focus_node: None,
             controller: None,
             context_menu_builder: None,
+            selection_handle_builder: None,
         }
     }
 
@@ -519,6 +527,17 @@ impl SelectableRegion {
     #[must_use]
     pub fn controller(mut self, controller: SelectionAreaController) -> Self {
         self.controller = Some(controller);
+        self
+    }
+
+    /// Supplies artwork for each selection handle. The region owns the
+    /// geometry, platform visibility and fade; no design system is installed.
+    #[must_use]
+    pub fn selection_handle_builder(
+        mut self,
+        builder: impl for<'a> Fn(&BuildContext<'a>, &crate::TextSelectionHandle) -> Widget + 'static,
+    ) -> Self {
+        self.selection_handle_builder = Some(Rc::new(builder));
         self
     }
 
@@ -541,6 +560,7 @@ impl From<SelectableRegion> for Widget {
             value.child,
             value.focus_node,
             value.context_menu_builder,
+            value.selection_handle_builder,
         )
     }
 }

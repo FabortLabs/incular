@@ -741,12 +741,14 @@ pub(crate) fn with_editable_toolbars(
                     .anchor_rect(Rect::from_origin_size(
                         menu.anchors.primary_anchor,
                         Size::ZERO,
-                    ))
-                    // Flutter `_SelectionToolbarWrapper`: a press on the menu
-                    // is not a tap outside the field, which keeps its focus.
-                    .overlay_child_layout_builder(move |context, _| {
-                        crate::TextFieldTapRegion::new(builder(context, &menu)).into()
-                    });
+                    ));
+                // Flutter `_SelectionToolbarWrapper`: a press on the menu is
+                // inside the field's tap region. Retain one actual Builder
+                // so portal placement does not rebuild unaltered artwork.
+                let content = Widget::from(crate::Builder::new(move |context| {
+                    crate::TextFieldTapRegion::new(builder(context, &menu)).into()
+                }));
+                portal = portal.overlay_child_layout_builder(move |_, _| content.clone());
             }
             Stack::new([
                 child(state.clone()),

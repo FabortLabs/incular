@@ -367,6 +367,7 @@ pub struct Runtime {
     selection_gesture_status: Option<incular_widgets::SelectableRegionSelectionStatusNotifier>,
     selectable_keyboard_edge: Option<text_actions::SelectableKeyboardEdge>,
     selectable_taps: Option<text_gestures::SelectableTapRun>,
+    active_selectable_handles: Option<ElementId>,
     pub(crate) secondary_text_press: Option<text_gestures::SecondaryTextPress>,
     /// `SelectableRegionState._lastSecondaryTapDownPosition`.
     pub(crate) last_selectable_secondary: Option<Offset>,
@@ -681,6 +682,7 @@ impl Runtime {
             selection_gesture_status: None,
             selectable_keyboard_edge: None,
             selectable_taps: None,
+            active_selectable_handles: None,
             secondary_text_press: None,
             last_selectable_secondary: None,
             text_taps: None,
@@ -3681,6 +3683,11 @@ impl Runtime {
         if self.focused == next && self.primary_focus_node == next_node {
             return;
         }
+        if let Some(region) = self.active_selectable_handles
+            && next.and_then(|target| self.tree.selectable_keyboard_region(target)) != Some(region)
+        {
+            self.hide_selectable_region_handles(region);
+        }
         // A focus change retires the native client behind any open
         // composition: without a session id later IME events are
         // unattributable, so the old composition ends here and later
@@ -6020,7 +6027,8 @@ impl Runtime {
             None
         };
         let floating_caret_live = self.sample_floating_caret(now);
-        let selection_handles_live = self.sync_text_selection_handles(now);
+        let selection_handles_live = self.sync_text_selection_handles(now)
+            | self.sync_selectable_region_handles(now);
         self.cursor_blink_deadline = self.focused.and_then(|editor| {
             self.tree
                 .sample_focused_cursor(editor, now, self.debug_deterministic_cursor)

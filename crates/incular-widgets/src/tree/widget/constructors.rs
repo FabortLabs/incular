@@ -872,7 +872,7 @@ impl Widget {
     }
     #[must_use]
     pub fn selection_area(controller: SelectionAreaController, child: Self) -> Self {
-        Self::configured_selection_area(controller, child, None, None)
+        Self::configured_selection_area(controller, child, None, None, None)
     }
 
     /// A selection area whose secondary click opens the menu `builder`
@@ -883,7 +883,7 @@ impl Widget {
         child: Self,
         builder: crate::EditableTextContextMenuBuilder,
     ) -> Self {
-        Self::configured_selection_area(controller, child, None, Some(builder))
+        Self::configured_selection_area(controller, child, None, Some(builder), None)
     }
 
     pub(crate) fn configured_selection_area(
@@ -891,8 +891,9 @@ impl Widget {
         child: Self,
         focus_node: Option<crate::FocusNode>,
         builder: Option<crate::EditableTextContextMenuBuilder>,
+        handle_builder: Option<crate::TextSelectionHandleBuilder>,
     ) -> Self {
-        let create = move |context_menu| {
+        let create = move |context_menu, selection_handles| {
             Self::from_node(WidgetNode {
                 key: None,
                 kind: WidgetKind::SelectionArea {
@@ -900,17 +901,32 @@ impl Widget {
                     focus_node: focus_node.clone(),
                     child: child.clone(),
                     context_menu,
+                    selection_handles,
                 },
                 semantics: None,
             })
         };
+        let with_handles = move |menu: Option<Rc<crate::context_menu::TextContextMenuState>>| {
+            if let Some(builder) = &handle_builder {
+                let create = create.clone();
+                crate::text_selection_handles::with_text_selection_handles(
+                    move |state| create(menu.clone(), Some(state)),
+                    crate::text_selection_handles::HandleOverlayBuilder::Individual(builder.clone()),
+                    None,
+                    crate::TextMagnifierConfiguration::disabled(),
+                )
+            } else {
+                create(menu, None)
+            }
+        };
         if let Some(builder) = builder {
+            // Keep the toolbar above the handle portal for both paint and hit
+            // testing, including when Android opens both in the same frame.
             crate::context_menu::with_text_context_menu(
-                move |state| create(Some(state)),
-                builder,
+                move |state| with_handles(Some(state)), builder,
             )
         } else {
-            create(None)
+            with_handles(None)
         }
     }
     #[must_use]

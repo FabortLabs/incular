@@ -823,6 +823,7 @@ pub(crate) enum WidgetKind {
         child: Widget,
         /// The area's context menu, present when it has a menu builder.
         context_menu: Option<Rc<crate::context_menu::TextContextMenuState>>,
+        selection_handles: Option<Rc<crate::TextSelectionHandlesState>>,
     },
     SelectionContainer {
         delegate: SelectionContainerDelegate,
