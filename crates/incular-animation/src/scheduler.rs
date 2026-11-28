@@ -1005,6 +1005,14 @@ impl TickerFuture {
         Self::with_outcome(Outcome::Pending)
     }
 
+    /// The one-event stream view of this run. Normal completion yields
+    /// one unit and closes. A canceled bare future never yields or closes;
+    /// use [Self::or_cancel] when cancellation must be observable.
+    #[must_use]
+    pub fn as_stream(&self) -> TickerStream {
+        TickerStream { future: Some(self.clone()) }
+    }
+
     /// Flutter `TickerFuture.complete()`: an already completed future, for
     /// runs that finish at once.
     #[must_use]
@@ -1110,6 +1118,45 @@ impl std::future::Future for TickerFuture {
             // A canceled run never completes, as in Flutter.
             Outcome::Pending | Outcome::Canceled => std::task::Poll::Pending,
         }
+    }
+}
+
+/// One completion event from [TickerFuture::as_stream].
+#[derive(Clone, Debug)]
+pub struct TickerStream {
+    future: Option<TickerFuture>,
+}
+
+impl futures_core::Stream for TickerStream {
+    type Item = ();
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        context: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        use std::future::Future;
+        use std::task::Poll;
+
+        let Some(future) = self.future.as_mut() else {
+            return Poll::Ready(None);
+        };
+        match std::pin::Pin::new(future).poll(context) {
+            Poll::Pending => Poll::Pending,
+            Poll::Ready(()) => {
+                self.future = None;
+                Poll::Ready(Some(()))
+            }
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (0, Some(usize::from(self.future.is_some())))
+    }
+}
+
+impl futures_core::stream::FusedStream for TickerStream {
+    fn is_terminated(&self) -> bool {
+        self.future.is_none()
     }
 }
 

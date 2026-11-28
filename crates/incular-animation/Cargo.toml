@@ -23,6 +23,11 @@ path = "src/lib.rs"
 
 [dependencies]
 incular-core = { workspace = true }
+futures-core = { workspace = true }
+
+[dev-dependencies]
+futures-util = { workspace = true }
+tokio = { workspace = true }
 
 [package.metadata.docs.rs]
 all-features = true

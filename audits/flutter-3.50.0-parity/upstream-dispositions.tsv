@@ -1163,7 +1163,7 @@ packages/flutter/test/widgets/focus_manager_test.dart	1528	Soft keyboard key eve
 packages/flutter/test/widgets/focus_manager_test.dart	1562	Events change focus highlight mode.	paired-match	upstream-focus-widget-semantics.md#initial-and-input-driven-focus-highlights
 packages/flutter/test/animation/futures_test.dart	12	awaiting animation controllers - using direct future	paired-match	upstream-opacity-hover-flex-notifier-futures.md#awaited-controller-chains-under-uneven-frame-times
 packages/flutter/test/animation/futures_test.dart	67	awaiting animation controllers - using orCancel	paired-match	upstream-opacity-hover-flex-notifier-futures.md#awaited-controller-chains-under-uneven-frame-times
-packages/flutter/test/animation/futures_test.dart	185	TickerFuture is a Future	partial-match	upstream-opacity-hover-flex-notifier-futures.md#awaited-controller-chains-under-uneven-frame-times
+packages/flutter/test/animation/futures_test.dart	185	TickerFuture is a Future	paired-match	upstream-opacity-hover-flex-notifier-futures.md#awaited-controller-chains-under-uneven-frame-times
 packages/flutter/test/widgets/container_test.dart	50	paints as expected	paired-match	upstream-container-control-paint.md
 packages/flutter/test/widgets/container_test.dart	744	Container with BorderRadiusDirectional and no Directionality throws a detailed error	paired-match	upstream-container-control-paint.md
 packages/flutter/test/services/system_chrome_test.dart	14	SystemChrome overlay style test	partial-match	upstream-system-chrome-comparisons.md#imperative-delivery-and-remaining-platform-commands

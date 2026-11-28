@@ -85,10 +85,15 @@ inside that frame's timestamp. No sleeping or time tolerance is used.
 
 :122 now records a partial match after the cancellation recheck,
 keeping the explicit disposal versus last-owner release distinction.
-:185 is partial: a completed ticker drives a normal generic Rust Future
-continuation, but the Dart-only asStream, timeout, and promise methods
-aren't reproduced. All four selected originals and the seven focused
-Rust ticker-future tests passed. The adjacent run-semantics precision discrepancy was subsequently
+Pinned :185 now pairs the completed ticker as a composable future:
+the new stream yields once and closes, a mapped continuation returns
+true, a completion handler runs once, and the host timeout accepts an
+already completed future. Success does not travel through the
+cancellation path; a canceled bare ticker and its stream remain
+pending, while `or_cancel` reports the error. Native Rust future and
+executor combinators model the Dart promise operations without
+binding ticker code to the executor. All 12 focused native tests and
+the original fixture passed. The adjacent run-semantics precision discrepancy was subsequently
 [repaired](upstream-animated-size-overflow-controller-and-navigation.md#double-precision-linear-controller-values).
 
 
