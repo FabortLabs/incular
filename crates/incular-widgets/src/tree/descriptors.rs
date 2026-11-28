@@ -1034,7 +1034,7 @@ fn rich_text_widget(
         inline,
         strut.map(Box::new),
     );
-    let parts = super::semantics::paragraph::ParagraphSemanticPart::for_spans(&value.text);
+    let parts = super::semantics::paragraph::ParagraphSemanticPart::for_spans(&value.text, has_placeholders);
     let pronunciation = if parts.is_none() {
         paragraph_pronunciation(&value.text)
     } else {
@@ -1042,21 +1042,16 @@ fn rich_text_widget(
     };
     let label = if parts.is_some() || pronunciation.is_some() {
         None
-    } else if has_placeholders {
-        // Replacement characters are layout protocol bytes, not speech.
-        // An actual inline child contributes its own semantics if placed.
-        Some(value.text.to_plain_text(incular_text::PlainTextOptions {
-            include_semantics_labels: true,
-            include_placeholders: false,
-        }))
     } else {
         value.text.semantics_text()
     };
     if let WidgetKind::Text { pointer_spans, .. } = widget.kind_mut() {
         *pointer_spans = paragraph_hit_spans(value.text);
     }
-    if let Some(parts) = parts {
-        widget.semantic_properties_mut().paragraph_parts = Some(parts);
+    if let Some((parts, merge_inline)) = parts {
+        let properties = widget.semantic_properties_mut();
+        properties.paragraph_parts = Some(parts);
+        properties.merge_inline_paragraph = merge_inline;
         widget
     } else if let Some(pronunciation) = pronunciation {
         crate::Semantics::new(widget).attributed_label(pronunciation).into()

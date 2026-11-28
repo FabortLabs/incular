@@ -237,3 +237,152 @@ fn switching_between_split_and_plain_semantics_releases_stale_fragment_ids() {
     assert_ne!(rebuilt, parent);
     assert!(children.iter().all(|node| !new_ids.contains(&node.id)));
 }
+
+fn assert_merged_inline_label(content: RichParagraph, expected: &str, boundary: Option<&str>) {
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(content)).unwrap();
+    layout(&mut tree);
+    let semantic_node = tree.semantics().root().unwrap();
+    let check = |tree: &WidgetTree| {
+        let graph = tree.semantics();
+        assert_eq!(graph.roots(), [semantic_node]);
+        let node = graph.node(semantic_node).unwrap();
+        assert_eq!(
+            node.label.as_deref(),
+            Some(expected),
+            "{}",
+            tree.semantics_debug_dump()
+        );
+        assert_eq!(
+            node.children
+                .iter()
+                .map(|id| graph.node(*id).unwrap().label.as_deref().unwrap())
+                .collect::<Vec<_>>(),
+            boundary.into_iter().collect::<Vec<_>>(),
+        );
+    };
+    check(&tree);
+    // Refresh only the ancestor's paint/semantics mark, not the paragraph.
+    tree.mark_paint(root).unwrap();
+    tree.update_semantics();
+    check(&tree);
+}
+
+fn baseline_placeholder(slot: u64) -> WidgetSpan {
+    WidgetSpan::new(slot).alignment(incular_text::WidgetSpanAlignment::Baseline)
+}
+
+#[test]
+fn unbounded_inline_label_is_read_in_its_source_position() {
+    use incular_widgets::{Semantics, SizedBox};
+    let span = TextSpan::new("before ")
+        .child(baseline_placeholder(1))
+        .child(TextSpan::new(" after"));
+    let paragraph = RichParagraph::new(RichText::new(span))
+        .child(1, Semantics::new(SizedBox::shrink()).label("foo"));
+    assert_merged_inline_label(paragraph, "before \nfoo\n after", None);
+}
+
+#[test]
+fn nested_unnamed_paragraphs_keep_their_own_placeholder_order() {
+    let inner = RichParagraph::new(RichText::new(
+        TextSpan::new("")
+            .child(WidgetSpan::new(1))
+            .child(TextSpan::new("foo"))
+            .child(WidgetSpan::new(2)),
+    ))
+    .child(1, Text::new("before"))
+    .child(2, Text::new("after"));
+    // The outer placeholder deliberately uses the same ID as an inner one.
+    let outer = RichParagraph::new(RichText::new(TextSpan::new("").child(WidgetSpan::new(1))))
+        .child(1, inner);
+    assert_merged_inline_label(outer, "before\nfoo\nafter", None);
+}
+
+#[test]
+fn missing_inline_labels_do_not_concat_adjacent_spoken_fragments() {
+    use incular_widgets::{Semantics, SizedBox};
+    let rich = || {
+        RichText::new(
+            TextSpan::new("before ")
+                .child(baseline_placeholder(1))
+                .child(TextSpan::new(" mid"))
+                .child(baseline_placeholder(2))
+                .child(TextSpan::new(" after"))
+                .child(baseline_placeholder(3)),
+        )
+    };
+    let empty = || SizedBox::new().width(10.);
+    let some = RichParagraph::new(rich())
+        .child(1, empty())
+        .child(2, Semantics::new(SizedBox::shrink()).label("foo"))
+        .child(3, empty());
+    assert_merged_inline_label(some, "before \n mid\nfoo\n after", None);
+    let none = RichParagraph::new(rich())
+        .child(1, empty())
+        .child(2, empty())
+        .child(3, empty());
+    assert_merged_inline_label(none, "before \n mid\n after", None);
+}
+
+#[test]
+fn inline_explicit_accessibility_boundary_is_not_absorbed() {
+    use incular_widgets::{Semantics, SizedBox};
+    let span = TextSpan::new("before ")
+        .child(baseline_placeholder(1))
+        .child(TextSpan::new(" after"));
+    let paragraph = RichParagraph::new(RichText::new(span)).child(
+        1,
+        Semantics::new(SizedBox::from_size(Size::new(10., 10.)))
+            .container(true)
+            .label("inner"),
+    );
+    assert_merged_inline_label(paragraph, "before \n after", Some("inner"));
+}
+
+#[test]
+fn inline_label_content_updates_in_place_and_is_forwarded_by_outer_merge_and_focus() {
+    use incular_widgets::{Focus, FocusNode, MergeSemantics, Semantics, SizedBox};
+
+    let inline = |label| {
+        Widget::from(Semantics::new(SizedBox::shrink()).label(label)).with_key("inline-label")
+    };
+    let paragraph = |child: Widget| {
+        RichParagraph::new(RichText::new(
+            TextSpan::new("before")
+                .child(WidgetSpan::new(1))
+                .child(TextSpan::new("after")),
+        ))
+        .child(1, child)
+    };
+    let mut tree = WidgetTree::new();
+    tree.mount(scene(MergeSemantics::new(paragraph(inline("initial")))))
+        .unwrap();
+    layout(&mut tree);
+    let root = tree.semantics().root().unwrap();
+    assert_eq!(
+        tree.semantics().node(root).unwrap().label.as_deref(),
+        Some("before\ninitial\nafter"),
+    );
+    let child = tree.element_with_key(&"inline-label".into()).unwrap();
+    tree.update(child, inline("updated")).unwrap();
+    layout(&mut tree);
+    assert_eq!(tree.semantics().roots(), [root]);
+    assert_eq!(
+        tree.semantics().node(root).unwrap().label.as_deref(),
+        Some("before\nupdated\nafter"),
+    );
+
+    let focus = FocusNode::new();
+    tree.mount(scene(
+        Focus::new(paragraph(Text::new("inside").into())).node(focus),
+    ))
+    .unwrap();
+    layout(&mut tree);
+    let node = tree
+        .semantics()
+        .node(tree.semantics().root().unwrap())
+        .unwrap();
+    assert_eq!(node.label.as_deref(), Some("before\ninside\nafter"));
+    assert!(node.children.is_empty());
+}

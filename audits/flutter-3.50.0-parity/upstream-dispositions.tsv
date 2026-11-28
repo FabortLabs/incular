@@ -4892,3 +4892,8 @@ dev/integration_tests/widget_preview_scaffold/test/theming_test.dart	230	"""Upda
 dev/integration_tests/widget_preview_scaffold/test/responsive_layout_test.dart	41	'WidgetPreviewScaffold toolbar controls do not overflow or overlap at ${width.toInt()}px width with no previews'	paired-match	upstream-preview-responsive-toolbar.md
 dev/integration_tests/widget_preview_scaffold/test/split_test.dart	11	SplitPane toggles iframe pointer-events style during drag on web	paired-match	upstream-preview-split-iframe.md
 dev/integration_tests/widget_preview_scaffold/test/split_test.dart	61	SplitPane restores iframe pointer-events style on dispose if drag was active	paired-match	upstream-preview-split-iframe.md
+packages/flutter/test/widgets/text_test.dart	457	semantics label is in order when uses widget span	paired-match	upstream-inline-paragraph-label-order.md
+packages/flutter/test/widgets/text_test.dart	486	semantics label is in order with nested rich text widget spans	paired-match	upstream-inline-paragraph-label-order.md
+packages/flutter/test/widgets/text_test.dart	519	semantics can handle some widget spans without semantics	paired-match	upstream-inline-paragraph-label-order.md
+packages/flutter/test/widgets/text_test.dart	567	semantics can handle all widget spans without semantics	paired-match	upstream-inline-paragraph-label-order.md
+packages/flutter/test/widgets/text_test.dart	615	semantics can handle widget spans with explicit semantics node	paired-match	upstream-inline-paragraph-label-order.md

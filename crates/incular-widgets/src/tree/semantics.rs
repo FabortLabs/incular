@@ -552,11 +552,13 @@ impl WidgetTree {
                 self.element_live(visit.element, "semantic traversal element must remain live");
             let block = effective_focus_block(entry, visit.subtree_focus_blocked);
             let can_own_hints = can_own_hint_value(entry, block);
+            let merges_inline = entry.widget.semantic_properties().merge_inline_paragraph;
             let merges_nested_text = !entry.children.is_empty() && is_simple_semantic_text(entry);
             let can_own_controls = can_own_control_relations(entry);
             let can_own_sliver_labels = self.sliver_label_annotation_candidate(visit.element, entry);
             let can_own_validation = can_own_validation_labels(entry);
-            let merges_child_fragments = merges_nested_text
+            let merges_child_fragments = merges_inline
+                || merges_nested_text
                 || can_own_hints
                 || can_own_controls
                 || can_own_sliver_labels
@@ -579,11 +581,13 @@ impl WidgetTree {
                 // may have appeared or disappeared, rebuilds fully.
                 content: visit.force_content
                     || dirty.any_content()
+                    || merges_inline && (dirty.own_bounds() || dirty.has_descendant_bounds())
                     || merges_child_fragments && dirty.has_descendant_content(),
                 subtree_content: visit.force_content
                     || dirty.subtree_content()
                     // A value becoming conflicting affects clean siblings as well.
-                    || (merges_nested_text
+                    || (merges_inline
+                        || merges_nested_text
                         || can_own_hints
                         || can_own_sliver_labels
                         || can_own_controls
@@ -1269,7 +1273,8 @@ impl WidgetTree {
             SemanticTextMerge::None
         } else if action_fragments.is_some() {
             SemanticTextMerge::CompatibleActions
-        } else if can_own_blocked_labels(entry, own_focus_block)
+        } else if entry.widget.semantic_properties().merge_inline_paragraph
+            || can_own_blocked_labels(entry, own_focus_block)
             || can_own_validation_labels(entry)
             || self.is_sliver_label_annotation_owner(element, entry)
         {
@@ -1484,6 +1489,13 @@ impl WidgetTree {
                 SemanticState { container: true, ..SemanticState::default() },
                 Vec::new(),
             ),
+            WidgetKind::Text { .. } if properties.merge_inline_paragraph => (
+                Some(SemanticRole::Text),
+                None,
+                None,
+                SemanticState::default(),
+                vec![],
+            ),
             WidgetKind::Text { .. } if properties.paragraph_parts.is_some() => (
                 Some(SemanticRole::GenericContainer),
                 None,
@@ -1645,7 +1657,12 @@ impl WidgetTree {
         }
         let explicitly_merges = absorbs_descendant_semantics(entry);
         let mut merged_hints = MergedNestedHints::default();
-        if (explicitly_merges
+        if properties.merge_inline_paragraph
+            && own_text_merge == SemanticTextMerge::CompatibleLabels
+            && focus_annotation.is_none()
+        {
+            self.push_ordered_inline_paragraph_labels(element, &mut merged, Self::push_compatible_labels);
+        } else if (explicitly_merges
             || matches!(
                 own_text_merge,
                 SemanticTextMerge::CompatibleLabels | SemanticTextMerge::NestedLabelAndHint
@@ -2421,7 +2438,7 @@ impl WidgetTree {
     fn focus_semantics_boundary(&self, element: ElementId, entry: &Element) -> bool {
         let properties = entry.widget.semantic_properties();
         if properties.explicit.is_some()
-            || properties.paragraph_parts.is_some()
+            || (properties.paragraph_parts.is_some() && !properties.merge_inline_paragraph)
             || properties.merge_descendants
             || !properties.callbacks.custom.is_empty()
         {
@@ -2459,6 +2476,12 @@ impl WidgetTree {
         if !self.can_contribute_merged_semantics(entry)
             || self.focus_semantics_boundary(element, entry)
         {
+            return;
+        }
+        if entry.widget.semantic_properties().merge_inline_paragraph {
+            with_recursive_tree_stack(|| {
+                self.push_ordered_inline_paragraph_labels(element, merged, Self::push_focus_label_fragments);
+            });
             return;
         }
         if let WidgetKind::Text { text, .. } = entry.widget.kind() {
@@ -2706,7 +2729,8 @@ impl WidgetTree {
             return false;
         }
         let properties = entry.widget.semantic_properties();
-        if !self.can_contribute_merged_semantics(entry)
+        if (properties.merge_inline_paragraph && policy != SemanticTextMerge::CompatibleLabels)
+            || !self.can_contribute_merged_semantics(entry)
             || properties.merge_descendants
             || properties.tag_for_children.is_some()
             || properties.locale_for_subtree.is_some()
@@ -2894,6 +2918,12 @@ impl WidgetTree {
         if !self.can_merge_text_fragment(element, entry, SemanticTextMerge::CompatibleLabels) {
             return;
         }
+        if entry.widget.semantic_properties().merge_inline_paragraph {
+            with_recursive_tree_stack(|| {
+                self.push_ordered_inline_paragraph_labels(element, merged, Self::push_compatible_labels);
+            });
+            return;
+        }
         if let Some(explicit) = &entry.widget.semantic_properties().explicit {
             merged.validation = merged
                 .validation
@@ -3021,6 +3051,12 @@ impl WidgetTree {
             return;
         };
         if !self.can_contribute_merged_semantics(entry) {
+            return;
+        }
+        if entry.widget.semantic_properties().merge_inline_paragraph {
+            with_recursive_tree_stack(|| {
+                self.push_ordered_inline_paragraph_labels(element, merged, Self::push_merged_semantics);
+            });
             return;
         }
         if let Some(label) = element_own_label(entry) {

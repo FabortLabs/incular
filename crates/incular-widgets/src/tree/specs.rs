@@ -268,6 +268,9 @@ pub(crate) struct SemanticProperties {
     pub(super) label: Option<String>,
     /// Pronunciation for an implicit text label, not its explicit replacement.
     pub(super) implicit_text_attributes: Option<std::sync::Arc<incular_semantics::SemanticTextAttributes>>,
+    /// Unnamed inline slots merge into the owner in source order. Named
+    /// fragments instead publish their own stable accessibility nodes.
+    pub(super) merge_inline_paragraph: bool,
     pub(super) paragraph_parts: Option<std::sync::Arc<[super::semantics::paragraph::ParagraphSemanticPart]>>,
     pub(super) description: Option<String>,
     pub(super) hidden: bool,

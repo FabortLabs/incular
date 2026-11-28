@@ -16,7 +16,10 @@ pub(in crate::tree) enum ParagraphSemanticPart {
 }
 
 impl ParagraphSemanticPart {
-    pub(in crate::tree) fn for_spans(span: &TextSpan) -> Option<Arc<[Self]>> {
+    pub(in crate::tree) fn for_spans(
+        span: &TextSpan,
+        has_placeholders: bool,
+    ) -> Option<(Arc<[Self]>, bool)> {
         fn has_identifier(span: &TextSpan) -> bool {
             span.semantics_identifier.is_some()
                 || span
@@ -24,11 +27,12 @@ impl ParagraphSemanticPart {
                     .iter()
                     .any(|child| matches!(child, InlineSpan::Text(span) if has_identifier(span)))
         }
-        if !has_identifier(span) {
+        let merge_inline = !has_identifier(span);
+        if merge_inline && !has_placeholders {
             return None;
         }
         let spans = span.semantics_information();
-        Some({
+        let parts = {
             let mut offset = 0;
             let mut placeholder_index = 0;
             combine_inline_span_semantics(&spans)
@@ -62,11 +66,73 @@ impl ParagraphSemanticPart {
                     })
                 })
                 .collect()
-        })
+        };
+        Some((parts, merge_inline))
     }
 }
 
 impl WidgetTree {
+    /// RenderParagraph's child-configuration delegate: interleave compatible
+    /// inline labels with the paragraph's own spoken fragments. Keep each
+    /// paragraph's placeholder slots local, including nested paragraphs.
+    pub(super) fn push_ordered_inline_paragraph_labels(
+        &self,
+        element: ElementId,
+        merged: &mut MergedSemanticSummary,
+        push_inline: fn(&WidgetTree, ElementId, &mut MergedSemanticSummary),
+    ) {
+        let entry = self.element_live(element, "semantic inline paragraph remains mounted");
+        let Some(parts) = &entry.widget.semantic_properties().paragraph_parts else {
+            return;
+        };
+        let render = self.render_live(
+            entry.render,
+            "semantic inline paragraph render remains live",
+        );
+        let RenderKind::Text {
+            text_direction,
+            inline,
+            ..
+        } = render.object.kind()
+        else {
+            return;
+        };
+        let direction = Some(*text_direction);
+        let mut placed_children = FastHashMap::default();
+        if let Some((inline, layout)) = inline.as_ref().zip(render.text_layout()) {
+            let placed: FastHashSet<_> =
+                layout.placeholders.iter().map(|item| item.index).collect();
+            for (&slot, &child) in inline.slots.iter().zip(&entry.children) {
+                if placed.contains(&inline.placeholders[slot].index) {
+                    // An empty inline semantics annotation can still supply
+                    // speech in the merged-label path. A truncated placeholder
+                    // has no placement and does not contribute.
+                    placed_children.insert(slot, child);
+                }
+            }
+        }
+        for part in parts.iter() {
+            match part {
+                ParagraphSemanticPart::Text {
+                    label, attributes, ..
+                } => {
+                    merged.add_label(
+                        label,
+                        direction,
+                        attributes
+                            .as_ref()
+                            .map_or(&[], |attributes| attributes.label.as_slice()),
+                    );
+                }
+                ParagraphSemanticPart::Placeholder(slot) => {
+                    if let Some(&child) = placed_children.get(slot) {
+                        push_inline(self, child, merged);
+                    }
+                }
+            }
+        }
+    }
+
     /// Assembles text fragments without adding render boxes or changing layout.
     /// Existing nodes are reused in reading order; losing a trailing fragment
     /// drops its ID instead of retaining it for a later, unrelated fragment.
@@ -79,7 +145,12 @@ impl WidgetTree {
         changes: &mut SyntheticSemanticChanges,
     ) {
         let entry = self.element_live(paragraph, "semantic paragraph remains live");
-        let Some(parts) = entry.widget.semantic_properties().paragraph_parts.clone() else {
+        let properties = entry.widget.semantic_properties();
+        let Some(parts) = properties
+            .paragraph_parts
+            .clone()
+            .filter(|_| !properties.merge_inline_paragraph)
+        else {
             // Old IDs are disposed by the detached-child sweep.
             self.paragraph_semantic_nodes.remove(&paragraph);
             return;
