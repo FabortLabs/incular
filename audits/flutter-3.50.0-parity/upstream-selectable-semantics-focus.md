@@ -61,3 +61,10 @@ gesture tests. A broader native editing target had two existing
 failures (mixed-direction drag without explicit direction and an older
 restoration JSON expectation), reproduced unchanged on the previous
 published commit.
+
+The two pinned raw-recognizer probes verify the same labeled Tap with
+and without an enclosing FocusableActionDetector. Raw recognizers now
+share the label merge while retaining their own factory handlers.
+Exclusion removes the semantic Tap, preserves any separate Focus
+action, and leaves physical taps working. Both Flutter probes and 54
+neighboring native gesture, focus, and editing cases passed.

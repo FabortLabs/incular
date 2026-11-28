@@ -603,3 +603,74 @@ fn replacing_recognizers_during_layout_refreshes_the_retained_semantic_handlers(
     assert!(runtime.dispatch_semantic_action(node, SemanticAction::Activate));
     assert_eq!(trace.take(), ["tap"]);
 }
+
+#[test]
+fn a_raw_gesture_keeps_tap_and_optional_focus_on_the_label() {
+    use incular_widgets::{
+        Directionality, FocusNode, FocusableActionDetector, TapGestureRecognizer, Text,
+        TextDirection,
+    };
+    use std::cell::Cell;
+
+    for focusable in [false, true] {
+        let focus = FocusNode::new();
+        let taps = Rc::new(Cell::new(0));
+        let build = |excluded| -> Widget {
+            let factory =
+                GestureRecognizerFactoryWithHandlers::new(TapGestureRecognizer::default, {
+                    let taps = taps.clone();
+                    move |recognizer| {
+                        recognizer.set_callbacks(GestureCallbacks {
+                            on_tap: Some(Rc::new({
+                                let taps = taps.clone();
+                                move || taps.set(taps.get() + 1)
+                            })),
+                            ..Default::default()
+                        });
+                    }
+                });
+            let raw = RawGestureDetector::new(Text::new("Raw control"))
+                .gesture(factory)
+                .exclude_from_semantics(excluded);
+            let child = if focusable {
+                Widget::from(FocusableActionDetector::new(raw).focus_node(focus.clone()))
+            } else {
+                raw.into()
+            };
+            Directionality::new(TextDirection::Rtl, Center::new(child)).into()
+        };
+        let mut runtime = Runtime::new(build(false)).unwrap();
+        frame(&mut runtime);
+        let label_id = |runtime: &Runtime| {
+            let mut labels = runtime.tree().semantics().iter().filter_map(|(id, node)| {
+                (node.label.as_deref() == Some("Raw control")).then_some(id)
+            });
+            let label = labels.next().unwrap();
+            assert!(labels.next().is_none());
+            label
+        };
+        let id = label_id(&runtime);
+        let node = runtime.tree().semantics().node(id).unwrap();
+        assert_eq!(node.state.text_direction, Some(TextDirection::Rtl));
+        assert_eq!(node.actions.contains(&SemanticActionKind::Focus), focusable);
+        assert!(
+            node.actions.contains(&SemanticActionKind::Activate),
+            "focusable={focusable}"
+        );
+        assert!(runtime.dispatch_semantic_action(id, SemanticAction::Activate));
+        assert_eq!(taps.get(), 1);
+        if focusable {
+            assert!(runtime.dispatch_semantic_action(id, SemanticAction::Focus));
+            frame(&mut runtime);
+            assert!(focus.has_primary_focus());
+        }
+        let root = runtime.tree().root().unwrap();
+        runtime.schedule_update(root, build(true)).unwrap();
+        frame(&mut runtime);
+        let node = runtime.tree().semantics().node(label_id(&runtime)).unwrap();
+        assert!(!node.actions.contains(&SemanticActionKind::Activate));
+        assert_eq!(node.actions.contains(&SemanticActionKind::Focus), focusable);
+        touch_tap(&mut runtime, Offset::new(160., 110.));
+        assert_eq!(taps.get(), 2);
+    }
+}

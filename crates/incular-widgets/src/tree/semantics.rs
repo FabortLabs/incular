@@ -1280,7 +1280,7 @@ impl WidgetTree {
             .flatten();
         let gesture_label = (!joins_text_merge
             && !outside_semantic_scope
-            && matches!(entry.widget.kind(), WidgetKind::Gesture { .. }))
+            && is_label_gesture_detector(entry.widget.kind()))
         .then(|| self.gesture_label(element))
         .flatten();
         let own_text_merge = if joins_text_merge || outside_semantic_scope {
@@ -2477,7 +2477,7 @@ impl WidgetTree {
     /// annotations, nested focus targets, or sibling labels.
     fn gesture_label(&self, mut element: ElementId) -> Option<(ElementId, ElementId, u16)> {
         let mut entry = self.elements.get(element.0)?;
-        if !matches!(entry.widget.kind(), WidgetKind::Gesture { .. }) {
+        if !is_label_gesture_detector(entry.widget.kind()) {
             return None;
         }
         let properties = entry.widget.semantic_properties();
@@ -2487,10 +2487,7 @@ impl WidgetTree {
         let mut gesture = if super::focus::annotated_focus_node(entry.widget.kind()).is_some() {
             None
         } else {
-            Some((
-                element,
-                gesture_action_mask(gesture_semantic_callbacks(entry.widget.kind())?)?,
-            ))
+            Some((element, self.gesture_action_mask(element, entry)?))
         };
 
         loop {
@@ -2510,19 +2507,38 @@ impl WidgetTree {
                 WidgetKind::Text { .. } => {
                     return gesture.map(|(id, actions)| (id, child, actions));
                 }
-                WidgetKind::Gesture { .. } if gesture.is_none() => {
+                kind if gesture.is_none() && is_label_gesture_detector(kind) => {
                     if super::focus::annotated_focus_node(kind).is_some() {
                         return None;
                     }
-                    gesture = Some((
-                        child,
-                        gesture_action_mask(gesture_semantic_callbacks(kind)?)?,
-                    ));
+                    gesture = Some((child, self.gesture_action_mask(child, entry)?));
                 }
                 _ if self.focus_semantics_boundary(element, entry) => return None,
                 _ => {}
             }
         }
+    }
+
+    fn gesture_action_mask(&self, element: ElementId, entry: &Element) -> Option<u16> {
+        let kind = entry.widget.kind();
+        let policy = entry.widget.semantic_properties().callbacks.gesture_policy;
+        let callbacks = gesture_semantic_callbacks(kind);
+        let mut mask = 0;
+        for action in GestureSemanticPolicy::ACTIONS
+            .into_iter()
+            .filter(|&action| {
+                callbacks.is_some_and(|callbacks| gesture_supports(callbacks, policy, action))
+                    || self
+                        .raw_default_gesture_callbacks(element, kind, action)
+                        .is_some()
+            })
+        {
+            let bit = MERGEABLE_SEMANTIC_ACTIONS
+                .iter()
+                .position(|&kind| kind == action)?;
+            mask |= 1 << bit;
+        }
+        (mask != 0).then_some(mask)
     }
 
     pub(super) fn focus_gesture_action_target(
@@ -3824,18 +3840,18 @@ fn gesture_supports(
         }
 }
 
-fn gesture_action_mask(callbacks: &GestureCallbacks) -> Option<u16> {
-    let mut mask = 0;
-    for action in GestureSemanticPolicy::ACTIONS
-        .into_iter()
-        .filter(|&action| gesture_supports(callbacks, None, action))
-    {
-        let bit = MERGEABLE_SEMANTIC_ACTIONS
-            .iter()
-            .position(|&kind| kind == action)?;
-        mask |= 1 << bit;
+fn is_label_gesture_detector(kind: &WidgetKind) -> bool {
+    match kind {
+        WidgetKind::Gesture { .. } => true,
+        WidgetKind::RawInput { kind, .. } => matches!(
+            kind.as_ref(),
+            crate::raw_input::RawInputKind::RawGestureDetector {
+                exclude_from_semantics: false,
+                ..
+            }
+        ),
+        _ => false,
     }
-    (mask != 0).then_some(mask)
 }
 
 fn gesture_semantic_callbacks(kind: &WidgetKind) -> Option<&GestureCallbacks> {
