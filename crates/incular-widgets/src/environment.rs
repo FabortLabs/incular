@@ -398,7 +398,15 @@ impl From<Localizations> for Widget {
     }
 }
 
-/// Ambient selection colors for editable text descendants.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct DefaultSelectionData {
+    pub(crate) cursor_color: Option<Color>,
+    pub(crate) selection_color: Option<Color>,
+    pub(crate) handle_color: Option<Color>,
+    pub(crate) mouse_cursor: Option<crate::MouseCursor>,
+}
+
+/// Ambient selection colors and selectable-text pointer cursor.
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
 pub struct DefaultSelectionStyle {
     #[builder(default, setter(strip_option))]
@@ -407,6 +415,8 @@ pub struct DefaultSelectionStyle {
     selection_color: Option<Color>,
     #[builder(default, setter(strip_option))]
     handle_color: Option<Color>,
+    #[builder(default, setter(strip_option))]
+    mouse_cursor: Option<crate::MouseCursor>,
     #[builder(setter(into))]
     child: Widget,
 }
@@ -422,6 +432,7 @@ impl DefaultSelectionStyle {
             cursor_color: None,
             selection_color: None,
             handle_color: None,
+            mouse_cursor: None,
             child: child.into(),
         }
     }
@@ -443,15 +454,39 @@ impl DefaultSelectionStyle {
         self.handle_color = Some(color);
         self
     }
+
+    /// Sets the pointer cursor of selectable Text, not the insertion caret.
+    #[must_use]
+    pub fn mouse_cursor(mut self, cursor: crate::MouseCursor) -> Self {
+        self.mouse_cursor = Some(cursor);
+        self
+    }
+
+    /// Applies these values over the nearest inherited selection style.
+    /// Omitted fields retain the parent's values rather than resetting them.
+    #[must_use]
+    pub fn merge(self) -> Widget {
+        Builder::new(move |context| {
+            let mut style = self.clone();
+            let parent = context.depend_on::<DefaultSelectionData>().unwrap_or_default();
+            style.cursor_color = style.cursor_color.or(parent.cursor_color);
+            style.selection_color = style.selection_color.or(parent.selection_color);
+            style.handle_color = style.handle_color.or(parent.handle_color);
+            style.mouse_cursor = style.mouse_cursor.or(parent.mouse_cursor);
+            style.into()
+        })
+        .into()
+    }
 }
 
 impl From<DefaultSelectionStyle> for Widget {
     fn from(value: DefaultSelectionStyle) -> Self {
-        let style = (
-            value.cursor_color,
-            value.selection_color,
-            value.handle_color,
-        );
+        let style = DefaultSelectionData {
+            cursor_color: value.cursor_color,
+            selection_color: value.selection_color,
+            handle_color: value.handle_color,
+            mouse_cursor: value.mouse_cursor,
+        };
         Widget::environment_scope(style, value.child)
     }
 }

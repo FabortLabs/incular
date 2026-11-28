@@ -855,10 +855,13 @@ impl WidgetTree {
         if want_target && target.is_none() {
             target = self_hit.then_some(id);
         }
-        // EditableText's cursor is an annotation in the same paint order as
-        // MouseRegion, not a fallback after every ancestor's mouse cursor.
-        if let (Some(element), Some(WidgetKind::TextField(_))) = (element, kind)
+        // Text cursor annotations have the same paint order as MouseRegion.
+        // A literal TextSpan cursor at this point still precedes the cursor
+        // of the enclosing selectable paragraph.
+        if let (Some(element), Some(kind)) = (element, kind)
             && half_open_hit(node.size, point - current)
+            && (matches!(kind, WidgetKind::TextField(_))
+                || matches!(kind, WidgetKind::Text { .. }) && self.is_selection_label(element))
         {
             result.elements.push(element);
         }

@@ -439,8 +439,19 @@ impl WidgetTree {
     }
 
     fn cursor_for_raw_input(&self, element: ElementId) -> Option<MouseCursor> {
-        if let WidgetKind::TextField(spec) = self.elements.get(element.0)?.widget.kind() {
-            return Some(spec.effective_mouse_cursor());
+        let entry = self.elements.get(element.0)?;
+        match entry.widget.kind() {
+            WidgetKind::TextField(spec) => return Some(spec.effective_mouse_cursor()),
+            // Hit testing adds plain Text only when a selection boundary
+            // accepts it. Nonselectable labels never install a cursor.
+            WidgetKind::Text { .. } => {
+                return Some(
+                    entry.render_context.read::<crate::environment::DefaultSelectionData>()
+                        .and_then(|style| style.mouse_cursor)
+                        .unwrap_or(MouseCursor::Text),
+                );
+            }
+            _ => {}
         }
         match self.raw_input_kind(element)? {
             RawInputKind::MouseRegion { cursor, .. } => Some(*cursor),

@@ -130,8 +130,8 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
                 max_lines: max_lines.unwrap_or(defaults.max_lines),
                 overflow: overflow.or(defaults.overflow).unwrap_or(TextOverflow::Clip),
                 selection_color: selection_color.or_else(|| {
-                    context.depend::<(Option<Color>, Option<Color>, Option<Color>)>()
-                        .and_then(|(_, color, _)| color)
+                    context.depend::<crate::environment::DefaultSelectionData>()
+                        .and_then(|style| style.selection_color)
                 }).unwrap_or(crate::DefaultSelectionStyle::DEFAULT_COLOR),
                 hyphens: *hyphens,
                 height_behavior: text_height_behavior

@@ -1230,11 +1230,17 @@ impl WidgetTree {
             ) => old != new || old_style != new_style,
             _ => false,
         };
+        let inherited_selection_cursor = |scope: Option<&super::context::InheritedScopeValue>| {
+            scope
+                .and_then(|scope| scope.value.downcast_ref::<crate::environment::DefaultSelectionData>())
+                .map(|style| style.mouse_cursor)
+        };
         if before_mouse != after_mouse
             || scrollbar_configuration_changed
             || decoration_hit_changed
             || painter_hit_changed
             || paragraph_pointer_changed
+            || inherited_selection_cursor(old_override.as_ref()) != inherited_selection_cursor(new_override.as_ref())
             || control_cursor(old.kind()) != control_cursor(widget.kind())
             || resize_cursor(old.kind()) != resize_cursor(widget.kind())
         {

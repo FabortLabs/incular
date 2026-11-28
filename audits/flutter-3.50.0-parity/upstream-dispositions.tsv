@@ -4897,3 +4897,5 @@ packages/flutter/test/widgets/text_test.dart	486	semantics label is in order wit
 packages/flutter/test/widgets/text_test.dart	519	semantics can handle some widget spans without semantics	paired-match	upstream-inline-paragraph-label-order.md
 packages/flutter/test/widgets/text_test.dart	567	semantics can handle all widget spans without semantics	paired-match	upstream-inline-paragraph-label-order.md
 packages/flutter/test/widgets/text_test.dart	615	semantics can handle widget spans with explicit semantics node	paired-match	upstream-inline-paragraph-label-order.md
+packages/flutter/test/widgets/text_test.dart	1768	Mouse hovering over selectable Text uses SystemMouseCursor.text	paired-match	upstream-selectable-paragraph-cursor.md
+packages/flutter/test/widgets/text_test.dart	1832	Mouse hovering over selectable Text uses default selection style mouse cursor	paired-match	upstream-selectable-paragraph-cursor.md
