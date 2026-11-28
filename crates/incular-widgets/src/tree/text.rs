@@ -1868,11 +1868,13 @@ impl WidgetTree {
         let edge = if adjusting_extent { &mut selection.extent } else { &mut selection.anchor };
         let mut position = *edge;
         let mut index = selection_member_index(members, position)?;
+        let mut touched = Vec::new();
         loop {
             let member = members[index];
             let (byte, affinity, result) =
                 self.extend_paragraph_granularly(position, member.range, forward, granularity)?;
             *edge = StaticSelectionPoint { element: member.element, byte, affinity };
+            touched.push(*edge);
             let adjacent = match result {
                 SelectionResult::Next if forward => index.checked_add(1),
                 SelectionResult::Previous if !forward => index.checked_sub(1),
@@ -1890,9 +1892,40 @@ impl WidgetTree {
                 affinity: if forward { TextAffinity::Downstream } else { TextAffinity::Upstream },
             };
         }
+        self.record_keyboard_selection_carets(area, selection, touched);
         self.static_selections.insert(area, selection);
         self.sync_static_selection(area);
         Some(adjusting_extent)
+    }
+
+    fn record_keyboard_selection_carets(
+        &mut self,
+        area: ElementId,
+        selection: StaticSelection,
+        touched: Vec<StaticSelectionPoint>,
+    ) {
+        let previous = self.keyboard_selection_carets.remove(&area);
+        let Some(members) = self.selection_paint_order.get(&area) else { return; };
+        let Some(slice) = SelectionSlice::new(self, members, selection) else { return; };
+        // A visited fragment whose range is now empty retains its endpoint
+        // for the render-paragraph selection API, without painting a box.
+        let mut collapsed = previous.map_or_else(Vec::new, |state| state.collapsed);
+        collapsed.extend(touched);
+        let mut retained_fragments = FastHashSet::default();
+        // Latest visit wins if a command returned to the same fragment.
+        collapsed.reverse();
+        collapsed.retain(|&point| {
+            selection_member_index(members, point).is_some_and(|index| {
+                slice.range(index, members[index].range).is_none()
+                    && retained_fragments.insert(index)
+            })
+        });
+        if !collapsed.is_empty() {
+            self.keyboard_selection_carets.insert(area, KeyboardSelectionCarets {
+                selection,
+                collapsed,
+            });
+        }
     }
 
     /// The boundary used for consecutive clicks across selectable labels.
@@ -1968,6 +2001,7 @@ impl WidgetTree {
         let Some(area) = self.selection_area_ancestor(id) else {
             return false;
         };
+        self.keyboard_selection_carets.remove(&area);
         // Use shaped line positions and caret stops. A single nominal
         // line height cannot locate a hit between differently sized runs.
         let Some((byte, affinity, _)) = self.selectable_text_affinity_at(id, point, extend) else {
@@ -2311,6 +2345,7 @@ impl WidgetTree {
         let Some(area) = self.selection_area_ancestor(id) else {
             return false;
         };
+        self.keyboard_selection_carets.remove(&area);
         let Some(text) = self.selectable_text_value(id) else {
             return false;
         };
@@ -2407,6 +2442,7 @@ impl WidgetTree {
         let Some(area) = self.selection_area_ancestor(id) else {
             return false;
         };
+        self.keyboard_selection_carets.remove(&area);
         let entries = self.selectable_texts_in_area(area);
         let Some(first) = entries.first().copied() else {
             return false;
@@ -2440,6 +2476,7 @@ impl WidgetTree {
         let Some(area) = self.selection_area_ancestor(id) else {
             return false;
         };
+        self.keyboard_selection_carets.remove(&area);
         if self.static_selections.remove(&area).is_none() {
             return false;
         }
@@ -2773,6 +2810,11 @@ impl WidgetTree {
 
     pub(super) fn sync_static_selection(&mut self, area: ElementId) {
         let selection = self.static_selections.get(&area).copied();
+        if self.keyboard_selection_carets.get(&area)
+            .is_some_and(|state| Some(state.selection) != selection)
+        {
+            self.keyboard_selection_carets.remove(&area);
+        }
         let (entries, proxies) = self.selection_command_members(area, true, selection.is_some());
         if selection.is_some() {
             self.selection_paint_order.insert(area, entries.clone());
@@ -2932,13 +2974,23 @@ impl WidgetTree {
         let Some(selection) = self.static_selections.get(&area).copied() else { return Vec::new(); };
         let Some(entries) = self.selection_paint_order.get(&area) else { return Vec::new(); };
         let Some(slice) = SelectionSlice::new(self, entries, selection) else { return Vec::new(); };
-        selected_member_ranges(self, entries, selection, element)
+        let mut ranges: Vec<_> = selected_member_ranges(self, entries, selection, element)
             .map(|range| if slice.backward {
                 TextSelection::new(range.end, range.start)
             } else {
                 TextSelection::new(range.start, range.end)
             })
-            .collect()
+            .collect();
+        if let Some(state) = self.keyboard_selection_carets.get(&area)
+            && state.selection == selection
+        {
+            ranges.extend(state.collapsed.iter().filter_map(|&point| {
+                (point.element == element && selection_member_index(entries, point).is_some())
+                    .then_some(TextSelection::collapsed(point.byte))
+            }));
+            ranges.sort_by_key(|selection| selection.start());
+        }
+        ranges
     }
 
     fn selection_geometry(

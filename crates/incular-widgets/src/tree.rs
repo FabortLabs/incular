@@ -1380,6 +1380,12 @@ struct StaticSelection {
     extent: StaticSelectionPoint,
 }
 
+/// Fragment-local carets left by a keyboard edge that moved across a region.
+struct KeyboardSelectionCarets {
+    selection: StaticSelection,
+    collapsed: Vec<StaticSelectionPoint>,
+}
+
 #[cfg(feature = "devtools")]
 struct DeepTraceCapture {
     started: Instant,
@@ -1732,6 +1738,7 @@ pub struct WidgetTree {
     /// them lifted above everything else. Empty while no popup is open.
     lifted_scene: Option<(DisplayList, DisplayList)>,
     static_selections: FastHashMap<ElementId, StaticSelection>,
+    keyboard_selection_carets: FastHashMap<ElementId, KeyboardSelectionCarets>,
     /// Last command order for paint; it avoids sorting every selected leaf.
     selection_paint_order: FastHashMap<ElementId, Vec<SelectionMember>>,
     selection_registrations: FastHashMap<ElementId, crate::selection_container::SelectionRegistration>,

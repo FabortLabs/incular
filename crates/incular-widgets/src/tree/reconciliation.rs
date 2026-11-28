@@ -3195,6 +3195,7 @@ impl WidgetTree {
                         }
                         WidgetKind::SelectionArea { controller, .. } => {
                             self.static_selections.remove(&id);
+                            self.keyboard_selection_carets.remove(&id);
                             self.selection_paint_order.remove(&id);
                             controller.set_registered_child_count(0);
                             controller.clear_selection();

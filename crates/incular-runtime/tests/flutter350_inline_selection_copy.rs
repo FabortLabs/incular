@@ -1863,3 +1863,77 @@ fn inherited_selection_status_tracks_the_nearest_region_without_a_layout_wrapper
             })
     }));
 }
+
+#[test]
+fn keyboard_word_line_and_document_reversal_retain_collapsed_fragment_carets() {
+    use incular_config::TargetPlatform;
+    use incular_text::TextSelection;
+
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Ios,
+        TargetPlatform::Linux,
+        TargetPlatform::MacOs,
+        TargetPlatform::Windows,
+    ] {
+        let apple = matches!(platform, TargetPlatform::Ios | TargetPlatform::MacOs);
+        let word = Modifiers::SHIFT | if apple { Modifiers::ALT } else { Modifiers::CONTROL };
+        let line_document = Modifiers::SHIFT | if apple { Modifiers::META } else { Modifiers::ALT };
+        let press = |scene: &mut ParagraphScene, key, modifiers| {
+            region_keyboard_shortcut(&mut scene.runtime, key, modifiers);
+            scene.frame();
+        };
+        let check = |scene: &ParagraphScene, key, base, extent| {
+            assert_eq!(
+                paragraph_selections(scene, key),
+                [TextSelection::new(base, extent)],
+                "{platform:?} {key}"
+            );
+        };
+
+        let mut scene = keyboard_selection_scene(platform);
+        drag_keyed_paragraph(&mut scene, "first", 2, 6);
+        for extent in [7, 11, 12] {
+            press(&mut scene, Code::ArrowRight, word);
+            check(&scene, "first", 2, extent);
+        }
+        press(&mut scene, Code::ArrowRight, word);
+        check(&scene, "first", 2, 12);
+        check(&scene, "second", 0, 4);
+        press(&mut scene, Code::ArrowLeft, word);
+        check(&scene, "first", 2, 12);
+        check(&scene, "second", 0, 0);
+        press(&mut scene, Code::ArrowLeft, word);
+        check(&scene, "first", 2, 8);
+        check(&scene, "second", 0, 0);
+
+        let mut scene = keyboard_selection_scene(platform);
+        drag_keyed_paragraph(&mut scene, "first", 2, 6);
+        press(&mut scene, Code::ArrowRight, line_document);
+        check(&scene, "first", 2, 12);
+        press(&mut scene, Code::ArrowRight, line_document);
+        check(&scene, "first", 2, 12);
+        check(&scene, "second", 0, 14);
+        press(&mut scene, Code::ArrowLeft, line_document);
+        check(&scene, "first", 2, 12);
+        check(&scene, "second", 0, 0);
+        press(&mut scene, Code::ArrowLeft, line_document);
+        check(&scene, "first", 2, 0);
+
+        let mut scene = keyboard_selection_scene(platform);
+        drag_keyed_paragraph(&mut scene, "first", 2, 6);
+        press(&mut scene, Code::ArrowDown, line_document);
+        for (key, base, extent) in [("first", 2, 12), ("second", 0, 14), ("third", 0, 16)] {
+            check(&scene, key, base, extent);
+        }
+        press(&mut scene, Code::ArrowUp, line_document);
+        check(&scene, "first", 2, 0);
+        check(&scene, "second", 0, 0);
+        check(&scene, "third", 0, 0);
+        assert_eq!(scene.controller.selected_text(), "Ho");
+        drag_keyed_paragraph(&mut scene, "first", 4, 6);
+        assert!(paragraph_selections(&scene, "second").is_empty());
+        assert!(paragraph_selections(&scene, "third").is_empty());
+    }
+}
