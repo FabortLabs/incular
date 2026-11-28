@@ -4887,3 +4887,5 @@ packages/flutter/test/rendering/paragraph_test.dart	1185	can handle select all w
 packages/flutter/test/rendering/paragraph_test.dart	849	assembleSemanticsNode handles text spans that do not yield selection boxes	paired-match	upstream-inline-paragraph-semantics.md
 packages/flutter/test/rendering/paragraph_test.dart	869	assembleSemanticsNode handles empty WidgetSpans that do not yield selection boxes	paired-match	upstream-inline-paragraph-semantics.md
 dev/integration_tests/widget_preview_scaffold/test/responsive_layout_test.dart	125	'WidgetPreviewScaffold preview controls do not overflow or overlap at ${width.toInt()}px width with previews'	paired-match	upstream-preview-responsive-card.md
+dev/integration_tests/widget_preview_scaffold/test/theming_test.dart	188	'$BrightnessToggleButton correctly toggles preview brightness'	partial-match	upstream-preview-brightness.md
+dev/integration_tests/widget_preview_scaffold/test/theming_test.dart	230	"""Updated brightness property doesn't override state set by $BrightnessToggleButton"""	partial-match	upstream-preview-brightness.md

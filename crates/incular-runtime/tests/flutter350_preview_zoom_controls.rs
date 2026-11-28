@@ -318,3 +318,134 @@ fn preview_card_controls_fit_all_six_upstream_window_widths_and_still_work() {
         assert_eq!(transform.value(), Transform::scale(1.25));
     }
 }
+
+#[test]
+fn preview_brightness_toggle_and_hot_reload_retain_the_same_neutral_preview() {
+    use std::rc::Rc;
+
+    use incular_config::Brightness::{Dark, Light};
+    use incular_controls::widget_previews::PreviewCardControls;
+    use incular_widgets::{
+        BuildContext, Builder, Column, Text, Widget,
+        widget_previews::{PreviewBrightness, PreviewBuilder, restart::PreviewSoftRestart},
+    };
+
+    let state = PreviewBrightness::new(None, Light);
+    let transform = TransformationController::new();
+    let restart = PreviewSoftRestart::default();
+    let controls = Widget::from(PreviewCardControls::new(
+        transform,
+        state.notifier(),
+        restart,
+    ));
+    let root = |configured| {
+        let mut preview = PreviewBuilder::new();
+        preview.brightness = configured;
+        preview.theme = Some(Rc::new(|| {
+            Rc::new(|context: &BuildContext<'_>, child: Widget| {
+                let theme = if context.media_query_platform_brightness() == Some(Dark) {
+                    "Theme: dark"
+                } else {
+                    "Theme: light"
+                };
+                Column::new([Widget::from(Text::new(theme)), child]).into()
+            })
+        }));
+        let child = Widget::from(Builder::new(|context| {
+            let label = if context.media_query_platform_brightness() == Some(Dark) {
+                "Child: dark"
+            } else {
+                "Child: light"
+            };
+            Text::new(label).into()
+        }))
+        .with_key("preview-reader");
+        let sibling = Builder::new(|context| {
+            assert_ne!(context.media_query_platform_brightness(), Some(Dark));
+            Text::new("Unchanged sibling").into()
+        });
+        Widget::from(Directionality::new(
+            TextDirection::Ltr,
+            Column::new([
+                preview
+                    .build()
+                    .compose_with_brightness(child, state.notifier()),
+                controls.clone(),
+                sibling.into(),
+            ]),
+        ))
+    };
+    let mut runtime = Runtime::new(root(None)).unwrap();
+    runtime.set_platform_semantics_enabled(true);
+    let mut now = Instant::now();
+    let frame = |runtime: &mut Runtime, now: &mut Instant| {
+        *now += Duration::from_millis(20);
+        runtime
+            .run_frame_at(Constraints::tight(Size::new(520., 400.)), *now)
+            .unwrap();
+    };
+    frame(&mut runtime, &mut now);
+    let reader = runtime.tree().element_with_key(&"preview-reader".into());
+    assert!(reader.is_some());
+    let check = |runtime: &Runtime, expected| {
+        let tree = runtime.tree();
+        let (theme, child, tooltip) = if expected == Dark {
+            ("Theme: dark", "Child: dark", "Switch to light mode")
+        } else {
+            ("Theme: light", "Child: light", "Switch to dark mode")
+        };
+        for label in [theme, child, "Unchanged sibling"] {
+            assert!(
+                tree.semantics()
+                    .iter()
+                    .any(|(_, node)| node.label.as_deref() == Some(label))
+            );
+        }
+        assert!(
+            tree.semantics()
+                .iter()
+                .any(|(_, node)| node.state.tooltip.as_deref() == Some(tooltip))
+        );
+        assert_eq!(tree.element_with_key(&"preview-reader".into()), reader);
+        assert_eq!(state.notifier().value(), expected);
+    };
+    let toggle = |runtime: &mut Runtime, now: &mut Instant| {
+        let tree = runtime.tree();
+        let id = tree
+            .element_with_key(&"preview.brightness.toggle".into())
+            .unwrap();
+        let rect = tree.element_bounds(id).unwrap();
+        let position = rect.origin + Offset::new(rect.size.width / 2., rect.size.height / 2.);
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            *now += Duration::from_millis(1);
+            let _ = runtime.handle_input_at(InputEvent::Pointer { phase, position }, *now);
+        }
+        frame(runtime, now);
+    };
+    let configure = |runtime: &mut Runtime, now: &mut Instant, configured, platform| {
+        state.update_configuration(configured, platform);
+        let id = runtime.tree().root().unwrap();
+        runtime.schedule_update(id, root(configured)).unwrap();
+        frame(runtime, now);
+    };
+
+    check(&runtime, Light);
+    toggle(&mut runtime, &mut now);
+    check(&runtime, Dark);
+    configure(&mut runtime, &mut now, Some(Light), Light);
+    check(&runtime, Dark);
+    toggle(&mut runtime, &mut now);
+    check(&runtime, Light);
+    configure(&mut runtime, &mut now, Some(Dark), Light);
+    check(&runtime, Dark);
+    configure(&mut runtime, &mut now, None, Light);
+    check(&runtime, Light);
+    configure(&mut runtime, &mut now, Some(Dark), Light);
+    check(&runtime, Dark);
+    toggle(&mut runtime, &mut now);
+    check(&runtime, Light);
+    configure(&mut runtime, &mut now, None, Dark);
+    check(&runtime, Light);
+    configure(&mut runtime, &mut now, None, Light);
+    check(&runtime, Light);
+}

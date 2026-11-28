@@ -3,6 +3,9 @@
 //! This module configures directly supplied widgets. It neither scans source
 //! for preview annotations nor starts a preview server.
 
+mod brightness;
+pub use brightness::PreviewBrightness;
+
 mod diagnostic;
 pub use diagnostic::{
     PreviewDiagnostic, PreviewDiagnosticFrame, PreviewLayoutError, PreviewSourceLocation,
