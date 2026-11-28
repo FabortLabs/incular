@@ -138,22 +138,24 @@ fn rtl_clicks_map_to_logical_bytes() {
     let (mut tree, _, id) = label(controller.clone(), "שלום", TextAlign::Start);
     let y = mid_y(&tree, id);
     let (ink_min, ink_max) = ink_span(&mut tree);
-    // Visual right is logical start, visual left is logical end: drag
-    // across the whole ink either way selects the full string.
+    // Flutter treats a point outside to screen-left as the preceding
+    // selectable side, not as the paragraph's visual left caret.
     drag(
         &mut tree,
         id,
-        Offset::new(ink_max - 1., y),
-        Offset::new(-50., y),
+        Offset::new(ink_max - 0.5, y),
+        Offset::new(ink_min - 50., y),
     );
-    assert_eq!(controller.selected_text(), "שלום");
-    drag(
-        &mut tree,
-        id,
-        Offset::new(-50., y),
-        Offset::new(ink_max - 1., y),
-    );
-    assert_eq!(controller.selected_text(), "שלום");
+    assert!(controller.selected_text().is_empty());
+
+    // The two *inside* ink edges bracket the text in either order.
+    for (start, end) in [
+        (ink_max - 0.5, ink_min + 0.5),
+        (ink_min + 0.5, ink_max - 0.5),
+    ] {
+        drag(&mut tree, id, Offset::new(start, y), Offset::new(end, y));
+        assert_eq!(controller.selected_text(), "שלום");
+    }
     // Anchor just inside the visual left edge (byte 8 side), extend to
     // the ink middle: covers the trailing two characters exactly.
     let middle = ink_min + (ink_max - ink_min) / 2.;
@@ -257,15 +259,30 @@ fn aligned_interior_clicks_map_inside_the_ink() {
 fn wrapped_line_clicks_partition_the_text() {
     let controller = SelectionAreaController::new();
     let text = "aaaa bbbb cccc dddd eeee ffff";
-    let (mut tree, _, id) = label(controller.clone(), text, TextAlign::Start);
-    let top = tree.element_bounds(id).expect("bounds").origin.y;
+    let (mut tree, _, labels) = mount_area(
+        controller.clone(),
+        vec![Widget::selectable_text_styled(
+            text,
+            TextStyle::default(),
+            TextAlign::Start,
+        )],
+        90.,
+        160.,
+    );
+    let id = labels[0];
+    let bounds = tree.element_bounds(id).expect("bounds");
+    assert!(bounds.size.height > 32., "fixture actually wraps");
+    let top = bounds.origin.y;
+    // Resolve the partition point inside the actual shaped bounds rather
+    // than treating a system-font-dependent y=34 as a particular line.
+    let middle = top + bounds.size.height * 0.55;
     // The same click maps deterministically from either direction, so
     // the two drags partition the text exactly with no overlap or gap.
     // Extending past the document end clamps to the final byte.
     drag(
         &mut tree,
         id,
-        Offset::new(5., top + 34.),
+        Offset::new(5., middle),
         Offset::new(10_000., 10_000.),
     );
     let tail = controller.selected_text();
@@ -274,7 +291,7 @@ fn wrapped_line_clicks_partition_the_text() {
         &mut tree,
         id,
         Offset::new(-50., top + 5.),
-        Offset::new(5., top + 34.),
+        Offset::new(5., middle),
     );
     let head = controller.selected_text();
     assert!(!head.is_empty() && !tail.is_empty());

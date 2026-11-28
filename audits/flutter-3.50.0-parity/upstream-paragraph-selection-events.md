@@ -24,3 +24,20 @@ engine for logical movement. This batch targets ordinary mounted
 paragraphs; it does not claim separate Flutter fragment identities for
 each piece surrounding a WidgetSpan. All 11 focused command and
 paragraph-selection paint tests passed.
+
+## RTL and wrapped pointer fixture corrections
+
+Both failing standalone pointer assertions reproduced on the clean
+parent, before the selection color changes. The authored pinned RTL
+probe confirms that a drag end outside the paragraph to screen-left
+is treated as earlier in screen order and leaves a collapsed range
+at the RTL paragraph's leading edge. A drag to the actual inside
+left edge selects the entire Hebrew text. The native test now
+checks both cases and still checks the selected two-character suffix.
+
+The wrapped-line fixture now narrows the actual layout and derives
+the partition point from its laid-out height. It no longer assumes
+that y=34 is an inner line regardless of the host's font. The two
+drags use the same interior hit and still assert a complete
+partition with no overlap or gap. All seven native pointer tests
+passed. These authored corrections add no upstream registration.
