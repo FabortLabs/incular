@@ -646,21 +646,41 @@ impl BuildContext {
     #[doc(hidden)]
     #[must_use]
     pub fn depend_mapped<T: Any, R>(&self, mut project: impl FnMut(&T) -> Option<R>) -> Option<R> {
+        let mut result = None;
+        self.visit_inherited::<T>(|value, track| {
+            let Some(value) = project(value) else {
+                return true;
+            };
+            track();
+            result = Some(value);
+            false
+        });
+        result
+    }
+
+    /// Visits inherited providers nearest first. The callback can subscribe
+    /// to each exact provider independently and return false to stop.
+    #[doc(hidden)]
+    pub fn visit_inherited<T: Any>(&self, mut visit: impl FnMut(&T, &dyn Fn()) -> bool) {
         let type_id = TypeId::of::<T>();
         let mut current = Some(self.environment.as_ref());
         while let Some(environment) = current {
             let value = environment.values.borrow().get(&type_id).cloned();
-            if let Some(value) = value.and_then(|value| value.downcast::<T>().ok())
-                && let Some(result) = project(&value)
-            {
-                let key = DependencyKey::Environment { environment: environment.id, type_id };
-                with_active_scope(|scope| scope.tracker.record(scope.consumer, key))
-                    .unwrap_or_else(|| self.tracker.record(self.consumer, key));
-                return Some(result);
+            if let Some(value) = value.and_then(|value| value.downcast::<T>().ok()) {
+                let track = || {
+                    let key = DependencyKey::Environment {
+                        environment: environment.id,
+                        type_id,
+                    };
+                    with_active_scope(|scope| scope.tracker.record(scope.consumer, key))
+                        .unwrap_or_else(|| self.tracker.record(self.consumer, key));
+                };
+                if !visit(&value, &track) {
+                    return;
+                }
             }
             current = environment.parent.as_deref();
         }
-        None
     }
 
     /// Observes inherited values from nearest to farthest until the predicate

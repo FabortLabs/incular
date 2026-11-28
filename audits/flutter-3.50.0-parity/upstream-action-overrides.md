@@ -20,6 +20,22 @@ actual calling element, including when a regular action delegates to them.
 An authored native control sends a real focused Enter event through
 Shortcuts; it uses the same chain and follows the outer action's key
 consumption setting. The scoped lookup, shortcut dispatcher, and context
-action neighbors also passed. Arbitrary override lookup contexts, Dart
-generic variance failures, intent replacement, and subscribed build-time
-lookup are not claimed by this comparison.
+action neighbors also passed. Arbitrary override lookup contexts and Dart
+generic variance failures are not claimed by this comparison.
+
+## Subscribed lookups and delegated intent data
+
+The pinned :1940 original and native counterpart both route the outer
+action's prelude and epilogue to the original log and the middle and
+inner callbacks to the replacement log. The replacement uses the same
+typed routing key. A different key is rejected rather than invoking the
+wrong pre-resolved chain.
+
+An authored pinned probe shows that a runtime query with the concrete
+intent sees the disabled ancestor, but the build-time no-intent getter
+can still report true and its retained reader does not rebuild. Incular
+uses the typed key available during subscribed lookup and reports the
+effective state consistently. It invalidates readers when the relevant
+action changes, observes mapping replacement along the override path,
+and stops at a plain override instead of watching farther scopes.
+This is an intentional reactive difference, not another upstream pair.

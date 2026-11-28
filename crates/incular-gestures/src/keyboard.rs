@@ -648,7 +648,18 @@ impl<'a, C: CommandId> ActionOverrideInvocation<'a, C> {
     /// was decided by the outermost override before the chain started.
     #[must_use]
     pub fn invoke_default(&self) -> ActionOutput {
-        self.overridden.invoke_enabled_output(self.intent, self.context)
+        self.invoke_default_with(self.intent)
+    }
+
+    /// Delegates with a replacement intent for the same command. Data in
+    /// the intent can change, but a different command cannot run through
+    /// this already-resolved handlers chain.
+    #[must_use]
+    pub fn invoke_default_with(&self, intent: &Intent<C>) -> ActionOutput {
+        if self.intent.command() != intent.command() {
+            return ActionResult::Ignored.into();
+        }
+        self.overridden.invoke_enabled_output(intent, self.context)
     }
 }
 
@@ -1399,6 +1410,12 @@ impl ErasedActionScope {
             .action_for(intent.command())?
             .downcast_ref::<Action<C>>()
             .cloned()
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn contains_action<C: CommandId>(&self, intent: &Intent<C>) -> bool {
+        self.registry.action_for(intent.command()).is_some()
     }
 
     #[must_use]

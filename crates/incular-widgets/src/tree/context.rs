@@ -324,11 +324,28 @@ impl<'a> BuildContext<'a> {
         &self,
         intent: &incular_gestures::Intent<C>,
     ) -> Option<incular_gestures::Action<C>> {
-        self.inner.depend_mapped::<MountedActionScope, _>(|mounted| {
+        let (action, owner) = self.inner.depend_mapped::<MountedActionScope, _>(|mounted| {
             let action = mounted.scope.action(intent)?;
             mounted.changed.track();
-            Some(action)
-        })
+            Some((action, mounted.changed.id()))
+        })?;
+        let resolved = action.resolve_ancestor_overrides(&|visit| {
+            let mut above_owner = false;
+            self.inner.visit_inherited::<MountedActionScope>(|mounted, track| {
+                if !above_owner {
+                    above_owner = mounted.changed.id() == owner;
+                    return true;
+                }
+                // Register the map even if it does not yet contain this
+                // command: a replacement can insert another override.
+                track();
+                if mounted.scope.contains_action(intent) {
+                    mounted.changed.track();
+                }
+                visit(&mounted.scope)
+            });
+        });
+        Some(resolved.unwrap_or(action))
     }
 
     pub(crate) fn visibility(&self) -> bool {
