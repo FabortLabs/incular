@@ -4928,3 +4928,7 @@ packages/flutter/test/widgets/selectable_region_test.dart	4314	mouse can select 
 packages/flutter/test/widgets/selectable_region_test.dart	1888	mouse drag finalizes the selection	paired-match	upstream-selectable-gesture-status.md
 packages/flutter/test/widgets/selectable_region_test.dart	1930	touch drag does not finalize selection on mobile platforms	paired-match	upstream-selectable-gesture-status.md
 packages/flutter/test/widgets/selectable_region_test.dart	4362	long press and drag touch moves selection word by word	paired-match	upstream-selectable-touch-word-drag.md
+packages/flutter/test/widgets/selectable_region_test.dart	4037	select word event can select inline widget	paired-match	upstream-selectable-inline-secondary.md
+packages/flutter/test/widgets/selectable_region_test.dart	4080	select word event should not crash when its position is at an unselectable inline element	paired-match	upstream-selectable-inline-secondary.md
+packages/flutter/test/widgets/selectable_region_test.dart	4125	can select word when a selectables rect is completely inside of another selectables rect	paired-match	upstream-selectable-inline-secondary.md
+packages/flutter/test/widgets/selectable_region_test.dart	4171	can select word when selectable is broken up by an unselectable WidgetSpan	paired-match	upstream-selectable-inline-secondary.md

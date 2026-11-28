@@ -1331,3 +1331,107 @@ fn long_touch_drag_extends_across_paragraphs_by_whole_words() {
         );
     }
 }
+
+fn macos_secondary_click(scene: &mut ParagraphScene, point: Offset) {
+    use incular_core::{PointerDeviceKind, SECONDARY_POINTER_BUTTON};
+
+    for phase in [PointerPhase::Down, PointerPhase::Up] {
+        scene.now += std::time::Duration::from_millis(6);
+        let _ = scene.runtime.handle_input_at(
+            InputEvent::PointerWithMetadata {
+                pointer: 1,
+                device: 1,
+                kind: PointerDeviceKind::Mouse,
+                button: Some(SECONDARY_POINTER_BUTTON),
+                buttons: if phase == PointerPhase::Down {
+                    SECONDARY_POINTER_BUTTON
+                } else {
+                    0
+                },
+                sample: Default::default(),
+                phase,
+                position: point,
+            },
+            scene.now,
+        );
+        scene.frame();
+    }
+}
+
+fn paragraph_selections(scene: &ParagraphScene, key: &str) -> Vec<incular_text::TextSelection> {
+    let tree = scene.runtime.tree();
+    tree.retained_paragraph_selections(tree.element_with_key(&key.into()).unwrap())
+}
+
+#[test]
+fn macos_secondary_select_word_targets_the_inline_paragraph() {
+    use incular_text::TextSelection;
+
+    let span = TextSpan::empty()
+        .child(TextSpan::new("How are\n you?"))
+        .child(WidgetSpan::new(1))
+        .child(TextSpan::new("Fine, thank you."));
+    let rich = RichParagraph::new(RichText::new(span)).child(
+        1,
+        Widget::from(Text::new("Good, and you?")).with_key("inner"),
+    );
+    let mut scene = ParagraphScene::new(
+        TextShortcutPlatform::MacOs,
+        Align::new(Alignment::CENTER, Widget::from(rich).with_key("outer")),
+    );
+    let tree = scene.runtime.tree();
+    let inner = tree.element_with_key(&"inner".into()).unwrap();
+    let rect = tree.element_bounds(inner).unwrap();
+    let point = rect.origin + Offset::new(rect.size.width * 0.5, rect.size.height * 0.5);
+    macos_secondary_click(&mut scene, point);
+    assert!(paragraph_selections(&scene, "outer").is_empty());
+    assert_eq!(paragraph_selections(&scene, "inner"), [TextSelection::new(6, 9)]);
+    assert_eq!(scene.controller.selected_text(), "and");
+}
+
+#[test]
+fn macos_secondary_select_word_handles_inert_and_selectable_inline_children() {
+    use incular_text::TextSelection;
+    use incular_widgets::{Placeholder, SizedBox};
+
+    const PREFIX: &str = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.";
+    for (child, inert_hit) in [
+        (
+            Widget::from(Text::new("Some text in a WidgetSpan. ")).with_key("inner"),
+            false,
+        ),
+        (Widget::from(SizedBox::shrink()).with_key("inner"), false),
+        (
+            Widget::from(Placeholder::new().fallback_width(32.).fallback_height(32.))
+                .with_key("inner"),
+            true,
+        ),
+    ] {
+        let span = TextSpan::empty()
+            .child(TextSpan::new(PREFIX))
+            .child(WidgetSpan::new(1))
+            .child(TextSpan::new("Hello, world."));
+        let rich = RichParagraph::new(RichText::new(span)).child(1, child);
+        let mut scene = ParagraphScene::new(
+            TextShortcutPlatform::MacOs,
+            Align::new(Alignment::CENTER, Widget::from(rich).with_key("outer")),
+        );
+        if inert_hit {
+            let tree = scene.runtime.tree();
+            let inner = tree.element_with_key(&"inner".into()).unwrap();
+            let rect = tree.element_bounds(inner).unwrap();
+            let point = rect.origin + Offset::new(rect.size.width * 0.5, rect.size.height * 0.5);
+            macos_secondary_click(&mut scene, point);
+        }
+        // A UTF-8 object replacement character is three bytes, but the
+        // upstream UTF-16 endpoint advances by one code unit for the span.
+        let hello = PREFIX.len() + '\u{fffc}'.len_utf8();
+        let point = scene.offset_of("outer", hello + 1);
+        macos_secondary_click(&mut scene, point);
+        assert_eq!(
+            paragraph_selections(&scene, "outer"),
+            [TextSelection::new(hello, hello + 5)]
+        );
+        assert_eq!(scene.controller.selected_text(), "Hello");
+    }
+}
