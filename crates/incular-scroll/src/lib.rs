@@ -42,4 +42,7 @@ pub use physics::{
 pub use scrollbar::{
     ScrollbarGeometry, ScrollbarStyle, scrollbar_geometry, scrollbar_geometry_for_axis,
 };
-pub use sliver::{SliverConstraints, SliverGeometry, SliverGeometryValidationError, SliverGrowthDirection, apply_growth_direction_to_axis_direction};
+pub use sliver::{
+    SliverConstraints, SliverConstraintsValidationError, SliverGeometry, SliverGeometryValidationError,
+    SliverGrowthDirection, SliverUserScrollDirection, apply_growth_direction_to_axis_direction,
+};

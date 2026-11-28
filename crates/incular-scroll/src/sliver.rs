@@ -49,6 +49,23 @@ pub const fn apply_growth_direction_to_axis_direction(
     }
 }
 
+/// The user's scroll direction reported in a sliver diagnostic. It is
+/// distinct from the viewport's physical axis and growth direction.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SliverUserScrollDirection {
+    #[default]
+    Idle,
+    Forward,
+    Reverse,
+}
+
+/// A snapshot of all violations in raw sliver constraints.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{message}")]
+pub struct SliverConstraintsValidationError {
+    message: String,
+}
+
 /// The constraints supplied by a viewport to one sliver.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SliverConstraints {
@@ -151,6 +168,67 @@ impl SliverConstraints {
         }
     }
 
+    /// Checks raw values without normalizing them first. This uses the
+    /// viewport's conventional perpendicular axis and idle user direction.
+    pub fn validate(self) -> Result<(), SliverConstraintsValidationError> {
+        self.validate_with_directions(self.default_cross_axis(), SliverUserScrollDirection::Idle)
+    }
+
+    /// Validates a viewport's raw constraints with its independently
+    /// supplied physical cross axis and user direction for diagnostics.
+    pub fn validate_with_directions(
+        self,
+        cross_axis: AxisDirection,
+        user_direction: SliverUserScrollDirection,
+    ) -> Result<(), SliverConstraintsValidationError> {
+        use ConstraintSign::{Any, NonNegative, NonPositive};
+        let mut errors = String::new();
+        check_constraint_number(&mut errors, "scrollOffset", self.scroll_offset, Any);
+        check_constraint_number(&mut errors, "overlap", self.overlap, Any);
+        check_constraint_number(&mut errors, "crossAxisExtent", self.cross_axis_extent, Any);
+        check_constraint_number(&mut errors, "scrollOffset", self.scroll_offset, NonNegative);
+        // The normalized check is independent of all numeric diagnostics.
+        let same_axis = self.axis == cross_axis.axis();
+        if same_axis {
+            errors.push_str(
+                "  The \"axisDirection\" and the \"crossAxisDirection\" are along the same axis.\n",
+            );
+        }
+        for (name, value, sign) in [
+            ("viewportMainAxisExtent", self.viewport_main_axis_extent, NonNegative),
+            ("remainingPaintExtent", self.remaining_paint_extent, NonNegative),
+            ("remainingCacheExtent", self.remaining_cache_extent, NonNegative),
+            ("cacheOrigin", self.cache_origin, NonPositive),
+            ("precedingScrollExtent", self.preceding_scroll_extent, NonNegative),
+        ] {
+            check_constraint_number(&mut errors, name, value, sign);
+        }
+        if !(self.scroll_offset >= 0. && self.cross_axis_extent >= 0.
+            && !same_axis && self.viewport_main_axis_extent >= 0.
+            && self.remaining_paint_extent >= 0.)
+        {
+            errors.push_str("  The constraints are not normalized.\n");
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            let display = SliverConstraintsDiagnostic { constraints: self, cross_axis, user_direction };
+            Err(SliverConstraintsValidationError {
+                message: format!(
+                    "SliverConstraints is not valid:\n{errors}The offending constraints were:\n  {display}"
+                ),
+            })
+        }
+    }
+
+    fn default_cross_axis(self) -> AxisDirection {
+        match (self.axis, self.text_direction) {
+            (Axis::Vertical, Some(TextDirection::Rtl)) => AxisDirection::Left,
+            (Axis::Vertical, _) => AxisDirection::Right,
+            (Axis::Horizontal, _) => AxisDirection::Down,
+        }
+    }
+
     /// Returns the visible interval in this sliver's local coordinates.
     #[must_use]
     pub fn visible_interval(self, scroll_extent: f32) -> (f32, f32) {
@@ -158,6 +236,101 @@ impl SliverConstraints {
         let start = self.scroll_offset.min(extent);
         let end = (start + self.remaining_paint_extent).min(extent);
         (start, end.max(start))
+    }
+}
+
+enum ConstraintSign {
+    Any,
+    NonNegative,
+    NonPositive,
+}
+
+fn check_constraint_number(errors: &mut String, name: &str, value: f32, sign: ConstraintSign) {
+    use std::fmt::Write as _;
+    if value.is_nan() {
+        let suffix = match sign {
+            ConstraintSign::Any => ".",
+            ConstraintSign::NonNegative => ", expected greater than or equal to zero.",
+            ConstraintSign::NonPositive => ", expected less than or equal to zero.",
+        };
+        let _ = writeln!(errors, "  The \"{name}\" is NaN{suffix}");
+    } else if matches!(sign, ConstraintSign::NonNegative) && value < 0. {
+        let _ = writeln!(errors, "  The \"{name}\" is negative.");
+    } else if matches!(sign, ConstraintSign::NonPositive) && value > 0. {
+        let _ = writeln!(errors, "  The \"{name}\" is positive.");
+    }
+}
+
+struct FlutterDiagnosticDouble(f32);
+
+impl fmt::Display for FlutterDiagnosticDouble {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let value = self.0;
+        if value == f32::INFINITY {
+            f.write_str("Infinity")
+        } else if value == f32::NEG_INFINITY {
+            f.write_str("-Infinity")
+        } else {
+            let rounded = (f64::from(value) * 10.).round() / 10.;
+            write!(f, "{rounded:.1}")
+        }
+    }
+}
+
+struct SliverConstraintsDiagnostic {
+    constraints: SliverConstraints,
+    cross_axis: AxisDirection,
+    user_direction: SliverUserScrollDirection,
+}
+
+impl fmt::Display for SliverConstraintsDiagnostic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fn axis_name(direction: AxisDirection) -> &'static str {
+            match direction {
+                AxisDirection::Up => "up",
+                AxisDirection::Down => "down",
+                AxisDirection::Left => "left",
+                AxisDirection::Right => "right",
+            }
+        }
+        let c = self.constraints;
+        let growth = match c.growth_direction {
+            SliverGrowthDirection::Forward => "forward",
+            SliverGrowthDirection::Reverse => "reverse",
+        };
+        let user = match self.user_direction {
+            SliverUserScrollDirection::Idle => "idle",
+            SliverUserScrollDirection::Forward => "forward",
+            SliverUserScrollDirection::Reverse => "reverse",
+        };
+        write!(f,
+            "SliverConstraints(AxisDirection.{}, GrowthDirection.{growth}, ScrollDirection.{user}, scrollOffset: {}, precedingScrollExtent: {}, remainingPaintExtent: {}",
+            axis_name(c.axis_direction()),
+            FlutterDiagnosticDouble(c.scroll_offset),
+            FlutterDiagnosticDouble(c.preceding_scroll_extent),
+            FlutterDiagnosticDouble(c.remaining_paint_extent),
+        )?;
+        if c.overlap != 0. {
+            write!(f, ", overlap: {}", FlutterDiagnosticDouble(c.overlap))?;
+        }
+        write!(f,
+            ", crossAxisExtent: {}, crossAxisDirection: AxisDirection.{}, viewportMainAxisExtent: {}, remainingCacheExtent: {}, cacheOrigin: {})",
+            FlutterDiagnosticDouble(c.cross_axis_extent),
+            axis_name(self.cross_axis),
+            FlutterDiagnosticDouble(c.viewport_main_axis_extent),
+            FlutterDiagnosticDouble(c.remaining_cache_extent),
+            FlutterDiagnosticDouble(c.cache_origin),
+        )
+    }
+}
+
+impl fmt::Display for SliverConstraints {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&SliverConstraintsDiagnostic {
+            constraints: *self,
+            cross_axis: self.default_cross_axis(),
+            user_direction: SliverUserScrollDirection::Idle,
+        }, f)
     }
 }
 
@@ -198,25 +371,11 @@ pub enum SliverGeometryValidationError {
 /// defaults. Debug remains available for the complete Rust structure.
 impl fmt::Display for SliverGeometry {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fn number(f: &mut fmt::Formatter<'_>, value: f32) -> fmt::Result {
-            if value == f32::INFINITY {
-                f.write_str("Infinity")
-            } else if value == f32::NEG_INFINITY {
-                f.write_str("-Infinity")
-            } else {
-                // Flutter's toStringAsFixed rounds midpoint decimals
-                // away from zero, unlike Rust's default decimal formatter.
-                let rounded = (f64::from(value) * 10.).round() / 10.;
-                write!(f, "{rounded:.1}")
-            }
-        }
         fn field(f: &mut fmt::Formatter<'_>, name: &str, value: f32) -> fmt::Result {
-            write!(f, ", {name}: ")?;
-            number(f, value)
+            write!(f, ", {name}: {}", FlutterDiagnosticDouble(value))
         }
 
-        f.write_str("SliverGeometry(scrollExtent: ")?;
-        number(f, self.scroll_extent)?;
+        write!(f, "SliverGeometry(scrollExtent: {}", FlutterDiagnosticDouble(self.scroll_extent))?;
         if self.paint_extent > 0. {
             field(f, "paintExtent", self.paint_extent)?;
             if !self.visible {

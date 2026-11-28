@@ -175,3 +175,79 @@ fn sliver_diagnostics_keep_invalid_extents_explicit_visibility_and_fractional_de
         "scrollOffsetCorrection: -4.0, cacheExtent: 4.5)",
     ));
 }
+
+#[test]
+fn sliver_constraints_report_all_nan_properties_in_flutter_order() {
+    use incular_scroll::SliverUserScrollDirection;
+    let c = SliverConstraints {
+        cache_origin: f32::NAN, cross_axis_extent: f32::NAN, overlap: f32::NAN,
+        preceding_scroll_extent: f32::NAN, remaining_cache_extent: f32::NAN,
+        remaining_paint_extent: f32::NAN, scroll_offset: f32::NAN, viewport_main_axis_extent: f32::NAN,
+        ..constraints()
+    };
+    assert_eq!(
+        c.validate_with_directions(AxisDirection::Left, SliverUserScrollDirection::Idle)
+            .unwrap_err().to_string(),
+        concat!(
+            "SliverConstraints is not valid:\n",
+            "  The \"scrollOffset\" is NaN.\n",
+            "  The \"overlap\" is NaN.\n",
+            "  The \"crossAxisExtent\" is NaN.\n",
+            "  The \"scrollOffset\" is NaN, expected greater than or equal to zero.\n",
+            "  The \"viewportMainAxisExtent\" is NaN, expected greater than or equal to zero.\n",
+            "  The \"remainingPaintExtent\" is NaN, expected greater than or equal to zero.\n",
+            "  The \"remainingCacheExtent\" is NaN, expected greater than or equal to zero.\n",
+            "  The \"cacheOrigin\" is NaN, expected less than or equal to zero.\n",
+            "  The \"precedingScrollExtent\" is NaN, expected greater than or equal to zero.\n",
+            "  The constraints are not normalized.\n",
+            "The offending constraints were:\n",
+            "  SliverConstraints(AxisDirection.down, GrowthDirection.forward, ScrollDirection.idle, ",
+            "scrollOffset: NaN, precedingScrollExtent: NaN, remainingPaintExtent: NaN, overlap: NaN, ",
+            "crossAxisExtent: NaN, crossAxisDirection: AxisDirection.left, viewportMainAxisExtent: NaN, ",
+            "remainingCacheExtent: NaN, cacheOrigin: NaN)",
+        ),
+    );
+}
+
+#[test]
+fn sliver_constraints_sign_diagnostics_keep_the_actual_offending_values() {
+    use incular_scroll::SliverUserScrollDirection;
+    let c = SliverConstraints {
+        cache_origin: 1., preceding_scroll_extent: -1., remaining_cache_extent: -1.,
+        remaining_paint_extent: -1., scroll_offset: -1., ..constraints()
+    };
+    assert_eq!(
+        c.validate_with_directions(AxisDirection::Left, SliverUserScrollDirection::Idle)
+            .unwrap_err().to_string(),
+        concat!(
+            "SliverConstraints is not valid:\n",
+            "  The \"scrollOffset\" is negative.\n",
+            "  The \"remainingPaintExtent\" is negative.\n",
+            "  The \"remainingCacheExtent\" is negative.\n",
+            "  The \"cacheOrigin\" is positive.\n",
+            "  The \"precedingScrollExtent\" is negative.\n",
+            "  The constraints are not normalized.\n",
+            "The offending constraints were:\n",
+            "  SliverConstraints(AxisDirection.down, GrowthDirection.forward, ScrollDirection.idle, ",
+            "scrollOffset: -1.0, precedingScrollExtent: -1.0, remainingPaintExtent: -1.0, ",
+            "crossAxisExtent: 0.0, crossAxisDirection: AxisDirection.left, viewportMainAxisExtent: 0.0, ",
+            "remainingCacheExtent: -1.0, cacheOrigin: 1.0)",
+        ),
+    );
+}
+
+#[test]
+fn a_valid_sliver_allows_negative_overlap_and_an_explicit_perpendicular_axis() {
+    use incular_scroll::SliverUserScrollDirection;
+    let c = SliverConstraints { overlap: -5., cache_origin: -10., ..constraints() };
+    assert_eq!(c.validate(), Ok(()));
+    assert_eq!(
+        c.validate_with_directions(AxisDirection::Left, SliverUserScrollDirection::Forward),
+        Ok(()),
+    );
+    let wrong_axis = c.validate_with_directions(AxisDirection::Up, SliverUserScrollDirection::Reverse)
+        .unwrap_err().to_string();
+    assert!(wrong_axis.contains("are along the same axis."));
+    assert!(wrong_axis.contains("ScrollDirection.reverse"));
+    assert!(wrong_axis.contains("overlap: -5.0"));
+}

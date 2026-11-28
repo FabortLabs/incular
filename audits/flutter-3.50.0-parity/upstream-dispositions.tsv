@@ -5005,3 +5005,5 @@ packages/flutter/test/rendering/slivers_test.dart	789	precedingScrollExtent is n
 packages/flutter/test/rendering/slivers_test.dart	713	Sliver paintBounds and semanticBounds - vertical	paired-match	upstream-sliver-paint-semantic-bounds.md
 packages/flutter/test/rendering/slivers_test.dart	732	Sliver paintBounds and semanticBounds - horizontal	paired-match	upstream-sliver-paint-semantic-bounds.md
 packages/flutter/test/rendering/slivers_test.dart	689	SliverGeometry toString	paired-match	upstream-sliver-geometry-display.md
+packages/flutter/test/rendering/slivers_test.dart	948	SliverConstraints check for NaN on all double properties	paired-match	upstream-sliver-constraint-validation.md
+packages/flutter/test/rendering/slivers_test.dart	988	SliverConstraints check for sign on relevant double properties	paired-match	upstream-sliver-constraint-validation.md
