@@ -48,3 +48,14 @@ affinities exactly. A marker that cannot fit at widths 5 or 15
 leaves a zero-width soft line. The narrower case's click mapping to
 an otherwise unpainted source glyph is a separate comparison.
 Both pinned cases and 65 focused native tests passed.
+
+### Empty terminal lines keep source hit geometry
+
+At widths 5 and 15, the two-glyph marker cannot paint. Flutter
+nevertheless maps points on the empty last line to the first source
+cluster's start or end, split at its shaped midpoint. An RTL blank
+line uses the right-aligned origin. Incular now retains only this
+hit-test geometry, not a visible glyph or selection box. Four positions
+match for each width/direction combination both on a single line and
+after an earlier hard line break. The pinned probe and 66 focused
+native tests passed.

@@ -2199,3 +2199,75 @@ fn marker_hits_do_not_escape_the_retained_source_in_either_direction() {
         );
     }
 }
+
+#[test]
+fn an_unpaintable_marker_keeps_first_source_cluster_carets() {
+    use incular_text::TextAffinity::{Downstream, Upstream};
+    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
+        return;
+    };
+    let mut engine = TextEngine::new();
+    assert!(engine.register_font_bytes_as("Ahem Narrow Marker", std::fs::read(path).unwrap()));
+    let style = TextStyle::default()
+        .font_family("Ahem Narrow Marker")
+        .font_size(10.);
+    for (source, max_lines, y, start) in [("XXXXXX", None, 5., 0), ("X\nXXXXXX", Some(2), 15., 2)] {
+        for direction in [TextDirection::Ltr, TextDirection::Rtl] {
+            for width in [5., 15.] {
+                let mut painter = painter(TextSpan::new(source).style(style.clone()), direction);
+                painter.set_max_lines(max_lines).unwrap();
+                painter.set_ellipsis(Some("ee".to_owned())).unwrap();
+                painter.layout_with_engine(&mut engine, 0., width).unwrap();
+                let line = *painter.line_metrics().unwrap().last().unwrap();
+                let left = if direction == TextDirection::Rtl {
+                    width
+                } else {
+                    0.
+                };
+                assert_eq!(
+                    line.left,
+                    left,
+                    "{source:?}, {direction:?}, {width}: {:?}, paint {:?}; raw {:?}",
+                    painter.line_metrics().unwrap(),
+                    painter.paint_offset().unwrap(),
+                    painter
+                        .shaped_layout()
+                        .unwrap()
+                        .lines
+                        .iter()
+                        .map(|line| (
+                            line.start,
+                            line.end,
+                            line.offset,
+                            line.hanging_advance,
+                            line.visible_advance
+                        ))
+                        .collect::<Vec<_>>(),
+                );
+                assert_eq!(line.width, 0.);
+                assert!(!line.hard_break);
+                for (x, expected) in [
+                    (left - 1., (start, Downstream)),
+                    (left + 4., (start, Downstream)),
+                    (left + 5., (start + 1, Upstream)),
+                    (left + 30., (start + 1, Upstream)),
+                ] {
+                    let pos = painter
+                        .position_for_offset(incular_core::Offset::new(x, y))
+                        .unwrap();
+                    assert_eq!(
+                        (pos.offset, pos.affinity),
+                        expected,
+                        "{source:?}, {direction:?}, width {width} at x={x}"
+                    );
+                }
+                assert!(
+                    painter
+                        .tight_boxes_for_selection(TextRange::new(start, start + 1))
+                        .unwrap()
+                        .is_empty()
+                );
+            }
+        }
+    }
+}

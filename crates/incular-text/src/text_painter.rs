@@ -602,6 +602,15 @@ impl TextLayout {
     }
 }
 
+/// Hit-only geometry for the first source cluster on an empty terminal
+/// line when neither source text nor the marker can be painted.
+struct UnpaintedMarkerCaret {
+    start: usize,
+    end: usize,
+    advance: f32,
+    rtl: bool,
+}
+
 struct MeasuredText {
     min: f32,
     max: f32,
@@ -611,6 +620,7 @@ struct MeasuredText {
     content_width: f32,
     min_intrinsic_width: Option<f32>,
     max_intrinsic_width: f32,
+    unpainted_marker_caret: Option<UnpaintedMarkerCaret>,
     preferred_line_height: f32,
     preferred_baseline: f32,
     strut: Option<TextStrut>,
@@ -1063,6 +1073,32 @@ impl TextPainter {
                     })
             }
         });
+        let unpainted_marker_caret = (self.ellipsis.is_some()
+            && shaped.overflowed
+            && shaped
+                .lines
+                .last()
+                .is_some_and(|line| line.clusters.is_empty()))
+        .then(|| {
+            // Keep painted/selected ranges empty. Flutter still hit-tests
+            // the first originally shaped source cluster on this line.
+            let start = shaped.retained_source_end();
+            let source = measure(engine, None, None);
+            source
+                .lines
+                .iter()
+                .flat_map(|line| line.clusters.iter())
+                .find(|cluster| {
+                    cluster.start as usize == start && cluster.end as usize <= self.plain.len()
+                })
+                .map(|cluster| UnpaintedMarkerCaret {
+                    start,
+                    end: cluster.end as usize,
+                    advance: (cluster.right - cluster.left).abs(),
+                    rtl: cluster.rtl,
+                })
+        })
+        .flatten();
         let hyphenated_width = (self.hyphens == Hyphens::Manual
             && self.has_soft_hyphen
             && shaped.lines.len() > 1)
@@ -1086,6 +1122,7 @@ impl TextPainter {
             shaped,
             min_intrinsic_width,
             max_intrinsic_width: intrinsic,
+            unpainted_marker_caret,
             preferred_line_height,
             preferred_baseline,
             strut,
@@ -1242,7 +1279,9 @@ impl TextPainter {
                             || (i + 1 == lines.len() && !measured.shaped.overflowed)
                     },
                     left: line.offset
-                        + if self.direction == Some(TextDirection::Rtl) {
+                        + if self.direction == Some(TextDirection::Rtl)
+                            && !(i + 1 == lines.len() && measured.unpainted_marker_caret.is_some())
+                        {
                             line.hanging_advance
                         } else {
                             0.
@@ -1377,9 +1416,26 @@ impl TextPainter {
                 TextPainterPositionError::NeverLaidOut
             });
         };
-        let mut position = measured
-            .shaped
-            .closest_text_position(point - measured.paint_offset);
+        let local = point - measured.paint_offset;
+        if let Some(caret) = &measured.unpainted_marker_caret
+            && let Some(line) = measured.shaped.lines.last()
+            && (measured.shaped.lines.len() == 1 || local.y >= line.top)
+        {
+            let right_half = local.x >= line.offset + caret.advance / 2.;
+            let at_end = right_half != caret.rtl;
+            return Ok(if at_end {
+                TextPainterPosition {
+                    offset: caret.end,
+                    affinity: TextAffinity::Upstream,
+                }
+            } else {
+                TextPainterPosition {
+                    offset: caret.start,
+                    affinity: TextAffinity::Downstream,
+                }
+            });
+        }
+        let mut position = measured.shaped.closest_text_position(local);
         let source_end = measured.shaped.retained_source_end();
         if self.ellipsis.is_some() && measured.shaped.overflowed && position.offset > source_end {
             // Synthetic marker glyphs occupy screen positions but have
