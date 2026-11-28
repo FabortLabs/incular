@@ -262,6 +262,7 @@ impl Drop for ShortcutRegistryEntry {
 #[derive(Clone)]
 pub struct ShortcutRegistrar {
     registry: Option<ShortcutRegistry>,
+    include_semantics: bool,
     child: Widget,
 }
 
@@ -272,6 +273,7 @@ impl ShortcutRegistrar {
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             registry: None,
+            include_semantics: true,
             child: child.into(),
         }
     }
@@ -281,8 +283,15 @@ impl ShortcutRegistrar {
     pub fn with_registry(registry: ShortcutRegistry, child: impl Into<Widget>) -> Self {
         Self {
             registry: Some(registry),
+            include_semantics: true,
             child: child.into(),
         }
+    }
+
+    #[must_use]
+    pub(crate) fn include_semantics(mut self, include: bool) -> Self {
+        self.include_semantics = include;
+        self
     }
 }
 
@@ -292,7 +301,7 @@ impl crate::tree::RetainedState for RegistrarState {
     fn rebind_revision(&self, _revision: Rc<Cell<u64>>) {}
 }
 
-fn registrar(registry: ShortcutRegistry, child: Widget) -> Widget {
+fn registrar(registry: ShortcutRegistry, child: Widget, include_semantics: bool) -> Widget {
     let handler = registry.clone();
     let callbacks = incular_gestures::GestureCallbacks {
         on_shortcut_with_keyboard_state: Some(Rc::new(move |event, lock_modes, keyboard| {
@@ -307,7 +316,7 @@ fn registrar(registry: ShortcutRegistry, child: Widget) -> Widget {
             callbacks,
             Some(Rc::from("Shortcuts: <Shortcut Registrar>")),
             false,
-            true,
+            include_semantics,
         ),
     )
 }
@@ -315,12 +324,13 @@ fn registrar(registry: ShortcutRegistry, child: Widget) -> Widget {
 impl From<ShortcutRegistrar> for Widget {
     fn from(value: ShortcutRegistrar) -> Self {
         match value.registry {
-            Some(registry) => registrar(registry, value.child),
+            Some(registry) => registrar(registry, value.child, value.include_semantics),
             None => {
                 let child = value.child;
+                let include_semantics = value.include_semantics;
                 Widget::retained_builder(
                     |_| RegistrarState(ShortcutRegistry::new()),
-                    move |state, _, _| registrar(state.0.clone(), child.clone()),
+                    move |state, _, _| registrar(state.0.clone(), child.clone(), include_semantics),
                     false,
                 )
             }

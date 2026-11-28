@@ -5085,3 +5085,5 @@ packages/flutter/test/painting/star_border_test.dart	117	StarBorder parameters	p
 packages/flutter/test/painting/star_border_test.dart	166	StarBorder.polygon parameters	partial-match	upstream-star-border-raster.md#basic-geometry-and-parameter-scenes
 packages/flutter/test/widgets/implicit_semantics_test.dart	11	Implicit Semantics merge behavior	paired-match	upstream-implicit-semantics.md
 packages/flutter/test/widgets/implicit_semantics_test.dart	153	Do not merge with conflicts	paired-match	upstream-implicit-semantics.md
+packages/flutter/test/widgets/simple_semantics_test.dart	11	Simple tree is simple	paired-match	upstream-simple-semantics-tree.md
+packages/flutter/test/widgets/simple_semantics_test.dart	36	Simple tree is simple - WidgetsApp	paired-match	upstream-simple-semantics-tree.md

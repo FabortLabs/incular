@@ -1080,9 +1080,12 @@ impl WidgetsApp {
         } else {
             scope
         };
-        // Flutter's WidgetsApp puts a `ShortcutRegistrar` above the app's
-        // content, so menus anywhere can add accelerators.
-        child = crate::ShortcutRegistrar::new(child).into();
+        // Flutter keeps these passive shortcut handlers in the focus tree,
+        // but their unfocusable annotations merge into the same semantics
+        // node as Navigator Scope. Do not add a second node for the registrar.
+        child = crate::ShortcutRegistrar::new(child)
+            .include_semantics(false)
+            .into();
         if let Some(actions) = &self.actions {
             child = crate::ActionScope::from_erased(actions.clone(), child).into();
         } else {
@@ -1091,6 +1094,9 @@ impl WidgetsApp {
         }
         child = crate::ShortcutScope::from_erased(self.shortcuts.clone(), child)
             .debug_label("<Default WidgetsApp Shortcuts>")
+            // Without a caller builder, the navigation scope always supplies
+            // the node for this passive annotation. A builder may discard it.
+            .include_semantics(self.builder.is_some())
             .into();
         if let Some(catalog) = self.catalog.as_ref()
             && let Some(locale) = locale.clone()
