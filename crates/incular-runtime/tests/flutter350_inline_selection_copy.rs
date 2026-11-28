@@ -641,3 +641,136 @@ fn a_new_single_click_clears_every_other_paragraphs_selection() {
         assert!(scene.controller.selected_content().is_none());
     }
 }
+
+#[test]
+fn physical_mouse_drag_selects_characters_in_one_paragraph_on_all_target_platforms() {
+    use incular_config::TargetPlatform;
+    use incular_text::TextSelection;
+
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Ios,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Linux,
+        TargetPlatform::MacOs,
+        TargetPlatform::Windows,
+    ] {
+        let label = Widget::from(Text::new("How are you")).with_key("line");
+        let mut scene = ParagraphScene::new(
+            TextShortcutPlatform::Linux,
+            Align::new(Alignment::CENTER, label),
+        );
+        scene.runtime.set_text_target_platform(platform);
+        let start = scene.offset_of("line", 2);
+        scene.mouse(PointerPhase::Down, start);
+        for offset in [4, 6, 1] {
+            let point = scene.offset_of("line", offset);
+            scene.mouse(PointerPhase::Move, point);
+            assert_eq!(
+                scene.selection_of("line"),
+                TextSelection::new(2, offset),
+                "{platform:?}"
+            );
+        }
+        scene.mouse(PointerPhase::Up, scene.offset_of("line", 1));
+        let fresh = scene.offset_of("line", 5);
+        scene.mouse(PointerPhase::Down, fresh);
+        if matches!(
+            platform,
+            TargetPlatform::Linux | TargetPlatform::MacOs | TargetPlatform::Windows
+        ) {
+            assert_eq!(scene.selection_of("line"), TextSelection::collapsed(5));
+        } else {
+            scene.mouse(PointerPhase::Move, scene.offset_of("line", 6));
+            assert_eq!(scene.selection_of("line"), TextSelection::new(5, 6));
+        }
+        scene.mouse(PointerPhase::Move, fresh + Offset::new(0., 200.));
+        assert_eq!(
+            scene.selection_of("line"),
+            TextSelection::new(5, 11),
+            "{platform:?}"
+        );
+        scene.mouse(PointerPhase::Up, fresh + Offset::new(0., 200.));
+    }
+}
+
+#[test]
+fn character_drag_crosses_three_labels_and_skips_disabled_text() {
+    use incular_widgets::{Column, SelectedContentRange, SelectionContainer};
+
+    let text = |label, key: &'static str| Widget::from(Text::new(label)).with_key(key);
+    let new = |disabled| {
+        let middle = text("Good, and you?", "middle");
+        let middle = if disabled {
+            SelectionContainer::disabled(middle).into()
+        } else {
+            middle
+        };
+        ParagraphScene::new(
+            TextShortcutPlatform::Linux,
+            Column::new([
+                text("How are you?", "first"),
+                middle,
+                text("Fine, thank you.", "last"),
+            ]),
+        )
+    };
+    for disabled in [false, true] {
+        let mut scene = new(disabled);
+        let middle = if disabled {
+            "w are you?"
+        } else {
+            "w are you?Good,"
+        };
+        let last = if disabled {
+            "w are you?Fine, "
+        } else {
+            "w are you?Good, and you?Fine, "
+        };
+        assert_eq!(
+            scene.controller.registered_child_count(),
+            if disabled { 2 } else { 3 }
+        );
+        let middle_id = scene
+            .runtime
+            .tree()
+            .element_with_key(&"middle".into())
+            .unwrap();
+        assert_eq!(
+            scene.runtime.tree().is_selectable_text(middle_id),
+            !disabled
+        );
+        let start = scene.offset_of("first", 2);
+        scene.mouse(PointerPhase::Down, start);
+        for (label, byte, expected) in
+            [("first", 4, "w "), ("middle", 5, middle), ("last", 6, last)]
+        {
+            let point = scene.offset_of(label, byte);
+            scene.mouse(PointerPhase::Move, point);
+            assert_eq!(
+                scene.controller.selected_text(),
+                expected,
+                "disabled={disabled} at {label}"
+            );
+        }
+        scene.mouse(PointerPhase::Up, scene.offset_of("last", 6));
+    }
+
+    let mut scene = new(false);
+    let start = scene.offset_of("last", 10);
+    scene.mouse(PointerPhase::Down, start);
+    for (label, byte, extent, expected) in [
+        ("last", 4, 30, ", than"),
+        ("middle", 5, 17, " and you?Fine, than"),
+        ("first", 6, 6, "e you?Good, and you?Fine, than"),
+    ] {
+        let point = scene.offset_of(label, byte);
+        scene.mouse(PointerPhase::Move, point);
+        assert_eq!(scene.controller.selected_text(), expected, "at {label}");
+        assert_eq!(
+            scene.controller.selection().range,
+            Some(SelectedContentRange::new(36, extent))
+        );
+    }
+    scene.mouse(PointerPhase::Up, scene.offset_of("first", 6));
+}

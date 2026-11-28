@@ -4912,3 +4912,8 @@ packages/flutter/test/widgets/selectable_region_test.dart	3826	select all	paired
 packages/flutter/test/widgets/selectable_region_test.dart	2650	mouse shift + click holds the selection start in place and moves the end	paired-match	upstream-selectable-shift-click.md
 packages/flutter/test/widgets/selectable_region_test.dart	2721	mouse shift + click collapses the selection when it has not been initialized	paired-match	upstream-selectable-shift-click.md
 packages/flutter/test/widgets/selectable_region_test.dart	2761	collapsing selection should clear selection of all other selectables	paired-match	upstream-selectable-shift-click.md
+packages/flutter/test/widgets/selectable_region_test.dart	1792	mouse can select single text on desktop platforms	paired-match	upstream-selectable-character-drags.md
+packages/flutter/test/widgets/selectable_region_test.dart	1839	mouse can select single text on mobile platforms	paired-match	upstream-selectable-character-drags.md
+packages/flutter/test/widgets/selectable_region_test.dart	2603	mouse can select multiple widgets	paired-match	upstream-selectable-character-drags.md
+packages/flutter/test/widgets/selectable_region_test.dart	2815	mouse can work with disabled container	paired-match	upstream-selectable-character-drags.md
+packages/flutter/test/widgets/selectable_region_test.dart	2863	mouse can reverse selection	paired-match	upstream-selectable-character-drags.md
