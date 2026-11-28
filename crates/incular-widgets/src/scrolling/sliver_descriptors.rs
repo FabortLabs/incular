@@ -1099,7 +1099,8 @@ impl From<ShrinkWrappingViewport> for Widget {
             true,
             WidgetDefaults::DEFAULT.scroll_clip_behavior,
             DragStartBehavior::Start,
-            crate::gestures::HitTestBehavior::Opaque,
+            // The raw viewport has no self hit, unlike a Scrollable.
+            crate::gestures::HitTestBehavior::DeferToChild,
             Rc::new(SequenceViewportDelegate::new(render_slivers)),
         )
     }

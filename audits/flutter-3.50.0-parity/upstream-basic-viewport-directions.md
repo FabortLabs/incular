@@ -19,6 +19,24 @@ the mounted box's position; it is partial until that view is compared.
 Under the same loosened 800×600 centered constraint as pinned :648
 and :668, a leftward shrink-wrap with one 400-wide child measures
 400×600; a rightward one with 300 and 150-wide children measures
-450×600. Both use the original 200 starting scroll request. The
-empty shrink-wrapping diagnostic case ran only on Flutter. All nine
-focused native tests passed.
+450×600. Both use the original 200 starting scroll request.
+
+## Empty raw viewports pass input through
+
+The pinned no-child originals (:15 and :416) and the authored
+`empty_raw_viewport_hit_test.dart` passed. The authored reference stacks
+each raw viewport over an opaque tap target under 800×600 constraints.
+Both before and after replacing the zero offset with a fixed 900 px
+offset, that target receives the tap. The native fixture likewise
+mounts both real viewport types, verifies the exact layout size,
+replaces the controller, and dispatches touch down/up to the sibling.
+Under loose constraints, the expanding viewport still measures
+800×600; the shrink-wrapping viewport collapses only the main axis.
+
+Before the fix, the native raw ShrinkWrappingViewport could intercept
+an otherwise unclaimed point. It now defers to a child, like native
+Viewport and both Flutter render viewports. Scrollable-level hit policies
+are unchanged. Native tests covered all 11 cases in the viewport target.
+The Dart render diagnostic strings and the fixed-position offset object
+are distinct from native controller replacement and remain unpaired;
+the two originals are partial.

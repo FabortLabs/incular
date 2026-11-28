@@ -1,4 +1,4 @@
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{cell::{Cell, RefCell}, rc::Rc, time::Duration};
 
 use incular_config::{Axis, Constraints};
 use incular_core::{
@@ -7,7 +7,8 @@ use incular_core::{
 use incular_runtime::Runtime;
 use incular_widgets::{
     Center, Directionality, GestureDetector, HitTestBehavior, RawPointerEvent, ScrollController,
-    ShrinkWrappingViewport, SizedBox, Sliver, SliverToBoxAdapter, TextDirection, Viewport, Widget,
+    Positioned, ShrinkWrappingViewport, SizedBox, Sliver, SliverToBoxAdapter, Stack, TextDirection,
+    Viewport, Widget,
 };
 
 const VIEW: Size = Size {
@@ -180,5 +181,107 @@ fn a_shrink_wrapping_viewport_in_a_loosened_center_uses_the_children_sum() {
             tree.element_layout_size(viewport),
             Some(Size::new(expected_width, 600.))
         );
+    }
+}
+
+fn empty_viewport(shrink_wrap: bool, controller: ScrollController, taps: Rc<Cell<u8>>) -> Widget {
+    let viewport = if shrink_wrap {
+        Widget::from(ShrinkWrappingViewport::default().controller(controller))
+    } else {
+        Widget::from(Viewport::default().controller(controller))
+    }
+    .with_key("empty viewport");
+    let backdrop = Widget::from(
+        GestureDetector::new(SizedBox::expand())
+            .behavior(HitTestBehavior::Opaque)
+            .on_tap(move || taps.set(taps.get() + 1)),
+    ).with_key("backdrop");
+    let layers = Stack::new([Positioned::fill(backdrop), Positioned::fill(viewport)]);
+    Directionality::new(TextDirection::Ltr, layers).into()
+}
+
+#[test]
+fn empty_viewports_keep_tight_size_and_a_clear_hit_path_after_replacing_offset() {
+    for shrink_wrap in [false, true] {
+        let initial = ScrollController::new();
+        let replacement = ScrollController::new().with_initial_scroll_offset(900.);
+        let taps = Rc::new(Cell::new(0));
+        let mut runtime = Runtime::new(empty_viewport(shrink_wrap, initial.clone(), taps.clone())).unwrap();
+        frame(&mut runtime);
+        let viewport = runtime
+            .tree()
+            .element_with_key(&"empty viewport".into())
+            .unwrap();
+        assert_eq!(runtime.tree().element_layout_size(viewport), Some(VIEW));
+        assert_eq!(initial.viewport_extent(), 600.);
+        assert_eq!(initial.max_offset(), 0.);
+        assert_empty_viewport_hits_backdrop(&mut runtime, 1);
+        assert_eq!(taps.get(), 1);
+
+        runtime
+            .schedule_update(
+                runtime.tree().root().unwrap(),
+                empty_viewport(shrink_wrap, replacement.clone(), taps.clone()),
+            )
+            .unwrap();
+        frame(&mut runtime);
+        let tree = runtime.tree();
+        assert_eq!(
+            tree.element_with_key(&"empty viewport".into()),
+            Some(viewport)
+        );
+        assert_eq!(tree.element_layout_size(viewport), Some(VIEW));
+        assert!(!initial.has_clients());
+        assert!(replacement.has_clients());
+        assert_eq!(replacement.viewport_extent(), 600.);
+        assert_eq!(replacement.max_offset(), 0.);
+        assert_empty_viewport_hits_backdrop(&mut runtime, 2);
+        assert_eq!(taps.get(), 2);
+    }
+}
+
+#[test]
+fn empty_viewports_expand_or_collapse_only_the_loosened_main_axis() {
+    for (axis, shrink_axis_size) in [
+        (Axis::Vertical, Size::new(800., 0.)),
+        (Axis::Horizontal, Size::new(0., 600.)),
+    ] {
+        for shrink_wrap in [false, true] {
+            let viewport = if shrink_wrap {
+                Widget::from(ShrinkWrappingViewport::default().axis_direction(axis))
+            } else {
+                Widget::from(Viewport::default().axis_direction(axis))
+            }
+            .with_key("empty viewport");
+            let mut runtime = Runtime::new(Center::new(viewport).into()).unwrap();
+            frame(&mut runtime);
+            let tree = runtime.tree();
+            let viewport = tree.element_with_key(&"empty viewport".into()).unwrap();
+            assert_eq!(
+                tree.element_layout_size(viewport),
+                Some(if shrink_wrap { shrink_axis_size } else { VIEW }),
+            );
+            assert_ne!(
+                tree.hit_test(Offset::new(400., 300.)),
+                tree.render_id(viewport),
+                "empty raw viewport should not claim its rectangle"
+            );
+        }
+    }
+}
+
+fn assert_empty_viewport_hits_backdrop(runtime: &mut Runtime, pointer: u64) {
+    let point = Offset::new(100., 100.);
+    let tree = runtime.tree();
+    let backdrop = tree.element_with_key(&"backdrop".into()).unwrap();
+    assert_eq!(tree.hit_test(point), tree.render_id(backdrop));
+    let now = Instant::now();
+    for (phase, buttons, time) in [
+        (PointerPhase::Down, PRIMARY_POINTER_BUTTON, now),
+        (PointerPhase::Up, 0, now + Duration::from_millis(1)),
+    ] {
+        runtime.handle_raw_pointer_event(RawPointerEvent::new(
+            pointer, 1, PointerDeviceKind::Touch, buttons, point, phase, time,
+        ));
     }
 }
