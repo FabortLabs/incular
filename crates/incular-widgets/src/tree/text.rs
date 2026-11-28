@@ -144,8 +144,17 @@ impl TextFieldRender {
         match self.fixed_scroll_offset {
             Some(offset) if self.multiline => Offset::new(0., offset),
             Some(offset) => Offset::new(offset, 0.),
-            None => Offset::new(x, y),
+            None => match &self.scroll_controller {
+                Some(controller) if self.multiline => Offset::new(0., controller.offset()),
+                Some(controller) => Offset::new(controller.offset(), 0.),
+                None => Offset::new(x, y),
+            },
         }
+    }
+
+    pub(in crate::tree) fn implicit_scroll_enabled(&self) -> bool {
+        self.allow_implicit_caret_scrolling
+            && self.scroll_physics.is_none_or(|physics| physics.allows_implicit_scrolling())
     }
 }
 
@@ -857,6 +866,7 @@ impl WidgetTree {
             return false;
         }
         let moved = spec.allow_implicit_caret_scrolling
+            && spec.scroll_physics.is_none_or(|physics| physics.allows_implicit_scrolling())
             && self.scroll_text_field_to_position(id, offset, affinity);
         let outer_moved = self.editable_local_caret_rect(id, offset, affinity).is_some_and(|rect| {
             crate::Scrollable::show_on_screen(self, id, crate::ShowOnScreen::new().rect(rect)) != 0
@@ -898,28 +908,57 @@ impl WidgetTree {
                 editable_horizontal_max_scroll(field, &layout, available),
             )
         });
-        let state = self.text_field_state_live_mut(render);
-        let (before_x, before_y) = (state.scroll_x, state.scroll_y);
+        let state = self.text_field_state_live(render);
+        let mut target = field.scroll_offset(state.scroll_x, state.scroll_y);
         if multiline {
-            if caret_y < state.scroll_y {
-                state.scroll_y = caret_y;
-            } else if caret_y + caret_height - state.scroll_y > viewport {
-                state.scroll_y = caret_y + caret_height - viewport;
+            if caret_y < target.y {
+                target.y = caret_y;
+            } else if caret_y + caret_height - target.y > viewport {
+                target.y = caret_y + caret_height - viewport;
             }
         } else if let Some((cursor_width, max)) = horizontal {
-            state.scroll_x = reveal_horizontal_caret(state.scroll_x, caret, cursor_width, available)
+            target.x = reveal_horizontal_caret(target.x, caret, cursor_width, available)
                 .clamp(0., max);
-        } else if caret - state.scroll_x > available {
-            state.scroll_x = caret - available;
-        } else if caret < state.scroll_x {
-            state.scroll_x = caret;
+        } else if caret - target.x > available {
+            target.x = caret - available;
+        } else if caret < target.x {
+            target.x = caret;
         }
-        let changed = state.scroll_x != before_x || state.scroll_y != before_y;
+        self.update_editor_scroll(render, target)
+    }
+
+    /// Commits an explicit scroll request for either the private position
+    /// or the live supplied controller. Do not mutate an unattached or
+    /// replacement owner's position when the widget has not yet laid out.
+    fn update_editor_scroll(&mut self, render: RenderObjectId, target: Offset) -> bool {
+        let RenderKind::TextField(field) =
+            self.render_live(render, "mounted editable").object.kind()
+        else {
+            return false;
+        };
+        let changed = if let Some(scroll) = field.scroll_controller.clone() {
+            if !self.element_for_render(render)
+                .is_some_and(|element| self.viewport_lease_live(element, &scroll))
+            {
+                return false;
+            }
+            let offset = if field.multiline { target.y } else { target.x };
+            let offset = offset.clamp(scroll.min_offset(), scroll.max_offset());
+            // Do not replace an active scroll when nothing actually moves.
+            scroll.offset() != offset && scroll.jump_to(offset)
+        } else {
+            let state = self.text_field_state_live_mut(render);
+            let changed = state.scroll_x != target.x || state.scroll_y != target.y;
+            state.scroll_x = target.x;
+            state.scroll_y = target.y;
+            changed
+        };
         if changed {
             self.mark_render_paint(render);
         }
         changed
     }
+
     /// Flutter's `EditableTextState._scroll` for a page `ScrollIntent`: a
     /// single-line field jumps to its maximum scroll extent; a multiline one
     /// scrolls by 0.8 of its viewport (`ScrollAction`'s page increment)
@@ -941,20 +980,22 @@ impl WidgetTree {
             return false;
         };
         let size = node.size;
-        let (target_x, target_y) = if field.multiline {
+        let state = self.text_field_state_live(render);
+        let mut target = field.scroll_offset(state.scroll_x, state.scroll_y);
+        if field.multiline {
             let viewport = (size.height - field.content_padding.vertical()).max(0.);
             let max = editable_vertical_max_scroll(&layout, viewport);
             if max == 0. {
                 return false;
             }
             let increment = 0.8 * viewport;
-            let current = self.text_field_state_live(render).scroll_y;
-            let target = if forward {
+            let current = target.y;
+            let page = if forward {
                 current + increment
             } else {
                 current - increment
             };
-            (None, Some(target.clamp(0., max)))
+            target.y = page.clamp(0., max);
         } else {
             let available = (size.width - field.content_padding.horizontal()).max(0.);
             let max = if field.text_direction == TextDirection::Ltr {
@@ -975,21 +1016,9 @@ impl WidgetTree {
                     0.
                 }
             };
-            (Some(max), None)
-        };
-        let state = self.text_field_state_live_mut(render);
-        let (before_x, before_y) = (state.scroll_x, state.scroll_y);
-        if let Some(x) = target_x {
-            state.scroll_x = x;
+            target.x = max;
         }
-        if let Some(y) = target_y {
-            state.scroll_y = y;
-        }
-        let changed = state.scroll_x != before_x || state.scroll_y != before_y;
-        if changed {
-            self.mark_render_paint(render);
-        }
-        changed
+        self.update_editor_scroll(render, target)
     }
     /// The editor's maximum scroll extent in content pixels, after layout.
     /// Limited-line editors use the full wrapped document height, not the
@@ -1033,7 +1062,11 @@ impl WidgetTree {
         let RenderKind::TextField(field) = node.object.kind() else {
             return None;
         };
-        (field.fixed_scroll_offset.is_none() && self.editable_max_scroll_extent(id)? > 0.)
+        (field.fixed_scroll_offset.is_none()
+            && self.editable_max_scroll_extent(id)? > 0.
+            && field.scroll_physics.is_none_or(|physics| {
+                physics.scrollability != incular_scroll::Scrollability::Never
+            }))
             .then_some(if field.multiline { Axis::Vertical } else { Axis::Horizontal })
     }
 
@@ -1059,15 +1092,16 @@ impl WidgetTree {
         let Some(maximum) = self.editable_max_scroll_extent(id) else {
             return false;
         };
-        let state = self.text_field_state_live_mut(render);
-        let offset = if axis.is_vertical() { &mut state.scroll_y } else { &mut state.scroll_x };
-        let next = (*offset + delta).clamp(0., maximum);
-        if *offset == next {
+        let RenderKind::TextField(field) =
+            self.render_live(render, "mounted editable").object.kind()
+        else {
             return false;
-        }
-        *offset = next;
-        self.mark_render_paint(render);
-        true
+        };
+        let state = self.text_field_state_live(render);
+        let mut target = field.scroll_offset(state.scroll_x, state.scroll_y);
+        let offset = if axis.is_vertical() { &mut target.y } else { &mut target.x };
+        *offset = (*offset + delta).clamp(0., maximum);
+        self.update_editor_scroll(render, target)
     }
 
     /// The text field's current scroll offsets in content pixels.

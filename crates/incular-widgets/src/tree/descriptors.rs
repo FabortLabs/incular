@@ -1209,6 +1209,8 @@ pub struct EditableText {
     clip_behavior: incular_config::Clip,
     drag_start_behavior: incular_core::DragStartBehavior,
     fixed_scroll_offset: Option<f32>,
+    scroll_controller: Option<incular_scroll::ScrollController>,
+    scroll_physics: Option<incular_scroll::ScrollPhysics>,
     allow_implicit_caret_scrolling: bool,
     on_editing_complete: Option<Rc<dyn Fn()>>,
     on_submit: Option<Rc<dyn Fn(String)>>,
@@ -1306,6 +1308,8 @@ impl EditableText {
             clip_behavior: incular_config::Clip::HardEdge,
             drag_start_behavior: incular_core::DragStartBehavior::Start,
             fixed_scroll_offset: None,
+            scroll_controller: None,
+            scroll_physics: None,
             allow_implicit_caret_scrolling: true,
             on_editing_complete: None,
             on_submit: None,
@@ -1383,6 +1387,35 @@ impl EditableText {
 
     /// Binds the editor directly to an application-owned keyboard focus node.
     /// The node survives rebuilds when the application reuses the handle.
+    /// Supplies the controller for this editable's own viewport, rather
+    /// than for an enclosing scroll view. Changing it keeps the mounted
+    /// editor and moves its existing position to the new controller.
+    #[must_use]
+    pub fn scroll_controller(
+        mut self,
+        controller: impl Into<Option<incular_scroll::ScrollController>>,
+    ) -> Self {
+        self.scroll_controller = controller.into();
+        self
+    }
+
+    #[must_use]
+    pub fn get_scroll_controller(&self) -> Option<&incular_scroll::ScrollController> {
+        self.scroll_controller.as_ref()
+    }
+
+    /// Overrides the physics of the editable viewport.
+    #[must_use]
+    pub fn scroll_physics(mut self, physics: incular_scroll::ScrollPhysics) -> Self {
+        self.scroll_physics = Some(physics);
+        self
+    }
+
+    #[must_use]
+    pub const fn get_scroll_physics(&self) -> Option<incular_scroll::ScrollPhysics> {
+        self.scroll_physics
+    }
+
     /// Controls automatic scroll-to-caret in this editor's own viewport.
     /// Explicit scroll commands and the enclosing viewports keep their
     /// independent scrolling policies. Enabled by default.
@@ -2379,6 +2412,8 @@ impl From<EditableText> for Widget {
             clip_behavior: value.clip_behavior,
             drag_start_behavior: value.drag_start_behavior,
             fixed_scroll_offset: value.fixed_scroll_offset,
+            scroll_controller: value.scroll_controller,
+            scroll_physics: value.scroll_physics,
             allow_implicit_caret_scrolling: value.allow_implicit_caret_scrolling,
             on_editing_complete: value.on_editing_complete,
             on_submit: value.on_submit,

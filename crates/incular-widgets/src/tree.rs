@@ -658,6 +658,8 @@ pub struct TextFieldRender {
     pub(crate) content_padding: incular_config::EdgeInsets,
     pub(crate) clip_behavior: incular_config::Clip,
     pub(crate) fixed_scroll_offset: Option<f32>,
+    pub(crate) scroll_controller: Option<incular_scroll::ScrollController>,
+    pub(crate) scroll_physics: Option<incular_scroll::ScrollPhysics>,
     pub(crate) allow_implicit_caret_scrolling: bool,
     pub(crate) multiline: bool,
     pub(crate) min_lines: Option<usize>,
@@ -1669,6 +1671,7 @@ pub struct WidgetTree {
     /// (listeners belong to torn-down context), not a universal Rust
     /// rule. Handles owned by other trees can never sit in this map.
     scroll_attachments: FastHashMap<ElementId, Vec<MetricAttachment>>,
+    pending_editable_scroll_reveals: Vec<(RenderObjectId, ScrollController, u64, f32)>,
     /// Storage subscriptions for viewports addressed by ancestor keys.
     scroll_storage: FastHashMap<ElementId, ScrollNotificationSubscription>,
     /// Pointer, gesture, drag and scroll-interaction state.

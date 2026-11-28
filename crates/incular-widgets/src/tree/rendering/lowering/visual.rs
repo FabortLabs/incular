@@ -266,6 +266,8 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
                 content_padding: spec.content_padding,
                 clip_behavior: spec.clip_behavior,
                 fixed_scroll_offset: spec.fixed_scroll_offset,
+                scroll_controller: spec.scroll_controller.clone(),
+                scroll_physics: spec.scroll_physics,
                 allow_implicit_caret_scrolling: spec.allow_implicit_caret_scrolling,
                 multiline: spec.multiline,
                 min_lines: spec.min_lines,

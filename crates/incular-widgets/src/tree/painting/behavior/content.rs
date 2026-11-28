@@ -199,7 +199,7 @@ impl WidgetTree {
                 // In a read-only field, mounting or simply gaining focus
                 // does not reveal the pre-existing selection. A subsequent
                 // change within the focused field can still reveal it.
-                let reveal = field.allow_implicit_caret_scrolling
+                let reveal = field.implicit_scroll_enabled()
                     && revealed != Some(reveal_key)
                     && controller.selection_if_set().is_some()
                     && (!field.read_only || (focused && revealed.is_some_and(|old| old.2)));
@@ -233,17 +233,21 @@ impl WidgetTree {
                                     available,
                                 );
                             }
-                            active_scroll_x = active_scroll_x.clamp(
-                                0.,
-                                editable_horizontal_max_scroll(field, &layout, available),
-                            );
+                            if reveal || field.scroll_controller.is_none() {
+                                active_scroll_x = active_scroll_x.clamp(
+                                    0.,
+                                    editable_horizontal_max_scroll(field, &layout, available),
+                                );
+                            }
                         } else {
                             if reveal && caret - active_scroll_x > available {
                                 active_scroll_x = caret - available;
                             } else if reveal && caret < active_scroll_x {
                                 active_scroll_x = caret;
                             }
-                            if matches!(field.text_align, TextAlign::Start | TextAlign::End) {
+                            if (reveal || field.scroll_controller.is_none())
+                                && matches!(field.text_align, TextAlign::Start | TextAlign::End)
+                            {
                                 // RTL overflow can have a negative line origin.
                                 let (left, right) = layout.lines().fold(
                                     (f32::INFINITY, f32::NEG_INFINITY),
@@ -259,7 +263,7 @@ impl WidgetTree {
                                 } else {
                                     0.
                                 };
-                            } else {
+                            } else if field.scroll_controller.is_none() {
                                 active_scroll_x = active_scroll_x.max(0.);
                             }
                         }
@@ -277,8 +281,10 @@ impl WidgetTree {
                         } else if reveal && caret_y + caret_height - active_scroll_y > viewport {
                             active_scroll_y = caret_y + caret_height - viewport;
                         }
-                        active_scroll_y = active_scroll_y
-                            .clamp(0., editable_vertical_max_scroll(&layout, viewport));
+                        if reveal || field.scroll_controller.is_none() {
+                            active_scroll_y = active_scroll_y
+                                .clamp(0., editable_vertical_max_scroll(&layout, viewport));
+                        }
                     }
                     let clip = editable_content_clip(
                         field,
@@ -549,6 +555,14 @@ impl WidgetTree {
                         rrect: RRect::uniform(rect, radius),
                         border,
                     });
+                }
+                if reveal && has_layout && let Some(scroll) = &field.scroll_controller {
+                    let target = if multiline { active_scroll_y } else { active_scroll_x };
+                    if target != scroll.offset() {
+                        self.pending_editable_scroll_reveals.push((
+                            id, scroll.clone(), scroll.revision(), target,
+                        ));
+                    }
                 }
                 let state = self.text_field_state_live_mut(id);
                 match (state.editable_paint.as_deref_mut(), painter_recording) {

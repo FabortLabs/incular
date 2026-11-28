@@ -781,6 +781,8 @@ impl PartialEq for TextFieldSpec {
             && self.clip_behavior == other.clip_behavior
             && self.drag_start_behavior == other.drag_start_behavior
             && self.fixed_scroll_offset == other.fixed_scroll_offset
+            && self.scroll_controller == other.scroll_controller
+            && self.scroll_physics == other.scroll_physics
             && self.allow_implicit_caret_scrolling == other.allow_implicit_caret_scrolling
             && self.multiline == other.multiline
             && self.min_lines == other.min_lines

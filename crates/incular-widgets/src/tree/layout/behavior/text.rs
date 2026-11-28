@@ -127,6 +127,66 @@ impl WidgetTree {
         .strut(strut)
     }
 
+    /// Publishes the editor viewport's metrics and moves its position to the
+    /// incoming controller without using that controller's initial offset.
+    fn sync_editable_scroll_position(
+        &mut self,
+        render: RenderObjectId,
+        field: &TextFieldRender,
+        content: f32,
+        viewport: f32,
+    ) -> Result<(), TreeError> {
+        let Some(element) = self.element_for_render(render) else {
+            return Ok(());
+        };
+        let multiline = field.multiline;
+        let axis = if multiline { Axis::Vertical } else { Axis::Horizontal };
+        let old_controller = self.scroll_attachments.get(&element)
+            .and_then(|leases| leases.first())
+            .map(|lease| lease.controller().clone());
+        let previous = old_controller.as_ref().map_or_else(
+            || {
+                let state = self.text_field_state_live(render);
+                if multiline { state.scroll_y } else { state.scroll_x }
+            },
+            ScrollController::offset,
+        );
+        if let Some(scroll) = &field.scroll_controller {
+            let handoff = (old_controller.as_ref() != Some(scroll)
+                && self.render_live(render, "mounted editable").constraints.is_some())
+                .then_some(incular_scroll::ViewportPositionHandoff::Pixels(previous));
+            self.claim_scroll_viewport(element, scroll, None)?;
+            let physics = field.scroll_physics.unwrap_or_else(|| {
+                self.elements.get(element.0)
+                    .and_then(|node| node.render_context.read_shared::<crate::ScrollBehavior>())
+                    .map_or_else(
+                        || crate::ScrollBehavior::default().get_scroll_physics(),
+                        |behavior| behavior.get_scroll_physics(),
+                    )
+            });
+            self.publish_scroll_extents(
+                Some(element),
+                scroll,
+                ViewportMetricsUpdate::with_axis(content, viewport, axis, false, physics)
+                    .with_position_handoff(handoff),
+            );
+        } else if old_controller.is_some() {
+            self.scroll_storage.remove(&element);
+            if let Some(leases) = self.scroll_attachments.remove(&element) {
+                for lease in leases {
+                    lease.detach();
+                }
+            }
+            let state = self.text_field_state_live_mut(render);
+            if multiline {
+                state.scroll_y = previous;
+            } else {
+                state.scroll_x = previous;
+            }
+        }
+        Ok(())
+    }
+
     fn sync_inline_children(
         &mut self,
         id: RenderObjectId,
@@ -452,6 +512,25 @@ impl WidgetTree {
                     width,
                     intrinsic_height.max(minimum_height),
                 ));
+                if field.scroll_controller.is_some()
+                    || self.element_for_render(id)
+                        .is_some_and(|element| self.scroll_attachments.contains_key(&element))
+                {
+                    let viewport = if multiline {
+                        (size.height - content_padding.vertical()).max(0.)
+                    } else {
+                        (size.width - content_padding.horizontal()).max(0.)
+                    };
+                    let content = if multiline {
+                        metrics.size.height
+                    } else {
+                        let width = layout.as_ref()
+                            .and_then(|layout| layout.lines.first())
+                            .map_or(0., |line| line.width);
+                        width + crate::tree::text::editable_caret_margin(field)
+                    };
+                    self.sync_editable_scroll_position(id, field, content, viewport)?;
+                }
                 let (revision, visual_revision) = controller.revisions();
                 {
                     let state = self.text_field_state_live_mut(id);

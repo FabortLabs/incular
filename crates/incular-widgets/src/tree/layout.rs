@@ -307,9 +307,25 @@ impl WidgetTree {
             self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
         }
     }
-    /// Synchronizes the retained semantic arena after layout/compositor state
-    /// is valid. Non-semantic layout widgets merge their descendants into the
-    /// closest meaningful semantic ancestor.
+    /// Whether a controlled editor needs to paint an externally set offset.
+    #[doc(hidden)]
+    pub fn has_unpainted_editable_scroll(&self) -> bool {
+        self.scroll_attachments.keys().any(|id| {
+            let Some(node) = self.render_id(*id).and_then(|render| self.renders.get(render.0)) else {
+                return false;
+            };
+            let (RenderKind::TextField(field), Some(state)) =
+                (node.object.kind(), node.text_field_state())
+            else {
+                return false;
+            };
+            field.fixed_scroll_offset.is_none()
+                && field.scroll_controller.is_some()
+                && field.scroll_offset(state.scroll_x, state.scroll_y)
+                    != Offset::new(state.scroll_x, state.scroll_y)
+        })
+    }
+
     pub(super) fn refresh_text_fields(&mut self) {
         let pending: Vec<(RenderObjectId, DirtyFlags, bool)> = self
             .tracked
@@ -338,9 +354,13 @@ impl WidgetTree {
                 let selection_changed = field.spell_check_selection_color.is_some()
                     && state.spell_selection_visible
                         != self.text_field_spell_check_menu_visible(*id);
+                let scroll_changed = field.fixed_scroll_offset.is_none()
+                    && field.scroll_controller.is_some()
+                    && field.scroll_offset(state.scroll_x, state.scroll_y)
+                        != Offset::new(state.scroll_x, state.scroll_y);
                 let dirty = if layout_changed {
                     DirtyFlags::LAYOUT | DirtyFlags::PAINT
-                } else if selection_changed {
+                } else if selection_changed || scroll_changed {
                     DirtyFlags::PAINT
                 } else {
                     return None;

@@ -570,6 +570,8 @@ pub struct TextFieldSpec {
     pub(crate) clip_behavior: incular_config::Clip,
     pub(crate) drag_start_behavior: incular_core::DragStartBehavior,
     pub(crate) fixed_scroll_offset: Option<f32>,
+    pub(crate) scroll_controller: Option<incular_scroll::ScrollController>,
+    pub(crate) scroll_physics: Option<incular_scroll::ScrollPhysics>,
     pub(crate) allow_implicit_caret_scrolling: bool,
     pub(crate) on_editing_complete: Option<Rc<dyn Fn()>>,
     pub(crate) on_submit: Option<Rc<dyn Fn(String)>>,

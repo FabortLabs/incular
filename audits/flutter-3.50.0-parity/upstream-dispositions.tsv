@@ -4083,7 +4083,7 @@ packages/flutter/test/widgets/editable_text_test.dart	930	onAppPrivateCommand do
 packages/flutter/test/widgets/editable_text_test.dart	13957	Should have no effect on an empty and non-focused field	paired-match	undo-history-comparisons.md
 packages/flutter/test/widgets/editable_text_test.dart	13977	Should have no effect on an empty and focused field	paired-match	undo-history-comparisons.md
 packages/flutter/test/widgets/editable_text_test.dart	14183	Initial value is recorded when an undo is received just after getting the focus	paired-match	undo-history-comparisons.md
-packages/flutter/test/widgets/editable_text_test.dart	9983	bringIntoView does nothing if the physics prohibits implicit scrolling	partial-match	upstream-editable-reveal.md
+packages/flutter/test/widgets/editable_text_test.dart	9983	bringIntoView does nothing if the physics prohibits implicit scrolling	paired-match	upstream-editable-reveal.md#supplied-editable-scroll-controller
 packages/flutter/test/widgets/mouse_region_test.dart	882	Callbacks aren't called during build	paired-match	upstream-mouse-tracker-callbacks.md
 packages/flutter/test/widgets/mouse_region_test.dart	930	MouseRegion activate/deactivate don't duplicate annotations	paired-match	upstream-mouse-tracker-callbacks.md
 packages/flutter/test/widgets/mouse_region_test.dart	1029	detects pointer enter with closure arguments	paired-match	upstream-mouse-tracker-callbacks.md
@@ -4871,3 +4871,5 @@ packages/flutter/test/widgets/editable_text_test.dart	12537	navigating multiline
 packages/flutter/test/widgets/editable_text_test.dart	12691	Mac's expand by line behavior on multiple lines	paired-match	upstream-editable-home-end.md#word-and-line-selection-shortcuts
 packages/flutter/test/widgets/editable_text_test.dart	12792	Mac's expand extent position	paired-match	upstream-editable-home-end.md#word-and-line-selection-shortcuts
 packages/flutter/test/widgets/editable_text_test.dart	12973	expanding selection to start/end single line	paired-match	upstream-editable-home-end.md#word-and-line-selection-shortcuts
+packages/flutter/test/widgets/editable_text_test.dart	9802	scrolling doesn't bounce	paired-match	upstream-editable-reveal.md#supplied-editable-scroll-controller
+packages/flutter/test/widgets/editable_text_test.dart	10033	can change scroll controller	paired-match	upstream-editable-reveal.md#supplied-editable-scroll-controller

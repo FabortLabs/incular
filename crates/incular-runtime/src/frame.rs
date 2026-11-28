@@ -2179,6 +2179,7 @@ impl Runtime {
             || self.tree.has_pending_application_fonts()
             || self.tree.has_pending_system_fonts()
             || self.tree.has_pending_scroll_animations()
+            || self.tree.has_unpainted_editable_scroll()
             || self.tree.has_pending_preview_error_cards()
             || self
                 .next_frame_deadline()

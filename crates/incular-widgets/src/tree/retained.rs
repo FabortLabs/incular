@@ -71,6 +71,7 @@ impl WidgetTree {
             next_action: 1,
             pending_handlers: Vec::new(),
             scroll_attachments: FastHashMap::default(),
+            pending_editable_scroll_reveals: Vec::new(),
             scroll_storage: FastHashMap::default(),
             input: InputState::default(),
             haptic_feedback_handler: None,

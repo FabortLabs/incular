@@ -375,7 +375,7 @@ impl WidgetTree {
 
     #[must_use]
     pub fn paint(&mut self) -> DisplayList {
-        let _phase_guard = self.guard_phase_root(FramePhase::Paint);
+        let phase_guard = self.guard_phase_root(FramePhase::Paint);
         self.flush_sliver_reclips();
         self.flush_custom_painter_repaints();
         self.flush_proxy_repaints();
@@ -416,6 +416,20 @@ impl WidgetTree {
                 size,
             );
         }
+        // Position listeners may change widgets. Release the paint phase
+        // before notifying them of an automatic caret reveal, and discard
+        // any proposal superseded by a newer owner or position revision.
+        drop(phase_guard);
+        let mut reveals = std::mem::take(&mut self.pending_editable_scroll_reveals);
+        for (render, scroll, revision, target) in reveals.drain(..) {
+            if scroll.revision() == revision
+                && self.element_for_render(render)
+                    .is_some_and(|element| self.viewport_lease_live(element, &scroll))
+            {
+                scroll.reveal_at(target);
+            }
+        }
+        self.pending_editable_scroll_reveals = reveals;
         output
     }
     /// Repaints the shared paint region containing a non-painting proxy.
