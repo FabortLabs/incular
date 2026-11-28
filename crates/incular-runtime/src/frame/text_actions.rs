@@ -867,11 +867,8 @@ impl Runtime {
                 })
             };
             self.selectable_keyboard_edge = next;
-            if next.is_some()
-                && let Some(notifier) = self.tree.selectable_region_status_notifier(target)
-            {
-                notifier.mark_changing();
-                notifier.finalize();
+            if next.is_some() {
+                self.notify_selectable_region_completed(target);
             }
         }
         Some(true)
@@ -932,10 +929,7 @@ impl Runtime {
                     _ => false,
                 };
             }
-            SelectAll => {
-                self.selectable_keyboard_edge = None;
-                return self.tree.selectable_text_select_all(label);
-            },
+            SelectAll => return self.select_all_in_selectable_region(label),
             ExtendByCharacter { forward, collapse } => {
                 if !selection.is_collapsed() && collapse {
                     TextSelection::collapsed(if forward {

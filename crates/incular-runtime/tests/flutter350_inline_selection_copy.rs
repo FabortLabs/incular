@@ -2172,3 +2172,125 @@ fn clearing_the_mounted_selection_region_retires_every_fragment() {
     assert!(scene.controller.selected_content().is_none());
     assert!(!scene.runtime.clear_selectable_region_selection(region));
 }
+
+fn touch_long_press(scene: &mut ParagraphScene, target: Offset) {
+    use incular_core::PointerDeviceKind::Touch;
+    use std::time::Duration;
+
+    scene.pointer(Touch, PointerPhase::Down, target);
+    scene.now += Duration::from_millis(484);
+    scene.frame();
+    scene.pointer(Touch, PointerPhase::Up, target);
+    scene.frame();
+}
+
+#[test]
+fn escape_dismisses_the_selection_toolbar_without_losing_the_word() {
+    use incular_text::TextSelection;
+    use incular_widgets::{SelectableRegion, SizedBox};
+
+    let region = SelectableRegion::new(
+        Widget::from(Text::new("How are you?")).with_key("text"),
+    )
+    .context_menu_builder(|_, _| Widget::from(SizedBox::shrink()).with_key("toolbar"));
+    let mut scene = ParagraphScene::new(TextShortcutPlatform::Android, region);
+    let point = scene.offset_of("text", 6);
+    touch_long_press(&mut scene, point);
+    assert_eq!(paragraph_selections(&scene, "text"), [TextSelection::new(4, 7)]);
+    let toolbar = || incular_widgets::internal::Key::from("toolbar");
+    assert!(scene.runtime.tree().element_with_key(&toolbar()).is_some());
+    let event = KeyboardEvent::key_down(KeyboardKey::Named(NamedKey::Escape), Code::Escape);
+    let _ = scene.runtime.handle_input(InputEvent::Key(event));
+    scene.frame();
+    assert!(scene.runtime.tree().element_with_key(&toolbar()).is_none());
+    assert_eq!(paragraph_selections(&scene, "text"), [TextSelection::new(4, 7)]);
+}
+
+#[test]
+fn selection_toolbar_buttons_copy_or_select_all_from_actual_taps() {
+    use incular_config::TargetPlatform;
+    use incular_text::TextSelection;
+    use incular_core::{Color, PointerDeviceKind::Touch};
+    use incular_widgets::{
+        Column, ContextMenuButtonType as ButtonType, GestureDetector, HitTestBehavior, SelectableRegion,
+    };
+
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Ios,
+        TargetPlatform::Linux,
+        TargetPlatform::MacOs,
+        TargetPlatform::Windows,
+    ] {
+        for action in ["copy", "select_all"] {
+            let label = |key: &'static str, text| {
+                Widget::from(Text::new(text).style(TextStyle::new().font_size(48.))).with_key(key)
+            };
+            let region = SelectableRegion::new(Column::new([
+                label("first", "How are you?"),
+                label("second", "Good, and you?"),
+                label("third", "Fine, thank you."),
+            ]))
+            .context_menu_builder(|_, menu| {
+                Column::new(menu.button_items.iter().filter_map(|item| {
+                    let name = match item.button_type() {
+                        ButtonType::Copy => "copy",
+                        ButtonType::SelectAll => "select_all",
+                        _ => return None,
+                    };
+                    let item = item.clone();
+                    Some(Widget::from(
+                        GestureDetector::new(Widget::box_(Size::new(120., 40.), Color::TRANSPARENT))
+                            .behavior(HitTestBehavior::Opaque)
+                            .on_tap(move || item.press()),
+                    ).with_key(name))
+                })).into()
+            });
+            let mut scene = ParagraphScene::new(TextShortcutPlatform::Linux, region);
+            scene.runtime.set_text_target_platform(platform);
+            let selected = scene.offset_of("third", 7);
+            touch_long_press(&mut scene, selected);
+            assert_eq!(paragraph_selections(&scene, "third"), [TextSelection::new(6, 11)]);
+            let tree = scene.runtime.tree();
+            let button = tree.element_with_key(&action.into()).unwrap();
+            let rect = tree.element_bounds(button).unwrap();
+            let point = rect.origin + Offset::new(rect.size.width / 2., rect.size.height / 2.);
+            scene.pointer(Touch, PointerPhase::Down, point);
+            scene.frame();
+            scene.pointer(Touch, PointerPhase::Up, point);
+            scene.frame();
+            let mut application = incular_runtime::Application::from_runtime(scene.runtime, |_| {});
+            application.process_runtime_work_at(scene.now);
+            scene.runtime = application.into_runtime();
+            scene.frame();
+
+            if action == "copy" {
+                let clipboard = scene.runtime
+                    .read_clipboard(TransferReadRequest::format(TransferFormat::PlainText))
+                    .expect("Copy button must write plain text");
+                assert_eq!(clipboard.plain_text_value().unwrap().as_deref(), Some("thank"));
+                if matches!(platform, TargetPlatform::Android | TargetPlatform::Fuchsia) {
+                    for key in ["first", "second", "third"] {
+                        assert!(paragraph_selections(&scene, key).is_empty(), "{platform:?} {key}");
+                    }
+                } else {
+                    assert_eq!(paragraph_selections(&scene, "third"), [TextSelection::new(6, 11)]);
+                }
+            } else {
+                for (key, extent) in [("first", 12), ("second", 14), ("third", 16)] {
+                    assert_eq!(paragraph_selections(&scene, key), [TextSelection::new(0, extent)]);
+                }
+                let mobile = matches!(
+                    platform,
+                    TargetPlatform::Android | TargetPlatform::Fuchsia | TargetPlatform::Ios
+                );
+                assert_eq!(
+                    scene.runtime.tree().element_with_key(&"select_all".into()).is_some(),
+                    mobile,
+                    "{platform:?}"
+                );
+            }
+        }
+    }
+}

@@ -233,7 +233,7 @@ impl Runtime {
             }
         }
         if let Some(menu) = menu {
-            let items = self.selectable_text_context_menu_items(label);
+            let items = self.selectable_text_context_menu_items(label, position);
             menu.show(TextSelectionToolbarAnchors::at(position), items);
         }
         self.frame_requested = true;
@@ -245,6 +245,7 @@ impl Runtime {
     fn selectable_text_context_menu_items(
         &mut self,
         label: ElementId,
+        position: Offset,
     ) -> Vec<ContextMenuButtonItem> {
         let can_copy = self
             .tree
@@ -269,6 +270,14 @@ impl Runtime {
                             && !text.is_empty()
                         {
                             runtime.clipboard.set_text(text);
+                            // Flutter's Android and Fuchsia toolbar Copy
+                            // clears the region; the keyboard Copy does not.
+                            if runtime.text_shortcut_platform == TextShortcutPlatform::Android
+                                && let Some(region) = runtime.tree.selectable_text_region(label)
+                            {
+                                runtime.clear_selectable_region_selection(region);
+                                runtime.notify_selectable_region_completed(label);
+                            }
                         }
                         runtime.frame_requested = true;
                     });
@@ -292,7 +301,14 @@ impl Runtime {
                 ContextMenuButtonType::SelectAll,
                 move || {
                     dispatcher.dispatch(move |runtime: &mut Runtime| {
-                        runtime.tree.selectable_text_select_all(label);
+                        if runtime.select_all_in_selectable_region(label)
+                            && !runtime.is_desktop_text_platform()
+                        {
+                            // Mobile retains the toolbar after Select All;
+                            // the desktop action leaves it dismissed.
+                            runtime.set_focus(Some(label));
+                            runtime.show_selectable_touch_menu(label, position);
+                        }
                         runtime.frame_requested = true;
                     });
                 },
@@ -822,6 +838,25 @@ pub(super) struct SelectableMouseTapRun {
 }
 
 impl Runtime {
+    pub(super) fn notify_selectable_region_completed(&self, label: ElementId) {
+        if let Some(notifier) = self.tree.selectable_region_status_notifier(label) {
+            notifier.mark_changing();
+            notifier.finalize();
+        }
+    }
+
+    pub(super) fn select_all_in_selectable_region(&mut self, target: ElementId) -> bool {
+        let Some(region) = self.tree.selectable_keyboard_region(target) else {
+            return self.tree.selectable_text_select_all(target);
+        };
+        self.clear_selectable_region_selection(region);
+        let selected = self.tree.selectable_text_select_all(region);
+        if selected {
+            self.notify_selectable_region_completed(region);
+        }
+        selected
+    }
+
     /// Clears the live selection of a mounted region, including the
     /// retained paragraph ranges and any pointer movement still editing them.
     /// Pass the region's element, not a child paragraph or editable field.
@@ -2092,7 +2127,7 @@ impl Runtime {
 
     fn show_selectable_touch_menu(&mut self, label: ElementId, position: Offset) {
         if let Some(menu) = self.tree.selectable_text_context_menu(label) {
-            let items = self.selectable_text_context_menu_items(label);
+            let items = self.selectable_text_context_menu_items(label, position);
             menu.show(TextSelectionToolbarAnchors::at(position), items);
         }
     }

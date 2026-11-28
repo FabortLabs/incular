@@ -5045,8 +5045,7 @@ impl Runtime {
                 }
                 let handled = match intent {
                     crate::text_shortcuts::TextIntent::SelectAll => {
-                        self.selectable_keyboard_edge = None;
-                        self.tree.selectable_text_select_all(focused)
+                        self.select_all_in_selectable_region(focused)
                     }
                     crate::text_shortcuts::TextIntent::Copy => {
                         if let Some(text) = self.tree.selectable_text_selected_text(focused)

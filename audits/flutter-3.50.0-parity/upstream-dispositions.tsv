@@ -4948,3 +4948,6 @@ packages/flutter/test/widgets/selectable_region_test.dart	6324	onSelectionChange
 packages/flutter/test/widgets/selectable_region_test.dart	5512	Ensure SelectableRegion does not affect the layout of its children	paired-match	upstream-selectable-region-layout.md
 packages/flutter/test/widgets/selectable_region_test.dart	5540	SelectableRegion preserves constraints from parent rather than loosening them	paired-match	upstream-selectable-region-layout.md
 packages/flutter/test/widgets/selectable_region_test.dart	5819	can clear selection through SelectableRegionState	paired-match	upstream-selectable-programmatic-clear.md
+packages/flutter/test/widgets/selectable_region_test.dart	4636	can select all from toolbar	paired-match	upstream-selectable-toolbar-commands.md
+packages/flutter/test/widgets/selectable_region_test.dart	4680	can copy from toolbar	paired-match	upstream-selectable-toolbar-commands.md
+packages/flutter/test/widgets/selectable_region_test.dart	5468	can hide context menu with DismissIntent	paired-match	upstream-selectable-toolbar-commands.md
