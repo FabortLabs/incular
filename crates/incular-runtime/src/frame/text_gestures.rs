@@ -795,6 +795,135 @@ fn previous_word(text: &str, offset: usize) -> Option<(usize, usize)> {
     None
 }
 
+#[derive(Clone, Copy)]
+enum SelectableMouseUnit {
+    Word(incular_text::TextSelection),
+    Paragraph(incular_text::TextSelection),
+}
+
+/// A mouse click series is local to the selection region and input device,
+/// not tied to the first text box when the pointer crosses into another.
+#[derive(Clone, Copy)]
+pub(super) struct SelectableMouseTapRun {
+    area: ElementId,
+    anchor: ElementId,
+    device: u64,
+    down: Offset,
+    last_up: Option<Instant>,
+    count: u32,
+    unit: Option<SelectableMouseUnit>,
+    dragged: bool,
+}
+
+impl Runtime {
+    pub(super) fn selectable_text_primary_down(
+        &mut self,
+        label: ElementId,
+        position: Offset,
+        kind: PointerDeviceKind,
+        device: u64,
+    ) -> bool {
+        use incular_widgets::internal::gesture_constants::{DOUBLE_TAP_SLOP, DOUBLE_TAP_TIMEOUT};
+        let area = if kind == PointerDeviceKind::Mouse {
+            self.tree.selectable_text_region(label)
+        } else {
+            None
+        };
+        let Some(area) = area else {
+            return self
+                .tree
+                .selectable_text_set_selection(label, position, false);
+        };
+        let now = self.input_now();
+        let count = self
+            .selectable_mouse_taps
+            .filter(|run| {
+                let delta = position - run.down;
+                run.area == area
+                    && run.device == device
+                    && run
+                        .last_up
+                        .is_some_and(|up| now.saturating_duration_since(up) <= DOUBLE_TAP_TIMEOUT)
+                    && delta.x.hypot(delta.y) <= DOUBLE_TAP_SLOP
+            })
+            .map_or(1, |run| run.count.saturating_add(1));
+        let effective = match self.text_shortcut_platform {
+            TextShortcutPlatform::Linux | TextShortcutPlatform::Android => 1 + (count - 1) % 3,
+            _ => count.min(3),
+        };
+        let unit = match effective {
+            2 => self
+                .tree
+                .selectable_text_select_word_at(label, position)
+                .map(SelectableMouseUnit::Word),
+            3 => self
+                .tree
+                .selectable_text_select_paragraph_at(label, position)
+                .map(SelectableMouseUnit::Paragraph),
+            _ => None,
+        };
+        self.selectable_mouse_taps = Some(SelectableMouseTapRun {
+            area,
+            anchor: label,
+            device,
+            down: position,
+            last_up: None,
+            count,
+            unit,
+            dragged: false,
+        });
+        unit.is_some()
+            || self
+                .tree
+                .selectable_text_set_selection(label, position, false)
+    }
+
+    pub(super) fn selectable_text_primary_drag(
+        &mut self,
+        current: ElementId,
+        target: Option<ElementId>,
+        position: Offset,
+    ) -> Option<ElementId> {
+        if let Some(run) = self.selectable_mouse_taps.as_mut() {
+            let delta = position - run.down;
+            run.dragged |= delta.x.hypot(delta.y) > PRECISE_POINTER_HIT_SLOP;
+            if let Some(unit) = run.unit {
+                if !run.dragged {
+                    return None;
+                }
+                return match unit {
+                    SelectableMouseUnit::Word(word) => self
+                        .tree
+                        .selectable_text_extend_word_drag(run.anchor, word, target, position),
+                    SelectableMouseUnit::Paragraph(paragraph) => {
+                        self.tree.selectable_text_extend_paragraph_drag(
+                            run.anchor, paragraph, target, position,
+                        )
+                    }
+                };
+            }
+        }
+        self.tree
+            .selectable_text_extend_pointer_drag(current, target, position)
+    }
+
+    pub(super) fn selectable_text_primary_up(&mut self, position: Offset, kind: PointerDeviceKind) {
+        let now = self.input_now();
+        let Some(run) = self.selectable_mouse_taps.as_mut() else {
+            return;
+        };
+        let delta = position - run.down;
+        if kind != PointerDeviceKind::Mouse
+            || run.dragged
+            || delta.x.hypot(delta.y) > PRECISE_POINTER_HIT_SLOP
+        {
+            self.selectable_mouse_taps = None;
+        } else {
+            run.last_up = Some(now);
+        }
+    }
+}
+
 /// A run of consecutive primary taps on one field and the drag that follows
 /// the latest press.
 #[derive(Clone, Copy, Debug)]

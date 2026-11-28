@@ -362,6 +362,7 @@ pub struct Runtime {
     /// builder) cannot move the active text input client on Down.
     pending_mobile_text_touch: Option<text_gestures::PendingMobileTextTouch>,
     pub(crate) captured_selectable_text: Option<ElementId>,
+    selectable_mouse_taps: Option<text_gestures::SelectableMouseTapRun>,
     pub(crate) secondary_text_press: Option<text_gestures::SecondaryTextPress>,
     /// `SelectableRegionState._lastSecondaryTapDownPosition`.
     pub(crate) last_selectable_secondary: Option<Offset>,
@@ -669,6 +670,7 @@ impl Runtime {
             captured_text_field: None,
             pending_mobile_text_touch: None,
             captured_selectable_text: None,
+            selectable_mouse_taps: None,
             secondary_text_press: None,
             last_selectable_secondary: None,
             text_taps: None,
@@ -1445,6 +1447,7 @@ impl Runtime {
         self.pending_packet_cancels = None;
         self.captured_text_field = None;
         self.captured_selectable_text = None;
+        self.selectable_mouse_taps = None;
         self.hovered_button = None;
         self.pressed_button = None;
         self.legacy_pointer = None;
@@ -1505,6 +1508,7 @@ impl Runtime {
         self.text_input_caret_rect = None;
         self.captured_text_field = None;
         self.captured_selectable_text = None;
+        self.selectable_mouse_taps = None;
         self.hovered_button = None;
         self.pressed_button = None;
     }
@@ -3148,7 +3152,7 @@ impl Runtime {
                 if let Some(label) = self
                     .captured_selectable_text
                     .filter(|_| !long_press_owns_move)
-                    && let Some(target) = self.tree.selectable_text_extend_pointer_drag(
+                    && let Some(target) = self.selectable_text_primary_drag(
                         label,
                         selectable_target,
                         position,
@@ -3164,6 +3168,9 @@ impl Runtime {
                 target.map(|(element, action)| EventTarget { element, action })
             }
             PointerPhase::Down => {
+                if selectable_target.is_none() || kind != PointerDeviceKind::Mouse {
+                    self.selectable_mouse_taps = None;
+                }
                 // Long press follows the pointer kind: touch and stylus only on
                 // selectable text (`_kLongPressSelectionDevices`), any device
                 // on text fields.
@@ -3185,10 +3192,7 @@ impl Runtime {
                 if let Some(label) = selectable_target {
                     self.set_focus(Some(label));
                     self.captured_selectable_text = Some(label);
-                    if self
-                        .tree
-                        .selectable_text_set_selection(label, position, false)
-                    {
+                    if self.selectable_text_primary_down(label, position, kind, device) {
                         if touch {
                             self.text_long_press_begin(
                                 text_gestures::LongPressTarget::Label(label),
@@ -3385,7 +3389,9 @@ impl Runtime {
                 if self.captured_text_field.take().is_some() {
                     self.text_field_primary_up(position, kind, was_long_press);
                 }
-                self.captured_selectable_text = None;
+                if self.captured_selectable_text.take().is_some() {
+                    self.selectable_text_primary_up(position, kind);
+                }
                 let pressed = self.pressed_button.take();
                 let valid = pressed
                     .zip(target)
@@ -3417,6 +3423,7 @@ impl Runtime {
                 self.cancel_text_handle_drag();
                 self.finish_editable_scroll_drag();
                 self.captured_selectable_text = None;
+                self.selectable_mouse_taps = None;
                 if let Some(element) = self.pressed_button.take() {
                     let _ = self
                         .tree
@@ -3628,6 +3635,9 @@ impl Runtime {
             self.cancel_text_handle_drag();
         }
         self.focused = next;
+        if next.is_none() {
+            self.selectable_mouse_taps = None;
+        }
         self.focused_selection_overlay_ready.set(false);
         self.primary_focus_node = next_node;
         let focus_policy = self.sync_focused_selection_lease();
@@ -3784,6 +3794,7 @@ impl Runtime {
             !self.tree.is_selectable_text(label) || !self.tree.can_request_focus(label)
         }) {
             self.captured_selectable_text = None;
+            self.selectable_mouse_taps = None;
         }
         // A GlobalKey can move into a layout builder even after it was
         // detached during rebuild. Keep the old focus path until layout

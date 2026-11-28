@@ -4899,3 +4899,10 @@ packages/flutter/test/widgets/text_test.dart	567	semantics can handle all widget
 packages/flutter/test/widgets/text_test.dart	615	semantics can handle widget spans with explicit semantics node	paired-match	upstream-inline-paragraph-label-order.md
 packages/flutter/test/widgets/text_test.dart	1768	Mouse hovering over selectable Text uses SystemMouseCursor.text	paired-match	upstream-selectable-paragraph-cursor.md
 packages/flutter/test/widgets/text_test.dart	1832	Mouse hovering over selectable Text uses default selection style mouse cursor	paired-match	upstream-selectable-paragraph-cursor.md
+packages/flutter/test/widgets/selectable_region_test.dart	1124	selection is not cleared when app loses focus on desktop	paired-match	upstream-selectable-mouse-granularity.md
+packages/flutter/test/widgets/selectable_region_test.dart	1970	mouse can select word-by-word on double click drag	paired-match	upstream-selectable-mouse-granularity.md
+packages/flutter/test/widgets/selectable_region_test.dart	2039	mouse can select multiple widgets on double click drag	paired-match	upstream-selectable-mouse-granularity.md
+packages/flutter/test/widgets/selectable_region_test.dart	2094	mouse can select multiple widgets on double click drag and return to origin word	paired-match	upstream-selectable-mouse-granularity.md
+packages/flutter/test/widgets/selectable_region_test.dart	2162	mouse can reverse selection across multiple widgets on double click drag	paired-match	upstream-selectable-mouse-granularity.md
+packages/flutter/test/widgets/selectable_region_test.dart	2216	mouse can select paragraph-by-paragraph on triple click drag	paired-match	upstream-selectable-mouse-granularity.md
+packages/flutter/test/widgets/selectable_region_test.dart	3640	can copy a selection made with the mouse	paired-match	upstream-selectable-mouse-granularity.md

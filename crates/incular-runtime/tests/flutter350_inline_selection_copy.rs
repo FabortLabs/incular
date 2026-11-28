@@ -61,6 +61,341 @@ fn copy_select_all_interleaves_inline_widget_text_in_the_paragraph() {
     assert_eq!(controller.selected_text(), EXPECTED);
     assert_eq!(
         controller.selection().range,
-        Some(incular_widgets::SelectedContentRange::new(0, EXPECTED.len())),
+        Some(incular_widgets::SelectedContentRange::new(
+            0,
+            EXPECTED.len()
+        )),
     );
+}
+
+struct ParagraphScene {
+    runtime: Runtime,
+    controller: SelectionAreaController,
+    now: incular_core::time::Instant,
+}
+
+impl ParagraphScene {
+    fn new(platform: TextShortcutPlatform, content: impl Into<Widget>) -> Self {
+        let controller = SelectionAreaController::new();
+        let mut runtime = Runtime::new(Widget::selection_area(
+            controller.clone(),
+            Directionality::new(TextDirection::Ltr, content).into(),
+        ))
+        .unwrap();
+        runtime.set_text_shortcut_platform(platform);
+        runtime.set_clipboard(Box::<MemoryClipboard>::default());
+        let mut scene = Self {
+            runtime,
+            controller,
+            now: incular_core::time::Instant::now(),
+        };
+        scene.frame();
+        scene
+    }
+
+    fn frame(&mut self) {
+        self.now += std::time::Duration::from_millis(16);
+        self.runtime
+            .run_frame_at(Constraints::tight(Size::new(800., 600.)), self.now)
+            .unwrap();
+    }
+
+    fn offset_of(&self, key: &str, byte: usize) -> Offset {
+        let tree = self.runtime.tree();
+        let element = tree.element_with_key(&key.into()).unwrap();
+        let rect = tree.element_bounds(element).unwrap();
+        let layout = tree.text_layout(tree.render_id(element).unwrap()).unwrap();
+        let line = layout
+            .lines
+            .iter()
+            .find(|line| line.start < byte && byte <= line.end)
+            .unwrap();
+        let [(_, right)] = line.selection_spans(line.start, byte)[..] else {
+            panic!("fixture must shape the supplied range on one left-to-right line");
+        };
+        let point = rect.origin + Offset::new(right, line.top + line.height / 2.);
+        assert_eq!(tree.selectable_text_position_at(element, point), Some(byte));
+        point
+    }
+
+    fn finish_click(&mut self, point: Offset) {
+        self.mouse(PointerPhase::Down, point);
+        self.frame();
+        self.mouse(PointerPhase::Up, point);
+        self.frame();
+    }
+
+    fn selection_of(&self, key: &str) -> incular_text::TextSelection {
+        let tree = self.runtime.tree();
+        let id = tree.element_with_key(&key.into()).unwrap();
+        tree.selectable_text_editing_value(id).unwrap().1
+    }
+
+    fn mouse(&mut self, phase: PointerPhase, position: Offset) {
+        self.now += std::time::Duration::from_millis(6);
+        let _ = self.runtime.handle_input_at(
+            InputEvent::PointerWithMetadata {
+                pointer: 1,
+                device: 1,
+                kind: incular_core::PointerDeviceKind::Mouse,
+                buttons: u32::from(phase != PointerPhase::Up),
+                button: match phase {
+                    PointerPhase::Down | PointerPhase::Up => Some(1),
+                    _ => None,
+                },
+                sample: Default::default(),
+                phase,
+                position,
+            },
+            self.now,
+        );
+    }
+}
+
+#[test]
+fn double_click_selection_survives_desktop_application_focus_loss() {
+    use incular_platform::{PlatformEvent, PlatformLifecycle};
+    use incular_text::TextSelection;
+    use incular_widgets::SelectedContentRange;
+
+    for platform in [
+        TextShortcutPlatform::Linux,
+        TextShortcutPlatform::MacOs,
+        TextShortcutPlatform::Windows,
+    ] {
+        let text = Widget::from(Text::new("How are you")).with_key("main");
+        let mut scene = ParagraphScene::new(platform, Align::new(Alignment::CENTER, text));
+        let lifecycle = |scene: &mut ParagraphScene, state| {
+            let _ = scene
+                .runtime
+                .handle_platform_event(PlatformEvent::Lifecycle(state));
+            scene.frame();
+        };
+        lifecycle(&mut scene, PlatformLifecycle::Active);
+        let point = scene.offset_of("main", 2);
+        let id = scene
+            .runtime
+            .tree()
+            .element_with_key(&"main".into())
+            .unwrap();
+        scene.mouse(PointerPhase::Down, point);
+        scene.frame();
+        scene.mouse(PointerPhase::Up, point);
+        scene.frame();
+        scene.mouse(PointerPhase::Down, point);
+        scene.frame();
+        let selected = TextSelection::new(0, 3);
+        let check = |scene: &ParagraphScene| {
+            assert_eq!(
+                scene
+                    .runtime
+                    .tree()
+                    .selectable_text_editing_value(id)
+                    .unwrap()
+                    .1,
+                selected,
+                "{platform:?}"
+            );
+            assert_eq!(scene.controller.selected_text(), "How", "{platform:?}");
+            assert_eq!(
+                scene.controller.selection().range,
+                Some(SelectedContentRange::new(0, 3))
+            );
+        };
+        check(&scene);
+        scene.mouse(PointerPhase::Up, point);
+        scene.frame();
+        check(&scene);
+        assert_eq!(scene.runtime.focused_element(), Some(id));
+        lifecycle(&mut scene, PlatformLifecycle::Inactive);
+        assert_eq!(scene.runtime.focused_element(), None);
+        check(&scene);
+        lifecycle(&mut scene, PlatformLifecycle::Active);
+        assert_eq!(scene.runtime.focused_element(), Some(id));
+        check(&scene);
+    }
+}
+
+#[test]
+fn native_mouse_drag_copy_preserves_partial_endpoints_across_three_paragraphs() {
+    use incular_widgets::Column;
+
+    use incular_config::TargetPlatform;
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Windows,
+        TargetPlatform::Linux,
+    ] {
+        let text = |label, key: &'static str| Widget::from(Text::new(label)).with_key(key);
+        let mut scene = ParagraphScene::new(
+            TextShortcutPlatform::Linux,
+            Column::new([
+                text("How are you?", "first"),
+                text("Good, and you?", "middle"),
+                text("Fine, thank you.", "last"),
+            ]),
+        );
+        scene.runtime.set_text_target_platform(platform);
+        let from = scene.offset_of("first", 2);
+        let to = scene.offset_of("last", 6);
+        scene.mouse(PointerPhase::Down, from);
+        scene.frame();
+        scene.mouse(PointerPhase::Move, to);
+        scene.mouse(PointerPhase::Up, to);
+
+        let mut copy =
+            KeyboardEvent::key_down(KeyboardKey::Named(NamedKey::Unidentified), Code::KeyC);
+        copy.modifiers = Modifiers::CONTROL;
+        let _ = scene
+            .runtime
+            .handle_input_at(InputEvent::Key(copy), scene.now);
+        let transfer = scene
+            .runtime
+            .read_clipboard(TransferReadRequest::format(TransferFormat::PlainText))
+            .expect("ctrl+C sent the selection to the clipboard");
+        let expected = "w are you?Good, and you?Fine, ";
+        assert_eq!(
+            transfer.plain_text_value().unwrap().as_deref(),
+            Some(expected),
+            "{platform:?}"
+        );
+        assert_eq!(scene.controller.selected_text(), expected);
+    }
+}
+
+#[test]
+fn a_double_click_drags_by_words_on_one_paragraph_and_resets_after_movement() {
+    use incular_text::TextSelection;
+
+    let label = Widget::from(Text::new("How are you")).with_key("line");
+    let mut scene = ParagraphScene::new(
+        TextShortcutPlatform::Linux,
+        Align::new(Alignment::CENTER, label),
+    );
+    let point = scene.offset_of("line", 2);
+    scene.finish_click(point);
+    scene.mouse(PointerPhase::Down, point);
+    assert_eq!(scene.selection_of("line"), TextSelection::new(0, 3));
+    for (at, extent) in [(3, 4), (4, 7), (7, 8), (8, 11), (1, 3)] {
+        let position = scene.offset_of("line", at);
+        scene.mouse(PointerPhase::Move, position);
+        assert_eq!(
+            scene.selection_of("line"),
+            TextSelection::new(0, extent),
+            "at {at}"
+        );
+    }
+    scene.mouse(PointerPhase::Up, scene.offset_of("line", 1));
+    let center = scene.offset_of("line", 5);
+    scene.finish_click(center);
+    assert_eq!(scene.selection_of("line"), TextSelection::collapsed(5));
+    scene.now += std::time::Duration::from_millis(300);
+    scene.finish_click(center);
+    scene.mouse(PointerPhase::Down, center);
+    assert_eq!(scene.selection_of("line"), TextSelection::new(4, 7));
+    let outside = center + Offset::new(0., 200.);
+    scene.mouse(PointerPhase::Move, outside);
+    assert_eq!(scene.selection_of("line"), TextSelection::new(4, 11));
+    scene.mouse(PointerPhase::Up, outside);
+}
+
+#[test]
+fn triple_click_drag_uses_logical_paragraphs_not_visual_wrap_boundaries() {
+    use incular_text::TextSelection;
+
+    const TEXT: &str = concat!(
+        "Hello world this is some long piece of text ",
+        "that will represent a long paragraph, when triple clicking this block ",
+        "of text all of it will be selected.\n",
+        "This will be the start of a new line. When triple clicking this block ",
+        "of text all of it should be selected."
+    );
+    let label = Widget::from(Text::new(TEXT)).with_key("main");
+    let mut scene = ParagraphScene::new(
+        TextShortcutPlatform::Linux,
+        Align::new(Alignment::CENTER, label),
+    );
+    let point = scene.offset_of("main", 2);
+    scene.finish_click(point);
+    scene.finish_click(point);
+    scene.mouse(PointerPhase::Down, point);
+    assert_eq!(scene.selection_of("main"), TextSelection::new(0, 150));
+    for (at, extent) in [(155, 257), (170, 257), (1, 150)] {
+        let pos = scene.offset_of("main", at);
+        scene.mouse(PointerPhase::Move, pos);
+        assert_eq!(
+            scene.selection_of("main"),
+            TextSelection::new(0, extent),
+            "at {at}"
+        );
+    }
+    scene.mouse(PointerPhase::Up, scene.offset_of("main", 1));
+    scene.now += std::time::Duration::from_millis(300);
+    let next = scene.offset_of("main", 151);
+    scene.finish_click(next);
+    assert_eq!(scene.selection_of("main"), TextSelection::collapsed(151));
+    scene.now += std::time::Duration::from_millis(300);
+    scene.finish_click(next);
+    scene.finish_click(next);
+    scene.mouse(PointerPhase::Down, next);
+    assert_eq!(scene.selection_of("main"), TextSelection::new(150, 257));
+    let outside = scene.offset_of("main", 5) + Offset::new(0., -200.);
+    scene.mouse(PointerPhase::Move, outside);
+    assert_eq!(scene.selection_of("main"), TextSelection::new(257, 0));
+    scene.mouse(PointerPhase::Up, outside);
+}
+
+#[test]
+fn double_click_drag_moves_by_whole_words_across_labels_and_clears_retired_ranges() {
+    let text = |label, key: &'static str| Widget::from(Text::new(label)).with_key(key);
+    let new = || {
+        ParagraphScene::new(
+            TextShortcutPlatform::Linux,
+            incular_widgets::Column::new([
+                text("How are you?", "first"),
+                text("Good, and you?", "middle"),
+                text("Fine, thank you.", "last"),
+            ]),
+        )
+    };
+    // Grow across three widgets, then shrink to the first widget again.
+    let mut scene = new();
+    let from = scene.offset_of("first", 2);
+    scene.finish_click(from);
+    scene.mouse(PointerPhase::Down, from);
+    assert_eq!(scene.controller.selected_text(), "How");
+    for (key, at, expected) in [
+        ("first", 4, "How are"),
+        ("middle", 5, "How are you?Good, "),
+        ("last", 6, "How are you?Good, and you?Fine, thank"),
+        ("middle", 5, "How are you?Good, "),
+        ("first", 4, "How are"),
+    ] {
+        let point = scene.offset_of(key, at);
+        scene.mouse(PointerPhase::Move, point);
+        assert_eq!(scene.controller.selected_text(), expected);
+    }
+    scene.mouse(PointerPhase::Up, scene.offset_of("first", 4));
+
+    let mut scene = new();
+    let from = scene.offset_of("last", 10);
+    scene.finish_click(from);
+    scene.mouse(PointerPhase::Down, from);
+    assert_eq!(scene.controller.selected_text(), "thank");
+    for (key, at, expected) in [
+        ("last", 4, ", thank"),
+        ("middle", 5, " and you?Fine, thank"),
+        ("first", 6, "are you?Good, and you?Fine, thank"),
+    ] {
+        let point = scene.offset_of(key, at);
+        scene.mouse(PointerPhase::Move, point);
+        assert_eq!(scene.controller.selected_text(), expected);
+    }
+    let range = scene.controller.selection().range.unwrap();
+    assert!(
+        range.start_offset > range.end_offset,
+        "the anchor must stay at the trailing edge"
+    );
+    scene.mouse(PointerPhase::Up, scene.offset_of("first", 6));
 }
