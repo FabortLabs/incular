@@ -102,3 +102,16 @@ updates with no owner and no events. After mounting two overlapping
 regions, the updated nonopaque region lets the lower region enter and
 delivers only its replacement enter/hover/exit handlers. The old
 closures never run. All ten focused native mouse-region regressions passed.
+
+## Explicit clip debug outlines
+
+Pinned cases at :942, :961, :979 and :997 passed. The native
+comparison mounts the four explicit clip proxies and records their
+actual debug display commands: one two-pixel stroke around the
+resolved local clip geometry and one magenta scissors glyph. It
+checks the 200×200 bounds, outside-corner geometry, repeated gradient
+stops, and command counts through default-disabled, enabled,
+`Clip.none`, restored clipping and disabled again. Incular uses
+one stroked path primitive for all four shapes. These are command
+recording comparisons, not GPU screenshots or nested-clip stacking
+comparisons.

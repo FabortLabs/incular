@@ -851,6 +851,12 @@ impl Runtime {
         self.frame_requested |= self.tree.set_debug_paint_focus_boxes(enabled);
     }
 
+    /// Enables Flutter-style outlines and scissors markers at active clips
+    /// in debug builds. They do not modify the retained child or its hits.
+    pub fn set_debug_paint_clip_shapes(&mut self, enabled: bool) {
+        self.frame_requested |= self.tree.set_debug_paint_clip_shapes(enabled);
+    }
+
     /// The view's allocated layout bounds in physical pixels. This is
     /// not the compositor's scene bounds: paint-only overflow does not
     /// enlarge the view itself.

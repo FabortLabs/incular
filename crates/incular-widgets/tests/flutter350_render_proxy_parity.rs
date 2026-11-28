@@ -437,3 +437,108 @@ fn a_repaint_boundary_records_only_painted_content_and_independent_image_dpr() {
             ))
     );
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn explicit_clip_diagnostics_draw_one_real_outline_and_label_only_when_clipping() {
+    use incular_rendering::{Brush, CornerRadii, Path, TileMode};
+    use incular_widgets::{ClipOval, ClipPath, ClipRRect, ClipRect};
+    use std::sync::Arc;
+
+    let mut path = Path::builder();
+    path.move_to(Offset::ZERO)
+        .line_to(Offset::new(200., 0.))
+        .line_to(Offset::new(200., 200.))
+        .close();
+    let triangle = Arc::new(path.build());
+    let size = Size::new(200., 200.);
+    let bounds = Rect::from_origin_size(Offset::ZERO, size);
+    let child = || SizedBox::square(200.);
+    for shape in 0..4 {
+        let build = |clip| -> Widget {
+            match shape {
+                0 => ClipRect::new(child()).clip_behavior(clip).into(),
+                1 => ClipRRect::new(CornerRadii::uniform(20.), child())
+                    .clip_behavior(clip)
+                    .into(),
+                2 => ClipOval::new(child()).clip_behavior(clip).into(),
+                _ => ClipPath::new(triangle.clone(), child())
+                    .clip_behavior(clip)
+                    .into(),
+            }
+        };
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(build(Clip::HardEdge)).unwrap();
+        tree.layout(Constraints::loose(Size::new(800., 600.)))
+            .unwrap();
+        let paint =
+            |tree: &mut WidgetTree, strokes, labels| {
+                let list = tree.paint();
+                let native_outlines: Vec<_> = list
+                    .commands()
+                    .iter()
+                    .filter_map(|command| match command {
+                        PaintCommand::StrokePath {
+                            path,
+                            brush: Brush::LinearGradient(gradient),
+                            stroke,
+                        } => {
+                            assert_eq!(stroke.width, 2.);
+                            assert_eq!(gradient.tile_mode, TileMode::Repeated);
+                            assert_eq!(
+                                gradient
+                                    .stops
+                                    .as_slice()
+                                    .iter()
+                                    .map(|stop| stop.offset)
+                                    .collect::<Vec<_>>(),
+                                [0.25, 0.25, 0.75, 0.75]
+                            );
+                            Some(path)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(native_outlines.len(), strokes);
+                for path in native_outlines {
+                    let actual = path.tight_bounds().unwrap();
+                    // Cubic ellipse extrema can show tiny floating-point residue at zero.
+                    for (a, b) in [
+                        (actual.origin.x, bounds.origin.x),
+                        (actual.origin.y, bounds.origin.y),
+                        (actual.size.width, bounds.size.width),
+                        (actual.size.height, bounds.size.height),
+                    ] {
+                        assert!((a - b).abs() < 0.0001, "{actual:?} != {bounds:?}");
+                    }
+                    if shape != 0 {
+                        assert!(
+                            !path.contains(
+                                Offset::new(1., 199.),
+                                incular_rendering::FillRule::NonZero
+                            )
+                        );
+                    }
+                }
+                assert_eq!(list.commands().iter().filter(|command| matches!(command,
+                PaintCommand::GlyphRun { color, .. } if *color == Color::rgba(255,0,255,255)
+            )).count(), labels);
+            };
+
+        paint(&mut tree, 0, 0);
+        assert!(tree.set_debug_paint_clip_shapes(true));
+        assert!(!tree.set_debug_paint_clip_shapes(true));
+        paint(&mut tree, 1, 1);
+
+        tree.update(root, build(Clip::None)).unwrap();
+        tree.layout(Constraints::loose(Size::new(800., 600.)))
+            .unwrap();
+        paint(&mut tree, 0, 0);
+        tree.update(root, build(Clip::HardEdge)).unwrap();
+        tree.layout(Constraints::loose(Size::new(800., 600.)))
+            .unwrap();
+        paint(&mut tree, 1, 1);
+        assert!(tree.set_debug_paint_clip_shapes(false));
+        paint(&mut tree, 0, 0);
+    }
+}

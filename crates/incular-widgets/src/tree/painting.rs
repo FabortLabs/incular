@@ -321,6 +321,20 @@ impl WidgetTree {
         false
     }
 
+    /// Toggles paint diagnostics for active explicit clip shapes. The
+    /// diagnostic outlines don't change hit testing or release rendering.
+    pub fn set_debug_paint_clip_shapes(&mut self, enabled: bool) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            std::mem::replace(&mut self.debug_paint_clip_shapes, enabled) != enabled
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            let _ = enabled;
+            false
+        }
+    }
+
     /// Records a painted RepaintBoundary for image rasterization. The
     /// default Flutter pixel ratio is 1, independent of the window scale.
     /// An unpainted, invalidated, or unmounted boundary has no recording.
@@ -373,6 +387,10 @@ impl WidgetTree {
             self.lifted_scene = Some((scene, lifted.clone()));
             lifted
         };
+        #[cfg(debug_assertions)]
+        if self.debug_paint_clip_shapes {
+            self.paint_debug_clip_shapes(&mut output);
+        }
         self.paint_semantics_debugger_overlay(&mut output);
         if !self.view_transitions.is_empty() {
             let size = self

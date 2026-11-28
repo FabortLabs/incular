@@ -4691,3 +4691,7 @@ packages/flutter/test/rendering/proxy_box_test.dart	258	RenderRepaintBoundary ca
 packages/flutter/test/painting/text_style_test.dart	305	TextStyle with text direction	paired-match	upstream-paragraph-style.md
 packages/flutter/test/painting/text_style_test.dart	606	TextStyle strut textScaler	paired-match	upstream-paragraph-style.md
 packages/flutter/test/rendering/proxy_box_test.dart	609	RenderMouseRegion can change properties when detached	paired-match	upstream-render-proxies.md#detached-mouse-annotation-updates
+packages/flutter/test/rendering/proxy_box_test.dart	942	RenderClipPath.debugPaintSize draws a path and a debug text when clipBehavior is not Clip.none	paired-match	upstream-render-proxies.md#explicit-clip-debug-outlines
+packages/flutter/test/rendering/proxy_box_test.dart	961	RenderClipRect.debugPaintSize draws a rect and a debug text when clipBehavior is not Clip.none	paired-match	upstream-render-proxies.md#explicit-clip-debug-outlines
+packages/flutter/test/rendering/proxy_box_test.dart	979	RenderClipRRect.debugPaintSize draws a rounded rect and a debug text when clipBehavior is not Clip.none	paired-match	upstream-render-proxies.md#explicit-clip-debug-outlines
+packages/flutter/test/rendering/proxy_box_test.dart	997	RenderClipOval.debugPaintSize draws a path and a debug text when clipBehavior is not Clip.none	paired-match	upstream-render-proxies.md#explicit-clip-debug-outlines

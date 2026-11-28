@@ -793,7 +793,7 @@ impl RenderLayers {
         }
     }
 
-    #[cfg(feature = "devtools")]
+    #[cfg(any(debug_assertions, feature = "devtools"))]
     pub(crate) fn clip(&self) -> Option<LayerId> {
         match self.attachment {
             LayerAttachment::Clip { clip, .. } => Some(clip),
