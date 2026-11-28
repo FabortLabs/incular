@@ -4794,3 +4794,14 @@ packages/flutter/test/widgets/actions_test.dart	1878	Make an overridable action 
 packages/flutter/test/widgets/actions_test.dart	2002	Override non-context overridable Actions with a ContextAction	paired-match	upstream-action-overrides.md
 packages/flutter/test/widgets/actions_test.dart	2066	Override a ContextAction with a regular Action	paired-match	upstream-action-overrides.md
 packages/flutter/test/widgets/actions_test.dart	1940	Overriding Actions can change the intent	paired-match	upstream-action-overrides.md#subscribed-lookups-and-delegated-intent-data
+packages/flutter/test/rendering/slivers_test.dart	56	RenderViewport basic test - down	partial-match	upstream-basic-viewport-directions.md
+packages/flutter/test/rendering/slivers_test.dart	213	RenderViewport basic test - up	paired-match	upstream-basic-viewport-directions.md
+packages/flutter/test/rendering/slivers_test.dart	274	RenderViewport basic test - right	partial-match	upstream-basic-viewport-directions.md
+packages/flutter/test/rendering/slivers_test.dart	358	RenderViewport basic test - left	paired-match	upstream-basic-viewport-directions.md
+packages/flutter/test/rendering/slivers_test.dart	416	RenderShrinkWrappingViewport basic test - no children	reference-ran-incular-open	upstream-basic-viewport-directions.md
+packages/flutter/test/rendering/slivers_test.dart	427	RenderShrinkWrappingViewport basic test - down	paired-match	upstream-basic-viewport-directions.md
+packages/flutter/test/rendering/slivers_test.dart	486	RenderShrinkWrappingViewport basic test - up	paired-match	upstream-basic-viewport-directions.md
+packages/flutter/test/rendering/slivers_test.dart	540	RenderShrinkWrappingViewport basic test - right	paired-match	upstream-basic-viewport-directions.md
+packages/flutter/test/rendering/slivers_test.dart	594	RenderShrinkWrappingViewport basic test - left	paired-match	upstream-basic-viewport-directions.md
+packages/flutter/test/rendering/slivers_test.dart	648	RenderShrinkWrappingViewport shrinkwrap test - 1 child	paired-match	upstream-basic-viewport-directions.md
+packages/flutter/test/rendering/slivers_test.dart	668	RenderShrinkWrappingViewport shrinkwrap test - 2 children	paired-match	upstream-basic-viewport-directions.md
