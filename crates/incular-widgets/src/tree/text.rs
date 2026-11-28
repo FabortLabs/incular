@@ -1950,6 +1950,22 @@ impl WidgetTree {
         self.selectable_text_select(id, selection).then_some(selection)
     }
 
+    /// Reports whether the local caret hit belongs to an active, noncollapsed
+    /// paragraph selection, including when other paragraphs own its endpoints.
+    #[doc(hidden)]
+    pub fn selectable_text_hit_is_selected(&self, id: ElementId, point: Offset) -> bool {
+        let Some((byte, affinity)) = self.selectable_text_affinity_position_at(id, point) else {
+            return false;
+        };
+        self.retained_paragraph_selections(id).into_iter().any(|selection| {
+            !selection.is_collapsed()
+                && (selection.start() < byte
+                    || (selection.start() == byte && affinity == TextAffinity::Downstream))
+                && (byte < selection.end()
+                    || (byte == selection.end() && affinity == TextAffinity::Upstream))
+        })
+    }
+
     pub(super) fn selectable_text_word_at(
         &self,
         id: ElementId,

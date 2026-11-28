@@ -208,14 +208,18 @@ impl Runtime {
                         .selectable_text_set_selection(label, position, false);
                 }
             }
-            TextShortcutPlatform::Ios => {
-                self.tree.selectable_text_select_word_at(label, position);
-            }
-            TextShortcutPlatform::MacOs => {
-                if previous == Some(position) && toolbar_visible {
+            TextShortcutPlatform::Ios | TextShortcutPlatform::MacOs => {
+                if self.text_shortcut_platform == TextShortcutPlatform::MacOs
+                    && previous == Some(position)
+                    && toolbar_visible
+                {
                     return hide(self);
                 }
-                self.tree.selectable_text_select_word_at(label, position);
+                // Flutter's paragraph ignores SelectWord inside an existing
+                // selection. The region then keeps its other child ranges.
+                if !self.tree.selectable_text_hit_is_selected(label, position) {
+                    self.tree.selectable_text_select_word_at(label, position);
+                }
             }
             TextShortcutPlatform::Linux => {
                 if toolbar_visible {

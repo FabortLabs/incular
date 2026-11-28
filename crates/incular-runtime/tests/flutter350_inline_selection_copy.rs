@@ -1332,7 +1332,7 @@ fn long_touch_drag_extends_across_paragraphs_by_whole_words() {
     }
 }
 
-fn macos_secondary_click(scene: &mut ParagraphScene, point: Offset) {
+fn secondary_mouse_click(scene: &mut ParagraphScene, point: Offset) {
     use incular_core::{PointerDeviceKind, SECONDARY_POINTER_BUTTON};
 
     for phase in [PointerPhase::Down, PointerPhase::Up] {
@@ -1383,7 +1383,7 @@ fn macos_secondary_select_word_targets_the_inline_paragraph() {
     let inner = tree.element_with_key(&"inner".into()).unwrap();
     let rect = tree.element_bounds(inner).unwrap();
     let point = rect.origin + Offset::new(rect.size.width * 0.5, rect.size.height * 0.5);
-    macos_secondary_click(&mut scene, point);
+    secondary_mouse_click(&mut scene, point);
     assert!(paragraph_selections(&scene, "outer").is_empty());
     assert_eq!(paragraph_selections(&scene, "inner"), [TextSelection::new(6, 9)]);
     assert_eq!(scene.controller.selected_text(), "and");
@@ -1421,17 +1421,129 @@ fn macos_secondary_select_word_handles_inert_and_selectable_inline_children() {
             let inner = tree.element_with_key(&"inner".into()).unwrap();
             let rect = tree.element_bounds(inner).unwrap();
             let point = rect.origin + Offset::new(rect.size.width * 0.5, rect.size.height * 0.5);
-            macos_secondary_click(&mut scene, point);
+            secondary_mouse_click(&mut scene, point);
         }
         // A UTF-8 object replacement character is three bytes, but the
         // upstream UTF-16 endpoint advances by one code unit for the span.
         let hello = PREFIX.len() + '\u{fffc}'.len_utf8();
         let point = scene.offset_of("outer", hello + 1);
-        macos_secondary_click(&mut scene, point);
+        secondary_mouse_click(&mut scene, point);
         assert_eq!(
             paragraph_selections(&scene, "outer"),
             [TextSelection::new(hello, hello + 5)]
         );
         assert_eq!(scene.controller.selected_text(), "Hello");
+    }
+}
+
+#[test]
+fn apple_secondary_click_preserves_an_active_cross_paragraph_selection() {
+    use incular_text::TextSelection;
+    use incular_widgets::{Column, ContextMenuButtonType as Button, SelectableRegion, SizedBox};
+    use std::{cell::RefCell, rc::Rc};
+
+    for platform in [TextShortcutPlatform::Ios, TextShortcutPlatform::MacOs] {
+        let menu_items = Rc::new(RefCell::new(Vec::new()));
+        let label = |key: &'static str, text| Widget::from(Text::new(text)).with_key(key);
+        let region = SelectableRegion::new(Column::new([
+            label("first", "How are you?"),
+            label("second", "Good, and you?"),
+            label("third", "Fine, thank you."),
+        ]))
+        .context_menu_builder({
+            let menu_items = Rc::clone(&menu_items);
+            move |_, menu| {
+                *menu_items.borrow_mut() =
+                    menu.button_items.iter().map(|item| item.button_type()).collect();
+                SizedBox::shrink().into()
+            }
+        });
+        let mut scene = ParagraphScene::new(platform, region);
+        let start = scene.offset_of("first", 2);
+        // A point inside "Fine," rather than a shape's line-end boundary.
+        let end = scene.offset_of("third", 5);
+        scene.mouse(PointerPhase::Down, start);
+        scene.mouse(PointerPhase::Move, end);
+        scene.mouse(PointerPhase::Up, end);
+        scene.frame();
+
+        let check = |scene: &ParagraphScene| {
+            for (key, base, extent) in [("first", 2, 12), ("second", 0, 14), ("third", 0, 5)] {
+                assert_eq!(
+                    paragraph_selections(scene, key),
+                    [TextSelection::new(base, extent)],
+                    "{platform:?} {key}"
+                );
+            }
+        };
+        check(&scene);
+        let point = scene.offset_of("second", 7);
+        secondary_mouse_click(&mut scene, point);
+        check(&scene);
+        assert!(menu_items.borrow().contains(&Button::Copy));
+        assert!(menu_items.borrow().contains(&Button::SelectAll));
+
+        // Clicking outside the active selection still starts a new word.
+        let point = scene.offset_of("third", 10);
+        secondary_mouse_click(&mut scene, point);
+        assert!(paragraph_selections(&scene, "first").is_empty());
+        assert!(paragraph_selections(&scene, "second").is_empty());
+        assert_eq!(paragraph_selections(&scene, "third"), [TextSelection::new(6, 11)]);
+    }
+}
+
+#[test]
+fn apple_secondary_click_selects_words_and_macos_toggles_at_the_same_point() {
+    use incular_text::TextSelection;
+    use incular_widgets::{ContextMenuButtonType as Button, SelectableRegion, SizedBox};
+    use std::{cell::RefCell, rc::Rc};
+
+    for platform in [TextShortcutPlatform::Ios, TextShortcutPlatform::MacOs] {
+        let menu_items = Rc::new(RefCell::new(Vec::new()));
+        let region = SelectableRegion::new(Align::new(
+            Alignment::CENTER,
+            Widget::from(Text::new("How are you")).with_key("text"),
+        ))
+        .context_menu_builder({
+            let menu_items = Rc::clone(&menu_items);
+            move |_, menu| {
+                *menu_items.borrow_mut() =
+                    menu.button_items.iter().map(|item| item.button_type()).collect();
+                Widget::from(SizedBox::shrink()).with_key("toolbar")
+            }
+        });
+        let mut scene = ParagraphScene::new(platform, region);
+        let toolbar = |scene: &ParagraphScene| {
+            scene.runtime.tree().element_with_key(&"toolbar".into()).is_some()
+        };
+        assert!(!toolbar(&scene));
+        let sequence = if platform == TextShortcutPlatform::MacOs {
+            vec![
+                (2, 0, 3, true),
+                (2, 0, 3, false),
+                (9, 8, 11, true),
+                (9, 8, 11, false),
+                (6, 4, 7, true),
+            ]
+        } else {
+            vec![(2, 0, 3, true), (6, 4, 7, true), (9, 8, 11, true)]
+        };
+        for (position, start, end, visible) in sequence {
+            let point = scene.offset_of("text", position);
+            secondary_mouse_click(&mut scene, point);
+            assert_eq!(
+                paragraph_selections(&scene, "text"),
+                [TextSelection::new(start, end)],
+                "{platform:?} {position}"
+            );
+            assert_eq!(toolbar(&scene), visible, "{platform:?} {position}");
+            assert!(menu_items.borrow().contains(&Button::Copy));
+            assert!(menu_items.borrow().contains(&Button::SelectAll));
+        }
+
+        let point = scene.offset_of("text", 1);
+        scene.finish_click(point);
+        assert_eq!(scene.selection_of("text"), TextSelection::collapsed(1));
+        assert!(!toolbar(&scene), "{platform:?}");
     }
 }

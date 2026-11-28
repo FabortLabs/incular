@@ -4932,3 +4932,6 @@ packages/flutter/test/widgets/selectable_region_test.dart	4037	select word event
 packages/flutter/test/widgets/selectable_region_test.dart	4080	select word event should not crash when its position is at an unselectable inline element	paired-match	upstream-selectable-inline-secondary.md
 packages/flutter/test/widgets/selectable_region_test.dart	4125	can select word when a selectables rect is completely inside of another selectables rect	paired-match	upstream-selectable-inline-secondary.md
 packages/flutter/test/widgets/selectable_region_test.dart	4171	can select word when selectable is broken up by an unselectable WidgetSpan	paired-match	upstream-selectable-inline-secondary.md
+packages/flutter/test/widgets/selectable_region_test.dart	3099	right-click mouse can select word at position on Apple platforms	paired-match	upstream-selectable-apple-secondary.md
+packages/flutter/test/widgets/selectable_region_test.dart	3186	right-click mouse on an active selection does not clear the selection in other selectables on Apple platforms	paired-match	upstream-selectable-apple-secondary.md
+packages/flutter/test/widgets/selectable_region_test.dart	3272	right-click mouse at the same position as previous right-click toggles the context menu on macOS	paired-match	upstream-selectable-apple-secondary.md
