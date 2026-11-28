@@ -4853,3 +4853,5 @@ packages/flutter/test/widgets/scrollable_test.dart	629	Scrolls horizontally when
 packages/flutter/test/widgets/scrollable_test.dart	652	Scroll axis is not flipped for trackpad	paired-match	upstream-scroll-wheel-axis-modifiers.md
 packages/flutter/test/widgets/scrollable_test.dart	675	Scrolls horizontally when custom key is pressed	paired-match	upstream-scroll-wheel-axis-modifiers.md
 packages/flutter/test/widgets/scrollable_test.dart	703	Still scrolls horizontally when other keys are pressed at the same time	paired-match	upstream-scroll-wheel-axis-modifiers.md
+packages/flutter/test/widgets/scrollable_test.dart	499	Engine is notified of ignored pointer signals (no scroll physics)	paired-match	upstream-scroll-wheel-platform-response.md
+packages/flutter/test/widgets/scrollable_test.dart	525	Engine is notified of accepted and rejected scroll events	paired-match	upstream-scroll-wheel-platform-response.md

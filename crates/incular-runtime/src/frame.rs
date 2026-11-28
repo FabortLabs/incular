@@ -2654,6 +2654,24 @@ impl Runtime {
         activity
     }
 
+    /// Delivers a discrete host scroll signal, invoking `respond` exactly
+    /// once with whether the host may apply its default action. Only a
+    /// claiming listener or scroll position suppresses that action.
+    pub fn handle_pointer_scroll_with_platform_response(
+        &mut self,
+        event: RawPointerEvent,
+        respond: impl FnOnce(bool),
+    ) -> bool {
+        let activity = self.tree.scroll_signal_with_keyboard_and_response(
+            event,
+            &self.hardware_keyboard,
+            self.keyboard_modifiers.shift(),
+            respond,
+        );
+        self.frame_requested |= activity;
+        activity
+    }
+
     fn handle_input_inner(&mut self, event: InputEvent) -> Option<EventTarget> {
         let (pointer, device, kind, buttons, button, sample, phase, position, metadata_rich) =
             match event {

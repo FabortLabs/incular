@@ -4471,10 +4471,23 @@ impl WidgetTree {
         state: &incular_core::HardwareKeyboardState,
         shift_hint: bool,
     ) -> bool {
+        self.scroll_signal_with_keyboard_and_response(event, state, shift_hint, |_| {})
+    }
+
+    /// Routes a physical scroll signal and reports whether the host may
+    /// apply its default action. A listener observing it is not a claim.
+    pub fn scroll_signal_with_keyboard_and_response(
+        &mut self,
+        event: crate::raw_input::RawPointerEvent,
+        state: &incular_core::HardwareKeyboardState,
+        shift_hint: bool,
+        respond: impl FnOnce(bool),
+    ) -> bool {
         let (claimed, observed) = self.route_pointer_scroll(
             event,
             WheelRouting::Signal(WheelAxes::Keyboard { state, shift_hint }),
         );
+        respond(!claimed);
         claimed || observed
     }
 
