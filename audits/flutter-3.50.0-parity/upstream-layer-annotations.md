@@ -106,14 +106,18 @@ and the nested front-to-back result `[3, 1, 2, 0]`. The tests assert both
 first and all matches where Flutter does, with controls checking adjacent
 stripes, trailing edges, and rounded corners.
 
-Four cases stay partial. Flutter can search an annotated layer directly
-while it remains mounted under another container (114, 325), and observe
-a new transform immediately after mutating that layer (144, 368). The
-native fixture verifies child-before-parent order when the queried layer
-is the published root, and a singular transform hides the annotation
-until the next flatten after resetting it. Incular's scene queries
-intentionally use the published frame; these tests do not prove an
-equivalent direct live subtree query.
+The four direct-layer originals (114, 144, 325, 368) pass with Incular's
+live subtree queries. The selected annotation still belongs to another
+container; hits visit its children before its own value without seeing
+neighboring subtrees. A singular transform produces no hit and a repaired
+transform becomes visible immediately, even before another flatten.
+The world-space scene queries still report the last published frame.
+Both paths use the same geometry and typed opacity rules.
+
+An authored control mounts a linked follower under a translated subtree.
+The live query converts published leader placement into the selected
+layer's parent coordinates and reports the exact local point within the
+annotation. All 40 focused native annotation tests passed.
 
 ### Reflected annotation boundaries
 

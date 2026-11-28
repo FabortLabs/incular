@@ -22,6 +22,9 @@ use std::{
     sync::Arc,
 };
 
+mod annotation_scene;
+use annotation_scene::AnnotationScene;
+
 /// Opaque retained compositor identity. It uses the core generational arena so
 /// an ID for a removed layer can never select a later, unrelated layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -451,54 +454,6 @@ pub struct AnnotationSearchOptions {
     pub opaque: bool,
 }
 
-struct AnnotationPlacement {
-    world_to_local: Transform,
-    region: Option<Rect>,
-    options: AnnotationSearchOptions,
-    clip: Option<usize>,
-    // Index in the temporary pre-order site list; its value is the
-    // post-order index of the next enclosing annotation to check.
-    parent_site: Option<usize>,
-}
-
-struct AnnotationClip {
-    world_to_local: Transform,
-    shape: AnnotationClipShape,
-    parent: Option<usize>,
-}
-
-enum AnnotationClipShape {
-    Rect(Rect),
-    RRect(RRect),
-    Oval(Rect),
-    Path(Arc<Path>, FillRule),
-}
-
-impl AnnotationClipShape {
-    fn contains(&self, point: Offset) -> bool {
-        match self {
-            Self::Rect(rect) => annotation_rect_contains(*rect, point),
-            Self::RRect(rrect) => {
-                annotation_rect_contains(rrect.rect, point) && rrect.contains(point)
-            }
-            Self::Oval(rect) => {
-                let local = point - rect.origin;
-                let x = 2. * local.x / rect.size.width - 1.;
-                let y = 2. * local.y / rect.size.height - 1.;
-                x * x + y * y <= 1.
-            }
-            Self::Path(path, rule) => path.contains(point, *rule),
-        }
-    }
-}
-
-fn annotation_rect_contains(rect: Rect, point: Offset) -> bool {
-    point.x >= rect.origin.x
-        && point.y >= rect.origin.y
-        && point.x < rect.origin.x + rect.size.width
-        && point.y < rect.origin.y + rect.size.height
-}
-
 /// The renderer's circular fast path or a path preserving two-axis corners.
 #[doc(hidden)]
 pub enum RoundedClipGeometry {
@@ -678,10 +633,7 @@ pub struct LayerTree {
     diagnostics: CompositorDiagnostics,
     composition_observers: CompositionObservers,
     flattened_pictures: Vec<FlattenedPicture>,
-    flattened_annotations: Vec<FlattenedAnnotation>,
-    annotation_placements: Vec<AnnotationPlacement>,
-    annotation_clips: Vec<AnnotationClip>,
-    annotation_sites: Vec<usize>,
+    annotation_scene: AnnotationScene,
     annotation_options: HashMap<LayerId, AnnotationSearchOptions>,
     next_generation: u64,
     /// Live annotated-region layers; the per-frame annotation pass is
@@ -745,10 +697,7 @@ impl LayerTree {
             diagnostics: CompositorDiagnostics::default(),
             composition_observers: CompositionObservers::default(),
             flattened_pictures: Vec::new(),
-            flattened_annotations: Vec::new(),
-            annotation_placements: Vec::new(),
-            annotation_clips: Vec::new(),
-            annotation_sites: Vec::new(),
+            annotation_scene: AnnotationScene::default(),
             annotation_options: HashMap::new(),
             next_generation: 1,
             annotation_layers: 0,
@@ -2058,77 +2007,20 @@ impl LayerTree {
     }
     #[must_use]
     pub fn flattened_annotations(&self) -> &[FlattenedAnnotation] {
-        &self.flattened_annotations
+        self.annotation_scene.flattened()
     }
-    fn annotations_hit_clips(&self, mut clip: Option<usize>, point: Offset) -> bool {
-        while let Some(index) = clip {
-            let current = &self.annotation_clips[index];
-            if !current
-                .shape
-                .contains(current.world_to_local.transform_point(point))
-            {
-                return false;
-            }
-            clip = current.parent;
-        }
-        true
-    }
-
-    fn annotations_at<T: Any>(&self, point: Offset) -> impl Iterator<Item = (&T, Offset)> {
-        let mut index = Some(0);
-        let mut only_ancestors = false;
-        std::iter::from_fn(move || {
-            while let Some(current) = index {
-                let entry = self.flattened_annotations.get(current)?;
-                let placement = &self.annotation_placements[current];
-                let hit = entry
-                    .annotation
-                    .downcast_ref::<T>()
-                    .filter(|_| {
-                        entry
-                            .world_bounds
-                            .is_none_or(|bounds| bounds.contains(point))
-                            && self.annotations_hit_clips(placement.clip, point)
-                    })
-                    .and_then(|value| {
-                        let local = placement.world_to_local.transform_point(point);
-                        (local.x.is_finite()
-                            && local.y.is_finite()
-                            && placement
-                                .region
-                                .is_none_or(|region| annotation_rect_contains(region, local)))
-                        .then_some((value, local - placement.options.offset))
-                    });
-                only_ancestors |= hit.is_some() && placement.options.opaque;
-                // An opaque hit skips its lower siblings, not the own
-                // annotation of any enclosing annotated layer.
-                index = if only_ancestors {
-                    placement
-                        .parent_site
-                        .map(|site| self.annotation_sites[site])
-                } else {
-                    Some(current + 1)
-                };
-                if hit.is_some() {
-                    return hit;
-                }
-            }
-            None
-        })
-    }
-
     /// Returns the front-most matching annotation at the world-space point
     /// in the scene published by the most recent flatten.
     #[must_use]
     pub fn find_annotation<T: Any + Clone>(&self, point: Offset) -> Option<T> {
-        self.annotations_at::<T>(point)
+        self.annotation_scene.annotations_at::<T>(point)
             .next()
             .map(|(value, _)| value.clone())
     }
 
     #[must_use]
     pub fn find_annotations<T: Any + Clone>(&self, point: Offset) -> Vec<T> {
-        self.annotations_at::<T>(point)
+        self.annotation_scene.annotations_at::<T>(point)
             .map(|(value, _)| value.clone())
             .collect()
     }
@@ -2141,12 +2033,95 @@ impl LayerTree {
         &self,
         point: Offset,
     ) -> Vec<AnnotationEntry<T>> {
-        self.annotations_at::<T>(point)
+        self.annotation_scene.annotations_at::<T>(point)
             .map(|(value, local_position)| AnnotationEntry {
                 annotation: value.clone(),
                 local_position,
             })
             .collect()
+    }
+
+    /// Returns the first live annotation in this layer and its descendants.
+    /// The point is in the coordinate space of the selected layer's parent;
+    /// the selected layer's own transform and clips still apply. This does
+    /// not publish a frame or change the cached world-space results. Linked
+    /// followers continue to use the leader's most recent publication.
+    #[must_use]
+    pub fn find_annotation_in_layer<T: Any + Clone>(
+        &self,
+        layer: LayerId,
+        point: Offset,
+    ) -> Option<T> {
+        self.annotation_subtree(layer)
+            .annotations_at::<T>(point)
+            .next()
+            .map(|(value, _)| value.clone())
+    }
+
+    /// Returns all live matching annotations in front-to-back order within
+    /// the selected subtree, using the same coordinates as
+    /// [`Self::find_annotation_in_layer`].
+    #[must_use]
+    pub fn find_annotations_in_layer<T: Any + Clone>(
+        &self,
+        layer: LayerId,
+        point: Offset,
+    ) -> Vec<T> {
+        self.annotation_subtree(layer)
+            .annotations_at::<T>(point)
+            .map(|(value, _)| value.clone())
+            .collect()
+    }
+
+    /// Returns live annotation values and the query point in each matched
+    /// annotation's local coordinates, in front-to-back order.
+    #[must_use]
+    pub fn find_annotation_entries_in_layer<T: Any + Clone>(
+        &self,
+        layer: LayerId,
+        point: Offset,
+    ) -> Vec<AnnotationEntry<T>> {
+        self.annotation_subtree(layer)
+            .annotations_at::<T>(point)
+            .map(|(value, local_position)| AnnotationEntry {
+                annotation: value.clone(),
+                local_position,
+            })
+            .collect()
+    }
+
+    fn annotation_subtree(&self, layer: LayerId) -> AnnotationScene {
+        let origin = (self.follower_layers > 0)
+            .then(|| self.annotation_parent_transform(layer))
+            .flatten()
+            .and_then(|to_world| Some((to_world, to_world.inverse()?)));
+        let mut annotations = AnnotationScene::for_subtree(origin);
+        if self.annotation_layers > 0 {
+            annotations.collect(self, layer, Transform::IDENTITY, None, None);
+        }
+        annotations
+    }
+
+    fn annotation_parent_transform(&self, layer: LayerId) -> Option<Transform> {
+        let mut ancestors = Vec::new();
+        let mut current = layer;
+        while Some(current) != self.root {
+            let Some(parent) = self.layers.get(current.0)?.parent else {
+                break;
+            };
+            current = parent;
+            ancestors.push(&self.layers.get(current.0)?.kind);
+        }
+        let mut world = Transform::IDENTITY;
+        for ancestor in ancestors.into_iter().rev() {
+            world = match ancestor {
+                LayerKind::Transform { transform, .. } => world.then(*transform),
+                LayerKind::Leader { offset, .. } => leader_world_transform(world, *offset),
+                LayerKind::Follower(follower) => self.follower_transform(world, follower)?,
+                _ => world,
+            };
+        }
+        Some(world)
     }
 
     /// Records the children of an offset layer in its local coordinates.
@@ -2228,10 +2203,8 @@ impl LayerTree {
         // was published as; size its replacement from the previous scene.
         out.reserve_total(self.flatten_len_hint);
         self.flattened_pictures.clear();
-        self.flattened_annotations.clear();
-        self.annotation_placements.clear();
-        self.annotation_clips.clear();
-        self.annotation_sites.clear();
+        let mut annotations = std::mem::take(&mut self.annotation_scene);
+        annotations.clear();
         if let Some(root) = self.root {
             // Leader publication runs as its own pass before any follower
             // resolves, so flatten order cannot strand a follower behind
@@ -2240,9 +2213,10 @@ impl LayerTree {
             self.publish_leader_links();
             self.flatten_layer(root, Transform::IDENTITY, None, &mut out);
             if self.annotation_layers > 0 {
-                self.collect_annotations(root, Transform::IDENTITY, None, None);
+                annotations.collect(self, root, Transform::IDENTITY, None, None);
             }
         }
+        self.annotation_scene = annotations;
         self.scene_dirty = false;
         self.flatten_len_hint = out.len();
         if !out.same_commands(&self.flatten_published) {
@@ -3136,151 +3110,6 @@ impl LayerTree {
             *follower_anchor,
             *offset,
         ))
-    }
-    fn collect_annotations(
-        &mut self,
-        id: LayerId,
-        world_transform: Transform,
-        clip: Option<(Rect, usize)>,
-        parent_site: Option<usize>,
-    ) {
-        let Some(kind) = self.layers.get(id.0).map(|layer| layer.kind.clone()) else {
-            return;
-        };
-        match kind {
-            LayerKind::Transform { transform, .. } => {
-                let next = world_transform.then(transform);
-                self.visit_children(id, true, |tree, child| {
-                    tree.collect_annotations(child, next, clip, parent_site)
-                });
-            }
-            LayerKind::ClipRect { .. }
-            | LayerKind::ClipRRect { .. }
-            | LayerKind::ClipOval { .. }
-            | LayerKind::ClipPath { .. } => {
-                let Some(world_to_local) = world_transform.inverse() else {
-                    return;
-                };
-                let Some(world_bounds) = clip_world_bounds(&kind, world_transform) else {
-                    return;
-                };
-                if !(world_bounds.size.width > 0. && world_bounds.size.height > 0.) {
-                    return;
-                }
-                // After a reflection two clips can share an included leading
-                // edge even if their world bounds only touch. Leave edge
-                // ownership to the exact local-space clip checks.
-                let (bounds, parent) = if let Some((active, parent)) = clip {
-                    let Some(bounds) = active.intersection(world_bounds) else {
-                        return;
-                    };
-                    (bounds, Some(parent))
-                } else {
-                    (world_bounds, None)
-                };
-                let shape = match kind {
-                    LayerKind::ClipRect { rect, .. } => AnnotationClipShape::Rect(rect),
-                    LayerKind::ClipRRect { rrect, .. } => AnnotationClipShape::RRect(rrect),
-                    LayerKind::ClipOval { rect, .. } => AnnotationClipShape::Oval(rect),
-                    LayerKind::ClipPath {
-                        path, fill_rule, ..
-                    } => AnnotationClipShape::Path(path, fill_rule),
-                    _ => unreachable!("this branch only visits clip layers"),
-                };
-                let index = self.annotation_clips.len();
-                self.annotation_clips.push(AnnotationClip {
-                    world_to_local,
-                    shape,
-                    parent,
-                });
-                self.visit_children(id, true, |tree, child| {
-                    tree.collect_annotations(
-                        child,
-                        world_transform,
-                        Some((bounds, index)),
-                        parent_site,
-                    )
-                });
-            }
-            LayerKind::Follower(follower) => {
-                let Some(next) = self.follower_transform(world_transform, &follower) else {
-                    return;
-                };
-                self.visit_children(id, true, |tree, child| {
-                    tree.collect_annotations(child, next, clip, parent_site)
-                });
-            }
-            LayerKind::AnnotatedRegion {
-                annotation,
-                sized,
-                size,
-            } => {
-                let options = self
-                    .annotation_options
-                    .get(&id)
-                    .copied()
-                    .unwrap_or_default();
-                let region = sized.then(|| Rect::from_origin_size(options.offset, size));
-                let placement = world_transform.inverse().and_then(|world_to_local| {
-                    let world_bounds = if let Some(region) = region {
-                        if !(size.width > 0. && size.height > 0.) {
-                            return None;
-                        }
-                        let world = world_transform.try_transform_rect_bbox(region)?;
-                        match clip {
-                            Some((active, _)) => Some(active.intersection(world)?),
-                            None => Some(world),
-                        }
-                    } else {
-                        clip.map(|(bounds, _)| bounds)
-                    };
-                    (options.offset.x.is_finite() && options.offset.y.is_finite())
-                        .then_some((world_bounds, world_to_local))
-                });
-                let site = placement.map(|_| {
-                    let site = self.annotation_sites.len();
-                    self.annotation_sites.push(usize::MAX);
-                    site
-                });
-                // Reverse every sibling list, not just children of an
-                // annotated layer. The layer's own value is behind its children.
-                self.visit_children(id, true, |tree, child| {
-                    tree.collect_annotations(child, world_transform, clip, site.or(parent_site))
-                });
-                if let (Some(site), Some((world_bounds, world_to_local))) = (site, placement) {
-                    self.annotation_sites[site] = self.flattened_annotations.len();
-                    self.flattened_annotations.push(FlattenedAnnotation {
-                        annotation,
-                        world_bounds,
-                    });
-                    self.annotation_placements.push(AnnotationPlacement {
-                        world_to_local,
-                        region,
-                        options,
-                        clip: clip.map(|(_, index)| index),
-                        parent_site,
-                    });
-                }
-            }
-            LayerKind::Leader { offset, .. } => {
-                let next = leader_world_transform(world_transform, offset);
-                self.visit_children(id, true, |tree, child| {
-                    tree.collect_annotations(child, next, clip, parent_site)
-                });
-            }
-            LayerKind::Picture { .. }
-            | LayerKind::Opacity { .. }
-            | LayerKind::Blur { .. }
-            | LayerKind::DropShadow { .. }
-            | LayerKind::ColorFilter { .. }
-            | LayerKind::Blend { .. }
-            | LayerKind::ShaderMask { .. }
-            | LayerKind::BackdropFilter { .. } => {
-                self.visit_children(id, true, |tree, child| {
-                    tree.collect_annotations(child, world_transform, clip, parent_site)
-                });
-            }
-        }
     }
     fn subtree_generation(&self, id: LayerId) -> u64 {
         let Some(layer) = self.layers.get(id.0) else {
