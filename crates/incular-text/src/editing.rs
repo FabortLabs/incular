@@ -353,6 +353,34 @@ pub fn byte_offset_at_utf16_boundary(text: &str, units: usize) -> usize {
     text.len()
 }
 
+/// Projects a collapsed UTF-16 caret to a valid byte offset. If it is
+/// between the two code units of a scalar, also returns that scalar's
+/// byte range. An offset past the end of the text is invalid.
+#[doc(hidden)]
+#[must_use]
+pub fn project_flutter_caret(
+    text: &str,
+    units: usize,
+    affinity: TextAffinity,
+) -> Option<(usize, Option<TextRange>)> {
+    let mut position = 0;
+    for (byte, scalar) in text.char_indices() {
+        if units == position {
+            return Some((byte, None));
+        }
+        position += scalar.len_utf16();
+        if units < position {
+            let range = TextRange::new(byte, byte + scalar.len_utf8());
+            let edge = match affinity {
+                TextAffinity::Downstream => range.end,
+                TextAffinity::Upstream => range.start,
+            };
+            return Some((edge, Some(range)));
+        }
+    }
+    (units == position).then_some((text.len(), None))
+}
+
 impl Default for TextEditingValue {
     fn default() -> Self {
         Self::empty()
@@ -624,6 +652,7 @@ enum CommitSelection {
         is_set: bool,
         affinity: TextAffinity,
         is_directional: bool,
+        interior_units: Option<usize>,
     },
 }
 
@@ -793,27 +822,14 @@ impl TextEditingController {
     /// An interior UTF-16 boundary is preserved separately while native
     /// byte-range consumers see the nearest edge for the chosen affinity.
     pub fn set_flutter_caret_utf16(&self, units: usize, affinity: TextAffinity) {
-        let (byte, interior) = self.with_value(|value| {
-            let mut position = 0;
-            for (byte, character) in value.text.char_indices() {
-                if units == position {
-                    return (byte, None);
-                }
-                position += character.len_utf16();
-                if units < position {
-                    let range = TextRange::new(byte, byte + character.len_utf8());
-                    let byte = match affinity {
-                        TextAffinity::Downstream => range.end,
-                        TextAffinity::Upstream => range.start,
-                    };
-                    return (byte, Some((units, range)));
-                }
-            }
-            (value.text.len(), None)
+        let (byte, range) = self.with_value(|value| {
+            project_flutter_caret(&value.text, units, affinity)
+                .unwrap_or((value.text.len(), None))
         });
-        self.update_ranges(RangeSelectionChange::Set(affinity, interior), |value| {
-            value.selection = TextSelection::collapsed(byte);
-        });
+        self.update_ranges(
+            RangeSelectionChange::Set(affinity, range.map(|r| (units, r))),
+            |value| value.selection = TextSelection::collapsed(byte),
+        );
     }
 
     /// Whether the last platform selection explicitly distinguished
@@ -852,6 +868,7 @@ impl TextEditingController {
                 is_set: true,
                 affinity: TextAffinity::Downstream,
                 is_directional: false,
+                interior_units: None,
             },
         );
     }
@@ -1034,6 +1051,26 @@ impl TextEditingController {
         affinity: TextAffinity,
         selection_is_directional: bool,
     ) {
+        self.apply_platform_editing_value_with_interior_caret(
+            value,
+            selection_is_set,
+            affinity,
+            selection_is_directional,
+            None,
+        );
+    }
+
+    /// Applies one platform value while retaining an optional collapsed
+    /// caret between the two UTF-16 code units of a scalar.
+    #[doc(hidden)]
+    pub fn apply_platform_editing_value_with_interior_caret(
+        &self,
+        value: TextEditingValue,
+        selection_is_set: bool,
+        affinity: TextAffinity,
+        selection_is_directional: bool,
+        interior_units: Option<usize>,
+    ) {
         let text_or_composing_changed = self.with_value(|old| {
             old.text != value.text || old.composing != value.composing
         });
@@ -1046,6 +1083,7 @@ impl TextEditingController {
                 is_set: selection_is_set,
                 affinity,
                 is_directional: selection_is_directional,
+                interior_units,
             },
         );
     }
@@ -1110,6 +1148,7 @@ impl TextEditingController {
                     is_set: true,
                     affinity: TextAffinity::Downstream,
                     is_directional: false,
+                    interior_units: None,
                 }
             } else {
                 let same_length =
@@ -1122,6 +1161,7 @@ impl TextEditingController {
                         TextAffinity::Downstream
                     },
                     is_directional: same_length && state.selection_is_directional,
+                    interior_units: None,
                 }
             };
             (next, selection, content_changed)
@@ -1612,6 +1652,10 @@ impl TextEditingController {
         selection: CommitSelection,
     ) {
         incular_core::reactivity::assert_mutation_allowed();
+        let mut interior_units = match selection {
+            CommitSelection::Explicit { is_set: true, interior_units, .. } => interior_units,
+            _ => None,
+        };
         let mut value = {
             let transforms = if user {
                 self.transforms.subscribers::<EditTransform>()
@@ -1620,6 +1664,9 @@ impl TextEditingController {
             };
             let mut next = value;
             if !transforms.is_empty() {
+                // Raw caret metadata belongs to the incoming string and
+                // selection, not to whatever a formatter returns.
+                let original = interior_units.map(|_| (next.text.clone(), next.selection));
                 // Only a transform needs the value being replaced.
                 let (old, revision) = {
                     let state = self.inner.borrow();
@@ -1631,6 +1678,11 @@ impl TextEditingController {
                     if self.inner.borrow().visual_revision != revision {
                         return;
                     }
+                }
+                if original.is_some_and(|(text, selection)| {
+                    text != next.text || selection != next.selection
+                }) {
+                    interior_units = None;
                 }
             }
             next.selection = next.selection.clamp_to(&next.text);
@@ -1651,8 +1703,17 @@ impl TextEditingController {
                     is_set,
                     affinity,
                     is_directional,
+                    ..
                 } => (!is_set, affinity, is_directional),
             };
+            let interior_caret = interior_units.and_then(|units| {
+                let (byte, range) = project_flutter_caret(&value.text, units, affinity)?;
+                if value.selection == TextSelection::collapsed(byte) {
+                    range.map(|range| (units, range))
+                } else {
+                    None
+                }
+            });
             let selection_equal = if state.selection_unset || selection_unset {
                 state.selection_unset && selection_unset
             } else {
@@ -1663,13 +1724,13 @@ impl TextEditingController {
             if state.value.text == value.text
                 && state.value.composing == value.composing
                 && !(end_preedit && state.preedit.is_some())
-                && state.interior_caret.is_none()
+                && state.interior_caret == interior_caret
                 && selection_equal
             {
                 return;
             }
             state.selection_unset = selection_unset;
-            state.interior_caret = None;
+            state.interior_caret = interior_caret;
             state.caret_affinity = affinity;
             state.selection_is_directional = is_directional;
             let text_changed = user && state.value.text != value.text;

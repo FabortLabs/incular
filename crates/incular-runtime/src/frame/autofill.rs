@@ -12,7 +12,7 @@ use incular_platform::{
 };
 use incular_text::{
     TextAffinity, TextEditingController, TextEditingValue, TextRange, TextSelection,
-    byte_offset_at_utf16_boundary,
+    byte_offset_at_utf16_boundary, project_flutter_caret,
 };
 use incular_widgets::{TextFieldInputSnapshot, internal::ElementId};
 use serde_json::{Map, Value};
@@ -367,11 +367,12 @@ impl Runtime {
                     composing: native.value.composing.map(|r| (r.start, r.end)),
                 });
             }
-            controller.apply_autofill_value(
+            controller.apply_platform_editing_value_with_interior_caret(
                 native.value,
                 native.selection_is_set,
                 native.affinity,
                 native.selection_is_directional,
+                native.interior_units,
             );
             controller.reset_caret(self.input_now());
         }
@@ -412,6 +413,7 @@ struct EditableAutofillValue {
     selection_is_set: bool,
     affinity: TextAffinity,
     selection_is_directional: bool,
+    interior_units: Option<usize>,
 }
 
 fn prepare_edit(wire: AutofillEditingValue) -> Result<EditableAutofillValue, AutofillMessageError> {
@@ -424,11 +426,24 @@ fn prepare_edit(wire: AutofillEditingValue) -> Result<EditableAutofillValue, Aut
         }
         Ok(offset)
     };
+    let affinity = match wire.selection_affinity {
+        AutofillSelectionAffinity::Upstream => TextAffinity::Upstream,
+        AutofillSelectionAffinity::Downstream => TextAffinity::Downstream,
+    };
     let selection_is_set = wire.selection != (-1, -1);
-    let selection = if selection_is_set {
-        TextSelection::new(byte_at(wire.selection.0)?, byte_at(wire.selection.1)?)
+    let (selection, interior_units) = if !selection_is_set {
+        (TextSelection::collapsed(wire.text.len()), None)
+    } else if wire.selection.0 == wire.selection.1 {
+        let units = usize::try_from(wire.selection.0)
+            .map_err(|_| AutofillMessageError::InvalidField("edit offset"))?;
+        let (byte, interior) = project_flutter_caret(&wire.text, units, affinity)
+            .ok_or(AutofillMessageError::InvalidField("UTF-16 edit boundary"))?;
+        (TextSelection::collapsed(byte), interior.map(|_| units))
     } else {
-        TextSelection::collapsed(wire.text.len())
+        (
+            TextSelection::new(byte_at(wire.selection.0)?, byte_at(wire.selection.1)?),
+            None,
+        )
     };
     let composing = if wire.composing == (-1, -1) {
         None
@@ -446,10 +461,8 @@ fn prepare_edit(wire: AutofillEditingValue) -> Result<EditableAutofillValue, Aut
         },
         selection_is_set,
         selection_is_directional: wire.selection_is_directional,
-        affinity: match wire.selection_affinity {
-            AutofillSelectionAffinity::Upstream => TextAffinity::Upstream,
-            AutofillSelectionAffinity::Downstream => TextAffinity::Downstream,
-        },
+        affinity,
+        interior_units,
     })
 }
 

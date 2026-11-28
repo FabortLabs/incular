@@ -27,7 +27,7 @@ pub use editing::{
     FocusedSelectionLease, InvalidTextDeltaRange,
     SelectionChangedCause, TextAffinity, TextEditingController, TextEditingDelta,
     TextEditingSubscription, TextEditingValue, TextField, TextRange, TextSelection,
-    byte_offset_at_utf16_boundary,
+    byte_offset_at_utf16_boundary, project_flutter_caret,
 };
 pub use flutter_editing_delta::{FlutterTextDeltaError, FlutterTextEdit, FlutterTextEditingDelta};
 pub use font_loader::{FontLoader, FontLoaderError};

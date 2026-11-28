@@ -174,7 +174,7 @@ fn attachment_and_tagged_values_follow_mounted_scope_without_moving_focus() {
             (first_tag, json!({"text":"must stay unchanged"})),
             (
                 second_tag.clone(),
-                json!({"text":"A😃z","selectionBase":2,"selectionExtent":2}),
+                json!({"text":"A😃z","selectionBase":2,"selectionExtent":3}),
             ),
         ]
         .into_iter(),
@@ -271,4 +271,129 @@ fn a_disconnected_autofill_recipient_never_acquires_focus() {
     assert_eq!(runtime.focused_element(), Some(active));
     assert!(first_focus.has_focus());
     assert!(!second_focus.has_focus());
+}
+
+#[test]
+fn tagged_peer_keeps_a_collapsed_utf16_caret_inside_one_scalar_in_a_single_edit() {
+    let first = TextEditingController::with_text("active");
+    let second = TextEditingController::with_text("peer");
+    let first_focus = FocusNode::new();
+    let second_focus = FocusNode::new();
+    let edits = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let observe = second.clone();
+    let _observer = second.observe({
+        let edits = edits.clone();
+        move |value| {
+            edits
+                .borrow_mut()
+                .push((value.text.clone(), observe.flutter_selection()))
+        }
+    });
+    let mut runtime = Runtime::new(
+        AutofillGroup::new(Column::new([
+            Widget::from(field(&first, &first_focus, Some("name"))),
+            Widget::from(field(&second, &second_focus, Some("email"))),
+        ]))
+        .into(),
+    )
+    .unwrap();
+    first_focus.request_focus();
+    runtime.run_frame(limits()).unwrap();
+    let cfg = set_client(&runtime);
+    let peer_tag = tag(&cfg, "email");
+    let active_tag = tag(&cfg, "name");
+    let request = message(
+        [(
+            peer_tag.clone(),
+            json!({
+                "text": "a🦄z",
+                "selectionBase": 2, "selectionExtent": 2,
+                "selectionAffinity": "TextAffinity.upstream",
+                "selectionIsDirectional": false,
+                "composingBase": -1, "composingExtent": -1,
+            }),
+        )]
+        .into_iter(),
+    );
+    assert_eq!(runtime.handle_flutter_autofill_update(&request).unwrap(), 1);
+    assert_eq!(second.text(), "a🦄z");
+    assert_eq!(second.selection(), TextSelection::collapsed(1));
+    assert_eq!(second.flutter_selection().base_offset, 2);
+    assert_eq!(second.flutter_selection().extent_offset, 2);
+    assert_eq!(second.caret_affinity(), TextAffinity::Upstream);
+    assert_eq!(edits.borrow().len(), 1);
+    assert_eq!(edits.borrow()[0].1.extent_offset, 2);
+    assert!(first_focus.has_primary_focus() && !second_focus.has_focus());
+    assert_eq!(first.text(), "active");
+
+    runtime.run_frame(limits()).unwrap();
+    let state = set_client(&runtime)["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|field| field["autofill"]["hints"][0] == "email")
+        .unwrap()["autofill"]["editingValue"]
+        .clone();
+    assert_eq!(state["selectionBase"], 2);
+    assert_eq!(state["selectionExtent"], 2);
+
+    assert_eq!(runtime.handle_flutter_autofill_update(&request).unwrap(), 1);
+    assert_eq!(
+        edits.borrow().len(),
+        1,
+        "unchanged wire value must not notify"
+    );
+    let invalid = message(
+        [
+            (active_tag, json!({"text":"would otherwise replace active"})),
+            (
+                peer_tag.clone(),
+                json!({"text":"a🦄z","selectionBase":5,"selectionExtent":5}),
+            ),
+        ]
+        .into_iter(),
+    );
+    assert!(runtime.handle_flutter_autofill_update(&invalid).is_err());
+    assert_eq!(first.text(), "active");
+    assert_eq!(second.flutter_selection().extent_offset, 2);
+    assert_eq!(edits.borrow().len(), 1);
+
+    let request_with_new_text = || {
+        message(
+            [(
+                peer_tag.clone(),
+                json!({
+                    "text":"a😃z", "selectionBase":2, "selectionExtent":2,
+                }),
+            )]
+            .into_iter(),
+        )
+    };
+    {
+        let _formatter = second.register_edit_transform(|_, next| {
+            let mut replaced = next.clone();
+            replaced.text = "a🦄x".into();
+            replaced
+        });
+        assert_eq!(
+            runtime
+                .handle_flutter_autofill_update(&request_with_new_text())
+                .unwrap(),
+            1
+        );
+        assert_eq!(second.text(), "a🦄x");
+        assert_eq!(second.selection(), TextSelection::collapsed(5));
+        assert_eq!(second.flutter_selection().extent_offset, 3);
+        assert_eq!(edits.borrow()[1].1.extent_offset, 3);
+    }
+    assert_eq!(
+        runtime
+            .handle_flutter_autofill_update(&request_with_new_text())
+            .unwrap(),
+        1
+    );
+    assert_eq!(second.text(), "a😃z");
+    assert_eq!(second.selection(), TextSelection::collapsed(5));
+    assert_eq!(second.flutter_selection().extent_offset, 2);
+    assert_eq!(edits.borrow()[2].1.extent_offset, 2);
 }
