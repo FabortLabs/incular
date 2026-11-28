@@ -26,6 +26,54 @@ pub enum SelectionStatus {
     Uncollapsed,
 }
 
+/// The boundary that a registered paragraph's selection edge moves to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextGranularity {
+    Character,
+    Word,
+    Paragraph,
+    Line,
+    Document,
+}
+
+/// A directional movement of the start or end edge of a selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionExtendDirection {
+    PreviousLine,
+    NextLine,
+    Forward,
+    Backward,
+}
+
+impl SelectionExtendDirection {
+    pub(crate) const fn forward(self) -> bool {
+        matches!(self, Self::Forward | Self::NextLine)
+    }
+
+    pub(crate) const fn vertical(self) -> bool {
+        matches!(self, Self::PreviousLine | Self::NextLine)
+    }
+}
+
+/// Commands supported by the retained paragraph selection path.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SelectionEvent {
+    Clear,
+    SelectAll,
+    SelectWord { position: Offset },
+    GranularlyExtend {
+        forward: bool,
+        is_end: bool,
+        granularity: TextGranularity,
+    },
+    DirectionallyExtend {
+        /// The horizontal baseline in view coordinates.
+        dx: f32,
+        is_end: bool,
+        direction: SelectionExtendDirection,
+    },
+}
+
 /// A content-relative selection range in UTF-16 code units, as in Flutter.
 /// Endpoints preserve the anchor and extent, so a backward selection has a
 /// larger start offset. These offsets are not Rust string byte indices.

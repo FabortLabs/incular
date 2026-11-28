@@ -1,0 +1,212 @@
+//! Exact Flutter 3.50.0 granular and directional RenderParagraph selections.
+
+use incular_config::{Alignment, Constraints, TextDirection};
+use incular_core::Size;
+use incular_runtime::Runtime;
+use incular_text::{TextSelection, TextStyle};
+use incular_widgets::{
+    Align, SelectedContentRange, SelectionAreaController, SelectionEvent, SelectionExtendDirection,
+    SelectionResult, SelectionStatus, Text, TextGranularity, Widget,
+    internal::{ElementId, Key},
+};
+
+const TEXT: &str = "how are you\nI am fine\nThank you";
+
+struct Scene {
+    runtime: Runtime,
+    controller: SelectionAreaController,
+    paragraph: ElementId,
+}
+
+impl Scene {
+    fn new() -> Option<Self> {
+        let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")?;
+        const FONT: &str = "FlutterTest paragraph selection events";
+        incular_text::register_application_font_as(FONT, std::fs::read(font).unwrap());
+        let controller = SelectionAreaController::new();
+        let text = Text::new(TEXT)
+            .text_direction(TextDirection::Ltr)
+            .style(TextStyle::new().font_family(FONT).font_size(14.));
+        let label = Widget::from(text).with_key(Key::from("paragraph"));
+        let mut runtime = Runtime::new(Widget::selection_area(
+            controller.clone(),
+            Align::new(Alignment::TOP_LEFT, label).into(),
+        ))
+        .unwrap();
+        runtime
+            .run_frame(Constraints::tight(Size::new(800., 600.)))
+            .unwrap();
+        let paragraph = runtime
+            .tree()
+            .element_with_key(&Key::from("paragraph"))
+            .unwrap();
+        assert_eq!(controller.registered_child_count(), 1);
+        Some(Self {
+            runtime,
+            controller,
+            paragraph,
+        })
+    }
+
+    fn select(&mut self, start: usize, end: usize) {
+        assert!(
+            self.runtime
+                .tree_mut()
+                .selectable_text_select(self.paragraph, TextSelection::new(start, end))
+        );
+        self.range(start, end);
+    }
+
+    fn range(&self, start: usize, end: usize) {
+        assert_eq!(
+            self.controller.selection().range,
+            Some(SelectedContentRange::new(start, end))
+        );
+        let expected = if start == end {
+            SelectionStatus::Collapsed
+        } else {
+            SelectionStatus::Uncollapsed
+        };
+        assert_eq!(self.controller.selection().status, expected);
+        assert_eq!(
+            self.controller.selected_text(),
+            &TEXT[start.min(end)..start.max(end)]
+        );
+    }
+
+    fn send(&mut self, event: SelectionEvent) -> SelectionResult {
+        self.runtime
+            .tree_mut()
+            .dispatch_paragraph_selection_event(self.paragraph, event)
+            .unwrap()
+    }
+
+    fn extend(&mut self, forward: bool, granularity: TextGranularity) -> SelectionResult {
+        self.send(SelectionEvent::GranularlyExtend {
+            forward,
+            is_end: true,
+            granularity,
+        })
+    }
+
+    fn move_edge(&mut self, direction: SelectionExtendDirection, dx: f32) {
+        assert_eq!(
+            self.send(SelectionEvent::DirectionallyExtend {
+                dx,
+                is_end: true,
+                direction
+            }),
+            SelectionResult::End
+        );
+    }
+}
+
+#[test]
+fn paragraph_extends_a_character_either_way() {
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    scene.select(4, 5);
+    assert_eq!(
+        scene.extend(true, TextGranularity::Character),
+        SelectionResult::End
+    );
+    scene.range(4, 6);
+    scene.extend(false, TextGranularity::Character);
+    scene.range(4, 5);
+}
+
+#[test]
+fn paragraph_extends_by_word_through_the_anchor() {
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    scene.select(4, 5);
+    scene.extend(true, TextGranularity::Word);
+    scene.range(4, 7);
+    scene.extend(false, TextGranularity::Word);
+    scene.range(4, 4);
+    scene.extend(false, TextGranularity::Word);
+    scene.range(4, 0);
+}
+
+#[test]
+fn paragraph_extends_to_the_current_line_boundaries() {
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    scene.select(4, 5);
+    scene.extend(true, TextGranularity::Line);
+    scene.range(4, 11);
+    scene.extend(false, TextGranularity::Line);
+    scene.range(4, 0);
+}
+
+#[test]
+fn document_granularity_reaches_both_edges_and_propagates() {
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    scene.select(14, 15);
+    assert_eq!(
+        scene.extend(true, TextGranularity::Document),
+        SelectionResult::Next
+    );
+    scene.range(14, 31);
+    assert_eq!(
+        scene.extend(false, TextGranularity::Document),
+        SelectionResult::Previous
+    );
+    scene.range(14, 0);
+}
+
+#[test]
+fn a_new_granular_selection_starts_at_the_appropriate_edge() {
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    assert_eq!(scene.controller.selection().range, None);
+    scene.extend(true, TextGranularity::Word);
+    scene.range(0, 3);
+    assert_eq!(scene.send(SelectionEvent::Clear), SelectionResult::None);
+    assert_eq!(scene.controller.selection().range, None);
+    scene.extend(false, TextGranularity::Word);
+    scene.range(31, 28);
+}
+
+#[test]
+fn directional_selection_can_move_down_and_up_at_the_same_visual_column() {
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    scene.select(14, 15);
+    let dx = scene
+        .controller
+        .selection_geometry()
+        .end_selection_point
+        .unwrap()
+        .local_position
+        .x;
+    scene.move_edge(SelectionExtendDirection::NextLine, dx);
+    scene.range(14, 25);
+    scene.move_edge(SelectionExtendDirection::PreviousLine, dx);
+    scene.range(14, 15);
+}
+
+#[test]
+fn a_new_directional_range_uses_the_first_or_last_line() {
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    let bounds = scene
+        .runtime
+        .tree()
+        .element_bounds(scene.paragraph)
+        .unwrap();
+    let dx = bounds.origin.x + bounds.size.width / 2.;
+    scene.move_edge(SelectionExtendDirection::Forward, dx);
+    scene.range(0, 6);
+    scene.send(SelectionEvent::Clear);
+    scene.move_edge(SelectionExtendDirection::Backward, dx);
+    scene.range(31, 28);
+}

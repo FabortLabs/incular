@@ -121,6 +121,7 @@ pub(crate) use retained_state::RetainedState;
 mod semantics;
 mod selection_order;
 mod specs;
+mod selection_events;
 mod text;
 pub use text::FloatingCaretGeometry;
 pub use text::{TextEditingCallback, TextEditingCallbackError};

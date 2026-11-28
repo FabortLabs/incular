@@ -4876,3 +4876,10 @@ packages/flutter/test/widgets/editable_text_test.dart	10033	can change scroll co
 packages/flutter/test/rendering/paragraph_test.dart	1061	subscribe to SelectionRegistrar	paired-match	upstream-paragraph-selection-paint.md
 packages/flutter/test/rendering/paragraph_test.dart	1074	paints selection highlight	paired-match	upstream-paragraph-selection-paint.md
 packages/flutter/test/rendering/paragraph_test.dart	1144	paints selection when tap at chinese character	paired-match	upstream-paragraph-selection-paint.md
+packages/flutter/test/rendering/paragraph_test.dart	1220	can granularly extend selection - character	paired-match	upstream-paragraph-selection-events.md
+packages/flutter/test/rendering/paragraph_test.dart	1263	can granularly extend selection - word	paired-match	upstream-paragraph-selection-events.md
+packages/flutter/test/rendering/paragraph_test.dart	1317	can granularly extend selection - line	paired-match	upstream-paragraph-selection-events.md
+packages/flutter/test/rendering/paragraph_test.dart	1360	can granularly extend selection - document	paired-match	upstream-paragraph-selection-events.md
+packages/flutter/test/rendering/paragraph_test.dart	1411	can granularly extend selection when no active selection	paired-match	upstream-paragraph-selection-events.md
+packages/flutter/test/rendering/paragraph_test.dart	1460	can directionally extend selection	paired-match	upstream-paragraph-selection-events.md
+packages/flutter/test/rendering/paragraph_test.dart	1517	can directionally extend selection when no selection	paired-match	upstream-paragraph-selection-events.md

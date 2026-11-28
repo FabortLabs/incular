@@ -4315,7 +4315,7 @@ pub(super) fn caret_for_line_position(
 }
 /// Flutter's `_moveToTextBoundary` over `LineBoundary` in `layout` (see
 /// [`WidgetTree::text_field_line_boundary`]).
-fn line_boundary(
+pub(super) fn line_boundary(
     layout: &dyn TextGeometry,
     text: &str,
     offset: usize,
@@ -4396,7 +4396,7 @@ pub(super) fn line_for_byte(layout: &dyn TextGeometry, byte: usize) -> usize {
         .position(|line| byte <= line.end())
         .unwrap_or_else(|| layout.line_count().saturating_sub(1))
 }
-fn line_for_caret(
+pub(super) fn line_for_caret(
     layout: &dyn TextGeometry,
     byte: usize,
     affinity: incular_text::TextAffinity,
