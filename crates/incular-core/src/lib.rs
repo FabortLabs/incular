@@ -15,6 +15,7 @@ pub mod debug_timeline;
 pub mod diagnostic_property;
 pub mod diagnostic_tree;
 mod context;
+mod documentation_annotations;
 mod fast_hash;
 mod float_color;
 mod flutter_version;
@@ -46,6 +47,7 @@ mod value_notifier;
 mod widget;
 
 pub use app_build_version::AppBuildVersion;
+pub use documentation_annotations::{Category, DocumentationIcon, Summary};
 pub use flutter_version::FlutterVersion;
 pub use arena::{Arena, ArenaId};
 pub use bit_field::{BitField, K_MAX_UNSIGNED_SMI};

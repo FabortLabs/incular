@@ -10,6 +10,10 @@ pub use incular_core as core;
 pub use incular_core::licenses;
 /// Clocks that work on every target; identical to `std::time` natively.
 pub use incular_core::time;
+/// Foundation values for expressing documentation metadata.
+pub mod foundation {
+    pub use incular_core::{Category, DocumentationIcon, Summary};
+}
 pub use incular_gestures as gestures;
 pub use incular_image as image;
 pub use incular_layout as layout;

@@ -4782,3 +4782,6 @@ packages/flutter/test/rendering/box_test.dart	433	UnconstrainedBox handles verti
 packages/flutter/test/rendering/box_test.dart	450	UnconstrainedBox handles horizontal overflow	paired-match	upstream-render-box-constraints.md
 packages/flutter/test/widgets/visibility_test.dart	495	Visibility throws assertion error if maintainFocusability is true without maintainState	paired-match	upstream-clip-visibility-focus.md#visibility-focus-state-prerequisite-and-zero-physical-size
 packages/flutter/test/widgets/visibility_test.dart	33	Visibility	paired-match	upstream-clip-visibility-focus.md#full-visibility-transition-matrix
+packages/flutter/test/foundation/annotations_test.dart	9	test Category constructor	paired-match	upstream-foundation-annotations.md
+packages/flutter/test/foundation/annotations_test.dart	14	test DocumentationIcon constructor	paired-match	upstream-foundation-annotations.md
+packages/flutter/test/foundation/annotations_test.dart	19	test Summary constructor	paired-match	upstream-foundation-annotations.md
