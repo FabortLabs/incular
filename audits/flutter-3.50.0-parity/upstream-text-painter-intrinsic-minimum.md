@@ -38,3 +38,13 @@ marker shares real shaping and style runs with the paragraph but
 cannot overwrite the standard ellipsis cache. The source range,
 overflow flag, line metrics and selection boxes exclude the synthetic
 suffix. The pinned probe and 64 focused painter/bidi tests passed.
+
+### Carets at the marker
+
+At width 35, clicks within or beyond the two-glyph marker no longer
+return synthetic source offsets 2 or 3. Seven positions in each
+paragraph direction match Flutter's retained byte offsets and
+affinities exactly. A marker that cannot fit at widths 5 or 15
+leaves a zero-width soft line. The narrower case's click mapping to
+an otherwise unpainted source glyph is a separate comparison.
+Both pinned cases and 65 focused native tests passed.

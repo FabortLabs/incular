@@ -1221,15 +1221,26 @@ impl TextPainter {
                     line_number: i,
                     start: line.start,
                     end: line.end.min(source_end),
-                    hard_break: line.caret_end < line.end
-                        || matches!(
-                            self.plain.as_bytes().get(line.caret_end),
-                            Some(b'\n' | b'\r')
-                        )
-                        || line.end.checked_sub(1).is_some_and(|byte| {
-                            matches!(self.plain.as_bytes().get(byte), Some(b'\n' | b'\r'))
-                        })
-                        || (i + 1 == lines.len() && !measured.shaped.overflowed),
+                    hard_break: if self.ellipsis.is_some()
+                        && measured.shaped.overflowed
+                        && i + 1 == lines.len()
+                    {
+                        // A painted marker terminates the source line. If
+                        // even the marker does not fit, leave the empty line soft.
+                        line.clusters
+                            .iter()
+                            .any(|cluster| cluster.start as usize >= source_end)
+                    } else {
+                        line.caret_end < line.end
+                            || matches!(
+                                self.plain.as_bytes().get(line.caret_end),
+                                Some(b'\n' | b'\r')
+                            )
+                            || line.end.checked_sub(1).is_some_and(|byte| {
+                                matches!(self.plain.as_bytes().get(byte), Some(b'\n' | b'\r'))
+                            })
+                            || (i + 1 == lines.len() && !measured.shaped.overflowed)
+                    },
                     left: line.offset
                         + if self.direction == Some(TextDirection::Rtl) {
                             line.hanging_advance
@@ -1366,7 +1377,21 @@ impl TextPainter {
                 TextPainterPositionError::NeverLaidOut
             });
         };
-        Ok(measured.shaped.closest_text_position(point - measured.paint_offset))
+        let mut position = measured
+            .shaped
+            .closest_text_position(point - measured.paint_offset);
+        let source_end = measured.shaped.retained_source_end();
+        if self.ellipsis.is_some() && measured.shaped.overflowed && position.offset > source_end {
+            // Synthetic marker glyphs occupy screen positions but have
+            // no independently addressable bytes in the original paragraph.
+            position.offset = source_end;
+            position.affinity = if self.direction == Some(TextDirection::Rtl) {
+                TextAffinity::Upstream
+            } else {
+                TextAffinity::Downstream
+            };
+        }
+        Ok(position)
     }
 
     /// Looks up the word segment containing the given UTF-8 byte position.

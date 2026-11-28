@@ -2128,3 +2128,74 @@ fn custom_ellipsis_consumes_shaped_advance_but_does_not_extend_selection() {
     assert!(!painter.did_exceed_max_lines().unwrap());
     assert_eq!(painter.line_metrics().unwrap().len(), 2);
 }
+
+#[test]
+fn marker_hits_do_not_escape_the_retained_source_in_either_direction() {
+    use incular_text::TextAffinity::{Downstream, Upstream};
+    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
+        return;
+    };
+    let mut engine = TextEngine::new();
+    assert!(engine.register_font_bytes_as("Ahem Marker Edges", std::fs::read(path).unwrap()));
+    let style = TextStyle::default()
+        .font_family("Ahem Marker Edges")
+        .font_size(10.);
+    for (direction, expected) in [
+        (
+            TextDirection::Ltr,
+            [
+                (0, Downstream),
+                (0, Downstream),
+                (1, Upstream),
+                (1, Downstream),
+                (1, Downstream),
+                (1, Downstream),
+                (1, Downstream),
+            ],
+        ),
+        (
+            TextDirection::Rtl,
+            [
+                (0, Downstream),
+                (0, Downstream),
+                (0, Downstream),
+                (1, Upstream),
+                (1, Upstream),
+                (1, Upstream),
+                (1, Upstream),
+            ],
+        ),
+    ] {
+        let mut painter = painter(TextSpan::new("XXXXXX").style(style.clone()), direction);
+        painter.set_ellipsis(Some("ee".to_owned())).unwrap();
+        painter.layout_with_engine(&mut engine, 0., 35.).unwrap();
+        assert!(painter.line_metrics().unwrap()[0].hard_break);
+        for (x, expected) in [-1., 0., 5., 12., 24., 32., 40.].into_iter().zip(expected) {
+            let pos = painter
+                .position_for_offset(incular_core::Offset::new(x, 5.))
+                .unwrap();
+            assert_eq!(
+                (pos.offset, pos.affinity),
+                expected,
+                "{direction:?} at x={x}"
+            );
+        }
+    }
+    for width in [5., 15.] {
+        let mut painter = painter(
+            TextSpan::new("XXXXXX").style(style.clone()),
+            TextDirection::Ltr,
+        );
+        painter.set_ellipsis(Some("ee".to_owned())).unwrap();
+        painter.layout_with_engine(&mut engine, 0., width).unwrap();
+        assert!(painter.did_exceed_max_lines().unwrap());
+        assert_eq!(painter.line_metrics().unwrap()[0].width, 0.);
+        assert!(!painter.line_metrics().unwrap()[0].hard_break);
+        assert!(
+            painter
+                .tight_boxes_for_selection(TextRange::new(0, 1))
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
