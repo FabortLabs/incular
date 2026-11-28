@@ -105,15 +105,23 @@ impl ParagraphScene {
         let element = tree.element_with_key(&key.into()).unwrap();
         let rect = tree.element_bounds(element).unwrap();
         let layout = tree.text_layout(tree.render_id(element).unwrap()).unwrap();
-        let line = layout
-            .lines
-            .iter()
-            .find(|line| line.start < byte && byte <= line.end)
-            .unwrap();
-        let [(_, right)] = line.selection_spans(line.start, byte)[..] else {
+        let (line, end) = if byte == 0 {
+            (&layout.lines[0], 1)
+        } else {
+            (
+                layout
+                    .lines
+                    .iter()
+                    .find(|line| line.start < byte && byte <= line.end)
+                    .unwrap(),
+                byte,
+            )
+        };
+        let [(left, right)] = line.selection_spans(line.start, end)[..] else {
             panic!("fixture must shape the supplied range on one left-to-right line");
         };
-        let point = rect.origin + Offset::new(right, line.top + line.height / 2.);
+        let x = if byte == 0 { left } else { right };
+        let point = rect.origin + Offset::new(x, line.top + line.height / 2.);
         assert_eq!(tree.selectable_text_position_at(element, point), Some(byte));
         point
     }
@@ -520,5 +528,116 @@ fn focused_region_selects_all_paragraphs_without_a_pointer_press() {
             selection.selection().range,
             Some(SelectedContentRange::new(0, 42))
         );
+    }
+}
+
+#[test]
+fn desktop_shift_click_moves_only_the_extent_across_labels_and_without_an_anchor() {
+    use incular_text::TextSelection;
+    use incular_widgets::{Column, SelectedContentRange, SelectionStatus};
+
+    let child = |label, key: &'static str| Widget::from(Text::new(label)).with_key(key);
+    for platform in [
+        TextShortcutPlatform::Linux,
+        TextShortcutPlatform::MacOs,
+        TextShortcutPlatform::Windows,
+    ] {
+        let new = || {
+            ParagraphScene::new(
+                platform,
+                Column::new([
+                    child("How are you?", "first"),
+                    child("Good, and you?", "middle"),
+                    child("Fine, thank you.", "last"),
+                ]),
+            )
+        };
+        let shift = |scene: &mut ParagraphScene, down| {
+            let logical = KeyboardKey::Named(NamedKey::Shift);
+            let key = if down {
+                KeyboardEvent::key_down(logical, Code::ShiftLeft)
+            } else {
+                KeyboardEvent::key_up(logical, Code::ShiftLeft)
+            };
+            let _ = scene
+                .runtime
+                .handle_input_at(InputEvent::Key(key), scene.now);
+        };
+
+        let mut scene = new();
+        let initial = scene.offset_of("first", 9);
+        scene.finish_click(initial);
+        assert_eq!(scene.selection_of("first"), TextSelection::collapsed(9));
+        shift(&mut scene, true);
+        for (key, at, extent, expected) in [
+            ("middle", 5, 17, "ou?Good,"),
+            ("last", 13, 39, "ou?Good, and you?Fine, thank y"),
+            ("first", 4, 4, "are y"),
+            ("first", 0, 0, "How are y"),
+        ] {
+            // Distinct clicks after the preceding gesture has settled,
+            // not a consecutive mouse multi-click series.
+            scene.now += std::time::Duration::from_millis(310);
+            let point = scene.offset_of(key, at);
+            scene.finish_click(point);
+            assert_eq!(
+                scene.controller.selection().range,
+                Some(SelectedContentRange::new(9, extent)),
+                "{platform:?} at {key}:{at}"
+            );
+            assert_eq!(
+                scene.controller.selected_text(),
+                expected,
+                "{platform:?} at {key}:{at}"
+            );
+        }
+        shift(&mut scene, false);
+
+        let mut uninitialized = new();
+        let initial = uninitialized.offset_of("first", 9);
+        shift(&mut uninitialized, true);
+        uninitialized.finish_click(initial);
+        assert_eq!(
+            uninitialized.selection_of("first"),
+            TextSelection::collapsed(9)
+        );
+        let details = uninitialized.controller.selection();
+        assert_eq!(details.range, Some(SelectedContentRange::new(9, 9)));
+        assert_eq!(details.status, SelectionStatus::Collapsed);
+        assert!(uninitialized.controller.selected_content().is_none());
+        shift(&mut uninitialized, false);
+    }
+}
+
+#[test]
+fn a_new_single_click_clears_every_other_paragraphs_selection() {
+    use incular_text::TextSelection;
+    use incular_widgets::{Column, SelectedContentRange, SelectionStatus};
+    let text = |label, key: &'static str| Widget::from(Text::new(label)).with_key(key);
+    let mut scene = ParagraphScene::new(
+        TextShortcutPlatform::Linux,
+        Column::new([
+            text("How are you?", "first"),
+            text("Good, and you?", "middle"),
+            text("Fine, thank you.", "last"),
+        ]),
+    );
+    for (key, byte, absolute) in [("first", 2, 2), ("middle", 5, 17), ("last", 13, 39)] {
+        scene.now += std::time::Duration::from_millis(310);
+        let point = scene.offset_of(key, byte);
+        scene.finish_click(point);
+        for id in ["first", "middle", "last"] {
+            assert_eq!(
+                scene.selection_of(id),
+                TextSelection::collapsed(if id == key { byte } else { 0 })
+            );
+        }
+        let details = scene.controller.selection();
+        assert_eq!(
+            details.range,
+            Some(SelectedContentRange::new(absolute, absolute))
+        );
+        assert_eq!(details.status, SelectionStatus::Collapsed);
+        assert!(scene.controller.selected_content().is_none());
     }
 }

@@ -4909,3 +4909,6 @@ packages/flutter/test/widgets/selectable_region_test.dart	3640	can copy a select
 packages/flutter/test/widgets/selectable_region_test.dart	3690	does not override TextField keyboard shortcuts if the TextField is focused - non apple	paired-match	upstream-selectable-region-keyboard-focus.md
 packages/flutter/test/widgets/selectable_region_test.dart	3759	does not override TextField keyboard shortcuts if the TextField is focused - apple	paired-match	upstream-selectable-region-keyboard-focus.md
 packages/flutter/test/widgets/selectable_region_test.dart	3826	select all	paired-match	upstream-selectable-region-keyboard-focus.md
+packages/flutter/test/widgets/selectable_region_test.dart	2650	mouse shift + click holds the selection start in place and moves the end	paired-match	upstream-selectable-shift-click.md
+packages/flutter/test/widgets/selectable_region_test.dart	2721	mouse shift + click collapses the selection when it has not been initialized	paired-match	upstream-selectable-shift-click.md
+packages/flutter/test/widgets/selectable_region_test.dart	2761	collapsing selection should clear selection of all other selectables	paired-match	upstream-selectable-shift-click.md

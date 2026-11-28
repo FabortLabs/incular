@@ -872,10 +872,11 @@ impl Runtime {
             unit,
             dragged: false,
         });
+        let extend = effective == 1
+            && self.is_desktop_text_platform()
+            && self.keyboard_modifiers.shift();
         unit.is_some()
-            || self
-                .tree
-                .selectable_text_set_selection(label, position, false)
+            || self.tree.selectable_text_set_selection(label, position, extend)
     }
 
     pub(super) fn selectable_text_primary_drag(
