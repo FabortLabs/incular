@@ -860,6 +860,18 @@ impl Runtime {
         self.frame_requested |= self.tree.set_debug_paint_clip_shapes(enabled);
     }
 
+    /// Highlights inefficiently decoded images on the next debug frame.
+    pub fn set_debug_invert_oversized_images(
+        &mut self,
+        diagnostics: Option<incular_widgets::DebugOversizedImages>,
+    ) {
+        let diagnostics = diagnostics.map(|mut diagnostics| {
+            diagnostics.on_warning.get_or_insert_with(|| Rc::new(|warning| tracing::warn!("{warning}")));
+            diagnostics
+        });
+        self.frame_requested |= self.tree.set_debug_invert_oversized_images(diagnostics);
+    }
+
     /// Receives actual debug image paint sizes in this view.
     pub fn set_debug_on_paint_image(&mut self, observer: Option<incular_widgets::ImagePaintObserver>) {
         self.tree.set_debug_on_paint_image(observer);

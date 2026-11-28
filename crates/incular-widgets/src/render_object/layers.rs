@@ -335,6 +335,8 @@ pub(crate) struct RenderLayers {
     pub(crate) foreground_picture: Option<LayerId>,
     #[cfg(debug_assertions)]
     debug_foreground_picture: Option<LayerId>,
+    #[cfg(debug_assertions)]
+    debug_image_filter: Option<LayerId>,
     pub(crate) attachment: LayerAttachment,
     /// Retained even through Clip::None so clipping-only updates do not
     /// need to remeasure the positioned children.
@@ -601,6 +603,8 @@ impl RenderLayers {
             foreground_picture,
             #[cfg(debug_assertions)]
             debug_foreground_picture: None,
+            #[cfg(debug_assertions)]
+            debug_image_filter: None,
             attachment,
             layout_overflow: Cell::new(false),
             clip_geometry: caches_clip_geometry.then(|| Rc::new(RefCell::new(None))),
@@ -756,6 +760,10 @@ impl RenderLayers {
     }
 
     fn remove_owned_except_root(&mut self, compositor: &mut LayerTree) {
+        #[cfg(debug_assertions)]
+        if let Some(filter) = self.debug_image_filter.take() {
+            compositor.remove(filter);
+        }
         #[cfg(debug_assertions)]
         if let Some(picture) = self.debug_foreground_picture.take() {
             compositor.remove(picture);
@@ -1111,6 +1119,17 @@ impl RenderLayers {
         kind: &RenderKind,
         mut child_layers: Vec<LayerId>,
     ) {
+        #[cfg(debug_assertions)]
+        if let Some(filter) = self.debug_image_filter {
+            debug_assert!(matches!(kind, RenderKind::Image { .. }) && child_layers.is_empty());
+            if let LayerAttachment::RasterEffects(layers) = &self.attachment {
+                layers.attach(compositor, filter, self.picture);
+            } else {
+                compositor.set_children(filter, self.picture.into_iter().collect());
+            }
+            compositor.set_children(self.root, vec![filter]);
+            return;
+        }
         if matches!(kind, RenderKind::Visibility { visible: false, .. }) {
             // Disconnect cached child pictures as well as skipping new paint.
             // The retained layers remain owned and reconnect when shown.
@@ -1160,6 +1179,28 @@ impl RenderLayers {
                     .expect("non-direct attachment has a layer");
                 compositor.set_children(layer, child_layers);
                 compositor.set_children(self.root, vec![layer]);
+            }
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn update_debug_image_filter(
+        &mut self,
+        compositor: &mut LayerTree,
+        active: bool,
+    ) -> bool {
+        match (self.debug_image_filter, active) {
+            (None, false) | (Some(_), true) => false,
+            (None, true) => {
+                self.debug_image_filter = Some(compositor.create_color_filter(
+                    incular_rendering::ColorFilter::invert(1.),
+                ));
+                true
+            }
+            (Some(layer), false) => {
+                self.debug_image_filter = None;
+                compositor.remove(layer);
+                true
             }
         }
     }

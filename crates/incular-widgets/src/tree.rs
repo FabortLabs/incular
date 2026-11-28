@@ -167,7 +167,10 @@ mod debug_clip_shapes;
 #[cfg(debug_assertions)]
 mod debug_overflow_indicator;
 mod image_paint_diagnostics;
-pub use image_paint_diagnostics::{ImagePaintObserver, ImagePaintSizeInfo};
+pub use image_paint_diagnostics::{
+    DEFAULT_DEBUG_IMAGE_OVERHEAD_ALLOWANCE, DebugOversizedImages, ImagePaintObserver,
+    ImagePaintSizeInfo, OversizedImageObserver, OversizedImageWarning,
+};
 pub use painting::PointerHitTest;
 pub use rendering::{image_fit_rects, image_repeat_destinations, render_kind};
 pub use retained::{PERFORMANCE_OVERLAY_KEY, performance_overlay_placeholder};
@@ -1602,6 +1605,8 @@ pub struct WidgetTree {
     debug_paint_clip_shapes: bool,
     #[cfg(debug_assertions)]
     image_paint_diagnostics: Option<Box<image_paint_diagnostics::ImagePaintDiagnostics>>,
+    #[cfg(debug_assertions)]
+    debug_oversized_images: Option<Box<DebugOversizedImages>>,
     unmounted: Vec<ElementId>,
     text_editing_callback_errors: Rc<RefCell<Vec<TextEditingCallbackError>>>,
     autofill_registry: Option<Box<autofill::AutofillRegistry>>,

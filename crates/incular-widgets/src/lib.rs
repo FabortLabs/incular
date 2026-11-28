@@ -475,8 +475,10 @@ pub use transient::{
 pub use tree::{FloatingCaretGeometry, StackParentData, TextEditingCallback, TextEditingCallbackError};
 pub use tree::{
     AffineController, AffineParts, BoxFit, BuildContext, ColorFiltered, ConstraintOverflowDiagnostic,
-    DecoratedBox, EditableText, FadeTransition, FlexOverflowDiagnostic, GlobalKey, Icon, Image,
-    ImagePaintObserver, ImagePaintSizeInfo, ImageRepeat, Opacity, OpacityController, PathView,
+    DEFAULT_DEBUG_IMAGE_OVERHEAD_ALLOWANCE, DebugOversizedImages, DecoratedBox, EditableText,
+    FadeTransition, FlexOverflowDiagnostic, GlobalKey, Icon, Image, ImagePaintObserver,
+    ImagePaintSizeInfo, ImageRepeat, Opacity, OpacityController, OversizedImageObserver,
+    OversizedImageWarning, PathView,
     RichParagraph, RotationController, RotationTransition, ScaleController, ScaleTransition,
     SlideTransition, Text, TextFieldInputSnapshot, TextInputActionHint, TextInputTypeHint,
     ToolbarOptions, Transform, TranslationController, Widget,

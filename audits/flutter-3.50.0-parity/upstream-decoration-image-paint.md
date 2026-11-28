@@ -60,9 +60,24 @@ An empty box does not emit an event. The observer is debug-only and
 reports for the current retained view; the tests are single-view
 and do not certify multi-view DPR aggregation or timeline posting.
 
-The pinned :55 and :135 oversized-decode error/inversion cases
-remain reference-only. Paint counts are not a substitute for
-their warnings, threshold or visual effects.
+Pinned :55 and :135 now pair the oversized-decode warning and
+visualization. The mip-inclusive estimate exhausts the default
+128 KiB allowance only when the decoded excess is strictly greater.
+For the original 300×300 decode drawn into a 100×50 box at DPR 3,
+the display is 300×150, the excess is 240,000 bytes, and the exact
+warning reports 234KB and the cache-size suggestions. A paint at
+the exact threshold and the larger 290×290 display do not warn or
+add an effect. When enabled, the existing retained image draws once
+in an inverted color group and flips vertically about the box
+center. Disabling the diagnostic restores the authored paint.
+
+An authored Flutter probe and actual Vulkan readback agree on
+non-saturated colors above and below the center of an asymmetric
+image. This also exposed a headless-only double sRGB encode:
+channel 200 came back as 229 before switching the offscreen
+default to the non-sRGB working attachment. Normal and disabled
+captures now return the original pixels, without altering the wgpu
+renderer or the window surface selection policy.
 
 ## Translated fits, repeated tiles, and shape clipping
 

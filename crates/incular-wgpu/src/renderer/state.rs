@@ -265,7 +265,10 @@ impl WgpuRenderer {
             });
         }
         let size = PhysicalSize::new(0, 0);
-        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        // Scene shaders already emit encoded working-space color. Unlike a
+        // constrained surface, headless rendering can always avoid a second
+        // sRGB encode by choosing the ordinary unorm attachment.
+        let format = wgpu::TextureFormat::Rgba8Unorm;
         let alpha_plan = SurfaceAlphaPlan::select(
             TransparencyMode::Transparent,
             &[wgpu::CompositeAlphaMode::PreMultiplied],

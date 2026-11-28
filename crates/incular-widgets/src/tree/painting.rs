@@ -1198,12 +1198,39 @@ impl WidgetTree {
         // node, which then records into a fresh buffer.
         let mut picture = std::mem::take(&mut self.paint_scratch);
         picture.clear();
+        #[cfg(debug_assertions)]
+        let debug_image_flip = match kind.as_ref() {
+            RenderKind::Image { image: Some(image), debug_image_label, .. }
+                if self.report_image_paint(image, size, debug_image_label.as_ref()) =>
+            {
+                Some(CoreTransform::translation(Offset::new(0., size.height))
+                    .then(CoreTransform::scale_non_uniform(1., -1.)))
+            }
+            _ => None,
+        };
+        #[cfg(debug_assertions)]
+        if let Some(transform) = debug_image_flip {
+            picture.push(PaintCommand::PushTransform { transform });
+        }
         let focus_ring = self.paint_kind(id, &kind, size, &mut picture);
+        #[cfg(debug_assertions)]
+        if debug_image_flip.is_some() {
+            picture.push(PaintCommand::PopTransform);
+        }
         // A picture may paint past its box (an offset box shadow, a stroke on
         // the edge); effect layers above it size their input from these
         // bounds, so they cover what was painted, as Flutter's layers do.
         let bounds = if matches!(&*kind, RenderKind::Image { .. }) {
-            image_picture_bounds(picture.commands())
+            #[cfg(debug_assertions)]
+            let bounds = if let Some(transform) = debug_image_flip {
+                let commands = picture.commands();
+                transform.transform_rect_bbox(image_picture_bounds(&commands[1..commands.len() - 1]))
+            } else {
+                image_picture_bounds(picture.commands())
+            };
+            #[cfg(not(debug_assertions))]
+            let bounds = image_picture_bounds(picture.commands());
+            bounds
         } else {
             painted_bounds(picture.commands(), size)
         };
@@ -1213,6 +1240,16 @@ impl WidgetTree {
         if let Some(layer) = picture_layer {
             self.compositor
                 .update_picture_if_changed(layer, &picture, bounds);
+        }
+        #[cfg(debug_assertions)]
+        if matches!(&*kind, RenderKind::Image { .. }) {
+            let node = self.renders.get_mut(id.0).expect("image remains live while painting");
+            if node.object.layers.update_debug_image_filter(
+                &mut self.compositor,
+                debug_image_flip.is_some(),
+            ) && let Some(element) = self.element_for_render(id) {
+                self.sync_render_children(element);
+            }
         }
         let node = self.render_live(id, "retained render must remain live");
         if let Some(layer) = node.object.layers.paragraph_selection_picture()

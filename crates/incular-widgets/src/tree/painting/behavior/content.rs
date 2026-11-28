@@ -89,8 +89,6 @@ impl WidgetTree {
             RenderKind::Image { image: None, .. } => {}
             RenderKind::Image {
                 image: Some(ref image),
-                #[cfg(debug_assertions)]
-                ref debug_image_label,
                 scale,
                 fit,
                 repeat,
@@ -104,8 +102,6 @@ impl WidgetTree {
                 if size.width <= 0.0 || size.height <= 0.0 {
                     return;
                 }
-                #[cfg(debug_assertions)]
-                self.report_image_paint(image, size, debug_image_label.as_ref());
                 if center_slice.is_some() || flip_horizontally {
                     cache.extend_from(&crate::painting_effects::paint_image(
                         &crate::painting_effects::ImagePaint {

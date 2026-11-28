@@ -82,3 +82,135 @@ fn unnamed_image_reports_the_actual_decoded_shape_and_empty_boxes_do_not_report(
         }]
     );
 }
+
+#[test]
+fn oversized_image_warns_and_flips_vertically_only_while_debug_enabled() {
+    use incular_config::EdgeInsets;
+    use incular_core::{Offset, Rect, Transform};
+    use incular_rendering::ColorFilter;
+    use incular_widgets::{BoxFit, DebugOversizedImages, OversizedImageWarning, Padding};
+
+    let image = Image::new(bitmap(300, 300))
+        .fit(BoxFit::Fill)
+        .debug_image_label("TestImage");
+    let mut runtime =
+        Runtime::new(Padding::new(EdgeInsets::from_ltrb(50., 50., 0., 0.), image).into()).unwrap();
+    let mut environment = runtime.environment();
+    environment.scale_factor = 3.;
+    runtime.set_environment(environment);
+    let seen = Rc::new(RefCell::new(Vec::<OversizedImageWarning>::new()));
+    let debug = DebugOversizedImages {
+        on_warning: Some(Rc::new({
+            let seen = seen.clone();
+            move |warning| seen.borrow_mut().push(warning.clone())
+        })),
+        ..Default::default()
+    };
+    let size = Constraints::tight(Size::new(150., 100.));
+    let bounds = Rect::from_origin_size(Offset::new(50., 50.), Size::new(100., 50.));
+    let check = |runtime: &mut Runtime, expected: bool| {
+        let (paint, _) = runtime.run_frame(size).unwrap();
+        let mut transforms = vec![Transform::IDENTITY];
+        let mut variants = Vec::new();
+        for command in paint.commands() {
+            match command {
+                PaintCommand::PushTransform { transform } => {
+                    transforms.push(transforms.last().unwrap().then(*transform));
+                }
+                PaintCommand::PopTransform => {
+                    transforms.pop().unwrap();
+                }
+                PaintCommand::PushColorFilter {
+                    filter,
+                    bounds: painted,
+                    ..
+                } => {
+                    assert!(expected);
+                    assert_eq!(*filter, ColorFilter::invert(1.));
+                    assert_eq!(*painted, bounds);
+                }
+                PaintCommand::Image { destination, .. } => {
+                    let actual = transforms.last().unwrap();
+                    assert_eq!(actual.transform_rect_bbox(*destination), bounds);
+                    variants.push(actual.transform_point(destination.origin));
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(transforms.len(), 1);
+        assert_eq!(
+            variants,
+            [Offset::new(50., if expected { 100. } else { 50. })]
+        );
+        assert_eq!(
+            paint
+                .commands()
+                .iter()
+                .filter(|c| matches!(c, PaintCommand::PushColorFilter { .. }))
+                .count(),
+            usize::from(expected)
+        );
+    };
+    check(&mut runtime, false);
+    assert!(seen.borrow().is_empty());
+
+    runtime.set_debug_invert_oversized_images(Some(debug.clone()));
+    check(&mut runtime, true);
+    assert_eq!(seen.borrow().len(), 1);
+    let warning = seen.borrow()[0].clone();
+    assert_eq!(warning.overhead_bytes, 240_000);
+    assert_eq!(warning.size.display_size, Size::new(300., 150.));
+    assert_eq!(
+        warning.to_string(),
+        "Image TestImage has a display size of 300×150 but a decode size of 300×300, which uses an additional 234KB (assuming a device pixel ratio of 3.0).\n\nConsider resizing the asset ahead of time, supplying a cacheWidth parameter of 300, a cacheHeight parameter of 150, or using a ResizeImage."
+    );
+
+    // Flutter's comparison is strictly greater than the allowance.
+    runtime.set_debug_invert_oversized_images(Some(DebugOversizedImages {
+        overhead_allowance: warning.overhead_bytes,
+        ..debug.clone()
+    }));
+    check(&mut runtime, false);
+    assert_eq!(seen.borrow().len(), 1);
+
+    runtime.set_debug_invert_oversized_images(Some(debug));
+    check(&mut runtime, true);
+    runtime.set_debug_invert_oversized_images(None);
+    check(&mut runtime, false);
+    assert_eq!(seen.borrow().len(), 2);
+}
+
+#[test]
+fn a_nearly_native_sized_image_does_not_gain_a_debug_effect() {
+    use incular_widgets::{DebugOversizedImages, OversizedImageWarning};
+
+    let picture = Image::new(bitmap(300, 300)).debug_image_label("TestImage");
+    let mut runtime = Runtime::new(picture.into()).unwrap();
+    let seen = Rc::new(RefCell::new(Vec::<OversizedImageWarning>::new()));
+    let mut environment = runtime.environment();
+    environment.scale_factor = 3.;
+    runtime.set_environment(environment);
+    runtime.set_debug_invert_oversized_images(Some(DebugOversizedImages {
+        on_warning: Some(Rc::new({
+            let seen = seen.clone();
+            move |warning| seen.borrow_mut().push(warning.clone())
+        })),
+        ..Default::default()
+    }));
+    let (paint, _) = runtime
+        .run_frame(Constraints::tight(Size::new(290., 290.)))
+        .unwrap();
+    assert!(seen.borrow().is_empty());
+    assert!(
+        !paint
+            .commands()
+            .iter()
+            .any(|c| matches!(c, PaintCommand::PushColorFilter { .. }))
+    );
+    assert!(
+        paint
+            .commands()
+            .iter()
+            .any(|c| matches!(c, PaintCommand::Image { .. }))
+    );
+}
