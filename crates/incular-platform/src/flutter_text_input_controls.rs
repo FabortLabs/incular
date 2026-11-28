@@ -11,7 +11,7 @@ use crate::{
     FlutterTextInputConfiguration, FlutterTextInputStyle, InvalidFlutterTextInputStyleNumber,
     TextInputClientId, TextInputType,
     autofill::{AutofillEditingValue, AutofillMessageError},
-    message_codecs::{JsonMethodCodec, JsonMethodCodecError},
+    message_codecs::{JsonMethodCodec, JsonMethodCodecError, MethodCall},
 };
 
 type ControlCallback = dyn Fn(&FlutterTextInputControlUpdate);
@@ -53,6 +53,12 @@ pub enum FlutterTextInputClientEvent {
     ConnectionClosed,
     /// The host requests focus from the most recently attached client.
     FocusReceived,
+    PerformSelector(String),
+    ShowAutocorrectionPromptRect {
+        start: i64,
+        end: i64,
+    },
+    ShowToolbar,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -162,6 +168,8 @@ pub enum FlutterTextInputControlsError {
     InvalidEditingMessage,
     #[error("expected a client ID for the text input lifecycle request")]
     InvalidLifecycleMessage,
+    #[error("invalid arguments for {method}")]
+    InvalidClientCommand { method: String },
     #[error("attach and detach must go through the attachment operations")]
     InvalidUpdate,
     #[error("text input geometry must be finite")]
@@ -508,7 +516,13 @@ impl FlutterTextInputControls {
         &mut self,
         data: &[u8],
     ) -> Result<Option<bool>, FlutterTextInputControlsError> {
-        let call = JsonMethodCodec::decode_method_call(data)?;
+        self.handle_platform_edit_method(&JsonMethodCodec::decode_method_call(data)?)
+    }
+
+    fn handle_platform_edit_method(
+        &mut self,
+        call: &MethodCall<Value>,
+    ) -> Result<Option<bool>, FlutterTextInputControlsError> {
         if call.method != "TextInputClient.updateEditingState" {
             return Ok(None);
         }
@@ -518,11 +532,7 @@ impl FlutterTextInputControls {
         use FlutterTextInputControlsError::InvalidEditingMessage;
         let args = call.arguments.as_array().ok_or(InvalidEditingMessage)?;
         let sender = args.first().ok_or(InvalidEditingMessage)?;
-        let matches = sender
-            .as_u64()
-            .map(|id| id == attachment.id.get())
-            .or_else(|| sender.as_i64().map(|id| cfg!(debug_assertions) && id == -1))
-            .ok_or(InvalidEditingMessage)?;
+        let matches = sender_matches(sender, attachment.id).ok_or(InvalidEditingMessage)?;
         if !matches {
             return Ok(Some(false));
         }
@@ -542,7 +552,13 @@ impl FlutterTextInputControls {
         &self,
         data: &[u8],
     ) -> Result<Option<Value>, FlutterTextInputControlsError> {
-        let call = JsonMethodCodec::decode_method_call(data)?;
+        self.handle_platform_lifecycle_method(&JsonMethodCodec::decode_method_call(data)?)
+    }
+
+    fn handle_platform_lifecycle_method(
+        &self,
+        call: &MethodCall<Value>,
+    ) -> Result<Option<Value>, FlutterTextInputControlsError> {
         let focus = match call.method.as_str() {
             "TextInputClient.onFocusReceived" => true,
             "TextInputClient.onConnectionClosed" => false,
@@ -567,10 +583,70 @@ impl FlutterTextInputControls {
             )));
         }
         if let Some(attached) = &self.attached
-            && (sender.as_u64() == Some(attached.id.get())
-                || (cfg!(debug_assertions) && sender.as_i64() == Some(-1)))
+            && sender_matches(sender, attached.id) == Some(true)
         {
             (attached.client)(FlutterTextInputClientEvent::ConnectionClosed);
+        }
+        Ok(Some(Value::Null))
+    }
+
+    /// Handles supported generic text-input client messages. A recognized
+    /// notification has a null reply; focus requests return a boolean.
+    /// Unsupported methods return `None` so the host can handle them elsewhere.
+    pub fn handle_platform_call(
+        &mut self,
+        data: &[u8],
+    ) -> Result<Option<Value>, FlutterTextInputControlsError> {
+        let call = JsonMethodCodec::decode_method_call(data)?;
+        if let Some(reply) = self.handle_platform_lifecycle_method(&call)? {
+            return Ok(Some(reply));
+        }
+        if self.handle_platform_edit_method(&call)?.is_some() {
+            return Ok(Some(Value::Null));
+        }
+        let method = call.method.as_str();
+        if !matches!(
+            method,
+            "TextInputClient.performSelectors"
+                | "TextInputClient.showAutocorrectionPromptRect"
+                | "TextInputClient.showToolbar"
+        ) {
+            return Ok(None);
+        }
+        let Some(attached) = &self.attached else {
+            return Ok(Some(Value::Null));
+        };
+        let invalid = || FlutterTextInputControlsError::InvalidClientCommand {
+            method: call.method.clone(),
+        };
+        let args = call.arguments.as_array().ok_or_else(invalid)?;
+        let sender = args.first().ok_or_else(invalid)?;
+        if !sender_matches(sender, attached.id).ok_or_else(invalid)? {
+            return Ok(Some(Value::Null));
+        }
+        let client = &attached.client;
+        use FlutterTextInputClientEvent::{
+            PerformSelector, ShowAutocorrectionPromptRect, ShowToolbar,
+        };
+        match method {
+            "TextInputClient.performSelectors" => {
+                let selectors = args.get(1).and_then(Value::as_array).ok_or_else(invalid)?;
+                if selectors.iter().any(|value| !value.is_string()) {
+                    return Err(invalid());
+                }
+                for selector in selectors.iter().filter_map(Value::as_str) {
+                    client(PerformSelector(selector.to_owned()));
+                }
+            }
+            "TextInputClient.showAutocorrectionPromptRect" => {
+                let start = args.get(1).and_then(Value::as_i64).ok_or_else(invalid)?;
+                let end = args.get(2).and_then(Value::as_i64).ok_or_else(invalid)?;
+                client(ShowAutocorrectionPromptRect { start, end });
+            }
+            "TextInputClient.showToolbar" => {
+                client(ShowToolbar);
+            }
+            _ => unreachable!("recognized text input client notification"),
         }
         Ok(Some(Value::Null))
     }
@@ -680,6 +756,17 @@ impl FlutterTextInputControls {
             }
         })
     }
+}
+
+fn sender_matches(sender: &Value, id: TextInputClientId) -> Option<bool> {
+    sender
+        .as_u64()
+        .map(|sender| sender == id.get())
+        .or_else(|| {
+            sender
+                .as_i64()
+                .map(|sender| cfg!(debug_assertions) && sender == -1)
+        })
 }
 
 fn rect_components(rect: Rect) -> Result<[f32; 4], FlutterTextInputControlsError> {

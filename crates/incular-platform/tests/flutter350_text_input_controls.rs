@@ -125,6 +125,96 @@ fn lifecycle_routes_only_eligible_ids_and_preserves_the_clients_focus_response()
     assert!(controls.take_platform_calls().is_empty());
 }
 
+fn client_command(
+    controls: &mut Controls,
+    method: &str,
+    args: Value,
+) -> Result<Option<Value>, incular_platform::FlutterTextInputControlsError> {
+    let bytes = serde_json::to_vec(&json!({ "method": method, "args": args })).unwrap();
+    controls.handle_platform_call(&bytes)
+}
+
+#[test]
+fn registered_client_receives_unknown_selectors_in_order() {
+    let mut controls = Controls::new(false);
+    let selectors = Rc::new(RefCell::new(Vec::new()));
+    let observed = selectors.clone();
+    controls.attach(Configuration::default(), move |event| {
+        if let ClientEvent::PerformSelector(name) = event {
+            observed.borrow_mut().push(name);
+        }
+    });
+    controls.take_platform_calls();
+    let method = "TextInputClient.performSelectors";
+    assert!(selectors.borrow().is_empty());
+    assert!(client_command(&mut controls, method, json!([1, ["valid", 1]])).is_err());
+    assert_eq!(
+        client_command(&mut controls, method, json!([2, ["stale"]])).unwrap(),
+        Some(Value::Null)
+    );
+    assert!(selectors.borrow().is_empty());
+    assert_eq!(
+        client_command(
+            &mut controls,
+            method,
+            json!([1, ["selector1", "selector2"]])
+        )
+        .unwrap(),
+        Some(Value::Null)
+    );
+    assert_eq!(&*selectors.borrow(), &["selector1", "selector2"]);
+    assert!(controls.take_platform_calls().is_empty());
+}
+
+#[test]
+fn registered_client_receives_the_exact_autocorrection_range() {
+    let mut controls = Controls::new(false);
+    let range = Rc::new(Cell::new(None));
+    let observed = range.clone();
+    controls.attach(Configuration::default(), move |event| {
+        if let ClientEvent::ShowAutocorrectionPromptRect { start, end } = event {
+            observed.set(Some((start, end)));
+        }
+    });
+    controls.take_platform_calls();
+    let method = "TextInputClient.showAutocorrectionPromptRect";
+    assert!(client_command(&mut controls, method, json!([1, 0, 1.5])).is_err());
+    assert_eq!(range.get(), None);
+    assert_eq!(
+        client_command(&mut controls, method, json!([1, 0, 1])).unwrap(),
+        Some(Value::Null)
+    );
+    assert_eq!(range.get(), Some((0, 1)));
+    assert!(controls.take_platform_calls().is_empty());
+}
+
+#[test]
+fn registered_client_receives_toolbar_request_without_interpreting_extra_args() {
+    let mut controls = Controls::new(false);
+    let shown = Rc::new(Cell::new(false));
+    let observed = shown.clone();
+    let id = controls.attach(Configuration::default(), move |event| {
+        if matches!(event, ClientEvent::ShowToolbar) {
+            observed.set(true);
+        }
+    });
+    controls.take_platform_calls();
+    let method = "TextInputClient.showToolbar";
+    assert!(!shown.get());
+    assert_eq!(
+        client_command(&mut controls, method, json!([0, 0, 1])).unwrap(),
+        Some(Value::Null)
+    );
+    assert!(!shown.get());
+    assert_eq!(
+        client_command(&mut controls, method, json!([1, 0, 1])).unwrap(),
+        Some(Value::Null)
+    );
+    assert!(shown.get());
+    assert!(controls.is_attached(id));
+    assert!(controls.take_platform_calls().is_empty());
+}
+
 fn method(update: &Update) -> &'static str {
     match update {
         Update::Attach { .. } => "attach",

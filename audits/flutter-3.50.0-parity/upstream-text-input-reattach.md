@@ -192,9 +192,11 @@ same ordered sequence to `AB😀C`: move left, ignore an unknown
 selector, delete the whole emoji, and extend by one character to
 select C. A final backspace leaves `AB`, and a stale client cannot
 edit it. All 17 focused lifecycle/private-command tests passed.
-The original :876 uses an arbitrary fake client and tests delivery
-of unknown names to it; that separate extension surface remains
-partial rather than counted.
+The original :876 passes. The native generic controls test registers a
+recording client and sends the same JSON selectors `selector1` and
+`selector2`. Both are delivered in order, even though neither names
+a supported editing intent. A stale sender and an invalid selector
+array do not dispatch any callback. All 17 focused controls tests passed.
 
 A second authored reference control starts with two mounted editors.
 Tab from A focuses B on a new client ID. An old A message cannot
@@ -210,9 +212,11 @@ native editor now handles `showToolbar` from the active attachment
 without synthesizing a pointer gesture or changing selection. It
 shows the configured toolbar once and ignores a stale sender or
 repeated request. The authored pinned mounted-editor control and
-all four native toolbar tests passed. The arbitrary fake client
-dispatch remains partial, and the native adapter does not alter
-browser context-menu ownership.
+all four native toolbar tests passed. The native generic controls
+counterpart also delivers one callback directly to the recording client
+for the exact `[1, 0, 1]` message. The trailing arguments are ignored
+and no selection, attachment or keyboard action is synthesized. The
+mounted adapter does not alter browser context-menu ownership.
 
 ## Reparenting a focused editor and swapping its controller
 

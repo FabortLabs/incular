@@ -8,11 +8,12 @@ changes, focus is lost, or the editing controller is replaced. A stale
 client or an offset inside a surrogate pair cannot alter the prompt
 for the active field.
 
-The services :1056 original also passed against a fake client. Incular
-verified the equivalent channel on a mounted editor; its bare
-fake-client callback (which does not validate or paint the range) is
-still partial. Three focused prompt tests and four neighboring
-toolbar tests passed.
+The services :1056 original also passed against a fake client. The
+native generic controls counterpart registers a recording client and
+dispatches the same host JSON message, delivering the exact pair
+`(0, 1)` without interpreting or painting the range. A non-integer
+endpoint does not call the client. All 17 focused controls tests passed,
+in addition to the earlier mounted-editor prompt and toolbar checks.
 
 ## Color removal on the same retained renderer
 
