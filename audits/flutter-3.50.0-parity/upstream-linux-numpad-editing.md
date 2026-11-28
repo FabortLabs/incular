@@ -18,3 +18,12 @@ that bind the original flags still work.
 
 The 19 native text-shortcut checks and seven focused lock/shortcut
 regressions passed.
+
+## Unlocked keypad moves the real editable caret
+
+Exact pinned registration **823** passed on Linux. The native focused
+editor contains `Flutter`, starts with the collapsed caret at offset
+7 and unlocked NumLock, and receives a complete keypad 4 key pair.
+The caret moves left to offset 6; neither the key-up nor the digit
+changes the text, lock state, or focus. This registration pairs
+separately from the action-spy cases and from the browser-only case.

@@ -517,3 +517,29 @@ fn linux_raw_numlock_also_controls_read_only_selectable_text() {
     press(&mut runtime, Code::Numpad6, PLAIN);
     check(&runtime, TextSelection::collapsed(4));
 }
+
+#[test]
+fn unlocked_linux_keypad_four_moves_the_focused_editor_caret_without_inserting() {
+    let (mut runtime, controller) = mount(
+        TextShortcutPlatform::Linux,
+        "Flutter",
+        TextSelection::collapsed(7),
+        false,
+    );
+    assert!(!runtime
+        .hardware_keyboard()
+        .lock_modes_enabled()
+        .contains(Modifiers::NUM_LOCK));
+    let focused = runtime.focused_element().unwrap();
+    let key = KeyboardKey::Character("4".into());
+    assert!(runtime.dispatch_keyboard_event(KeyboardEvent::key_down(key.clone(), Code::Numpad4)));
+    assert!(!runtime.dispatch_keyboard_event(KeyboardEvent::key_up(key, Code::Numpad4)));
+    runtime.run_frame(Constraints::tight(Size::new(300., 120.))).unwrap();
+    assert_eq!(caret(&controller), (6, 6));
+    assert_eq!(controller.text(), "Flutter");
+    assert_eq!(runtime.focused_element(), Some(focused));
+    assert!(!runtime
+        .hardware_keyboard()
+        .lock_modes_enabled()
+        .contains(Modifiers::NUM_LOCK));
+}
