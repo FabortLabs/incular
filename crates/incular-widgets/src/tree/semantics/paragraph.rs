@@ -200,7 +200,7 @@ impl WidgetTree {
         let Some(layout) = render.text_layout().cloned() else {
             return;
         };
-        let size = render.size;
+        let constraints = render.constraints.unwrap_or_default();
         let world = self.render_world_transform(entry.render);
         // Inline children may contribute zero, one, or several independent
         // semantics nodes. Allocate the slot map only for a paragraph that
@@ -269,7 +269,7 @@ impl WidgetTree {
                     continue;
                 }
             };
-            let Some(bounds) = paragraph_text_bounds(&layout, bytes, size) else {
+            let Some(bounds) = paragraph_text_bounds(&layout, bytes, constraints) else {
                 continue;
             };
             let action = gesture.as_ref().map(|gesture| match gesture.kind {
@@ -325,37 +325,28 @@ impl WidgetTree {
 fn paragraph_text_bounds(
     layout: &TextLayout,
     bytes: &std::ops::Range<usize>,
-    size: Size,
+    constraints: Constraints,
 ) -> Option<Rect> {
-    let end = bytes.end.min(layout.retained_source_end());
-    if bytes.start >= end {
-        return None;
-    }
-    let first_line = layout.lines.partition_point(|line| line.end <= bytes.start);
+    let rects = layout.tight_selection_boxes(incular_text::TextRange::new(bytes.start, bytes.end));
     let (mut left, mut top, mut right, mut bottom) = (
         f32::INFINITY,
         f32::INFINITY,
         f32::NEG_INFINITY,
         f32::NEG_INFINITY,
     );
-    for line in &layout.lines[first_line..] {
-        if end <= line.start {
-            break;
-        }
-        for (span_start, span_end) in line.selection_spans(bytes.start, end) {
-            left = left.min(span_start);
-            right = right.max(span_end);
-            top = top.min(line.top);
-            bottom = bottom.max(line.top + line.height);
-        }
+    for box_ in rects {
+        left = left.min(box_.rect.origin.x);
+        top = top.min(box_.rect.origin.y);
+        right = right.max(box_.rect.origin.x + box_.rect.size.width);
+        bottom = bottom.max(box_.rect.origin.y + box_.rect.size.height);
     }
     if !left.is_finite() {
         return None;
     }
     // Flutter pads the span range on each side for easier accessibility
     // targeting; the padding does not affect glyphs or pointer hit testing.
-    let width = (right - left).min(size.width);
-    let height = (bottom - top).min(size.height);
+    let width = (right - left).min(constraints.max_width());
+    let height = (bottom - top).min(constraints.max_height());
     let left = left.max(0.);
     let top = top.max(0.);
     let rounded_left = left.floor() - 4.;

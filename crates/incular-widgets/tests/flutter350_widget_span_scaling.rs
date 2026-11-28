@@ -86,3 +86,97 @@ fn a_fractional_span_scale_cannot_round_the_box_past_its_constraint() {
     assert_eq!(size.width, width);
     assert!(size.height.is_finite());
 }
+
+#[test]
+fn paragraph_semantics_interleave_scaled_inline_child_with_link_and_spoken_fragments() {
+    use incular_core::{Color, Rect};
+    use incular_semantics::{Role, SemanticActionKind};
+    use incular_text::{TextSpanGesture, TextSpanGestureKind};
+    let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    let mut engine = TextEngine::with_system_fonts(false);
+    assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(path).unwrap()));
+    let style = TextStyle::default()
+        .font_family("FlutterTest")
+        .color(Color::BLACK);
+    let inline = RichParagraph::new(RichText::new(
+        TextSpan::new("INTERRUPTION").style(style.clone()),
+    ))
+    .text_direction(TextDirection::Rtl);
+    let inline_key = Key::from("semantics inline child");
+    let inline = SizedBox::new()
+        .width(20.)
+        .height(40.)
+        .child(Widget::from(inline).with_key(inline_key.clone()));
+    let link =
+        TextSpan::new("pebble").recognizer(TextSpanGesture::new(TextSpanGestureKind::Tap, || {}));
+    let span = TextSpan::new("a ")
+        .child(link)
+        .child(TextSpan::new(" in the "))
+        .child(WidgetSpan::new(20))
+        .child(TextSpan::new("sky"));
+    let scene = |scale| {
+        Widget::from(
+            Text::rich(span.clone())
+                .style(style.clone())
+                .text_direction(TextDirection::Ltr)
+                .text_scale_factor(scale)
+                .inline_child(20, inline.clone()),
+        )
+    };
+    let mut tree = WidgetTree::with_text_engine(engine);
+    let element = tree.mount(scene(1.)).unwrap();
+    for scale in [1., 2.] {
+        tree.update(element, scene(scale)).unwrap();
+        tree.layout(viewport()).unwrap();
+        tree.update_semantics();
+        let graph = tree.semantics();
+        let [root] = graph.roots() else {
+            panic!("expected one semantic paragraph root")
+        };
+        let root = graph.node(*root).unwrap();
+        assert_eq!(root.bounds.size, Size::new(800., 600.));
+        let parts: Vec<_> = root
+            .children
+            .iter()
+            .map(|&id| graph.node(id).unwrap())
+            .collect();
+        let actual: Vec<_> = parts
+            .iter()
+            .map(|node| (node.label.as_deref(), node.state.text_direction))
+            .collect();
+        assert_eq!(
+            actual,
+            [
+                (Some("a "), Some(TextDirection::Ltr)),
+                (Some("pebble"), Some(TextDirection::Ltr)),
+                (Some(" in the "), Some(TextDirection::Ltr)),
+                (Some("INTERRUPTION"), Some(TextDirection::Rtl)),
+                (Some("sky"), Some(TextDirection::Ltr)),
+            ]
+        );
+        assert_eq!(parts[1].role, Role::Link);
+        assert!(parts[1].supports_action(SemanticActionKind::Activate));
+        let inline = tree.element_with_key(&inline_key).unwrap();
+        let (transform, measured) = tree.element_geometry(inline).unwrap();
+        assert_eq!(measured, Size::new(20., 40.));
+        assert_eq!(
+            parts[3].bounds,
+            transform.transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, measured))
+        );
+        if scale == 2. {
+            let bounds = |x1, y1, x2, y2| {
+                Rect::from_origin_size(Offset::new(x1, y1), Size::new(x2 - x1, y2 - y1))
+            };
+            for (index, expected) in [
+                (0, bounds(-4., 48., 60., 84.)),
+                (1, bounds(52., 48., 228., 84.)),
+                (2, bounds(220., 48., 452., 84.)),
+                (4, bounds(484., 48., 576., 84.)),
+            ] {
+                assert_eq!(parts[index].bounds, expected, "semantic fragment {index}");
+            }
+        }
+    }
+}

@@ -18,3 +18,18 @@ replaced when the scaler changes. The focused native checks, including
 the previous inline accessibility and paint-order cases, passed
 (54 tests). The optional widget devtools feature also compiles and
 now exposes a configured text width basis.
+
+## Accessibility order and tight fragment bounds
+
+Pinned `widgets/text_test.dart:1011,1066` both passed. The native cases
+mount the five original spoken fragments on an 800×600 paragraph in
+source order. The link exposes activation, and the inline node retains
+its RTL direction and 20×40 local box while its reported global bounds
+follow the same scale transform as its paint and pointer geometry.
+
+At 2× the 80 px inline widget makes the line taller, but the four
+surrounding text accessibility rectangles cover just their own tight
+28 px glyph boxes with 4 px padding. The native test checks all four
+exact Flutter rectangles. Before the fix the first rectangle started
+at y=-4 and covered the full 80 px line, instead of starting at y=48.
+The focused paragraph and inline accessibility regressions also passed.

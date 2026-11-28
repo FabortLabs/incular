@@ -5056,3 +5056,5 @@ packages/flutter/test/widgets/text_test.dart	293	inline widgets works with ellip
 packages/flutter/test/widgets/text_test.dart	322	inline widgets hitTest works with ellipsis	paired-match	upstream-text-style-sources.md#ambient-rich-text
 packages/flutter/test/widgets/text_test.dart	354	inline widgets works with textScaleFactor	paired-match	upstream-widget-span-scaling.md
 packages/flutter/test/widgets/text_test.dart	411	Inline widgets' scaled sizes are constrained	paired-match	upstream-widget-span-scaling.md
+packages/flutter/test/widgets/text_test.dart	1011	inline widgets generate semantic nodes	paired-match	upstream-widget-span-scaling.md#accessibility-order-and-tight-fragment-bounds
+packages/flutter/test/widgets/text_test.dart	1066	inline widgets semantic nodes scale	paired-match	upstream-widget-span-scaling.md#accessibility-order-and-tight-fragment-bounds
