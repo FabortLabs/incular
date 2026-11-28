@@ -5010,3 +5010,6 @@ packages/flutter/test/rendering/slivers_test.dart	814	SliverHitTestResult wrappi
 packages/flutter/test/rendering/slivers_test.dart	840	addWithAxisOffset	paired-match	upstream-sliver-hit-test-result.md
 packages/flutter/test/rendering/slivers_test.dart	916	addWithAxisOffset with non zero paintOffset	paired-match	upstream-sliver-hit-test-result.md
 packages/flutter/test/rendering/slivers_test.dart	15	RenderViewport basic test - no children	partial-match	upstream-basic-viewport-directions.md#empty-raw-viewports-pass-input-through
+packages/flutter/test/widgets/list_view_test.dart	974	itemExtentBuilder should respect item count	paired-match	upstream-live-sliver-layout-extents.md
+packages/flutter/test/widgets/list_view_test.dart	1000	itemExtentBuilder test	partial-match	upstream-live-sliver-layout-extents.md
+packages/flutter/test/widgets/list_view_test.dart	1190	ListView.separated itemExtentBuilder works with different extents for items and separators	paired-match	upstream-live-sliver-layout-extents.md

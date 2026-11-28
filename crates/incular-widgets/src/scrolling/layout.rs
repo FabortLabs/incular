@@ -8,6 +8,7 @@ use std::any::Any;
 pub(super) struct BoxRenderSliver {
     pub(super) child: Widget,
     pub(super) extent: Cell<f32>,
+    pub(super) explicit_extent: bool,
     pub(super) pinned: bool,
 }
 
@@ -67,6 +68,7 @@ impl BoxRenderSliver {
         Self {
             child,
             extent: Cell::new(DEFAULT_LAZY_ITEM_EXTENT),
+            explicit_extent: false,
             pinned: false,
         }
     }
@@ -286,6 +288,137 @@ impl RenderSliver for FixedExtentRenderSliver {
             children,
             absorbed_overlap: 0.,
         }
+    }
+}
+
+/// Explicit extents evaluated with the current sliver dimensions. The
+/// prefix is built once per distinct input and searched logarithmically;
+/// seeking never instantiates the item widgets before the cache window.
+pub(super) struct LayoutExtentRenderSliver {
+    pub(super) item_count: usize,
+    extent_for_layout: ExtentForLayout,
+    pub(super) builder: Rc<dyn Fn(usize) -> Widget>,
+    pub(super) widgets: HashMap<usize, Widget>,
+    pub(super) find_child_index: Option<ListIndexLookup>,
+    dimensions: Option<incular_scroll::SliverLayoutDimensions>,
+    prefix: Vec<f64>,
+    complete: bool,
+}
+
+impl LayoutExtentRenderSliver {
+    pub(super) fn new(
+        item_count: usize,
+        extent_for_layout: ExtentForLayout,
+        builder: Rc<dyn Fn(usize) -> Widget>,
+    ) -> Self {
+        Self {
+            item_count, extent_for_layout, builder,
+            widgets: HashMap::new(), find_child_index: None,
+            dimensions: None, prefix: Vec::new(), complete: false,
+        }
+    }
+
+    fn update_prefix(&mut self, dimensions: incular_scroll::SliverLayoutDimensions, end: f32) {
+        if self.dimensions != Some(dimensions) {
+            self.dimensions = Some(dimensions);
+            self.prefix.clear();
+            self.prefix.push(0.);
+            self.complete = false;
+        }
+        while !self.complete && (self.prefix.len() == 1 || *self.prefix.last().unwrap() < f64::from(end)) {
+            let index = self.prefix.len() - 1;
+            if index >= self.item_count {
+                self.complete = true;
+                break;
+            }
+            let Some(extent) = (self.extent_for_layout)(index, dimensions) else {
+                self.complete = true;
+                break;
+            };
+            let offset = *self.prefix.last().unwrap() + f64::from(finite_non_negative(extent));
+            self.prefix.push(offset);
+            self.complete = index + 1 == self.item_count;
+        }
+    }
+}
+
+impl RenderSliver for LayoutExtentRenderSliver {
+    fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
+        let cache_start = (constraints.scroll_offset + constraints.cache_origin).max(0.);
+        let cache_end = (cache_start + constraints.remaining_cache_extent).max(cache_start);
+        self.update_prefix(constraints.layout_dimensions(), cache_end);
+        let tails = &self.prefix[1..];
+        let count = tails.len();
+        // Flutter's variable-extent search keeps the preceding item when
+        // the cache starts exactly at a nonzero item boundary.
+        let at = |offset: f32| {
+            tails.partition_point(|&trailing| trailing < f64::from(offset))
+                .min(count.saturating_sub(1))
+        };
+        let range = at(cache_start)..(at(cache_end) + 1).min(count);
+        let total_count = if self.complete { count } else { self.item_count };
+        let end_offset = self.prefix[range.end];
+        let total = if self.complete || range.is_empty() {
+            // When the builder ended or we've reached the declared count, the
+            // whole prefix is known even if the current cache covers less of it.
+            *self.prefix.last().unwrap()
+        } else {
+            // Like Flutter's default sliver child manager, estimate the rows
+            // beyond the cache from this window's measured average.
+            let average = (end_offset - self.prefix[range.start]) / range.len() as f64;
+            end_offset + (total_count - range.end) as f64 * average
+        }.min(f64::from(f32::MAX));
+        let parked = retain_fixed_cache(&mut self.widgets, &range, total_count);
+        let children = fixed_cache_slots(range, &parked)
+            .map(|(index, placement)| {
+                let widget = self.widgets.entry(index)
+                    .or_insert_with(|| (self.builder)(index)).clone();
+                // Parked children outside this prefix keep their retained
+                // layout and are not measured, painted or hit-tested.
+                let leading = self.prefix.get(index).copied().unwrap_or_default();
+                let trailing = self.prefix.get(index + 1).copied().unwrap_or(leading);
+                let extent = (trailing - leading) as f32;
+                SliverChildLayout {
+                    id: SliverChildId::list_item(index),
+                    widget,
+                    semantic_index: Some(index),
+                    offset: leading.min(f64::from(f32::MAX)) as f32,
+                    cross_offset: 0.,
+                    constraints: sliver_child_constraints(
+                        constraints.axis, constraints.cross_axis_extent, Some(extent),
+                    ),
+                    extent, placement,
+                }
+            })
+            .collect();
+        let mut geometry = SliverGeometry::from_scroll_extent(constraints, total as f32);
+        geometry.has_visual_overflow |= constraints.overlap != 0.;
+        SliverLayout { geometry, children, absorbed_overlap: 0. }
+    }
+
+    fn update_child_retention(
+        &mut self,
+        child: SliverChildId,
+        grid_tile: Option<usize>,
+        source: super::SliverKeepAliveSource,
+        keep_alive: bool,
+    ) -> bool {
+        grid_tile.is_none()
+            && child.item_index().is_some_and(|index| {
+                set_cached_keep_alive(&mut self.widgets, index, source, keep_alive)
+            })
+    }
+
+    fn child_count(&self) -> Option<usize> {
+        Some(if self.complete { self.prefix.len().saturating_sub(1) } else { self.item_count })
+    }
+
+    fn scroll_layout_dependency(&self) -> SliverScrollDependency {
+        SliverScrollDependency::ScrollOffset
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn Any> {
+        Some(self)
     }
 }
 
@@ -3448,6 +3581,20 @@ fn adopt_indexed_keep_alives(
     probes: &mut u64,
 ) -> bool {
     if let (Some(fresh), Some(retained)) = (
+        fresh.as_any_mut().and_then(|any| any.downcast_mut::<LayoutExtentRenderSliver>()),
+        retained.as_any_mut().and_then(|any| any.downcast_mut::<LayoutExtentRenderSliver>()),
+    ) {
+        transfer_keep_alives(
+            &retained.widgets,
+            &mut fresh.widgets,
+            fresh.item_count,
+            |index| (fresh.builder)(index),
+            fresh.find_child_index.as_ref(),
+            probes,
+        );
+        return true;
+    }
+    if let (Some(fresh), Some(retained)) = (
         fresh
             .as_any_mut()
             .and_then(|any| any.downcast_mut::<FixedExtentRenderSliver>()),
@@ -3706,6 +3853,9 @@ fn adopt_box_extent(fresh: &mut dyn RenderSliver, retained: &mut dyn RenderSlive
     ) else {
         return false;
     };
+    if fresh.explicit_extent {
+        return false;
+    }
     let measured = retained.extent.get();
     if (fresh.extent.get() - measured).abs() <= f32::EPSILON {
         return false;

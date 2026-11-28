@@ -66,10 +66,18 @@ impl Sliver for SliverToBoxAdapter {
     fn create_render_sliver(
         &self,
         _controller: &ScrollController,
-        _axis: Axis,
+        axis: Axis,
         _reverse: bool,
     ) -> Box<dyn RenderSliver> {
-        Box::new(BoxRenderSliver::new(self.child.clone()))
+        let mut sliver = BoxRenderSliver::new(self.child.clone());
+        // The main axis is unbounded here, so a literal tight dimension
+        // is already exact. Downstream callbacks should never see a guess
+        // in preceding_scroll_extent for a box with a declared size.
+        if let Some(extent) = super::scroll_views::exact_explicit_extent(&self.child, axis) {
+            sliver.extent.set(extent);
+            sliver.explicit_extent = true;
+        }
+        Box::new(sliver)
     }
 }
 
@@ -1245,6 +1253,55 @@ impl SliverVariedExtentList {
     #[must_use]
     pub fn extent_builder(&self) -> &Rc<dyn Fn(usize) -> f32> {
         &self.extent_builder
+    }
+
+    /// Creates a varied-extent sliver whose item callback receives live
+    /// scroll, preceding, viewport and cross-axis dimensions.
+    #[must_use]
+    pub fn with_layout_dimensions<W>(
+        item_count: usize,
+        extent_builder: impl Fn(usize, incular_scroll::SliverLayoutDimensions) -> Option<f32> + 'static,
+        item_builder: impl Fn(usize) -> W + 'static,
+    ) -> impl Sliver
+    where
+        W: Into<Widget> + 'static,
+    {
+        SliverWithLayoutExtents {
+            item_count,
+            extents: Rc::new(extent_builder),
+            builder: Rc::new(move |index| item_builder(index).into()),
+        }
+    }
+}
+
+struct SliverWithLayoutExtents {
+    item_count: usize,
+    extents: ExtentForLayout,
+    builder: Rc<dyn Fn(usize) -> Widget>,
+}
+
+impl Sliver for SliverWithLayoutExtents {
+    fn build(&self, controller: &ScrollController) -> Widget {
+        single_sliver_viewport(
+            controller.clone(),
+            Axis::Vertical,
+            false,
+            ScrollPhysics::default(),
+            DEFAULT_SLIVER_CACHE_EXTENT,
+            Clip::HardEdge,
+            self.create_render_sliver(controller, Axis::Vertical, false),
+        )
+    }
+
+    fn create_render_sliver(
+        &self,
+        _controller: &ScrollController,
+        _axis: Axis,
+        _reverse: bool,
+    ) -> Box<dyn RenderSliver> {
+        Box::new(super::layout::LayoutExtentRenderSliver::new(
+            self.item_count, self.extents.clone(), self.builder.clone(),
+        ))
     }
 }
 

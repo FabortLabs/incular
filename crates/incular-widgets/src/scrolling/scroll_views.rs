@@ -439,6 +439,12 @@ fn automatic_keep_alive_builder(
     }
 }
 
+#[derive(Clone)]
+enum ListItemExtentBuilder {
+    Indexed(Rc<dyn Fn(usize) -> f32>),
+    WithDimensions(ExtentForLayout),
+}
+
 /// A first-class list descriptor supporting static children and lazy virtualized item builders.
 #[derive(Clone, TypedBuilder)]
 #[builder(builder_method(name = typed_builder))]
@@ -452,7 +458,7 @@ pub struct ListView {
     #[builder(default, setter(skip))]
     item_extent: Option<f32>,
     #[builder(default, setter(skip))]
-    item_extent_builder: Option<Rc<dyn Fn(usize) -> f32>>,
+    item_extent_builder: Option<ListItemExtentBuilder>,
     #[builder(default, setter(skip))]
     prototype_item: Option<Widget>,
     #[builder(default, setter(skip))]
@@ -792,7 +798,21 @@ impl ListView {
     /// builder. The measured index remains internal to the retained sliver.
     #[must_use]
     pub fn item_extent_builder(mut self, builder: impl Fn(usize) -> f32 + 'static) -> Self {
-        self.item_extent_builder = Some(Rc::new(builder));
+        self.item_extent_builder = Some(ListItemExtentBuilder::Indexed(Rc::new(builder)));
+        self.item_extent = None;
+        self.prototype_item = None;
+        self
+    }
+
+    /// Computes explicit extents using the live sliver dimensions. Returning
+    /// `None` ends the list at that index. The extent prefix is recomputed when
+    /// those dimensions change, but widgets are still built only in cache.
+    #[must_use]
+    pub fn item_extent_builder_with_dimensions(
+        mut self,
+        builder: impl Fn(usize, incular_scroll::SliverLayoutDimensions) -> Option<f32> + 'static,
+    ) -> Self {
+        self.item_extent_builder = Some(ListItemExtentBuilder::WithDimensions(Rc::new(builder)));
         self.item_extent = None;
         self.prototype_item = None;
         self
@@ -844,8 +864,9 @@ fn list_view_widget(value: ListView) -> Widget {
             {
                 let rows = children.clone();
                 let axis = value.scroll_direction;
-                Some(Rc::new(move |index| exact_explicit_extent(&rows[index], axis).unwrap_or(f32::NAN))
-                    as Rc<dyn Fn(usize) -> f32>)
+                Some(ListItemExtentBuilder::Indexed(Rc::new(move |index| {
+                    exact_explicit_extent(&rows[index], axis).unwrap_or(f32::NAN)
+                })))
             } else {
                 item_extent_builder
             };
@@ -921,7 +942,7 @@ fn list_view_widget(value: ListView) -> Widget {
     .with_sliver_semantic_child_count(semantic_child_count)
 }
 
-fn exact_explicit_extent(item: &Widget, axis: Axis) -> Option<f32> {
+pub(super) fn exact_explicit_extent(item: &Widget, axis: Axis) -> Option<f32> {
     let value = match item.kind() {
         WidgetKind::Box { size, .. } => axis.main_extent(*size),
         WidgetKind::Constrained { constraints, .. } => {
@@ -950,7 +971,7 @@ fn build_list_render_sliver(
     builder: Rc<dyn Fn(usize) -> Widget>,
     axis: Axis,
     item_extent: Option<f32>,
-    item_extent_builder: Option<Rc<dyn Fn(usize) -> f32>>,
+    item_extent_builder: Option<ListItemExtentBuilder>,
     prototype_item: Option<Widget>,
     find_child_index: Option<ListIndexLookup>,
 ) -> Box<dyn RenderSliver> {
@@ -967,12 +988,18 @@ fn build_list_render_sliver(
         sliver.find_child_index = find_child_index;
         return Box::new(sliver);
     }
-    let index = if let Some(extent_builder) = item_extent_builder {
-        MeasuredExtentIndex::with_estimates(item_count, DEFAULT_LAZY_ITEM_EXTENT, move |index| {
-            extent_builder(index)
-        })
-    } else {
-        MeasuredExtentIndex::new(item_count, DEFAULT_LAZY_ITEM_EXTENT)
+    let index = match item_extent_builder {
+        Some(ListItemExtentBuilder::WithDimensions(extents)) => {
+            let mut sliver = super::layout::LayoutExtentRenderSliver::new(item_count, extents, builder);
+            sliver.find_child_index = find_child_index;
+            return Box::new(sliver);
+        }
+        Some(ListItemExtentBuilder::Indexed(extent_builder)) => {
+            MeasuredExtentIndex::with_estimates(item_count, DEFAULT_LAZY_ITEM_EXTENT, move |index| {
+                extent_builder(index)
+            })
+        }
+        None => MeasuredExtentIndex::new(item_count, DEFAULT_LAZY_ITEM_EXTENT),
     };
     let mut sliver = VariableExtentRenderSliver::new(index, builder);
     sliver.find_child_index = find_child_index;
