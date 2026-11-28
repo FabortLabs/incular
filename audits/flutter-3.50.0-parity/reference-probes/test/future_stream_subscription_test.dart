@@ -29,4 +29,21 @@ void main() {
       expect(() => stream.listen((_) {}), throwsStateError);
     },
   );
+
+  test('a subscription keeps a temporary future stream alive', () async {
+    final result = Completer<String>();
+    final done = Completer<void>();
+    final delivered = <String>[];
+    final sub = result.future.asStream().listen(
+      delivered.add,
+      onDone: () {
+        delivered.add('done');
+        done.complete();
+      },
+    );
+    result.complete('hello');
+    await done.future;
+    expect(delivered, <String>['hello', 'done']);
+    await sub.cancel();
+  });
 }

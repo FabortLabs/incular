@@ -584,6 +584,9 @@ impl<T, E> fmt::Debug for UiStream<T, E> {
 #[must_use = "dropping the subscription stops listening"]
 pub struct UiStreamSubscription<T, E> {
     listener: Rc<StreamListener<T, E>>,
+    // The forwarder is weak and the cell only holds weak listeners, so
+    // retaining the source while subscribed does not create a cycle.
+    _future_stream: Option<Rc<StreamCell<T, E>>>,
 }
 
 /// Returned when listening twice to the same single-subscription stream.
@@ -636,7 +639,10 @@ impl<T, E> UiStream<T, E> {
                 .borrow_mut()
                 .push(Rc::downgrade(&listener));
         }
-        Ok(UiStreamSubscription { listener })
+        Ok(UiStreamSubscription {
+            listener,
+            _future_stream: self.cell.from_future.as_ref().map(|_| self.cell.clone()),
+        })
     }
 
     #[must_use]

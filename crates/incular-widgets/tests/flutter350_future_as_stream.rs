@@ -164,3 +164,19 @@ fn canceling_a_future_stream_subscription_cannot_deliver_or_reopen() {
         Some(StreamAlreadyListened)
     );
 }
+
+#[test]
+fn a_subscription_keeps_the_temporary_future_stream_alive() {
+    let (future, completion) = Future::pending();
+    let delivered = Rc::new(RefCell::new(Vec::new()));
+    let observed = delivered.clone();
+    let _subscription = future
+        .as_stream()
+        .try_listen(move |event| observed.borrow_mut().push(event.clone()))
+        .unwrap();
+    assert!(completion.complete("hello"));
+    assert_eq!(
+        &*delivered.borrow(),
+        &[StreamEvent::Data("hello"), StreamEvent::Done]
+    );
+}

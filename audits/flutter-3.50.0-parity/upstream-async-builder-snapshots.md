@@ -52,11 +52,15 @@ while waiting, and reach identical Done snapshots for data, errors
 with an empty trace, and errors with the exact supplied trace.
 They both remain disconnected when there is no source.
 
-Two authored controls also pass on pinned Flutter and Incular.
+Three authored controls also pass on pinned Flutter and Incular.
 Completion before the first subscription retains the only result;
 a cancelled subscription cannot receive it or be reopened. The
 native stream then ends and releases its completion forwarder.
 Repeated subscriptions report a typed error in Rust's `try_listen`
 instead of Dart's StateError. This tests snapshots and lifecycle,
 not Dart's microtask timing for already-completed futures.
-All 23 focused native builder checks passed.
+A live subscription also keeps a temporary future-derived stream alive
+after the stream handle leaves scope. The regression previously delivered
+neither data nor Done and now delivers both in order; the stream holds
+only weak listeners and the forwarder holds a weak stream reference.
+All 41 focused native builder and stream checks passed.
