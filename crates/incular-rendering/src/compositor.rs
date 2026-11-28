@@ -2658,7 +2658,7 @@ impl LayerTree {
                 let bounds = if invisible {
                     Rect::from_origin_size(Offset::ZERO, Size::ZERO)
                 } else {
-                    self.subtree_bounds(id, world_transform)
+                    self.effect_source_bounds(id, world_transform)
                         .unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, Size::ZERO))
                 };
                 // Keep the command marker and layer identity for retained
@@ -2728,7 +2728,7 @@ impl LayerTree {
             }
             LayerKind::Blend { mode } => {
                 let bounds = self
-                    .subtree_bounds(id, world_transform)
+                    .effect_source_bounds(id, world_transform)
                     .unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, Size::ZERO));
                 out.push(PaintCommand::PushBlend {
                     layer: id,
@@ -3271,6 +3271,15 @@ impl LayerTree {
             | LayerKind::BackdropFilter { .. }
             | LayerKind::AnnotatedRegion { .. } => children_at(world_transform),
         }
+    }
+
+    // The source of an isolated group is its children's already-composited
+    // output, including effects that paint outside their input geometry.
+    fn effect_source_bounds(&self, id: LayerId, world_transform: Transform) -> Option<Rect> {
+        let layer = self.layers.get(id.0)?;
+        join_bounds(
+            layer.children.iter().filter_map(|child| self.visual_subtree_bounds(*child, world_transform)),
+        )
     }
 
     fn visual_subtree_bounds(&self, id: LayerId, world_transform: Transform) -> Option<Rect> {

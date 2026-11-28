@@ -15,8 +15,26 @@ keeps its original fill bounds; the shadow masks paint a 68 px box at
 (34,34) and use sigma 9.7376. The outer/inner blend operations are
 isolated from the backdrop, the solid/normal cases use their expected
 layer structure, and none emits a border or stroke command. Four
-focused native tests passed. This does not establish final wgpu pixel
-equality with Flutter's images.
+focused native tests passed.
+
+### Actual wgpu mask pixels
+
+The same fixture was captured through production Vulkan/wgpu and checked
+against the pinned Flutter raw samples. Before the fix, a point two
+pixels beyond the translated mask still showed pure backdrop for
+`BlurStyle.outer`; its blur halo had disappeared at the bounds of the
+unblurred mask. Isolated blend and opacity groups now include their
+children's composited effect bounds, not only their input geometry.
+The inner mode uses the wide blur as the source and the shape as its
+destination mask, so the covered blend can explicitly clear the exterior.
+
+The 64-pixel fill ends at the same x=96 for every style. The outer mode
+has no color inside x=98 and keeps the soft exterior at x=104; the inner
+mode does the opposite. Solid fills the mask, and normal preserves both
+soft samples. Across these samples the measured wgpu and Flutter channels
+differ by at most one. This is not whole-image equality. The check
+compares a real wgpu image, not just blend commands, and adds no original
+registration credit.
 
 ## A fractional rounded stroke must fade to zero
 

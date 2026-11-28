@@ -68,7 +68,7 @@ fn opaque_outside_or_inside_mask_cannot_read_the_parent_destination() {
     for shape in [false, true] {
         for (style, expected_mask) in [
             (BlurStyle::Outer, BlendMode::DstOut),
-            (BlurStyle::Inner, BlendMode::DstIn),
+            (BlurStyle::Inner, BlendMode::SrcIn),
         ] {
             let display = scene(shape, style, 4., 255);
             let commands = display.commands();
@@ -95,7 +95,12 @@ fn opaque_outside_or_inside_mask_cannot_read_the_parent_destination() {
                 .position(|cmd| matches!(cmd, PaintCommand::PushBlur { .. }))
                 .unwrap();
             let mask = commands.iter().position(|cmd| matches!(cmd, PaintCommand::PushBlend { mode, .. } if *mode == expected_mask)).unwrap();
-            assert!(backdrop < isolate && isolate < blur && blur < mask);
+            assert!(backdrop < isolate && isolate < blur && isolate < mask);
+            if style == BlurStyle::Outer {
+                assert!(blur < mask);
+            } else {
+                assert!(mask < blur);
+            }
             assert_eq!(red_alphas(commands), [255, 255]);
         }
     }
@@ -159,7 +164,7 @@ fn wide_offset_shadow_moves_its_mask_without_adding_a_border_or_moving_the_box_f
         (BlurStyle::Normal, None),
         (BlurStyle::Solid, None),
         (BlurStyle::Outer, Some(BlendMode::DstOut)),
-        (BlurStyle::Inner, Some(BlendMode::DstIn)),
+        (BlurStyle::Inner, Some(BlendMode::SrcIn)),
     ] {
         let box_face = DecoratedBox::new(SizedBox::expand()).decoration(
             BoxDecoration::new()

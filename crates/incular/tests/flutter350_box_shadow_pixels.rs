@@ -1,0 +1,114 @@
+#![cfg(all(feature = "vulkan", target_os = "linux"))]
+
+use incular_config::{Clip, Constraints};
+use incular_core::{Color, Offset, Size, time::Instant};
+use incular_wgpu::WgpuRenderer;
+use incular_widgets::{
+    BlurStyle, BoxDecoration, BoxShadow, DecoratedBox, Positioned, RepaintBoundary, SizedBox,
+    Stack, Widget, internal::WidgetTree,
+};
+
+const SIDE: usize = 128;
+const AMBER: Color = Color::from_argb32(0xffffc107);
+const RED: Color = Color::from_argb32(0xfff44336);
+const AMBER_RGBA: [u8; 4] = [255, 193, 7, 255];
+const RED_RGBA: [u8; 4] = [244, 67, 54, 255];
+const BLACK_RGBA: [u8; 4] = [0, 0, 0, 255];
+
+fn scene(style: BlurStyle) -> Widget {
+    let shadow = BoxShadow {
+        blur_style: style,
+        ..BoxShadow::new(RED, Offset::new(4., 4.), 16., 2.)
+    };
+    let face = DecoratedBox::new(SizedBox::expand()).decoration(
+        BoxDecoration::new()
+            .color(Color::BLACK)
+            .box_shadow([shadow]),
+    );
+    let position = Positioned::new(face)
+        .left(32.)
+        .top(32.)
+        .width(64.)
+        .height(64.);
+    let backdrop = Widget::box_(Size::new(SIDE as f32, SIDE as f32), AMBER);
+    RepaintBoundary::new(Stack::new([backdrop, position.into()]).clip_behavior(Clip::None)).into()
+}
+
+#[test]
+fn offset_shadow_styles_change_pixels_on_only_the_correct_side_of_the_mask() {
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = match executor.block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for box shadow readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let mut tree = WidgetTree::new();
+    let boundary = tree.mount(scene(BlurStyle::Normal)).unwrap();
+    for style in [
+        BlurStyle::Normal,
+        BlurStyle::Solid,
+        BlurStyle::Outer,
+        BlurStyle::Inner,
+    ] {
+        tree.update(boundary, scene(style)).unwrap();
+        tree.layout(Constraints::tight(Size::new(SIDE as f32, SIDE as f32)))
+            .unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        let image = tree
+            .record_repaint_boundary_for_image(boundary, 1.)
+            .unwrap();
+        let pixels = renderer.capture_layer_image(&image).unwrap();
+        assert_eq!((pixels.width, pixels.height), (SIDE as u32, SIDE as u32));
+        let pixel = |x: usize, y: usize| {
+            let start = (y * SIDE + x) * 4;
+            <[u8; 4]>::try_from(&pixels.rgba8[start..start + 4]).unwrap()
+        };
+        assert_eq!(pixel(32, 64), BLACK_RGBA, "{style:?}: unchanged fill edge");
+        assert_ne!(
+            pixel(96, 64),
+            BLACK_RGBA,
+            "{style:?}: no border outside fill"
+        );
+        assert_eq!(pixel(0, 0), AMBER_RGBA);
+        let inside = pixel(98, 64);
+        let outside = pixel(104, 64);
+        eprintln!("{style:?}: mask interior {inside:?}; mask exterior {outside:?}");
+        let shadowed = |sample: [u8; 4]| sample[1] < AMBER_RGBA[1] && sample[3] == 255;
+        match style {
+            BlurStyle::Normal => assert!(shadowed(inside) && shadowed(outside)),
+            BlurStyle::Solid => {
+                assert_eq!(inside, RED_RGBA);
+                assert!(shadowed(outside));
+            }
+            BlurStyle::Outer => {
+                assert_eq!(inside, AMBER_RGBA);
+                assert!(shadowed(outside));
+            }
+            BlurStyle::Inner => {
+                assert!(shadowed(inside));
+                assert_eq!(outside, AMBER_RGBA);
+            }
+        }
+        let reference = match style {
+            BlurStyle::Normal => [[248, 113, 37, 255], [251, 142, 26, 255]],
+            BlurStyle::Solid => [RED_RGBA, [251, 142, 26, 255]],
+            BlurStyle::Outer => [AMBER_RGBA, [251, 143, 26, 255]],
+            BlurStyle::Inner => [[248, 112, 37, 255], AMBER_RGBA],
+        };
+        for (actual, expected) in [inside, outside].into_iter().zip(reference) {
+            assert!(
+                actual
+                    .into_iter()
+                    .zip(expected)
+                    .all(|(a, b)| a.abs_diff(b) <= 2),
+                "{style:?}: {actual:?} differs from pinned Flutter {expected:?}"
+            );
+        }
+    }
+}

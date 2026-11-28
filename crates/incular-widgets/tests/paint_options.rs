@@ -175,7 +175,7 @@ fn shadow_commands(style: BlurStyle) -> Vec<PaintCommand> {
 fn blur_styles_combine_the_blur_with_the_shape() {
     for (style, mode) in [
         (BlurStyle::Outer, BlendMode::DstOut),
-        (BlurStyle::Inner, BlendMode::DstIn),
+        (BlurStyle::Inner, BlendMode::SrcIn),
     ] {
         let commands = shadow_commands(style);
         assert!(
