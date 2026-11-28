@@ -1146,7 +1146,8 @@ impl WidgetTree {
         extend: bool,
         now: Instant,
     ) -> bool {
-        let Some((index, affinity)) = self.text_field_position_at(id, point) else {
+        let Some((index, affinity, obscured_unit)) = self.text_field_precise_position_at(id, point)
+        else {
             return false;
         };
         let Some(render) = self.render_id(id) else {
@@ -1158,18 +1159,22 @@ impl WidgetTree {
             return false;
         };
         let controller = field.controller.clone();
-        let previous = controller.selection();
-        controller.set_selection_with_affinity(
-            if extend {
-                TextSelection {
-                    base: previous.base,
-                    extent: index,
-                }
-            } else {
-                TextSelection::collapsed(index)
-            },
-            affinity,
-        );
+        if !extend && let Some(unit) = obscured_unit {
+            controller.set_flutter_caret_utf16(unit, affinity);
+        } else {
+            let previous = controller.selection();
+            controller.set_selection_with_affinity(
+                if extend {
+                    TextSelection {
+                        base: previous.base,
+                        extent: index,
+                    }
+                } else {
+                    TextSelection::collapsed(index)
+                },
+                affinity,
+            );
+        }
         controller.reset_caret(now);
         self.mark_render_paint(render);
         true
@@ -1183,6 +1188,15 @@ impl WidgetTree {
         id: ElementId,
         point: Offset,
     ) -> Option<(usize, incular_text::TextAffinity)> {
+        self.text_field_precise_position_at(id, point)
+            .map(|(byte, affinity, _)| (byte, affinity))
+    }
+
+    fn text_field_precise_position_at(
+        &self,
+        id: ElementId,
+        point: Offset,
+    ) -> Option<(usize, incular_text::TextAffinity, Option<usize>)> {
         let render = self.render_id(id)?;
         let node = self.renders.get(render.0)?;
         let RenderKind::TextField(field) = node.object.kind() else {
@@ -1218,6 +1232,7 @@ impl WidgetTree {
             return None;
         };
         Self::editable_position_in_content(node, field, anchor)
+            .map(|(byte, affinity, _)| (byte, affinity))
     }
 
     fn unscrolled_editable_point(
@@ -1241,7 +1256,7 @@ impl WidgetTree {
         node: &RenderNode,
         field: &TextFieldRender,
         point: Offset,
-    ) -> Option<(usize, incular_text::TextAffinity)> {
+    ) -> Option<(usize, incular_text::TextAffinity, Option<usize>)> {
         let Offset { x, y } = point;
         let layout = node.field_layout();
         let mask = field.obscure_text.then_some(field.obscuring_character);
@@ -1269,6 +1284,8 @@ impl WidgetTree {
         Some((
             text_field_source_offset(&field.controller, index, affinity, mask),
             affinity,
+            mask.filter(|_| field.controller.preedit().is_none())
+                .map(|mask| index / mask.len_utf8()),
         ))
     }
 
@@ -3920,6 +3937,12 @@ pub(super) fn text_field_display_offset(
         return byte;
     };
     let preedit = controller.preedit();
+    if preedit.is_none()
+        && let Some((units, _)) = controller.interior_flutter_caret()
+        && controller.selection().extent == byte
+    {
+        return units * mask.len_utf8();
+    }
     let units = controller.with_value(|value| {
         let text = value.text.as_str();
         let byte = text.floor_char_boundary(byte.min(text.len()));

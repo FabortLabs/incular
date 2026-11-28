@@ -49,11 +49,16 @@ then removes each code point, including each zero-width joiner,
 instead of treating the family as one grapheme. The Rust assertion
 converts actual UTF-8 caret positions to UTF-16 only for comparison.
 
-The related pinned :17872 passed on Flutter but is not paired: Dart
-can place a caret between the two UTF-16 surrogates of one scalar,
-while the portable Rust editor uses valid UTF-8 boundaries. A
-separate authored desktop probe confirmed that programmatic text
-replacement selects the entire value; Backspace there deletes all.
+Pinned :17872 now pairs through real timed touch input and keyboard
+events. In the masked family emoji the seventh bullet is an actual
+collapsed UTF-16 caret, both in the controller's Flutter coordinates
+and on screen. Left moves to code unit 6, Right to 8, and Backspace
+removes the whole final scalar and leaves the caret at 6. The safe
+byte editing value never slices into the scalar. The collapsed caret
+metadata is separate from ranged edits and from the strict IME wire
+validation. All 25 focused obscured-editor and text-channel cases
+passed. A separate authored desktop probe confirmed that programmatic
+text replacement selects the entire value; Backspace there deletes all.
 With an explicitly collapsed caret, the unobscured editor instead
 removes only the emoji grapheme. The older Rust repeat test now
 sets that caret before checking its grapheme expectation.
@@ -69,8 +74,8 @@ coordinate spaces, and maps pointer hits back to valid source
 boundaries. The equivalent plaintext bullet run matches the
 obscured run's glyphs and caret rectangles in each framework.
 A partially composed value also stays masked without replacing the
-committed source text. An attempt to hit inside a surrogate pair
-still resolves to a valid scalar boundary in Rust.
+committed source text. A collapsed hit inside a surrogate pair keeps its exact displayed
+caret while its portable byte coordinate remains a valid scalar edge.
 
 The retained accessibility value is now masked too, including
 when toggling obscuring on an existing field. Native accessibility

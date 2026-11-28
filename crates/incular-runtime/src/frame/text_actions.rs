@@ -92,6 +92,7 @@ fn deletion_range(
     selection: TextSelection,
     obscured: bool,
     forward: bool,
+    interior: Option<TextRange>,
     target: Option<usize>,
 ) -> TextRange {
     if !selection.is_collapsed() {
@@ -109,7 +110,9 @@ fn deletion_range(
 
     let caret = selection.extent;
     let (leading, trailing) = if obscured {
-        if forward {
+        if let Some(range) = interior {
+            (range.start, range.end)
+        } else if forward {
             (caret, code_point_after(text, caret))
         } else {
             (code_point_before(text, caret), caret)
@@ -633,7 +636,8 @@ impl Runtime {
                 } else {
                     None
                 };
-                let range = deletion_range(text, selection, obscured, forward, target);
+                let interior = controller.interior_flutter_caret().map(|(_, range)| range);
+                let range = deletion_range(text, selection, obscured, forward, interior, target);
                 if range.start != range.end {
                     // _DeleteTextAction hides only the toolbar, and only
                     // when the proposed replacement actually removes text.
@@ -653,7 +657,11 @@ impl Runtime {
                         selection.start()
                     }));
                 } else if obscured {
-                    controller.move_cursor(by_character(selection.extent, forward), !collapse);
+                    let target = controller.interior_flutter_caret().map_or_else(
+                        || by_character(selection.extent, forward),
+                        |(_, range)| if forward { range.end } else { range.start },
+                    );
+                    controller.move_cursor(target, !collapse);
                 } else if forward {
                     // Flutter's `DirectionalCaretMovementIntent`s move in the
                     // logical order of the string, whatever its writing

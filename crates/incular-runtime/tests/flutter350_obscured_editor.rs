@@ -151,3 +151,91 @@ fn restoring_obscuring_while_focused_repaints_every_glyph_as_a_mask() {
         assert_eq!(controller.selection(), TextSelection::collapsed(3));
     }
 }
+
+#[test]
+fn touching_the_middle_utf16_bullet_preserves_the_caret_but_edits_whole_scalars() {
+    use incular_core::{PRIMARY_POINTER_BUTTON, PointerDeviceKind, time::Instant};
+    use incular_widgets::RawPointerEvent;
+    use std::time::Duration;
+
+    let (mut runtime, controller) = editor(true);
+    let field = runtime.focused_element().unwrap();
+    let window = Constraints::tight(Size::new(240., 50.));
+    let start = Instant::now();
+    let mut time = 0;
+    let mut frame = |runtime: &mut Runtime| {
+        time += 1000;
+        runtime
+            .run_frame_at(window, start + Duration::from_millis(time))
+            .unwrap();
+    };
+    let _ = runtime.handle_input(InputEvent::Text("👨‍👩‍👦".into()));
+    frame(&mut runtime);
+    let selection = || controller.flutter_selection().extent_offset;
+    let caret = |runtime: &Runtime| {
+        runtime
+            .tree()
+            .text_field_input_geometry(field)
+            .unwrap()
+            .caret_rect
+    };
+    assert_eq!(selection(), 8);
+    let end = caret(&runtime);
+    key(&mut runtime, NamedKey::ArrowLeft, Code::ArrowLeft);
+    frame(&mut runtime);
+    assert_eq!(selection(), 6);
+    let beginning = caret(&runtime);
+    let middle = Offset::new(
+        (end.origin.x + beginning.origin.x) * 0.5,
+        end.origin.y + end.size.height * 0.5,
+    );
+    let mut tap_time = 0;
+    let mut tap = |runtime: &mut Runtime| {
+        // Use packet timestamps, not the wall clock, to stay beyond the
+        // earlier focus press and subsequent double-tap deadlines.
+        tap_time += 2000;
+        frame(runtime);
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let ms = if phase == PointerPhase::Down {
+                tap_time
+            } else {
+                tap_time + 20
+            };
+            let _ = runtime.handle_raw_pointer_event(
+                RawPointerEvent::new(
+                    tap_time,
+                    4,
+                    PointerDeviceKind::Touch,
+                    if phase == PointerPhase::Down {
+                        PRIMARY_POINTER_BUTTON
+                    } else {
+                        0
+                    },
+                    middle,
+                    phase,
+                    start + Duration::from_millis(ms),
+                )
+                .with_button(Some(PRIMARY_POINTER_BUTTON)),
+            );
+        }
+        frame(runtime);
+        let byte = controller.selection().extent;
+        assert!(controller.text().is_char_boundary(byte));
+        assert_eq!(controller.flutter_selection().base_offset, 7);
+        assert_eq!(selection(), 7);
+        assert!((caret(runtime).origin.x - middle.x).abs() < 0.01);
+    };
+    tap(&mut runtime);
+    key(&mut runtime, NamedKey::ArrowLeft, Code::ArrowLeft);
+    assert_eq!(selection(), 6);
+
+    tap(&mut runtime);
+    key(&mut runtime, NamedKey::ArrowRight, Code::ArrowRight);
+    assert_eq!(selection(), 8);
+
+    tap(&mut runtime);
+    key(&mut runtime, NamedKey::Backspace, Code::Backspace);
+    assert_eq!(controller.text(), "👨‍👩‍");
+    assert_eq!(selection(), 6);
+    assert!(controller.interior_flutter_caret().is_none());
+}

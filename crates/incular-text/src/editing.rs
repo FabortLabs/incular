@@ -474,6 +474,9 @@ struct ControllerState {
     preferred_caret_x: Option<f32>,
     caret_affinity: TextAffinity,
     selection_is_directional: bool,
+    // A collapsed Flutter caret may sit between the two UTF-16 code
+    // units of a scalar. The UTF-8 editing value remains safe to slice.
+    interior_caret: Option<(usize, TextRange)>,
     preedit: Option<String>,
     preedit_selection: Option<TextRange>,
     restoration: Option<TextRestoration>,
@@ -581,7 +584,7 @@ impl fmt::Debug for TextEditingController {
 #[derive(Clone, Copy)]
 enum RangeSelectionChange {
     Preserve,
-    Set(TextAffinity),
+    Set(TextAffinity, Option<(usize, TextRange)>),
     Clear,
 }
 
@@ -634,6 +637,7 @@ impl TextEditingController {
                 || state.selection_unset != restored.selection_unset
                 || state.caret_affinity != restored.affinity
                 || state.selection_is_directional != restored.is_directional
+                || state.interior_caret.is_some()
                 || state.preedit.is_some()
         });
         state.restoration = Some(TextRestoration { scope, key });
@@ -646,6 +650,7 @@ impl TextEditingController {
         if let Some(restored) = restored {
             state.value = restored.value;
             state.selection_unset = restored.selection_unset;
+            state.interior_caret = None;
             state.content_revision = state
                 .content_revision
                 .checked_add(1)
@@ -723,6 +728,65 @@ impl TextEditingController {
         (!state.selection_unset).then_some(state.value.selection)
     }
 
+    /// Returns exact Flutter UTF-16 coordinates, including an invalid
+    /// selection or a caret between the halves of a surrogate pair.
+    #[must_use]
+    pub fn flutter_selection(&self) -> FlutterTextSelection {
+        self.changes.track();
+        let state = self.inner.borrow();
+        let (base_offset, extent_offset) = if state.selection_unset {
+            (-1, -1)
+        } else if let Some((units, _)) = state.interior_caret {
+            let offset = units as i64;
+            (offset, offset)
+        } else {
+            let text = &state.value.text;
+            let offsets = state.value.selection;
+            let units = |byte| text.get(..byte).unwrap_or(text).encode_utf16().count() as i64;
+            (units(offsets.base), units(offsets.extent))
+        };
+        FlutterTextSelection {
+            base_offset,
+            extent_offset,
+            affinity: state.caret_affinity,
+            is_directional: state.selection_is_directional,
+        }
+    }
+
+    /// Current UTF-16-only caret and the full byte range of its scalar.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn interior_flutter_caret(&self) -> Option<(usize, TextRange)> {
+        self.inner.borrow().interior_caret
+    }
+
+    /// Sets a collapsed Flutter caret without introducing invalid UTF-8.
+    /// An interior UTF-16 boundary is preserved separately while native
+    /// byte-range consumers see the nearest edge for the chosen affinity.
+    pub fn set_flutter_caret_utf16(&self, units: usize, affinity: TextAffinity) {
+        let (byte, interior) = self.with_value(|value| {
+            let mut position = 0;
+            for (byte, character) in value.text.char_indices() {
+                if units == position {
+                    return (byte, None);
+                }
+                position += character.len_utf16();
+                if units < position {
+                    let range = TextRange::new(byte, byte + character.len_utf8());
+                    let byte = match affinity {
+                        TextAffinity::Downstream => range.end,
+                        TextAffinity::Upstream => range.start,
+                    };
+                    return (byte, Some((units, range)));
+                }
+            }
+            (value.text.len(), None)
+        });
+        self.update_ranges(RangeSelectionChange::Set(affinity, interior), |value| {
+            value.selection = TextSelection::collapsed(byte);
+        });
+    }
+
     /// Whether the last platform selection explicitly distinguished
     /// anchor and extent instead of allowing platform direction inference.
     #[must_use]
@@ -798,7 +862,7 @@ impl TextEditingController {
     /// Sets a selection while preserving which visual edge of a bidi run owns
     /// a collapsed caret. Native hit testing should use this overload.
     pub fn set_selection_with_affinity(&self, selection: TextSelection, affinity: TextAffinity) {
-        self.update_ranges(RangeSelectionChange::Set(affinity), |value| value.selection = selection);
+        self.update_ranges(RangeSelectionChange::Set(affinity, None), |value| value.selection = selection);
     }
 
     /// Makes the selection unavailable until the next selection or edit.
@@ -1319,7 +1383,7 @@ impl TextEditingController {
         } else {
             TextSelection::collapsed(target)
         };
-        self.update_ranges(RangeSelectionChange::Set(affinity), |value| value.selection = selection);
+        self.update_ranges(RangeSelectionChange::Set(affinity, None), |value| value.selection = selection);
         self.inner.borrow_mut().preferred_caret_x = preferred_x;
     }
 
@@ -1425,18 +1489,22 @@ impl TextEditingController {
         let listeners = {
             let mut state = self.inner.borrow_mut();
             let was_unset = state.selection_unset;
+            let previous_interior = state.interior_caret;
             let selection_affinity = match selection_change {
                 RangeSelectionChange::Preserve => None,
-                RangeSelectionChange::Set(affinity) => {
+                RangeSelectionChange::Set(affinity, interior) => {
                     state.selection_unset = false;
+                    state.interior_caret = interior;
                     Some(affinity)
                 }
                 RangeSelectionChange::Clear => {
                     state.selection_unset = true;
                     state.selection_is_directional = false;
+                    state.interior_caret = None;
                     None
                 }
             };
+            let interior_changed = previous_interior != state.interior_caret;
             let sets_selection = selection_affinity.is_some();
             let old_affinity = state.caret_affinity;
             let validity_changed = was_unset != state.selection_unset;
@@ -1452,7 +1520,9 @@ impl TextEditingController {
             }
             let moved_caret_edge = value.selection.is_collapsed()
                 && selection_affinity.is_some_and(|affinity| affinity != old_affinity);
-            if (value.selection, value.composing) == before && !validity_changed && !moved_caret_edge {
+            if (value.selection, value.composing) == before && !validity_changed
+                && !moved_caret_edge && !interior_changed
+            {
                 return;
             }
             if let Some(affinity) = selection_affinity {
@@ -1564,11 +1634,13 @@ impl TextEditingController {
             if state.value.text == value.text
                 && state.value.composing == value.composing
                 && !(end_preedit && state.preedit.is_some())
+                && state.interior_caret.is_none()
                 && selection_equal
             {
                 return;
             }
             state.selection_unset = selection_unset;
+            state.interior_caret = None;
             state.caret_affinity = affinity;
             state.selection_is_directional = is_directional;
             let text_changed = user && state.value.text != value.text;

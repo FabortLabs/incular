@@ -102,7 +102,7 @@ pub struct PointerPacketDispatchError<E> {
 
 type PacketContactKey = (u64, u64);
 type PendingPacketCancels = RefCell<Vec<PacketContactKey>>;
-type EditorSelectionSnapshot = (Option<TextSelection>, incular_text::TextAffinity, bool);
+type EditorSelectionSnapshot = (Option<TextSelection>, incular_text::TextAffinity, bool, Option<usize>);
 
 enum WarmUpPacketInput {
     Event(ConvertedPointerEvent),
@@ -5190,6 +5190,7 @@ impl Runtime {
             controller.selection_if_set(),
             controller.caret_affinity(),
             controller.selection_is_directional(),
+            controller.interior_flutter_caret().map(|(units, _)| units),
         ))
     }
 
