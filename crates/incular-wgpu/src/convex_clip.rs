@@ -67,6 +67,13 @@ impl ConvexClip {
                 return None;
             }
         }
+        // A repeated circuit can have the same supporting half-planes
+        // but a different winding/parity; leave it on the stencil path.
+        for (i, &point) in vertices.iter().enumerate() {
+            if vertices[..i].iter().any(|p| (point - *p).hypot2() <= 1e-12) {
+                return None;
+            }
+        }
         let origin = vertices[0];
         let twice_area: f64 = vertices[1..]
             .windows(2)

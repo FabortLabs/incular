@@ -277,6 +277,7 @@ pub(crate) fn paint(
                     path: Arc::new(hole),
                     fill_rule: FillRule::NonZero,
                     coverage: incular_rendering::ClipCoverage::HardEdge,
+                    isolation: None,
                 });
                 output.extend_from(&transition.old);
                 output.push(PaintCommand::PopClip);

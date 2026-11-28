@@ -158,6 +158,8 @@ pub enum PaintCommand {
         path: Arc<Path>,
         fill_rule: FillRule,
         coverage: ClipCoverage,
+        /// Retained source identity for a clip masked once after isolation.
+        isolation: Option<ClipIsolation>,
     },
     PopClip,
     PushTransform {
@@ -319,13 +321,15 @@ impl PaintCommand {
                     path: a,
                     fill_rule: ra,
                     coverage: ca,
+                    isolation: ia,
                 },
                 Self::PushClipPath {
                     path: b,
                     fill_rule: rb,
                     coverage: cb,
+                    isolation: ib,
                 },
-            ) => ra == rb && ca == cb && shared(a, b),
+            ) => ra == rb && ca == cb && ia == ib && shared(a, b),
             _ => self == other,
         }
     }
@@ -751,6 +755,7 @@ impl Canvas {
             path,
             fill_rule,
             coverage,
+            isolation: None,
         });
     }
     /// Pops the most recent save (transform or clip).

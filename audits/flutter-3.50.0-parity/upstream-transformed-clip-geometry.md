@@ -103,3 +103,13 @@ excluded pixels on a diagonal in both windings and verifies that
 a concave contour still follows the stencil. Adjacent affine oval
 coverage passed. This improvement does not yet certify a Flutter
 golden or add paired registrations.
+
+For a retained convex path in save-layer mode, the shape now masks
+the isolated subtree once at composition. The real Vulkan comparison
+draws an opaque red backing and opaque white foreground at the same
+pixel: ordinary anti-aliasing shows red and approximately 75% alpha
+on the diagonal; save-layer mode is neutral and approximately 50%
+alpha. The same fixture checks full coverage and zero coverage next
+door. Layer mutation checks verify the retained identity is present
+only in save-layer mode and survives geometry changes. Repeated
+circuits retain the winding-rule stencil fallback.

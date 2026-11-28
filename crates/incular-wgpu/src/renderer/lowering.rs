@@ -1038,9 +1038,47 @@ impl WgpuRenderer {
                     }
                 }
                 PaintCommand::PushClipPath {
-                    path, fill_rule, coverage,
+                    path, fill_rule, coverage, isolation,
                 } => {
                     let parent = *clips.last().expect("clip stack");
+                    #[cfg(not(incular_d3d11))]
+                    if *coverage == incular_painting::ClipCoverage::AntiAliasWithSaveLayer
+                        && let Some(isolation) = isolation
+                        && let Some(convex) = ConvexClip::new(path, transform, scale)
+                    {
+                        let end = crate::compositor::find_clip_end(commands, command_index)?;
+                        let visible = Rect::from_origin_size(
+                            self.target_origin,
+                            Size::new(self.target_width as f32 / scale, self.target_height as f32 / scale),
+                        );
+                        let world_bounds = Rect::from_origin_size(
+                            self.target_origin + convex.bounds.origin,
+                            convex.bounds.size,
+                        );
+                        if let Some(bounds) = world_bounds.intersection(visible) {
+                            let final_clip = self.push_convex_clip(parent, convex, scale);
+                            // Rasterize the source without the path. The
+                            // final compositor samples it exactly once with
+                            // the path and its ancestors as the parent clip.
+                            if let Some(batch) = self.lower_opacity_group(
+                                LayerGroup {
+                                    commands: &commands[command_index + 1..end],
+                                    scale,
+                                    layer: isolation.layer,
+                                    generation: isolation.generation,
+                                    bounds,
+                                    parent_clip: final_clip,
+                                    translation,
+                                },
+                                1.,
+                            )? {
+                                batches.push(batch);
+                            }
+                        }
+                        self.counters.clip_path_pushes += 1;
+                        command_index = end + 1;
+                        continue;
+                    }
                     #[cfg(not(incular_d3d11))]
                     if *coverage == incular_painting::ClipCoverage::AntiAlias
                         && !*has_destination_effect.get_or_insert_with(|| commands.iter().any(
@@ -1055,7 +1093,7 @@ impl WgpuRenderer {
                         continue;
                     }
                     #[cfg(incular_d3d11)]
-                    let _ = coverage;
+                    let _ = (coverage, isolation);
                     let depth = stencil_depth(parent);
                     if depth == MAX_STENCIL_CLIP_DEPTH {
                         return Err(RendererError::StencilDepthOverflow);

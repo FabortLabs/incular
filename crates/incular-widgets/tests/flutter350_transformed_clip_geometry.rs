@@ -135,6 +135,7 @@ fn assert_rotated_path(
             path,
             fill_rule,
             coverage,
+            ..
         } => Some((path, *fill_rule, *coverage)),
         _ => None,
     }) else {

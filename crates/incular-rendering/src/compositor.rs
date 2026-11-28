@@ -2285,6 +2285,7 @@ impl LayerTree {
                         path: self.memoized_fallback_path(id, move || rect_as_path(rect), world),
                         fill_rule: FillRule::NonZero,
                         coverage: *coverage,
+                        isolation: self.clip_isolation(id, *coverage),
                     }
                 }
             },
@@ -2312,6 +2313,7 @@ impl LayerTree {
                         ),
                         fill_rule: FillRule::NonZero,
                         coverage: *coverage,
+                        isolation: self.clip_isolation(id, *coverage),
                     }
                 }
             },
@@ -2344,6 +2346,7 @@ impl LayerTree {
                         ),
                         fill_rule: FillRule::NonZero,
                         coverage: *coverage,
+                        isolation: self.clip_isolation(id, *coverage),
                     }
                 }
             },
@@ -2355,6 +2358,7 @@ impl LayerTree {
                 path: self.memoized_clip_path(id, path, world),
                 fill_rule: *fill_rule,
                 coverage: *coverage,
+                isolation: self.clip_isolation(id, *coverage),
             },
             _ => unreachable!("clip emitter received a non-clip layer"),
         }

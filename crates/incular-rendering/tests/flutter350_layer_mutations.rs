@@ -145,15 +145,15 @@ fn path_clip_geometry_and_coverage_each_reissue_the_scene() {
     let changed =
         scene.mutate(|tree, stage| tree.update_clip_path(stage, rect.clone(), FillRule::NonZero));
     assert!(changed.commands().iter().any(|op| matches!(op,
-        PaintCommand::PushClipPath { path, fill_rule: FillRule::NonZero, coverage: ClipCoverage::AntiAlias }
+        PaintCommand::PushClipPath { path, fill_rule: FillRule::NonZero, coverage: ClipCoverage::AntiAlias, isolation: None }
             if path.bounds() == Some(unit()) && Arc::ptr_eq(path, &rect)
     )));
     let isolated = scene.mutate(|tree, stage| {
         tree.update_clip_path_coverage(stage, ClipCoverage::AntiAliasWithSaveLayer)
     });
     assert!(isolated.commands().iter().any(|op| matches!(op,
-        PaintCommand::PushClipPath { path, fill_rule: FillRule::NonZero, coverage: ClipCoverage::AntiAliasWithSaveLayer }
-            if Arc::ptr_eq(path, &rect)
+        PaintCommand::PushClipPath { path, fill_rule: FillRule::NonZero, coverage: ClipCoverage::AntiAliasWithSaveLayer, isolation: Some(pass) }
+            if Arc::ptr_eq(path, &rect) && pass.layer == scene.layer
     )));
 }
 
@@ -284,21 +284,21 @@ fn superellipse_clip_shape_and_coverage_each_reissue_the_scene() {
     let changed = scene
         .mutate(|tree, stage| tree.update_clip_path(stage, unit_shape.clone(), FillRule::NonZero));
     assert!(changed.commands().iter().any(|op| matches!(op,
-        PaintCommand::PushClipPath { path, fill_rule: FillRule::NonZero, coverage: ClipCoverage::AntiAlias }
+        PaintCommand::PushClipPath { path, fill_rule: FillRule::NonZero, coverage: ClipCoverage::AntiAlias, isolation: None }
             if path.bounds() == Some(unit()) && path.id() == unit_shape.id()
     )));
     let changed = scene.mutate(|tree, stage| {
         tree.update_clip_path_coverage(stage, ClipCoverage::AntiAliasWithSaveLayer)
     });
     assert!(changed.commands().iter().any(|op| matches!(op,
-        PaintCommand::PushClipPath { path, fill_rule: FillRule::NonZero, coverage: ClipCoverage::AntiAliasWithSaveLayer }
-            if path.id() == unit_shape.id()
+        PaintCommand::PushClipPath { path, fill_rule: FillRule::NonZero, coverage: ClipCoverage::AntiAliasWithSaveLayer, isolation: Some(pass) }
+            if path.id() == unit_shape.id() && pass.layer == scene.layer
     )));
     let rounded = primitive(unit(), CornerRadii::uniform(0.25));
     let changed = scene
         .mutate(|tree, stage| tree.update_clip_path(stage, rounded.clone(), FillRule::NonZero));
     assert!(changed.commands().iter().any(|op| matches!(op,
-        PaintCommand::PushClipPath { path, fill_rule: FillRule::NonZero, coverage: ClipCoverage::AntiAliasWithSaveLayer }
-            if path.id() == rounded.id() && !path.contains(Offset::ZERO, FillRule::NonZero)
+        PaintCommand::PushClipPath { path, fill_rule: FillRule::NonZero, coverage: ClipCoverage::AntiAliasWithSaveLayer, isolation: Some(pass) }
+            if pass.layer == scene.layer && path.id() == rounded.id() && !path.contains(Offset::ZERO, FillRule::NonZero)
     )));
 }
