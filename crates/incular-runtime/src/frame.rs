@@ -1951,7 +1951,18 @@ impl Runtime {
     }
 
     fn configure_text_platform(&mut self, shortcuts: TextShortcutPlatform, android_history: bool) {
+        use incular_platform::autofill::AutofillKeyboardPlatform;
         self.text_shortcut_platform = shortcuts;
+        let keyboard_platform = if !cfg!(target_arch = "wasm32")
+            && matches!(
+                shortcuts,
+                TextShortcutPlatform::Ios | TextShortcutPlatform::MacOs
+            ) {
+            AutofillKeyboardPlatform::Apple
+        } else {
+            AutofillKeyboardPlatform::Other
+        };
+        self.frame_requested |= self.tree.set_text_keyboard_platform(keyboard_platform);
         if self.text_history_keeps_composing_edits != android_history {
             self.text_history_keeps_composing_edits = android_history;
             for history in self.text_histories.values() {

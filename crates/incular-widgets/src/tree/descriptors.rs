@@ -2302,15 +2302,13 @@ fn compose_edit_transform(
 impl From<EditableText> for Widget {
     fn from(value: EditableText) -> Self {
         // Numeric policy is already normalized by the setters above.
-        use incular_platform::autofill::{AutofillKeyboardPlatform, infer_autofill_keyboard};
-        let first_hint = value.autofill_hints.as_ref().and_then(|hints| hints.first()).map(String::as_str);
-        let input_type = value.input_type.unwrap_or_else(|| {
-            infer_autofill_keyboard(AutofillKeyboardPlatform::current(), first_hint, value.max_lines != Some(1))
-        });
+        // Keep the explicitly configured type. The live window resolves
+        // keyboard inference using its target-platform conventions.
+        let input_type = value.input_type;
         let input_action = value.input_action;
         let spell_check_suppressed = incular_platform::autofill::is_password_input(
             value.obscure_text,
-            input_type,
+            input_type.unwrap_or(TextInputTypeHint::Text),
             value.autofill_hints.as_deref(),
         );
         let context_menu_builder = value.context_menu_builder.clone();

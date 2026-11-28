@@ -1562,10 +1562,10 @@ impl WidgetTree {
                         focused,
                         focusable: spec.enabled,
                         editable: spec.enabled && !spec.read_only,
-                        input_type: match entry.widget.semantic_properties().text_input_type {
-                            Some(incular_platform::TextInputType::Phone) => SemanticsInputType::Phone,
-                            Some(incular_platform::TextInputType::Email) => SemanticsInputType::Email,
-                            Some(incular_platform::TextInputType::Url) => SemanticsInputType::Url,
+                        input_type: match self.editable_input_type(entry, spec) {
+                            incular_platform::TextInputType::Phone => SemanticsInputType::Phone,
+                            incular_platform::TextInputType::Email => SemanticsInputType::Email,
+                            incular_platform::TextInputType::Url => SemanticsInputType::Url,
                             _ => SemanticsInputType::Text,
                         },
                         multiline: spec.multiline,

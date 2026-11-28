@@ -60,6 +60,7 @@ impl WidgetTree {
             view_transitions: Vec::new(),
             default_spell_check_provider: None,
             text_engine: RefCell::new(text_engine),
+            text_keyboard_platform: incular_platform::autofill::AutofillKeyboardPlatform::current(),
             dry_shape_refreshed_fonts: Cell::new(false),
             compositor: LayerTree::new(),
             compositor_initialized: false,

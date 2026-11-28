@@ -468,11 +468,11 @@ impl Widget {
     #[doc(hidden)]
     pub(crate) fn with_text_input_hints(
         mut self,
-        input_type: TextInputTypeHint,
+        input_type: Option<TextInputTypeHint>,
         input_action: TextInputActionHint,
     ) -> Self {
         let semantics = self.semantic_properties_mut();
-        semantics.text_input_type = Some(input_type);
+        semantics.text_input_type = input_type;
         semantics.text_input_action = Some(input_action);
         self
     }

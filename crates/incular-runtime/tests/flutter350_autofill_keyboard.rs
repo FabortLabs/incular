@@ -119,3 +119,122 @@ fn apple_priority_and_other_keyboard_families_follow_the_pinned_tables() {
         );
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn both_apple_target_conventions_infer_on_the_focused_native_text_client() {
+    use incular_config::TargetPlatform;
+    use incular_core::{InputEvent, Offset, PointerPhase};
+
+    for platform in [TargetPlatform::Ios, TargetPlatform::MacOs] {
+        for (hint, explicit, expected) in [
+            ("streetAddressLine1", None, TextInputType::Name),
+            (
+                "streetAddressLine1",
+                Some(TextInputType::Text),
+                TextInputType::Text,
+            ),
+            ("emailOTPCode", None, TextInputType::Text),
+        ] {
+            let controller = TextEditingController::new();
+            let focus = FocusNode::new();
+            // The descriptor exists before the host chooses its platform.
+            let editor = EditableText::new(controller.clone())
+                .text_direction(TextDirection::Ltr)
+                .focus_node(focus.clone())
+                .autofill_hints(Some([hint]));
+            let editor = match explicit {
+                Some(value) => editor.input_type(value),
+                None => editor,
+            };
+            let bounds = Constraints::loose(Size::new(300., 150.));
+            let mut runtime = Runtime::new(editor.into()).unwrap();
+            runtime.set_text_target_platform(platform);
+            runtime.run_frame(bounds).unwrap();
+            let _ = runtime.take_text_input_commands();
+            for phase in [PointerPhase::Down, PointerPhase::Up] {
+                let _ = runtime.handle_input(InputEvent::Pointer {
+                    position: Offset::new(5., 5.),
+                    phase,
+                });
+            }
+            runtime.run_frame(bounds).unwrap();
+            assert!(focus.has_primary_focus(), "{platform:?} {hint}");
+            let commands = runtime.take_text_input_commands();
+            let configuration = commands
+                .iter()
+                .find_map(|command| match command {
+                    TextInputCommand::SetClient { configuration, .. } => Some(configuration),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(
+                configuration.input_type, expected,
+                "{platform:?} {hint} {explicit:?}"
+            );
+            assert!(commands.iter().any(|command| matches!(
+                command, TextInputCommand::Show { client } if *client == configuration.client
+            )));
+            controller.set_text("test");
+            runtime.run_frame(bounds).unwrap();
+            assert!(runtime.take_text_input_commands().iter().any(|command| matches!(
+                command, TextInputCommand::Update { client, state } if *client == configuration.client && state.text == "test"
+            )));
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn updating_the_live_platform_reconfigures_the_same_client_without_reopening_it() {
+    use incular_config::TargetPlatform;
+    use incular_semantics::SemanticsInputType;
+    let controller = TextEditingController::with_text("unchanged");
+    let node = FocusNode::new();
+    let editor = EditableText::new(controller.clone())
+        .text_direction(TextDirection::Ltr)
+        .focus_node(node.clone())
+        .autofill_hints(Some(["telephoneNumber"]));
+    let bounds = Constraints::tight(Size::new(320., 100.));
+    let mut runtime = Runtime::new(editor.into()).unwrap();
+    let input_kind = |runtime: &Runtime| {
+        runtime
+            .tree()
+            .semantics()
+            .iter()
+            .find(|(_, node)| node.state.editable)
+            .unwrap()
+            .1
+            .state
+            .input_type
+    };
+    runtime.set_text_target_platform(TargetPlatform::Linux);
+    node.request_focus();
+    runtime.run_frame(bounds).unwrap();
+    assert_eq!(input_kind(&runtime), SemanticsInputType::Phone);
+    let client = runtime
+        .take_text_input_commands()
+        .iter()
+        .find_map(|command| match command {
+            TextInputCommand::SetClient { configuration, .. }
+                if configuration.input_type == TextInputType::Phone =>
+            {
+                Some(configuration.client)
+            }
+            _ => None,
+        })
+        .unwrap();
+    runtime.set_text_target_platform(TargetPlatform::Ios);
+    runtime.run_frame(bounds).unwrap();
+    assert!(node.has_primary_focus());
+    assert_eq!(input_kind(&runtime), SemanticsInputType::Text);
+    let commands = runtime.take_text_input_commands();
+    assert!(commands.iter().any(|command| matches!(
+        command, TextInputCommand::SetClient { configuration, state, .. }
+            if configuration.client == client && configuration.input_type == TextInputType::Name && state.text == "unchanged"
+    )));
+    assert!(commands.iter().all(|command| !matches!(
+        command,
+        TextInputCommand::Clear { .. } | TextInputCommand::Show { .. }
+    )));
+}

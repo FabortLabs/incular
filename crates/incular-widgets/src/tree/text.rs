@@ -3687,11 +3687,7 @@ impl WidgetTree {
             enabled: spec.enabled,
             read_only: spec.read_only,
             obscure_text: spec.obscure_text,
-            input_type: element
-                .widget
-                .semantic_properties()
-                .text_input_type
-                .unwrap_or(if spec.multiline { TextInputTypeHint::Multiline } else { TextInputTypeHint::Text }),
+            input_type: self.editable_input_type(element, spec),
             input_action: element
                 .widget
                 .semantic_properties()
@@ -3702,6 +3698,64 @@ impl WidgetTree {
             caret_rect,
         })
     }
+    /// Changes the window's keyboard convention without replacing editable
+    /// state. Explicit keyboard types are never inferred again.
+    #[doc(hidden)]
+    pub fn set_text_keyboard_platform(
+        &mut self,
+        platform: incular_platform::autofill::AutofillKeyboardPlatform,
+    ) -> bool {
+        if self.text_keyboard_platform == platform {
+            return false;
+        }
+        self.text_keyboard_platform = platform;
+        let affected: Vec<_> = self
+            .elements
+            .iter()
+            .filter_map(|(_, element)| {
+                let WidgetKind::TextField(spec) = element.widget.kind() else {
+                    return None;
+                };
+                (element
+                    .widget
+                    .semantic_properties()
+                    .text_input_type
+                    .is_none()
+                    && spec
+                        .traits
+                        .autofill_hints
+                        .as_ref()
+                        .is_some_and(|hints| !hints.is_empty()))
+                .then_some(element.render)
+            })
+            .collect();
+        for render in affected {
+            self.mark_render_semantics(render, SemanticsDirty::Node);
+        }
+        true
+    }
+
+    pub(super) fn editable_input_type(
+        &self,
+        element: &Element,
+        spec: &TextFieldSpec,
+    ) -> TextInputTypeHint {
+        use incular_platform::autofill::infer_autofill_keyboard;
+        element
+            .widget
+            .semantic_properties()
+            .text_input_type
+            .unwrap_or_else(|| {
+                let first_hint = spec
+                    .traits
+                    .autofill_hints
+                    .as_ref()
+                    .and_then(|hints| hints.first())
+                    .map(String::as_str);
+                infer_autofill_keyboard(self.text_keyboard_platform, first_hint, spec.multiline)
+            })
+    }
+
     /// Dispatches a validated private input-method message to a retained editor.
     #[doc(hidden)]
     pub fn dispatch_app_private_command(

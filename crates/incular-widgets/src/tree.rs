@@ -1646,6 +1646,7 @@ pub struct WidgetTree {
     /// Running `view_transition`s, painted above the scene.
     view_transitions: Vec<crate::dx::view_transition::Active>,
     text_engine: RefCell<TextEngine>,
+    text_keyboard_platform: incular_platform::autofill::AutofillKeyboardPlatform,
     dry_shape_refreshed_fonts: Cell<bool>,
     default_spell_check_provider: Option<crate::DefaultSpellCheckProvider>,
     compositor: LayerTree,
