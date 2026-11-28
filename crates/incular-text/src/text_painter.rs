@@ -239,6 +239,16 @@ impl TextLayout {
         height_style: BoxHeightStyle,
         context: SelectionBoxContext,
     ) -> Vec<TextPainterBox> {
+        self.project_selection_boxes(range, height_style, context, false)
+    }
+
+    fn project_selection_boxes(
+        &self,
+        range: TextRange,
+        height_style: BoxHeightStyle,
+        context: SelectionBoxContext,
+        marker_on_selected_tail: bool,
+    ) -> Vec<TextPainterBox> {
         let end = range.end.min(self.retained_source_end());
         if range.start >= end {
             return Vec::new();
@@ -257,6 +267,9 @@ impl TextLayout {
         {
             let first_line = context.starts_document && index == 0;
             let last_line = context.ends_document && index + 1 == lines.len();
+            let include_marker = marker_on_selected_tail
+                && index + 1 == lines.len()
+                && range.end == self.retained_source_end();
             let line_bounds =
                 self.selection_line_bounds(index, height_style, first_line, last_line);
             let run_heights = self.selection_run_heights.as_deref().unwrap_or(&[]);
@@ -268,7 +281,9 @@ impl TextLayout {
             let mut previous_was_inline = false;
             for span in line.clusters.iter() {
                 let source = span.range();
-                if source.start < range.start || source.end > range.end {
+                if source.start < range.start
+                    || (source.end > range.end && !(include_marker && source.start >= range.end))
+                {
                     continue;
                 }
                 let left = span.left;
@@ -1328,7 +1343,20 @@ impl TextPainter {
         width_style: BoxWidthStyle,
     ) -> Result<Vec<TextPainterBox>, TextPainterError> {
         let measured = self.measured()?;
-        let mut boxes = measured.shaped.boxes_for_selection(range, height_style, width_style);
+        let shaped = &measured.shaped;
+        let mut boxes = shaped.project_selection_boxes(
+            range,
+            height_style,
+            SelectionBoxContext {
+                widest: (width_style == BoxWidthStyle::Max)
+                    .then(|| shaped.longest_selection_line()),
+                starts_document: true,
+                ends_document: true,
+            },
+            // Flutter includes the painted marker with a selected source
+            // tail, but a range wholly in the hidden text selects nothing.
+            self.ellipsis.is_some() && shaped.overflowed,
+        );
         for selection in &mut boxes {
             selection.rect.origin = selection.rect.origin + measured.paint_offset;
         }

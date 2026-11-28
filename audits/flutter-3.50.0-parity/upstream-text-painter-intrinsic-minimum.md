@@ -67,3 +67,21 @@ and `X X X X X` reports 10/90 before and after constraining width to
 implementation](https://raw.githubusercontent.com/google/skia/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/modules/skparagraph/src/ParagraphImpl.cpp#L205-L220)
 confirms why the single-line and uncapped cases differ. Both reference
 probes and 67 focused native cases passed.
+
+### Source shaping stops before the marker
+
+DejaVu Serif forms ordinary `fi` as one glyph. Before the fix,
+Incular also ligated the retained `f` in `fWWWW` with a custom
+marker `i`, causing the first source byte to lose its selection box.
+The pinned Flutter probe keeps that source box with both `i` and a
+nonjoining `#` control. Its line metric is the standalone f advance;
+selecting the final visible source byte includes the painted marker
+in that box, but selecting only hidden bytes returns no box.
+
+The marker now starts a separate shaping item using its inherited
+style. The zero-size, out-of-flow item is not exposed as a placeholder.
+TextPainter projects the marker only with a real selected source
+tail; generic retained widgets' selection projection is unchanged.
+This follows [pinned Skia's separate marker shaping](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/modules/skparagraph/src/TextLine.cpp#L689-L745).
+The authored Flutter test and 71 targeted Rust regressions passed.
+Both sides use `INCULAR_PARITY_LIGATURE_FONT` for the same font file.

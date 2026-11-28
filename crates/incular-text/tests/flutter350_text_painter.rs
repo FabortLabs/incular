@@ -2295,3 +2295,66 @@ fn capped_multiline_ellipsis_still_permits_intrinsic_word_breaks() {
         assert_eq!(painter.did_exceed_max_lines().unwrap(), width.is_finite());
     }
 }
+
+#[test]
+fn an_ellipsis_marker_is_a_shaping_boundary_not_a_ligature_suffix() {
+    let Some(path) = std::env::var_os("INCULAR_PARITY_LIGATURE_FONT") else {
+        return;
+    };
+    let mut engine = TextEngine::new();
+    assert!(
+        engine.register_font_bytes_as("TextPainter Marker Serif", std::fs::read(path).unwrap())
+    );
+    let style = TextStyle::default()
+        .font_family("TextPainter Marker Serif")
+        .font_size(40.);
+    let mut shape = |source: &str| {
+        let mut sample = painter(
+            TextSpan::new(source).style(style.clone()),
+            TextDirection::Ltr,
+        );
+        sample
+            .layout_with_engine(&mut engine, 0., f32::INFINITY)
+            .unwrap();
+        sample
+    };
+    let plain = shape("fi");
+    assert_eq!(
+        plain.shaped_layout().unwrap().glyph_count(),
+        1,
+        "fixture font must form fi"
+    );
+    let f = shape("f").width().unwrap();
+    let widths = [
+        ("i", f + shape("i").width().unwrap() + 0.2),
+        ("#", f + shape("#").width().unwrap() + 0.2),
+    ];
+    for (marker, width) in widths {
+        let mut result = painter(
+            TextSpan::new("fWWWW").style(style.clone()),
+            TextDirection::Ltr,
+        );
+        result.set_ellipsis(Some(marker.to_owned())).unwrap();
+        result.layout_with_engine(&mut engine, 0., width).unwrap();
+        assert!(result.did_exceed_max_lines().unwrap());
+        assert_eq!(result.shaped_layout().unwrap().retained_source_end(), 1);
+        let boxes = result
+            .tight_boxes_for_selection(TextRange::new(0, 1))
+            .unwrap();
+        assert_eq!(
+            boxes.len(),
+            1,
+            "marker {marker:?} must not swallow the source f"
+        );
+        assert!((boxes[0].rect.size.width - (width - 0.2)).abs() < 0.02);
+        assert!((result.line_metrics().unwrap()[0].width - f).abs() < 0.02);
+        assert_eq!(result.shaped_layout().unwrap().glyph_count(), 2);
+        assert!(result.shaped_layout().unwrap().placeholders.is_empty());
+        assert!(
+            result
+                .tight_boxes_for_selection(TextRange::new(1, 2))
+                .unwrap()
+                .is_empty()
+        );
+    }
+}

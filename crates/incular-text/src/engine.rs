@@ -1274,7 +1274,7 @@ impl TextEngine {
         // Inline boxes participate in the same break scan as shaped glyphs.
         debug_assert!(self.placeholders.is_empty());
         self.placeholders.extend_from_slice(placeholders);
-        let layout = self.shape_paragraph(text, style, Some(0.), Some(direction), runs);
+        let layout = self.shape_paragraph(text, style, Some(0.), Some(direction), runs, None);
         self.placeholders.clear();
         let widths = layout.calculate_content_widths();
         TextIntrinsicWidths { min: widths.min, max: widths.max }
@@ -1439,7 +1439,7 @@ impl TextEngine {
         }
 
         self.diagnostics.strut_font_shapes += 1;
-        let mut layout = self.shape_paragraph("M", style, None, None, &[]);
+        let mut layout = self.shape_paragraph("M", style, None, None, &[], None);
         layout.break_all_lines(None);
         let metrics = layout
             .lines()
@@ -1882,6 +1882,7 @@ impl TextEngine {
             options.height_behavior,
             options.strut,
             runs,
+            None,
         );
         let first_overwide = options.max_width.filter(|_| unlimited_ellipsis).and_then(|width| {
             layout.lines.iter().position(|line| line.width > width)
@@ -1912,6 +1913,10 @@ impl TextEngine {
         }
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "pass the current source, layout and marker without allocating another descriptor"
+    )]
     fn ellipsized_layout(
         &mut self,
         text: &str,
@@ -1934,6 +1939,7 @@ impl TextEngine {
                     options.height_behavior,
                     options.strut,
                     &[],
+                    None,
                 ),
                 0,
             );
@@ -1976,6 +1982,7 @@ impl TextEngine {
                 options.height_behavior,
                 options.strut,
                 &clipped_runs,
+                (end != 0).then_some(end),
             );
             let fits_width = options.max_width.is_none_or(|width| {
                 shaped
@@ -2008,6 +2015,7 @@ impl TextEngine {
                 options.height_behavior,
                 options.strut,
                 &clipped_runs,
+                None,
             )
         }
     }
@@ -2020,6 +2028,7 @@ impl TextEngine {
         max_width: Option<f32>,
         text_direction: Option<TextDirection>,
         runs: &[StyledTextRun],
+        shaping_boundary: Option<usize>,
     ) -> Layout<()> {
         // Unquantized: Parley's quantization rounds ascent and descent
         // separately, which moves the baseline off the font's exact ascent.
@@ -2083,6 +2092,21 @@ impl TextEngine {
             builder.push_inline_box(inline_box);
         }
 
+        if let Some(index) = shaping_boundary {
+            // Parley itemizes at inline boxes. An out-of-flow, zero-sized
+            // box separates source and marker shaping without adding a glyph,
+            // spacing, a source byte, or public placeholder geometry.
+            builder.push_inline_box(InlineBox {
+                id: u64::MAX,
+                kind: parley::InlineBoxKind::OutOfFlow,
+                index,
+                width: 0.,
+                height: 0.,
+                baseline: None,
+                vertical_align: parley::VerticalAlign::BASELINE,
+            });
+        }
+
         builder.build(text)
     }
 
@@ -2101,6 +2125,7 @@ impl TextEngine {
         height_behavior: TextHeightBehavior,
         strut: Option<TextStrut>,
         runs: &[StyledTextRun],
+        shaping_boundary: Option<usize>,
     ) -> TextLayout {
         // Shaping does not depend on the wrap width; only line breaking and
         // alignment do. A wrapping paragraph keeps its shaped layout so a new
@@ -2122,7 +2147,9 @@ impl TextEngine {
         );
         // The shaped pool keys on one style, so a styled paragraph never
         // reuses or retains a pooled shaping.
-        let pooled = runs.is_empty();
+        // A paragraph with a synthetic shaping boundary is not equivalent
+        // to the same text typed as one ordinary shaping run.
+        let pooled = runs.is_empty() && shaping_boundary.is_none();
         let reused = if pooled {
             self.shaped.take(&shaping_key)
         } else {
@@ -2133,7 +2160,14 @@ impl TextEngine {
                 self.diagnostics.shapes_reused += 1;
                 layout
             }
-            None => self.shape_paragraph(text, style, max_width, text_direction, runs),
+            None => self.shape_paragraph(
+                text,
+                style,
+                max_width,
+                text_direction,
+                runs,
+                shaping_boundary,
+            ),
         };
         // Alignment resolves against the measured width even when the text
         // does not wrap: single-line content otherwise ignores alignment
