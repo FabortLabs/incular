@@ -14,6 +14,7 @@ use incular_widgets::{
 const BEFORE: &str = "before the span";
 const AFTER: &str = "after the span";
 const SELECTED: Color = Color::from_argb32(0xaf6694e8);
+const INLINE_SELECTED: Color = Color::from_argb32(0xafa85eec);
 
 struct Scene {
     runtime: Runtime,
@@ -35,6 +36,7 @@ impl Scene {
             .child(TextSpan::new(AFTER));
         let inline = Widget::from(
             Text::new("widget")
+                .selection_color(INLINE_SELECTED)
                 .text_direction(TextDirection::Ltr)
                 .style(style),
         )
@@ -107,7 +109,8 @@ fn each_text_fragment_of_a_paragraph_with_a_widget_span_can_select_all() {
             TextRange::new(slot, slot + AFTER.len())
         ]
     );
-    assert_eq!(scene.area.registered_child_count(), 2);
+    // Two parent fragments plus the independently selectable inline text.
+    assert_eq!(scene.area.registered_child_count(), 3);
 
     for (index, content) in [(0, BEFORE), (1, AFTER)] {
         assert_eq!(
@@ -156,9 +159,15 @@ fn selection_paint_does_not_cover_an_inline_widgets_box() {
             .iter()
             .all(|rect| center_x <= rect.origin.x || center_x >= rect.origin.x + rect.size.width)
     );
+    let inline_highlights = picture
+        .commands()
+        .iter()
+        .filter(|command| matches!(command, PaintCommand::Rect { color, .. } if *color == INLINE_SELECTED))
+        .count();
+    assert_eq!(inline_highlights, 1, "the child paints its own highlight");
     assert_eq!(
         scene.area.selection_geometry().selection_rects.len(),
-        highlights.len()
+        highlights.len() + inline_highlights
     );
 }
 

@@ -896,3 +896,118 @@ fn triple_click_within_a_widget_span_selects_its_nested_paragraphs() {
         "Text widget C.Text widget D.Text widget E."
     );
 }
+
+#[test]
+fn triple_click_drag_backwards_across_mixed_inline_paragraphs() {
+    use incular_text::TextSelection;
+    use incular_widgets::ListView;
+
+    let paragraph = |key: &'static str, labels: [(&'static str, &'static str); 3]| {
+        let mut root = TextSpan::new("");
+        for index in 0..3 {
+            if index > 0 {
+                root = root.child(TextSpan::new("\n"));
+            }
+            root = root.child(WidgetSpan::new(index as u64 + 1));
+        }
+        let mut rich = RichParagraph::new(RichText::new(root));
+        for (index, (key, label)) in labels.into_iter().enumerate() {
+            rich = rich.child(
+                index as u64 + 1,
+                Widget::from(Text::new(label)).with_key(key),
+            );
+        }
+        Widget::from(rich).with_key(key)
+    };
+    let mut scene = ParagraphScene::new(
+        TextShortcutPlatform::Linux,
+        ListView::new([
+            paragraph(
+                "rich1",
+                [("a", "Text A."), ("b", "Text B."), ("c", "Text C.")],
+            ),
+            paragraph(
+                "rich2",
+                [("d", "Text D."), ("e", "Text E."), ("f", "Text F.")],
+            ),
+        ]),
+    );
+    let selected = |scene: &ParagraphScene, label: &str| {
+        let tree = scene.runtime.tree();
+        tree.retained_paragraph_selections(tree.element_with_key(&label.into()).unwrap())
+    };
+    let start = scene.offset_of("e", 2);
+    scene.finish_click(start);
+    scene.finish_click(start);
+    scene.mouse(PointerPhase::Down, start);
+    scene.frame();
+    assert_eq!(scene.controller.selected_text(), "Text E.");
+    assert_eq!(selected(&scene, "e"), [TextSelection::new(0, 7)]);
+    let end = scene.offset_of("b", 3);
+    scene.mouse(PointerPhase::Move, end);
+    scene.frame();
+    scene.mouse(PointerPhase::Up, end);
+    scene.frame();
+    assert_eq!(
+        scene.controller.selected_text(),
+        "Text B.\nText C.Text D.\nText E."
+    );
+    let range = scene.controller.selection().range.unwrap();
+    assert_eq!((range.start_offset, range.end_offset), (38, 8));
+    for label in ["b", "c", "d", "e"] {
+        assert_eq!(
+            selected(&scene, label),
+            [TextSelection::new(7, 0)],
+            "{label}"
+        );
+    }
+    for label in ["a", "f"] {
+        assert!(selected(&scene, label).is_empty());
+    }
+    // Flutter reports UTF-16; these are the corresponding UTF-8
+    // byte offsets around the selected newline in each outer paragraph.
+    assert_eq!(selected(&scene, "rich1"), [TextSelection::new(8, 7)]);
+    assert_eq!(selected(&scene, "rich2"), [TextSelection::new(4, 3)]);
+    assert_eq!(scene.controller.registered_child_count(), 10);
+}
+
+#[test]
+fn whole_rich_paragraph_selection_includes_inline_members_at_both_edges() {
+    use incular_text::TextSelection;
+
+    let span = TextSpan::new("")
+        .child(WidgetSpan::new(1))
+        .child(TextSpan::new("猫"))
+        .child(WidgetSpan::new(2));
+    let paragraph = RichParagraph::new(RichText::new(span))
+        .child(1, Text::new("left"))
+        .child(2, Text::new("right"));
+    let mut scene = ParagraphScene::new(
+        TextShortcutPlatform::Linux,
+        Widget::from(paragraph).with_key("mixed"),
+    );
+    let id = scene
+        .runtime
+        .tree()
+        .element_with_key(&"mixed".into())
+        .unwrap();
+
+    // Whole-paragraph commands use source offsets, even when both source
+    // endpoints fall on placeholders rather than a literal member.
+    assert!(
+        scene
+            .runtime
+            .tree_mut()
+            .selectable_text_select(id, TextSelection::new(0, 9))
+    );
+    assert_eq!(scene.controller.selected_text(), "left猫right");
+
+    // A byte in the middle of a UTF-8 scalar clamps to a valid boundary.
+    assert!(
+        scene
+            .runtime
+            .tree_mut()
+            .selectable_text_select(id, TextSelection::new(4, 6))
+    );
+    assert_eq!(scene.controller.selected_text(), "猫");
+}

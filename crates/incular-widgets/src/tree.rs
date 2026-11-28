@@ -1332,6 +1332,14 @@ fn disposition_for(
         .map_or(GestureDisposition::Cancelled, |entry| entry.disposition)
 }
 
+/// One independently selectable source range. A rich paragraph can own
+/// several members interleaved with the members of its inline widgets.
+#[derive(Clone, Copy, Debug)]
+struct SelectionMember {
+    element: ElementId,
+    range: incular_text::TextRange,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct StaticSelectionPoint {
     element: ElementId,
@@ -1725,7 +1733,7 @@ pub struct WidgetTree {
     lifted_scene: Option<(DisplayList, DisplayList)>,
     static_selections: FastHashMap<ElementId, StaticSelection>,
     /// Last command order for paint; it avoids sorting every selected leaf.
-    selection_paint_order: FastHashMap<ElementId, Vec<ElementId>>,
+    selection_paint_order: FastHashMap<ElementId, Vec<SelectionMember>>,
     selection_registrations: FastHashMap<ElementId, crate::selection_container::SelectionRegistration>,
     dependency_root: DependencyContext,
     automatic_keep_alives: crate::advanced_slivers::AutomaticKeepAliveQueue,

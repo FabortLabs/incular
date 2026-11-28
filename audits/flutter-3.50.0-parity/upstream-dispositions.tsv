@@ -4921,3 +4921,4 @@ packages/flutter/test/widgets/selectable_region_test.dart	2368	mouse can select 
 packages/flutter/test/widgets/selectable_region_test.dart	2449	mouse can select multiple widgets on triple click drag and return to origin paragraph	paired-match	upstream-selectable-paragraph-drag-direction.md
 packages/flutter/test/widgets/selectable_region_test.dart	2541	mouse can reverse selection across multiple widgets on triple click drag	paired-match	upstream-selectable-paragraph-drag-direction.md
 packages/flutter/test/widgets/selectable_region_test.dart	2296	mouse can select multiple widgets on triple click drag when selecting inside a WidgetSpan	paired-match	upstream-selectable-widgetspan-nested-drag.md
+packages/flutter/test/widgets/selectable_region_test.dart	6878	triple-click-drag backwards involving WidgetSpans	paired-match	upstream-selectable-widgetspan-mixed-drag.md
