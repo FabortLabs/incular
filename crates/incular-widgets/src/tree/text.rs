@@ -3185,6 +3185,56 @@ impl WidgetTree {
         Some(TextSelectionHandles { start, end: Some(end) })
     }
 
+    /// Local viewport visibility and clipped leader positions of the
+    /// selection handles. Flutter tests the caret's top-left, while
+    /// the layer leader sits on the lower selection endpoint.
+    #[must_use]
+    pub fn text_field_selection_handle_viewport(
+        &self,
+        id: ElementId,
+        use_field_direction: bool,
+    ) -> Option<crate::TextSelectionHandleViewport> {
+        let mut handles = self.text_field_selection_handle_geometry_with_field_direction(
+            id, use_field_direction,
+        )?;
+        let render = self.render_id(id)?;
+        let node = self.renders.get(render.0)?;
+        let RenderKind::TextField(field) = node.object.kind() else {
+            return None;
+        };
+        let size = node.size;
+        let selection = field.controller.selection_if_set();
+        let affinity = field.controller.caret_affinity();
+        let in_viewport = |offset| {
+            // RenderEditable intentionally allows half a logical pixel
+            // of floating-point disagreement at the viewport boundary.
+            self.text_field_local_offset_rect_with(id, offset, affinity, EditableCaret::Visual)
+                .is_some_and(|(_, caret)| {
+                    let point = caret.origin;
+                    point.x >= -0.5 && point.x < size.width + 0.5
+                        && point.y >= -0.5 && point.y < size.height + 0.5
+                })
+        };
+        let world = self.render_world_transform(render);
+        let clamp = |handle: &mut crate::TextSelectionHandle| {
+            if let Some(anchor) = world.inverse_transform_point(handle.anchor) {
+                handle.anchor = world.transform_point(Offset::new(
+                    anchor.x.clamp(0., size.width),
+                    anchor.y.clamp(0., size.height),
+                ));
+            }
+        };
+        clamp(&mut handles.start);
+        if let Some(end) = &mut handles.end {
+            clamp(end);
+        }
+        Some(crate::TextSelectionHandleViewport {
+            handles,
+            start_in_viewport: selection.is_some_and(|range| in_viewport(range.start())),
+            end_in_viewport: selection.is_some_and(|range| in_viewport(range.end())),
+        })
+    }
+
     /// The global logical rectangle targeted by the platform text menu.
     /// A collapsed selection has zero width. A selection crossing lines
     /// uses the whole editor width rather than just the selected glyphs.

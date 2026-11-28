@@ -5897,7 +5897,7 @@ impl Runtime {
             None
         };
         let floating_caret_live = self.sample_floating_caret(now);
-        self.sync_text_selection_handles();
+        let selection_handles_live = self.sync_text_selection_handles(now);
         self.cursor_blink_deadline = self.focused.and_then(|editor| {
             self.tree
                 .sample_focused_cursor(editor, now, self.debug_deterministic_cursor)
@@ -5949,6 +5949,7 @@ impl Runtime {
             || scrollbar_live
             || scrollbar_press_live
             || floating_caret_live
+            || selection_handles_live
             || !self.pending.is_empty()
             || self.reactive.borrow().has_work()
             || crate::environment::has_deferred_invalidations()

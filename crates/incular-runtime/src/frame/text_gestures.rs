@@ -1719,12 +1719,17 @@ impl Runtime {
     /// Shows `field`'s selection handles at its selection, once its layout
     /// is known. The per-frame sync keeps them on the endpoints.
     fn show_text_field_handles(&mut self, field: ElementId) {
-        if let Some(state) = self.tree.text_field_selection_handles(field)
-            && let Some(handles) = self.tree.text_field_selection_handle_geometry_with_field_direction(
-                field,
-                self.text_shortcut_platform == TextShortcutPlatform::Ios,
-            )
-        {
+        let Some(state) = self.tree.text_field_selection_handles(field) else {
+            return;
+        };
+        let field_direction = self.text_shortcut_platform == TextShortcutPlatform::Ios;
+        let handles = if state.uses_individual_presentation() {
+            self.tree.text_field_selection_handle_viewport(field, field_direction)
+                .map(|viewport| viewport.handles)
+        } else {
+            self.tree.text_field_selection_handle_geometry_with_field_direction(field, field_direction)
+        };
+        if let Some(handles) = handles {
             state.show(handles);
             self.frame_requested = true;
         }
@@ -1741,29 +1746,27 @@ impl Runtime {
 
     /// Keeps the focused field's visible handles on its selection after
     /// layout. A field that stops being editable closes them.
-    pub(super) fn sync_text_selection_handles(&mut self) {
+    pub(super) fn sync_text_selection_handles(&mut self, now: Instant) -> bool {
         let Some(field) = self.focused.filter(|field| self.tree.is_text_field(*field)) else {
-            return;
+            return false;
         };
         let Some(state) = self.tree.text_field_selection_handles(field) else {
-            return;
+            return false;
         };
         if !state.is_showing() {
-            return;
+            return false;
         }
-        let changed = if !self.tree.text_field_is_editable(field) {
-            state.hide()
-        } else {
-            match self.tree.text_field_selection_handle_geometry_with_field_direction(
-                field,
-                self.text_shortcut_platform == TextShortcutPlatform::Ios,
-            ) {
-                Some(handles) => state.update(handles),
-                None => state.hide(),
-            }
-        };
-        if changed {
-            self.frame_requested = true;
+        if !self.tree.text_field_is_editable(field) {
+            return state.hide();
+        }
+        let field_direction = self.text_shortcut_platform == TextShortcutPlatform::Ios;
+        if state.uses_individual_presentation() {
+            return self.tree.text_field_selection_handle_viewport(field, field_direction)
+                .map_or_else(|| state.hide(), |viewport| state.update_individual_viewport(viewport, now));
+        }
+        match self.tree.text_field_selection_handle_geometry_with_field_direction(field, field_direction) {
+            Some(handles) => state.update(handles),
+            None => state.hide(),
         }
     }
 

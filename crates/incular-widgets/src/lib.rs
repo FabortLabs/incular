@@ -473,7 +473,8 @@ pub use text_selection_gestures::{
     TextSelectionGestureCallbacks, TextSelectionGestureDetector, TextSelectionGestureDetectorBuilder,
 };
 pub use text_selection_handles::{
-    SELECTION_HANDLE_SIZE, TextSelectionHandle, TextSelectionHandleLayout, TextSelectionHandles,
+    SELECTION_HANDLE_SIZE, TextSelectionHandle, TextSelectionHandleBuilder, TextSelectionHandleLayout, TextSelectionHandleViewport,
+    TextSelectionHandles,
     TextSelectionHandlesBuilder,
     TextSelectionHandlesState,
 };

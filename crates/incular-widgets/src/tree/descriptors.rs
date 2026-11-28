@@ -1273,7 +1273,7 @@ pub struct EditableText {
     selection_gesture_builder_enabled: bool,
     selection_force_press_enabled: bool,
     context_menu_builder: Option<crate::EditableTextContextMenuBuilder>,
-    selection_handles_builder: Option<crate::TextSelectionHandlesBuilder>,
+    selection_handles_builder: Option<crate::text_selection_handles::HandleOverlayBuilder>,
     on_selection_handle_tapped: Option<Rc<dyn Fn()>>,
     magnifier_configuration: crate::TextMagnifierConfiguration,
     collapsed_selection_handle_layout: Option<crate::TextSelectionHandleLayout>,
@@ -2061,7 +2061,20 @@ impl EditableText {
         builder: impl for<'a> Fn(&crate::BuildContext<'a>, &crate::TextSelectionHandles) -> Widget
         + 'static,
     ) -> Self {
-        self.selection_handles_builder = Some(Rc::new(builder));
+        self.selection_handles_builder = Some(crate::text_selection_handles::HandleOverlayBuilder::Together(Rc::new(builder)));
+        self
+    }
+
+    /// Builds one positioned handle at a time. Each endpoint is clamped
+    /// to the editor viewport and fades independently at its boundary.
+    #[must_use]
+    pub fn selection_handle_builder(
+        mut self,
+        builder: impl for<'a> Fn(&crate::BuildContext<'a>, &crate::TextSelectionHandle) -> Widget
+        + 'static,
+    ) -> Self {
+        self.selection_handles_builder =
+            Some(crate::text_selection_handles::HandleOverlayBuilder::Individual(Rc::new(builder)));
         self
     }
 
@@ -2071,7 +2084,7 @@ impl EditableText {
         mut self,
         builder: Option<crate::TextSelectionHandlesBuilder>,
     ) -> Self {
-        self.selection_handles_builder = builder;
+        self.selection_handles_builder = builder.map(crate::text_selection_handles::HandleOverlayBuilder::Together);
         self
     }
 

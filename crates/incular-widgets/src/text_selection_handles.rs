@@ -10,14 +10,15 @@
 //! [`EditableText`]: crate::EditableText
 
 use crate::{
-    BuildContext, OverlayPortal, Positioned, SelectionHandleType, SizedBox, Stack, StackFit,
+    BuildContext, Opacity, OpacityController, OverlayPortal, Positioned, SelectionHandleType, SizedBox, Stack, StackFit,
     TransientRole, Widget, tree::RetainedState,
 };
 use incular_config::{Clip, TextDirection};
-use incular_core::{Offset, Rect, Size};
+use incular_core::{Offset, Rect, Size, time::Instant};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    time::Duration,
 };
 
 /// Flutter `material/text_selection.dart` `_kHandleSize`: the side of the
@@ -126,6 +127,16 @@ pub struct TextSelectionHandles {
     pub end: Option<TextSelectionHandle>,
 }
 
+/// The painted handle positions and independent endpoint visibility in an
+/// editor's own viewport. Positions stay on the viewport edge when a
+/// selection is scrolled out of view; the handle can then fade in place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextSelectionHandleViewport {
+    pub handles: TextSelectionHandles,
+    pub start_in_viewport: bool,
+    pub end_in_viewport: bool,
+}
+
 /// The logical part of the selection targeted by a handle. Its artwork
 /// can point left or right independently of which boundary the drag moves.
 #[doc(hidden)]
@@ -196,6 +207,54 @@ impl TextSelectionHandles {
 pub type TextSelectionHandlesBuilder =
     Rc<dyn for<'a> Fn(&BuildContext<'a>, &TextSelectionHandles) -> Widget>;
 
+/// Builds the positioned artwork for one handle in the overlay. The editor
+/// automatically fades this widget as its endpoint enters or leaves view.
+pub type TextSelectionHandleBuilder =
+    Rc<dyn for<'a> Fn(&BuildContext<'a>, &TextSelectionHandle) -> Widget>;
+
+#[derive(Clone)]
+pub(crate) enum HandleOverlayBuilder {
+    Together(TextSelectionHandlesBuilder),
+    Individual(TextSelectionHandleBuilder),
+}
+
+#[derive(Default)]
+struct HandleFade {
+    controller: OpacityController,
+    visible: Cell<bool>,
+}
+
+impl HandleFade {
+    fn new_hidden() -> Self {
+        let fade = Self::default();
+        fade.controller.set_opacity(0.);
+        fade
+    }
+
+    fn reset(&self) {
+        self.controller.animation().stop();
+        self.controller.set_opacity(0.);
+        self.visible.set(false);
+    }
+
+    fn update(&self, visible: bool, now: Instant) -> bool {
+        if self.visible.replace(visible) != visible {
+            let target = if visible { 1. } else { 0. };
+            let remaining = (target - self.controller.opacity()).abs();
+            if remaining > 0. {
+                self.controller.animate_to(
+                    target,
+                    Duration::from_millis(150).mul_f32(remaining),
+                    now,
+                );
+            } else {
+                self.controller.animation().stop();
+            }
+        }
+        self.controller.animation().is_active()
+    }
+}
+
 /// The visible handles of one editable text element. The runtime shows them
 /// after a touch selection and keeps them on the selection's endpoints.
 pub struct TextSelectionHandlesState {
@@ -203,6 +262,7 @@ pub struct TextSelectionHandlesState {
     collapsed_layout: Cell<TextSelectionHandleLayout>,
     revision: RefCell<Rc<Cell<u64>>>,
     magnifier: RefCell<Option<Rc<crate::magnifier::TextMagnifierState>>>,
+    individual_fades: RefCell<Option<(HandleFade, HandleFade)>>,
 }
 
 impl RetainedState for TextSelectionHandlesState {
@@ -220,8 +280,55 @@ impl TextSelectionHandlesState {
             handles: RefCell::new(None),
             collapsed_layout: Cell::new(collapsed_layout),
             magnifier: RefCell::new(None),
+            individual_fades: RefCell::new(None),
             revision: RefCell::new(revision),
         }
+    }
+
+    fn configure_individual(&self, enabled: bool) {
+        let mut fades = self.individual_fades.borrow_mut();
+        match (enabled, fades.is_some()) {
+            (true, false) => *fades = Some((HandleFade::new_hidden(), HandleFade::new_hidden())),
+            (false, true) => *fades = None,
+            _ => {}
+        }
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn uses_individual_presentation(&self) -> bool {
+        self.individual_fades.borrow().is_some()
+    }
+
+    /// Current opacities in the individually built overlay. An absent end
+    /// represents a collapsed selection, not a hidden range endpoint.
+    #[must_use]
+    pub fn individual_handle_opacities(&self) -> Option<(f32, Option<f32>)> {
+        let handles = self.handles()?;
+        let fades = self.individual_fades.borrow();
+        let (start, end) = fades.as_ref()?;
+        Some((start.controller.opacity(), handles.end.map(|_| end.controller.opacity())))
+    }
+
+    /// Applies the render viewport's clamped positions and visibility to
+    /// the independent handle layers. Returns outstanding frame demand.
+    #[doc(hidden)]
+    pub fn update_individual_viewport(
+        &self,
+        viewport: TextSelectionHandleViewport,
+        now: Instant,
+    ) -> bool {
+        let changed = self.update(viewport.handles);
+        let fades = self.individual_fades.borrow();
+        let Some((start, end)) = fades.as_ref() else { return changed };
+        let start_live = start.update(viewport.start_in_viewport, now);
+        let end_live = if viewport.handles.end.is_some() {
+            end.update(viewport.end_in_viewport, now)
+        } else {
+            end.reset();
+            false
+        };
+        changed || start_live || end_live
     }
 
     pub(crate) fn magnifier(&self) -> Option<Rc<crate::magnifier::TextMagnifierState>> {
@@ -290,6 +397,10 @@ impl TextSelectionHandlesState {
     pub fn hide(&self) -> bool {
         let was_showing = self.handles.borrow_mut().take().is_some();
         if was_showing {
+            if let Some((start, end)) = self.individual_fades.borrow().as_ref() {
+                start.reset();
+                end.reset();
+            }
             self.bump();
         }
         was_showing
@@ -333,7 +444,7 @@ impl TextSelectionHandlesState {
 /// the child keeps its element when the handles toggle.
 pub(crate) fn with_text_selection_handles(
     child: impl Fn(Rc<TextSelectionHandlesState>) -> Widget + 'static,
-    builder: TextSelectionHandlesBuilder,
+    builder: HandleOverlayBuilder,
     collapsed_layout: Option<TextSelectionHandleLayout>,
     magnifier: crate::TextMagnifierConfiguration,
 ) -> Widget {
@@ -343,6 +454,7 @@ pub(crate) fn with_text_selection_handles(
         move |revision| TextSelectionHandlesState::new(revision, collapsed_layout),
         move |state, _, _| {
             state.collapsed_layout.set(collapsed_layout);
+            state.configure_individual(matches!(builder, HandleOverlayBuilder::Individual(_)));
             state.configure_magnifier(magnifier.has_builder());
             let handles = state.handles();
             let lens = state.magnifier().and_then(|state| state.overlay(&magnifier));
@@ -351,11 +463,31 @@ pub(crate) fn with_text_selection_handles(
                 .show(handles.is_some() || lens.is_some());
             if handles.is_some() || lens.is_some() {
                 let builder = builder.clone();
+                let opacities = state.individual_fades.borrow().as_ref().map(|(start, end)| {
+                    (start.controller.clone(), end.controller.clone())
+                });
                 let handles_in_lens = magnifier.displays_handles_in_magnifier();
                 portal = portal.overlay_child_layout_builder(move |context, _| {
                     let handles = handles.map(|handles| {
                         // A handle belongs to its editor's tap region.
-                        Widget::from(crate::TextFieldTapRegion::new(builder(context, &handles)))
+                        let child = match (&builder, &opacities) {
+                            (HandleOverlayBuilder::Together(build), _) => build(context, &handles),
+                            (HandleOverlayBuilder::Individual(build), Some((start, end))) => {
+                                let mut children = Vec::with_capacity(2);
+                                children.push(Widget::from(Opacity::controlled(
+                                    start.clone(), build(context, &handles.start),
+                                )));
+                                if let Some(handle) = handles.end {
+                                    children.push(Widget::from(Opacity::controlled(
+                                        end.clone(), build(context, &handle),
+                                    )));
+                                }
+                                Stack::new(children).fit(StackFit::Passthrough)
+                                    .clip_behavior(Clip::None).into()
+                            }
+                            (HandleOverlayBuilder::Individual(_), None) => unreachable!(),
+                        };
+                        Widget::from(crate::TextFieldTapRegion::new(child))
                     });
                     match (handles, lens.clone()) {
                         (Some(handles), Some(lens)) => {
