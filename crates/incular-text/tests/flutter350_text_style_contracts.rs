@@ -82,3 +82,89 @@ fn unpaired_text_shadows_scale_geometry_but_not_their_color() {
         &a.lerp(&a, 0.125).shadows
     ));
 }
+
+#[test]
+fn paragraph_defaults_resolve_the_requested_direction_and_fourteen_logical_pixels() {
+    use incular_config::TextDirection::{Ltr, Rtl};
+    use incular_text::ParagraphStyleOptions;
+
+    for direction in [Ltr, Rtl] {
+        let paragraph = TextStyle::new().get_paragraph_style(ParagraphStyleOptions {
+            text_direction: Some(direction),
+            ..Default::default()
+        });
+        assert_eq!(paragraph.text_direction, Some(direction));
+        assert_eq!(paragraph.font_size, 14.);
+        assert_eq!(paragraph.font_weight, None);
+        assert_eq!(paragraph.font_style, None);
+        assert_eq!(paragraph.font_family, None);
+        assert_eq!(paragraph.height, None);
+    }
+}
+
+#[test]
+fn scaled_paragraph_equates_to_an_explicit_font_and_strut_size() {
+    use incular_config::TextDirection;
+    use incular_text::{
+        ParagraphStyleOptions, StrutStyle, TextEngine, TextPainter, TextScaler, TextSpan,
+    };
+
+    let scale = TextScaler::linear(2.5);
+    let scaled = TextStyle::new().font_size(10.);
+    let explicit = TextStyle::new().font_size(25.);
+    let options = ParagraphStyleOptions {
+        text_scaler: scale,
+        ..Default::default()
+    };
+    assert_eq!(
+        scaled.get_paragraph_style(options),
+        explicit.get_paragraph_style(Default::default())
+    );
+
+    let strut = |font_size| {
+        let mut style = StrutStyle::new();
+        style.font_size = Some(font_size);
+        style.force_strut_height = Some(true);
+        style
+    };
+    let options = |text_scaler, font_size| ParagraphStyleOptions {
+        text_direction: Some(TextDirection::Ltr),
+        text_scaler,
+        strut_style: Some(strut(font_size)),
+        ..Default::default()
+    };
+    assert_eq!(
+        scaled.get_paragraph_style(options(scale, 12.)),
+        explicit.get_paragraph_style(options(TextScaler::default(), 30.))
+    );
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
+        eprintln!("Pinned Ahem is unavailable; only style values were compared");
+        return;
+    };
+    let mut engine = TextEngine::new();
+    assert!(engine.register_font_bytes_as("Paragraph Style Ahem", std::fs::read(font).unwrap()));
+    let model = |size: f32, scaler, strut_size| {
+        let style = TextStyle::new()
+            .font_family("Paragraph Style Ahem")
+            .font_size(size);
+        let mut painter =
+            TextPainter::with_span(TextSpan::new("AAA\nAAAA").style(style), TextDirection::Ltr);
+        painter.set_text_scaler(scaler);
+        painter.set_strut_style(Some(strut(strut_size).font_family("Paragraph Style Ahem")));
+        painter
+    };
+    let mut scaled = model(10., scale, 12.);
+    let mut explicit = model(25., TextScaler::default(), 30.);
+    for painter in [&mut scaled, &mut explicit] {
+        painter.layout_with_engine(&mut engine, 0., 250.).unwrap();
+    }
+    assert_eq!(scaled.width(), explicit.width());
+    assert_eq!(scaled.height(), explicit.height());
+    assert_eq!(scaled.alphabetic_baseline(), explicit.alphabetic_baseline());
+    assert_eq!(
+        scaled.preferred_line_height(),
+        explicit.preferred_line_height()
+    );
+    assert_eq!(explicit.width().unwrap(), 100.);
+}

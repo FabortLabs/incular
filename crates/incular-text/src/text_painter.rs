@@ -916,8 +916,7 @@ impl TextPainter {
         }
         let strut = reusable.map_or_else(
             || {
-                let mut style = self.strut_style.clone()?;
-                style.font_size = style.font_size.map(|size| self.scaler.scale(size));
+                let mut style = self.strut_style.clone()?.scaled(self.scaler);
                 if style.leading_distribution.is_none() {
                     style.leading_distribution = self
                         .height_behavior

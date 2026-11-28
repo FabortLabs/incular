@@ -4688,3 +4688,5 @@ packages/flutter/test/rendering/proxy_box_test.dart	65	RenderPhysicalModel compo
 packages/flutter/test/rendering/proxy_box_test.dart	144	compositing	paired-match	upstream-render-proxies.md#empty-physical-layers-and-shadow-bounds
 packages/flutter/test/rendering/proxy_box_test.dart	167	RenderRepaintBoundary can capture images of itself	paired-match	upstream-repaint-boundary-capture.md
 packages/flutter/test/rendering/proxy_box_test.dart	258	RenderRepaintBoundary can capture images of itself synchronously	paired-match	upstream-repaint-boundary-capture.md
+packages/flutter/test/painting/text_style_test.dart	305	TextStyle with text direction	paired-match	upstream-paragraph-style.md
+packages/flutter/test/painting/text_style_test.dart	606	TextStyle strut textScaler	paired-match	upstream-paragraph-style.md

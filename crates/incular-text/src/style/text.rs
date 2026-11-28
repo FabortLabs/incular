@@ -148,6 +148,12 @@ impl StrutStyle {
         Self::default()
     }
 
+    #[must_use]
+    pub(crate) fn scaled(mut self, scaler: TextScaler) -> Self {
+        self.font_size = self.font_size.map(|size| scaler.scale(size));
+        self
+    }
+
     /// Copies the explicitly supplied typographic attributes from a text
     /// style. The independent leading and force flags remain unset. An
     /// Incular absolute-pixel line height is not a strut height multiplier.

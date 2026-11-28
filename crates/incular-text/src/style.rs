@@ -2,11 +2,13 @@
 
 mod fonts;
 mod icons;
+mod paragraph;
 mod text;
 mod text_style;
 
 pub use fonts::{FontFamily, FontFeature, FontVariation, FontWeight, lerp_font_variations};
 pub use icons::IconData;
+pub use paragraph::{ParagraphStyle, ParagraphStyleOptions};
 pub use text::{
     FontStyle, LineHeight, StrutStyle, TextAlign, TextBaseline, TextDecoration,
     TextDecorationStyle, TextHeightBehavior, TextLeadingDistribution, TextOverflow, TextScaleBoundsError, TextScaler,
