@@ -5087,3 +5087,12 @@ packages/flutter/test/widgets/implicit_semantics_test.dart	11	Implicit Semantics
 packages/flutter/test/widgets/implicit_semantics_test.dart	153	Do not merge with conflicts	paired-match	upstream-implicit-semantics.md
 packages/flutter/test/widgets/simple_semantics_test.dart	11	Simple tree is simple	paired-match	upstream-simple-semantics-tree.md
 packages/flutter/test/widgets/simple_semantics_test.dart	36	Simple tree is simple - WidgetsApp	paired-match	upstream-simple-semantics-tree.md
+packages/flutter/test/widgets/scrollable_semantics_test.dart	233	showOnScreen works in scrollable	paired-match	upstream-scrollable-show-on-screen.md
+packages/flutter/test/widgets/scrollable_semantics_test.dart	276	showOnScreen works with pinned app bar and sliver list	paired-match	upstream-scrollable-show-on-screen.md
+packages/flutter/test/widgets/scrollable_semantics_test.dart	339	showOnScreen works with pinned app bar and individual slivers	paired-match	upstream-scrollable-show-on-screen.md
+packages/flutter/test/widgets/scrollable_semantics_test.dart	622	brings item above leading edge to leading edge	paired-match	upstream-scrollable-show-on-screen.md
+packages/flutter/test/widgets/scrollable_semantics_test.dart	644	brings item below trailing edge to trailing edge	paired-match	upstream-scrollable-show-on-screen.md
+packages/flutter/test/widgets/scrollable_semantics_test.dart	666	does not change position of items already fully on-screen	paired-match	upstream-scrollable-show-on-screen.md
+packages/flutter/test/widgets/scrollable_semantics_test.dart	745	brings item above leading edge to leading edge	paired-match	upstream-scrollable-show-on-screen.md
+packages/flutter/test/widgets/scrollable_semantics_test.dart	767	brings item below trailing edge to trailing edge	paired-match	upstream-scrollable-show-on-screen.md
+packages/flutter/test/widgets/scrollable_semantics_test.dart	789	does not change position of items already fully on-screen	paired-match	upstream-scrollable-show-on-screen.md
