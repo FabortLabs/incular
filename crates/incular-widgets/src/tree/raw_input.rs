@@ -10,7 +10,8 @@ use incular_gestures::{
 };
 
 use crate::raw_input::{
-    ListenerCallbacks, MouseRegionCallbacks, RawInputKind, TapRegionCallbacks, TapRegionGroupId,
+    ListenerCallbacks, MouseRegionCallbacks, PointerListenerDiagnostics, RawInputKind,
+    TapRegionCallbacks, TapRegionGroupId,
     TapRegionRouteCurrent, WindowInteraction,
 };
 
@@ -693,6 +694,23 @@ impl WidgetTree {
             WidgetKind::RawInput { kind, .. } => Some(kind),
             _ => None,
         }
+    }
+
+    /// Diagnostics for a mounted raw pointer listener and its live geometry.
+    #[must_use]
+    pub fn pointer_listener_diagnostics(
+        &self,
+        element: ElementId,
+    ) -> Option<PointerListenerDiagnostics> {
+        let RawInputKind::Listener { callbacks, behavior } = self.raw_input_kind(element)? else {
+            return None;
+        };
+        let render = self.renders.get(self.render_id(element)?.0)?;
+        let mut diagnostics = PointerListenerDiagnostics::for_listener(callbacks, *behavior);
+        diagnostics.parent_offset = render.parent.map(|_| render.offset);
+        diagnostics.constraints = render.constraints;
+        diagnostics.size = render.constraints.map(|_| render.size);
+        Some(diagnostics)
     }
 
     pub(super) fn listener_callbacks(&self, element: ElementId) -> Option<ListenerCallbacks> {

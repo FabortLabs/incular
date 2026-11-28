@@ -394,7 +394,8 @@ pub use raw_input::{
     EditableTextTapOutsideIntent, EditableTextTapUpOutsideIntent, ErasedGestureRecognizerFactory, GestureRecognizer, GestureRecognizerFactory,
     GestureRecognizerFactoryError, GestureRecognizerFactoryWithHandlers, Listener,
     ListenerCallbacks, MetaData, MouseCursor, MouseRegion, MouseRegionCallbacks, PointerDeviceKind,
-    PointerPanZoomDetails, PointerSignalResolver, RawGestureDetector, RawPointerEvent, TapRegion, TapRegionCallbacks,
+    PointerListenerDiagnostics, PointerPanZoomDetails, PointerSignalResolver, RawGestureDetector,
+    RawPointerEvent, TapRegion, TapRegionCallbacks,
     TapRegionGroupId, TapRegionSurface, TextFieldTapRegion,
 };
 pub use raw_menu_anchor::{

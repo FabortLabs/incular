@@ -428,6 +428,60 @@ impl fmt::Debug for RawInputKind {
     }
 }
 
+/// Read-only render diagnostics for a pointer listener. Descriptors
+/// report missing layout data until the retained tree lays them out.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PointerListenerDiagnostics {
+    pub parent_offset: Option<incular_core::Offset>,
+    pub constraints: Option<incular_config::Constraints>,
+    pub size: Option<incular_core::Size>,
+    pub behavior: HitTestBehavior,
+    pub listeners: Vec<&'static str>,
+}
+
+impl PointerListenerDiagnostics {
+    pub(crate) fn for_listener(callbacks: &ListenerCallbacks, behavior: HitTestBehavior) -> Self {
+        let listeners = [
+            (callbacks.on_pointer_down.is_some(), "down"),
+            (callbacks.on_pointer_move.is_some(), "move"),
+            (callbacks.on_pointer_up.is_some(), "up"),
+            (callbacks.on_pointer_hover.is_some(), "hover"),
+            (callbacks.on_pointer_cancel.is_some(), "cancel"),
+            (callbacks.on_pointer_pan_zoom_start.is_some(), "panZoomStart"),
+            (callbacks.on_pointer_pan_zoom_update.is_some(), "panZoomUpdate"),
+            (callbacks.on_pointer_pan_zoom_end.is_some(), "panZoomEnd"),
+            (callbacks.on_pointer_signal.is_some(), "signal"),
+            (callbacks.on_trackpad_gesture.is_some(), "trackpadGesture"),
+        ].into_iter().filter_map(|(set, name)| set.then_some(name)).collect();
+        Self { parent_offset: None, constraints: None, size: None, behavior, listeners }
+    }
+
+    /// Info-level properties in Flutter's listener diagnostic order.
+    #[must_use]
+    pub fn properties(&self) -> [String; 5] {
+        fn value<T: fmt::Debug>(name: &str, value: Option<T>) -> String {
+            value.map_or_else(|| format!("{name}: MISSING"), |v| format!("{name}: {v:?}"))
+        }
+        let behavior = match self.behavior {
+            HitTestBehavior::DeferToChild => "deferToChild",
+            HitTestBehavior::Opaque => "opaque",
+            HitTestBehavior::Translucent => "translucent",
+        };
+        let listeners = if self.listeners.is_empty() {
+            "<none>".to_owned()
+        } else {
+            self.listeners.join(", ")
+        };
+        [
+            value("parentData", self.parent_offset),
+            value("constraints", self.constraints),
+            value("size", self.size),
+            format!("behavior: {behavior}"),
+            format!("listeners: {listeners}"),
+        ]
+    }
+}
+
 /// Raw pointer callbacks without a gesture arena.
 #[derive(Clone, Default)]
 pub struct Listener {
@@ -443,6 +497,12 @@ impl Listener {
             child: Some(child.into()),
             ..Self::default()
         }
+    }
+
+    /// Configuration diagnostics before this listener enters a render tree.
+    #[must_use]
+    pub fn render_diagnostics(&self) -> PointerListenerDiagnostics {
+        PointerListenerDiagnostics::for_listener(&self.callbacks, self.behavior)
     }
 
     #[must_use]
