@@ -4764,3 +4764,4 @@ packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	1123	Clip
 packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	1168	Clipboard shortcuts (IBM CUA)	paired-match	upstream-default-clipboard-actions.md
 packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	910	Home and end keys on Android and Windows	paired-match	upstream-default-home-end-actions.md
 packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	823	update the editable text content when triggered on non-web	paired-match	upstream-linux-numpad-editing.md#unlocked-keypad-moves-the-real-editable-caret
+packages/flutter/test/widgets/editable_text_test.dart	7186	text selection handle visibility RTL	paired-match	upstream-right-aligned-selection-handles.md
