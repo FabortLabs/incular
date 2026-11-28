@@ -89,3 +89,17 @@ constraints before shaping. An intrinsic width ignores the child's
 height; an intrinsic height uses its dry size and applicable
 baseline. The same real inline geometry is available to dry size
 and baseline queries. Thirty-eight targeted native tests passed.
+
+## Inline semantics elision
+
+All four pinned `widgets/text_test.dart:1370,1437,1491,1551` cases pass.
+Their native counterparts mount an empty first slot and check that it
+does not displace the link, reorder later slots, or lose either of two
+real nodes in one slot. The clipped case retains the visible placeholder
+and the following link, but does not publish the later out-of-clip node.
+The first fixture also verifies the exact 800×600 logical root and
+the link rectangle (-4,-4)–(74,18), with the view's 3× device ratio
+retained separately from logical bounds.
+
+This completes the mounted comparisons for all 55 original cases
+registered in pinned `widgets/text_test.dart`.

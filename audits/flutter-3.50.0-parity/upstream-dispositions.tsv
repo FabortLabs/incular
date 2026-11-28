@@ -5071,3 +5071,7 @@ packages/flutter/test/widgets/text_test.dart	1358	Paragraph.getBoxesForRange ret
 packages/flutter/test/widgets/text_test.dart	1732	Text can be hit-tested without layout or paint being called in a frame	paired-match	upstream-text-style-sources.md#retained-text-edge-behavior
 packages/flutter/test/widgets/text_test.dart	1864	can set heading level	paired-match	upstream-text-style-sources.md#retained-text-edge-behavior
 packages/flutter/test/widgets/text_test.dart	1892	Text does not crash at zero area	paired-match	upstream-text-style-sources.md#retained-text-edge-behavior
+packages/flutter/test/widgets/text_test.dart	1370	WidgetSpans with no semantic information are elided from semantics	paired-match	upstream-widget-span-scaling.md#inline-semantics-elision
+packages/flutter/test/widgets/text_test.dart	1437	WidgetSpans with no semantic information are elided from semantics - case 2	paired-match	upstream-widget-span-scaling.md#inline-semantics-elision
+packages/flutter/test/widgets/text_test.dart	1491	WidgetSpans with no semantic information are elided from semantics - case 3	paired-match	upstream-widget-span-scaling.md#inline-semantics-elision
+packages/flutter/test/widgets/text_test.dart	1551	WidgetSpans with no semantic information are elided from semantics - case 4	paired-match	upstream-widget-span-scaling.md#inline-semantics-elision
