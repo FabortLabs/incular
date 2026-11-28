@@ -203,6 +203,32 @@ impl TextSelection {
         Self::new(offset, offset)
     }
 
+    /// A range's base belongs to the visual side toward its extent. A
+    /// collapsed caret uses its explicitly supplied affinity.
+    #[must_use]
+    pub const fn base_affinity(self, caret: TextAffinity) -> TextAffinity {
+        if self.base == self.extent {
+            caret
+        } else if self.base < self.extent {
+            TextAffinity::Downstream
+        } else {
+            TextAffinity::Upstream
+        }
+    }
+
+    /// The extent's visual affinity follows the range's direction, even
+    /// when the viewport stores a different affinity for a collapsed caret.
+    #[must_use]
+    pub const fn extent_affinity(self, caret: TextAffinity) -> TextAffinity {
+        if self.base == self.extent {
+            caret
+        } else if self.base < self.extent {
+            TextAffinity::Upstream
+        } else {
+            TextAffinity::Downstream
+        }
+    }
+
     #[must_use]
     pub const fn start(self) -> usize {
         if self.base < self.extent {

@@ -707,12 +707,14 @@ impl WidgetTree {
         if !multiline {
             return false;
         }
+        let selection = controller.selection();
+        let affinity = selection.extent_affinity(controller.caret_affinity());
         let current = text_field_display_offset(
             controller,
-            controller.selection().extent,
+            selection.extent,
             field.obscure_text.then_some(field.obscuring_character),
         );
-        let line = line_for_byte(&layout, current);
+        let line = line_for_caret(&layout, current, affinity);
         let last = layout.line_count().saturating_sub(1);
         let target_line = if down {
             line.saturating_add(lines).min(last)
@@ -723,7 +725,8 @@ impl WidgetTree {
             return false;
         }
         let x = controller.preferred_caret_x().unwrap_or_else(|| {
-            line_caret_x_for_affinity(&layout, line, current, controller.caret_affinity())
+            let x = line_caret_x_for_affinity(&layout, line, current, affinity);
+            editable_caret_x(field, node.size.width, x)
         });
         let (target, affinity) = caret_for_line_position(&layout, target_line, x);
         let target = text_field_source_offset(
@@ -4332,12 +4335,12 @@ pub(super) fn line_for_byte(layout: &dyn TextGeometry, byte: usize) -> usize {
         .position(|line| byte <= line.end())
         .unwrap_or_else(|| layout.line_count().saturating_sub(1))
 }
-pub(super) fn caret_geometry(
+fn line_for_caret(
     layout: &dyn TextGeometry,
     byte: usize,
     affinity: incular_text::TextAffinity,
-) -> (f32, f32, f32) {
-    let mut index = line_for_byte(layout, byte);
+) -> usize {
+    let index = line_for_byte(layout, byte);
     if affinity == incular_text::TextAffinity::Downstream
         && layout
             .get_line(index)
@@ -4346,8 +4349,18 @@ pub(super) fn caret_geometry(
     {
         // A soft wrap shares one byte offset between its two lines. Do
         // not move a caret across a hard newline that the selection owns.
-        index += 1;
+        index + 1
+    } else {
+        index
     }
+}
+
+pub(super) fn caret_geometry(
+    layout: &dyn TextGeometry,
+    byte: usize,
+    affinity: incular_text::TextAffinity,
+) -> (f32, f32, f32) {
+    let index = line_for_caret(layout, byte, affinity);
     let line = layout.get_line(index);
     (
         line.map_or(0., |_| {

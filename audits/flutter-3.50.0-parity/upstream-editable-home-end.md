@@ -73,3 +73,19 @@ grows the farther range edge without replacing the opposite extent,
 while the non-Apple commands keep the original anchor. The eight
 macOS wrapped-range orderings and the opposite-direction document
 expansion also match. All 17 native counterparts passed.
+
+## Visual column on vertical movement
+
+The authored `editable_vertical_wrap_affinity_test.dart` asserts
+four actual keyboard moves at offset 58 in the right-aligned editor.
+When the caret is upstream, moving Up/Down goes to 28/83. When it
+is downstream, Up/Down goes to 32/86. All four resulting carets
+have downstream affinity.
+
+Previously both sides of the same soft wrap went to 29/84 and
+returned upstream positions. Movement now starts on the correct
+laid-out line and keeps the visual caret column, clamped to the
+same content edge as the painted caret. It does not use trailing
+whitespace outside the caret's drawable width as that column.
+Forty-seven focused native keyboard and scroll checks passed.
+The new authored probe does not increase the upstream count.

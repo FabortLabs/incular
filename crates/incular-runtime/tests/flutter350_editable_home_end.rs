@@ -633,3 +633,30 @@ fn mac_shift_home_then_end_expands_from_one_direction_to_the_other() {
     scene.key(Code::End, NamedKey::End, true);
     scene.expect_range(0, 14);
 }
+
+#[test]
+fn vertical_arrow_motion_uses_both_visual_sides_of_a_soft_wrap() {
+    let Some(font) = font() else { return };
+    let mut scene = Scene::new(TargetPlatform::Linux, WRAPPED, &font);
+    let mut seen = Vec::new();
+    for (affinity, code, key) in [
+        (TextAffinity::Upstream, Code::ArrowUp, NamedKey::ArrowUp),
+        (TextAffinity::Upstream, Code::ArrowDown, NamedKey::ArrowDown),
+        (TextAffinity::Downstream, Code::ArrowUp, NamedKey::ArrowUp),
+        (
+            TextAffinity::Downstream,
+            Code::ArrowDown,
+            NamedKey::ArrowDown,
+        ),
+    ] {
+        scene.set_range(58, 58, affinity);
+        scene.key(code, key, false);
+        let sel = scene.controller.selection();
+        assert!(sel.is_collapsed());
+        seen.push((sel.extent, scene.controller.caret_affinity()));
+    }
+    assert_eq!(
+        seen,
+        [28, 83, 32, 86].map(|offset| (offset, TextAffinity::Downstream))
+    );
+}
