@@ -2557,3 +2557,105 @@ fn android_and_ios_touch_triple_taps_do_not_select_a_paragraph() {
         assert_eq!(scene.selection_of("text"), want, "{platform:?}");
     }
 }
+
+fn selectable_mixed_inline_scene(
+    platform: incular_config::TargetPlatform,
+    leading: &str,
+) -> ParagraphScene {
+    let style = TextStyle::new().font_size(16.);
+    let outer = Widget::from(
+        RichParagraph::new(RichText::new(
+            TextSpan::new(leading).style(style.clone())
+                .child(WidgetSpan::new(1))
+                .child(TextSpan::new("Fine, thank you.").style(style.clone())),
+        )).child(1, Widget::from(Text::new("Good, and you?").style(style)).with_key("inner")),
+    ).with_key("outer");
+    let mut scene = ParagraphScene::new(
+        TextShortcutPlatform::Linux,
+        Align::new(Alignment::CENTER, outer),
+    );
+    scene.runtime.set_text_target_platform(platform);
+    scene
+}
+
+fn displayed_caret(scene: &ParagraphScene, key: &str, byte: usize) -> Offset {
+    let tree = scene.runtime.tree();
+    let label = tree.element_with_key(&key.into()).unwrap();
+    let (transform, _) = tree.element_geometry(label).unwrap();
+    let layout = tree.text_layout(tree.render_id(label).unwrap()).unwrap();
+    let (line, x) = layout.lines.iter().enumerate().find_map(|(index, line)| {
+        let x = layout.line_caret_positions(index).iter()
+            .find(|point| point.offset == byte)?.x;
+        Some((line, x))
+    }).unwrap();
+    let point = transform.transform_point(Offset::new(x, line.top + line.height - 2.));
+    assert_eq!(tree.selectable_text_position_at(label, point), Some(byte), "{key} at {byte}");
+    point
+}
+
+const MIXED_INLINE_PLATFORMS: [incular_config::TargetPlatform; 4] = [
+    incular_config::TargetPlatform::Android,
+    incular_config::TargetPlatform::Windows,
+    incular_config::TargetPlatform::Linux,
+    incular_config::TargetPlatform::Fuchsia,
+];
+
+#[test]
+fn mouse_copy_concatenates_the_partial_outer_and_full_inline_paragraphs() {
+    const START: &str = "How are you?";
+    for platform in MIXED_INLINE_PLATFORMS {
+        let mut scene = selectable_mixed_inline_scene(platform, START);
+        let first = displayed_caret(&scene, "outer", 2);
+        let last = displayed_caret(&scene, "outer", START.len() + '\u{fffc}'.len_utf8() + 4);
+        scene.mouse(PointerPhase::Down, first);
+        scene.frame();
+        scene.mouse(PointerPhase::Move, last);
+        scene.mouse(PointerPhase::Up, last);
+        scene.frame();
+        region_keyboard_shortcut(&mut scene.runtime, Code::KeyC, Modifiers::CONTROL);
+        let clipboard = scene.runtime.read_clipboard(
+            TransferReadRequest::format(TransferFormat::PlainText),
+        ).unwrap();
+        assert_eq!(clipboard.plain_text_value().unwrap().as_deref(),
+            Some("w are you?Good, and you?Fine"), "{platform:?}");
+    }
+}
+
+#[test]
+fn double_mouse_click_extends_by_word_through_inline_widgets_in_clipboard_order() {
+    const START: &str = "How are you?";
+    for platform in MIXED_INLINE_PLATFORMS {
+        let mut scene = selectable_mixed_inline_scene(platform, START);
+        let first = displayed_caret(&scene, "outer", 0);
+        let last = displayed_caret(&scene, "outer", START.len() + '\u{fffc}'.len_utf8() + 4);
+        scene.finish_click(first);
+        scene.mouse(PointerPhase::Down, first);
+        scene.frame();
+        scene.mouse(PointerPhase::Move, last);
+        scene.mouse(PointerPhase::Up, last);
+        scene.frame();
+        region_keyboard_shortcut(&mut scene.runtime, Code::KeyC, Modifiers::CONTROL);
+        let clipboard = scene.runtime.read_clipboard(
+            TransferReadRequest::format(TransferFormat::PlainText),
+        ).unwrap();
+        assert_eq!(clipboard.plain_text_value().unwrap().as_deref(),
+            Some("How are you?Good, and you?Fine,"), "{platform:?}");
+    }
+}
+
+#[test]
+fn double_click_drag_across_a_line_break_into_an_inline_widget_does_not_panic() {
+    for platform in MIXED_INLINE_PLATFORMS {
+        let mut scene = selectable_mixed_inline_scene(platform, "How are you\n?");
+        let first = displayed_caret(&scene, "outer", 0);
+        let last = displayed_caret(&scene, "inner", 2);
+        scene.finish_click(first);
+        scene.mouse(PointerPhase::Down, first);
+        scene.frame();
+        scene.mouse(PointerPhase::Move, last);
+        scene.frame();
+        scene.mouse(PointerPhase::Up, last);
+        scene.frame();
+        assert!(!paragraph_selections(&scene, "inner").is_empty(), "{platform:?}");
+    }
+}
