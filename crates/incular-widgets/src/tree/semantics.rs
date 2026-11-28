@@ -81,6 +81,9 @@ struct MergedSemanticSummary {
     has_custom_callback: bool,
     standard_actions: u16,
     enabled: Option<bool>,
+    focusable: bool,
+    focused: bool,
+    keyboard_focus_action: bool,
     hit_test: SemanticsHitTestBehavior,
     tags: Vec<incular_semantics::SemanticsTag>,
 }
@@ -565,6 +568,7 @@ impl WidgetTree {
             let can_own_validation = can_own_validation_labels(entry);
             let can_own_button_labels = can_own_button_labels(entry);
             let merges_child_fragments = merges_inline
+                || absorbs_descendant_semantics(entry)
                 || merges_nested_text
                 || can_own_hints
                 || can_own_controls
@@ -1968,10 +1972,15 @@ impl WidgetTree {
         let declared_focusable = state.declared_input_focusable();
         state.focusable = !focus_blocked
             && declared_focusable.unwrap_or(
-                keyboard_target || state.focusable || (focus_annotation.is_none() && state.focused),
+                keyboard_target
+                    || state.focusable
+                    || merged.focusable
+                    || (focus_annotation.is_none() && state.focused),
             );
         if let Some(focused) = state.declared_focused {
             state.focused = focused;
+        } else if merged.focused {
+            state.focused = true;
         }
         if !state.focusable
             || (focus_annotation.is_some() && !keyboard_target && declared_focusable.is_none())
@@ -1984,7 +1993,10 @@ impl WidgetTree {
         let focus_action = bound_focus
             || (keyboard_target
                 && declared_focusable != Some(false)
-                && (focus_annotation.is_none() || self.focus_semantic_actions_enabled));
+                && (focus_annotation.is_none() || self.focus_semantic_actions_enabled))
+            || (!focus_blocked
+                && declared_focusable != Some(false)
+                && merged.keyboard_focus_action);
         state.blocked_user_actions = Default::default();
         let has_user_actions = focus_action
             || state.implicit_show_on_screen
@@ -3235,7 +3247,24 @@ impl WidgetTree {
         if !callbacks.custom.is_empty() && !self.pointer_actions_blocked(element) {
             merged.add_custom_actions(callbacks);
         }
+        if let Some(node) = self.merged_keyboard_focus_node(element, entry) {
+            merged.focusable = true;
+            merged.focused |= node.has_primary_focus();
+            merged.keyboard_focus_action |=
+                self.focus_semantic_actions_enabled && !self.pointer_actions_blocked(element);
+        }
         if let Some(explicit) = &entry.widget.semantic_properties().explicit {
+            if explicit
+                .state
+                .declared_input_focusable()
+                .unwrap_or(explicit.state.focusable)
+            {
+                merged.focusable = true;
+                merged.focused |= explicit
+                    .state
+                    .declared_focused
+                    .unwrap_or(explicit.state.focused);
+            }
             merged.validation = merged
                 .validation
                 .merge(explicit.state.effective_validation_result());
@@ -3291,6 +3320,50 @@ impl WidgetTree {
                 entry.widget.kind(),
                 WidgetKind::CompositedTransformFollower { .. }
             ) || self.follower_content_visible(entry.render))
+    }
+
+    /// Flutter's merged focus flags come from focus nodes that actually
+    /// participate in semantics, not from passive shortcut ancestors.
+    fn merged_keyboard_focus_node<'a>(
+        &self,
+        element: ElementId,
+        entry: &'a Element,
+    ) -> Option<&'a incular_gestures::FocusNode> {
+        super::focus::annotated_focus_node(entry.widget.kind()).filter(|_| {
+            !explicit_focus_block(entry).blocks_focus() && self.can_request_focus(element)
+        })
+    }
+
+    /// Resolves programmatic input focus through a MergeSemantics owner.
+    /// An explicit callback on the owner is handled by the runtime first.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn semantic_focus_target(&self, element: ElementId) -> Option<ElementId> {
+        if self.can_dispatch_semantic_focus(element) {
+            return Some(element);
+        }
+        let entry = self.elements.get(element.0)?;
+        if !self.focus_semantic_actions_enabled || !absorbs_descendant_semantics(entry) {
+            return None;
+        }
+        self.visible_semantic_children(element, entry)
+            .iter()
+            .find_map(|&child| self.find_merged_semantic_focus_target(child))
+    }
+
+    fn find_merged_semantic_focus_target(&self, element: ElementId) -> Option<ElementId> {
+        let entry = self.elements.get(element.0)?;
+        if !self.can_contribute_merged_semantics(entry) || self.pointer_actions_blocked(element) {
+            return None;
+        }
+        if self.merged_keyboard_focus_node(element, entry).is_some() {
+            return Some(element);
+        }
+        with_recursive_tree_stack(|| {
+            self.visible_semantic_children(element, entry)
+                .iter()
+                .find_map(|&child| self.find_merged_semantic_focus_target(child))
+        })
     }
 
     /// Resolves activation to the first live handler in a merged subtree.

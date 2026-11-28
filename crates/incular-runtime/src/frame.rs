@@ -1805,13 +1805,12 @@ impl Runtime {
             .map(|controller| controller.batch_user_edit_notifications());
         let handled = match action {
             SemanticAction::Focus => {
-                let blocked =
-                    self.tree.semantics().node(node).is_some_and(|node| {
-                        node.state.accessibility_focus_block_type.blocks_focus()
-                            || node.state.declared_input_focusable() == Some(false)
-                    });
-                if !blocked && self.tree.can_dispatch_semantic_focus(element) {
-                    self.set_focus(Some(element));
+                let blocked = self.tree.semantics().node(node).is_some_and(|node| {
+                    node.state.accessibility_focus_block_type.blocks_focus()
+                        || node.state.declared_input_focusable() == Some(false)
+                });
+                if !blocked && let Some(target) = self.tree.semantic_focus_target(element) {
+                    self.set_focus(Some(target));
                     true
                 } else {
                     false
