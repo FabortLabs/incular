@@ -5008,3 +5008,6 @@ packages/flutter/test/rendering/slivers_test.dart	689	SliverGeometry toString	pa
 packages/flutter/test/rendering/slivers_test.dart	948	SliverConstraints check for NaN on all double properties	paired-match	upstream-sliver-constraint-validation.md
 packages/flutter/test/rendering/slivers_test.dart	988	SliverConstraints check for sign on relevant double properties	paired-match	upstream-sliver-constraint-validation.md
 packages/flutter/test/rendering/slivers_test.dart	1025	SliverLayoutDimensions has correct hashCode	paired-match	upstream-sliver-layout-dimensions.md
+packages/flutter/test/rendering/slivers_test.dart	814	SliverHitTestResult wrapping HitTestResult	paired-match	upstream-sliver-hit-test-result.md
+packages/flutter/test/rendering/slivers_test.dart	840	addWithAxisOffset	paired-match	upstream-sliver-hit-test-result.md
+packages/flutter/test/rendering/slivers_test.dart	916	addWithAxisOffset with non zero paintOffset	paired-match	upstream-sliver-hit-test-result.md

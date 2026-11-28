@@ -57,6 +57,7 @@ pub use details::{
 };
 pub use hit_test::{
     BoxHitTestResult, HitTestEntry, HitTestResult, HitTestTransform, SharedHitTestResult,
+    SliverHitTestResult,
 };
 pub use focus::{
     DirectionalFocusCandidate, FocusBehavior, FocusExtent, FocusHighlightManager, FocusHighlightMode,
