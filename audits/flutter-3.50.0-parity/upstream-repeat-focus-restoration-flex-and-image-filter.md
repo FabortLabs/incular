@@ -7,10 +7,14 @@ Pinned Flutter 3.50.0 `ab2912035e`; unchanged Incular production `c647cb85`.
   (:873, :920, :1126, :1289, :1324). Count zero (:1267) diverges:
   Flutter debug rejects it; Incular keeps reversing through 425 ms
   and its future stays pending. Count one completes at 100 ms.
-  Negative count and missing duration (:1278, :541) are reference-only,
-  not representable via the Rust unsigned count and required duration.
-  See `flutter350_upstream_animation_repeat` and
-  `flutter350_upstream_repeat_invalid_count`.
+  The later signed-entry comparison at :1278 now rejects -1 before
+  changing value, ticker or an existing run. An ongoing one-cycle
+  control remains pending at 25 ms and completes at 100 ms after
+  the rejected call. Rust keeps the existing unsigned options
+  and validates host-supplied signed counts explicitly. Missing
+  duration has its own later comparison. See
+  `flutter350_upstream_animation_repeat`, `flutter350_upstream_repeat_invalid_count`,
+  and `flutter350_signed_repeat`.
 - Focus traversal matches numerical order, lexical order, and skip
   under ExcludeFocusTraversal (:1279, :1331, :3691). Rust uses
   equivalent normalized Tab/Shift+Tab because the original Dart

@@ -1038,6 +1038,23 @@ impl AnimationController {
         self.repeat_at(Some(now), options)
     }
 
+    /// Starts a finite repeat from a signed count supplied by a host
+    /// or Flutter-compatible configuration. Invalid counts are rejected
+    /// before the current value, ticker, or run can be changed.
+    ///
+    /// # Panics
+    /// Panics if the count is not positive or exceeds `u32::MAX`.
+    pub fn repeat_with_signed_count(
+        &self,
+        now: Instant,
+        options: RepeatOptions,
+        count: i64,
+    ) -> TickerFuture {
+        assert!(count > 0, "repeat count must be greater than zero");
+        let count = u32::try_from(count).expect("repeat count exceeds the supported cycle range");
+        self.repeat_with(now, options.count(count))
+    }
+
     /// [`Self::repeat_with`] timed from the next [`Self::tick`].
     pub fn repeat_on_next_tick(&self, options: RepeatOptions) -> TickerFuture {
         self.repeat_at(None, options)
