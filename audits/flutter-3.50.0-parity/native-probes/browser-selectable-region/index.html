@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<div id="surface"></div>
+<script type="module">
+import init, { observation } from "./browser_selectable_region.js";
+let result;
+try {
+  await init();
+  result = "PASS\n" + observation();
+} catch (error) {
+  result = "FAIL\n" + error.stack;
+}
+await fetch("/result", { method: "POST", body: result });
+</script>

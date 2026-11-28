@@ -2964,6 +2964,22 @@ impl Runtime {
         // One hit test serves the whole event: raw regions and listeners,
         // retained gestures, text editing and buttons.
         let hit = self.hit_for_pointer_event(gesture_window, raw_event, hover_capable);
+        if cfg!(target_arch = "wasm32")
+            && phase == PointerPhase::Down
+            && self.lifecycle == ApplicationLifecycle::Active
+            && let Some(focused) = self.focused
+            && let Some(region) = self.tree.selectable_keyboard_region(focused)
+            && !self.tree.selectable_text_context_menu(focused).is_some_and(|menu| menu.is_showing())
+            && let Some((transform, size)) = self.tree.element_geometry(region)
+            && transform.inverse_transform_point(position).is_none_or(|local| {
+                local.x < 0. || local.y < 0. || local.x >= size.width || local.y >= size.height
+            })
+        {
+            // The browser behaves like Flutter's outside TapRegion only
+            // while resumed. Native selection survives an outside contact.
+            self.clear_selectable_region_selection(region);
+            self.set_focus(None);
+        }
         // Outside notifications observe physical down/up independently of
         // whether a different gesture recognizer later wins the contact.
         let outside_editor = match phase {
