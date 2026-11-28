@@ -979,6 +979,7 @@ fn build_list_render_sliver(
         sliver.find_child_index = find_child_index;
         return Box::new(sliver);
     }
+    let sample_scroll_extent = item_extent_builder.is_none();
     let index = match item_extent_builder {
         Some(ListItemExtentBuilder::WithDimensions(extents)) => {
             let mut sliver = super::layout::LayoutExtentRenderSliver::new(item_count, extents, builder);
@@ -994,6 +995,10 @@ fn build_list_render_sliver(
     };
     let mut sliver = VariableExtentRenderSliver::new(index, builder);
     sliver.find_child_index = find_child_index;
+    // A ListView without supplied item extents uses the same sampled
+    // range as its underlying Flutter SliverList, including for
+    // accessibility. Keep explicit Incular extent indexes authoritative.
+    sliver.sample_scroll_extent = sample_scroll_extent;
     Box::new(sliver)
 }
 

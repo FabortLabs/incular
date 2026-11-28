@@ -708,8 +708,8 @@ pub(super) struct VariableExtentRenderSliver {
     /// Flutter's `SliverVariedExtentList` does. Plain list rows keep
     /// their intrinsic main-axis size.
     pub(super) tight_main_extent: bool,
-    /// The Flutter SliverList descriptor publishes an estimate derived from
-    /// this layout's child sample. Explicit Incular ListView extent indexes
+    /// A plain Flutter SliverList or ListView publishes an estimate derived
+    /// from this layout's child sample. Explicit Incular ListView extent indexes
     /// retain their own estimates and reconciliation behavior.
     pub(super) sample_scroll_extent: bool,
     last_sampled_extent: Option<f64>,
