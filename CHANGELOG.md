@@ -5,6 +5,15 @@ a version and date when publishing.
 
 ## Unreleased
 
+### Added
+
+- Mounted actions can opt into ancestor overrides and explicitly delegate to
+  the overridden action. The same override order applies to shortcuts.
+- Generic Flutter text-input clients can receive host lifecycle and editing
+  notifications and replay their current editing value on reconnect. An
+  exhaustive match on `FlutterTextInputClientEvent` must handle the new
+  closure, focus, selector, autocorrection and toolbar variants.
+
 ### Changed
 
 - A raw obscured editor must be single-line. Mounting or updating an

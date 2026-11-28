@@ -1194,11 +1194,35 @@ impl WidgetTree {
             if let WidgetKind::Gesture { callbacks, .. } = entry.widget.kind()
                 && let Some(action) = callbacks.action_scope.as_ref().and_then(|s| s.action(intent))
             {
-                return Some(action);
+                return Some(
+                    action
+                        .resolve_ancestor_overrides(&|visit| self.visit_ancestor_action_scopes(id, visit))
+                        .unwrap_or(action),
+                );
             }
             current = entry.parent;
         }
         None
+    }
+
+    fn visit_ancestor_action_scopes(
+        &self,
+        owner: ElementId,
+        visit: &mut dyn FnMut(&incular_gestures::ErasedActionScope) -> bool,
+    ) {
+        let mut current = self.elements.get(owner.0).and_then(|entry| entry.parent);
+        while let Some(id) = current {
+            let Some(entry) = self.elements.get(id.0) else {
+                break;
+            };
+            if let WidgetKind::Gesture { callbacks, .. } = entry.widget.kind()
+                && let Some(scope) = &callbacks.action_scope
+                && !visit(scope)
+            {
+                break;
+            }
+            current = entry.parent;
+        }
     }
 
     /// Reads a required action mapping; an absent mapping is a typed error.
@@ -1289,6 +1313,10 @@ impl WidgetTree {
                     .action_scope
                     .as_ref()
                     .and_then(|scope| {
+                        let ancestors = |visit: &mut dyn FnMut(&incular_gestures::ErasedActionScope) -> bool| {
+                            self.visit_ancestor_action_scopes(id, visit);
+                        };
+                        let context = context.with_ancestor_scopes(&ancestors);
                         // Dispatch starts at the action's owner, not at the
                         // invoking descendant's closer unrelated dispatcher.
                         scope.invoke_in_context(&intent, || self.action_dispatcher_at(id), Some(&context))
@@ -1339,6 +1367,10 @@ impl WidgetTree {
             };
             if let WidgetKind::Gesture { callbacks, .. } = entry.widget.kind()
                 && let Some(result) = callbacks.action_scope.as_ref().and_then(|scope| {
+                    let ancestors = |visit: &mut dyn FnMut(&incular_gestures::ErasedActionScope) -> bool| {
+                        self.visit_ancestor_action_scopes(id, visit);
+                    };
+                    let context = context.with_ancestor_scopes(&ancestors);
                     // Unlike direct Actions.invoke, Shortcuts gets the
                     // dispatcher from the original focused context.
                     scope.invoke_shortcut_in_context(intent, || self.action_dispatcher_at(focused), Some(&context))

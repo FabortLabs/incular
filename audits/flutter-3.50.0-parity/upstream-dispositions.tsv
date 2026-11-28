@@ -4785,3 +4785,11 @@ packages/flutter/test/widgets/visibility_test.dart	33	Visibility	paired-match	up
 packages/flutter/test/foundation/annotations_test.dart	9	test Category constructor	paired-match	upstream-foundation-annotations.md
 packages/flutter/test/foundation/annotations_test.dart	14	test DocumentationIcon constructor	paired-match	upstream-foundation-annotations.md
 packages/flutter/test/foundation/annotations_test.dart	19	test Summary constructor	paired-match	upstream-foundation-annotations.md
+packages/flutter/test/widgets/actions_test.dart	1232	Basic usage	paired-match	upstream-action-overrides.md
+packages/flutter/test/widgets/actions_test.dart	1306	Does not break after use	paired-match	upstream-action-overrides.md
+packages/flutter/test/widgets/actions_test.dart	1382	Does not override if not overridable	paired-match	upstream-action-overrides.md
+packages/flutter/test/widgets/actions_test.dart	1433	The final override controls isEnabled	paired-match	upstream-action-overrides.md
+packages/flutter/test/widgets/actions_test.dart	1538	The override can choose to defer isActionEnabled to the overridable	paired-match	upstream-action-overrides.md
+packages/flutter/test/widgets/actions_test.dart	1878	Make an overridable action overridable	paired-match	upstream-action-overrides.md
+packages/flutter/test/widgets/actions_test.dart	2002	Override non-context overridable Actions with a ContextAction	paired-match	upstream-action-overrides.md
+packages/flutter/test/widgets/actions_test.dart	2066	Override a ContextAction with a regular Action	paired-match	upstream-action-overrides.md

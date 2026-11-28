@@ -449,16 +449,36 @@ impl From<bool> for ActionResult {
 
 /// A live invocation's origin and inherited values. It is borrowed for
 /// just the duration of dispatch, not retained by the action.
+#[derive(Clone, Copy)]
 pub struct ActionContext<'a> {
     origin: &'a dyn Any,
     inherited: &'a incular_core::BuildContext,
+    ancestor_scopes: Option<&'a ActionAncestorScopes<'a>>,
 }
+
+type ActionAncestorScopes<'a> = dyn Fn(&mut dyn FnMut(&ErasedActionScope) -> bool) + 'a;
 
 impl<'a> ActionContext<'a> {
     #[doc(hidden)]
     #[must_use]
     pub fn new(origin: &'a dyn Any, inherited: &'a incular_core::BuildContext) -> Self {
-        Self { origin, inherited }
+        Self {
+            origin,
+            inherited,
+            ancestor_scopes: None,
+        }
+    }
+
+    /// Installs the host's nearest-to-farthest walk above the mapping owner.
+    /// A visitor returning false stops the walk.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_ancestor_scopes(
+        mut self,
+        ancestor_scopes: &'a ActionAncestorScopes<'a>,
+    ) -> Self {
+        self.ancestor_scopes = Some(ancestor_scopes);
+        self
     }
 
     /// The caller identity supplied by the host, such as a widget element address.
@@ -603,6 +623,34 @@ impl Drop for ActionListenerSubscription {
 type ActionCallback<C> = Rc<dyn Fn(&Intent<C>, Option<&ActionContext<'_>>) -> ActionOutput>;
 
 type ContextActionCondition<C> = dyn Fn(&Intent<C>, Option<&ActionContext<'_>>) -> bool;
+type ActionOverrideCallback<C> = dyn for<'a> Fn(ActionOverrideInvocation<'a, C>) -> ActionOutput;
+
+/// One call to an ancestor overriding a descendant action. The continuation
+/// is scoped to this invocation and uses the original caller's context.
+pub struct ActionOverrideInvocation<'a, C: CommandId = Command> {
+    intent: &'a Intent<C>,
+    context: Option<&'a ActionContext<'a>>,
+    overridden: &'a Action<C>,
+}
+
+impl<'a, C: CommandId> ActionOverrideInvocation<'a, C> {
+    #[must_use]
+    pub const fn intent(&self) -> &'a Intent<C> {
+        self.intent
+    }
+
+    #[must_use]
+    pub const fn context(&self) -> Option<&'a ActionContext<'a>> {
+        self.context
+    }
+
+    /// Runs the next action without reapplying its enabled check. Enablement
+    /// was decided by the outermost override before the chain started.
+    #[must_use]
+    pub fn invoke_default(&self) -> ActionOutput {
+        self.overridden.invoke_enabled_output(self.intent, self.context)
+    }
+}
 
 #[derive(Clone)]
 pub struct Action<C: CommandId = Command> {
@@ -612,6 +660,10 @@ pub struct Action<C: CommandId = Command> {
     enabled_in_context: Option<Rc<ContextActionCondition<C>>>,
     consumes_key: bool,
     callback: ActionCallback<C>,
+    overridable: bool,
+    overridden: Option<Rc<Self>>,
+    override_callback: Option<Rc<ActionOverrideCallback<C>>>,
+    defer_override_enablement: bool,
     listeners: Rc<ActionListenerState>,
     invocation_listeners: Rc<ActionInvocationListenerState>,
 }
@@ -675,6 +727,10 @@ impl<C: CommandId> Action<C> {
             enabled_in_context: None,
             consumes_key: true,
             callback: Rc::new(callback),
+            overridable: false,
+            overridden: None,
+            override_callback: None,
+            defer_override_enablement: false,
             listeners: Rc::new(ActionListenerState {
                 listeners: RefCell::new(Vec::new()),
             }),
@@ -723,9 +779,63 @@ impl<C: CommandId> Action<C> {
         self
     }
 
+    /// Allows the closest ancestor mapping for this command to override it.
+    /// A plain ancestor still overrides this action but does not continue
+    /// the search to an even farther scope.
+    #[must_use]
+    pub fn overridable(mut self) -> Self {
+        self.overridable = true;
+        self
+    }
+
+    /// Uses a different handler when invoked as an override. That handler may
+    /// run, wrap or skip the overridden action.
+    #[must_use]
+    pub fn on_override(
+        mut self,
+        handler: impl for<'a> Fn(ActionOverrideInvocation<'a, C>) -> ActionOutput + 'static,
+    ) -> Self {
+        self.override_callback = Some(Rc::new(handler));
+        self
+    }
+
+    /// Lets the overridden action decide enabled state. With no overridden
+    /// action this action is disabled.
+    #[must_use]
+    pub fn defer_enablement_to_overridden(mut self) -> Self {
+        self.defer_override_enablement = true;
+        self
+    }
+
+    /// Resolves a mounted chain without changing any registered action.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn resolve_ancestor_overrides(
+        &self,
+        ancestors: &ActionAncestorScopes<'_>,
+    ) -> Option<Self> {
+        if !self.overridable {
+            return None;
+        }
+        let mut resolved = None;
+        ancestors(&mut |scope| {
+            let Some(mut ancestor) = scope.action(self.intent()) else {
+                return true;
+            };
+            let continue_search = ancestor.overridable;
+            ancestor.overridden = Some(Rc::new(resolved.take().unwrap_or_else(|| self.clone())));
+            resolved = Some(ancestor);
+            continue_search
+        });
+        resolved
+    }
+
     /// Returns whether the action can currently run.
     #[must_use]
     pub fn is_enabled(&self) -> bool {
+        if self.defer_override_enablement {
+            return self.overridden.as_ref().is_some_and(|action| action.is_enabled());
+        }
         self.enabled.get()
             && self
                 .enabled_when
@@ -746,6 +856,11 @@ impl<C: CommandId> Action<C> {
         intent: &Intent<C>,
         context: Option<&ActionContext<'_>>,
     ) -> bool {
+        if self.defer_override_enablement {
+            return self.overridden.as_ref().is_some_and(|action| {
+                action.is_action_enabled_in_context(intent, context)
+            });
+        }
         self.is_enabled()
             && self.intent.command() == intent.command()
             && self
@@ -902,7 +1017,14 @@ impl<C: CommandId> Action<C> {
         context: Option<&ActionContext<'_>>,
     ) -> ActionOutput {
         self.notify_invocation(ActionInvocationPhase::Start);
-        let result = (self.callback)(intent, context);
+        let result = match (&self.overridden, &self.override_callback) {
+            (Some(overridden), Some(handler)) => handler(ActionOverrideInvocation {
+                intent,
+                context,
+                overridden,
+            }),
+            _ => (self.callback)(intent, context),
+        };
         self.notify_invocation(ActionInvocationPhase::End);
         result
     }
@@ -1189,6 +1311,10 @@ impl<C: CommandId> ActionRegistry for Actions<C> {
     ) -> Option<ActionOutput> {
         let command = erased.downcast_command::<C>()?;
         let action = self.action_ref(command)?;
+        let resolved = context
+            .and_then(|context| context.ancestor_scopes)
+            .and_then(|ancestors| action.resolve_ancestor_overrides(ancestors));
+        let action = resolved.as_ref().unwrap_or(action);
         let intent: Intent<C> = Intent::new(command.clone());
         Some(dispatch_bound_action_output(
             action, &intent, erased, dispatcher, context,
@@ -1203,6 +1329,10 @@ impl<C: CommandId> ActionRegistry for Actions<C> {
     ) -> Option<KeyEventResult> {
         let command = erased.downcast_command::<C>()?;
         let action = self.action_ref(command)?;
+        let resolved = context
+            .and_then(|context| context.ancestor_scopes)
+            .and_then(|ancestors| action.resolve_ancestor_overrides(ancestors));
+        let action = resolved.as_ref().unwrap_or(action);
         let intent: Intent<C> = Intent::new(command.clone());
         let result =
             dispatch_bound_action_output(action, &intent, erased, dispatcher, context).result();
