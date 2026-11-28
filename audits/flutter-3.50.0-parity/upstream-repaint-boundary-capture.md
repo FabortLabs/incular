@@ -12,5 +12,18 @@ surrounding window content, retention of child opacity and transforms, and
 rejection until the boundary has current paint. Recording does not change
 the published window scene, its diagnostics, or composition callbacks.
 
-GPU rasterization/readback and the image pixel assertions remain open.
-Neither pinned registration is credited from command geometry alone.
+Actual wgpu readback, required rather than skipped, pairs the original
+dimensions and byte assertions. At 20 × 20 the layered composite returns
+128-alpha black and opaque white at the pinned coordinates. At crop
+(-10, -10, 30, 30), both 30 × 30 and 60 × 60 outputs keep transparent
+padding and the exact translated black/white sample locations. The red
+window sibling cannot leak into the image.
+
+Native callers can submit and immediately obtain an owned GPU image, or
+await a readback on the lazily created native worker. The test receives
+dimensions before reading, checks the asynchronous route without borrowing
+the renderer while waiting, rejects over-limit targets before allocation,
+and reads a submitted image after the renderer is dropped. Capture reuses
+the production wgpu draw and effect pipelines without presenting or
+resizing a native window. These focused cases use Vulkan with SwiftShader;
+browser readback and native-window backend coverage are not claimed.

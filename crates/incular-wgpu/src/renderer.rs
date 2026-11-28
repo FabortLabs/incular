@@ -13,6 +13,7 @@ mod rendering;
 mod resources;
 mod state;
 
+pub use capture::LayerGpuImage;
 pub use state::WgpuRenderer;
 
 /// One isolated effect layer being lowered: its child commands plus the

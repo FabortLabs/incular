@@ -1,8 +1,8 @@
 use super::prelude::*;
 use super::*;
-use crate::glyphs::GlyphInstanceMap;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
+use crate::glyphs::GlyphInstanceMap;
 use std::collections::BTreeMap;
 use std::hash::Hash;
 
@@ -794,11 +794,15 @@ impl WindowGpuPresentation {
     }
 }
 
-/// Surface and compositor ownership for exactly one native window. The owned
-/// target keeps the native window alive through rendering and surface recovery.
-pub struct WindowGpuState {
+pub(crate) struct NativeGpuSurface {
     pub(crate) target: WindowSurfaceTarget,
     pub(crate) surface: wgpu::Surface<'static>,
+}
+
+/// Presentation state for one native window, or unconfigured state for a
+/// renderer used exclusively for offscreen images.
+pub struct WindowGpuState {
+    pub(crate) native: Option<NativeGpuSurface>,
     pub(crate) config: wgpu::SurfaceConfiguration,
     pub(crate) transparency_mode: TransparencyMode,
     pub(crate) background_color: Color,
@@ -1146,6 +1150,39 @@ impl SharedGpuContext {
                 )?
             }
         };
+        let (device, queue) = Self::request_device(&adapter).await?;
+        crate::driver_workarounds::bootstrap_presentation(
+            &surface,
+            &adapter,
+            &device,
+            &queue,
+            transparency_mode,
+        )
+        .await?;
+        Ok(Self::from_device(instance, adapter, device, queue))
+    }
+
+    /// A GPU context for offscreen recording without a native display surface.
+    #[cfg(not(incular_d3d11))]
+    pub(crate) async fn new_headless() -> Result<Self, RendererError> {
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let power_preference = wgpu::PowerPreference::from_env().unwrap_or_default();
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference,
+                ..Default::default()
+            })
+            .await
+            .map_err(RendererError::Adapter)?;
+        let (device, queue) = Self::request_device(&adapter).await?;
+        Ok(Self::from_device(instance, adapter, device, queue))
+    }
+
+    #[cfg(not(incular_d3d11))]
+    async fn request_device(
+        adapter: &wgpu::Adapter,
+    ) -> Result<(wgpu::Device, wgpu::Queue), RendererError> {
         // GPU timing is opt-in (enabled by desktop DevTools). Ordinary apps
         // do not allocate query pools or readback buffers just to paint.
         // Unsupported adapters still report unavailable instead of failing.
@@ -1164,7 +1201,7 @@ impl SharedGpuContext {
             .and_then(|value| value.parse::<u32>().ok())
             .filter(|value| *value > 0)
             .unwrap_or(8_192);
-        let (device, queue) = adapter
+        adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("incular shared device"),
                 required_features,
@@ -1202,16 +1239,7 @@ impl SharedGpuContext {
                 ..Default::default()
             })
             .await
-            .map_err(RendererError::Device)?;
-        crate::driver_workarounds::bootstrap_presentation(
-            &surface,
-            &adapter,
-            &device,
-            &queue,
-            transparency_mode,
-        )
-        .await?;
-        Ok(Self::from_device(instance, adapter, device, queue))
+            .map_err(RendererError::Device)
     }
 
     fn from_device(
@@ -1769,12 +1797,14 @@ impl GlyphRunResolver<'_> {
         resources.retire_glyph_resources();
         let raster = raster?;
         if !served_from_cache {
-            resources.registry.glyph_instance_identity(GlyphInstanceKey::for_run(
-                self.request,
-                self.run,
-                glyph,
-                phase,
-            ));
+            resources
+                .registry
+                .glyph_instance_identity(GlyphInstanceKey::for_run(
+                    self.request,
+                    self.run,
+                    glyph,
+                    phase,
+                ));
         }
         let fresh = raster.bitmap.is_some();
         if let Some(bitmap) = &raster.bitmap {

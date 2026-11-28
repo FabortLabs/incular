@@ -80,9 +80,14 @@ pub(super) enum SurfaceAcquisition {
 
 impl WgpuRenderer {
     pub(super) fn acquire_surface_texture(&mut self) -> Result<SurfaceAcquisition, RendererError> {
+        let Some(native) = &self.window_gpu.native else {
+            return Ok(SurfaceAcquisition::Deferred(
+                FrameSkipReason::UnconfiguredSurface,
+            ));
+        };
         #[cfg(incular_d3d11)]
-        self.surface.check_configuration()?;
-        let acquired = self.surface.get_current_texture();
+        native.surface.check_configuration()?;
+        let acquired = native.surface.get_current_texture();
         // The status→disposition mapping has exactly one definition
         // (`SurfaceAcquisitionStatus::disposition`, also driven by headless
         // tests); this match only binds frame textures and performs the
@@ -117,12 +122,22 @@ impl WgpuRenderer {
                     // SurfaceTexture is outstanding would panic, but none
                     // exists on this path.
                     SurfaceAcquisitionStatus::Outdated => {
-                        self.surface.configure(&self.device, &self.config);
+                        native.surface.configure(&self.device, &self.config);
                     }
                     SurfaceAcquisitionStatus::Lost => {
-                        self.surface = self.shared.create_surface(self.target.clone())?;
+                        let surface = self.shared.create_surface(native.target.clone())?;
+                        self.window_gpu
+                            .native
+                            .as_mut()
+                            .expect("native after acquisition")
+                            .surface = surface;
                         self.refresh_surface_alpha_plan()?;
-                        self.surface.configure(&self.device, &self.config);
+                        self.window_gpu
+                            .native
+                            .as_ref()
+                            .expect("native after recovery")
+                            .surface
+                            .configure(&self.device, &self.config);
                         self.window_gpu.presentation.surface_lost();
                     }
                     SurfaceAcquisitionStatus::Ready
@@ -863,7 +878,9 @@ impl WgpuRenderer {
         #[cfg(not(incular_d3d11))]
         self.queue.present(frame);
         if reconfigure_after_present {
-            self.surface.configure(&self.device, &self.config);
+            if let Some(native) = &self.window_gpu.native {
+                native.surface.configure(&self.device, &self.config);
+            }
         }
         #[cfg(feature = "gpu-profiling")]
         if self.gpu_timing_supported() {

@@ -82,7 +82,7 @@ pub use glyphs::{
     GlyphSizeClass, RasterizedGlyph, RendererGlyphPages, coverage_histogram,
 };
 pub use memory_report::{GpuAllocatorSummary, GpuMemoryEntry, live_decoded_images};
-pub use renderer::WgpuRenderer;
+pub use renderer::{LayerGpuImage, WgpuRenderer};
 pub use resources::{
     CachedTexture, GradientResourceKey, LocalImageRetention, ReclaimStaleTextures,
     RendererImageCache, RendererImageEntry, SHARED_GRADIENT_TEXEL_BYTES, SharedGpuContext,

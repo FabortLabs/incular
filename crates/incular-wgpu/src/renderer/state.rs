@@ -1,6 +1,7 @@
 use super::*;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
+use crate::resources::NativeGpuSurface;
 use std::collections::HashSet;
 #[cfg(feature = "gpu-profiling")]
 use std::collections::VecDeque;
@@ -238,8 +239,7 @@ impl WgpuRenderer {
         };
         Self::from_shared_pipeline_resources(
             shared,
-            target,
-            surface,
+            Some(NativeGpuSurface { target, surface }),
             config,
             alpha_plan,
             transparency_mode,
@@ -250,14 +250,66 @@ impl WgpuRenderer {
             pipelines,
         )
     }
+    /// Creates an offscreen-only renderer for retained layer images. It
+    /// does not open a native window or configure a swapchain.
+    #[cfg(not(incular_d3d11))]
+    pub async fn new_headless() -> Result<Self, RendererError> {
+        let shared = SharedGpuContext::new_headless().await?;
+        let device = shared.inner.device.clone();
+        let queue = shared.inner.queue.clone();
+        let texture_limit = device.limits().max_texture_dimension_2d;
+        if texture_limit < u32::from(ATLAS_PAGE_SIZE) {
+            return Err(RendererError::GlyphAtlasPageTooLarge {
+                page: ATLAS_PAGE_SIZE,
+                limit: texture_limit,
+            });
+        }
+        let size = PhysicalSize::new(0, 0);
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let alpha_plan = SurfaceAlphaPlan::select(
+            TransparencyMode::Transparent,
+            &[wgpu::CompositeAlphaMode::PreMultiplied],
+        )
+        .map_err(RendererError::SurfaceAlpha)?;
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: 1,
+            height: 1,
+            present_mode: wgpu::PresentMode::Fifo,
+            alpha_mode: alpha_plan.composite_mode(),
+            view_formats: Vec::new(),
+            color_space: Default::default(),
+            desired_maximum_frame_latency: 1,
+        };
+        shared.register_pipeline_resources(
+            format,
+            create_shared_pipeline_resources(&device, &queue, format).await?,
+        );
+        let pipelines = shared
+            .pipeline_resources(format)
+            .expect("registered headless pipelines");
+        Self::from_shared_pipeline_resources(
+            shared,
+            None,
+            config,
+            alpha_plan,
+            TransparencyMode::Transparent,
+            Color::TRANSPARENT,
+            size,
+            device,
+            queue,
+            pipelines,
+        )
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "constructor takes each owned handle once and moves it into the struct literal"
     )]
     pub(super) fn from_shared_pipeline_resources(
         shared: SharedGpuContext,
-        target: WindowSurfaceTarget,
-        surface: wgpu::Surface<'static>,
+        native: Option<NativeGpuSurface>,
         config: wgpu::SurfaceConfiguration,
         alpha_plan: SurfaceAlphaPlan,
         transparency_mode: TransparencyMode,
@@ -296,8 +348,7 @@ impl WgpuRenderer {
         Ok(Self {
             shared,
             window_gpu: WindowGpuState {
-                target,
-                surface,
+                native,
                 config,
                 transparency_mode,
                 background_color,
@@ -619,12 +670,14 @@ impl WgpuRenderer {
             .clone()
     }
     pub fn resize(&mut self, size: PhysicalSize) {
-        if !self.window_gpu.presentation.resize(size) {
+        if self.window_gpu.native.is_none() || !self.window_gpu.presentation.resize(size) {
             return;
         }
         self.config.width = size.width;
         self.config.height = size.height;
-        self.surface.configure(&self.device, &self.config);
+        if let Some(native) = &self.window_gpu.native {
+            native.surface.configure(&self.device, &self.config);
+        }
         if self.window_gpu.stencil.take().is_some() {
             self.counters.stencil_texture_recreations += 1;
         }
@@ -636,7 +689,10 @@ impl WgpuRenderer {
     }
 
     pub(super) fn refresh_surface_alpha_plan(&mut self) -> Result<(), RendererError> {
-        let capabilities = self.surface.get_capabilities(&self.shared.inner.adapter);
+        let Some(native) = &self.window_gpu.native else {
+            return Err(RendererError::SurfaceConfigurationUnsupported);
+        };
+        let capabilities = native.surface.get_capabilities(&self.shared.inner.adapter);
         let alpha_plan =
             SurfaceAlphaPlan::select(self.transparency_mode, &capabilities.alpha_modes)
                 .map_err(RendererError::SurfaceAlpha)?;

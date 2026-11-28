@@ -1,0 +1,126 @@
+#![cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
+
+use incular_core::{Color, Offset, Rect, Size, Transform};
+use incular_rendering::{DisplayList, LayerTree, PaintCommand};
+use incular_wgpu::{CapturedFrame, FrameOutcome, FrameSkipReason, WgpuRenderer};
+
+fn pixel(image: &CapturedFrame, x: u32, y: u32) -> [u8; 4] {
+    let index = (4 * (y * image.width + x)) as usize;
+    image.rgba8[index..index + 4].try_into().unwrap()
+}
+
+#[test]
+fn rasterizes_the_retained_boundary_with_local_origin_and_independent_dpr() {
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for layer readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+
+    let mut tree = LayerTree::new();
+    let window = tree.create_transform(Transform::IDENTITY);
+    let boundary = tree.create_transform(Transform::translation(Offset::new(80., 70.)));
+    tree.set_children(window, vec![boundary]);
+    tree.set_root(window);
+    let blank = Rect::from_origin_size(Offset::ZERO, Size::new(100., 200.));
+    for ratio in [1., 2.] {
+        let scene = tree
+            .record_offset_layer_for_image(boundary, blank, ratio)
+            .unwrap();
+        let image = renderer.submit_layer_image(&scene).unwrap();
+        assert_eq!(
+            image.physical_size(),
+            ((100. * ratio) as u32, (200. * ratio) as u32)
+        );
+        let pixels = image.read_rgba8().unwrap();
+        assert_eq!(
+            (pixels.width, pixels.height),
+            ((100. * ratio) as u32, (200. * ratio) as u32)
+        );
+        assert!(pixels.rgba8.iter().all(|&byte| byte == 0));
+    }
+
+    let rect = |tree: &mut LayerTree, color, side| {
+        let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(side, side));
+        let mut list = DisplayList::new();
+        list.push(PaintCommand::Rect {
+            rect: bounds,
+            color,
+        });
+        tree.create_picture(list, bounds)
+    };
+    let outside = rect(&mut tree, Color::rgba(255, 0, 0, 255), 300.);
+    let black = rect(&mut tree, Color::BLACK, 20.);
+    let white = rect(&mut tree, Color::WHITE, 10.);
+    let opacity = tree.create_opacity(0.5);
+    let offset = tree.create_transform(Transform::translation(Offset::new(10., 0.)));
+    tree.set_children(opacity, vec![black]);
+    tree.set_children(offset, vec![white]);
+    tree.set_children(boundary, vec![opacity, offset]);
+    tree.set_children(window, vec![outside, boundary]);
+    let window_scene = tree.flatten();
+
+    const CLEAR: [u8; 4] = [0, 0, 0, 0];
+    const WHITE: [u8; 4] = [255, 255, 255, 255];
+    const HALF_BLACK: [u8; 4] = [0, 0, 0, 128];
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(20., 20.));
+    let scene = tree
+        .record_offset_layer_for_image(boundary, bounds, 1.)
+        .unwrap();
+    let pending = renderer.capture_layer_image_async(&scene);
+    assert!(matches!(
+        renderer.render(&window_scene, 1.).unwrap(),
+        FrameOutcome::Skipped(FrameSkipReason::UnconfiguredSurface)
+    ));
+    let pixels = pollster::block_on(pending).unwrap();
+    assert_eq!(
+        (pixels.width, pixels.height, pixels.rgba8.len()),
+        (20, 20, 1600)
+    );
+    assert_eq!(pixel(&pixels, 0, 0), HALF_BLACK);
+    assert_eq!(pixel(&pixels, 19, 0), WHITE);
+
+    let padded = Rect::from_origin_size(Offset::new(-10., -10.), Size::new(30., 30.));
+    for ratio in [1, 2] {
+        let scene = tree
+            .record_offset_layer_for_image(boundary, padded, f64::from(ratio))
+            .unwrap();
+        let pixels = renderer.capture_layer_image(&scene).unwrap();
+        assert_eq!((pixels.width, pixels.height), (30 * ratio, 30 * ratio));
+        assert_eq!(pixel(&pixels, 0, 0), CLEAR);
+        assert_eq!(pixel(&pixels, 10 * ratio, 10 * ratio), HALF_BLACK);
+        assert_eq!(pixel(&pixels, pixels.width - 1, 0), CLEAR);
+        assert_eq!(pixel(&pixels, pixels.width - 1, 10 * ratio), WHITE);
+    }
+
+    let held = renderer
+        .submit_layer_image(
+            &tree
+                .record_offset_layer_for_image(boundary, bounds, 2.)
+                .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(held.physical_size(), (40, 40));
+    let huge = Rect::from_origin_size(Offset::ZERO, Size::new(100_000., 100_000.));
+    let huge = tree
+        .record_offset_layer_for_image(boundary, huge, 1.)
+        .unwrap();
+    assert!(
+        renderer
+            .submit_layer_image(&huge)
+            .err()
+            .unwrap()
+            .contains("exceeds")
+    );
+    assert!(matches!(
+        renderer.render(&window_scene, 1.).unwrap(),
+        FrameOutcome::Skipped(FrameSkipReason::UnconfiguredSurface)
+    ));
+    drop(renderer);
+    let retained = held.read_rgba8().unwrap();
+    assert_eq!(pixel(&retained, 0, 0), HALF_BLACK);
+    assert_eq!(pixel(&retained, 39, 0), WHITE);
+}
