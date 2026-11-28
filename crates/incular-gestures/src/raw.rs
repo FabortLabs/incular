@@ -2,7 +2,14 @@
 
 use std::{any::Any, any::TypeId, rc::Rc};
 
-use crate::{GestureAction, GestureDecision, PointerEvent, RawPointerEvent};
+use crate::{GestureAction, GestureCallbacks, GestureDecision, PointerEvent, RawPointerEvent};
+
+/// Semantic capabilities explicitly associated with an installed recognizer.
+/// A dedicated recognizer participates even when its user callbacks are empty.
+pub enum GestureRecognizerSemantics<'a> {
+    Tap(&'a GestureCallbacks),
+    LongPress(&'a GestureCallbacks),
+}
 
 /// A stateful recognizer owned by one mounted raw gesture detector.
 ///
@@ -23,6 +30,12 @@ pub trait GestureRecognizer: Any {
 
     /// Dispatches an action after arena arbitration accepts this recognizer.
     fn dispatch(&mut self, action: GestureAction);
+
+    /// Returns callbacks for the default RawGestureDetector semantics delegate.
+    /// This does not observe a pointer or change arena state.
+    fn gesture_semantics(&self) -> Option<GestureRecognizerSemantics<'_>> {
+        None
+    }
 
     /// Next observable timer for one tracked raw pointer.
     #[doc(hidden)]

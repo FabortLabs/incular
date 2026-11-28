@@ -4720,3 +4720,12 @@ packages/flutter/test/widgets/gesture_detector_test.dart	274	Only container	pair
 packages/flutter/test/widgets/gesture_detector_test.dart	303	cache render object	paired-match	upstream-mounted-gesture-detectors.md
 packages/flutter/test/widgets/gesture_detector_semantics_test.dart	298	should update semantics notations when switching from a different custom delegate	paired-match	upstream-raw-gesture-semantics.md#custom-delegate-replacement-and-dispatch
 packages/flutter/test/widgets/gesture_detector_semantics_test.dart	334	should correctly call callbacks	paired-match	upstream-raw-gesture-semantics.md#custom-delegate-replacement-and-dispatch
+packages/flutter/test/widgets/gesture_detector_semantics_test.dart	226	should update semantics notations when switching from the default delegate	paired-match	upstream-raw-gesture-semantics.md#default-tap-and-long-press-delegates
+packages/flutter/test/widgets/gesture_detector_semantics_test.dart	262	should update semantics notations when switching to the default delegate	paired-match	upstream-raw-gesture-semantics.md#default-tap-and-long-press-delegates
+packages/flutter/test/widgets/gesture_detector_semantics_test.dart	393	null when there is no TapGR	paired-match	upstream-raw-gesture-semantics.md#default-tap-and-long-press-delegates
+packages/flutter/test/widgets/gesture_detector_semantics_test.dart	413	non-null when there is TapGR with no callbacks	paired-match	upstream-raw-gesture-semantics.md#default-tap-and-long-press-delegates
+packages/flutter/test/widgets/gesture_detector_semantics_test.dart	429	a callback that correctly calls callbacks	paired-match	upstream-raw-gesture-semantics.md#default-tap-and-long-press-delegates
+packages/flutter/test/widgets/gesture_detector_semantics_test.dart	472	null when there is no LongPressGR 	paired-match	upstream-raw-gesture-semantics.md#default-tap-and-long-press-delegates
+packages/flutter/test/widgets/gesture_detector_semantics_test.dart	488	non-null when there is LongPressGR with no callbacks	paired-match	upstream-raw-gesture-semantics.md#default-tap-and-long-press-delegates
+packages/flutter/test/widgets/gesture_detector_semantics_test.dart	506	a callback that correctly calls callbacks	paired-match	upstream-raw-gesture-semantics.md#default-tap-and-long-press-delegates
+packages/flutter/test/widgets/gesture_detector_semantics_test.dart	833	should update semantics notations when receiving new gestures	paired-match	upstream-raw-gesture-semantics.md#default-tap-and-long-press-delegates

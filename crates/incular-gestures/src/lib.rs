@@ -100,6 +100,7 @@ pub use tap_callback_error::{
 };
 #[doc(hidden)]
 pub use pointer::DragBoundaryFrame;
+pub use pointer::TapGestureRecognizer;
 pub use pointer::{
     DragAxis, DragGestureDetector, FlingLimits, GestureDetector, MonodragGestureRecognizer,
     MultitouchDragStrategy,
@@ -122,6 +123,7 @@ pub use raw_key_data::{
     AndroidRawKeyData, AppleKeyPlatform, AppleRawKeyData, FuchsiaRawKeyData, LinuxKeyToolkit, LinuxRawKeyData, RawKeyPlatformData,
     RawKeyboardModifier, RawKeyboardSide, WebRawKeyData, WindowsRawKeyData,
 };
+pub use raw::GestureRecognizerSemantics;
 pub use raw::{
     ErasedGestureRecognizerFactory, GestureRecognizer, GestureRecognizerFactory,
     GestureRecognizerFactoryError, GestureRecognizerFactoryWithHandlers,

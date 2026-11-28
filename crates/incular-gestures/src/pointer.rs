@@ -1716,6 +1716,78 @@ impl GestureRecognizer for PointerGestureRecognizer {
     }
 }
 
+/// A dedicated tap recognizer for a RawGestureDetector factory.
+/// It shares the ordinary pointer tap state machine and declares its
+/// accessibility role even before the factory initializer adds callbacks.
+pub struct TapGestureRecognizer(PointerGestureRecognizer);
+
+impl Default for TapGestureRecognizer {
+    fn default() -> Self {
+        Self::new(GestureCallbacks::default())
+    }
+}
+
+impl TapGestureRecognizer {
+    #[must_use]
+    pub fn new(callbacks: GestureCallbacks) -> Self {
+        Self(PointerGestureRecognizer::new(Self::tap_callbacks(
+            callbacks,
+        )))
+    }
+
+    pub fn set_callbacks(&mut self, callbacks: GestureCallbacks) {
+        self.0.set_callbacks(Self::tap_callbacks(callbacks));
+    }
+
+    fn tap_callbacks(callbacks: GestureCallbacks) -> GestureCallbacks {
+        use crate::ButtonGestureCallbacks;
+        let tap_only = |group: ButtonGestureCallbacks| ButtonGestureCallbacks {
+            on_tap: group.on_tap,
+            on_tap_down: group.on_tap_down,
+            on_tap_up: group.on_tap_up,
+            on_tap_cancel: group.on_tap_cancel,
+            ..Default::default()
+        };
+        GestureCallbacks {
+            on_tap: callbacks.on_tap,
+            on_tap_down: callbacks.on_tap_down,
+            on_tap_up: callbacks.on_tap_up,
+            on_tap_cancel: callbacks.on_tap_cancel,
+            on_tap_move: callbacks.on_tap_move,
+            secondary: tap_only(callbacks.secondary),
+            tertiary: tap_only(callbacks.tertiary),
+            supported_devices: callbacks.supported_devices,
+            ..Default::default()
+        }
+    }
+}
+
+impl GestureRecognizer for TapGestureRecognizer {
+    fn observe(&mut self, event: PointerEvent) -> GestureDecision {
+        self.0.observe(event)
+    }
+
+    fn observe_raw(&mut self, event: crate::RawPointerEvent) -> GestureDecision {
+        self.0.observe_raw(event)
+    }
+
+    fn dispatch(&mut self, action: GestureAction) {
+        self.0.dispatch(action);
+    }
+
+    fn cancel(&mut self) {
+        self.0.cancel();
+    }
+
+    fn gesture_semantics(&self) -> Option<crate::GestureRecognizerSemantics<'_>> {
+        Some(crate::GestureRecognizerSemantics::Tap(&self.0.callbacks))
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
 impl GestureDetector {
     #[must_use]
     pub fn new(callbacks: GestureCallbacks) -> Self {

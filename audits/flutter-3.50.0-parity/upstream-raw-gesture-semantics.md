@@ -17,3 +17,23 @@ after excluding gesture semantics. It still runs the separate recognizer
 and does not call the custom semantic action. All nine focused gesture
 semantics, directional, and phase checks passed. Default mapping from
 raw recognizer type is tracked separately.
+
+## Default tap and long-press delegates
+
+The nine pinned originals at `gesture_detector_semantics_test.dart:226,262,
+393,413,429,472,488,506,833` passed. The default RawGestureDetector now reads
+the semantic role of its live, initialized recognizers. An installed tap
+or long-press recognizer advertises its action even with no user callbacks;
+a missing recognizer does not. A dedicated TapGestureRecognizer uses the
+existing pointer state machine. Replacing a recognizer swaps advertised
+actions on the retained semantic node, and moving from default to custom
+and back restores the default actions without remounting it.
+
+A semantic tap calls primary down, up, and tap in that order with an Unknown
+device; it does not call the secondary, tertiary, or cancel callbacks.
+A semantic long press calls down, start, hold, end, and up, without a
+physical device, movement, cancellation, or release velocity. The callbacks
+use the actual mounted local and global center. Both sequences invoke the
+configured callbacks without feeding simulated touches to the arena.
+All seven raw-gesture semantics cases and two adjacent semantic phase checks
+passed. Axis-specific and pan roles are a separate follow-up.

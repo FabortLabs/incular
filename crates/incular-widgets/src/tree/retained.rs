@@ -1789,7 +1789,7 @@ impl WidgetTree {
                 .semantic_properties()
                 .callbacks
                 .callback(action)
-                .or_else(|| self.gesture_semantic_callback(element, action))
+                .or_else(|| self.gesture_semantic_callback(id, element, action))
                 .or_else(|| self.merged_compatible_action_callback(id, action))
         })
     }

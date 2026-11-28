@@ -1600,12 +1600,14 @@ impl WidgetTree {
             ),
             kind @ (WidgetKind::Gesture { .. } | WidgetKind::RawInput { .. }) => {
                 let policy = entry.widget.semantic_properties().callbacks.gesture_policy;
-                let actions: Vec<_> = gesture_semantic_callbacks(kind)
+                let actions: Vec<_> = GestureSemanticPolicy::ACTIONS
                     .into_iter()
-                    .flat_map(|callbacks| {
-                        GestureSemanticPolicy::ACTIONS
-                            .into_iter()
-                            .filter(move |action| gesture_supports(callbacks, policy, *action))
+                    .filter(|&action| {
+                        gesture_semantic_callbacks(kind)
+                            .is_some_and(|cb| gesture_supports(cb, policy, action))
+                            || self
+                                .raw_default_gesture_callbacks(element, entry.widget.kind(), action)
+                                .is_some()
                     })
                     .collect();
                 (
@@ -1914,7 +1916,10 @@ impl WidgetTree {
                     entry.widget.kind(),
                     action,
                     &entry.widget.semantic_properties().callbacks,
-                ) {
+                ) || self
+                    .raw_default_gesture_callbacks(element, entry.widget.kind(), action)
+                    .is_some()
+                {
                     state.blocked_user_actions.add(action);
                 }
             }
@@ -1947,7 +1952,9 @@ impl WidgetTree {
                     entry.widget.kind(),
                     *action,
                     &entry.widget.semantic_properties().callbacks,
-                )
+                ) || self
+                    .raw_default_gesture_callbacks(element, entry.widget.kind(), *action)
+                    .is_some()
             });
             if absorbs_descendant_semantics(entry)
                 && !actions.contains(&SemanticActionKind::Activate)
@@ -2421,6 +2428,10 @@ impl WidgetTree {
                         GestureSemanticPolicy::ACTIONS.into_iter().any(|action| {
                             gesture_supports(callbacks, properties.callbacks.gesture_policy, action)
                         })
+                    })
+                    || GestureSemanticPolicy::ACTIONS.into_iter().any(|action| {
+                        self.raw_default_gesture_callbacks(element, entry.widget.kind(), action)
+                            .is_some()
                     })
             }
             _ => false,
@@ -3060,7 +3071,14 @@ impl WidgetTree {
             entry.widget.kind(),
             SemanticActionKind::Activate,
             &entry.widget.semantic_properties().callbacks,
-        ) {
+        ) || self
+            .raw_default_gesture_callbacks(
+                element,
+                entry.widget.kind(),
+                SemanticActionKind::Activate,
+            )
+            .is_some()
+        {
             return Some(element);
         }
         if !search_descendants {
@@ -3624,12 +3642,134 @@ fn gesture_can_execute(
 /// Looks up a semantic gesture against the live descriptor, even if a stale
 /// accessibility projection is still showing a formerly available direction.
 impl WidgetTree {
+    fn raw_default_gesture_callbacks(
+        &self,
+        element: ElementId,
+        kind: &WidgetKind,
+        action: SemanticActionKind,
+    ) -> Option<&GestureCallbacks> {
+        use incular_gestures::GestureRecognizerSemantics;
+        if !matches!(
+            action,
+            SemanticActionKind::Activate | SemanticActionKind::LongPress
+        ) {
+            return None;
+        }
+        let WidgetKind::RawInput { kind, .. } = kind else {
+            return None;
+        };
+        let crate::raw_input::RawInputKind::RawGestureDetector {
+            factories,
+            semantics: None,
+            exclude_from_semantics: false,
+            ..
+        } = kind.as_ref()
+        else {
+            return None;
+        };
+        let recognizers = self.input.raw_recognizers.get(&element)?;
+        factories.iter().find_map(|factory| {
+            let behavior = recognizers.get(&factory.type_id())?.gesture_semantics()?;
+            match (action, behavior) {
+                (SemanticActionKind::Activate, GestureRecognizerSemantics::Tap(callbacks))
+                | (
+                    SemanticActionKind::LongPress,
+                    GestureRecognizerSemantics::LongPress(callbacks),
+                ) => Some(callbacks),
+                _ => None,
+            }
+        })
+    }
+
+    fn raw_default_gesture_handler(
+        &self,
+        id: ElementId,
+        entry: &Element,
+        action: SemanticActionKind,
+    ) -> Option<Rc<dyn Fn() + 'static>> {
+        use incular_gestures::{
+            LongPressDownDetails, LongPressEndDetails, LongPressStartDetails, TapDownDetails,
+            TapUpDetails, Velocity,
+        };
+        let callbacks = self.raw_default_gesture_callbacks(id, entry.widget.kind(), action)?;
+        let size = self.renders.get(entry.render.0)?.size;
+        let local = Offset::new(size.width / 2., size.height / 2.);
+        let global = self
+            .render_world_transform(entry.render)
+            .transform_point(local);
+        match action {
+            SemanticActionKind::Activate => {
+                let down = callbacks.on_tap_down.clone();
+                let up = callbacks.on_tap_up.clone();
+                let tap = callbacks.on_tap.clone();
+                Some(Rc::new(move || {
+                    if let Some(down) = &down {
+                        down(TapDownDetails {
+                            global_position: global,
+                            local_position: local,
+                            kind: incular_core::PointerDeviceKind::Unknown,
+                        });
+                    }
+                    if let Some(up) = &up {
+                        up(TapUpDetails {
+                            global_position: global,
+                            local_position: local,
+                            kind: incular_core::PointerDeviceKind::Unknown,
+                        });
+                    }
+                    if let Some(tap) = &tap {
+                        tap();
+                    }
+                }))
+            }
+            SemanticActionKind::LongPress => {
+                let down = callbacks.on_long_press_down.clone();
+                let start = callbacks.on_long_press_start.clone();
+                let hold = callbacks.on_long_press.clone();
+                let end = callbacks.on_long_press_end.clone();
+                let up = callbacks.on_long_press_up.clone();
+                Some(Rc::new(move || {
+                    if let Some(down) = &down {
+                        down(LongPressDownDetails {
+                            global_position: global,
+                            local_position: local,
+                            kind: None,
+                        });
+                    }
+                    if let Some(start) = &start {
+                        start(LongPressStartDetails {
+                            global_position: global,
+                            local_position: local,
+                        });
+                    }
+                    if let Some(hold) = &hold {
+                        hold();
+                    }
+                    if let Some(end) = &end {
+                        end(LongPressEndDetails {
+                            global_position: global,
+                            local_position: local,
+                            velocity: Velocity::ZERO,
+                        });
+                    }
+                    if let Some(up) = &up {
+                        up();
+                    }
+                }))
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn gesture_semantic_callback(
         &self,
+        id: ElementId,
         element: &Element,
         action: SemanticActionKind,
     ) -> Option<Rc<dyn Fn() + 'static>> {
-        let callbacks = gesture_semantic_callbacks(element.widget.kind())?;
+        let Some(callbacks) = gesture_semantic_callbacks(element.widget.kind()) else {
+            return self.raw_default_gesture_handler(id, element, action);
+        };
         let policy = element
             .widget
             .semantic_properties()

@@ -284,6 +284,12 @@ impl LongPressGestureRecognizer {
 }
 
 impl crate::ArenaRecognizer for LongPressGestureRecognizer {
+    fn gesture_semantics(&self) -> Option<crate::GestureRecognizerSemantics<'_>> {
+        Some(crate::GestureRecognizerSemantics::LongPress(
+            &self.callbacks,
+        ))
+    }
+
     fn set_external_arena(&mut self, resolver: crate::ArenaResolver) {
         self.arena.set_external(resolver);
     }
