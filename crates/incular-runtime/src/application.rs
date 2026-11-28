@@ -1640,6 +1640,17 @@ impl Application {
         });
     }
 
+    /// Installs a browser selection host for one canvas-backed window.
+    pub fn set_window_browser_selection(
+        &mut self,
+        window_id: WindowId,
+        browser: Box<dyn incular_platform::BrowserSelection>,
+    ) {
+        let _ = self.with_window_mut(window_id, |record| {
+            record.runtime.set_browser_selection(browser);
+        });
+    }
+
     /// Drains text-input commands for one native window. The caller applies
     /// them on that window's platform/UI thread.
     pub fn take_window_text_input_commands(

@@ -88,9 +88,9 @@ pub use application_shell::{
 pub use back_gesture::{
     BACK_GESTURE_CHANNEL, BackGestureEvent, BackGestureMessageError, PredictiveBackEvent, SwipeEdge,
 };
-pub use browser_context_menu::BrowserContextMenu;
+pub use browser_context_menu::{BrowserContextMenu, BrowserSelection};
 #[cfg(target_arch = "wasm32")]
-pub use browser_context_menu::{DomContextMenuError, DomContextMenuMessenger};
+pub use browser_context_menu::{DomBrowserSelection, DomContextMenuError, DomContextMenuMessenger};
 #[cfg(target_arch = "wasm32")]
 #[doc(hidden)]
 pub use browser_input_action::update_dom_enter_key_hint;

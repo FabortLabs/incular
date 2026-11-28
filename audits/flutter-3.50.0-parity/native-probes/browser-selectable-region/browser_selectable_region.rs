@@ -1,14 +1,16 @@
-use incular_config::{Constraints, TextDirection};
+use incular_config::{Constraints, TargetPlatform, TextDirection};
 use incular_core::{
     InputEvent, Offset, PointerDeviceKind, PointerPhase, Size, PRIMARY_POINTER_BUTTON,
-    time::Instant,
+    SECONDARY_POINTER_BUTTON, time::Instant,
 };
-use incular_platform::{PlatformEvent, PlatformLifecycle};
+use incular_platform::{BrowserContextMenu, DomBrowserSelection, DomContextMenuMessenger,
+    PlatformEvent, PlatformLifecycle};
 use incular_runtime::{Runtime, TextShortcutPlatform};
 use incular_widgets::{
-    Center, Directionality, SelectionAreaController, Text, Widget,
+    Center, Directionality, SelectableRegion, SelectionAreaController, SizedBox, Text, Widget,
 };
-use wasm_bindgen::prelude::*;
+use std::{cell::Cell, rc::Rc};
+use wasm_bindgen::{JsCast, closure::Closure, prelude::*};
 
 fn view_size() -> Constraints {
     Constraints::tight(Size::new(800., 600.))
@@ -69,7 +71,7 @@ fn outside_tap(active: bool) {
 }
 
 #[wasm_bindgen]
-pub fn observation() -> String {
+pub async fn observation() -> String {
     std::panic::set_hook(Box::new(|info| wasm_bindgen::throw_str(&info.to_string())));
     incular_text::register_application_font(include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -77,5 +79,132 @@ pub fn observation() -> String {
     )));
     outside_tap(true);
     outside_tap(false);
-    "Mounted selection clears on a resumed outside tap and survives inactivation".into()
+    browser_menu().await;
+    "Outside contact, native DOM text, disabled browser menu, and mobile fallback matched".into()
+}
+
+async fn browser_menu() {
+    let window = web_sys::window().unwrap();
+    let document = window.document().unwrap();
+    let canvas = document.get_element_by_id("surface").unwrap();
+    let mut toggle = BrowserContextMenu::new(DomContextMenuMessenger::new(canvas.clone().into()));
+    // Winit uses one prevention flag for pointer, wheel, key and context
+    // events. Register its equivalent before the gate installed by the host.
+    let prevents_defaults = Rc::new(Cell::new(true));
+    let default_handler = Closure::<dyn FnMut(web_sys::Event)>::new({
+        let state = Rc::clone(&prevents_defaults);
+        move |event: web_sys::Event| {
+            if state.get() {
+                event.prevent_default();
+            }
+        }
+    });
+    canvas.add_event_listener_with_callback("contextmenu", default_handler.as_ref().unchecked_ref())
+        .unwrap();
+    let permits_native_menu = || {
+        let init = web_sys::EventInit::new();
+        init.set_bubbles(true);
+        init.set_cancelable(true);
+        let event = web_sys::Event::new_with_event_init_dict("contextmenu", &init).unwrap();
+        let allowed = canvas.dispatch_event(&event).unwrap();
+        assert!(prevents_defaults.get(), "input defaults must be restored after the event");
+        assert_eq!(allowed, !event.default_prevented());
+        allowed
+    };
+    let selected_dom_text = || {
+        window.get_selection().unwrap().unwrap()
+            .unchecked_into::<js_sys::Object>().to_string().as_string().unwrap()
+    };
+    let mount = |platform| {
+        let controller = SelectionAreaController::new();
+        let label = Widget::from(Text::new("How are you")).with_key("label");
+        let region = SelectableRegion::new(Center::new(label))
+            .controller(controller.clone())
+            .context_menu_builder(|_, menu| {
+                assert!(menu.button_items.iter().any(|item| {
+                    item.button_type() == incular_widgets::ContextMenuButtonType::Copy
+                }));
+                Widget::from(SizedBox::shrink()).with_key("toolbar")
+            });
+        let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, region).into())
+            .unwrap();
+        runtime.set_text_target_platform(platform);
+        let read = Rc::clone(&prevents_defaults);
+        let write = Rc::clone(&prevents_defaults);
+        let mut browser = DomBrowserSelection::new(canvas.clone());
+        browser.gate_host_context_menu(move || read.get(), move |value| write.set(value))
+            .unwrap();
+        runtime.set_browser_selection(Box::new(browser));
+        let _ = runtime.handle_platform_event(PlatformEvent::Lifecycle(PlatformLifecycle::Resumed));
+        runtime.run_frame(view_size()).unwrap();
+        let tree = runtime.tree();
+        let label = tree.element_with_key(&"label".into()).unwrap();
+        let region = tree.selectable_text_region(label).unwrap();
+        let (transform, size) = tree.element_geometry(label).unwrap();
+        let layout = tree.text_layout(tree.render_id(label).unwrap()).unwrap();
+        let x = layout.line_caret_positions(0).iter()
+            .find(|stop| stop.offset == 6).unwrap().x;
+        let point = transform.transform_point(Offset::new(x, size.height / 2.));
+        assert_eq!(tree.selectable_text_position_at(label, point), Some(6));
+        (runtime, controller, region, point)
+    };
+    let has_toolbar = |runtime: &Runtime| runtime.tree().element_with_key(&"toolbar".into()).is_some();
+
+    let (mut runtime, controller, region, point) = mount(TargetPlatform::Linux);
+    assert!(!permits_native_menu());
+    for phase in [PointerPhase::Down, PointerPhase::Up] {
+        let _ = runtime.handle_input(InputEvent::PointerWithMetadata {
+            pointer: 1, device: 1, kind: PointerDeviceKind::Mouse,
+            buttons: if phase == PointerPhase::Down { SECONDARY_POINTER_BUTTON } else { 0 },
+            button: Some(SECONDARY_POINTER_BUTTON),
+            position: point, phase, sample: Default::default(),
+        });
+    }
+    runtime.run_frame(view_size()).unwrap();
+    assert_eq!(controller.selected_text(), "are");
+    assert_eq!(selected_dom_text(), "are");
+    assert!(permits_native_menu());
+    assert!(!has_toolbar(&runtime));
+
+    // A live page selection made after the canvas selection belongs to
+    // the page. Clearing the Incular region must not erase it.
+    let selection = window.get_selection().unwrap().unwrap();
+    let page = document.get_element_by_id("page-copy").unwrap();
+    let range = document.create_range().unwrap();
+    range.select_node_contents(&page).unwrap();
+    selection.remove_all_ranges().unwrap();
+    selection.add_range(&range).unwrap();
+    assert!(!permits_native_menu(), "other page text belongs to its own menu target");
+    assert!(runtime.clear_selectable_region_selection(region));
+    assert_eq!(selected_dom_text(), "page text");
+    assert!(!permits_native_menu());
+    selection.remove_all_ranges().unwrap();
+
+    toggle.disable_context_menu().await.unwrap();
+    assert!(!permits_native_menu());
+    assert!(!has_toolbar(&runtime));
+    assert!(runtime.select_all_from_selectable_region_toolbar(region));
+    runtime.run_frame(view_size()).unwrap();
+    assert_eq!(controller.selected_text(), "How are you");
+    assert!(has_toolbar(&runtime));
+    assert_eq!(selected_dom_text(), "");
+    assert!(runtime.hide_selectable_region_toolbar(region));
+    runtime.run_frame(view_size()).unwrap();
+    assert!(!has_toolbar(&runtime));
+
+    toggle.enable_context_menu().await.unwrap();
+    for platform in [TargetPlatform::Android, TargetPlatform::Ios] {
+        let (mut runtime, controller, _, point) = mount(platform);
+        pointer(&mut runtime, PointerDeviceKind::Touch, PointerPhase::Down, point);
+        runtime.run_frame_at(view_size(), Instant::now() + std::time::Duration::from_millis(501))
+            .unwrap();
+        pointer(&mut runtime, PointerDeviceKind::Touch, PointerPhase::Up, point);
+        runtime.run_frame(view_size()).unwrap();
+        assert_eq!(controller.selected_text(), "are");
+        assert!(has_toolbar(&runtime), "{platform:?}");
+        assert_eq!(selected_dom_text(), "");
+        assert!(!permits_native_menu());
+    }
+    canvas.remove_event_listener_with_callback("contextmenu", default_handler.as_ref().unchecked_ref())
+        .unwrap();
 }

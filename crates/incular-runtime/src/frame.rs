@@ -428,6 +428,9 @@ pub struct Runtime {
     pub(crate) editing_diagnostics: EditingDiagnostics,
     /// Which platform's `DefaultTextEditingShortcuts` table applies.
     pub(crate) text_shortcut_platform: TextShortcutPlatform,
+    text_target_platform: TargetPlatform,
+    browser_selection: Option<Box<dyn incular_platform::BrowserSelection>>,
+    browser_selection_region: Option<ElementId>,
     text_history_keeps_composing_edits: bool,
     pub(crate) frame_requested: bool,
     warm_up_frame: Option<incular_animation::scheduler::WarmUpFrame>,
@@ -724,6 +727,9 @@ impl Runtime {
             clipboard: Box::new(MemoryClipboard::default()),
             editing_diagnostics: EditingDiagnostics::default(),
             text_shortcut_platform: TextShortcutPlatform::current(),
+            text_target_platform: TargetPlatform::current(),
+            browser_selection: None,
+            browser_selection_region: None,
             text_history_keeps_composing_edits: TargetPlatform::current() == TargetPlatform::Android,
             frame_requested: true,
             semantics_activation: None,
@@ -1954,7 +1960,14 @@ impl Runtime {
     /// lines on macOS and iOS, Control for words elsewhere. Defaults to the
     /// platform this build targets.
     pub fn set_text_shortcut_platform(&mut self, platform: TextShortcutPlatform) {
-        self.configure_text_platform(platform, platform == TextShortcutPlatform::Android);
+        let target = match platform {
+            TextShortcutPlatform::Android => TargetPlatform::Android,
+            TextShortcutPlatform::Ios => TargetPlatform::Ios,
+            TextShortcutPlatform::Linux => TargetPlatform::Linux,
+            TextShortcutPlatform::MacOs => TargetPlatform::MacOs,
+            TextShortcutPlatform::Windows => TargetPlatform::Windows,
+        };
+        self.configure_text_platform(platform, target);
     }
 
     /// Configures native editor shortcuts and history for the target OS.
@@ -1963,13 +1976,15 @@ impl Runtime {
     pub fn set_text_target_platform(&mut self, platform: TargetPlatform) {
         self.configure_text_platform(
             TextShortcutPlatform::for_target_platform(platform),
-            platform == TargetPlatform::Android,
+            platform,
         );
     }
 
-    fn configure_text_platform(&mut self, shortcuts: TextShortcutPlatform, android_history: bool) {
+    fn configure_text_platform(&mut self, shortcuts: TextShortcutPlatform, target: TargetPlatform) {
         use incular_platform::autofill::AutofillKeyboardPlatform;
         self.text_shortcut_platform = shortcuts;
+        self.text_target_platform = target;
+        let android_history = target == TargetPlatform::Android;
         let keyboard_platform = if !cfg!(target_arch = "wasm32")
             && matches!(
                 shortcuts,
@@ -2960,6 +2975,11 @@ impl Runtime {
             && self.tree.dismiss_transients_for_pointer(position) > 0
         {
             self.frame_requested = true;
+        }
+        if phase == PointerPhase::Down
+            && (button == Some(PRIMARY_POINTER_BUTTON) || !metadata_rich)
+        {
+            self.clear_browser_selection_projection();
         }
         // One hit test serves the whole event: raw regions and listeners,
         // retained gestures, text editing and buttons.

@@ -160,6 +160,14 @@ pub trait DesktopPlatformServices {
         None
     }
 
+    /// A browser host can expose canvas selections to its native context menu.
+    fn window_browser_selection(
+        &self,
+        _window: &Arc<Window>,
+    ) -> Option<Box<dyn incular_platform::BrowserSelection>> {
+        None
+    }
+
     /// An application window is live. `title` is its requested title, which
     /// some backends (browsers) cannot report back through Winit.
     fn window_created(&self, _window: &Window, _title: &str) {}

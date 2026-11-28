@@ -175,6 +175,26 @@ impl Runtime {
         true
     }
 
+    /// Installs the native browser selection adapter for this view's canvas.
+    pub fn set_browser_selection(&mut self, browser: Box<dyn incular_platform::BrowserSelection>) {
+        self.clear_browser_selection_projection();
+        self.browser_selection = Some(browser);
+    }
+
+    pub(super) fn clear_browser_selection_projection(&mut self) {
+        if self.browser_selection_region.take().is_some()
+            && let Some(browser) = &mut self.browser_selection
+        {
+            browser.clear();
+        }
+    }
+
+    fn browser_owns_selectable_toolbar(&self) -> bool {
+        cfg!(target_arch = "wasm32")
+            && !matches!(self.text_target_platform, TargetPlatform::Android | TargetPlatform::Ios)
+            && self.browser_selection.as_ref().is_some_and(|browser| browser.menu_enabled())
+    }
+
     /// `SelectableRegionState._handleRightClickDown`.
     fn selectable_text_right_click(
         &mut self,
@@ -186,6 +206,25 @@ impl Runtime {
         self.selectable_keyboard_edge = None;
         self.set_focus(Some(label));
         let menu = self.tree.selectable_text_context_menu(label);
+        if self.browser_owns_selectable_toolbar() {
+            if !self.tree.selectable_text_hit_is_selected(label, position) {
+                self.tree.selectable_text_select_word_at(label, position);
+            }
+            let text = self.tree.selectable_text_selected_text(label).unwrap_or_default();
+            self.clear_browser_selection_projection();
+            if !text.is_empty()
+                && let Some(browser) = &mut self.browser_selection
+            {
+                browser.select_text(&text, position);
+                self.browser_selection_region = self.tree.selectable_text_region(label);
+            }
+            if let Some(menu) = menu {
+                menu.hide();
+            }
+            self.frame_requested = true;
+            return true;
+        }
+        self.clear_browser_selection_projection();
         let hide = |runtime: &mut Self| {
             if let Some(menu) = &menu {
                 menu.hide();
@@ -254,11 +293,12 @@ impl Runtime {
         let can_select_all = self
             .tree
             .selectable_text_editing_value(label)
-            .is_some_and(|(text, _, _)| !text.is_empty());
+            .is_some_and(|(text, _, _)| !text.is_empty())
+            || self.tree.selectable_keyboard_region(label) == Some(label);
         let dispatcher = self.dispatcher();
         let android_share = can_copy
             && !cfg!(target_arch = "wasm32")
-            && self.text_shortcut_platform == TextShortcutPlatform::Android;
+            && self.text_target_platform == TargetPlatform::Android;
         let mut items = Vec::with_capacity(if android_share { 3 } else { 2 });
         if can_copy {
             let dispatcher = dispatcher.clone();
@@ -857,6 +897,32 @@ impl Runtime {
         selected
     }
 
+    /// Selects all content as a selection-toolbar action (rather than
+    /// a keyboard shortcut) and presents the region's usual toolbar.
+    pub fn select_all_from_selectable_region_toolbar(&mut self, region: ElementId) -> bool {
+        if self.tree.selectable_keyboard_region(region) != Some(region)
+            || !self.select_all_in_selectable_region(region)
+        {
+            return false;
+        }
+        if let Some(bounds) = self.tree.element_bounds(region) {
+            let point = bounds.origin + Offset::new(bounds.size.width / 2., bounds.size.height / 2.);
+            self.show_selectable_touch_menu(region, point);
+        }
+        self.frame_requested = true;
+        true
+    }
+
+    /// Dismisses the framework toolbar of a mounted selection region.
+    pub fn hide_selectable_region_toolbar(&mut self, region: ElementId) -> bool {
+        if self.tree.selectable_keyboard_region(region) != Some(region) {
+            return false;
+        }
+        let hidden = self.tree.selectable_text_context_menu(region).is_some_and(|menu| menu.hide());
+        self.frame_requested |= hidden;
+        hidden
+    }
+
     /// Clears the live selection of a mounted region, including the
     /// retained paragraph ranges and any pointer movement still editing them.
     /// Pass the region's element, not a child paragraph or editable field.
@@ -879,6 +945,9 @@ impl Runtime {
             self.selectable_keyboard_edge = None;
         }
         let changed = self.tree.selectable_text_clear_selection(region);
+        if self.browser_selection_region == Some(region) {
+            self.clear_browser_selection_projection();
+        }
         self.frame_requested |= changed;
         changed
     }
@@ -2126,6 +2195,9 @@ impl Runtime {
     }
 
     fn show_selectable_touch_menu(&mut self, label: ElementId, position: Offset) {
+        if self.browser_owns_selectable_toolbar() {
+            return;
+        }
         if let Some(menu) = self.tree.selectable_text_context_menu(label) {
             let items = self.selectable_text_context_menu_items(label, position);
             menu.show(TextSelectionToolbarAnchors::at(position), items);

@@ -875,6 +875,9 @@ impl DesktopHost {
             let _ = self.application.record_platform_operation_error(id, error);
         }
         self.application.set_window_clipboard(id, clipboard);
+        if let Some(browser) = self.platform_services.window_browser_selection(&window) {
+            self.application.set_window_browser_selection(id, browser);
+        }
         self.application
             .handle_window_event(IncularWindowEvent::platform(
                 id,

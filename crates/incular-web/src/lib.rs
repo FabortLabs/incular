@@ -254,6 +254,27 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
         Some(Box::new(clipboard::PageClipboard))
     }
 
+    fn window_browser_selection(
+        &self,
+        window: &std::sync::Arc<winit::window::Window>,
+    ) -> Option<Box<dyn incular_platform::BrowserSelection>> {
+        use winit::platform::web::WindowExtWebSys as _;
+
+        let canvas = window.canvas()?;
+        let read = std::sync::Arc::downgrade(window);
+        let write = read.clone();
+        let mut browser = incular_platform::DomBrowserSelection::new(canvas.into());
+        browser.gate_host_context_menu(
+            move || read.upgrade().is_none_or(|window| window.prevent_default()),
+            move |value| {
+                if let Some(window) = write.upgrade() {
+                    window.set_prevent_default(value);
+                }
+            },
+        ).ok()?;
+        Some(Box::new(browser))
+    }
+
     fn window_created(&self, window: &winit::window::Window, title: &str) {
         use winit::platform::web::WindowExtWebSys as _;
 

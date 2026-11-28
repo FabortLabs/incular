@@ -1,12 +1,12 @@
 <!doctype html>
 <meta charset="utf-8">
-<div id="surface"></div>
+<canvas id="surface"></canvas><span id="page-copy">page text</span>
 <script type="module">
 import init, { observation } from "./browser_selectable_region.js";
 let result;
 try {
   await init();
-  result = "PASS\n" + observation();
+  result = "PASS\n" + await observation();
 } catch (error) {
   result = "FAIL\n" + error.stack;
 }
