@@ -1613,6 +1613,17 @@ impl Runtime {
     pub fn focused_element(&self) -> Option<ElementId> {
         self.focused
     }
+    /// Describes the currently mounted keyboard focus hierarchy.
+    #[must_use]
+    pub fn debug_describe_focus_tree(&self) -> String {
+        self.tree.debug_describe_focus_tree()
+    }
+
+    /// Enables or disables focus-change diagnostics for this window.
+    pub fn set_debug_focus_changes(&mut self, sink: Option<Rc<dyn Fn(&str)>>) {
+        self.tree.set_debug_focus_changes(sink);
+    }
+
     /// Observes changes of this window's primary focus, after focus state
     /// and the text input client have both been updated. Retain the token
     /// for as long as the callback should remain registered.

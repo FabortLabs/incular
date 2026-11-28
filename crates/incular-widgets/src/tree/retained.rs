@@ -119,6 +119,7 @@ impl WidgetTree {
             mounted_autofocus: Vec::new(),
             updated_autofocus: Vec::new(),
             hosted_focus_chain: HostedFocusChain::default(),
+            focus_debug: focus::FocusDebug::default(),
             #[cfg(feature = "devtools")]
             deep_trace: None,
             #[cfg(feature = "devtools")]

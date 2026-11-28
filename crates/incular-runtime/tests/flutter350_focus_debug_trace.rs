@@ -1,0 +1,205 @@
+//! Retained regressions for Flutter's focus tree and deferred focus diagnostics.
+
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+use incular_config::{Constraints, TextDirection};
+use incular_core::Size;
+use incular_runtime::Runtime;
+use incular_widgets::{
+    Column, Directionality, Focus, FocusNode, FocusScope, FocusScopeNode, SizedBox, Widget,
+};
+
+fn frame(runtime: &mut Runtime) {
+    runtime
+        .run_frame(Constraints::tight(Size::new(400., 300.)))
+        .unwrap();
+}
+
+fn options(node: FocusNode) -> Focus {
+    Focus::with_external_focus_node(SizedBox::square(20.), node)
+}
+
+fn debug_fixture() -> (Runtime, FocusScopeNode, FocusNode) {
+    let scope = FocusScopeNode::new();
+    scope
+        .scope_focus_node()
+        .set_debug_label(Some("parent1".into()));
+    let leaf = FocusNode::new();
+    leaf.set_debug_label(Some("child1".into()));
+    let runtime = Runtime::new(
+        FocusScope::new(FocusScope::with_external_focus_node(
+            options(leaf.clone()),
+            scope.clone(),
+        ))
+        .debug_label("Window Scope")
+        .into(),
+    )
+    .unwrap();
+    (runtime, scope, leaf)
+}
+
+#[test]
+fn disabling_trace_is_silent_without_preventing_deferred_focus() {
+    let (mut runtime, scope, child) = debug_fixture();
+    let calls = Rc::new(Cell::new(0));
+    let updates = Rc::new(Cell::new(0));
+    let _subscription = runtime.observe_primary_focus({
+        let updates = updates.clone();
+        move || updates.set(updates.get() + 1)
+    });
+    runtime.set_debug_focus_changes(Some(Rc::new({
+        let calls = calls.clone();
+        move |_| calls.set(calls.get() + 1)
+    })));
+    frame(&mut runtime);
+    runtime.set_debug_focus_changes(None);
+    let before = calls.get();
+    child.request_focus();
+    assert_eq!(updates.get(), 0);
+    frame(&mut runtime);
+    assert!(child.has_primary_focus());
+    assert_eq!(updates.get(), 1);
+    assert_eq!(calls.get(), before);
+
+    runtime.set_debug_focus_changes(Some(Rc::new({
+        let calls = calls.clone();
+        move |_| calls.set(calls.get() + 1)
+    })));
+    scope.request_scope_focus();
+    frame(&mut runtime);
+    assert!(scope.scope_focus_node().has_primary_focus());
+    assert_eq!(updates.get(), 2);
+    assert!(calls.get() > before);
+}
+
+#[test]
+fn mounted_diagnostics_report_actual_focus_change_order_and_dirty_nodes() {
+    let (mut runtime, scope, child) = debug_fixture();
+    frame(&mut runtime);
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    runtime.set_debug_focus_changes(Some(Rc::new({
+        let trace = trace.clone();
+        move |line| trace.borrow_mut().push(line.to_owned())
+    })));
+    scope.request_scope_focus();
+    assert!(trace.borrow().is_empty());
+    frame(&mut runtime);
+    {
+        let log = trace.borrow();
+        assert!(log[0].starts_with(
+            "FOCUS: Scheduling update, current focus is null, next focus will be FocusScopeNode#"
+        ));
+        assert!(log[0].ends_with("(parent1)"), "{log:?}");
+        assert_eq!(log[1], "FOCUS: Notified 2 dirty nodes:");
+        assert!(log.last().unwrap().contains("(parent1 [PRIMARY FOCUS])"));
+    }
+    trace.borrow_mut().clear();
+    child.request_focus();
+    frame(&mut runtime);
+    assert!(child.has_primary_focus());
+    let log = trace.borrow();
+    assert!(log[1].starts_with("FOCUS: Notified 2 dirty nodes:"));
+    let dump = log.last().unwrap();
+    assert!(dump.contains("(parent1 [IN FOCUS PATH])"));
+    assert!(dump.contains("(child1 [PRIMARY FOCUS])"));
+}
+
+#[test]
+fn diagnostics_follow_reparented_focus_topology_and_show_unlabeled_nodes() {
+    let left = FocusScopeNode::new();
+    left.scope_focus_node()
+        .set_debug_label(Some("Scope 1".into()));
+    let right = FocusScopeNode::new();
+    let parent = FocusNode::new();
+    parent.set_debug_label(Some("Parent 2".into()));
+    let unlabeled = FocusNode::new();
+    let child = FocusNode::new();
+    child.set_debug_label(Some("Child 4".into()));
+    let scene = Directionality::new(
+        TextDirection::Ltr,
+        Column::new([
+            Widget::from(FocusScope::with_external_focus_node(
+                Column::new([
+                    options(unlabeled.clone()),
+                    options(child.clone()).parent_node(parent.clone()),
+                ]),
+                left.clone(),
+            )),
+            FocusScope::with_external_focus_node(options(parent.clone()), right.clone()).into(),
+        ]),
+    );
+    let mut runtime = Runtime::new(scene.into()).unwrap();
+    frame(&mut runtime);
+    child.request_focus();
+    frame(&mut runtime);
+    let text = runtime.debug_describe_focus_tree();
+    assert!(child.has_primary_focus());
+    assert_eq!(child.parent(), Some(parent.clone()));
+    for snippet in [
+        "primaryFocus: FocusNode#",
+        "primaryFocusCreator:",
+        "(Root Focus Scope [IN FOCUS PATH])",
+        "(Scope 1)",
+        "(Parent 2 [IN FOCUS PATH])",
+        "(Child 4 [PRIMARY FOCUS])",
+        "focusedChildren:",
+    ] {
+        assert!(text.contains(snippet), "{snippet}: {text}");
+    }
+    let unlabeled = unlabeled.to_string_short();
+    let right = right.scope_focus_node().to_string_short();
+    let left = left.scope_focus_node().to_string_short();
+    let ids = [left.as_str(), unlabeled.as_str(), right.as_str()];
+    let positions = ids.map(|id| {
+        text.lines()
+            .position(|line| line.contains("Child ") && line.ends_with(id))
+            .unwrap()
+    });
+    assert!(
+        positions[0] < positions[1] && positions[1] < positions[2],
+        "{text}"
+    );
+}
+
+#[test]
+fn only_enabled_diagnostics_describe_focus_and_removal() {
+    for enabled in [false, true] {
+        let (mut runtime, _, child) = debug_fixture();
+        let trace = Rc::new(RefCell::new(Vec::new()));
+        if enabled {
+            runtime.set_debug_focus_changes(Some(Rc::new({
+                let trace = trace.clone();
+                move |line| trace.borrow_mut().push(line.to_owned())
+            })));
+        }
+        frame(&mut runtime);
+        let root = runtime.tree().root().unwrap();
+        child.request_focus();
+        frame(&mut runtime);
+        assert!(child.has_primary_focus());
+        runtime
+            .schedule_update(
+                root,
+                FocusScope::new(SizedBox::shrink())
+                    .debug_label("Window Scope")
+                    .into(),
+            )
+            .unwrap();
+        frame(&mut runtime);
+        assert!(!child.has_primary_focus());
+        let trace = trace.borrow();
+        if enabled {
+            assert!(
+                trace
+                    .iter()
+                    .any(|line| line == "FOCUS: Notified 3 dirty nodes:"),
+                "{trace:?}"
+            );
+        } else {
+            assert!(trace.is_empty());
+        }
+    }
+}

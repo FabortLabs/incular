@@ -6,6 +6,9 @@ use incular_gestures::KeyEventResult;
 
 use super::*;
 
+mod diagnostics;
+pub(super) use diagnostics::FocusDebug;
+
 /// A directional traversal result for a runtime-owned tree.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DirectionalFocusResolution {
@@ -626,6 +629,25 @@ impl WidgetTree {
             }
             current = self.mounted_focus_parent(id);
         }
+        let tracing = self.focus_debug.sink.clone();
+        if let Some(sink) = &tracing
+            && self.hosted_focus_chain.target != target
+        {
+            let primary = |entries: &[(incular_gestures::FocusNode, bool)]| {
+                entries
+                    .iter()
+                    .find(|(_, primary)| *primary)
+                    .map_or_else(|| "null".to_owned(), |(node, _)| node.to_string_short())
+            };
+            diagnostics::report(
+                sink,
+                &format!(
+                    "FOCUS: Scheduling update, current focus is {}, next focus will be {}",
+                    primary(&self.hosted_focus_chain.entries),
+                    primary(&next)
+                ),
+            );
+        }
         // Each enclosing scope remembers the leaf or the nested scope
         // directly below it, not a descendant inside that nested scope.
         let mut focused_child = None;
@@ -657,8 +679,20 @@ impl WidgetTree {
             entries: next,
             dirty: false,
         };
-        for node in changed {
+        for node in &changed {
             node.notify_host_focus_state();
+        }
+        if let Some(sink) = &tracing
+            && !changed.is_empty()
+        {
+            diagnostics::report(
+                sink,
+                &format!("FOCUS: Notified {} dirty nodes:", changed.len()),
+            );
+            for node in &changed {
+                diagnostics::report(sink, &format!("    {}", node.to_string_short()));
+            }
+            diagnostics::report(sink, &self.debug_describe_focus_tree());
         }
     }
 

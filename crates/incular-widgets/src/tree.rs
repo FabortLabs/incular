@@ -1755,6 +1755,7 @@ pub struct WidgetTree {
     mounted_autofocus: Vec<ElementId>,
     updated_autofocus: Vec<focus::UpdatedAutofocus>,
     hosted_focus_chain: HostedFocusChain,
+    focus_debug: focus::FocusDebug,
     #[cfg(feature = "devtools")]
     deep_trace: Option<DeepTraceCapture>,
     /// Temporary DevTools property overrides, re-applied when the
