@@ -5,18 +5,20 @@ use incular_config::Constraints;
 use incular_core::{Size, time::Instant};
 use incular_runtime::Runtime;
 use incular_scroll::{ScrollController, ScrollNotificationType};
-use incular_widgets::{ListView, SizedBox};
+use incular_widgets::{ConstrainedBox, ListView, SizedBox};
 
 #[test]
 fn removing_the_list_on_the_frame_its_driven_scroll_ends_retires_the_motion() {
     let controller = ScrollController::new();
+    let viewport = Constraints::tight(Size::new(800., 600.));
     let mut runtime = Runtime::new(
-        SizedBox::expand()
-            .child(ListView::new([SizedBox::new().height(200_000.)]).controller(controller.clone()))
-            .into(),
+        ConstrainedBox::new(
+            viewport,
+            ListView::new([SizedBox::new().height(200_000.)]).controller(controller.clone()),
+        )
+        .into(),
     )
     .unwrap();
-    let viewport = Constraints::tight(Size::new(800., 600.));
     let start = Instant::now();
     runtime.run_frame_at(viewport, start).unwrap();
     assert!(controller.attachment_id().is_some());
@@ -48,7 +50,7 @@ fn removing_the_list_on_the_frame_its_driven_scroll_ends_retires_the_motion() {
 
     let root = runtime.tree().root().unwrap();
     runtime
-        .schedule_update(root, SizedBox::expand().into())
+        .schedule_update(root, ConstrainedBox::empty(viewport).into())
         .unwrap();
     runtime
         .run_frame_at(viewport, start + Duration::from_secs(2))

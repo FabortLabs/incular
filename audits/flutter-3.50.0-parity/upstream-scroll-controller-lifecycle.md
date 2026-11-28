@@ -29,3 +29,14 @@ after relayout. This is distinct from the list remount at **14**, which
 also asserts that calls to the obsolete controller fail. The pinned
 multi-position read and full controller-disposal listener cases are
 also still open on the native side.
+
+## Transient tick ordering does not depend on a layout builder
+
+The native control now removes the list from an ordinary constrained
+parent during build. A layout-deferred wrapper had previously hidden
+the runtime's ordering mismatch. Scroll drivers are now ticked with
+other transient animation work, before building the replacement, so
+the final notification still sees the attached client and listeners
+can invalidate the current build. The targeted scroll activity,
+scheduler phase and warm-up controls all pass. This strengthens the
+already paired disposal case rather than adding another count.

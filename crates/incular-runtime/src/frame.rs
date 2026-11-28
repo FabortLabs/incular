@@ -5750,6 +5750,11 @@ impl Runtime {
         // The controllers that builds read tick here too, so their new values
         // build in this frame rather than the next.
         self.tree.tick_animations(now);
+        // Scroll tickers are transient callbacks too. Complete the last
+        // tick against the live position before a same-frame rebuild can
+        // detach its viewport, and let listeners invalidate this build.
+        let reduced_motion = self.environment.borrow().reduced_motion;
+        let fling_live = self.tree.pump_scroll_flings(now, reduced_motion);
         // Deadline callbacks can invalidate widgets. Deliver them before
         // rebuilding so a stationary press shows a tooltip on the due frame.
         let gesture_timers_live = self.tree.pump_gesture_timers(now);
@@ -5813,15 +5818,7 @@ impl Runtime {
         self.prune_handlers();
         let build = build_span.elapsed_us();
         drop(build_guard);
-        // Ballistic tenures pump on the frame clock before layout, so
-        // pumped offsets lay out and paint in the same frame. The pump
-        // reports live drivers; that liveness is captured here and
-        // ORed into the end-of-frame demand below, so the reset point
-        // cannot discard it — the scheduler stays awake while a driver
-        // lives and idles otherwise. No timer loop, just frame demand.
-        let reduced_motion = self.environment.borrow().reduced_motion;
         let scrollbar_press_live = self.tree.pump_explicit_scrollbar_track_press(now);
-        let fling_live = self.tree.pump_scroll_flings(now, reduced_motion);
         let text_long_press_live = self.pump_text_long_press(now);
         let _layout_guard = tracing::info_span!("incular.layout").entered();
         let layout_span = profiling::PhaseSpan::start();
