@@ -4943,3 +4943,4 @@ packages/flutter/test/widgets/selectable_region_test.dart	5047	should not throw 
 packages/flutter/test/widgets/selectable_region_test.dart	4800	can use keyboard to granularly extend selection - word	paired-match	upstream-selectable-keyboard-granular-boundaries.md
 packages/flutter/test/widgets/selectable_region_test.dart	4937	can use keyboard to granularly extend selection - line	paired-match	upstream-selectable-keyboard-granular-boundaries.md
 packages/flutter/test/widgets/selectable_region_test.dart	5130	can use keyboard to granularly extend selection - document	paired-match	upstream-selectable-keyboard-granular-boundaries.md
+packages/flutter/test/widgets/selectable_region_test.dart	5225	can use keyboard to directionally extend selection	paired-match	upstream-selectable-keyboard-visual-column.md

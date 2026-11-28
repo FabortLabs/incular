@@ -1857,13 +1857,7 @@ impl WidgetTree {
         let mut selection = *self.static_selections.get(&area)?;
         let members = self.selection_paint_order.get(&area)?;
         let adjusting_extent = adjusting_extent.unwrap_or_else(|| {
-            let locate = |point| {
-                self.selection_point(area, members, selection, point, SelectionHandleType::Collapsed)
-                    .map(|point| point.local_position)
-            };
-            let reversed = locate(selection.anchor).zip(locate(selection.extent))
-                .is_some_and(|(start, end)| start.y > end.y || (start.y == end.y && start.x > end.x));
-            forward != reversed
+            self.selectable_edge_matching_direction(area, members, selection, forward)
         });
         let edge = if adjusting_extent { &mut selection.extent } else { &mut selection.anchor };
         let mut position = *edge;
@@ -1896,6 +1890,85 @@ impl WidgetTree {
         self.static_selections.insert(area, selection);
         self.sync_static_selection(area);
         Some(adjusting_extent)
+    }
+
+    /// Extends by visual lines, keeping the global horizontal baseline
+    /// even after reaching the first or last line of the whole region.
+    #[doc(hidden)]
+    pub fn extend_selectable_region_directionally(
+        &mut self,
+        area: ElementId,
+        forward: bool,
+        adjusting_extent: Option<bool>,
+        baseline: Option<f32>,
+    ) -> Option<(bool, f32)> {
+        use crate::SelectionExtendDirection::{Backward, Forward, NextLine, PreviousLine};
+
+        let mut selection = *self.static_selections.get(&area)?;
+        let members = self.selection_paint_order.get(&area)?;
+        let adjusting_extent = adjusting_extent.unwrap_or_else(|| {
+            self.selectable_edge_matching_direction(area, members, selection, forward)
+        });
+        let old_edge = if adjusting_extent { selection.extent } else { selection.anchor };
+        let baseline = if let Some(baseline) = baseline {
+            baseline
+        } else {
+            let point = self.selection_point(
+                area, members, selection, old_edge, SelectionHandleType::Collapsed,
+            )?;
+            let render = self.render_id(area)?;
+            self.render_world_transform(render)
+                .transform_point(Offset::new(point.local_position.x, 0.))
+                .x
+        };
+        let edge = if adjusting_extent { &mut selection.extent } else { &mut selection.anchor };
+        let index = selection_member_index(members, old_edge)?;
+        let (byte, affinity, result) = self.extend_paragraph_directionally(
+            old_edge, members[index].range,
+            if forward { NextLine } else { PreviousLine },
+            baseline,
+        )?;
+        *edge = StaticSelectionPoint { byte, affinity, ..old_edge };
+        let mut touched = vec![*edge];
+        let adjacent = match result {
+            SelectionResult::Next if forward => index.checked_add(1),
+            SelectionResult::Previous if !forward => index.checked_sub(1),
+            _ => None,
+        };
+        if let Some(next) = adjacent.and_then(|index| members.get(index)) {
+            let position = StaticSelectionPoint {
+                element: next.element,
+                byte: if forward { next.range.start } else { next.range.end },
+                affinity: if forward { TextAffinity::Downstream } else { TextAffinity::Upstream },
+            };
+            let (byte, affinity, _) = self.extend_paragraph_directionally(
+                position, next.range,
+                if forward { Forward } else { Backward },
+                baseline,
+            )?;
+            *edge = StaticSelectionPoint { byte, affinity, ..position };
+            touched.push(*edge);
+        }
+        self.record_keyboard_selection_carets(area, selection, touched);
+        self.static_selections.insert(area, selection);
+        self.sync_static_selection(area);
+        Some((adjusting_extent, baseline))
+    }
+
+    fn selectable_edge_matching_direction(
+        &self,
+        area: ElementId,
+        members: &[SelectionMember],
+        selection: StaticSelection,
+        forward: bool,
+    ) -> bool {
+        let locate = |point| {
+            self.selection_point(area, members, selection, point, SelectionHandleType::Collapsed)
+                .map(|point| point.local_position)
+        };
+        let reversed = locate(selection.anchor).zip(locate(selection.extent))
+            .is_some_and(|(start, end)| start.y > end.y || (start.y == end.y && start.x > end.x));
+        forward != reversed
     }
 
     fn record_keyboard_selection_carets(

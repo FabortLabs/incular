@@ -144,6 +144,14 @@ pub(super) enum ShortcutOverlays {
     ManagedByIntent,
 }
 
+/// An active keyboard selection edge and its retained vertical x baseline.
+#[derive(Clone, Copy)]
+pub(super) struct SelectableKeyboardEdge {
+    area: ElementId,
+    extent: bool,
+    baseline: Option<f32>,
+}
+
 impl Runtime {
     /// Explicitly selects all text in a mounted editable field, like
     /// EditableTextState.selectAll. This is distinct from enabling a
@@ -819,7 +827,7 @@ impl Runtime {
         }
     }
 
-    pub(super) fn run_selectable_region_granular_intent(
+    pub(super) fn run_selectable_region_keyboard_intent(
         &mut self,
         target: ElementId,
         intent: TextIntent,
@@ -828,33 +836,42 @@ impl Runtime {
         use TextIntent::{
             ExpandToDocumentBoundary, ExpandToLineBreak, ExtendByCharacter, ExtendToDocumentBoundary,
             ExtendToLineBreak, ExtendToNextWordBoundary, ExtendToNextWordBoundaryOrCaretLocation,
+            ExtendVerticallyToAdjacentLine,
         };
 
         let area = self.tree.selectable_keyboard_region(target)?;
         let (forward, collapse, unit) = match intent {
-            ExtendByCharacter { forward, collapse } => (forward, collapse, Unit::Character),
-            ExtendToNextWordBoundary { forward, collapse } => (forward, collapse, Unit::Word),
-            ExtendToNextWordBoundaryOrCaretLocation { forward } => (forward, false, Unit::Word),
-            ExtendToLineBreak { forward, collapse, .. } => (forward, collapse, Unit::Line),
-            ExpandToLineBreak { forward } => (forward, false, Unit::Line),
-            ExtendToDocumentBoundary { forward, collapse } => (forward, collapse, Unit::Document),
-            ExpandToDocumentBoundary { forward } => (forward, false, Unit::Document),
+            ExtendByCharacter { forward, collapse } => (forward, collapse, Some(Unit::Character)),
+            ExtendToNextWordBoundary { forward, collapse } => (forward, collapse, Some(Unit::Word)),
+            ExtendToNextWordBoundaryOrCaretLocation { forward } => (forward, false, Some(Unit::Word)),
+            ExtendToLineBreak { forward, collapse, .. } => (forward, collapse, Some(Unit::Line)),
+            ExpandToLineBreak { forward } => (forward, false, Some(Unit::Line)),
+            ExtendToDocumentBoundary { forward, collapse } => (forward, collapse, Some(Unit::Document)),
+            ExpandToDocumentBoundary { forward } => (forward, false, Some(Unit::Document)),
+            ExtendVerticallyToAdjacentLine { forward, collapse } => (forward, collapse, None),
             _ => return None,
         };
         // Unlike an EditableText, a SelectableRegion does not collapse on
         // these plain arrows. Its Actions still consume the shortcut.
         if !collapse {
-            let previous = self.selectable_keyboard_edge
-                .filter(|&(owner, _)| owner == area)
-                .map(|(_, extent)| extent);
-            if let Some(extent) =
-                self.tree.extend_selectable_region_granularly(area, forward, previous, unit)
+            let previous = self.selectable_keyboard_edge.filter(|edge| edge.area == area);
+            let extent = previous.map(|edge| edge.extent);
+            let next = if let Some(unit) = unit {
+                self.tree.extend_selectable_region_granularly(area, forward, extent, unit)
+                    .map(|extent| SelectableKeyboardEdge { area, extent, baseline: None })
+            } else {
+                self.tree.extend_selectable_region_directionally(
+                    area, forward, extent, previous.and_then(|edge| edge.baseline),
+                ).map(|(extent, baseline)| SelectableKeyboardEdge {
+                    area, extent, baseline: Some(baseline),
+                })
+            };
+            self.selectable_keyboard_edge = next;
+            if next.is_some()
+                && let Some(notifier) = self.tree.selectable_region_status_notifier(target)
             {
-                self.selectable_keyboard_edge = Some((area, extent));
-                if let Some(notifier) = self.tree.selectable_region_status_notifier(target) {
-                    notifier.mark_changing();
-                    notifier.finalize();
-                }
+                notifier.mark_changing();
+                notifier.finalize();
             }
         }
         Some(true)
@@ -880,7 +897,7 @@ impl Runtime {
         let Some(intent) = resolve(self.text_shortcut_platform, event.code, effective_modifiers) else {
             return false;
         };
-        if let Some(handled) = self.run_selectable_region_granular_intent(label, intent) {
+        if let Some(handled) = self.run_selectable_region_keyboard_intent(label, intent) {
             return handled;
         }
         let Some((text, selection, foreign_anchor)) =

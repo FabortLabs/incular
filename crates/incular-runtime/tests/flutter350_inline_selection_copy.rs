@@ -1751,9 +1751,22 @@ fn shift_arrows_extend_the_same_character_edge_before_reversing_direction() {
 }
 
 fn keyboard_selection_scene(platform: incular_config::TargetPlatform) -> ParagraphScene {
+    styled_keyboard_selection_scene(platform, None)
+}
+
+fn styled_keyboard_selection_scene(
+    platform: incular_config::TargetPlatform,
+    style: Option<&TextStyle>,
+) -> ParagraphScene {
     use incular_widgets::Column;
 
-    let label = |key: &'static str, text| Widget::from(Text::new(text)).with_key(key);
+    let label = |key: &'static str, text| {
+        let mut label = Text::new(text);
+        if let Some(style) = style {
+            label = label.style(style.clone());
+        }
+        Widget::from(label).with_key(key)
+    };
     let mut scene = ParagraphScene::new(
         TextShortcutPlatform::Linux,
         Column::new([
@@ -1935,5 +1948,57 @@ fn keyboard_word_line_and_document_reversal_retain_collapsed_fragment_carets() {
         drag_keyed_paragraph(&mut scene, "first", 4, 6);
         assert!(paragraph_selections(&scene, "second").is_empty());
         assert!(paragraph_selections(&scene, "third").is_empty());
+    }
+}
+
+#[test]
+fn vertical_shift_selection_reuses_its_original_horizontal_baseline() {
+    use incular_config::TargetPlatform;
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    const FONT: &str = "FlutterTest directional selection";
+    incular_text::register_application_font_as(FONT, std::fs::read(font).unwrap());
+    let style = TextStyle::new().font_family(FONT).font_size(14.);
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Ios,
+        TargetPlatform::Linux,
+        TargetPlatform::MacOs,
+        TargetPlatform::Windows,
+    ] {
+        let mut scene = styled_keyboard_selection_scene(platform, Some(&style));
+        drag_keyed_paragraph(&mut scene, "second", 2, 6);
+        let check = |scene: &ParagraphScene, key, start, end| {
+            let ranges = paragraph_selections(scene, key);
+            assert_eq!(
+                ranges.iter().map(|range| (range.start(), range.end())).collect::<Vec<_>>(),
+                [(start, end)],
+                "{platform:?} {key}"
+            );
+        };
+        let press = |scene: &mut ParagraphScene, code| {
+            region_keyboard_shortcut(&mut scene.runtime, code, Modifiers::SHIFT);
+            scene.frame();
+        };
+        check(&scene, "second", 2, 6);
+
+        press(&mut scene, Code::ArrowDown);
+        check(&scene, "second", 2, 14);
+        check(&scene, "third", 0, 7);
+        press(&mut scene, Code::ArrowDown);
+        check(&scene, "second", 2, 14);
+        check(&scene, "third", 0, 16);
+        press(&mut scene, Code::ArrowUp);
+        check(&scene, "second", 2, 6);
+        check(&scene, "third", 0, 0);
+        press(&mut scene, Code::ArrowUp);
+        check(&scene, "first", 5, 12);
+        check(&scene, "second", 0, 2);
+        press(&mut scene, Code::ArrowUp);
+        check(&scene, "first", 0, 12);
+        check(&scene, "second", 0, 2);
     }
 }

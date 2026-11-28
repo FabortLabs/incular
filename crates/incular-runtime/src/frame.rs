@@ -365,8 +365,7 @@ pub struct Runtime {
     // A transient may close on pointer down before a region's iOS tap is accepted.
     selectable_tap_menu_was_showing: bool,
     selection_gesture_status: Option<incular_widgets::SelectableRegionSelectionStatusNotifier>,
-    // Region and whether the physical keyboard is adjusting its extent.
-    selectable_keyboard_edge: Option<(ElementId, bool)>,
+    selectable_keyboard_edge: Option<text_actions::SelectableKeyboardEdge>,
     selectable_mouse_taps: Option<text_gestures::SelectableMouseTapRun>,
     pub(crate) secondary_text_press: Option<text_gestures::SecondaryTextPress>,
     /// `SelectableRegionState._lastSecondaryTapDownPosition`.
@@ -5040,7 +5039,7 @@ impl Runtime {
                 KeyEventResult::Ignored => {}
             }
             if self.tree.is_selectable_region_focus(focused) {
-                if let Some(handled) = self.run_selectable_region_granular_intent(focused, intent) {
+                if let Some(handled) = self.run_selectable_region_keyboard_intent(focused, intent) {
                     self.frame_requested |= handled;
                     return handled;
                 }

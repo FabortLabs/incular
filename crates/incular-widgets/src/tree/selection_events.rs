@@ -207,7 +207,7 @@ impl WidgetTree {
         ))
     }
 
-    fn extend_paragraph_directionally(
+    pub(super) fn extend_paragraph_directionally(
         &self,
         position: StaticSelectionPoint,
         bounds: TextRange,
