@@ -191,6 +191,13 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
                 // an unset size is SkParagraph's 14.
                 strut: strut.as_ref().map(|strut| {
                     let mut strut = (**strut).clone();
+                    if uses_ambient
+                        && let Some(height) = context
+                            .depend::<crate::tree::context::RuntimeLineHeightScaleFactorOverride>()
+                            .and_then(|value| value.0)
+                    {
+                        strut.height = Some(height);
+                    }
                     strut.font_size = Some(scaler.scale(strut.font_size.unwrap_or(14.)));
                     Box::new(strut)
                 }),

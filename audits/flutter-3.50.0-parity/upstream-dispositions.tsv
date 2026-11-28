@@ -5050,3 +5050,7 @@ packages/flutter/test/widgets/text_test.dart	251	Text throws a nice error messag
 packages/flutter/test/widgets/text_test.dart	147	RichText ignores MediaQueryData.lineHeightScaleFactorOverride, MediaQueryData.letterSpacingOverride, and MediaQueryData.wordSpacingOverride	paired-match	upstream-text-style-sources.md
 packages/flutter/test/widgets/text_test.dart	1137	receives fontFamilyFallback and package from DefaultTextStyle	paired-match	upstream-text-style-sources.md
 packages/flutter/test/widgets/text_test.dart	1715	Text uses TextStyle.overflow	paired-match	upstream-text-style-sources.md
+packages/flutter/test/widgets/text_test.dart	101	Text.rich respects MediaQueryData.lineHeightScaleFactorOverride, MediaQueryData.letterSpacingOverride, and MediaQueryData.wordSpacingOverride	paired-match	upstream-text-style-sources.md#ambient-rich-text
+packages/flutter/test/widgets/text_test.dart	263	Text can be created from TextSpans and uses defaultTextStyle	paired-match	upstream-text-style-sources.md#ambient-rich-text
+packages/flutter/test/widgets/text_test.dart	293	inline widgets works with ellipsis	paired-match	upstream-text-style-sources.md#ambient-rich-text
+packages/flutter/test/widgets/text_test.dart	322	inline widgets hitTest works with ellipsis	paired-match	upstream-text-style-sources.md#ambient-rich-text

@@ -689,6 +689,12 @@ impl From<DecoratedBox> for Widget {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct RichTextContent {
+    span: incular_text::InlineSpan,
+    inline: Vec<(u64, Widget)>,
+}
+
 /// Public text description. Its font metrics are resolved during layout, not
 /// paint.  A plain [`Text::new`] uses [`TextStyle::default`] (16 logical px,
 /// system UI family, normal weight) and reports its natural shaped size; it
@@ -697,6 +703,7 @@ impl From<DecoratedBox> for Widget {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Text {
     text: String,
+    rich: Option<Box<RichTextContent>>,
     style: Arc<TextStyle>,
     align: Option<TextAlign>,
     text_width_basis: Option<incular_text::TextWidthBasis>,
@@ -721,6 +728,7 @@ impl Text {
             std::sync::LazyLock::new(|| Arc::new(TextStyle::default()));
         Self {
             text: text.into(),
+            rich: None,
             style: DEFAULT_STYLE.clone(),
             align: None,
             text_width_basis: None,
@@ -739,6 +747,34 @@ impl Text {
             semantics_label: None,
         }
     }
+    /// Flutter's `Text.rich`: displays a span with the same inherited policy
+    /// as plain Text. Use raw `RichText` for explicit typography instead.
+    #[must_use]
+    pub fn rich(span: impl Into<incular_text::InlineSpan>) -> Self {
+        let mut text = Self::new("");
+        text.rich = Some(Box::new(RichTextContent {
+            span: span.into(),
+            inline: Vec::new(),
+        }));
+        text
+    }
+
+    /// Fills one of a rich Text's WidgetSpan boxes with the given child.
+    ///
+    /// # Panics
+    ///
+    /// Panics when called on plain Text, which has no WidgetSpan boxes.
+    #[must_use]
+    #[track_caller]
+    pub fn inline_child(mut self, id: u64, child: impl Into<Widget>) -> Self {
+        self.rich
+            .as_mut()
+            .expect("inline_child requires Text::rich")
+            .inline
+            .push((id, child.into()));
+        self
+    }
+
     /// Flutter's `Text.textHeightBehavior`. Without it the nearest
     /// [`DefaultTextHeightBehavior`](crate::DefaultTextHeightBehavior) is
     /// used, else the default behavior.
@@ -876,7 +912,8 @@ impl From<Text> for Widget {
         };
 
         let mut style = value.style;
-        let text_attributes = value.locale.and_then(|locale| {
+        let locale = value.locale;
+        let text_attributes = locale.as_ref().and_then(|locale| {
             let tag = locale.to_string();
             Arc::make_mut(&mut style).locale = Some(tag.clone());
             (!value.text.is_empty()).then(|| {
@@ -889,10 +926,8 @@ impl From<Text> for Widget {
                 })
             })
         });
-        let mut widget = Widget::text_configured(
-            value.text,
-            style,
-            TextParagraphPolicy {
+        let config = SpanParagraphConfig {
+            paragraph: TextParagraphPolicy {
                 style_source: TextStyleSource::Inherited,
                 align: value.align,
                 text_width_basis: value.text_width_basis,
@@ -903,15 +938,36 @@ impl From<Text> for Widget {
                 device_pixel_ratio: None,
                 hyphens: value.hyphens,
             },
-            value.text_direction,
-            value.text_height_behavior,
-            value
+            direction: value.text_direction,
+            height: value.text_height_behavior,
+            scaler: value
                 .text_scaler
                 .or_else(|| value.legacy_text_scale_factor.map(TextScaler::linear)),
-            None,
-            None,
-            value.strut.map(Box::new),
-        );
+            strut: value.strut,
+        };
+        let mut widget = if let Some(content) = value.rich {
+            // Text.rich builds an outer span for the widget's effective
+            // style and a nested span for the content supplied by the caller.
+            let mut span = incular_text::TextSpan::new("")
+                .style((*style).clone())
+                .child(content.span);
+            if let Some(locale) = locale {
+                span = span.locale(locale);
+            }
+            span_text_widget(span, content.inline, Some(style), config)
+        } else {
+            Widget::text_configured(
+                value.text,
+                style,
+                config.paragraph,
+                config.direction,
+                config.height,
+                config.scaler,
+                None,
+                None,
+                config.strut.map(Box::new),
+            )
+        };
         if let Some(attributes) = text_attributes {
             widget.semantic_properties_mut().implicit_text_attributes = Some(attributes);
         }
@@ -1034,7 +1090,41 @@ fn rich_text_widget(
     device_pixel_ratio: Option<f64>,
     text_direction: Option<TextDirection>,
 ) -> Widget {
-    let placeholders = value.text.placeholders();
+    let config = SpanParagraphConfig {
+        paragraph: TextParagraphPolicy {
+            style_source: TextStyleSource::Explicit,
+            align: Some(value.text_align),
+            text_width_basis: Some(value.text_width_basis),
+            soft_wrap: Some(value.soft_wrap),
+            max_lines: Some(value.max_lines),
+            overflow: Some(value.overflow),
+            selection_color: value.selection_color,
+            device_pixel_ratio,
+            hyphens: value.hyphens,
+        },
+        direction: text_direction,
+        height: None,
+        scaler: Some(value.text_scaler),
+        strut,
+    };
+    span_text_widget(value.text, children, None, config)
+}
+
+struct SpanParagraphConfig {
+    paragraph: TextParagraphPolicy,
+    direction: Option<TextDirection>,
+    height: Option<TextHeightBehavior>,
+    scaler: Option<TextScaler>,
+    strut: Option<StrutStyle>,
+}
+
+fn span_text_widget(
+    span: incular_text::TextSpan,
+    children: Vec<(u64, Widget)>,
+    root_style: Option<Arc<TextStyle>>,
+    config: SpanParagraphConfig,
+) -> Widget {
+    let placeholders = span.placeholders();
     let has_placeholders = !placeholders.is_empty();
     let inline =
         has_placeholders.then(|| {
@@ -1059,45 +1149,38 @@ fn rich_text_widget(
             ))
         });
     // Unscaled runs: the text scaler is applied once, during lowering.
-    let runs = value.text.flatten(&TextStyle::default());
-    let style = runs
-        .first()
-        .map_or_else(TextStyle::default, |run| run.style.clone());
-    let spans: Option<Arc<[StyledTextRun]>> = Some(runs.into());
+    let runs = span.flatten(&TextStyle::default());
+    let style = root_style.unwrap_or_else(|| {
+        Arc::new(
+            runs.first()
+                .map_or_else(TextStyle::default, |run| run.style.clone()),
+        )
+    });
     let mut widget = Widget::text_configured(
-        value.plain_text(),
-        Arc::new(style),
-        TextParagraphPolicy {
-            style_source: TextStyleSource::Explicit,
-            align: Some(value.text_align),
-            text_width_basis: Some(value.text_width_basis),
-            soft_wrap: Some(value.soft_wrap),
-            max_lines: Some(value.max_lines),
-            overflow: Some(value.overflow),
-            selection_color: value.selection_color,
-            device_pixel_ratio,
-            hyphens: value.hyphens,
-        },
-        text_direction,
-        None,
-        Some(value.text_scaler),
-        spans,
+        span.plain_text(),
+        style,
+        config.paragraph,
+        config.direction,
+        config.height,
+        config.scaler,
+        Some(runs.into()),
         inline,
-        strut.map(Box::new),
+        config.strut.map(Box::new),
     );
-    let parts = super::semantics::paragraph::ParagraphSemanticPart::for_spans(&value.text, has_placeholders);
+    let parts =
+        super::semantics::paragraph::ParagraphSemanticPart::for_spans(&span, has_placeholders);
     let pronunciation = if parts.is_none() {
-        paragraph_pronunciation(&value.text)
+        paragraph_pronunciation(&span)
     } else {
         None
     };
     let label = if parts.is_some() || pronunciation.is_some() {
         None
     } else {
-        value.text.semantics_text()
+        span.semantics_text()
     };
     if let WidgetKind::Text { pointer_spans, .. } = widget.kind_mut() {
-        *pointer_spans = paragraph_hit_spans(value.text);
+        *pointer_spans = paragraph_hit_spans(span);
     }
     if let Some((parts, merge_inline)) = parts {
         let properties = widget.semantic_properties_mut();

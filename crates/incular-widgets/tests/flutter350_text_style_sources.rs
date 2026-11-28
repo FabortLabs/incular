@@ -163,3 +163,158 @@ fn text_uses_style_overflow_before_the_inherited_paragraph_default() {
         PaintCommand::PushClip { .. } | PaintCommand::PushShaderMask { .. }
     )));
 }
+
+#[test]
+fn rich_text_widget_inherits_default_size_and_keeps_span_styles() {
+    use incular_text::{FontStyle, FontWeight};
+    let mut tree = WidgetTree::new();
+    let key = Key::from("rich default style");
+    let span = TextSpan::new("Hello")
+        .child(TextSpan::new(" beautiful ").style(TextStyle::default().italic()))
+        .child(TextSpan::new("world").style(TextStyle::default().bold()));
+    let child =
+        Widget::from(Text::rich(span).text_direction(TextDirection::Ltr)).with_key(key.clone());
+    tree.mount(DefaultTextStyle::new(TextStyle::default().font_size(20.), child).into())
+        .unwrap();
+    tree.layout(viewport()).unwrap();
+    let RenderKind::Text {
+        style,
+        spans: Some(spans),
+        ..
+    } = render(&tree, &key)
+    else {
+        panic!("expected Text.rich")
+    };
+    assert_eq!(style.size, 20.);
+    assert_eq!(
+        spans
+            .iter()
+            .map(|run| (
+                run.text.as_str(),
+                run.style.size,
+                run.style.style,
+                run.style.weight
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("Hello", 20., FontStyle::Normal, FontWeight::NORMAL),
+            (" beautiful ", 20., FontStyle::Italic, FontWeight::NORMAL),
+            ("world", 20., FontStyle::Normal, FontWeight::BOLD)
+        ]
+    );
+    let frame = tree.paint();
+    let runs: Vec<_> = frame
+        .commands()
+        .iter()
+        .filter_map(|op| match op {
+            PaintCommand::GlyphRun { run, .. } => Some(run.font_size),
+            _ => None,
+        })
+        .collect();
+    assert!(runs.len() >= 3 && runs.iter().all(|size| *size == 20.));
+}
+
+#[test]
+fn rich_text_widget_applies_media_spacing_to_style_and_strut_until_removed() {
+    use incular_text::LineHeight;
+    let mut tree = WidgetTree::new();
+    let key = Key::from("styled Hello");
+    let leaf = Widget::from(
+        Text::rich(TextSpan::new("Hello"))
+            .text_direction(TextDirection::Ltr)
+            .strut_style(StrutStyle {
+                height: Some(0.9),
+                ..Default::default()
+            }),
+    )
+    .with_key(key.clone());
+    let child = Widget::from(Center::new(leaf));
+    let data = RuntimeEnvironment {
+        line_height_scale_factor_override: Some(2.),
+        letter_spacing_override: Some(2.),
+        word_spacing_override: Some(2.),
+        ..Default::default()
+    };
+    for (root, override_height, expected_strut_height) in [
+        (MediaQuery::new(data, child.clone()).into(), Some(2.), 2.),
+        (child, None, 0.9),
+    ] {
+        tree.mount(root).unwrap();
+        tree.layout(viewport()).unwrap();
+        let RenderKind::Text {
+            style,
+            spans: Some(spans),
+            strut: Some(strut),
+            ..
+        } = render(&tree, &key)
+        else {
+            panic!("expected Text.rich and its explicit strut")
+        };
+        for run in [style.as_ref(), &spans[0].style] {
+            assert_eq!(run.line_height, override_height.map(LineHeight::Multiplier));
+            assert_eq!(
+                run.has_explicit_letter_spacing
+                    .then_some(run.letter_spacing),
+                override_height
+            );
+            assert_eq!(run.word_spacing, override_height);
+        }
+        assert_eq!(strut.height, Some(expected_strut_height));
+    }
+}
+
+#[test]
+fn rich_text_ellipsis_disposes_no_widget_but_skips_its_paint_and_hit() {
+    use incular_core::Offset;
+    use incular_text::{TextEngine, WidgetSpan};
+    let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    let mut engine = TextEngine::with_system_fonts(false);
+    assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(path).unwrap()));
+    let style = TextStyle::default().font_family("FlutterTest");
+    let widget_key = Key::from("widget should be truncated");
+    let red = Color::rgba(255, 0, 0, 255);
+    let inline = RichParagraph::new(RichText::new(
+        TextSpan::new("widget should be truncated").style(style.clone().color(red)),
+    ))
+    .text_direction(TextDirection::Rtl);
+    let child = SizedBox::new()
+        .width(20.)
+        .height(40.)
+        .child(Widget::from(inline).with_key(widget_key.clone()));
+    let key = Key::from("paragraph");
+    let span = TextSpan::new("")
+        .child(TextSpan::new(
+            "a very very very very very very very very very very long line",
+        ))
+        .child(WidgetSpan::new(7));
+    let ui = Text::rich(span)
+        .style(style)
+        .text_direction(TextDirection::Ltr)
+        .max_lines(Some(1))
+        .overflow(TextOverflow::Ellipsis)
+        .inline_child(7, child);
+    let mut tree = WidgetTree::with_text_engine(engine);
+    tree.mount(Widget::from(ui).with_key(key.clone())).unwrap();
+    tree.layout(viewport()).unwrap();
+    let widget = tree.element_with_key(&widget_key).unwrap();
+    let text = tree.element_with_key(&key).unwrap();
+    assert_eq!(tree.element_layout_size(widget), Some(Size::new(20., 40.)));
+    let frame = tree.paint();
+    assert!(
+        frame
+            .commands()
+            .iter()
+            .any(|op| matches!(op, PaintCommand::GlyphRun { .. }))
+    );
+    assert!(
+        frame
+            .commands()
+            .iter()
+            .all(|op| !matches!(op, PaintCommand::GlyphRun { color, .. } if *color == red))
+    );
+    for point in [Offset::new(400., 300.), Offset::new(3., 3.)] {
+        assert_eq!(tree.hit_test(point), tree.render_id(text));
+    }
+}

@@ -18,3 +18,22 @@ are in `crates/incular-widgets/tests/flutter350_text_style_sources.rs`.
 
 The paired tests and 40 focused retained paragraph, inline box and text
 height regressions passed.
+
+## Ambient rich Text
+
+- `widgets/text_test.dart:101`: `Text::rich` applies the three scoped
+  spacing overrides to the outer style and the span style. The line
+  height override updates its strut from 0.9 to 2.0. Removing the scope
+  removes the overrides and restores the strut to 0.9. Raw RichText
+  continues using its explicit settings.
+- `widgets/text_test.dart:263`: the mixed plain, italic and bold spans
+  inherit the 20 px parent size without losing their font styles. The
+  emitted glyph runs draw at the inherited size.
+- `widgets/text_test.dart:293,322`: the original long phrase, one-line
+  ellipsis, and 20×40 RTL inline widget mount without failure. The
+  truncated child still has valid layout; it paints no glyphs and the
+  original tap cannot hit it through the paragraph.
+
+All four originals passed. The style-source target and 41 adjacent
+native geometry, scaling and inline-box cases passed with pinned fonts.
+Inline child scaling at non-unit factors is a separate comparison.
