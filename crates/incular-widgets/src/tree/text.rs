@@ -1750,9 +1750,14 @@ impl WidgetTree {
     /// `SelectionContainer.disabled` or outside any area is not.
     #[must_use]
     pub fn is_selection_label(&self, id: ElementId) -> bool {
-        match self.elements.get(id.0).map(|element| element.widget.kind()) {
-            Some(WidgetKind::SelectableText { .. }) => true,
-            Some(WidgetKind::Text { text, .. }) if !text.is_empty() => {
+        let Some(entry) = self.elements.get(id.0) else {
+            return false;
+        };
+        match entry.widget.kind() {
+            WidgetKind::SelectableText { .. } => true,
+            WidgetKind::Text { text, .. }
+                if !text.is_empty() && !owns_only_inline_selection_children(&entry.widget) =>
+            {
                 let mut current = id;
                 while let Some(parent) = self.parent(current) {
                     if let Some(policy) = self.selection_boundary_policy(parent) {
@@ -2445,13 +2450,24 @@ impl WidgetTree {
         Some(Cow::Owned(result))
     }
 
+    fn push_visible_inline_selection_children(&self, element: &Element, work: &mut Vec<ElementId>) {
+        let visible = self.renders.get(element.render.0).and_then(|render| render.inline_visible_children());
+        work.extend(element.children.iter().rev().copied().filter(|child| {
+            visible.is_none_or(|visible| {
+                self.elements.get(child.0).is_some_and(|entry| visible.contains(&entry.render))
+            })
+        }));
+    }
+
     fn append_inline_selection_content(&self, child: ElementId, owner: ElementId, out: &mut String) {
         let mut work = vec![child];
         while let Some(current) = work.pop() {
             let Some(element) = self.elements.get(current.0) else {
                 continue;
             };
-            if let Some(text) = self.selectable_text_value(current) {
+            if owns_only_inline_selection_children(&element.widget) {
+                self.push_visible_inline_selection_children(element, &mut work);
+            } else if let Some(text) = self.selectable_text_value(current) {
                 if self.selection_area_ancestor(current) == Some(owner)
                     && let Some(content) = self.selection_fragment(current, TextRange::new(0, text.len()))
                 {
@@ -2486,6 +2502,9 @@ impl WidgetTree {
                 continue;
             };
             match element.widget.kind() {
+                WidgetKind::Text { .. } if owns_only_inline_selection_children(&element.widget) => {
+                    self.push_visible_inline_selection_children(element, &mut work);
+                }
                 WidgetKind::SelectableText { text, .. } | WidgetKind::Text { text, .. } => {
                     if !text.is_empty() {
                         direct.push(id);
@@ -2594,6 +2613,9 @@ impl WidgetTree {
                 continue;
             };
             match element.widget.kind() {
+                WidgetKind::Text { .. } if owns_only_inline_selection_children(&element.widget) => {
+                    self.push_visible_inline_selection_children(element, &mut work);
+                }
                 WidgetKind::SelectableText { text, .. } | WidgetKind::Text { text, .. } => {
                     if !text.is_empty() {
                         entries.push(current);
@@ -4812,4 +4834,12 @@ fn selectable_paragraph_boundary(
         boundary.leading_at(text, leading_pos).unwrap_or(0),
         boundary.trailing_at(text, byte as isize).unwrap_or(text.len()),
     )
+}
+
+// A wrapper of only WidgetSpans has no text of its own for the region to
+// register. Each visible, enabled inline child owns its actual content.
+fn owns_only_inline_selection_children(widget: &Widget) -> bool {
+    matches!(widget.kind(),
+        WidgetKind::Text { text, inline: Some(_), .. }
+            if text.chars().all(|ch| ch == '\u{fffc}'))
 }

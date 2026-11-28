@@ -849,3 +849,50 @@ fn triple_click_drag_crosses_widgets_and_retains_direction_on_return_to_origin()
         check(&scene, *anchor, *extent);
     }
 }
+
+#[test]
+fn triple_click_within_a_widget_span_selects_its_nested_paragraphs() {
+    use incular_config::MainAxisSize;
+    use incular_widgets::{Column, SelectedContentRange};
+
+    let children = Column::new(
+        [
+            ("a", "Text widget A."),
+            ("b", "Text widget B."),
+            ("c", "Text widget C."),
+            ("d", "Text widget D."),
+            ("e", "Text widget E."),
+        ]
+        .map(|(key, text)| Widget::from(Text::new(text)).with_key(key)),
+    )
+    .main_axis_size(MainAxisSize::Min);
+    let rich = RichParagraph::new(RichText::new(TextSpan::empty().child(WidgetSpan::new(1))))
+        .child(1, children);
+    let mut scene = ParagraphScene::new(TextShortcutPlatform::Linux, rich);
+    let start = scene.offset_of("c", 2);
+    scene.finish_click(start);
+    scene.finish_click(start);
+    scene.mouse(PointerPhase::Down, start);
+    assert_eq!(scene.controller.selected_text(), "Text widget C.");
+    assert_eq!(
+        scene.controller.selection().range,
+        Some(SelectedContentRange::new(28, 42))
+    );
+    scene.mouse(PointerPhase::Move, scene.offset_of("c", 7));
+    assert_eq!(scene.controller.selected_text(), "Text widget C.");
+    let end = scene.offset_of("e", 5);
+    scene.mouse(PointerPhase::Move, end);
+    assert_eq!(
+        scene.controller.selected_text(),
+        "Text widget C.Text widget D.Text widget E."
+    );
+    assert_eq!(
+        scene.controller.selection().range,
+        Some(SelectedContentRange::new(28, 70))
+    );
+    scene.mouse(PointerPhase::Up, end);
+    assert_eq!(
+        scene.controller.selected_text(),
+        "Text widget C.Text widget D.Text widget E."
+    );
+}
