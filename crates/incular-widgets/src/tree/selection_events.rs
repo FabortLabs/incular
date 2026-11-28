@@ -29,6 +29,57 @@ impl WidgetTree {
         self.dispatch_selection_in_paragraph_range(paragraph, bounds, event)
     }
 
+    /// Attaches optional composited handle links to one mounted selectable
+    /// fragment. Both links are independent and add no visible decoration.
+    /// Returns false when the target or fragment is not registered. Passing
+    /// no links removes the binding.
+    pub fn set_paragraph_fragment_handle_links(
+        &mut self,
+        paragraph: ElementId,
+        fragment: usize,
+        start: Option<incular_rendering::LayerLink>,
+        end: Option<incular_rendering::LayerLink>,
+    ) -> bool {
+        use crate::render_object::{ParagraphHandleBinding, RenderFeatureState};
+
+        let Some((render, range)) = (|| {
+            self.selection_area_ancestor(paragraph)?;
+            let render = self.render_id(paragraph)?;
+            let len = self.selectable_text_value(paragraph)?.len();
+            let range = self.paragraph_fragment_ranges(render, len).nth(fragment)?;
+            Some((render, range))
+        })() else {
+            return false;
+        };
+        let Some(node) = self.renders.get_mut(render.0) else {
+            return false;
+        };
+        let RenderFeatureState::Text(state) = &mut node.object.feature else {
+            return false;
+        };
+        let links = [start, end];
+        let previous = state.paragraph_handle_bindings().map_or(&[][..], |bindings| bindings.as_slice());
+        let index = previous.iter().position(|binding| binding.range == range);
+        if index.is_some_and(|index| previous[index].links == links)
+            || (index.is_none() && links == [None, None])
+        {
+            return true;
+        }
+        let mut bindings = previous.to_vec();
+        match (index, links == [None, None]) {
+            (Some(index), true) => { bindings.remove(index); }
+            (Some(index), false) => bindings[index].links = links,
+            (None, false) => {
+                bindings.push(ParagraphHandleBinding { range, links });
+                bindings.sort_by_key(|binding| binding.range.start);
+            }
+            (None, true) => unreachable!(),
+        }
+        state.set_paragraph_handle_bindings((!bindings.is_empty()).then(|| Rc::new(bindings)));
+        self.mark_render_paint(render);
+        true
+    }
+
     pub(super) fn paragraph_fragment_ranges(
         &self,
         render: RenderObjectId,

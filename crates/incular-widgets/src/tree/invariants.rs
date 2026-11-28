@@ -650,7 +650,8 @@ impl WidgetTree {
                     Some(id),
                 ));
             }
-            for layer in render.object.layers.owned_ids().into_iter().flatten() {
+            let layers = &render.object.layers;
+            for layer in layers.owned_ids().into_iter().flatten().chain(layers.paragraph_handle_layer_ids()) {
                 if !self.compositor.contains(layer) {
                     return Err(Self::invariant_error(
                         InvariantCategory::Compositor,

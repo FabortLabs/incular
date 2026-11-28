@@ -1173,3 +1173,190 @@ fn paragraph_overflow_clips_inline_paint_only_when_needed_on_the_retained_render
         assert!(saw_inline && saw_glyphs, "{overflow:?} at height {height}");
     }
 }
+
+#[test]
+fn raw_paragraph_selection_leaders_follow_both_glyph_endpoints_after_the_fade() {
+    use incular_core::Color;
+    use incular_rendering::{LayerKind, LayerLink, PaintCommand};
+    use incular_text::TextOverflow;
+    use incular_widgets::{SelectionEvent, Text};
+
+    let Some((style, engine)) = flutter_test_style() else {
+        return;
+    };
+    let selection_color = Color::from_argb32(0xaf6694e8);
+    let key = GlobalKey::new();
+    let controller = SelectionAreaController::new();
+    let build = |text, overflow| {
+        let paragraph = Widget::from(
+            Text::new(text)
+                .style(style.clone().font_size(14.))
+                .text_direction(TextDirection::Ltr)
+                .max_lines(Some(3))
+                .selection_color(selection_color)
+                .overflow(overflow),
+        )
+        .with_key(key);
+        Widget::selection_area(controller.clone(), paragraph)
+    };
+    let mut tree = WidgetTree::with_text_engine(engine);
+    let root = tree.mount(build("a\na\na\na", TextOverflow::Fade)).unwrap();
+    let bounds = Constraints::loose(Size::new(100., 600.));
+    tree.layout(bounds).unwrap();
+    let paragraph = tree.element_with_key(&key.into()).unwrap();
+    let start = LayerLink::new();
+    let end = LayerLink::new();
+    assert!(!tree.set_paragraph_fragment_handle_links(paragraph, 1, Some(start.clone()), None));
+    assert!(tree.set_paragraph_fragment_handle_links(
+        paragraph,
+        0,
+        Some(start.clone()),
+        Some(end.clone())
+    ));
+    tree.dispatch_paragraph_fragment_selection_event(paragraph, 0, SelectionEvent::SelectAll)
+        .unwrap();
+
+    let painted = tree.paint();
+    let commands = painted.commands();
+    let mask = commands
+        .iter()
+        .position(|op| matches!(op, PaintCommand::PushShaderMask { .. }))
+        .unwrap();
+    let end_mask = mask
+        + commands[mask..]
+            .iter()
+            .position(|op| matches!(op, PaintCommand::PopEffect))
+            .unwrap();
+    assert!(
+        commands[..mask]
+            .iter()
+            .any(|op| matches!(op, PaintCommand::Rect { color, .. } if *color == selection_color))
+    );
+    assert!(
+        !commands[mask..]
+            .iter()
+            .any(|op| matches!(op, PaintCommand::Rect { color, .. } if *color == selection_color))
+    );
+    assert!(
+        commands[mask..end_mask]
+            .iter()
+            .any(|op| matches!(op, PaintCommand::GlyphRun { .. }))
+    );
+
+    let layers = tree.compositor_layers();
+    let mut pending = vec![layers.root().unwrap()];
+    let mut matching = None;
+    while let Some(id) = pending.pop() {
+        let (_, children) = layers.layer(id).unwrap();
+        let child_kinds = children
+            .iter()
+            .map(|id| layers.layer(*id).unwrap().0)
+            .collect::<Vec<_>>();
+        if child_kinds
+            .iter()
+            .any(|layer| matches!(layer, LayerKind::Leader { .. }))
+        {
+            assert!(matching.replace(child_kinds).is_none());
+        }
+        pending.extend(children);
+    }
+    let kinds = matching.expect("the raw paragraph has actual leader children");
+    let [
+        LayerKind::Picture { .. },
+        LayerKind::ShaderMask { .. },
+        LayerKind::Leader { link: first, .. },
+        LayerKind::Leader { link: last, .. },
+    ] = kinds.as_slice()
+    else {
+        panic!("paragraph children must be highlight, faded glyphs, and then its two leaders");
+    };
+    assert_eq!((first, last), (&start, &end));
+    assert_eq!(
+        layers
+            .leader_placement(&start)
+            .unwrap()
+            .0
+            .transform_point(Offset::ZERO),
+        Offset::new(0., 14.),
+    );
+    assert_eq!(
+        layers
+            .leader_placement(&end)
+            .unwrap()
+            .0
+            .transform_point(Offset::ZERO),
+        Offset::new(14., 42.),
+    );
+    tree.dispatch_paragraph_fragment_selection_event(paragraph, 0, SelectionEvent::Clear)
+        .unwrap();
+    let _ = tree.paint();
+    assert!(!start.is_linked() && !end.is_linked());
+
+    tree.dispatch_paragraph_fragment_selection_event(paragraph, 0, SelectionEvent::SelectAll)
+        .unwrap();
+    let _ = tree.paint();
+    assert!(start.is_linked() && end.is_linked());
+    tree.update(root, build("new source", TextOverflow::Clip))
+        .unwrap();
+    tree.layout(bounds).unwrap();
+    let _ = tree.paint();
+    assert!(
+        !start.is_linked() && !end.is_linked(),
+        "replacing the source retires the old fragment"
+    );
+}
+
+#[test]
+fn paragraph_linking_one_fragment_does_not_publish_an_unselected_sibling() {
+    use incular_rendering::LayerLink;
+    use incular_widgets::{RichParagraph, SelectionEvent, SizedBox, WidgetSpan};
+
+    let Some((style, engine)) = flutter_test_style() else {
+        return;
+    };
+    let span = TextSpan::new("AA")
+        .style(style.font_size(14.))
+        .child(WidgetSpan::new(9))
+        .child(TextSpan::new("BB"));
+    let key = GlobalKey::new();
+    let paragraph = Widget::from(
+        RichParagraph::new(RichText::new(span)).child(9, SizedBox::new().width(7.).height(14.)),
+    )
+    .with_key(key);
+    let mut tree = WidgetTree::with_text_engine(engine);
+    tree.mount(
+        Directionality::new(
+            TextDirection::Ltr,
+            Widget::selection_area(SelectionAreaController::new(), paragraph),
+        )
+        .into(),
+    )
+    .unwrap();
+    tree.layout(Constraints::loose(Size::new(100., 600.)))
+        .unwrap();
+    let paragraph = tree.element_with_key(&key.into()).unwrap();
+    assert_eq!(
+        tree.paragraph_selection_fragments(paragraph),
+        Some(vec![TextRange::new(0, 2), TextRange::new(5, 7)]),
+    );
+    let first = LayerLink::new();
+    let second = LayerLink::new();
+    assert!(tree.set_paragraph_fragment_handle_links(paragraph, 0, Some(first.clone()), None));
+    assert!(tree.set_paragraph_fragment_handle_links(paragraph, 1, None, Some(second.clone())));
+    let _ = tree.paint();
+    assert!(!first.is_linked() && !second.is_linked());
+
+    for (fragment, expected) in [(0, [true, false]), (1, [false, true])] {
+        tree.dispatch_paragraph_fragment_selection_event(
+            paragraph,
+            fragment,
+            SelectionEvent::SelectAll,
+        )
+        .unwrap();
+        let _ = tree.paint();
+        assert_eq!([first.is_linked(), second.is_linked()], expected);
+    }
+    assert!(tree.set_paragraph_fragment_handle_links(paragraph, 1, None, None));
+    let _ = tree.paint();
+    assert!(!first.is_linked() && !second.is_linked());
+}

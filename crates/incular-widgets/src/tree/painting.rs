@@ -1297,6 +1297,70 @@ impl WidgetTree {
         }
     }
 
+    fn update_paragraph_handle_leaders(&mut self, id: RenderObjectId) {
+        use crate::render_object::RenderFeatureState;
+        use incular_text::{TextAffinity, TextSelection};
+
+        let node = self.render_live(id, "paragraph remains live during paint");
+        let RenderFeatureState::Text(state) = &node.object.feature else {
+            return;
+        };
+        let bindings = state.paragraph_handle_bindings().cloned();
+        if bindings.is_none() && node.object.layers.paragraph_handle_layer_ids().next().is_none() {
+            return;
+        }
+        let Some(element) = self.element_for_render(id) else {
+            return;
+        };
+        let selections = self.retained_paragraph_selections(element);
+        let logical_edges = self.selection_area_ancestor(element)
+            .and_then(|area| self.static_selections.get(&area).copied());
+        let mut endpoints = Vec::new();
+        for binding in bindings.as_deref().into_iter().flatten() {
+            let range = binding.range;
+            let Some(selection) = selections.iter().find_map(|selection| {
+                if selection.is_collapsed() {
+                    (range.start..=range.end).contains(&selection.extent).then_some(*selection)
+                } else {
+                    let intersection = super::text::intersect_paragraph_selection(
+                        range,
+                        TextRange::new(selection.start(), selection.end()),
+                    )?;
+                    Some(if selection.base <= selection.extent {
+                        TextSelection::new(intersection.start, intersection.end)
+                    } else {
+                        TextSelection::new(intersection.end, intersection.start)
+                    })
+                }
+            }) else {
+                continue;
+            };
+            let fallbacks = if selection.base <= selection.extent {
+                [TextAffinity::Downstream, TextAffinity::Upstream]
+            } else {
+                [TextAffinity::Upstream, TextAffinity::Downstream]
+            };
+            for (index, (link, byte)) in binding.links.iter()
+                .zip([selection.base, selection.extent]).enumerate()
+            {
+                let Some(link) = link else { continue; };
+                let affinity = logical_edges
+                    .and_then(|edges| {
+                        let point = if index == 0 || selection.is_collapsed() { edges.anchor } else { edges.extent };
+                        (point.element == element && point.byte == byte).then_some(point.affinity)
+                    })
+                    .unwrap_or(fallbacks[if selection.is_collapsed() { 0 } else { index }]);
+                if let Some((point, height)) = self.paragraph_caret_metrics(element, byte, affinity, 0.) {
+                    endpoints.push((link.clone(), point + Offset::new(0., height)));
+                }
+            }
+        }
+        let node = self.renders.get_mut(id.0).expect("paragraph remains live during painting");
+        if node.object.layers.update_paragraph_handle_leaders(&mut self.compositor, endpoints) {
+            self.sync_render_children(element);
+        }
+    }
+
     fn repaint_pictures(&mut self, id: RenderObjectId) {
         let node = self.render_live(id, "retained render must remain live");
         let (kind, size) = (node.object.shared_kind(), node.size);
@@ -1351,8 +1415,10 @@ impl WidgetTree {
             self.compositor
                 .update_picture_if_changed(layer, &picture, bounds);
         }
-        if let RenderKind::TextField(field) = &*kind {
-            self.update_editable_handle_leaders(id, field, size);
+        match &*kind {
+            RenderKind::TextField(field) => self.update_editable_handle_leaders(id, field, size),
+            RenderKind::Text { .. } => self.update_paragraph_handle_leaders(id),
+            _ => {}
         }
         #[cfg(debug_assertions)]
         if matches!(&*kind, RenderKind::Image { .. }) {

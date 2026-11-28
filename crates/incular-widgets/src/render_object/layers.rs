@@ -285,6 +285,7 @@ pub(crate) enum LayerAttachment {
         shadow: Option<LayerId>,
         fade: Option<Rc<ParagraphFadeLayers>>,
         clip: Option<LayerId>,
+        handle_leaders: Option<Rc<Vec<(incular_rendering::LayerLink, LayerId)>>>,
     },
     Editable {
         handles: [Option<LayerId>; 2],
@@ -518,6 +519,7 @@ impl RenderLayers {
                     .map(|shadow| compositor.create_drop_shadow(text_shadow_effect(shadow))),
                 fade: None,
                 clip: None,
+                handle_leaders: None,
             },
             WidgetKind::TextField(_) => {
                 compositor.set_children(root, picture.into_iter().collect());
@@ -675,7 +677,7 @@ impl RenderLayers {
     }
 
     pub(crate) fn owned_ids(&self) -> [Option<LayerId>; 6] {
-        if let LayerAttachment::Paragraph { shadow, ref fade, clip } = self.attachment {
+        if let LayerAttachment::Paragraph { shadow, ref fade, clip, .. } = self.attachment {
             return [
                 Some(self.root),
                 self.picture,
@@ -798,7 +800,10 @@ impl RenderLayers {
                 compositor.remove(content);
                 compositor.remove(clip);
             }
-            LayerAttachment::Paragraph { shadow, fade, clip } => {
+            LayerAttachment::Paragraph { shadow, fade, clip, handle_leaders } => {
+                for (_, handle) in handle_leaders.as_deref().into_iter().flatten() {
+                    compositor.remove(*handle);
+                }
                 if let Some(clip) = clip {
                     compositor.remove(clip);
                 }
@@ -886,6 +891,51 @@ impl RenderLayers {
             }
         }
         reconnect
+    }
+
+    pub(crate) fn paragraph_handle_layer_ids(&self) -> impl Iterator<Item = LayerId> + '_ {
+        let handles = match &self.attachment {
+            LayerAttachment::Paragraph { handle_leaders, .. } => handle_leaders.as_deref(),
+            _ => None,
+        };
+        handles.into_iter().flatten().map(|(_, layer)| *layer)
+    }
+
+    pub(crate) fn update_paragraph_handle_leaders(
+        &mut self,
+        compositor: &mut LayerTree,
+        endpoints: Vec<(incular_rendering::LayerLink, Offset)>,
+    ) -> bool {
+        let LayerAttachment::Paragraph { handle_leaders, .. } = &mut self.attachment else {
+            return false;
+        };
+        let previous = handle_leaders.as_deref().map_or(&[][..], Vec::as_slice);
+        if previous.len() == endpoints.len()
+            && previous.iter().zip(&endpoints).all(|((old, _), (link, _))| old == link)
+        {
+            for ((_, id), (_, offset)) in previous.iter().zip(endpoints) {
+                compositor.update_leader_offset(*id, offset);
+            }
+            return false;
+        }
+        let mut previous = handle_leaders.take().map_or_else(Vec::new, Rc::unwrap_or_clone);
+        let mut next = Vec::with_capacity(endpoints.len());
+        for (link, offset) in endpoints {
+            let id = match previous.iter().position(|(old, _)| *old == link) {
+                Some(index) => {
+                    let (_, id) = previous.swap_remove(index);
+                    compositor.update_leader_offset(id, offset);
+                    id
+                }
+                None => compositor.create_leader_at(link.clone(), Size::ZERO, offset),
+            };
+            next.push((link, id));
+        }
+        for (_, id) in previous {
+            compositor.remove(id);
+        }
+        *handle_leaders = (!next.is_empty()).then(|| Rc::new(next));
+        true
     }
 
     pub(crate) fn paragraph_selection_picture(&self) -> Option<LayerId> {
@@ -1221,11 +1271,19 @@ impl RenderLayers {
             if let LayerAttachment::Paragraph { fade: Some(fade), .. } = &self.attachment {
                 compositor.set_children(fade.clip, layers);
                 compositor.set_children(fade.mask, vec![fade.clip]);
-                compositor.set_children(self.root, vec![fade.selection, fade.mask]);
+                compositor.set_children(
+                    self.root,
+                    [fade.selection, fade.mask].into_iter()
+                        .chain(self.paragraph_handle_layer_ids()).collect(),
+                );
             } else if let LayerAttachment::Paragraph { clip: Some(clip), .. } = &self.attachment {
                 compositor.set_children(*clip, layers);
-                compositor.set_children(self.root, vec![*clip]);
+                compositor.set_children(
+                    self.root,
+                    std::iter::once(*clip).chain(self.paragraph_handle_layer_ids()).collect(),
+                );
             } else {
+                layers.extend(self.paragraph_handle_layer_ids());
                 compositor.set_children(self.root, layers);
             }
             return;

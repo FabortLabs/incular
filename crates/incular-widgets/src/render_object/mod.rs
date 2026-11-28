@@ -66,14 +66,54 @@ impl Default for RenderButtonState {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ParagraphHandleBinding {
+    pub(crate) range: TextRange,
+    pub(crate) links: [Option<incular_rendering::LayerLink>; 2],
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RenderTextState {
     pub(crate) layout: Option<Arc<TextLayout>>,
     /// Width available for position-only alignment updates, when the box
     /// is width-constrained and there are no inline child offsets to move.
     pub(crate) fixed_alignment_width: Option<f32>,
+    paragraph_extras: Option<Box<RenderParagraphExtras>>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct RenderParagraphExtras {
     /// Set only when a rich paragraph omitted one or more inline children.
     inline_visible_children: Option<Box<[RenderObjectId]>>,
+    handle_bindings: Option<Rc<Vec<ParagraphHandleBinding>>>,
+}
+
+impl RenderTextState {
+    pub(crate) fn paragraph_handle_bindings(&self) -> Option<&Rc<Vec<ParagraphHandleBinding>>> {
+        self.paragraph_extras.as_ref()?.handle_bindings.as_ref()
+    }
+
+    pub(crate) fn set_paragraph_handle_bindings(&mut self, value: Option<Rc<Vec<ParagraphHandleBinding>>>) {
+        if value.is_some() {
+            self.paragraph_extras.get_or_insert_with(Default::default).handle_bindings = value;
+        } else if let Some(extra) = &mut self.paragraph_extras {
+            extra.handle_bindings = None;
+            if extra.inline_visible_children.is_none() {
+                self.paragraph_extras = None;
+            }
+        }
+    }
+
+    fn set_inline_visible_children(&mut self, value: Option<Box<[RenderObjectId]>>) {
+        if value.is_some() {
+            self.paragraph_extras.get_or_insert_with(Default::default).inline_visible_children = value;
+        } else if let Some(extra) = &mut self.paragraph_extras {
+            extra.inline_visible_children = None;
+            if extra.handle_bindings.is_none() {
+                self.paragraph_extras = None;
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -474,6 +514,18 @@ impl RenderObjectPayload {
     /// Replace declarative configuration while preserving local retained state
     /// only when the render kind owns the same feature-state family.
     pub(crate) fn replace_kind(&mut self, kind: RenderKind) {
+        if let RenderFeatureState::Text(state) = &mut self.feature
+            && state.paragraph_handle_bindings().is_some()
+            && let (
+                RenderKind::Text { text: old, .. },
+                RenderKind::Text { text: new, .. },
+            ) = (self.kind.as_ref(), &kind)
+            && old != new
+        {
+            // A text replacement retires the old selectable fragments;
+            // paint will detach any leader layers they used to publish.
+            state.set_paragraph_handle_bindings(None);
+        }
         self.feature.reconcile_for_kind(&kind);
         self.kind = Rc::new(kind);
     }
@@ -629,14 +681,14 @@ impl RenderNode {
 
     pub(crate) fn inline_visible_children(&self) -> Option<&[RenderObjectId]> {
         match &self.object.feature {
-            RenderFeatureState::Text(state) => state.inline_visible_children.as_deref(),
+            RenderFeatureState::Text(state) => state.paragraph_extras.as_ref()?.inline_visible_children.as_deref(),
             _ => None,
         }
     }
 
     pub(crate) fn set_inline_visible_children(&mut self, visible: Option<Box<[RenderObjectId]>>) {
         if let RenderFeatureState::Text(state) = &mut self.object.feature {
-            state.inline_visible_children = visible;
+            state.set_inline_visible_children(visible);
         }
     }
 

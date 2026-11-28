@@ -20,10 +20,10 @@ shadows when relevant, and retained inline widget draws.
 
 The exact :1106 selection test also passed in Flutter. Native
 records the selected range below and outside the fade mask,
-even when inline content is inside it. The Flutter original
-also inspects two handle-leader layers. Their placement is not
-covered here, so :1106 remains partial. These are display-list
-assertions, not an Incular window screenshot or pixel golden.
+even when inline content is inside it. Below, both the real
+handle widgets and the fragment-level link operations are
+compared. These are retained scene assertions, not an Incular
+window screenshot or pixel golden.
 
 All 42 focused native paragraph, inline span, shader, and text
 shadow tests passed with the pinned font fixture.
@@ -59,8 +59,19 @@ above it at the first and last rendered caret endpoints. The fixture
 checks the transformed rectangle drawn for each handle, not merely
 its existence in the widget tree. All 17 focused region tests passed.
 
-This closes the visible handle-order gap. The pinned original also
-explicitly pushes independent LeaderLayers from each selectable
-fragment; Incular's mounted handles come from its overlay portal, not
-the equivalent fragment-level LayerLink method. That API aspect is
-still partial and adds no registration credit.
+## Fragment-level link publication
+
+The raw :1106 API now pairs as well. A mounted selectable fragment
+can attach independent start and end LayerLinks. Its actual retained
+child sequence is the selection picture, masked glyphs, and then
+two LeaderLayers in link order. These layers do not add decoration.
+The pinned authored `paragraph_fragment_handle_links_test.dart`
+and the native regression both see (0, 14) and (14, 42) for the
+two links of the original three-visible-line fixture. Clearing
+selection drops their placements; selecting again republishes them;
+replacing the source retires the original fragment's bindings.
+A separate native inline-span control moves between two fragments
+without publishing unselected or explicitly unbound endpoints.
+
+The optional bindings are packed with the other rich-paragraph
+state, preserving the existing render-state size budget.
