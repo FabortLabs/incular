@@ -297,3 +297,63 @@ fn image_recording_notifies_only_the_captured_subtree_in_paint_order() {
     assert!(frame.shares_buffer(&next));
     assert_eq!(seen.take(), [window, boundary, picture, sibling]);
 }
+
+#[test]
+fn a_composition_callback_cannot_reenter_layer_mutation() {
+    let (tree, [root, first, second, observed]) = layer_tree();
+    let tree = Rc::new(RefCell::new(tree));
+    let weak_tree = Rc::downgrade(&tree);
+    let count = Rc::new(Cell::new(0));
+    let completed = count.clone();
+    let _observer = tree
+        .borrow_mut()
+        .add_composition_callback(observed, move |layer| {
+            assert_eq!(layer, observed);
+            let tree = weak_tree.upgrade().unwrap();
+            // Equivalent native write routes: remove/dispose, dirty/republish,
+            // reparent, clear the current attachment, or replace properties.
+            type Mutation = fn(&mut LayerTree, LayerId, LayerId, LayerId);
+            let mutations: [Mutation; 7] = [
+                |tree, layer, _, _| {
+                    tree.remove(layer);
+                },
+                |tree, _, _, _| {
+                    tree.detach_root();
+                },
+                |tree, _, _, _| {
+                    let _ = tree.flatten();
+                },
+                |tree, layer, first, _| {
+                    tree.set_children(first, vec![layer]);
+                },
+                |tree, layer, _, second| {
+                    tree.set_children(layer, vec![second]);
+                },
+                |tree, layer, _, _| {
+                    tree.set_root(layer);
+                },
+                |tree, layer, _, _| {
+                    tree.update_transform(layer, Transform::translation(Offset::new(7., 0.)));
+                },
+            ];
+            for mutate in mutations {
+                let attempted = tree.try_borrow_mut().map(|mut tree| {
+                    mutate(&mut tree, observed, first, second);
+                });
+                assert!(
+                    attempted.is_err(),
+                    "a callback must not acquire a mutable tree"
+                );
+            }
+            completed.set(completed.get() + 1);
+        })
+        .unwrap();
+
+    assert_eq!(count.get(), 0);
+    let normal = tree.borrow_mut().flatten();
+    assert_eq!(count.get(), 1);
+    assert_eq!(tree.borrow().layer(root).unwrap().1, [first, second]);
+    assert_eq!(tree.borrow().layer(first).unwrap().1, [observed]);
+    assert!(normal.shares_buffer(&tree.borrow_mut().flatten()));
+    assert_eq!(count.get(), 2);
+}
