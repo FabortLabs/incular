@@ -15,3 +15,19 @@ hashes are stable for an unchanged style and distinguish the two font
 fallbacks and two leading distributions in the original. Signed zero
 and a different debug label do not change the hash of an equal style.
 The integer is produced by Rust's caller-provided hasher.
+
+## Nullable styles and control values
+
+The pinned `painting/text_style_test.dart:106` control passed. Its
+native counterpart verifies inheritance, nullable merge, explicit and
+omitted dimensions, exact diagnostic strings, weight clamping, and
+the resolved paragraph's alignment, height, color and weight inputs.
+The separate Dart engine TextStyle object equality has no paired
+native fixture, so the original remains a partial comparison.
+
+An authored pinned case provides the exact nullable behavior:
+font size and height switch at one half, but foreground, decoration
+and weight interpolate continuously. Background color follows the
+same null-to-color progression even on the leaving side. Incular now
+exposes these rules directly, using its native 8-bit color rounding.
+The authored Flutter case and eleven native style checks passed.

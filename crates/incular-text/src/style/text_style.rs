@@ -585,6 +585,12 @@ impl TextStyle {
         s
     }
 
+    /// Merging an absent style preserves this style unchanged.
+    #[must_use]
+    pub fn merge_optional(&self, other: Option<&Self>) -> Self {
+        other.map_or_else(|| self.clone(), |other| self.merge(other))
+    }
+
     /// Copies the style and applies the supplied builder updates. An explicit
     /// debug label in the update supersedes the automatically derived label.
     #[must_use]
@@ -867,6 +873,57 @@ impl TextStyle {
     }
 }
 
+impl TextStyle {
+    /// Interpolates nullable styles without treating a missing endpoint as a
+    /// real style. Unspecified dimensions stay absent until the midpoint.
+    #[must_use]
+    pub fn lerp_optional(a: Option<&Self>, b: Option<&Self>, t: f32) -> Option<Self> {
+        let (source, keep_fields, amount) = match (a, b) {
+            (None, None) => return None,
+            (Some(a), Some(b)) => return Some(a.lerp(b, t)),
+            (None, Some(b)) => (b, t >= 0.5, t),
+            (Some(a), None) => (a, t < 0.5, 1. - t),
+        };
+        let mut result = if keep_fields {
+            source.clone()
+        } else {
+            Self::new().inherit(source.inherit)
+        };
+        let fade = |color: Color, factor: f32| Color {
+            alpha: (f32::from(color.alpha) * factor.clamp(0., 1.)).round() as u8,
+            ..color
+        };
+        let explicit_color = source.foreground.is_none()
+            && (source.has_explicit_color || source.color != Color::WHITE);
+        if explicit_color {
+            result.color = fade(source.color, amount);
+            result.has_explicit_color = true;
+        }
+        // Flutter applies the same null-to-color progression to the
+        // background in both nullable branches.
+        result.background_color = source.background_color.map(|color| fade(color, t));
+        result.decoration_color = source.decoration_color.map(|color| fade(color, amount));
+        result.weight = FontWeight::NORMAL.lerp(&source.weight, amount);
+        result.has_explicit_weight =
+            source.has_explicit_weight || source.weight != FontWeight::NORMAL;
+        result.font_variations = lerp_font_variation_settings(
+            a.and_then(|style| style.font_variations.as_ref()),
+            b.and_then(|style| style.font_variations.as_ref()),
+            t,
+        );
+        result.debug_label = cfg!(debug_assertions).then(|| {
+            format!(
+                "lerp({} ⎯{t:.1}→ {})",
+                a.and_then(|style| style.debug_label.as_deref())
+                    .unwrap_or("unknown"),
+                b.and_then(|style| style.debug_label.as_deref())
+                    .unwrap_or("unknown"),
+            )
+        });
+        Some(result)
+    }
+}
+
 impl Lerp for TextStyle {
     fn lerp(&self, other: &Self, t: f32) -> Self {
         if std::ptr::eq(self, other) {
@@ -1079,14 +1136,31 @@ fn diagnostic_operation(label: &Option<String>, operation: &str) -> Option<Strin
         .map(|label| format!("({label}).{operation}"))
 }
 
+struct FlutterStyleColor(Color);
+
+impl fmt::Display for FlutterStyleColor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let scale = |channel| f64::from(channel) / 255.;
+        let color = self.0;
+        write!(
+            f,
+            "Color(alpha: {:.4}, red: {:.4}, green: {:.4}, blue: {:.4}, colorSpace: ColorSpace.sRGB)",
+            scale(color.alpha),
+            scale(color.red),
+            scale(color.green),
+            scale(color.blue),
+        )
+    }
+}
+
 impl fmt::Display for TextStyle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut properties = Vec::new();
         if self.has_explicit_color {
-            properties.push(format!("color: {:?}", self.color));
+            properties.push(format!("color: {}", FlutterStyleColor(self.color)));
         }
         if let Some(color) = self.background_color {
-            properties.push(format!("backgroundColor: {color:?}"));
+            properties.push(format!("backgroundColor: {}", FlutterStyleColor(color)));
         }
         if self.has_explicit_family {
             properties.push(format!("family: {}", self.family.name()));
@@ -1118,10 +1192,18 @@ impl fmt::Display for TextStyle {
             properties.push(format!("baseline: {baseline:?}"));
         }
         if let Some(height) = self.line_height {
-            properties.push(format!("height: {height:?}"));
+            properties.push(match height {
+                LineHeight::Normal => "height: 0.0x".to_owned(),
+                LineHeight::Multiplier(factor) => format!("height: {factor:?}x"),
+                LineHeight::Absolute(pixels) => format!("height: {pixels:?}px"),
+            });
         }
         if let Some(distribution) = self.leading_distribution {
-            properties.push(format!("leadingDistribution: {distribution:?}"));
+            let name = match distribution {
+                TextLeadingDistribution::Even => "even",
+                TextLeadingDistribution::Proportional => "proportional",
+            };
+            properties.push(format!("leadingDistribution: {name}"));
         }
         if let Some(locale) = &self.locale {
             properties.push(format!("locale: {locale}"));
