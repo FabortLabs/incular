@@ -968,12 +968,45 @@ impl ExtendSelectionByCharacterIntent {
     }
 }
 
+/// Moves the selection extent to the next word boundary in the requested
+/// logical direction, optionally collapsing it there.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct ExtendSelectionToNextWordBoundaryIntent {
+    pub forward: bool,
+    pub collapse_selection: bool,
+}
+
+impl ExtendSelectionToNextWordBoundaryIntent {
+    #[must_use]
+    pub const fn new(forward: bool, collapse_selection: bool) -> Self {
+        Self { forward, collapse_selection }
+    }
+}
+
+/// Moves the selection extent to a visual line boundary, optionally
+/// collapsing it there and allowing movement past a soft wrap.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct ExtendSelectionToLineBreakIntent {
+    pub forward: bool,
+    pub collapse_selection: bool,
+    pub continues_at_wrap: bool,
+}
+
+impl ExtendSelectionToLineBreakIntent {
+    #[must_use]
+    pub const fn new(forward: bool, collapse_selection: bool, continues_at_wrap: bool) -> Self {
+        Self { forward, collapse_selection, continues_at_wrap }
+    }
+}
+
 /// Built-in typed actions whose default implementation needs the runtime.
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RuntimeKeyIntent {
     DirectionalFocus(DirectionalFocusIntent),
     ExtendSelectionByCharacter(ExtendSelectionByCharacterIntent),
+    ExtendSelectionToLineBreak(ExtendSelectionToLineBreakIntent),
+    ExtendSelectionToNextWordBoundary(ExtendSelectionToNextWordBoundaryIntent),
 }
 
 /// A failure reported by a passive raw keyboard listener.

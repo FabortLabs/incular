@@ -20,3 +20,15 @@ a shell without a Flutter text host. The tests also retire the live
 messenger and verify the fallback returns. This checks framework
 routing on mounted editors, not a physical Apple keyboard or IME.
 The distinct cases with focus above an editor are not counted here.
+
+## Focus belongs to the ancestor, not the editor
+
+The contrasting pinned macOS registrations **334, 359, 384, 409, 434,
+482** also pass. The native fixture places real typed action scopes
+above the focus node and keeps the editor unfocused. Option+Left/Right
+now dispatches the default word-boundary command and Command+Left/Right
+the default line-break command. The callbacks verify exact direction,
+collapse, visual-wrap flags, and repeated Left/Left/Right/Right delivery
+without editing or focusing the child. A separate check explicitly
+rebinds both public intents and exercises their focused-editor fallback
+when there is no application action.

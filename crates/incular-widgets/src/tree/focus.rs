@@ -1662,12 +1662,20 @@ impl WidgetTree {
                 slot.get_or_insert(RuntimeKeyIntent::DirectionalFocus(*intent));
                 return Some(KeyEventResult::Handled);
             }
-            if *editing
-                && focused.is_some_and(|field| self.is_text_field(field))
-                && let Some(intent) = matched.downcast_command::<crate::ExtendSelectionByCharacterIntent>()
-            {
-                slot.get_or_insert(RuntimeKeyIntent::ExtendSelectionByCharacter(*intent));
-                return Some(KeyEventResult::Handled);
+            if *editing && focused.is_some_and(|field| self.is_text_field(field)) {
+                let text_intent = matched
+                    .downcast_command::<crate::ExtendSelectionByCharacterIntent>()
+                    .map(|intent| RuntimeKeyIntent::ExtendSelectionByCharacter(*intent))
+                    .or_else(|| matched
+                        .downcast_command::<crate::ExtendSelectionToNextWordBoundaryIntent>()
+                        .map(|intent| RuntimeKeyIntent::ExtendSelectionToNextWordBoundary(*intent)))
+                    .or_else(|| matched
+                        .downcast_command::<crate::ExtendSelectionToLineBreakIntent>()
+                        .map(|intent| RuntimeKeyIntent::ExtendSelectionToLineBreak(*intent)));
+                if let Some(intent) = text_intent {
+                    slot.get_or_insert(intent);
+                    return Some(KeyEventResult::Handled);
+                }
             }
         }
         callbacks

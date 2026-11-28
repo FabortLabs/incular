@@ -230,3 +230,141 @@ fn retiring_the_flutter_handler_restores_the_native_keyboard_fallback() {
     assert!(press(&runtime, Code::Backspace, PLAIN));
     assert_eq!(controller.text(), "dumm text");
 }
+
+fn check_mac_keys_with_focus_above(modifier: Modifiers, keys: &[Code]) {
+    use incular_widgets::{
+        ActionScope, Actions, ExtendSelectionToLineBreakIntent as Line,
+        ExtendSelectionToNextWordBoundaryIntent as Word,
+    };
+
+    let focus = FocusNode::new();
+    let editor = FocusNode::new();
+    let controller = TextEditingController::with_text("dummy text");
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let mut word = Actions::<Word>::typed();
+    let mut line = Actions::<Line>::typed();
+    for forward in [false, true] {
+        word.register(Word::new(forward, true), {
+            let log = log.clone();
+            move || log.borrow_mut().push((Modifiers::ALT, forward))
+        });
+        line.register(Line::new(forward, true, false), {
+            let log = log.clone();
+            move || log.borrow_mut().push((Modifiers::META, forward))
+        });
+    }
+    let view = Align::new(
+        Alignment::TOP_LEFT,
+        ActionScope::new(
+            Rc::new(word),
+            ActionScope::new(
+                Rc::new(line),
+                Focus::new(
+                    SizedBox::new().width(201.).height(200.).child(
+                        EditableText::new(controller.clone())
+                            .focus_node(editor.clone())
+                            .max_lines(None)
+                            .cursor_width(0.)
+                            .text_direction(TextDirection::Ltr),
+                    ),
+                )
+                .node(focus.clone()),
+            ),
+        ),
+    );
+    let runtime = Rc::new(RefCell::new(Runtime::new(view.into()).unwrap()));
+    let host = Host::new();
+    let _binding = FlutterTextInputBinding::install(&host.inbound, &runtime);
+    host.flush();
+    runtime
+        .borrow_mut()
+        .set_text_shortcut_platform(TextShortcutPlatform::MacOs);
+    frame(&mut runtime.borrow_mut());
+    focus.request_focus();
+    frame(&mut runtime.borrow_mut());
+    assert!(focus.has_primary_focus() && !editor.has_focus());
+    assert!(controller.selection_if_set().is_none());
+    for &code in keys {
+        let before = log.borrow().len();
+        assert!(press(&runtime, code, modifier));
+        assert_eq!(log.borrow().len(), before + 1);
+        assert_eq!(log.borrow()[before], (modifier, code == Code::ArrowRight));
+        assert!(focus.has_primary_focus() && !editor.has_focus());
+    }
+    assert!(controller.selection_if_set().is_none());
+    assert_eq!(controller.text(), "dummy text");
+}
+
+#[test]
+fn mac_word_chord_left_dispatches_the_default_intent_above_the_editor() {
+    check_mac_keys_with_focus_above(Modifiers::ALT, &[Code::ArrowLeft]);
+}
+
+#[test]
+fn mac_word_chord_right_dispatches_the_default_intent_above_the_editor() {
+    check_mac_keys_with_focus_above(Modifiers::ALT, &[Code::ArrowRight]);
+}
+
+#[test]
+fn mac_line_chord_left_dispatches_the_default_intent_above_the_editor() {
+    check_mac_keys_with_focus_above(Modifiers::META, &[Code::ArrowLeft]);
+}
+
+#[test]
+fn mac_line_chord_right_dispatches_the_default_intent_above_the_editor() {
+    check_mac_keys_with_focus_above(Modifiers::META, &[Code::ArrowRight]);
+}
+
+#[test]
+fn mac_default_actions_above_editable_keep_left_left_right_right_order() {
+    for modifier in [Modifiers::ALT, Modifiers::META] {
+        check_mac_keys_with_focus_above(
+            modifier,
+            &[
+                Code::ArrowLeft,
+                Code::ArrowLeft,
+                Code::ArrowRight,
+                Code::ArrowRight,
+            ],
+        );
+    }
+}
+
+#[test]
+fn explicitly_bound_word_and_line_intents_use_the_focused_editor_when_no_action_overrides() {
+    use incular_widgets::{
+        ExtendSelectionToLineBreakIntent as Line, ExtendSelectionToNextWordBoundaryIntent as Word,
+        FocusableActionDetector, LogicalShortcutKey, Shortcuts,
+    };
+    let mut word = Shortcuts::<Word>::typed();
+    word.bind_logical(
+        LogicalShortcutKey::new(KeyboardKey::Named(NamedKey::ArrowLeft), PLAIN),
+        Word::new(true, true),
+    );
+    let mut line = Shortcuts::<Line>::typed();
+    line.bind_logical(
+        LogicalShortcutKey::new(KeyboardKey::Named(NamedKey::ArrowRight), PLAIN),
+        Line::new(false, true, false),
+    );
+    let controller = TextEditingController::with_text("dummy text");
+    let editor = FocusNode::new();
+    let view = FocusableActionDetector::new(
+        FocusableActionDetector::new(
+            EditableText::new(controller.clone())
+                .focus_node(editor.clone())
+                .autofocus(true)
+                .text_direction(TextDirection::Ltr),
+        )
+        .shortcuts(Rc::new(word)),
+    )
+    .shortcuts(Rc::new(line));
+    let runtime = Rc::new(RefCell::new(Runtime::new(view.into()).unwrap()));
+    frame(&mut runtime.borrow_mut());
+    controller.set_selection(TextSelection::collapsed(5));
+    assert!(press(&runtime, Code::ArrowLeft, PLAIN));
+    assert_eq!(controller.selection(), TextSelection::collapsed(10));
+    assert!(press(&runtime, Code::ArrowRight, PLAIN));
+    assert_eq!(controller.selection(), TextSelection::collapsed(0));
+    assert!(editor.has_primary_focus());
+    assert_eq!(controller.text(), "dummy text");
+}

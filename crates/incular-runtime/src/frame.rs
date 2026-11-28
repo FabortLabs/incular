@@ -4836,7 +4836,23 @@ impl Runtime {
                 self.invoke_directional_focus(intent);
             }
             Some(incular_widgets::RuntimeKeyIntent::ExtendSelectionByCharacter(intent)) => {
-                self.run_focused_character_intent(intent);
+                self.run_focused_text_motion_intent(TextIntent::ExtendByCharacter {
+                    forward: intent.forward,
+                    collapse: intent.collapse_selection,
+                });
+            }
+            Some(incular_widgets::RuntimeKeyIntent::ExtendSelectionToNextWordBoundary(intent)) => {
+                self.run_focused_text_motion_intent(TextIntent::ExtendToNextWordBoundary {
+                    forward: intent.forward,
+                    collapse: intent.collapse_selection,
+                });
+            }
+            Some(incular_widgets::RuntimeKeyIntent::ExtendSelectionToLineBreak(intent)) => {
+                self.run_focused_text_motion_intent(TextIntent::ExtendToLineBreak {
+                    forward: intent.forward,
+                    collapse: intent.collapse_selection,
+                    continues_at_wrap: intent.continues_at_wrap,
+                });
             }
             None => {}
         }
@@ -4933,6 +4949,24 @@ impl Runtime {
             self.frame_requested |= handled;
             return handled;
         }
+        let intent =
+            crate::text_shortcuts::resolve(self.text_shortcut_platform, event.code, lock_modes);
+        // These are DefaultTextEditingShortcuts intents, not commands bound
+        // only on EditableText. With focus above an editor an application
+        // action can take them without moving or editing that field.
+        if let Some(focused) = self.focused.filter(|&id| !self.tree.is_text_field(id))
+            && let Some(intent @ (TextIntent::ExtendToNextWordBoundary { .. }
+                | TextIntent::ExtendToLineBreak { .. })) = intent
+        {
+            match self.override_text_motion_action(focused, intent) {
+                KeyEventResult::Handled => {
+                    self.frame_requested = true;
+                    return true;
+                }
+                KeyEventResult::SkipRemainingHandlers => return false,
+                KeyEventResult::Ignored => {}
+            }
+        }
         // Text fields keep arrows and paging for their own editing, so the
         // default focus and scroll shortcuts only serve other focus targets.
         if self.focused.is_none_or(|id| !self.tree.is_text_field(id))
@@ -4947,11 +4981,10 @@ impl Runtime {
         let Some(controller) = self.tree.text_controller(field) else {
             return false;
         };
-        // Flutter's default character-movement action is overridable from
-        // the focused context, whether the key binding is custom or built-in.
-        let intent = crate::text_shortcuts::resolve(self.text_shortcut_platform, event.code, lock_modes);
+        // Flutter's default movement actions are overridable from the focused
+        // context, whether the key binding is custom or built-in.
         if let Some(intent) = intent {
-            match self.override_character_action(field, intent) {
+            match self.override_text_motion_action(field, intent) {
                 KeyEventResult::Handled => {
                     self.frame_requested = true;
                     return true;
@@ -5329,7 +5362,7 @@ impl Runtime {
                 self.dismiss_transients(incular_widgets::TransientDismissReason::Escape);
             }
             SelectorIntent::Edit(intent) => {
-                let overridden = self.override_character_action(field, intent);
+                let overridden = self.override_text_motion_action(field, intent);
                 if overridden != KeyEventResult::Ignored {
                     self.frame_requested |= overridden == KeyEventResult::Handled;
                     return;

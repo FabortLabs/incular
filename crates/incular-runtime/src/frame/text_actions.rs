@@ -382,24 +382,27 @@ impl Runtime {
         true
     }
 
-    pub(super) fn override_character_action(
+    pub(super) fn override_text_motion_action(
         &self,
-        field: ElementId,
+        focused: ElementId,
         intent: TextIntent,
     ) -> incular_widgets::KeyEventResult {
-        let TextIntent::ExtendByCharacter { forward, collapse } = intent else {
-            return incular_widgets::KeyEventResult::Ignored;
+        use incular_widgets::{
+            ExtendSelectionByCharacterIntent, ExtendSelectionToLineBreakIntent,
+            ExtendSelectionToNextWordBoundaryIntent, KeyEventResult,
         };
-        self.tree.dispatch_default_keyboard_intent(
-            field,
-            incular_widgets::ExtendSelectionByCharacterIntent::new(forward, collapse),
-        )
+        match intent {
+            TextIntent::ExtendByCharacter { forward, collapse } => self.tree
+                .dispatch_default_keyboard_intent(focused, ExtendSelectionByCharacterIntent::new(forward, collapse)),
+            TextIntent::ExtendToNextWordBoundary { forward, collapse } => self.tree
+                .dispatch_default_keyboard_intent(focused, ExtendSelectionToNextWordBoundaryIntent::new(forward, collapse)),
+            TextIntent::ExtendToLineBreak { forward, collapse, continues_at_wrap } => self.tree
+                .dispatch_default_keyboard_intent(focused, ExtendSelectionToLineBreakIntent::new(forward, collapse, continues_at_wrap)),
+            _ => KeyEventResult::Ignored,
+        }
     }
 
-    pub(super) fn run_focused_character_intent(
-        &mut self,
-        intent: incular_widgets::ExtendSelectionByCharacterIntent,
-    ) {
+    pub(super) fn run_focused_text_motion_intent(&mut self, command: TextIntent) {
         let Some(field) = self.focused else {
             return;
         };
@@ -408,10 +411,6 @@ impl Runtime {
         };
         let previous = self.observed_editor_selection(field);
         let editable = self.tree.text_field_is_editable(field);
-        let command = TextIntent::ExtendByCharacter {
-            forward: intent.forward,
-            collapse: intent.collapse_selection,
-        };
         if self.run_text_shortcut_intent(field, &controller, command, editable).is_some() {
             self.report_editor_selection_delta(field, previous, SelectionChangedCause::Keyboard);
             self.hide_text_field_overlays(field);
