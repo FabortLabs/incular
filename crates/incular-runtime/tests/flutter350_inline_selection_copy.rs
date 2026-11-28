@@ -2002,3 +2002,62 @@ fn vertical_shift_selection_reuses_its_original_horizontal_baseline() {
         check(&scene, "second", 0, 2);
     }
 }
+
+#[test]
+fn keyboard_selection_callbacks_report_every_content_change_across_regions() {
+    use incular_config::TargetPlatform;
+    use incular_widgets::SelectedContent;
+    use std::{cell::RefCell, rc::Rc};
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    const FONT: &str = "FlutterTest keyboard selection callbacks";
+    incular_text::register_application_font_as(FONT, std::fs::read(font).unwrap());
+    let style = TextStyle::new().font_family(FONT).font_size(14.);
+    let mut scene = styled_keyboard_selection_scene(TargetPlatform::Linux, Some(&style));
+    let received = Rc::new(RefCell::new(Vec::<Option<SelectedContent>>::new()));
+    scene.controller.set_selection_changed_listener({
+        let received = Rc::clone(&received);
+        move |content| received.borrow_mut().push(content)
+    });
+    assert!(received.borrow().is_empty());
+    let last = |expected| {
+        assert_eq!(
+            received.borrow().last().and_then(|content| content.as_ref())
+                .map(|content| content.plain_text.as_str()),
+            Some(expected)
+        );
+    };
+    drag_keyed_paragraph(&mut scene, "first", 2, 6);
+    last("w ar");
+    const FIRST: &str = "How are you?";
+    for extent in 7..=12 {
+        let previous = received.borrow().len();
+        region_keyboard_shortcut(&mut scene.runtime, Code::ArrowRight, Modifiers::SHIFT);
+        scene.frame();
+        assert_eq!(received.borrow().len(), previous + 1);
+        last(&FIRST[2..extent]);
+    }
+    for extent in (7..=11).rev() {
+        let previous = received.borrow().len();
+        region_keyboard_shortcut(&mut scene.runtime, Code::ArrowLeft, Modifiers::SHIFT);
+        scene.frame();
+        assert_eq!(received.borrow().len(), previous + 1);
+        last(&FIRST[2..extent]);
+    }
+    for (code, expected) in [
+        (Code::ArrowDown, "w are you?Good, an"),
+        (Code::ArrowDown, "w are you?Good, and you?Fine, tha"),
+        (Code::ArrowDown, "w are you?Good, and you?Fine, thank you."),
+        (Code::ArrowUp, "w are you?Good, an"),
+        (Code::ArrowUp, "w are"),
+        (Code::ArrowUp, "Ho"),
+    ] {
+        let previous = received.borrow().len();
+        region_keyboard_shortcut(&mut scene.runtime, code, Modifiers::SHIFT);
+        scene.frame();
+        assert_eq!(received.borrow().len(), previous + 1);
+        last(expected);
+    }
+}
