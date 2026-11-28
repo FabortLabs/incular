@@ -388,8 +388,10 @@ impl Runtime {
         intent: TextIntent,
     ) -> incular_widgets::KeyEventResult {
         use incular_widgets::{
-            CopySelectionTextIntent, ExtendSelectionByCharacterIntent, ExtendSelectionToLineBreakIntent,
-            ExtendSelectionToNextWordBoundaryIntent, KeyEventResult, PasteTextIntent,
+            CopySelectionTextIntent, ExpandSelectionToDocumentBoundaryIntent,
+            ExtendSelectionByCharacterIntent, ExtendSelectionToDocumentBoundaryIntent,
+            ExtendSelectionToLineBreakIntent, ExtendSelectionToNextWordBoundaryIntent, KeyEventResult,
+            PasteTextIntent,
         };
         match intent {
             TextIntent::ExtendByCharacter { forward, collapse } => self.tree.dispatch_default_keyboard_intent(
@@ -403,6 +405,14 @@ impl Runtime {
             TextIntent::ExtendToLineBreak { forward, collapse, continues_at_wrap } => self.tree.dispatch_default_keyboard_intent(
                 focused,
                 ExtendSelectionToLineBreakIntent::new(forward, collapse, continues_at_wrap),
+            ),
+            TextIntent::ExtendToDocumentBoundary { forward, collapse } => self.tree.dispatch_default_keyboard_intent(
+                focused,
+                ExtendSelectionToDocumentBoundaryIntent::new(forward, collapse),
+            ),
+            TextIntent::ExpandToDocumentBoundary { forward } => self.tree.dispatch_default_keyboard_intent(
+                focused,
+                ExpandSelectionToDocumentBoundaryIntent::new(forward),
             ),
             TextIntent::Copy => self.tree.dispatch_default_keyboard_intent(focused, CopySelectionTextIntent::COPY),
             TextIntent::Cut => self.tree.dispatch_default_keyboard_intent(

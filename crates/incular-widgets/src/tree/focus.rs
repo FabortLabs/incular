@@ -1666,12 +1666,22 @@ impl WidgetTree {
                 let text_intent = matched
                     .downcast_command::<crate::ExtendSelectionByCharacterIntent>()
                     .map(|intent| RuntimeKeyIntent::ExtendSelectionByCharacter(*intent))
-                    .or_else(|| matched
-                        .downcast_command::<crate::ExtendSelectionToNextWordBoundaryIntent>()
-                        .map(|intent| RuntimeKeyIntent::ExtendSelectionToNextWordBoundary(*intent)))
-                    .or_else(|| matched
-                        .downcast_command::<crate::ExtendSelectionToLineBreakIntent>()
-                        .map(|intent| RuntimeKeyIntent::ExtendSelectionToLineBreak(*intent)));
+                    .or_else(|| {
+                        matched.downcast_command::<crate::ExtendSelectionToNextWordBoundaryIntent>()
+                            .map(|intent| RuntimeKeyIntent::ExtendSelectionToNextWordBoundary(*intent))
+                    })
+                    .or_else(|| {
+                        matched.downcast_command::<crate::ExtendSelectionToLineBreakIntent>()
+                            .map(|intent| RuntimeKeyIntent::ExtendSelectionToLineBreak(*intent))
+                    })
+                    .or_else(|| {
+                        matched.downcast_command::<crate::ExtendSelectionToDocumentBoundaryIntent>()
+                            .map(|intent| RuntimeKeyIntent::ExtendSelectionToDocumentBoundary(*intent))
+                    })
+                    .or_else(|| {
+                        matched.downcast_command::<crate::ExpandSelectionToDocumentBoundaryIntent>()
+                            .map(|intent| RuntimeKeyIntent::ExpandSelectionToDocumentBoundary(*intent))
+                    });
                 if let Some(intent) = text_intent {
                     slot.get_or_insert(intent);
                     return Some(KeyEventResult::Handled);

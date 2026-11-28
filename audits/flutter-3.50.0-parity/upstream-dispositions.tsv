@@ -4762,3 +4762,4 @@ packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	434	word 
 packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	482	line modifier + arrow key movement	paired-match	upstream-apple-ime-shortcuts.md#focus-belongs-to-the-ancestor-not-the-editor
 packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	1123	Clipboard shortcuts (Xerox/Apple)	paired-match	upstream-default-clipboard-actions.md
 packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	1168	Clipboard shortcuts (IBM CUA)	paired-match	upstream-default-clipboard-actions.md
+packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	910	Home and end keys on Android and Windows	paired-match	upstream-default-home-end-actions.md

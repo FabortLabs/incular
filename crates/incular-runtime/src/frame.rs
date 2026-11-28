@@ -4854,6 +4854,17 @@ impl Runtime {
                     continues_at_wrap: intent.continues_at_wrap,
                 });
             }
+            Some(incular_widgets::RuntimeKeyIntent::ExtendSelectionToDocumentBoundary(intent)) => {
+                self.run_focused_text_motion_intent(TextIntent::ExtendToDocumentBoundary {
+                    forward: intent.forward,
+                    collapse: intent.collapse_selection,
+                });
+            }
+            Some(incular_widgets::RuntimeKeyIntent::ExpandSelectionToDocumentBoundary(intent)) => {
+                self.run_focused_text_motion_intent(TextIntent::ExpandToDocumentBoundary {
+                    forward: intent.forward,
+                });
+            }
             None => {}
         }
         if hardware_handled
@@ -4957,6 +4968,8 @@ impl Runtime {
         if let Some(focused) = self.focused.filter(|&id| !self.tree.is_text_field(id))
             && let Some(intent @ (TextIntent::ExtendToNextWordBoundary { .. }
                 | TextIntent::ExtendToLineBreak { .. }
+                | TextIntent::ExtendToDocumentBoundary { .. }
+                | TextIntent::ExpandToDocumentBoundary { .. }
                 | TextIntent::Copy | TextIntent::Cut | TextIntent::Paste)) = intent
         {
             match self.override_default_text_action(focused, intent) {

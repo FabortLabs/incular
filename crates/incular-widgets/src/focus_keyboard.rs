@@ -1032,6 +1032,33 @@ impl PasteTextIntent {
     }
 }
 
+/// Extends or collapses the selection at the requested document edge.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct ExtendSelectionToDocumentBoundaryIntent {
+    pub forward: bool,
+    pub collapse_selection: bool,
+}
+
+impl ExtendSelectionToDocumentBoundaryIntent {
+    #[must_use]
+    pub const fn new(forward: bool, collapse_selection: bool) -> Self {
+        Self { forward, collapse_selection }
+    }
+}
+
+/// Expands the selection toward a document edge without shrinking it.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct ExpandSelectionToDocumentBoundaryIntent {
+    pub forward: bool,
+}
+
+impl ExpandSelectionToDocumentBoundaryIntent {
+    #[must_use]
+    pub const fn new(forward: bool) -> Self {
+        Self { forward }
+    }
+}
+
 /// Built-in typed actions whose default implementation needs the runtime.
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1040,6 +1067,8 @@ pub enum RuntimeKeyIntent {
     ExtendSelectionByCharacter(ExtendSelectionByCharacterIntent),
     ExtendSelectionToLineBreak(ExtendSelectionToLineBreakIntent),
     ExtendSelectionToNextWordBoundary(ExtendSelectionToNextWordBoundaryIntent),
+    ExtendSelectionToDocumentBoundary(ExtendSelectionToDocumentBoundaryIntent),
+    ExpandSelectionToDocumentBoundary(ExpandSelectionToDocumentBoundaryIntent),
 }
 
 /// A failure reported by a passive raw keyboard listener.
