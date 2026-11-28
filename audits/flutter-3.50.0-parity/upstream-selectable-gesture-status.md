@@ -13,3 +13,7 @@
 against shaped text. The two pinned registrations passed in all nine
 variants; all 20 focused Incular tests passed. The inherited status here
 describes gesture lifetime, not whether the geometry is collapsed.
+
+The inherited notifier is hosted by the retained region itself, not by an
+extra layout wrapper. A nested-region test verifies the nearest notifier;
+the focused runtime and two widget lifetime/pointer targets passed 44 tests.

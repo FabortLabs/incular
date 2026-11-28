@@ -124,6 +124,19 @@ fn element_environment(
             }
             return (Some(InheritedScopeValue::new(MountedActionScope::new(scope.clone()))), false);
         }
+        WidgetKind::SelectionArea { controller, .. } => {
+            // The region provides status to descendants without introducing
+            // a render or element between the region and its child.
+            let status = controller.selection_status_notifier();
+            return if let Some(previous) = previous
+                && previous.value.downcast_ref::<crate::SelectableRegionSelectionStatusNotifier>()
+                    == Some(&status)
+            {
+                (Some(previous.clone()), false)
+            } else {
+                (Some(InheritedScopeValue::new(status)), false)
+            };
+        }
         WidgetKind::Scroll { controller, .. } => controller,
         WidgetKind::SliverViewport { config } => &config.controller,
         _ => return (None, false),

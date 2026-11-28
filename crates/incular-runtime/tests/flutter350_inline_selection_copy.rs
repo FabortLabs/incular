@@ -1825,3 +1825,41 @@ fn keyboard_selection_reaches_the_previous_paragraph_without_losing_original_ext
         );
     }
 }
+
+#[test]
+fn inherited_selection_status_tracks_the_nearest_region_without_a_layout_wrapper() {
+    use incular_widgets::{
+        Builder, Column, SelectableRegionSelectionStatusScope as Scope,
+    };
+    use std::{cell::RefCell, rc::Rc};
+
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let observer = |key: &'static str| {
+        let seen = Rc::clone(&seen);
+        Widget::from(Builder::new(move |context| {
+            seen.borrow_mut().push((key, Scope::maybe_of(context)));
+            Widget::from(Text::new(key))
+        }))
+    };
+    let inner = SelectionAreaController::new();
+    let nested = Widget::selection_area(inner.clone(), observer("inner"));
+    let scene = ParagraphScene::new(
+        TextShortcutPlatform::Linux,
+        Column::new([observer("outer"), nested]),
+    );
+    let snapshots = seen.borrow();
+    assert!(snapshots.iter().any(|(key, inherited)| {
+        *key == "inner" && inherited.as_ref() == Some(&inner.selection_status_notifier())
+    }));
+    assert!(snapshots.iter().any(|(key, inherited)| {
+        *key == "outer" && inherited.as_ref() == Some(&scene.controller.selection_status_notifier())
+    }));
+    assert!(snapshots.iter().all(|(key, inherited)| {
+        inherited.as_ref()
+            == Some(&if *key == "inner" {
+                inner.selection_status_notifier()
+            } else {
+                scene.controller.selection_status_notifier()
+            })
+    }));
+}
