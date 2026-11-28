@@ -82,6 +82,13 @@ impl WidgetTree {
                 })
         };
         match node.object.kind() {
+            RenderKind::InlineScale { scale } => {
+                let (size, baseline) = child(inline_scaler_child_bounds(constraints, *scale))?;
+                Some((
+                    scaled_inline_size(size, constraints, *scale),
+                    baseline.map(|value| value * scale),
+                ))
+            }
             RenderKind::Text { .. } if node.children.is_empty() => {
                 self.dry_leaf_paragraph_metrics(id, constraints)
             }

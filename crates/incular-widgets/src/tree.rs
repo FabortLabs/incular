@@ -1028,6 +1028,9 @@ pub enum RenderKind {
         slot: Option<crate::custom_layout::FlowSlot>,
         filter_quality: Option<incular_rendering::FilterQuality>,
     },
+    InlineScale {
+        scale: f32,
+    },
     Affine {
         controller: AffineController,
     },

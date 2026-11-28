@@ -1206,6 +1206,12 @@ pub(crate) enum WidgetKind {
         filter_quality: Option<incular_rendering::FilterQuality>,
         child: Widget,
     },
+    /// A WidgetSpan child's layout and paint are both scaled.
+    InlineScale {
+        font_size: Option<f32>,
+        scaler: Option<TextScaler>,
+        child: Widget,
+    },
     /// Compositor-only independent transform parts (motion).
     Affine {
         controller: AffineController,

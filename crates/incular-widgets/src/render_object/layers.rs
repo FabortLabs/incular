@@ -124,6 +124,7 @@ impl LayerSpec {
             WidgetKind::PersistentHeader { .. }
             | WidgetKind::Translate { .. }
             | WidgetKind::Transform { .. }
+            | WidgetKind::InlineScale { .. }
             | WidgetKind::Scale { .. }
             | WidgetKind::Affine { .. }
             | WidgetKind::Rotation { .. }
@@ -460,6 +461,7 @@ impl RenderLayers {
                 LayerAttachment::Transform { layer }
             }
             WidgetKind::Transform { .. }
+            | WidgetKind::InlineScale { .. }
             | WidgetKind::Scale { .. }
             | WidgetKind::Affine { .. }
             | WidgetKind::Rotation { .. }

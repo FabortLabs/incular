@@ -84,6 +84,7 @@ impl LayoutFamily {
 
             RenderKind::Translate { .. }
             | RenderKind::Transform { .. }
+            | RenderKind::InlineScale { .. }
             | RenderKind::Scale { .. }
             | RenderKind::Affine { .. }
             | RenderKind::Rotation { .. }

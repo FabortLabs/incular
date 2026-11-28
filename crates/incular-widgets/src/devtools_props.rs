@@ -64,22 +64,23 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             text,
             style,
             align,
+            text_width_basis,
             soft_wrap,
             max_lines,
             overflow,
             text_direction,
-            text_height_behavior: _,
-            hyphens: _,
-            text_scaler: _,
-            spans: _,
-            inline: _,
-            strut: _,
-            pointer_spans: _,
+            ..
         } => {
             if let Some(direction) = text_direction {
                 out.push(prop(
                     "textDirection",
                     DebugValue::Enum(format!("{direction:?}")),
+                ));
+            }
+            if let Some(basis) = text_width_basis {
+                out.push(prop(
+                    "textWidthBasis",
+                    DebugValue::Enum(format!("{basis:?}")),
                 ));
             }
             let mut text_property = prop("text", DebugValue::Str(truncate(text, 120)));

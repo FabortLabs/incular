@@ -161,6 +161,7 @@ pub(crate) fn install_listener(
         | WidgetKind::PersistentHeader { child, .. }
         | WidgetKind::NotificationListener { child, .. }
         | WidgetKind::Translate { child, .. }
+        | WidgetKind::InlineScale { child, .. }
         | WidgetKind::Transform { child, .. }
         | WidgetKind::Scale { child, .. }
         | WidgetKind::Affine { child, .. }

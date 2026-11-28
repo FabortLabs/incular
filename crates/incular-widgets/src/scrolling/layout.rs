@@ -4695,7 +4695,8 @@ pub(super) fn widget_main_extent_hint(widget: &Widget, axis: Axis) -> Option<f32
         | WidgetKind::ListBody { .. }
         | WidgetKind::OverflowBar { .. }
         | WidgetKind::Wrap { .. }
-        | WidgetKind::Table { .. } => None,
+        | WidgetKind::Table { .. }
+        | WidgetKind::InlineScale { .. } => None,
     };
     result.and_then(finite)
 }

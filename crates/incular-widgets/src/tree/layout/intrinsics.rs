@@ -302,6 +302,13 @@ impl WidgetTree {
             {
                 node.children.first().and_then(|_| child_extent(cross))
             }
+            RenderKind::InlineScale { scale } => {
+                if *scale == 0. {
+                    Some(0.)
+                } else {
+                    child_extent(cross / scale).map(|extent| extent * scale)
+                }
+            }
             kind if forwards_intrinsic_child(kind) => child_extent(cross),
             _ => None,
         }
@@ -366,6 +373,10 @@ impl WidgetTree {
                 node.children.first().and_then(|_| child(constraints))
             }
 
+            RenderKind::InlineScale { scale } => {
+                child(inline_scaler_child_bounds(constraints, *scale))
+                    .map(|size| scaled_inline_size(size, constraints, *scale))
+            }
             kind if forwards_intrinsic_child(kind) => child(constraints),
             _ => None,
         }

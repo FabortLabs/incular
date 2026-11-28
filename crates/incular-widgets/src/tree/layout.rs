@@ -139,6 +139,21 @@ fn preview_unbounded_axis(
 /// Child placements a layout behavior returns, parallel to its children.
 /// Most render objects have at most one child, so a single offset stays
 /// inline instead of costing an allocation per node on every relayout.
+/// WidgetSpan's render wrapper divides the paragraph's width constraint
+/// before measuring its child and constrains again after scaling its size.
+fn inline_scaler_child_bounds(constraints: Constraints, scale: f32) -> Constraints {
+    let max_width = if scale == 0. {
+        f32::INFINITY
+    } else {
+        constraints.max_width() / scale
+    };
+    Constraints::at_most(max_width, f32::INFINITY)
+}
+
+fn scaled_inline_size(size: Size, constraints: Constraints, scale: f32) -> Size {
+    constraints.constrain(Size::new(size.width * scale, size.height * scale))
+}
+
 #[derive(Debug)]
 pub(super) enum ChildOffsets {
     One(Offset),
@@ -710,6 +725,7 @@ impl WidgetTree {
                 node.size,
                 self.transform_child_size(node),
             )),
+            RenderKind::InlineScale { scale } => Some(CoreTransform::scale(*scale)),
             RenderKind::Affine { controller } => Some(controller.parts().resolve(node.size)),
             RenderKind::Scale {
                 controller, origin, ..

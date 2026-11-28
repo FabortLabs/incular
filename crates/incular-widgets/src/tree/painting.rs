@@ -2354,6 +2354,7 @@ fn hit_test_transforms_children(kind: &RenderKind) -> bool {
             transform_hit_tests: true,
             ..
         } | RenderKind::Scale { .. }
+            | RenderKind::InlineScale { .. }
             | RenderKind::Affine { .. }
             | RenderKind::Rotation { .. }
             | RenderKind::Follower { .. }

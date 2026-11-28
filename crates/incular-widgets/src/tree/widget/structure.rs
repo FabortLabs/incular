@@ -603,6 +603,16 @@ impl std::fmt::Debug for WidgetKind {
                 .debug_struct("MotionTransform")
                 .field("controller", controller)
                 .finish(),
+            Self::InlineScale {
+                font_size,
+                scaler,
+                child,
+            } => f
+                .debug_struct("InlineScale")
+                .field("font_size", font_size)
+                .field("scaler", scaler)
+                .field("child", child)
+                .finish(),
             Self::Scale {
                 controller, origin, ..
             } => f
@@ -1589,6 +1599,18 @@ impl PartialEq for WidgetKind {
                 },
             ) => a == c && b == d,
             (
+                Self::InlineScale {
+                    font_size: a,
+                    scaler: b,
+                    child: c,
+                },
+                Self::InlineScale {
+                    font_size: d,
+                    scaler: e,
+                    child: f,
+                },
+            ) => a == d && b == e && c == f,
+            (
                 Self::Scale {
                     controller: a,
                     origin: b,
@@ -2204,6 +2226,7 @@ pub(crate) enum WidgetType {
     SliverViewport,
     Translate,
     Transform,
+    InlineScale,
     Scale,
     Affine,
     Rotation,
@@ -2307,6 +2330,7 @@ impl WidgetType {
             Self::SliverViewport => "SliverViewport",
             Self::Translate => "Translate",
             Self::Transform => "Transform",
+            Self::InlineScale => "InlineScale",
             Self::Scale => "ScaleTransition",
             Self::Affine => "MotionTransform",
             Self::Rotation => "RotationTransition",
@@ -2826,6 +2850,12 @@ impl WidgetKind {
             ),
             WidgetKind::Transform { child, .. } => (
                 WidgetType::Transform,
+                Effects,
+                Single,
+                WidgetChildren::Single(child),
+            ),
+            WidgetKind::InlineScale { child, .. } => (
+                WidgetType::InlineScale,
                 Effects,
                 Single,
                 WidgetChildren::Single(child),

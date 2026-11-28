@@ -1,4 +1,5 @@
 use super::super::super::*;
+use super::super::environment_text_scaler;
 
 pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> RenderKind {
     match widget.kind() {
@@ -23,6 +24,20 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             slot: slot.clone(),
             filter_quality: *filter_quality,
         },
+        WidgetKind::InlineScale {
+            font_size, scaler, ..
+        } => {
+            let scaler = scaler.unwrap_or_else(|| environment_text_scaler(context));
+            let font_size = font_size
+                .or_else(|| context.depend_shared::<TextStyle>().map(|style| style.size))
+                .unwrap_or_else(|| TextStyle::default().size);
+            let scale = if font_size > 0. {
+                scaler.scale(font_size) / font_size
+            } else {
+                0.
+            };
+            RenderKind::InlineScale { scale }
+        }
         WidgetKind::Affine { controller, .. } => RenderKind::Affine {
             controller: controller.clone(),
         },

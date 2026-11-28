@@ -1124,32 +1124,47 @@ fn span_text_widget(
     root_style: Option<Arc<TextStyle>>,
     config: SpanParagraphConfig,
 ) -> Widget {
+    // Unscaled runs expose the closest declared font size at a placeholder.
+    let runs = span.flatten(&TextStyle::default());
     let placeholders = span.placeholders();
     let has_placeholders = !placeholders.is_empty();
-    let inline =
-        has_placeholders.then(|| {
-            let capacity = children.len().min(placeholders.len());
-            let mut slots = Vec::with_capacity(capacity);
-            let mut widgets = Vec::with_capacity(capacity);
-            for (id, child) in children {
-                // The first span with this id that no earlier child filled.
-                if let Some(slot) = placeholders.iter().enumerate().find_map(|(slot, span)| {
-                    (span.id == id && !slots.contains(&slot)).then_some(slot)
-                }) {
-                    slots.push(slot);
-                    widgets.push(child);
-                }
+    let inline = has_placeholders.then(|| {
+        let capacity = children.len().min(placeholders.len());
+        let mut slots = Vec::with_capacity(capacity);
+        let mut widgets = Vec::with_capacity(capacity);
+        for (id, child) in children {
+            // The first span with this id that no earlier child filled.
+            if let Some(slot) = placeholders
+                .iter()
+                .enumerate()
+                .find_map(|(slot, span)| (span.id == id && !slots.contains(&slot)).then_some(slot))
+            {
+                slots.push(slot);
+                let font_size = runs
+                    .binary_search_by_key(&placeholders[slot].index, |run| run.range.start)
+                    .ok()
+                    .and_then(|index| {
+                        let style = &runs[index].style;
+                        style.has_explicit_size.then_some(style.size)
+                    });
+                let explicitly_styled = config.paragraph.style_source == TextStyleSource::Explicit;
+                let font_size =
+                    font_size.or_else(|| explicitly_styled.then(|| TextStyle::default().size));
+                widgets.push(Widget::from_kind(WidgetKind::InlineScale {
+                    font_size,
+                    scaler: config.scaler,
+                    child,
+                }));
             }
-            Box::new((
-                InlinePlaceholders {
-                    placeholders: placeholders.into(),
-                    slots: slots.into(),
-                },
-                widgets,
-            ))
-        });
-    // Unscaled runs: the text scaler is applied once, during lowering.
-    let runs = span.flatten(&TextStyle::default());
+        }
+        Box::new((
+            InlinePlaceholders {
+                placeholders: placeholders.into(),
+                slots: slots.into(),
+            },
+            widgets,
+        ))
+    });
     let style = root_style.unwrap_or_else(|| {
         Arc::new(
             runs.first()

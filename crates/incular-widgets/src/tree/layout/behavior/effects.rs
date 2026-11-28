@@ -36,6 +36,21 @@ impl WidgetTree {
                     (constraints.constrain(Size::ZERO), ChildOffsets::default())
                 }
             }
+            RenderKind::InlineScale { scale } => {
+                if let Some(&child) = children.first() {
+                    self.layout_render(child, inline_scaler_child_bounds(constraints, scale))?;
+                    let child = self.render_live(child, "inline child must remain live");
+                    let size = scaled_inline_size(child.size, constraints, scale);
+                    let baseline = child.baseline.map(|baseline| baseline * scale);
+                    self.render_live_mut(id, "inline scale must remain live")
+                        .baseline = baseline;
+                    (size, ChildOffsets::One(Offset::ZERO))
+                } else {
+                    self.render_live_mut(id, "inline scale must remain live")
+                        .baseline = None;
+                    (constraints.smallest(), ChildOffsets::default())
+                }
+            }
             RenderKind::FittedBox { fit, .. } => {
                 if let Some(&child) = children.first() {
                     self.layout_render(
