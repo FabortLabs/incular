@@ -72,3 +72,15 @@ fn star_outline_and_stroke_inset_match_flutter_point_samples() {
         assert_eq!(sample(border.inner_path(rect)), inner, "inner {name}");
     }
 }
+
+#[test]
+fn sharp_star_joins_do_not_emit_constant_curves_to_the_stroker() {
+    let rect = Rect::from_origin_size(Offset::ZERO, Size::new(800., 600.));
+    for star in [StarBorder::new(), StarBorder::polygon()] {
+        let sharp = star.outer_path(rect);
+        // Move, nine edges, and close the tenth edge, without constant conics.
+        assert_eq!(sharp.bez_path().elements().len(), 11);
+        let rounded = star.point_rounding(0.2).outer_path(rect);
+        assert!(rounded.bez_path().elements().len() > 11);
+    }
+}

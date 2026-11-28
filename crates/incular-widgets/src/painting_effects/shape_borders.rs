@@ -2085,30 +2085,59 @@ impl StarGenerator {
         points: &[PointInfo],
         map: impl Fn(Point) -> Offset,
     ) {
-        builder.move_to(map(points[0].point_arc1));
+        let mut last = map(points[0].point_arc1);
+        builder.move_to(last);
         let point_angle = get_angle(points[0].valley, points[0].point, points[1].valley);
         let point_weight = get_weight(point_angle) as f32;
         let valley_angle = get_angle(points[1].point, points[1].valley, points[0].point);
         let valley_weight = get_weight(valley_angle) as f32;
-        // Flutter compares these radian angles with 180 as well as 0.
+        let line_to = |builder: &mut incular_rendering::PathBuilder, last: &mut Offset, to| {
+            if *last != to {
+                builder.line_to(to);
+                *last = to;
+            }
+        };
+        let arc_to = |builder: &mut incular_rendering::PathBuilder,
+                      last: &mut Offset,
+                      control,
+                      to,
+                      angle,
+                      weight| {
+            // A sharp corner has coincident conic points. It contributes
+            // only its adjoining straight edges. Expanding that constant
+            // conic into cubics perturbs it by a few ulps, which makes a
+            // stroker see tiny loops and can discard the entire outline.
+            if *last == control && control == to {
+                return;
+            }
+            // Flutter compares these radian angles with 180 as well as 0.
+            if angle != 180.0 && angle != 0.0 {
+                builder.conic_to(control, to, weight);
+                *last = to;
+            } else {
+                line_to(builder, last, to);
+            }
+        };
         for (i, point) in points.iter().enumerate() {
             let next_point = points[(i + 1) % points.len()];
-            builder.line_to(map(point.point_arc1));
-            if point_angle != 180.0 && point_angle != 0.0 {
-                builder.conic_to(map(point.point), map(point.point_arc2), point_weight);
-            } else {
-                builder.line_to(map(point.point_arc2));
-            }
-            builder.line_to(map(point.valley_arc2));
-            if valley_angle != 180.0 && valley_angle != 0.0 {
-                builder.conic_to(
-                    map(next_point.valley),
-                    map(next_point.valley_arc1),
-                    valley_weight,
-                );
-            } else {
-                builder.line_to(map(next_point.valley_arc1));
-            }
+            line_to(builder, &mut last, map(point.point_arc1));
+            arc_to(
+                builder,
+                &mut last,
+                map(point.point),
+                map(point.point_arc2),
+                point_angle,
+                point_weight,
+            );
+            line_to(builder, &mut last, map(point.valley_arc2));
+            arc_to(
+                builder,
+                &mut last,
+                map(next_point.valley),
+                map(next_point.valley_arc1),
+                valley_angle,
+                valley_weight,
+            );
         }
         builder.close();
     }
