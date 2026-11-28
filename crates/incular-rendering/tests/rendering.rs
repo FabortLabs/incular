@@ -2225,9 +2225,9 @@ fn offset_layer_image_recording_keeps_its_local_bounds_and_nested_effects() {
     )));
     assert_eq!(tree.flattened_pictures(), positions);
     assert_eq!(tree.diagnostics(), diagnostics);
-    assert_eq!(activations.get(), 1);
-    assert_eq!(tree.flatten().commands(), original.commands());
     assert_eq!(activations.get(), 2);
+    assert_eq!(tree.flatten().commands(), original.commands());
+    assert_eq!(activations.get(), 3);
 
     let rounded = Rect::from_origin_size(Offset::ZERO, Size::new(20.1, 40.6));
     assert_eq!(

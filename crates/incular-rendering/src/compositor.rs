@@ -2152,7 +2152,8 @@ impl LayerTree {
     /// Records the children of an offset layer in its local coordinates.
     /// The layer's position in the window does not enter the image. Bounds
     /// may begin outside the layer, leaving transparent space when rasterized.
-    /// This never displays a new frame or calls composition observers.
+    /// Recording publishes a layer-local scene, notifying the captured
+    /// layer and its descendants without displaying a window frame.
     #[must_use]
     pub fn record_offset_layer_for_image(
         &mut self,
@@ -2191,6 +2192,7 @@ impl LayerTree {
         self.flattened_pictures = old_pictures;
         self.matrix_stages = old_matrix_stages;
         self.diagnostics = diagnostics;
+        self.notify_composition_subtree(id, false);
         Some(LayerImageScene { display_list, width, height, pixel_ratio })
     }
 

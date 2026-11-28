@@ -41,3 +41,16 @@ borrowing the window's warm entries. It recycles allocations after
 submission, retains no captured layer cache bytes, and leaves the main
 surface and its caches untouched. The existing two original registrations
 were already credited; the authored regression earns no extra credit.
+
+## Composition callbacks during capture
+
+The pinned authored probe calls `OffsetLayer.toImageSync` twice
+and `toImage` once. Scene construction notifies the captured root
+followed by its picture descendant, never the enclosing window
+or sibling. The async call notifies before its image resolves.
+The native counterpart checks three recordings followed by the
+unchanged window publication. Recording now dispatches the normal
+subtree-only observers after restoring primary-scene caches; the
+next window frame reuses its existing command buffer and notifies
+its own complete tree. These are authored lifecycle controls,
+not additional original registration credit.

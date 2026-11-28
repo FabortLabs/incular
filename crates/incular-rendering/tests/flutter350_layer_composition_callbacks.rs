@@ -270,3 +270,30 @@ fn moving_a_live_layer_into_a_detached_tree_is_a_real_detachment() {
     let _ = tree.flatten();
     assert_eq!(count.get(), 3);
 }
+
+#[test]
+fn image_recording_notifies_only_the_captured_subtree_in_paint_order() {
+    let (mut tree, [window, boundary, sibling, descendant]) = layer_tree();
+    let picture = tree.layer(descendant).unwrap().1[0];
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let _observers = [window, boundary, picture, sibling].map(|id| {
+        tree.add_composition_callback(id, {
+            let seen = seen.clone();
+            move |id| seen.borrow_mut().push(id)
+        })
+        .unwrap()
+    });
+    let frame = tree.flatten();
+    assert_eq!(seen.take(), [window, boundary, picture, sibling]);
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(10., 10.));
+    for _ in 0..3 {
+        let recorded = tree
+            .record_offset_layer_for_image(boundary, bounds, 1.)
+            .unwrap();
+        assert_eq!(recorded.physical_size(), (10, 10));
+        assert_eq!(seen.take(), [boundary, picture]);
+    }
+    let next = tree.flatten();
+    assert!(frame.shares_buffer(&next));
+    assert_eq!(seen.take(), [window, boundary, picture, sibling]);
+}
