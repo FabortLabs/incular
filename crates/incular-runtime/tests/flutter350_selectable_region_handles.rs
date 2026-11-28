@@ -869,3 +869,65 @@ fn vertical_android_and_fuchsia_page_scroll_yields_to_selection_but_not_plain_pa
 fn vertical_ios_page_scroll_yields_to_double_touch_selection_but_not_plain_pan() {
     page_view_competes_with_selection(TargetPlatform::Ios, incular_config::Axis::Vertical);
 }
+
+#[test]
+fn process_text_items_are_native_android_only_and_complete_a_read_only_request() {
+    use incular_platform::ProcessTextAction;
+    use incular_widgets::{ContextMenuButtonKind, ContextMenuButtonType};
+
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Ios,
+        TargetPlatform::Linux,
+        TargetPlatform::MacOs,
+        TargetPlatform::Windows,
+    ] {
+        let mut scene = Scene::new(platform);
+        scene.runtime.set_process_text_actions(vec![
+            ProcessTextAction { id: "fakeActivity.fakeAction1".into(), label: "Action1".into() },
+            ProcessTextAction { id: "fakeActivity.fakeAction2".into(), label: "Action2".into() },
+        ]);
+        scene.pointer(PointerPhase::Down, 6);
+        scene.frame(500);
+        assert_eq!(scene.selection(), TextSelection::new(4, 7));
+        scene.pointer(PointerPhase::Up, 6);
+        scene.settle();
+        let menu = scene.menu.borrow().clone().expect("selection toolbar");
+        let actions: Vec<_> = menu.button_items.iter()
+            .filter(|item| item.kind() == ContextMenuButtonKind::ProcessText)
+            .collect();
+        if platform != TargetPlatform::Android {
+            assert!(actions.is_empty(), "{platform:?}");
+            continue;
+        }
+        assert_eq!(actions.iter().map(|item| item.resolved_label()).collect::<Vec<_>>(),
+            ["Action1", "Action2"]);
+        let [first, second] = actions.as_slice() else { unreachable!() };
+        assert_eq!(first.button_type(), ContextMenuButtonType::Custom);
+        assert!(scene.runtime.take_process_text_requests().is_empty());
+        first.press();
+        scene.settle();
+        let [request] = scene.runtime.take_process_text_requests().try_into().unwrap();
+        assert_eq!(request.action_id, "fakeActivity.fakeAction1");
+        assert_eq!(request.text, "are");
+        assert!(request.read_only);
+        assert!(scene.visible("toolbar"), "wait for the platform result");
+        scene.runtime.complete_process_text_request(request.token, false);
+        scene.settle();
+        assert!(scene.visible("toolbar"), "a failed request does not dismiss the menu");
+
+        second.press();
+        scene.settle();
+        let [request] = scene.runtime.take_process_text_requests().try_into().unwrap();
+        assert_eq!(request.action_id, "fakeActivity.fakeAction2");
+        scene.runtime.complete_process_text_request(request.token, true);
+        scene.settle();
+        assert!(!scene.visible("toolbar"));
+        assert!(!scene.visible("start") && !scene.visible("end"));
+        assert_eq!(scene.selection(), TextSelection::new(4, 7));
+        first.press();
+        scene.settle();
+        assert!(scene.runtime.take_process_text_requests().is_empty(), "old menu is inert");
+    }
+}

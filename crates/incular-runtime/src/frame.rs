@@ -404,6 +404,9 @@ pub struct Runtime {
     text_history_epoch: Option<(u64, u64)>,
     pub(crate) text_input_commands: VecDeque<TextInputCommand>,
     pub(crate) text_selection_actions: Vec<incular_platform::TextSelectionActionRequest>,
+    process_text_actions: Vec<incular_platform::ProcessTextAction>,
+    process_text_requests: Vec<incular_platform::ProcessTextRequest>,
+    pending_process_text: HashMap<u64, ElementId>,
     /// The style the app or an annotation asked for; `None` until one does.
     pub(crate) system_ui_overlay_style: Option<SystemUiOverlayStyle>,
     /// The style the host last received, so an unchanged style is not sent again.
@@ -714,6 +717,9 @@ impl Runtime {
             text_history_epoch: None,
             text_input_commands: VecDeque::new(),
             text_selection_actions: Vec::new(),
+            process_text_actions: Vec::new(),
+            process_text_requests: Vec::new(),
+            pending_process_text: HashMap::new(),
             system_ui_overlay_style: None,
             system_ui_overlay_style_applied: None,
             undo_manager_commands: VecDeque::new(),
@@ -982,6 +988,27 @@ impl Runtime {
     /// Drains adaptive text-selection commands for the platform's own UI.
     pub fn take_text_selection_actions(&mut self) -> Vec<incular_platform::TextSelectionActionRequest> {
         std::mem::take(&mut self.text_selection_actions)
+    }
+
+    /// Supplies the ordered actions discovered by the platform for this
+    /// window. Native Android selection menus append their localized labels.
+    pub fn set_process_text_actions(&mut self, actions: Vec<incular_platform::ProcessTextAction>) {
+        self.process_text_actions = actions;
+    }
+
+    /// Drains only actions the user chose from the text-selection toolbar.
+    pub fn take_process_text_requests(&mut self) -> Vec<incular_platform::ProcessTextRequest> {
+        std::mem::take(&mut self.process_text_requests)
+    }
+
+    /// Completes one native request. Successful read-only processing closes
+    /// the owning region's toolbar without changing its selected text.
+    pub fn complete_process_text_request(&mut self, token: u64, succeeded: bool) {
+        if let Some(region) = self.pending_process_text.remove(&token)
+            && succeeded
+        {
+            self.hide_selectable_region_toolbar(region);
+        }
     }
 
     /// Installs a window-local host sink for framework haptic requests.

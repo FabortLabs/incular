@@ -2731,6 +2731,13 @@ impl WidgetTree {
         let entries = self.selectable_texts_in_area(area);
         Some(static_selection_text(self, &entries, selection))
     }
+    /// Whether both region selection edges are set, including a caret.
+    #[doc(hidden)]
+    pub fn selectable_text_has_region_selection(&self, id: ElementId) -> bool {
+        self.selection_area_ancestor(id)
+            .is_some_and(|area| self.static_selections.contains_key(&area))
+    }
+
     pub(super) fn selectable_text_ancestor(&self, mut id: ElementId) -> Option<ElementId> {
         loop {
             if self.is_selection_label(id) {

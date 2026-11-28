@@ -17,6 +17,9 @@ use incular_widgets::{
     ContextMenuButtonItem, ContextMenuButtonType, TextSelectionToolbarAnchors,
 };
 
+// A mobile host may replace its surface before an activity returns.
+static NEXT_PROCESS_TEXT_TOKEN: incular_core::IdGenerator = incular_core::IdGenerator::new();
+
 fn editor_tap_slop(kind: PointerDeviceKind) -> f32 {
     if kind == PointerDeviceKind::Mouse {
         PRECISE_POINTER_HIT_SLOP
@@ -288,10 +291,8 @@ impl Runtime {
         label: ElementId,
         position: Offset,
     ) -> Vec<ContextMenuButtonItem> {
-        let can_copy = self
-            .tree
-            .selectable_text_selected_text(label)
-            .is_some_and(|text| !text.is_empty());
+        let selected_text = self.tree.selectable_text_selected_text(label);
+        let can_copy = selected_text.as_ref().is_some_and(|text| !text.is_empty());
         let can_select_all = self
             .tree
             .selectable_text_editing_value(label)
@@ -357,7 +358,41 @@ impl Runtime {
                 },
             ));
         }
+        if !self.process_text_actions.is_empty()
+            && !cfg!(target_arch = "wasm32")
+            && self.text_target_platform == TargetPlatform::Android
+            && self.tree.selectable_text_has_region_selection(label)
+            && let Some(text) = selected_text
+        {
+            let text: Rc<str> = text.into();
+            for action in &self.process_text_actions {
+                let dispatcher = self.dispatcher();
+                let action_id: Rc<str> = action.id.as_str().into();
+                let text = Rc::clone(&text);
+                items.push(ContextMenuButtonItem::new(incular_widgets::ContextMenuButtonKind::ProcessText, move || {
+                    if !text.is_empty() {
+                        let action_id = action_id.to_string();
+                        let text = text.to_string();
+                        dispatcher.dispatch(move |runtime: &mut Runtime| {
+                            runtime.request_region_process_text(label, action_id, text);
+                        });
+                    }
+                }).label(action.label.clone()));
+            }
+        }
         items
+    }
+
+    fn request_region_process_text(&mut self, label: ElementId, action_id: String, text: String) {
+        let Some(region) = self.tree.selectable_text_region(label) else {
+            return;
+        };
+        let token = NEXT_PROCESS_TEXT_TOKEN.next();
+        self.pending_process_text.insert(token, region);
+        self.process_text_requests.push(incular_platform::ProcessTextRequest {
+            token, action_id, text, read_only: true,
+        });
+        self.frame_requested = true;
     }
 
     fn share_selectable_region(&mut self, label: ElementId) {

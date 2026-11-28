@@ -224,14 +224,17 @@ pub enum ContextMenuButtonKind {
     Share,
     LiveTextInput,
     Translate,
+    /// A platform-labeled action; the host dismisses it upon completion.
+    ProcessText,
     #[default]
     Custom,
 }
 
 impl ContextMenuButtonKind {
-    pub const VALUES: [Self; 11] = [
+    pub const VALUES: [Self; 12] = [
         Self::Cut, Self::Copy, Self::Paste, Self::SelectAll, Self::Delete, Self::LookUp,
-        Self::SearchWeb, Self::Share, Self::LiveTextInput, Self::Translate, Self::Custom,
+        Self::SearchWeb, Self::Share, Self::LiveTextInput, Self::Translate, Self::ProcessText,
+        Self::Custom,
     ];
 
     #[must_use]
@@ -262,7 +265,7 @@ impl ContextMenuButtonKind {
             Self::SearchWeb => ContextMenuButtonType::SearchWeb,
             Self::Share => ContextMenuButtonType::Share,
             Self::LiveTextInput => ContextMenuButtonType::LiveTextInput,
-            Self::Translate | Self::Custom => ContextMenuButtonType::Custom,
+            Self::Translate | Self::ProcessText | Self::Custom => ContextMenuButtonType::Custom,
         }
     }
 
@@ -279,6 +282,7 @@ impl ContextMenuButtonKind {
             Self::Share => "share",
             Self::LiveTextInput => "liveTextInput",
             Self::Translate => "translate",
+            Self::ProcessText => "processText",
             Self::Custom => "custom",
         }
     }
@@ -631,16 +635,16 @@ impl TextContextMenuState {
                 };
                 let hide = hide.clone();
                 let weak = weak.clone();
-                let adaptive = matches!(
+                let defer_hide = matches!(
                     item.kind(),
                     ContextMenuButtonKind::LookUp | ContextMenuButtonKind::SearchWeb
-                        | ContextMenuButtonKind::Share
+                        | ContextMenuButtonKind::Share | ContextMenuButtonKind::ProcessText
                 );
                 ContextMenuButtonItem {
                     on_pressed: Some(Rc::new(move || {
                         // Retained callbacks cannot edit or send text on behalf
                         // of a dismissed or replaced menu.
-                        if spelling || adaptive {
+                        if spelling || defer_hide {
                             let current = weak.upgrade().is_some_and(|state| {
                                 state.incarnation.get() == incarnation
                                     && if spelling {
@@ -653,7 +657,7 @@ impl TextContextMenuState {
                                 return;
                             }
                         }
-                        if spelling || !adaptive {
+                        if spelling || !defer_hide {
                             hide();
                         }
                         on_pressed();

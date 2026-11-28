@@ -154,7 +154,7 @@ pub use flutter_platform_channel::{
 };
 pub use haptic_feedback::{HapticFeedback, HapticFeedbackError, HapticFeedbackType};
 pub use process_text::{
-    DefaultProcessTextService, ProcessTextAction, ProcessTextError, ProcessTextService,
+    DefaultProcessTextService, ProcessTextAction, ProcessTextError, ProcessTextRequest, ProcessTextService,
 };
 pub use scribe::{Scribe, ScribeError};
 pub use semantics_messages::{

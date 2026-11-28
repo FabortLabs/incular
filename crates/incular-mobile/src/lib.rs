@@ -288,6 +288,27 @@ impl MobileEngine {
         })
     }
 
+    /// Supplies native text-processing actions to the attached surface.
+    pub fn set_process_text_actions(&mut self, actions: Vec<incular_platform::ProcessTextAction>) {
+        if let Some(window) = self.window.as_ref() {
+            self.application.set_window_process_text_actions(window.id, actions);
+        }
+    }
+
+    /// Takes text-processing actions explicitly pressed by the user.
+    pub fn take_process_text_requests(&mut self) -> Vec<incular_platform::ProcessTextRequest> {
+        self.window.as_ref().map_or_else(Vec::new, |window| {
+            self.application.take_window_process_text_requests(window.id)
+        })
+    }
+
+    /// Completes a previously drained request on the current surface.
+    pub fn complete_process_text_request(&mut self, token: u64, succeeded: bool) {
+        if let Some(window) = self.window.as_ref() {
+            self.application.complete_window_process_text_request(window.id, token, succeeded);
+        }
+    }
+
     /// Takes the system bar style the app or its annotations asked for since the
     /// last call, to apply on the platform. iOS ignores it for now: its status
     /// bar style needs a view controller override, tracked separately.

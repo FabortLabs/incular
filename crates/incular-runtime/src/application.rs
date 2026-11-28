@@ -1672,6 +1672,38 @@ impl Application {
             .unwrap_or_default()
     }
 
+    /// Supplies the actions a native host has discovered for this window.
+    pub fn set_window_process_text_actions(
+        &mut self,
+        window_id: WindowId,
+        actions: Vec<incular_platform::ProcessTextAction>,
+    ) {
+        let _ = self.with_window_mut(window_id, |record| {
+            record.runtime.set_process_text_actions(actions);
+        });
+    }
+
+    /// Drains only native text-processing actions selected in this window.
+    pub fn take_window_process_text_requests(
+        &mut self,
+        window_id: WindowId,
+    ) -> Vec<incular_platform::ProcessTextRequest> {
+        self.with_window_mut(window_id, |record| record.runtime.take_process_text_requests())
+            .unwrap_or_default()
+    }
+
+    /// Delivers the native action's result to the owning framework window.
+    pub fn complete_window_process_text_request(
+        &mut self,
+        window_id: WindowId,
+        token: u64,
+        succeeded: bool,
+    ) {
+        let _ = self.with_window_mut(window_id, |record| {
+            record.runtime.complete_process_text_request(token, succeeded);
+        });
+    }
+
     /// Sets the status and navigation bar style of one native window, as Flutter's
     /// `SystemChrome.setSystemUIOverlayStyle`. Hosts without system bars drop it.
     pub fn set_window_system_ui_overlay_style(
