@@ -130,11 +130,52 @@ impl Default for PlainTextOptions {
     }
 }
 
+/// Gesture recognizers supported on a literal rich-text span.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TextSpanGestureKind {
+    Tap,
+    LongPress,
+    DoubleTap,
+}
+
+/// One retained span recognizer and the callback it invokes.
+#[derive(Clone)]
+pub struct TextSpanGesture {
+    pub kind: TextSpanGestureKind,
+    callback: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl TextSpanGesture {
+    #[must_use]
+    pub fn new(kind: TextSpanGestureKind, callback: impl Fn() + Send + Sync + 'static) -> Self {
+        Self { kind, callback: Arc::new(callback) }
+    }
+
+    pub fn invoke(&self) {
+        (self.callback)();
+    }
+}
+
+impl fmt::Debug for TextSpanGesture {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("TextSpanGesture").field(&self.kind).finish()
+    }
+}
+
+impl PartialEq for TextSpanGesture {
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind && Arc::ptr_eq(&self.callback, &other.callback)
+    }
+}
+
+impl Eq for TextSpanGesture {}
+
 /// Speech metadata for one literal text span or one inline widget marker.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct InlineSpanSemanticsInformation<'a> {
     pub text: &'a str,
     pub semantics_label: Option<&'a str>,
+    pub gesture: Option<&'a TextSpanGesture>,
     pub semantics_identifier: Option<&'a str>,
     pub is_placeholder: bool,
     pub locale: Option<&'a Locale>,
@@ -198,6 +239,7 @@ impl<'a> InlineSpanSemanticsInformation<'a> {
 pub struct CombinedInlineSpanSemantics<'a> {
     pub text: String,
     pub label: String,
+    pub gesture: Option<&'a TextSpanGesture>,
     pub identifier: Option<&'a str>,
     pub is_placeholder: bool,
     pub string_attributes: Vec<InlineSpanStringAttribute<'a>>,
@@ -215,12 +257,13 @@ pub fn combine_inline_span_semantics<'a>(
     let mut label_units = 0;
     for &span in spans {
         let label = span.semantics_label.unwrap_or(span.text);
-        if span.is_placeholder || span.semantics_identifier.is_some() {
+        if span.is_placeholder || span.semantics_identifier.is_some() || span.gesture.is_some() {
             result.push(std::mem::take(&mut working));
             result.push(CombinedInlineSpanSemantics {
                 text: span.text.to_owned(),
                 label: label.to_owned(),
                 identifier: span.semantics_identifier,
+                gesture: span.gesture,
                 is_placeholder: span.is_placeholder,
                 string_attributes: span.string_attributes().collect(),
             });
@@ -314,8 +357,12 @@ pub struct TextSpan {
     pub semantics_identifier: Option<String>,
     pub locale: Option<Locale>,
     pub spell_out: Option<bool>,
-    /// Optional pointer metadata. Only this span’s literal text is hit.
+    /// An optional recognizer over this span's own glyphs.
+    pub gesture: Option<TextSpanGesture>,
+    /// Optional pointer metadata. Only this span's literal text is hit.
     pub mouse: Option<Arc<TextSpanMouse>>,
+    /// An explicit cursor still wins over the recognizer's click default.
+    pub mouse_cursor_override: Option<MouseCursor>,
 }
 
 impl TextSpan {
@@ -330,13 +377,23 @@ impl TextSpan {
             locale: None,
             spell_out: None,
             mouse: None,
+            gesture: None,
+            mouse_cursor_override: None,
         }
+    }
+
+    /// Assigns a tap, double tap, or long press to this literal span only.
+    #[must_use]
+    pub fn recognizer(mut self, gesture: TextSpanGesture) -> Self {
+        self.gesture = Some(gesture);
+        self
     }
 
     /// Cursor over this span's own glyphs. Descendant spans do not inherit it.
     #[must_use]
     pub fn mouse_cursor(mut self, cursor: MouseCursor) -> Self {
         Arc::make_mut(self.mouse.get_or_insert_default()).cursor = cursor;
+        self.mouse_cursor_override = Some(cursor);
         self
     }
 
@@ -452,6 +509,8 @@ impl TextSpan {
             || self.locale != other.locale
             || self.spell_out != other.spell_out
             || self.mouse != other.mouse
+            || self.gesture != other.gesture
+            || self.mouse_cursor_override != other.mouse_cursor_override
         {
             Metadata
         } else {
@@ -573,6 +632,7 @@ impl TextSpan {
                 text: &self.text,
                 semantics_label: self.semantics_label.as_deref(),
                 semantics_identifier: self.semantics_identifier.as_deref(),
+                gesture: self.gesture.as_ref(),
                 is_placeholder: false,
                 locale,
                 spell_out,
@@ -587,6 +647,7 @@ impl TextSpan {
                     text: "\u{fffc}",
                     semantics_label: None,
                     semantics_identifier: None,
+                    gesture: None,
                     is_placeholder: true,
                     locale: None,
                     spell_out: false,

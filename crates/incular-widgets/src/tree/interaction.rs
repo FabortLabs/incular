@@ -744,6 +744,7 @@ impl WidgetTree {
             hit.target(),
             hit.coincident_gestures(),
             None,
+            hit.paragraph_gesture(event.phase),
         )
     }
     /// [`Self::dispatch_pointer_gesture_in_window`] over a hit test the
@@ -767,6 +768,7 @@ impl WidgetTree {
             hit.target(),
             hit.coincident_gestures(),
             None,
+            hit.paragraph_gesture(event.phase),
         )
     }
     /// [`Self::dispatch_pointer_gesture_with_hit`] for a press that carries its
@@ -793,6 +795,7 @@ impl WidgetTree {
             hit.target(),
             hit.coincident_gestures(),
             None,
+            hit.paragraph_gesture(event.phase),
         )
     }
     /// [`Self::dispatch_pointer_gesture_with_hit_buttons`] for an event that
@@ -821,6 +824,7 @@ impl WidgetTree {
             hit.target(),
             hit.coincident_gestures(),
             None,
+            hit.paragraph_gesture(event.phase),
         )
     }
     /// Routes a complete pointer sample to the retained detector arena.
@@ -855,6 +859,7 @@ impl WidgetTree {
             hit.target(),
             hit.coincident_gestures(),
             selection,
+            hit.paragraph_gesture(raw.phase),
         )
     }
 
@@ -952,6 +957,7 @@ impl WidgetTree {
         target: Option<RenderObjectId>,
         coincident_gestures: &[ElementId],
         selection_drag: Option<ElementId>,
+        paragraph_gesture: Option<super::painting::ParagraphGestureHit>,
     ) -> Option<ElementId> {
         use incular_core::{PointerDeviceKind, PointerPhase};
 
@@ -992,12 +998,62 @@ impl WidgetTree {
                 element,
                 members: Vec::new(),
                 selectable_word_drag: None,
+                paragraph_gesture: None,
                 cancelled_elements: FastHashSet::default(),
                 start: event.position,
                 drag_refused: false,
                 quiet_taps: Vec::new(),
                 yields_taps: inner_button.is_some(),
             };
+            if primary && let Some(hit) = paragraph_gesture {
+                use incular_text::TextSpanGestureKind;
+                let gesture = hit.gesture.clone();
+                let invoke: Rc<dyn Fn()> = Rc::new(move || gesture.invoke());
+                let mut callbacks = GestureCallbacks::default();
+                match hit.gesture.kind {
+                    TextSpanGestureKind::Tap => callbacks.on_tap = Some(invoke),
+                    TextSpanGestureKind::LongPress => callbacks.on_long_press = Some(invoke),
+                    TextSpanGestureKind::DoubleTap => callbacks.on_double_tap = Some(invoke),
+                }
+                let mut recognizer = PointerGestureRecognizer::new(callbacks);
+                recognizer.set_gesture_settings(self.gesture_settings_at(hit.owner));
+                if hit.gesture.kind == TextSpanGestureKind::DoubleTap {
+                    let memo = self.input.paragraph_tap_memories
+                        .entry(hit.owner).or_default().entry(hit.span).or_insert_with(|| ParagraphTapMemory {
+                            recognizer: hit.gesture.clone(),
+                            memory: Default::default(),
+                        });
+                    if memo.recognizer != hit.gesture {
+                        *memo = ParagraphTapMemory {
+                            recognizer: hit.gesture,
+                            memory: Default::default(),
+                        };
+                    }
+                    recognizer.set_tap_memory(memo.memory.clone());
+                }
+                if let Some(local) = self.render_id(hit.owner)
+                    .and_then(|render| self.pointer_world_to_local(render))
+                {
+                    recognizer.set_local_transform(local);
+                }
+                let _ = recognizer.observe_raw(crate::raw_input::RawPointerEvent {
+                    synthesized,
+                    ..crate::raw_input::RawPointerEvent::new(
+                        event.pointer, device, kind, buttons, event.position, event.phase, event.time,
+                    )
+                });
+                let member = self.input.gesture_arena.add(key, false);
+                active.paragraph_gesture = Some(hit.owner);
+                active.members.push(ActiveGestureMember {
+                    element: hit.owner,
+                    member,
+                    kind: RetainedGestureKind::Pointer,
+                    recognizer: Some(recognizer),
+                    force_press: None,
+                    live_tap_buttons: None,
+                    on_cancel: None,
+                });
+            }
             let mut force_press_decisions = Vec::new();
             let mut eager_drags = Vec::new();
             // Renderer taps are still handled by the runtime. Register the
@@ -3319,6 +3375,16 @@ impl WidgetTree {
         }
     }
 
+    pub(super) fn forget_paragraph_gestures(&mut self, paragraph: ElementId) {
+        self.input.paragraph_tap_memories.remove(&paragraph);
+        let streams: Vec<_> = self.input.active_gestures.iter()
+            .filter_map(|(&key, active)| (active.paragraph_gesture == Some(paragraph)).then_some(key))
+            .collect();
+        for key in streams {
+            self.cancel_gesture_stream(key, true);
+        }
+    }
+
     pub(super) fn cancel_gesture_stream(&mut self, key: GestureArenaKey, notify: bool) {
         self.release_mounted_tap_contact(key);
         // A dying stream closes its scroll bracket with `End` when open;
@@ -3340,6 +3406,7 @@ impl WidgetTree {
     pub fn cancel_all_gesture_streams(&mut self) {
         self.input.deferred_single_taps.clear();
         self.input.tap_memories.clear();
+        self.input.paragraph_tap_memories.clear();
         self.input.mounted_tap_contacts.clear();
         let ordinary: Vec<GestureArenaKey> = self.input.active_gestures.keys().copied().collect();
         for key in ordinary {

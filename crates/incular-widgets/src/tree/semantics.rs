@@ -380,6 +380,7 @@ impl WidgetTree {
                 }
             }
             self.semantics.set_root(None);
+            self.paragraph_semantic_gestures.clear();
             self.semantic_point_order.clear();
             // Marks recorded while the graph is released are not kept up to
             // date, so the next pass collects everything.
@@ -1074,6 +1075,7 @@ impl WidgetTree {
             }
             if let Some(node) = self.semantics.remove(id) {
                 self.semantic_point_order.remove(&Some(id));
+                self.paragraph_semantic_gestures.remove(&id);
                 removed_any = true;
                 detached.extend(node.children);
             }
@@ -3312,6 +3314,10 @@ impl WidgetTree {
         if let Some(paint_order) = self.semantic_point_order.get(&parent) {
             return paint_order.iter().rev().find_map(|&(_, child)| {
                 self.semantic_action_in_subtree(child, position, action)
+            }).or_else(|| {
+                // Literal text spans have no render children in paint order.
+                children.iter().rev().filter(|id| self.paragraph_semantic_gestures.contains_key(id))
+                    .find_map(|&child| self.semantic_action_in_subtree(child, position, action))
             });
         }
         children.iter().rev().find_map(|&child| {
@@ -3331,8 +3337,14 @@ impl WidgetTree {
             return self.semantic_portal_children_at(semantic, position, action);
         }
         let Some(element) = self.element_for_semantic_node(node) else {
-            // A synthetic semantics-only container has no local render box
-            // or action handler; its published bounds still clip its children.
+            if position.x < semantic.bounds.origin.x + semantic.bounds.size.width
+                && position.y < semantic.bounds.origin.y + semantic.bounds.size.height
+                && self.semantic_paragraph_gesture(node, action.kind()).is_some()
+            {
+                return Some(node);
+            }
+            // Other synthetic nodes have no local render box or action
+            // handler; their published bounds still clip their children.
             return self.semantic_action_in_children(Some(node), &semantic.children, position, action);
         };
         let render_id = self.render_id(element)?;

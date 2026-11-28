@@ -2,7 +2,9 @@
 
 use super::*;
 use incular_semantics::SemanticTextAttributes;
-use incular_text::{InlineSpan, TextLayout, TextSpan, combine_inline_span_semantics};
+use incular_text::{
+    InlineSpan, TextLayout, TextSpan, TextSpanGesture, TextSpanGestureKind, combine_inline_span_semantics,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::tree) enum ParagraphSemanticPart {
@@ -11,6 +13,7 @@ pub(in crate::tree) enum ParagraphSemanticPart {
         label: String,
         identifier: Option<String>,
         attributes: Option<Arc<SemanticTextAttributes>>,
+        gesture: Option<TextSpanGesture>,
     },
     Placeholder(usize),
 }
@@ -20,14 +23,14 @@ impl ParagraphSemanticPart {
         span: &TextSpan,
         has_placeholders: bool,
     ) -> Option<(Arc<[Self]>, bool)> {
-        fn has_identifier(span: &TextSpan) -> bool {
+        fn needs_own_semantics(span: &TextSpan) -> bool {
             span.semantics_identifier.is_some()
-                || span
-                    .children
+                || span.gesture.is_some()
+                || span.children
                     .iter()
-                    .any(|child| matches!(child, InlineSpan::Text(span) if has_identifier(span)))
+                    .any(|child| matches!(child, InlineSpan::Text(span) if needs_own_semantics(span)))
         }
-        let merge_inline = !has_identifier(span);
+        let merge_inline = !needs_own_semantics(span);
         if merge_inline && !has_placeholders {
             return None;
         }
@@ -57,6 +60,7 @@ impl ParagraphSemanticPart {
                         bytes: start..offset,
                         label: span.label,
                         identifier: span.identifier.map(str::to_owned),
+                        gesture: span.gesture.cloned(),
                         attributes: (!attributes.is_empty()).then(|| {
                             Arc::new(SemanticTextAttributes {
                                 label: attributes,
@@ -72,6 +76,27 @@ impl ParagraphSemanticPart {
 }
 
 impl WidgetTree {
+    /// A semantic activation on one span uses that same recognizer's
+    /// callback, not the containing paragraph's activation or focus.
+    #[doc(hidden)]
+    pub fn semantic_paragraph_gesture(
+        &self,
+        node: SemanticNodeId,
+        action: SemanticActionKind,
+    ) -> Option<TextSpanGesture> {
+        let (owner, gesture) = self.paragraph_semantic_gestures.get(&node)?;
+        (self.semantics.node(node)?.actions.contains(&action)
+            && !self.pointer_actions_blocked(*owner))
+            .then(|| gesture.clone())
+    }
+
+    fn take_paragraph_semantic_parts(&mut self, paragraph: ElementId) -> Vec<SemanticNodeId> {
+        let parts = self.paragraph_semantic_nodes.remove(&paragraph).unwrap_or_default();
+        for id in &parts {
+            self.paragraph_semantic_gestures.remove(id);
+        }
+        parts
+    }
     /// RenderParagraph's child-configuration delegate: interleave compatible
     /// inline labels with the paragraph's own spoken fragments. Keep each
     /// paragraph's placeholder slots local, including nested paragraphs.
@@ -152,7 +177,7 @@ impl WidgetTree {
             .filter(|_| !properties.merge_inline_paragraph)
         else {
             // Old IDs are disposed by the detached-child sweep.
-            self.paragraph_semantic_nodes.remove(&paragraph);
+            let _ = self.take_paragraph_semantic_parts(paragraph);
             return;
         };
         let (direction, inline) = match entry.widget.kind() {
@@ -225,20 +250,18 @@ impl WidgetTree {
             }
         }
         child_ids.clear();
-        let mut old = self
-            .paragraph_semantic_nodes
-            .remove(&paragraph)
-            .unwrap_or_default()
-            .into_iter();
+        let mut old = self.take_paragraph_semantic_parts(paragraph).into_iter();
+        let actions_blocked = self.pointer_actions_blocked(paragraph);
         let mut current = Vec::new();
         for part in parts.iter() {
-            let (bytes, label, identifier, attributes) = match part {
+            let (bytes, label, identifier, attributes, gesture) = match part {
                 ParagraphSemanticPart::Text {
                     bytes,
                     label,
                     identifier,
                     attributes,
-                } => (bytes, label, identifier, attributes),
+                    gesture,
+                } => (bytes, label, identifier, attributes, gesture),
                 ParagraphSemanticPart::Placeholder(slot) => {
                     if let Some(nodes) = children_by_slot.get(slot) {
                         child_ids.extend(nodes.iter().copied());
@@ -249,9 +272,23 @@ impl WidgetTree {
             let Some(bounds) = paragraph_text_bounds(&layout, bytes, size) else {
                 continue;
             };
+            let action = gesture.as_ref().map(|gesture| match gesture.kind {
+                TextSpanGestureKind::LongPress => SemanticActionKind::LongPress,
+                TextSpanGestureKind::Tap | TextSpanGestureKind::DoubleTap => SemanticActionKind::Activate,
+            });
+            let mut blocked_user_actions = incular_semantics::BlockedSemanticActions::default();
+            if actions_blocked && let Some(action) = action {
+                blocked_user_actions.add(action);
+            }
             let node = SemanticNode {
                 id: parent,
-                role: SemanticRole::Text,
+                role: if gesture.as_ref().is_some_and(|gesture| {
+                    matches!(gesture.kind, TextSpanGestureKind::Tap | TextSpanGestureKind::DoubleTap)
+                }) {
+                    SemanticRole::Link
+                } else {
+                    SemanticRole::Text
+                },
                 label: Some(label.clone()),
                 value: None,
                 description: None,
@@ -260,9 +297,10 @@ impl WidgetTree {
                     identifier: identifier.clone(),
                     text_attributes: attributes.clone(),
                     text_direction: Some(direction),
+                    blocked_user_actions,
                     ..SemanticState::default()
                 },
-                actions: Vec::new(),
+                actions: action.filter(|_| !actions_blocked).into_iter().collect(),
                 children: Vec::new(),
             };
             let id = if let Some(id) = old.next() {
@@ -271,6 +309,9 @@ impl WidgetTree {
             } else {
                 self.semantics.insert(node)
             };
+            if let Some(gesture) = gesture {
+                self.paragraph_semantic_gestures.insert(id, (paragraph, gesture.clone()));
+            }
             current.push(id);
             child_ids.push(id);
         }

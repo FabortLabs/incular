@@ -1088,6 +1088,7 @@ fn rich_text_widget(
 }
 
 fn paragraph_hit_spans(root: incular_text::TextSpan) -> Option<Arc<ParagraphMouseSpans>> {
+    use incular_gestures::MouseCursor;
     fn collect(
         span: &incular_text::TextSpan,
         offset: &mut usize,
@@ -1099,7 +1100,16 @@ fn paragraph_hit_spans(root: incular_text::TextSpan) -> Option<Arc<ParagraphMous
             ranges.push(ParagraphMouseRange {
                 source: *offset..end,
                 path: path.clone(),
-                annotation: span.mouse.clone(),
+                annotation: if span.gesture.is_some()
+                    && span.mouse_cursor_override.is_none()
+                    && span.mouse.as_ref().is_none_or(|mouse| mouse.cursor == MouseCursor::Defer)
+                {
+                    let mut annotation = span.mouse.clone().unwrap_or_default();
+                    Arc::make_mut(&mut annotation).cursor = MouseCursor::Click;
+                    Some(annotation)
+                } else {
+                    span.mouse.clone()
+                },
             });
         }
         *offset = end;

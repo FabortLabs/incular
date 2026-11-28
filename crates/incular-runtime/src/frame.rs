@@ -1717,6 +1717,15 @@ impl Runtime {
         node: SemanticNodeId,
         action: SemanticAction,
     ) -> bool {
+        if let Some(gesture) = self.tree.semantic_paragraph_gesture(node, action.kind()) {
+            if let Some(bounds) = self.tree.semantics().node(node).map(|node| node.bounds) {
+                let _ = self.tree.notify_tap_regions_of_semantic_action(bounds, self.input_now());
+            }
+            self.tree.note_semantic_action();
+            gesture.invoke();
+            self.frame_requested = true;
+            return true;
+        }
         let Some(element) = self.tree.element_for_semantic_node(node) else {
             let handled = action == SemanticAction::ShowOnScreen
                 && self.tree.semantic_show_table_row_on_screen(node);

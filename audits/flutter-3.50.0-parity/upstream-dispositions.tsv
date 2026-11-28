@@ -4996,3 +4996,6 @@ packages/flutter/test/widgets/rotated_box_test.dart	53	RotatedBox does not crash
 packages/flutter/test/rendering/paragraph_test.dart	421	RenderParagraph devicePixelRatio control test	paired-match	upstream-render-paragraph-device-ratio.md
 packages/flutter/test/rendering/paragraph_test.dart	447	RenderParagraph devicePixelRatio constructor test	paired-match	upstream-render-paragraph-device-ratio.md
 packages/flutter/test/rendering/paragraph_test.dart	456	RenderParagraph.debugFillProperties	paired-match	upstream-render-paragraph-device-ratio.md
+packages/flutter/test/rendering/paragraph_test.dart	787	Supports gesture recognizer semantics	paired-match	upstream-paragraph-span-gestures.md
+packages/flutter/test/rendering/paragraph_test.dart	827	Asserts on unsupported gesture recognizer	partial-match	upstream-paragraph-span-gestures.md
+packages/flutter/test/rendering/paragraph_test.dart	1572	can just update the gesture recognizer	paired-match	upstream-paragraph-span-gestures.md

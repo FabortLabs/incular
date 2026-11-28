@@ -1236,6 +1236,9 @@ impl WidgetTree {
             ) => before != after,
             _ => false,
         };
+        if paragraph_pointer_changed {
+            self.forget_paragraph_gestures(id);
+        }
         let scrollbar_configuration_changed = match (old.kind(), widget.kind()) {
             (
                 WidgetKind::RawScrollbar { cursor: old, style: old_style, .. },
@@ -3171,8 +3174,12 @@ impl WidgetTree {
                             let _ = self.semantics.remove(node);
                         }
                     }
+                    if matches!(element.widget.kind(), WidgetKind::Text { pointer_spans: Some(_), .. }) {
+                        self.forget_paragraph_gestures(id);
+                    }
                     if let Some(parts) = self.paragraph_semantic_nodes.remove(&id) {
                         for part in parts {
+                            self.paragraph_semantic_gestures.remove(&part);
                             let _ = self.semantics.remove(part);
                         }
                     }

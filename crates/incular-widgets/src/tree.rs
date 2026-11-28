@@ -1266,6 +1266,8 @@ struct ActiveGesture {
     /// A second touch may take horizontal motion from an ancestor scroll.
     /// The recognizer lives here; the runtime applies accepted selection.
     selectable_word_drag: Option<GestureArenaMember>,
+    /// An inline text recognizer captured at a literal glyph.
+    paragraph_gesture: Option<ElementId>,
     cancelled_elements: FastHashSet<ElementId>,
     start: Offset,
     /// An accepted Draggable attempt that found its source at capacity.
@@ -1285,6 +1287,12 @@ struct MountedTapContacts {
     primary: Option<GestureArenaKey>,
     additional: Vec<GestureArenaKey>,
 }
+
+struct ParagraphTapMemory {
+    recognizer: incular_text::TextSpanGesture,
+    memory: Rc<Cell<incular_gestures::TapMemory>>,
+}
+
 
 struct ActiveTrackpadGesture {
     element: ElementId,
@@ -1593,6 +1601,7 @@ struct InputState {
     mounted_tap_contacts: HashMap<ElementId, MountedTapContacts>,
     /// First-tap records per widget, carried across presses for double taps.
     tap_memories: HashMap<ElementId, Rc<Cell<incular_gestures::TapMemory>>>,
+    paragraph_tap_memories: HashMap<ElementId, HashMap<usize, ParagraphTapMemory>>,
     deferred_single_taps: Vec<DeferredSingleTap>,
     /// In-flight overlay thumb drag, if any. No manual `Drop` needed: the
     /// drag's activity token aborts silently when still current, matching
@@ -1724,6 +1733,7 @@ pub struct WidgetTree {
     semantic_bounds_insets: FastHashMap<RenderObjectId, EdgeInsets>,
     table_semantic_wrappers: FastHashMap<ElementId, semantics::table::TableSemanticWrappers>,
     paragraph_semantic_nodes: FastHashMap<ElementId, Vec<SemanticNodeId>>,
+    paragraph_semantic_gestures: FastHashMap<SemanticNodeId, (ElementId, incular_text::TextSpanGesture)>,
     // Each blocker and the non-boundary ancestors through which it reaches siblings.
     semantics_block_reach: FastHashSet<ElementId>,
     /// Collect every element on the next semantics pass, ignoring the

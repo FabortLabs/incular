@@ -41,6 +41,12 @@ pub(super) struct SpanPointerHit {
     raw_before: usize,
 }
 
+pub(super) struct ParagraphGestureHit {
+    pub(super) owner: ElementId,
+    pub(super) span: usize,
+    pub(super) gesture: incular_text::TextSpanGesture,
+}
+
 pub(super) enum MouseHit<'a> {
     Region(ElementId),
     Span(&'a SpanPointerHit),
@@ -71,6 +77,18 @@ impl PointerHitTest {
     /// Mouse cursors and callbacks are not required for a span to be hit.
     pub fn text_span_targets(&self) -> impl Iterator<Item = &incular_text::TextSpan> {
         self.pointer_spans.iter().map(|hit| hit.span.text_span())
+    }
+
+    pub(super) fn paragraph_gesture(&self, phase: incular_core::PointerPhase) -> Option<ParagraphGestureHit> {
+        if phase != incular_core::PointerPhase::Down {
+            return None;
+        }
+        let hit = self.pointer_spans.first()?;
+        Some(ParagraphGestureHit {
+            owner: hit.element,
+            span: hit.span.index,
+            gesture: hit.span.text_span().gesture.clone()?,
+        })
     }
 
     pub(super) fn coincident_gestures(&self) -> &[ElementId] {

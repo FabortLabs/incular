@@ -326,7 +326,7 @@ pub use incular_semantics::{
 pub use incular_text::{
     BoxHeightStyle, BoxWidthStyle, FontFeature, FontVariation, FontWeight, Hyphens, IconData, RichText, StrutStyle, TextAlign,
     TextBaseline, TextEditingController, TextEditingValue, TextHeightBehavior, TextMetricAdjustment,
-    TextOverflow, TextRange, TextScaler, TextSelection, TextSpan, TextStyle, TextStyleApply,
+    TextOverflow, TextRange, TextScaler, TextSelection, TextSpan, TextSpanGesture, TextSpanGestureKind, TextStyle, TextStyleApply,
     TextWidthBasis, WidgetSpan, lerp_font_variations,
 };
 pub use incular_text::{FlutterTextEditingValue, FlutterTextSelection};
