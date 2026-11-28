@@ -17,3 +17,15 @@ ran, but are not paired here. Incular's current controller stores one
 position and its viewport lease, while Flutter also exposes a controller
 that can fan writes out to multiple positions. Keep the existing lease
 safety separate from a future multi-position controller surface.
+
+## Updating a mounted grid's column count
+
+The two registrations labelled "ScrollController control test" passed
+in Flutter. The exact grid case at **132** is paired. Incular verifies
+the initial 209-pixel offset, jumps to 105, and changes the same mounted
+grid from four columns to two. The same viewport lease stays attached
+and actual cell positions show the 105-pixel translation before and
+after relayout. This is distinct from the list remount at **14**, which
+also asserts that calls to the obsolete controller fail. The pinned
+multi-position read and full controller-disposal listener cases are
+also still open on the native side.
