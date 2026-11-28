@@ -27,3 +27,17 @@ and reads a submitted image after the renderer is dropped. Capture reuses
 the production wgpu draw and effect pipelines without presenting or
 resizing a native window. These focused cases use Vulkan with SwiftShader;
 browser readback and native-window backend coverage are not claimed.
+
+## Independent capture sources
+
+The pinned authored probe holds two images at once and returns the
+respective 50%-opacity red and blue pixels on repeat reads. Its straight
+format matches Incular's readback; the probe separately checks Flutter's
+premultiplied format. The native Vulkan regression uses independent
+LayerTrees with identical local layer slots and generations. Before the
+fix, the blue capture returned the first tree's red pixel. Capture now
+uses its own transient source, effect and backdrop caches rather than
+borrowing the window's warm entries. It recycles allocations after
+submission, retains no captured layer cache bytes, and leaves the main
+surface and its caches untouched. The existing two original registrations
+were already credited; the authored regression earns no extra credit.

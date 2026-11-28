@@ -157,7 +157,42 @@ impl WgpuRenderer {
         self.target_origin = Offset::ZERO;
         #[cfg(not(incular_d3d11))]
         let saved_soft_clips = std::mem::take(&mut self.soft_clips);
+
+        // Layer addresses and generation counters are local to their
+        // LayerTree. A snapshot can come from another tree or crop, so
+        // never read from or mutate the active window's layer caches.
+        let saved_sources = std::mem::take(&mut self.offscreen_cache);
+        let saved_effects = std::mem::take(&mut self.effect_cache);
+        let saved_backdrop_captures = std::mem::take(&mut self.backdrop_captures);
+        let saved_backdrop_targets = std::mem::take(&mut self.backdrop_capture_targets);
+        let saved_backdrop_regions = std::mem::take(&mut self.backdrop_capture_regions);
+        let saved_bytes = (
+            self.counters.offscreen_cached_bytes,
+            self.counters.effect_cached_bytes,
+            self.counters.effect_chain_cached_bytes,
+        );
         let rasterized = self.raster_layer_image(scene);
+        // Submitted GPU work owns the temporary textures until it is
+        // finished. Recycle allocations for later submissions, not their
+        // contents, and restore the foreground caches even on failure.
+        for (_, entry) in std::mem::replace(&mut self.offscreen_cache, saved_sources) {
+            self.offscreen_target_pool.recycle(entry.target);
+        }
+        for (_, entry) in std::mem::replace(&mut self.effect_cache, saved_effects) {
+            self.offscreen_target_pool.recycle(entry.target);
+        }
+        for (_, (target, _)) in
+            std::mem::replace(&mut self.backdrop_capture_targets, saved_backdrop_targets)
+        {
+            self.offscreen_target_pool.recycle(target);
+        }
+        self.backdrop_captures = saved_backdrop_captures;
+        self.backdrop_capture_regions = saved_backdrop_regions;
+        (
+            self.counters.offscreen_cached_bytes,
+            self.counters.effect_cached_bytes,
+            self.counters.effect_chain_cached_bytes,
+        ) = saved_bytes;
         #[cfg(not(incular_d3d11))]
         {
             self.soft_clips = saved_soft_clips;

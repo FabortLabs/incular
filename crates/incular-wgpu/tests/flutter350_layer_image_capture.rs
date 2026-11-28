@@ -124,3 +124,46 @@ fn rasterizes_the_retained_boundary_with_local_origin_and_independent_dpr() {
     assert_eq!(pixel(&retained, 0, 0), HALF_BLACK);
     assert_eq!(pixel(&retained, 39, 0), WHITE);
 }
+
+#[test]
+fn independently_recorded_boundaries_do_not_share_layer_local_image_caches() {
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for independent layer capture: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+
+    let record = |color| {
+        let mut tree = LayerTree::new();
+        let root = tree.create_transform(Transform::IDENTITY);
+        let group = tree.create_opacity(0.5);
+        let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(10., 10.));
+        let mut list = DisplayList::new();
+        list.push(PaintCommand::Rect {
+            rect: bounds,
+            color,
+        });
+        let picture = tree.create_picture(list, bounds);
+        tree.set_children(group, vec![picture]);
+        tree.set_children(root, vec![group]);
+        tree.set_root(root);
+        tree.record_offset_layer_for_image(root, bounds, 1.)
+            .unwrap()
+    };
+    // Both fresh LayerTrees allocate the same local slot and paint
+    // generation. They are unrelated raster sources nevertheless.
+    let red = record(Color::rgba(255, 0, 0, 255));
+    let blue = record(Color::rgba(0, 0, 255, 255));
+    for (scene, expected) in [
+        (&red, [255, 0, 0, 128]),
+        (&blue, [0, 0, 255, 128]),
+        (&red, [255, 0, 0, 128]),
+    ] {
+        let image = renderer.capture_layer_image(scene).unwrap();
+        assert_eq!(pixel(&image, 5, 5), expected);
+        assert_eq!(renderer.counters().offscreen_cached_bytes, 0);
+    }
+}
