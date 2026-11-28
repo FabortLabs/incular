@@ -181,10 +181,8 @@ host path. The Rust fixture checks that preparation, encoding
 and submission are merged into the CPU total before the
 callback, rather than emitting the provisional UI-only record.
 This is an Incular frame record, not a claim that Flutter's
-Dart VM timeline event or engine vsync/raster timestamps
-have been reproduced. The exact timeline event at :204 and
-two warm-up scheduling cases at :148/:167 ran on the reference
-and are still open on Incular.
+Dart VM event transport or inferred engine timestamps.
+The separate native timeline payload is described below.
 
 ## Ticker diagnostics and invalid restart
 
@@ -250,9 +248,13 @@ raster 4000 and vsync overhead 5000, all times in microseconds. Batched
 reports preserve order; invalid phase ordering emits nothing. Ordinary
 renderer summaries still produce only the existing frame callbacks.
 
-This is partial: Incular's typed event is named Incular.Frame rather
-than a Dart VM service event, and native adapters without phase
-timestamps do not invent a sample or a GPU timing.
+The named compatibility observer now posts `Flutter.Frame` with
+the same six payload fields through the real application timing
+path. It receives one event per valid native sample, including the
+exact :204 registration, and ordinary Incular profiling retains
+its `Incular.Frame` channel. This matches the event contract for
+host consumers, not a Dart VM service transport, and adapters
+without phase timestamps do not fabricate samples.
 
 ## One-frame benchmark step
 

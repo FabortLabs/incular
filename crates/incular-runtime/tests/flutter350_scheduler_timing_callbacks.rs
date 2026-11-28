@@ -119,6 +119,15 @@ fn native_timeline_event_preserves_exact_flutter_sample_and_units() {
         let seen = seen.clone();
         move |event| seen.borrow_mut().push(event)
     });
+    let flutter_posts = Rc::new(RefCell::new(Vec::new()));
+    let _bridge = callbacks.add_flutter_timeline({
+        let flutter_posts = flutter_posts.clone();
+        move |name, event| {
+            flutter_posts
+                .borrow_mut()
+                .push((name, serde_json::to_value(event).unwrap()))
+        }
+    });
     let window = app.primary_window();
     app.run_window_frame_at(window, Constraints::tight(size), Instant::now())
         .unwrap();
@@ -127,6 +136,7 @@ fn native_timeline_event_preserves_exact_flutter_sample_and_units() {
         seen.borrow().is_empty(),
         "ordinary metrics have no raw timestamps"
     );
+    assert!(flutter_posts.borrow().is_empty());
 
     let timing = NativeFrameTiming {
         frame_number: 1991,
@@ -139,17 +149,16 @@ fn native_timeline_event_preserves_exact_flutter_sample_and_units() {
     app.report_native_frame_timings(&[timing]);
     assert_eq!(seen.borrow().len(), 1);
     assert_eq!(FrameTimelineEvent::NAME, "Incular.Frame");
-    assert_eq!(
-        serde_json::to_value(seen.borrow()[0]).unwrap(),
-        serde_json::json!({
-            "number": 1991,
-            "startTime": 10000,
-            "elapsed": 15000,
-            "build": 5000,
-            "raster": 4000,
-            "vsyncOverhead": 5000
-        })
-    );
+    let expected = serde_json::json!({
+        "number": 1991,
+        "startTime": 10000,
+        "elapsed": 15000,
+        "build": 5000,
+        "raster": 4000,
+        "vsyncOverhead": 5000
+    });
+    assert_eq!(serde_json::to_value(seen.borrow()[0]).unwrap(), expected);
+    assert_eq!(*flutter_posts.borrow(), [("Flutter.Frame", expected)]);
 
     // A missing/reordered timestamp is not a synthetic fast frame.
     app.report_native_frame_timings(&[NativeFrameTiming {
@@ -157,6 +166,7 @@ fn native_timeline_event_preserves_exact_flutter_sample_and_units() {
         ..timing
     }]);
     assert_eq!(seen.borrow().len(), 1);
+    assert_eq!(flutter_posts.borrow().len(), 1);
     app.report_native_frame_timings(&[
         NativeFrameTiming {
             frame_number: 1992,
@@ -173,5 +183,17 @@ fn native_timeline_event_preserves_exact_flutter_sample_and_units() {
             .map(|frame| frame.number)
             .collect::<Vec<_>>(),
         [1991, 1992, 1993]
+    );
+    assert_eq!(
+        flutter_posts
+            .borrow()
+            .iter()
+            .map(|(name, payload)| (*name, payload["number"].as_u64().unwrap()))
+            .collect::<Vec<_>>(),
+        [
+            ("Flutter.Frame", 1991),
+            ("Flutter.Frame", 1992),
+            ("Flutter.Frame", 1993)
+        ]
     );
 }
