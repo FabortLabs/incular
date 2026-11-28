@@ -2425,7 +2425,9 @@ impl Runtime {
                 };
                 self.tree.set_diagnostic_input_trigger(None, &diagnostic, diagnostic_input_trigger);
                 self.advance_text_history_clock(event.time);
-                self.frame_requested |= self.tree.scroll_signal_at(event, self.keyboard_modifiers.shift());
+                self.frame_requested |= self.tree.scroll_signal_with_keyboard(
+                    event, &self.hardware_keyboard, self.keyboard_modifiers.shift(),
+                );
                 self.settle_drag_keyboard_dismissal();
                 self.pending_event_processing_us = self.pending_event_processing_us
                     .saturating_add(us_since_instant(started));
@@ -2626,14 +2628,12 @@ impl Runtime {
     }
 
     fn handle_wheel(&mut self, position: Offset, delta: Offset) {
-        // Shift turns a wheel into a horizontal scroll (Flutter's
-        // `_kScrollAxisModifierKeys`).
-        if self
-            .tree
-            .scroll_at_with_axis_flip(position, delta, self.keyboard_modifiers.shift())
-        {
-            self.frame_requested = true;
-        }
+        let event = RawPointerEvent::scroll(
+            0, 0, PointerDeviceKind::Mouse, position, delta, Instant::now(),
+        );
+        self.frame_requested |= self.tree.scroll_signal_with_keyboard(
+            event, &self.hardware_keyboard, self.keyboard_modifiers.shift(),
+        );
     }
 
     /// Handles a wheel sample from a host that can perform a default scroll

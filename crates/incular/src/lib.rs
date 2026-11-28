@@ -370,7 +370,7 @@ pub mod prelude {
         RouteInformationReportingType, RouteInformationSubscription, Router, RouterConfig,
         RouterData, RouterDelegate, RouterDelegateListener, RouterDelegateSubscription,
         RouterError, Row, SafeArea, ScaleTransition, ScrollAwareContext, ScrollAwareImageProvider,
-        ScopedActionDispatcher, ScrollBehavior, ScrollCacheExtent, ScrollConfiguration, ScrollController, ScrollMetrics,
+        ScopedActionDispatcher, ScrollAxisModifier, ScrollBehavior, ScrollCacheExtent, ScrollConfiguration, ScrollController, ScrollMetrics,
         ScrollNotification,
         ScrollNotificationObserver, ScrollNotificationSubscription, ScrollNotificationType,
         ScrollPhysics, ScrollViewKeyboardDismissBehavior, SelectableRegion, Semantics,

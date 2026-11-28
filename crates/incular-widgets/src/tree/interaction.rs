@@ -13,11 +13,20 @@ const MOMENTUM_RETAIN_STATIONARY_DURATION: std::time::Duration =
 const MOMENTUM_RETAIN_VELOCITY_THRESHOLD_FACTOR: f32 = 0.5;
 
 #[derive(Clone, Copy)]
-enum WheelRouting {
+enum WheelRouting<'a> {
     /// Incular's low-level scroll command can transfer unused distance.
-    Distance,
+    Distance { flip_axes: bool },
     /// A physical discrete sample belongs to the first resolver claimant.
-    Signal,
+    Signal(WheelAxes<'a>),
+}
+
+#[derive(Clone, Copy)]
+enum WheelAxes<'a> {
+    Precomputed(bool),
+    Keyboard {
+        state: &'a incular_core::HardwareKeyboardState,
+        shift_hint: bool,
+    },
 }
 
 impl WidgetTree {
@@ -4418,8 +4427,7 @@ impl WidgetTree {
     ) -> bool {
         let (claimed, observed) = self.route_pointer_scroll(
             mouse_wheel_event(point, delta),
-            flip_axes,
-            WheelRouting::Distance,
+            WheelRouting::Distance { flip_axes },
         );
         claimed || observed
     }
@@ -4436,8 +4444,7 @@ impl WidgetTree {
     ) -> bool {
         let (claimed, observed) = self.route_pointer_scroll(
             mouse_wheel_event(point, delta),
-            flip_axes,
-            WheelRouting::Distance,
+            WheelRouting::Distance { flip_axes },
         );
         if !claimed {
             respond(true);
@@ -4452,7 +4459,22 @@ impl WidgetTree {
         event: crate::raw_input::RawPointerEvent,
         flip_axes: bool,
     ) -> bool {
-        let (claimed, observed) = self.route_pointer_scroll(event, flip_axes, WheelRouting::Signal);
+        let (claimed, observed) = self.route_pointer_scroll(event, WheelRouting::Signal(WheelAxes::Precomputed(flip_axes)));
+        claimed || observed
+    }
+
+    /// Routes host input using each candidate viewport's effective
+    /// ScrollBehavior and the live keyboard state.
+    pub fn scroll_signal_with_keyboard(
+        &mut self,
+        event: crate::raw_input::RawPointerEvent,
+        state: &incular_core::HardwareKeyboardState,
+        shift_hint: bool,
+    ) -> bool {
+        let (claimed, observed) = self.route_pointer_scroll(
+            event,
+            WheelRouting::Signal(WheelAxes::Keyboard { state, shift_hint }),
+        );
         claimed || observed
     }
 
@@ -4464,7 +4486,7 @@ impl WidgetTree {
         flip_axes: bool,
         respond: impl FnOnce(bool),
     ) -> bool {
-        let (claimed, observed) = self.route_pointer_scroll(event, flip_axes, WheelRouting::Signal);
+        let (claimed, observed) = self.route_pointer_scroll(event, WheelRouting::Signal(WheelAxes::Precomputed(flip_axes)));
         respond(!claimed);
         claimed || observed
     }
@@ -4489,8 +4511,7 @@ impl WidgetTree {
     fn route_pointer_scroll(
         &mut self,
         event: crate::raw_input::RawPointerEvent,
-        flip_axes: bool,
-        routing: WheelRouting,
+        routing: WheelRouting<'_>,
     ) -> (bool, bool) {
         let point = event.position;
         let delta = event.scroll_delta;
@@ -4499,7 +4520,7 @@ impl WidgetTree {
         let signal = crate::raw_input::PointerSignalResolver::begin();
         let signaled = self.dispatch_pointer_signal(event);
         let claim = signal.finish();
-        let delta = if flip_axes && event.kind == crate::raw_input::PointerDeviceKind::Mouse {
+        let delta = if matches!(routing, WheelRouting::Distance { flip_axes: true }) {
             Offset::new(delta.y, delta.x)
         } else {
             delta
@@ -4509,13 +4530,13 @@ impl WidgetTree {
         // that would move for the delta registers in its own turn, so a
         // listener inside it wins over it and one outside it loses.
         let signal_scroller = match routing {
-            WheelRouting::Signal => self.pointer_scroll_claim(point, delta),
-            WheelRouting::Distance => None,
+            WheelRouting::Signal(axes) => self.pointer_scroll_claim(event, axes),
+            WheelRouting::Distance { .. } => None,
         };
         if let Some((listener, callback)) = claim {
             let scroller = match routing {
-                WheelRouting::Signal => signal_scroller.as_ref().map(|(element, ..)| *element),
-                WheelRouting::Distance => self.innermost_wheel_viewport(point, delta),
+                WheelRouting::Signal(_) => signal_scroller.as_ref().map(|(element, ..)| *element),
+                WheelRouting::Distance { .. } => self.innermost_wheel_viewport(point, delta),
             };
             let listener_wins = match (scroller, listener) {
                 (None, _) => true,
@@ -4528,8 +4549,8 @@ impl WidgetTree {
             }
         }
         match routing {
-            WheelRouting::Distance => (self.scroll_viewports_at(point, delta), signaled),
-            WheelRouting::Signal => {
+            WheelRouting::Distance { .. } => (self.scroll_viewports_at(point, delta), signaled),
+            WheelRouting::Signal(_) => {
                 let Some((_, controller, physics, logical)) = signal_scroller else {
                     return (false, signaled);
                 };
@@ -4545,13 +4566,28 @@ impl WidgetTree {
 
     fn pointer_scroll_claim(
         &self,
-        point: Offset,
-        delta: Offset,
+        event: crate::raw_input::RawPointerEvent,
+        axes: WheelAxes<'_>,
     ) -> Option<(ElementId, ScrollController, ScrollPhysics, f32)> {
-        let element = self.hit_test(point).and_then(|render| self.element_for_render(render))?;
+        let element = self.hit_test(event.position).and_then(|render| self.element_for_render(render))?;
         self.scrollable_viewport_chain(element).into_iter()
             .find_map(|(element, controller, axis, reverse, physics)| {
-                let physical = scroll_delta_for_axis(axis, delta);
+                let flip = event.kind == crate::raw_input::PointerDeviceKind::Mouse
+                    && match axes {
+                        WheelAxes::Precomputed(flip) => flip,
+                        WheelAxes::Keyboard { state, shift_hint } => self.elements.get(element.0)
+                            .and_then(|node| node.render_context.read_shared::<crate::ScrollBehavior>())
+                            .map_or_else(
+                                || crate::ScrollBehavior::default().flip_wheel_axes(state, shift_hint),
+                                |behavior| behavior.flip_wheel_axes(state, shift_hint),
+                            ),
+                    };
+                let delta = event.scroll_delta;
+                let physical = if flip {
+                    scroll_delta_for_axis(axis, Offset::new(delta.y, delta.x))
+                } else {
+                    scroll_delta_for_axis(axis, delta)
+                };
                 let logical = if reverse { -physical } else { physical };
                 let offset = controller.offset();
                 let min = controller.min_offset();

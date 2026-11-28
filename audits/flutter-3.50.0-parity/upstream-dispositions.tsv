@@ -4849,3 +4849,7 @@ packages/flutter/test/widgets/scrollable_test.dart	1787	Scrollable does not cras
 packages/flutter/test/widgets/scrollable_test.dart	448	Scroll pointer signals are handled when there is competition	paired-match	upstream-scroll-wheel-arbitration.md
 packages/flutter/test/widgets/scrollable_test.dart	1088	PointerScroll on nested NeverScrollable ListView goes to outer Scrollable.	paired-match	upstream-scroll-wheel-arbitration.md
 packages/flutter/test/widgets/scrollable_test.dart	1723	Diagonal scroll in nested scrollables: horizontal handles, vertical at edge should NOT call respond(true)	paired-match	upstream-scroll-wheel-arbitration.md
+packages/flutter/test/widgets/scrollable_test.dart	629	Scrolls horizontally when shift is pressed by default	paired-match	upstream-scroll-wheel-axis-modifiers.md
+packages/flutter/test/widgets/scrollable_test.dart	652	Scroll axis is not flipped for trackpad	paired-match	upstream-scroll-wheel-axis-modifiers.md
+packages/flutter/test/widgets/scrollable_test.dart	675	Scrolls horizontally when custom key is pressed	paired-match	upstream-scroll-wheel-axis-modifiers.md
+packages/flutter/test/widgets/scrollable_test.dart	703	Still scrolls horizontally when other keys are pressed at the same time	paired-match	upstream-scroll-wheel-axis-modifiers.md

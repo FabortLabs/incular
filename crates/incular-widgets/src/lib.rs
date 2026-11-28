@@ -424,7 +424,8 @@ pub use repeating_animation_builder::{
 pub use safe_area::{RemovePadding, SafeArea};
 pub use scroll_aware_image_provider::{ScrollAwareContext, ScrollAwareImageProvider};
 pub use scroll_behavior::{
-    AndroidOverscrollIndicator, MultitouchDragStrategy, ScrollBehavior, TOUCH_LIKE_DEVICE_KINDS,
+    AndroidOverscrollIndicator, MultitouchDragStrategy, ScrollAxisModifier, ScrollBehavior,
+    TOUCH_LIKE_DEVICE_KINDS,
 };
 pub use scrolling::{
     CustomScrollView, DecoratedSliver, EnsureVisible, FloatingHeaderSnapMode, GridView, ListBody,

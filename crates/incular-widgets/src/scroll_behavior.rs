@@ -5,7 +5,7 @@
 //! [`ScrollConfiguration`]: crate::ScrollConfiguration
 
 use incular_config::TargetPlatform;
-use incular_core::{Color, PointerDeviceKind};
+use incular_core::{Color, HardwareKeyboardState, PointerDeviceKind, input::{Code, Key}};
 use incular_gestures::VelocityTrackerKind;
 use incular_scroll::{ScrollDecelerationRate, ScrollPhysics, ScrollViewKeyboardDismissBehavior};
 
@@ -20,6 +20,31 @@ pub const TOUCH_LIKE_DEVICE_KINDS: [PointerDeviceKind; 5] = [
 ];
 
 pub use incular_gestures::MultitouchDragStrategy;
+
+/// A held key that swaps the two wheel axes for a mouse. Physical keys
+/// distinguish left and right modifiers; logical keys follow the layout.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ScrollAxisModifier {
+    Physical(Code),
+    Logical(Key),
+}
+
+impl From<Code> for ScrollAxisModifier {
+    fn from(code: Code) -> Self {
+        Self::Physical(code)
+    }
+}
+
+impl From<Key> for ScrollAxisModifier {
+    fn from(key: Key) -> Self {
+        Self::Logical(key)
+    }
+}
+
+const DEFAULT_POINTER_AXIS_MODIFIERS: [ScrollAxisModifier; 2] = [
+    ScrollAxisModifier::Physical(Code::ShiftLeft),
+    ScrollAxisModifier::Physical(Code::ShiftRight),
+];
 
 /// Flutter's `AndroidOverscrollIndicator`: the indicator shown when an
 /// Android scroll view is pulled past its edge.
@@ -39,6 +64,7 @@ pub struct ScrollBehavior {
     horizontal_scrollbars: bool,
     overscroll: bool,
     drag_devices: Option<Vec<PointerDeviceKind>>,
+    pointer_axis_modifiers: Option<Vec<ScrollAxisModifier>>,
     multitouch_drag_strategy: Option<MultitouchDragStrategy>,
     physics: Option<ScrollPhysics>,
     platform: Option<TargetPlatform>,
@@ -61,6 +87,7 @@ impl ScrollBehavior {
             horizontal_scrollbars: true,
             overscroll: true,
             drag_devices: None,
+            pointer_axis_modifiers: None,
             multitouch_drag_strategy: None,
             physics: None,
             platform: None,
@@ -122,6 +149,39 @@ impl ScrollBehavior {
     pub fn drag_devices(mut self, devices: impl IntoIterator<Item = PointerDeviceKind>) -> Self {
         self.drag_devices = Some(devices.into_iter().collect());
         self
+    }
+
+    /// Overrides the held keys that exchange horizontal and vertical
+    /// mouse-wheel input. The default is either Shift key. An empty
+    /// sequence disables flipping; trackpad input is never flipped.
+    #[must_use]
+    pub fn pointer_axis_modifiers(
+        mut self,
+        modifiers: impl IntoIterator<Item = ScrollAxisModifier>,
+    ) -> Self {
+        let mut keys = Vec::new();
+        for key in modifiers {
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+        self.pointer_axis_modifiers = Some(keys);
+        self
+    }
+
+    #[must_use]
+    pub fn get_pointer_axis_modifiers(&self) -> &[ScrollAxisModifier] {
+        self.pointer_axis_modifiers
+            .as_deref()
+            .unwrap_or(&DEFAULT_POINTER_AXIS_MODIFIERS)
+    }
+
+    pub(crate) fn flip_wheel_axes(&self, keyboard: &HardwareKeyboardState, shift_hint: bool) -> bool {
+        (self.pointer_axis_modifiers.is_none() && shift_hint)
+            || self.get_pointer_axis_modifiers().iter().any(|key| match key {
+                ScrollAxisModifier::Physical(code) => keyboard.is_physical_key_pressed(*code),
+                ScrollAxisModifier::Logical(key) => keyboard.is_logical_key_pressed(key),
+            })
     }
 
     #[must_use]
