@@ -4718,3 +4718,5 @@ packages/flutter/test/widgets/gesture_detector_test.dart	174	Translucent	paired-
 packages/flutter/test/widgets/gesture_detector_test.dart	246	Empty	paired-match	upstream-mounted-gesture-detectors.md
 packages/flutter/test/widgets/gesture_detector_test.dart	274	Only container	paired-match	upstream-mounted-gesture-detectors.md
 packages/flutter/test/widgets/gesture_detector_test.dart	303	cache render object	paired-match	upstream-mounted-gesture-detectors.md
+packages/flutter/test/widgets/gesture_detector_semantics_test.dart	298	should update semantics notations when switching from a different custom delegate	paired-match	upstream-raw-gesture-semantics.md#custom-delegate-replacement-and-dispatch
+packages/flutter/test/widgets/gesture_detector_semantics_test.dart	334	should correctly call callbacks	paired-match	upstream-raw-gesture-semantics.md#custom-delegate-replacement-and-dispatch

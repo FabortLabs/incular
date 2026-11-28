@@ -1598,11 +1598,15 @@ impl WidgetTree {
                 semantic_scroll_state(render.object.kind()),
                 scroll_edge_actions(&config.controller, render.object.kind()),
             ),
-            WidgetKind::Gesture { callbacks, .. } => {
+            kind @ (WidgetKind::Gesture { .. } | WidgetKind::RawInput { .. }) => {
                 let policy = entry.widget.semantic_properties().callbacks.gesture_policy;
-                let actions: Vec<_> = GestureSemanticPolicy::ACTIONS
+                let actions: Vec<_> = gesture_semantic_callbacks(kind)
                     .into_iter()
-                    .filter(|action| gesture_supports(callbacks, policy, *action))
+                    .flat_map(|callbacks| {
+                        GestureSemanticPolicy::ACTIONS
+                            .into_iter()
+                            .filter(move |action| gesture_supports(callbacks, policy, *action))
+                    })
                     .collect();
                 (
                     (!actions.is_empty()).then_some(SemanticRole::GenericContainer),
@@ -2411,10 +2415,12 @@ impl WidgetTree {
             | WidgetKind::Scroll { .. }
             | WidgetKind::SliverViewport { .. } => true,
             WidgetKind::Image { .. } => properties.label.is_some(),
-            WidgetKind::Gesture { callbacks, .. } => {
-                super::focus::annotated_focus_node(entry.widget.kind()).is_some()
-                    || GestureSemanticPolicy::ACTIONS.into_iter().any(|action| {
-                        gesture_supports(callbacks, properties.callbacks.gesture_policy, action)
+            kind @ (WidgetKind::Gesture { .. } | WidgetKind::RawInput { .. }) => {
+                super::focus::annotated_focus_node(kind).is_some()
+                    || gesture_semantic_callbacks(kind).is_some_and(|callbacks| {
+                        GestureSemanticPolicy::ACTIONS.into_iter().any(|action| {
+                            gesture_supports(callbacks, properties.callbacks.gesture_policy, action)
+                        })
                     })
             }
             _ => false,
@@ -3591,12 +3597,28 @@ fn gesture_supports(
         }
 }
 
+fn gesture_semantic_callbacks(kind: &WidgetKind) -> Option<&GestureCallbacks> {
+    match kind {
+        WidgetKind::Gesture { callbacks, .. } => Some(callbacks),
+        WidgetKind::RawInput { kind, .. } => match kind.as_ref() {
+            crate::raw_input::RawInputKind::RawGestureDetector {
+                semantics: Some(delegate),
+                exclude_from_semantics: false,
+                ..
+            } => Some(&delegate.0),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn gesture_can_execute(
     kind: &WidgetKind,
     policy: Option<GestureSemanticPolicy>,
     action: SemanticActionKind,
 ) -> bool {
-    matches!(kind, WidgetKind::Gesture { callbacks, .. } if gesture_supports(callbacks, policy, action))
+    gesture_semantic_callbacks(kind)
+        .is_some_and(|callbacks| gesture_supports(callbacks, policy, action))
 }
 
 /// Looks up a semantic gesture against the live descriptor, even if a stale
@@ -3607,9 +3629,7 @@ impl WidgetTree {
         element: &Element,
         action: SemanticActionKind,
     ) -> Option<Rc<dyn Fn() + 'static>> {
-        let WidgetKind::Gesture { callbacks, .. } = element.widget.kind() else {
-            return None;
-        };
+        let callbacks = gesture_semantic_callbacks(element.widget.kind())?;
         let policy = element
             .widget
             .semantic_properties()

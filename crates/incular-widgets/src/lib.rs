@@ -391,12 +391,13 @@ pub use provider_image::{
 };
 pub use radio_selection::{RadioGroup, RadioGroupRegistry, RawRadio, RawRadioState, SelectableRegion};
 pub use raw_input::{
-    EditableTextTapOutsideIntent, EditableTextTapUpOutsideIntent, ErasedGestureRecognizerFactory, GestureRecognizer, GestureRecognizerFactory,
-    GestureRecognizerFactoryError, GestureRecognizerFactoryWithHandlers, Listener,
-    ListenerCallbacks, MetaData, MouseCursor, MouseRegion, MouseRegionCallbacks, PointerDeviceKind,
-    PointerListenerDiagnostics, PointerPanZoomDetails, PointerSignalResolver, RawGestureDetector,
-    RawPointerEvent, TapRegion, TapRegionCallbacks,
-    TapRegionGroupId, TapRegionSurface, TextFieldTapRegion,
+    EditableTextTapOutsideIntent, EditableTextTapUpOutsideIntent, ErasedGestureRecognizerFactory,
+    GestureRecognizer, GestureRecognizerFactory, GestureRecognizerFactoryError,
+    GestureRecognizerFactoryWithHandlers, Listener, ListenerCallbacks, MetaData, MouseCursor,
+    MouseRegion, MouseRegionCallbacks, PointerDeviceKind, PointerListenerDiagnostics,
+    PointerPanZoomDetails, PointerSignalResolver, RawGestureDetector, RawPointerEvent,
+    SemanticsGestureDelegate, TapRegion, TapRegionCallbacks, TapRegionGroupId, TapRegionSurface,
+    TextFieldTapRegion,
 };
 pub use raw_menu_anchor::{
     DismissIntent, DismissMenuAction, MenuCloseRequested, MenuController, MenuOpenRequested, RawMenuAnchor,

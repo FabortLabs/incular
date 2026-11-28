@@ -133,6 +133,7 @@ pub enum RawInputKind {
     },
     RawGestureDetector {
         factories: Vec<ErasedGestureRecognizerFactory>,
+        semantics: Option<Rc<SemanticsGestureDelegate>>,
         behavior: HitTestBehavior,
         exclude_from_semantics: bool,
     },
@@ -321,17 +322,20 @@ impl PartialEq for RawInputKind {
             (
                 Self::RawGestureDetector {
                     factories: left,
+                    semantics: left_semantics,
                     behavior: left_behavior,
                     exclude_from_semantics: left_exclude,
                 },
                 Self::RawGestureDetector {
                     factories: right,
+                    semantics: right_semantics,
                     behavior: right_behavior,
                     exclude_from_semantics: right_exclude,
                 },
             ) => {
                 left_behavior == right_behavior
                     && left_exclude == right_exclude
+                    && left_semantics == right_semantics
                     && left.len() == right.len()
                     && left.iter().zip(right).all(|(left, right)| {
                         left.type_id() == right.type_id() && left.ptr_eq(right)
@@ -659,11 +663,70 @@ impl From<MetaData> for Widget {
     }
 }
 
+/// Supplies the accessibility gestures of a raw detector independently
+/// from its actual pointer recognizers. An empty delegate suppresses all
+/// accessibility gestures, but does not affect pointer recognition.
+#[derive(Clone, Default)]
+pub struct SemanticsGestureDelegate(pub(crate) incular_gestures::GestureCallbacks);
+
+impl SemanticsGestureDelegate {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[must_use]
+    pub fn on_tap(mut self, callback: impl Fn() + 'static) -> Self {
+        self.0.on_tap = Some(Rc::new(callback));
+        self
+    }
+
+    #[must_use]
+    pub fn on_long_press(mut self, callback: impl Fn() + 'static) -> Self {
+        self.0.on_long_press = Some(Rc::new(callback));
+        self
+    }
+
+    #[must_use]
+    pub fn on_horizontal_drag_update(
+        mut self,
+        callback: impl Fn(incular_gestures::DragUpdateDetails) + 'static,
+    ) -> Self {
+        self.0.on_horizontal_drag_update = Some(Rc::new(callback));
+        self
+    }
+
+    #[must_use]
+    pub fn on_vertical_drag_update(
+        mut self,
+        callback: impl Fn(incular_gestures::DragUpdateDetails) + 'static,
+    ) -> Self {
+        self.0.on_vertical_drag_update = Some(Rc::new(callback));
+        self
+    }
+}
+
+impl PartialEq for SemanticsGestureDelegate {
+    fn eq(&self, other: &Self) -> bool {
+        same_rc(&self.0.on_tap, &other.0.on_tap)
+            && same_rc(&self.0.on_long_press, &other.0.on_long_press)
+            && same_rc(
+                &self.0.on_horizontal_drag_update,
+                &other.0.on_horizontal_drag_update,
+            )
+            && same_rc(
+                &self.0.on_vertical_drag_update,
+                &other.0.on_vertical_drag_update,
+            )
+    }
+}
+
 /// A gesture detector whose recognizers are created, updated, and disposed
 /// by type-erased factories at the retained element boundary.
 #[derive(Clone, Default)]
 pub struct RawGestureDetector {
     factories: Vec<ErasedGestureRecognizerFactory>,
+    semantics: Option<Rc<SemanticsGestureDelegate>>,
     behavior: Option<HitTestBehavior>,
     exclude_from_semantics: bool,
     child: Option<Widget>,
@@ -714,6 +777,14 @@ impl RawGestureDetector {
         self
     }
 
+    /// Overrides this detector's accessibility gestures without replacing
+    /// or simulating any recognizer in its pointer arena.
+    #[must_use]
+    pub fn semantics(mut self, delegate: SemanticsGestureDelegate) -> Self {
+        self.semantics = Some(Rc::new(delegate));
+        self
+    }
+
     fn install_factory(&mut self, factory: ErasedGestureRecognizerFactory) {
         let kind = factory.type_id();
         if let Some(index) = self.factories.iter().position(|entry| {
@@ -748,6 +819,7 @@ impl From<RawGestureDetector> for Widget {
         Widget::from_kind(WidgetKind::RawInput {
             kind: Box::new(RawInputKind::RawGestureDetector {
                 factories: value.factories,
+                semantics: value.semantics,
                 behavior,
                 exclude_from_semantics: value.exclude_from_semantics,
             }),
