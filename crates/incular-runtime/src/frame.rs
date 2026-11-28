@@ -5006,6 +5006,28 @@ impl Runtime {
                 KeyEventResult::SkipRemainingHandlers => return false,
                 KeyEventResult::Ignored => {}
             }
+            if self.tree.is_selectable_region_focus(focused) {
+                let handled = match intent {
+                    crate::text_shortcuts::TextIntent::SelectAll => {
+                        self.tree.selectable_text_select_all(focused)
+                    }
+                    crate::text_shortcuts::TextIntent::Copy => {
+                        if let Some(text) = self.tree.selectable_text_selected_text(focused)
+                            .filter(|text| !text.is_empty())
+                        {
+                            self.clipboard.set_text(text);
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    _ => false,
+                };
+                if handled {
+                    self.frame_requested = true;
+                    return true;
+                }
+            }
         }
         // Text fields keep arrows and paging for their own editing, so the
         // default focus and scroll shortcuts only serve other focus targets.

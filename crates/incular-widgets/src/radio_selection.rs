@@ -465,6 +465,8 @@ impl<T: Clone + PartialEq + 'static> From<RawRadio<T>> for Widget {
 #[derive(Clone)]
 pub struct SelectableRegion {
     child: Widget,
+    focus_node: Option<crate::FocusNode>,
+    controller: Option<SelectionAreaController>,
     context_menu_builder: Option<EditableTextContextMenuBuilder>,
 }
 
@@ -472,6 +474,7 @@ impl fmt::Debug for SelectableRegion {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SelectableRegion")
             .field("child", &self.child)
+            .field("focus_node", &self.focus_node)
             .field(
                 "has_context_menu_builder",
                 &self.context_menu_builder.is_some(),
@@ -483,6 +486,8 @@ impl fmt::Debug for SelectableRegion {
 impl PartialEq for SelectableRegion {
     fn eq(&self, other: &Self) -> bool {
         self.child == other.child
+            && self.focus_node == other.focus_node
+            && self.controller == other.controller
             && match (&self.context_menu_builder, &other.context_menu_builder) {
                 (None, None) => true,
                 (Some(a), Some(b)) => Rc::ptr_eq(a, b),
@@ -496,8 +501,25 @@ impl SelectableRegion {
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             child: child.into(),
+            focus_node: None,
+            controller: None,
             context_menu_builder: None,
         }
+    }
+
+    /// Associates a focus node with the region itself, so keyboard selection
+    /// works without first clicking an individual paragraph.
+    #[must_use]
+    pub fn focus_node(mut self, node: crate::FocusNode) -> Self {
+        self.focus_node = Some(node);
+        self
+    }
+
+    /// Shares this region's retained selection with an application observer.
+    #[must_use]
+    pub fn controller(mut self, controller: SelectionAreaController) -> Self {
+        self.controller = Some(controller);
+        self
     }
 
     /// Builds the selection toolbar at the supplied anchors. The menu model
@@ -514,12 +536,11 @@ impl SelectableRegion {
 
 impl From<SelectableRegion> for Widget {
     fn from(value: SelectableRegion) -> Self {
-        let controller = SelectionAreaController::new();
-        match value.context_menu_builder {
-            Some(builder) => {
-                Widget::selection_area_with_context_menu(controller, value.child, builder)
-            }
-            None => Widget::selection_area(controller, value.child),
-        }
+        Widget::configured_selection_area(
+            value.controller.unwrap_or_default(),
+            value.child,
+            value.focus_node,
+            value.context_menu_builder,
+        )
     }
 }

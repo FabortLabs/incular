@@ -872,15 +872,7 @@ impl Widget {
     }
     #[must_use]
     pub fn selection_area(controller: SelectionAreaController, child: Self) -> Self {
-        Self::from_node(WidgetNode {
-            key: None,
-            kind: WidgetKind::SelectionArea {
-                controller,
-                child,
-                context_menu: None,
-            },
-            semantics: None,
-        })
+        Self::configured_selection_area(controller, child, None, None)
     }
 
     /// A selection area whose secondary click opens the menu `builder`
@@ -891,20 +883,35 @@ impl Widget {
         child: Self,
         builder: crate::EditableTextContextMenuBuilder,
     ) -> Self {
-        crate::context_menu::with_text_context_menu(
-            move |state| {
-                Self::from_node(WidgetNode {
-                    key: None,
-                    kind: WidgetKind::SelectionArea {
-                        controller: controller.clone(),
-                        child: child.clone(),
-                        context_menu: Some(state),
-                    },
-                    semantics: None,
-                })
-            },
-            builder,
-        )
+        Self::configured_selection_area(controller, child, None, Some(builder))
+    }
+
+    pub(crate) fn configured_selection_area(
+        controller: SelectionAreaController,
+        child: Self,
+        focus_node: Option<crate::FocusNode>,
+        builder: Option<crate::EditableTextContextMenuBuilder>,
+    ) -> Self {
+        let create = move |context_menu| {
+            Self::from_node(WidgetNode {
+                key: None,
+                kind: WidgetKind::SelectionArea {
+                    controller: controller.clone(),
+                    focus_node: focus_node.clone(),
+                    child: child.clone(),
+                    context_menu,
+                },
+                semantics: None,
+            })
+        };
+        if let Some(builder) = builder {
+            crate::context_menu::with_text_context_menu(
+                move |state| create(Some(state)),
+                builder,
+            )
+        } else {
+            create(None)
+        }
     }
     #[must_use]
     pub fn selection_container(delegate: SelectionContainerDelegate, child: Self) -> Self {

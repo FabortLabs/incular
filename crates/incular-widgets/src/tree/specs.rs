@@ -819,6 +819,7 @@ pub(crate) enum WidgetKind {
     },
     SelectionArea {
         controller: SelectionAreaController,
+        focus_node: Option<crate::FocusNode>,
         child: Widget,
         /// The area's context menu, present when it has a menu builder.
         context_menu: Option<Rc<crate::context_menu::TextContextMenuState>>,

@@ -399,3 +399,126 @@ fn double_click_drag_moves_by_whole_words_across_labels_and_clears_retired_range
     );
     scene.mouse(PointerPhase::Up, scene.offset_of("first", 6));
 }
+
+fn region_keyboard_shortcut(runtime: &mut Runtime, key: Code, modifiers: Modifiers) {
+    let logical = KeyboardKey::Named(NamedKey::Unidentified);
+    let mut down = KeyboardEvent::key_down(logical.clone(), key);
+    down.modifiers = modifiers;
+    let _ = runtime.handle_input(InputEvent::Key(down));
+    let mut up = KeyboardEvent::key_up(logical, key);
+    up.modifiers = modifiers;
+    let _ = runtime.handle_input(InputEvent::Key(up));
+}
+
+#[test]
+fn focus_scopes_route_select_all_to_the_editor_or_to_the_region_without_leaking() {
+    use incular_config::TargetPlatform;
+    use incular_text::TextSelection;
+    use incular_widgets::{
+        Column, EditableText, FocusNode, SelectableRegion, TextEditingController,
+    };
+
+    for (platform, modifier) in [
+        (TargetPlatform::Android, Modifiers::CONTROL),
+        (TargetPlatform::Fuchsia, Modifiers::CONTROL),
+        (TargetPlatform::Linux, Modifiers::CONTROL),
+        (TargetPlatform::Windows, Modifiers::CONTROL),
+        (TargetPlatform::Ios, Modifiers::META),
+        (TargetPlatform::MacOs, Modifiers::META),
+    ] {
+        let region_focus = FocusNode::new();
+        let editor_focus = FocusNode::new();
+        let selection = SelectionAreaController::new();
+        let editing = TextEditingController::with_text("I am fine, thank you.");
+        let region = SelectableRegion::new(Column::new([
+            Widget::from(Text::new("How are you?")),
+            Text::new("Good, and you?").into(),
+            EditableText::new(editing.clone())
+                .focus_node(editor_focus.clone())
+                .into(),
+        ]))
+        .focus_node(region_focus.clone())
+        .controller(selection.clone());
+        let mut runtime =
+            Runtime::new(Directionality::new(TextDirection::Ltr, region).into()).unwrap();
+        runtime.set_text_target_platform(platform);
+        runtime.set_clipboard(Box::<MemoryClipboard>::default());
+        let bounds = Constraints::tight(Size::new(800., 600.));
+        runtime.run_frame(bounds).unwrap();
+
+        editor_focus.request_focus();
+        runtime.run_frame(bounds).unwrap();
+        assert!(editor_focus.has_primary_focus(), "{platform:?}");
+        region_keyboard_shortcut(&mut runtime, Code::KeyA, modifier);
+        assert_eq!(
+            editing.selection(),
+            TextSelection::new(0, 21),
+            "{platform:?}"
+        );
+        assert!(selection.selected_content().is_none(), "{platform:?}");
+
+        region_focus.request_focus();
+        runtime.run_frame(bounds).unwrap();
+        assert!(region_focus.has_primary_focus(), "{platform:?}");
+        assert!(!editor_focus.has_focus(), "{platform:?}");
+        editing.clear_selection();
+        region_keyboard_shortcut(&mut runtime, Code::KeyA, modifier);
+        assert_eq!(editing.selection_if_set(), None, "{platform:?}");
+        assert_eq!(
+            selection.selected_text(),
+            "How are you?Good, and you?",
+            "{platform:?}"
+        );
+
+        // The region still receives keyboard copy when it, rather than a
+        // particular paragraph, owns the keyboard's focus.
+        region_keyboard_shortcut(&mut runtime, Code::KeyC, modifier);
+        let clipboard = runtime
+            .read_clipboard(TransferReadRequest::format(TransferFormat::PlainText))
+            .unwrap();
+        assert_eq!(
+            clipboard.plain_text_value().unwrap().as_deref(),
+            Some("How are you?Good, and you?")
+        );
+    }
+}
+
+#[test]
+fn focused_region_selects_all_paragraphs_without_a_pointer_press() {
+    use incular_config::TargetPlatform;
+    use incular_widgets::{Column, FocusNode, SelectableRegion, SelectedContentRange};
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Linux,
+        TargetPlatform::Windows,
+    ] {
+        let focus = FocusNode::new();
+        let selection = SelectionAreaController::new();
+        let region = SelectableRegion::new(Column::new([
+            Text::new("How are you?"),
+            Text::new("Good, and you?"),
+            Text::new("Fine, thank you."),
+        ]))
+        .focus_node(focus.clone())
+        .controller(selection.clone());
+        let mut runtime =
+            Runtime::new(Directionality::new(TextDirection::Ltr, region).into()).unwrap();
+        runtime.set_text_target_platform(platform);
+        let bounds = Constraints::tight(Size::new(800., 600.));
+        runtime.run_frame(bounds).unwrap();
+        focus.request_focus();
+        runtime.run_frame(bounds).unwrap();
+        assert!(focus.has_primary_focus());
+        assert!(selection.selected_content().is_none());
+        region_keyboard_shortcut(&mut runtime, Code::KeyA, Modifiers::CONTROL);
+        assert_eq!(
+            selection.selected_text(),
+            "How are you?Good, and you?Fine, thank you."
+        );
+        assert_eq!(
+            selection.selection().range,
+            Some(SelectedContentRange::new(0, 42))
+        );
+    }
+}

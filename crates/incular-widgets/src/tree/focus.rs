@@ -124,6 +124,7 @@ pub(super) fn focus_boundary_node(kind: &WidgetKind) -> Option<&incular_gestures
         WidgetKind::Gesture { callbacks, .. } if callbacks.annotates_focus => {
             callbacks.focus_node.as_ref()
         }
+        WidgetKind::SelectionArea { focus_node, .. } => focus_node.as_ref(),
         _ => None,
     }
 }
@@ -147,6 +148,7 @@ fn external_node(kind: &WidgetKind) -> Option<&incular_gestures::FocusNode> {
     match kind {
         WidgetKind::Gesture { callbacks, .. } => callbacks.focus_node.as_ref(),
         WidgetKind::TextField(spec) => spec.focus_node.as_ref(),
+        WidgetKind::SelectionArea { focus_node, .. } => focus_node.as_ref(),
         _ => None,
     }
 }
@@ -710,6 +712,9 @@ impl WidgetTree {
                         .as_ref()
                         .is_none_or(|node| node.can_request_focus())
             }
+            WidgetKind::SelectionArea { focus_node, .. } => focus_node
+                .as_ref()
+                .is_some_and(|node| node.can_request_focus()),
             WidgetKind::SelectableText { .. } => true,
             // A `Text` registered with a selection area takes focus like a
             // `SelectableText` label so its selection keeps keyboard input.

@@ -918,13 +918,15 @@ impl PartialEq for WidgetKind {
                     controller: a,
                     child: b,
                     context_menu: e,
+                    focus_node: g,
                 },
                 Self::SelectionArea {
                     controller: c,
                     child: d,
                     context_menu: f,
+                    focus_node: h,
                 },
-            ) => a == c && b == d && crate::util::same_rc(e, f),
+            ) => a == c && b == d && g == h && crate::util::same_rc(e, f),
             (
                 Self::SelectionContainer {
                     delegate: a,

@@ -4906,3 +4906,6 @@ packages/flutter/test/widgets/selectable_region_test.dart	2094	mouse can select 
 packages/flutter/test/widgets/selectable_region_test.dart	2162	mouse can reverse selection across multiple widgets on double click drag	paired-match	upstream-selectable-mouse-granularity.md
 packages/flutter/test/widgets/selectable_region_test.dart	2216	mouse can select paragraph-by-paragraph on triple click drag	paired-match	upstream-selectable-mouse-granularity.md
 packages/flutter/test/widgets/selectable_region_test.dart	3640	can copy a selection made with the mouse	paired-match	upstream-selectable-mouse-granularity.md
+packages/flutter/test/widgets/selectable_region_test.dart	3690	does not override TextField keyboard shortcuts if the TextField is focused - non apple	paired-match	upstream-selectable-region-keyboard-focus.md
+packages/flutter/test/widgets/selectable_region_test.dart	3759	does not override TextField keyboard shortcuts if the TextField is focused - apple	paired-match	upstream-selectable-region-keyboard-focus.md
+packages/flutter/test/widgets/selectable_region_test.dart	3826	select all	paired-match	upstream-selectable-region-keyboard-focus.md

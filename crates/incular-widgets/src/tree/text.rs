@@ -2311,8 +2311,19 @@ impl WidgetTree {
             id = self.parent(id)?;
         }
     }
+    /// Whether this mounted element owns the region's independent focus.
+    #[doc(hidden)]
+    pub fn is_selectable_region_focus(&self, id: ElementId) -> bool {
+        self.elements.get(id.0).is_some_and(|entry| matches!(
+            entry.widget.kind(), WidgetKind::SelectionArea { focus_node: Some(_), .. },
+        ))
+    }
+
     pub(super) fn selection_area_ancestor(&self, mut id: ElementId) -> Option<ElementId> {
         let selectable = id;
+        if self.is_selectable_region_focus(id) {
+            return Some(self.selection_command_owner(id));
+        }
         if !self.is_selection_label(id) {
             return None;
         }
