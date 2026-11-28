@@ -21,7 +21,8 @@ use incular_core::DeviceGestureSettings;
 pub struct TapDragDownDetails {
     pub global_position: Offset,
     pub local_position: Offset,
-    pub kind: PointerDeviceKind,
+    /// The source device, if known to the producer. A reported Unknown is still a device kind.
+    pub kind: Option<PointerDeviceKind>,
     pub consecutive_tap_count: u32,
 }
 
@@ -40,7 +41,8 @@ pub struct TapDragStartDetails {
     pub global_position: Offset,
     pub local_position: Offset,
     pub source_time: Option<Instant>,
-    pub kind: PointerDeviceKind,
+    /// The source device, if known to the producer. A reported Unknown is still a device kind.
+    pub kind: Option<PointerDeviceKind>,
     pub consecutive_tap_count: u32,
 }
 
@@ -54,7 +56,8 @@ pub struct TapDragUpdateDetails {
     /// An optional axis-only displacement. Flutter 3.50.0's tap-and-drag
     /// recognizers leave this unset for both horizontal drags and pans.
     pub primary_delta: Option<f32>,
-    pub kind: PointerDeviceKind,
+    /// The source device, if known to the producer. A reported Unknown is still a device kind.
+    pub kind: Option<PointerDeviceKind>,
     pub offset_from_origin: Offset,
     pub local_offset_from_origin: Offset,
     pub consecutive_tap_count: u32,
@@ -707,7 +710,7 @@ impl TapAndDragGestureRecognizer {
         let details = TapDragDownDetails {
             global_position: event.position,
             local_position: event.local_position,
-            kind: self.kind_for_pointer(event.pointer),
+            kind: Some(self.kind_for_pointer(event.pointer)),
             consecutive_tap_count: self.consecutive_tap_count,
         };
         if let Some(callback) = &self.on_tap_down {
@@ -742,7 +745,7 @@ impl TapAndDragGestureRecognizer {
                     global_position: self.initial_position.global,
                     local_position: self.initial_position.local,
                     source_time: Some(event.time),
-                    kind: self.kind_for_pointer(event.pointer),
+                    kind: Some(self.kind_for_pointer(event.pointer)),
                     consecutive_tap_count: self.consecutive_tap_count,
                 })
             });
@@ -759,7 +762,7 @@ impl TapAndDragGestureRecognizer {
             source_time: Some(event.time),
             delta: event.local_delta,
             primary_delta: None,
-            kind: self.kind_for_pointer(event.pointer),
+            kind: Some(self.kind_for_pointer(event.pointer)),
             offset_from_origin: global - self.initial_position.global,
             local_offset_from_origin: local - self.initial_position.local,
             consecutive_tap_count: self.consecutive_tap_count,

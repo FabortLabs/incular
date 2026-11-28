@@ -44,8 +44,12 @@ Seven focused native scenarios verify the property order, null values,
 one-decimal diagnostic rounding, and real nonzero fields. Four adjacent
 scale and pointer regressions also passed.
 
-The pinned `gestures/debug_test.dart:223` passed. This comparison remains
-partial: Flutter can construct some serial-tap and tap-drag details
-without a device kind, whereas those public native callback values always
-carry an explicit kind, including Unknown. The diagnostic output preserves
-that distinction rather than printing a present Unknown device as null.
+The pinned `gestures/debug_test.dart:223` and the complete native detail
+matrix now match. Serial tap up and tap-drag down/start/update store an
+optional device, using `None` for omitted constructor metadata and
+`Some(PointerDeviceKind::Unknown)` for an actual reported unknown device.
+Serial tap up defaults to one tap at the origin, like Flutter. Live raw
+pointer sequences verify the real tap and pan recognizers retain
+`Some(Unknown)`; they do not switch to omitted metadata. The other
+callback types still require a device or omit the field as specified by
+their existing contracts. All 76 targeted gesture checks passed.

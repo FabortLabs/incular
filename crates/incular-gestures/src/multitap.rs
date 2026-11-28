@@ -309,8 +309,20 @@ pub struct SerialTapCancelDetails {
 pub struct SerialTapUpDetails {
     pub global_position: Offset,
     pub local_position: Offset,
-    pub kind: PointerDeviceKind,
+    /// The source device, if known to the producer. A reported Unknown is still a device kind.
+    pub kind: Option<PointerDeviceKind>,
     pub count: u32,
+}
+
+impl Default for SerialTapUpDetails {
+    fn default() -> Self {
+        Self {
+            global_position: Offset::ZERO,
+            local_position: Offset::ZERO,
+            kind: None,
+            count: 1,
+        }
+    }
 }
 
 /// Flutter `_TapTracker`.
@@ -569,7 +581,7 @@ impl SerialTapGestureRecognizer {
             callback(SerialTapUpDetails {
                 global_position: event.position,
                 local_position: event.local_position,
-                kind: tracker.kind,
+                kind: Some(tracker.kind),
                 count: self.count(),
             });
         }
