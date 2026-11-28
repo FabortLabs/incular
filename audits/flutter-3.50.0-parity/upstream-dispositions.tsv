@@ -4805,3 +4805,7 @@ packages/flutter/test/rendering/slivers_test.dart	540	RenderShrinkWrappingViewpo
 packages/flutter/test/rendering/slivers_test.dart	594	RenderShrinkWrappingViewport basic test - left	paired-match	upstream-basic-viewport-directions.md
 packages/flutter/test/rendering/slivers_test.dart	648	RenderShrinkWrappingViewport shrinkwrap test - 1 child	paired-match	upstream-basic-viewport-directions.md
 packages/flutter/test/rendering/slivers_test.dart	668	RenderShrinkWrappingViewport shrinkwrap test - 2 children	paired-match	upstream-basic-viewport-directions.md
+packages/flutter/test/rendering/repaint_boundary_test.dart	47	Framework creates an OffsetLayer for a repaint boundary	paired-match	upstream-repaint-boundary-updates.md#independent-compositing-layers
+packages/flutter/test/rendering/repaint_boundary_test.dart	54	Framework does not create an OffsetLayer for a non-repaint boundary	paired-match	upstream-repaint-boundary-updates.md#independent-compositing-layers
+packages/flutter/test/rendering/repaint_boundary_test.dart	61	Framework allows a non-repaint boundary to create own layer	paired-match	upstream-repaint-boundary-updates.md#independent-compositing-layers
+packages/flutter/test/rendering/repaint_boundary_test.dart	68	Framework ensures repaint boundary layer is not overwritten	reference-ran-incular-open	upstream-repaint-boundary-updates.md#independent-compositing-layers

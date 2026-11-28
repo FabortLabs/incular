@@ -3296,6 +3296,25 @@ impl WidgetTree {
     pub fn compositor_layers(&self) -> &incular_painting::LayerTree {
         &self.compositor
     }
+
+    /// The independent compositing layer owned by a retained element. A
+    /// repaint boundary owns a translation layer; effects can own their own
+    /// layers without being repaint boundaries. Internal placement and
+    /// picture recording alone do not make an ordinary box a layer owner.
+    #[must_use]
+    pub fn render_compositing_layer(&self, element: ElementId) -> Option<incular_painting::LayerId> {
+        let render = self.renders.get(self.render_id(element)?.0)?;
+        if render.parked {
+            return None;
+        }
+        let layers = &render.object.layers;
+        if matches!(render.object.kind(), RenderKind::RepaintBoundary) {
+            Some(layers.root)
+        } else {
+            layers.attachment.primary_layer()
+        }
+    }
+
     #[must_use]
     pub fn compositor_debug_tree(&self) -> String {
         self.compositor.debug_tree()

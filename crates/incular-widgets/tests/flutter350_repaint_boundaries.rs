@@ -1,6 +1,6 @@
 use incular_config::{Constraints, EdgeInsets};
 use incular_core::{Color, Offset, Size, time::Instant};
-use incular_rendering::PaintCommand;
+use incular_rendering::{LayerKind, PaintCommand};
 use incular_widgets::{
     GlobalKey, Opacity, Padding, RepaintBoundary, SizedBox, Stack, Widget, internal::WidgetTree,
 };
@@ -12,6 +12,38 @@ fn frame(tree: &mut WidgetTree) -> incular_rendering::DisplayList {
     let result = tree.try_paint().unwrap();
     tree.update_semantics();
     result
+}
+
+fn own_layer(child: impl Into<Widget>) -> Option<LayerKind> {
+    let mut tree = WidgetTree::new();
+    let key = GlobalKey::new();
+    let child = child.into().with_key(key);
+    tree.mount(Opacity::new(1., child).into()).unwrap();
+    let _ = frame(&mut tree);
+    let child = tree.element_with_key(&key.into()).unwrap();
+    tree.render_compositing_layer(child).map(|id| {
+        let (kind, _) = tree.compositor_layers().layer(id).unwrap();
+        kind.clone()
+    })
+}
+
+#[test]
+fn framework_allocates_a_translation_layer_for_an_empty_repaint_boundary() {
+    let layer = own_layer(RepaintBoundary::new(SizedBox::shrink())).unwrap();
+    assert!(
+        matches!(layer, LayerKind::Transform { transform, sampling: None } if transform.is_translation())
+    );
+}
+
+#[test]
+fn a_plain_box_does_not_own_a_compositing_layer_under_an_opacity_widget() {
+    assert!(own_layer(SizedBox::shrink()).is_none());
+}
+
+#[test]
+fn an_opacity_node_owns_its_effect_layer_without_a_repaint_boundary() {
+    let layer = own_layer(Opacity::new(50. / 255., SizedBox::shrink())).unwrap();
+    assert!(matches!(layer, LayerKind::Opacity { alpha } if alpha == 50. / 255.));
 }
 
 #[test]

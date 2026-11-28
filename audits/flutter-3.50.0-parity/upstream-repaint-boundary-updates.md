@@ -13,5 +13,20 @@ boundary, moves it from a top-level Stack to a 50-pixel padding wrapper
 before the next layout, and verifies the original render ID, new origin,
 and new paint rather than stale content. This covers retained invalidation
 and reparenting, not Flutter's explicit render-object compositing-bits
-invalidation method. The remaining diagnostics on this file depend on
-custom RenderBox layer ownership and are not credited here.
+invalidation method.
+
+## Independent compositing layers
+
+The pinned originals :47, :54 and :61 pass. The retained diagnostics
+now expose the actual independent layer of a mounted element rather
+than its internal placement transform or recorded picture. An empty
+repaint boundary owns an OffsetLayer counterpart (a translation layer);
+an ordinary empty box under the same surrounding opacity owns no
+independent layer. A non-boundary node that creates an opacity effect
+owns that Opacity layer, not a translation boundary.
+
+The native tests inspect the real published layer kinds and the
+0–255 opacity quantization. All five focused native repaint tests
+passed. The fourth original, the assertion against a custom
+RenderBox replacing a repaint boundary's own layer, ran on Flutter
+only. The Rust inspection API does not let a painter replace that layer.

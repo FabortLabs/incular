@@ -308,7 +308,7 @@ pub(crate) enum LayerAttachment {
 }
 
 impl LayerAttachment {
-    fn primary_layer(&self) -> Option<LayerId> {
+    pub(crate) fn primary_layer(&self) -> Option<LayerId> {
         match self {
             Self::Direct | Self::Paragraph { .. } => None,
             Self::RasterEffects(layers) => layers.blend.or(layers.opacity).or(layers.filter),
