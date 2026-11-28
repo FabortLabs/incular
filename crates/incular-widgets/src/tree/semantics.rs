@@ -46,6 +46,7 @@ enum SemanticTextMerge {
     },
     HintAndValue {
         take_value: bool,
+        merge_labels: bool,
     },
 }
 
@@ -1316,7 +1317,10 @@ impl WidgetTree {
                 } else {
                     self.count_compatible_values(element, entry) < 2
                 };
-            SemanticTextMerge::HintAndValue { take_value }
+            SemanticTextMerge::HintAndValue {
+                take_value,
+                merge_labels: can_own_implicit_container_labels(entry),
+            }
         } else if !entry.children.is_empty() && is_simple_semantic_text(entry) {
             SemanticTextMerge::NestedLabelAndHint
         } else if can_own_native_header(entry) {
@@ -1695,7 +1699,12 @@ impl WidgetTree {
         } else if (explicitly_merges
             || matches!(
                 own_text_merge,
-                SemanticTextMerge::CompatibleLabels | SemanticTextMerge::NestedLabelAndHint
+                SemanticTextMerge::CompatibleLabels
+                    | SemanticTextMerge::NestedLabelAndHint
+                    | SemanticTextMerge::HintAndValue {
+                        merge_labels: true,
+                        ..
+                    }
             ))
             && focus_annotation.is_none()
         {
@@ -1839,7 +1848,11 @@ impl WidgetTree {
             }
             state.text_direction = state.text_direction.or(merged_hints.direction);
         }
-        if let SemanticTextMerge::HintAndValue { .. } = own_text_merge {
+        if let SemanticTextMerge::HintAndValue { take_value, .. } = own_text_merge {
+            let field_policy = SemanticTextMerge::HintAndValue {
+                take_value,
+                merge_labels: false,
+            };
             let mut fields = MergedSemanticFields {
                 direction: state.text_direction,
                 ..MergedSemanticFields::default()
@@ -1851,7 +1864,7 @@ impl WidgetTree {
                 }
             }
             for &child in self.visible_semantic_children(element, entry).iter() {
-                self.push_compatible_hint_value(child, own_text_merge, &mut fields);
+                self.push_compatible_hint_value(child, field_policy, &mut fields);
             }
             if !fields.hint.is_empty() {
                 description = Some(fields.hint);
@@ -2843,6 +2856,16 @@ impl WidgetTree {
         if policy == SemanticTextMerge::CompatibleActions {
             return self.compatible_action_fragment_mask(element, entry).is_some();
         }
+        if matches!(
+            policy,
+            SemanticTextMerge::HintAndValue {
+                merge_labels: true,
+                ..
+            }
+        ) && self.can_merge_text_fragment(element, entry, SemanticTextMerge::CompatibleLabels)
+        {
+            return true;
+        }
         if let SemanticTextMerge::GestureLabel { gesture, label } = policy {
             return element == gesture
                 || element == label
@@ -2926,7 +2949,7 @@ impl WidgetTree {
                                 attributes.hint.is_empty() && attributes.value.is_empty()
                             })
                     }
-                    SemanticTextMerge::HintAndValue { take_value } => {
+                    SemanticTextMerge::HintAndValue { take_value, .. } => {
                         let has_value = explicit
                             .value
                             .as_deref()
@@ -2976,7 +2999,9 @@ impl WidgetTree {
                         policy,
                         SemanticTextMerge::HintAndValue { .. }
                             | SemanticTextMerge::NestedLabelAndHint
-                    ) || element_own_label(entry).is_none())
+                    ) || element_own_label(entry).is_none()
+                        || (policy == SemanticTextMerge::NestedLabelAndHint
+                            && matches!(kind, WidgetKind::Text { .. })))
             }
         }
     }
@@ -3010,11 +3035,11 @@ impl WidgetTree {
         if !self.can_merge_text_fragment(element, entry, SemanticTextMerge::NestedLabelAndHint) {
             return;
         }
+        let direction = self.semantic_label_direction(element, entry);
+        if let Some(label) = element_own_label(entry) {
+            labels.add_label(&label, direction, element_label_attributes(entry));
+        }
         if let Some(explicit) = &entry.widget.semantic_properties().explicit {
-            let direction = self.semantic_label_direction(element, entry);
-            if let Some(label) = &explicit.label {
-                labels.add_label(label, direction, element_label_attributes(entry));
-            }
             if let Some(hint) = &explicit.description {
                 append_semantic_text(
                     &mut hints.text,
@@ -3105,7 +3130,10 @@ impl WidgetTree {
             if !self.can_merge_text_fragment(
                 child,
                 entry,
-                SemanticTextMerge::HintAndValue { take_value: true },
+                SemanticTextMerge::HintAndValue {
+                    take_value: true,
+                    merge_labels: false,
+                },
             ) {
                 continue;
             }
@@ -4375,6 +4403,26 @@ fn is_simple_semantic_text(entry: &Element) -> bool {
                     == SemanticState {
                         text_direction: explicit.state.text_direction,
                         text_attributes: explicit.state.text_attributes.clone(),
+                        ..SemanticState::default()
+                    }
+        })
+}
+
+/// A plain semantics container forms a node but lets compatible labels
+/// contribute implicitly unless explicitChildNodes says otherwise.
+fn can_own_implicit_container_labels(entry: &Element) -> bool {
+    let properties = entry.widget.semantic_properties();
+    properties.callbacks == SemanticCallbacks::default()
+        && properties.explicit.as_ref().is_some_and(|node| {
+            let state = &node.state;
+            state.container
+                && node.role == SemanticRole::GenericContainer
+                && node.actions.is_empty()
+                && *state
+                    == SemanticState {
+                        container: true,
+                        text_direction: state.text_direction,
+                        text_attributes: state.text_attributes.clone(),
                         ..SemanticState::default()
                     }
         })

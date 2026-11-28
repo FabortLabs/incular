@@ -465,8 +465,8 @@ impl Semantics {
         self
     }
 
-    /// Flutter's `explicitChildNodes`: when this node merges its descendants
-    /// (see [`crate::MergeSemantics`]), its children stay separate nodes.
+    /// Flutter's `explicitChildNodes`: descendants must create their own
+    /// nodes instead of contributing compatible annotations to this one.
     #[must_use]
     pub fn explicit_child_nodes(mut self, explicit: bool) -> Self {
         self.state.explicit_child_nodes = explicit;
@@ -1164,13 +1164,16 @@ impl From<Semantics> for Widget {
                 if callbacks.annotates_focus && callbacks.include_semantics && callbacks.focus_node.is_some());
         if tags_children
             || (explicit.is_some()
-                && (value.state.explicit_child_nodes
+                && ((value.state.container && !widget.blocks_preceding_semantic_siblings())
+                    || value.state.explicit_child_nodes
                     || widget.has_explicit_semantics()
                     || widget.excludes_semantics_subtree()
                     || conflicts_with_child_focus))
         {
-            // An excluded child does not exclude its parent's annotation.
-            // Preserve that boundary, just as for tags and nested metadata.
+            // Keep an explicit container's identity separate from its
+            // child's type and from changes to explicitChildNodes. A
+            // direct BlockSemantics is already the owning sibling boundary.
+            // An excluded child must not exclude its parent's annotation.
             widget = Widget::from_kind(WidgetKind::ProxyLayout {
                 mode: ChildLayoutMode::SemanticAnnotation,
                 child: Some(widget),

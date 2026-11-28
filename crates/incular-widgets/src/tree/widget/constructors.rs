@@ -2113,6 +2113,10 @@ impl Widget {
         self.semantic_properties_mut().merge_descendants = true;
         self
     }
+    pub(crate) fn blocks_preceding_semantic_siblings(&self) -> bool {
+        self.semantic_properties().block_previous_siblings
+    }
+
     /// Suppresses preceding semantic siblings at this stacking level. Use it
     /// for a modal/dialog region so screen-reader traversal cannot fall through
     /// to visual content behind the active modal.
