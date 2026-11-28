@@ -127,6 +127,13 @@ impl Visibility {
     }
 }
 
+#[repr(u8)]
+enum RetainedChildTopology {
+    MaintainedSize,
+    Offstage,
+    OffstageWithTickerGate,
+}
+
 impl Visibility {
     /// Returns whether every enclosing Visibility is visible, or true if this
     /// context has no Visibility ancestor. Observed ancestors invalidate this
@@ -162,6 +169,25 @@ impl Visibility {
                 .unwrap_or_else(|| SizedBox::shrink().into())
         } else {
             self.child
+        };
+        // Flutter changes the child wrapper type when these structural
+        // options change. Visibility alone, semantics and interactivity
+        // do not change that identity. A child's own key remains intact.
+        let child = if report_visibility && self.maintain_size {
+            crate::KeyedSubtree::new(
+                crate::tree::Key::VisibilityRetention(RetainedChildTopology::MaintainedSize as u8),
+                child,
+            ).into()
+        } else if report_visibility && self.maintain_state {
+            let topology = if self.maintain_animation {
+                RetainedChildTopology::Offstage
+            } else {
+                RetainedChildTopology::OffstageWithTickerGate
+            };
+            crate::KeyedSubtree::new(crate::tree::Key::VisibilityRetention(topology as u8), child)
+                .into()
+        } else {
+            child
         };
         Widget::from_kind(WidgetKind::Visibility {
             visible: self.visible || replaces,

@@ -163,6 +163,8 @@ pub enum Key {
     GridCell(usize),
     #[doc(hidden)]
     SwitcherEntry(u64),
+    #[doc(hidden)]
+    VisibilityRetention(u8),
     String(String),
     PageStorage(crate::PageStorageKey),
     Global(GlobalKey),
@@ -224,6 +226,10 @@ impl std::hash::Hash for Key {
             Key::SwitcherEntry(index) => {
                 state.write_u64(*index);
                 state.write_u8(0x53);
+            }
+            Key::VisibilityRetention(topology) => {
+                state.write_u8(0x56);
+                state.write_u8(*topology);
             }
             Key::GridCell(index) => {
                 state.write_usize(*index);

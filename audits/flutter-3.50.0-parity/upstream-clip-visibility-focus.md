@@ -219,3 +219,21 @@ and takes the native view's logical constraints. It lays out at
 zero and keeps the original element when resized to a nonzero,
 scaled host view. The older constraint-only control remains as an
 additional check.
+
+## Full visibility transition matrix
+
+The exact :33 original passes. A mounted native sequence exercises
+all 20 corresponding checkpoints: replacing the child, filling or
+shrinking the layout, switching ticker inheritance, suppressing
+paint, and independently preserving pointer and semantics access.
+The pinned Ahem control checks 84 by 14 for the centered retained
+text; it observes real paint commands, semantic actions, and tap
+dispatch rather than descriptor flags.
+
+Changing from a plain child to maintained size, or changing how an
+offstage child receives its ticker setting, now replaces local child
+state when Flutter does. Changing only visibility, semantics, or
+interactivity while the retained arrangement is the same preserves
+state. A distinct authored Flutter and native control confirms that
+a GlobalKey still carries the original element across those changes
+in one build. All 18 focused checks passed.

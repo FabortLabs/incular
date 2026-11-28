@@ -957,6 +957,7 @@ fn key_display(key: &Key) -> String {
         Key::Value(value) => format!("<{value}>"),
         Key::GridCell(index) => format!("<grid cell {index}>"),
         Key::SwitcherEntry(index) => format!("<switcher entry {index}>"),
+        Key::VisibilityRetention(topology) => format!("<visibility retention {topology}>"),
         Key::String(text) => text.clone(),
         Key::PageStorage(key) => format!("{key:?}"),
         Key::Global(key) => format!("[GlobalKey#{}]", key.id()),
