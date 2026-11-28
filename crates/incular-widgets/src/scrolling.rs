@@ -162,6 +162,10 @@ pub use sliver_lists::*;
 pub use sliver_semantics::{SliverEnsureSemantics, SliverSemantics};
 pub(crate) use sliver_semantics::{in_semantics_group, is_semantics_anchor};
 
+/// Legacy explicit storage descriptor: its key is managed by its build
+/// scope rather than inferred from the mounted PageStorageKey ancestors.
+pub(crate) struct ExplicitScrollStorage;
+
 /// Flutter `ScrollPosition.restoreScrollOffset`/`saveScrollOffset` for a
 /// scroll view keyed by `key`: with `keepScrollOffset`, the offset is read
 /// from the nearest [`PageStorage`](crate::PageStorage) when the view is
@@ -187,7 +191,11 @@ fn keep_scroll_offset(
         if bucket != current {
             *subscription.borrow_mut() = bucket.map(|bucket| {
                 if let Some(offset) = bucket.read_state(&key).and_then(|value| value.as_f64()) {
-                    controller.deferred_jump_to(offset as f32);
+                    if controller.attachment_id().is_none() {
+                        controller.configure_initial_scroll_offset(offset as f32);
+                    } else {
+                        controller.deferred_jump_to(offset as f32);
+                    }
                 }
                 let listener = {
                     let bucket = bucket.clone();
@@ -212,6 +220,6 @@ fn keep_scroll_offset(
                 (bucket, listener)
             });
         }
-        view.clone()
+        Widget::environment_scope(ExplicitScrollStorage, view.clone())
     })
 }

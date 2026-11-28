@@ -71,6 +71,7 @@ impl WidgetTree {
             next_action: 1,
             pending_handlers: Vec::new(),
             scroll_attachments: FastHashMap::default(),
+            scroll_storage: FastHashMap::default(),
             input: InputState::default(),
             haptic_feedback_handler: None,
             semantics: SemanticsTree::new(),

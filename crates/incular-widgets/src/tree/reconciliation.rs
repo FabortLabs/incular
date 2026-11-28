@@ -2712,10 +2712,15 @@ impl WidgetTree {
             // what they start. The replaced-away handle stays free across
             // trees, with its metrics intact for whoever drives it next.
             let previous = self.scroll_attachments.insert(element, vec![replacement]);
+            let storage = self.scroll_storage.remove(&element);
             if let Some(previous) = previous {
                 for detached in previous {
                     detached.detach();
                 }
+            }
+            drop(storage);
+            if page_position.is_none() {
+                self.bind_scroll_storage(element, controller);
             }
             self.announce_viewport_attachments(element);
             return Ok(());
@@ -2724,11 +2729,68 @@ impl WidgetTree {
         match controller.try_attach_position(MetricOwner::of_tree(self.tree_id), page_position) {
             Ok(attachment) => {
                 self.scroll_attachments.insert(element, vec![attachment]);
+                if page_position.is_none() {
+                    self.bind_scroll_storage(element, controller);
+                }
                 self.announce_viewport_attachments(element);
                 Ok(())
             }
             Err(conflict) => Err(self.attachment_conflict(conflict, element)),
         }
+    }
+
+    fn bind_scroll_storage(&mut self, element: ElementId, controller: &ScrollController) {
+        if !controller.keep_scroll_offset() {
+            return;
+        }
+        let Some(entry) = self.elements.get(element.0) else { return };
+        let context = &entry.build_context;
+        let Some(bucket) = context.read::<crate::PageStorageBucket>() else { return };
+        if entry.parent
+            .and_then(|parent| self.elements.get(parent.0))
+            .and_then(|parent| parent.environment_override.as_ref())
+            .is_some_and(|scope| scope.value.is::<crate::scrolling::ExplicitScrollStorage>())
+        {
+            return;
+        }
+        // Only the nearest PageStorage contributes an address. Its child
+        // view may be freshly keyed even though an ancestor key is stable.
+        let mut keys = Vec::new();
+        let mut current = Some(element);
+        while let Some(id) = current {
+            let Some(entry) = self.elements.get(id.0) else { break };
+            if let Some(Key::PageStorage(key)) = entry.widget.key() {
+                keys.push(key.clone());
+            }
+            if entry.environment_override.as_ref().is_some_and(|scope| {
+                scope.value.is::<crate::PageStorageBucket>()
+            }) {
+                break;
+            }
+            current = entry.parent;
+        }
+        if keys.is_empty() {
+            return;
+        }
+        let key = crate::PageStorageIdentifier::new(keys);
+        if let Some(offset) = bucket.read_state(key.clone()).and_then(|value| value.as_f64()) {
+            // A saved value replaces initialScrollOffset; a deferred jump
+            // leaves the old initial value queued for the next metrics pass.
+            controller.configure_initial_scroll_offset(offset as f32);
+        }
+        let live = controller.clone();
+        let subscription = controller.add_listener(move |notification| {
+            let settled = match notification.kind {
+                incular_scroll::ScrollNotificationType::End => true,
+                incular_scroll::ScrollNotificationType::Update => live.current_activity_id().is_none(),
+                _ => false,
+            };
+            if settled {
+                bucket.write_state(key.clone(), f64::from(live.offset()));
+            }
+            false
+        });
+        self.scroll_storage.insert(element, subscription);
     }
 
     /// Claims both axis controllers for the two-dimensional viewport at
@@ -2999,6 +3061,7 @@ impl WidgetTree {
                     }
                     self.external_drop_target_unmounted(id);
                     self.input.mounted_tap_contacts.remove(&id);
+                    self.scroll_storage.remove(&id);
                     if let Some(leases) = self.scroll_attachments.remove(&id) {
                         detached.extend(leases);
                     }

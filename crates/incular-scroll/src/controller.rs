@@ -322,10 +322,17 @@ impl ScrollController {
     /// as Flutter's `PageStorage` restoration does.
     #[must_use]
     pub fn with_initial_scroll_offset(self, offset: f32) -> Self {
+        self.configure_initial_scroll_offset(offset);
+        self
+    }
+
+    /// Configures this position's first logical offset, replacing any
+    /// earlier initial value. PageStorage uses this before first layout.
+    #[doc(hidden)]
+    pub fn configure_initial_scroll_offset(&self, offset: f32) {
         if offset.is_finite() {
             self.state.borrow_mut().pending_initial_offset = Some(InitialOffset::Pixels(offset));
         }
-        self
     }
 
     /// Configures a starting item for each newly attached fixed-extent view.

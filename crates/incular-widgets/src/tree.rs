@@ -1672,6 +1672,8 @@ pub struct WidgetTree {
     /// (listeners belong to torn-down context), not a universal Rust
     /// rule. Handles owned by other trees can never sit in this map.
     scroll_attachments: FastHashMap<ElementId, Vec<MetricAttachment>>,
+    /// Storage subscriptions for viewports addressed by ancestor keys.
+    scroll_storage: FastHashMap<ElementId, ScrollNotificationSubscription>,
     /// Pointer, gesture, drag and scroll-interaction state.
     input: InputState,
     haptic_feedback_handler: Option<Rc<dyn Fn(incular_platform::HapticFeedbackType)>>,

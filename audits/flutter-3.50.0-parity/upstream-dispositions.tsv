@@ -4770,3 +4770,4 @@ packages/flutter/test/widgets/scroll_controller_test.dart	176	DrivenScrollActivi
 packages/flutter/test/widgets/scroll_controller_test.dart	195	Read operations on ScrollControllers with no positions fail	reference-ran-incular-open	upstream-scroll-controller-lifecycle.md
 packages/flutter/test/widgets/scroll_controller_test.dart	242	Write operations on ScrollControllers with no positions fail	reference-ran-incular-open	upstream-scroll-controller-lifecycle.md
 packages/flutter/test/widgets/scroll_controller_test.dart	254	Write operations on ScrollControllers with more than one position do not throw	reference-ran-incular-open	upstream-scroll-controller-lifecycle.md
+packages/flutter/test/widgets/scroll_controller_test.dart	327	keepScrollOffset	paired-match	upstream-scroll-page-storage.md
