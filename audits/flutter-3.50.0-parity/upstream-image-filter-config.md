@@ -24,3 +24,18 @@ an empty pixel, and blur reaching beyond the source bounds. This does
 not establish exact Flutter kernel, transformed-sigma, large-sigma
 resampling, or platform pixel equality. Sampled blur applied to an
 isolated child remains unsupported; neither readback adds upstream credit.
+
+## A color filter must preserve its blurred child's visual extent
+
+The authored Flutter probe blurs a red 32-pixel square at (32,32) with
+sigma 4 and wraps the result in a red/blue channel swap. Flutter's
+pixel at (66,48), outside the unblurred rect, is opaque blue over the
+black backdrop at [0, 0, 72, 255]. Incular previously returned black:
+the outer color filter's source texture stopped at the rect.
+
+The color filter now allocates from the composited visual bounds of
+its child. The real Vulkan/wgpu capture sees [0, 0, 68, 255] there,
+keeps the opaque blue center, and remains black at (82,48). The
+production test accepts a six-level blue-channel tolerance and checks
+the other channels exactly. Nine retained layer mutation tests also
+passed. This authored probe adds no original registration credit.

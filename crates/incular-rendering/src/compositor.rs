@@ -2713,7 +2713,7 @@ impl LayerTree {
             }
             LayerKind::ColorFilter { filter } => {
                 let bounds = self
-                    .subtree_bounds(id, world_transform)
+                    .effect_source_bounds(id, world_transform)
                     .unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, Size::ZERO));
                 out.push(PaintCommand::PushColorFilter {
                     layer: id,
@@ -3397,7 +3397,9 @@ impl LayerTree {
             ),
             LayerKind::Opacity { alpha } => format!(
                 "Opacity(alpha={alpha:.3}, bounds={:?}, generation={})",
-                self.subtree_bounds(id, world_transform),
+                (!opacity_is_transparent(*alpha))
+                    .then(|| self.effect_source_bounds(id, world_transform))
+                    .flatten(),
                 self.subtree_generation(id)
             ),
             LayerKind::Blur { blur } => format!(
@@ -3418,12 +3420,12 @@ impl LayerTree {
             LayerKind::ColorFilter { filter } => format!(
                 "ColorFilter(matrix={:?}, bounds={:?}, generation={})",
                 filter.to_matrix(),
-                self.subtree_bounds(id, world_transform),
+                self.effect_source_bounds(id, world_transform),
                 self.subtree_generation(id)
             ),
             LayerKind::Blend { mode } => format!(
                 "Blend(mode={mode:?}, bounds={:?}, generation={})",
-                self.subtree_bounds(id, world_transform),
+                self.effect_source_bounds(id, world_transform),
                 self.subtree_generation(id)
             ),
             LayerKind::ShaderMask {
