@@ -4,10 +4,17 @@ Pinned originals `services/text_input_test.dart:205` and `:226` both
 pass. Flutter only handles a replay while a connection is active. It
 resends the same client ID and configuration, followed by the current
 editing value; it does not show the keyboard again. Despite its name,
-the second test supplies a non-null, empty `TextEditingValue`. Flutter
-serializes its unset offsets as -1. Incular's focused client represents
-the empty selection as a caret at 0, and no composition as `None`. These
-are not claims of wire-format equivalence.
+the second test supplies a non-null, empty `TextEditingValue`. The
+generic native controls counterpart replays the same ID and the exact
+empty JSON state, including `-1` at all four unset offsets. It emits no
+show request. The separate normalized native editor can still represent
+an empty selection as a caret at 0 and no composition as `None`.
+
+An authored pinned probe and its native counterpart use a live client
+whose value differs from the last published snapshot. Both replay the
+original attachment configuration, even after an update, then read the
+live value. An explicitly absent value sends only the attachment, and an
+inactive connection sends nothing. All 19 focused controls tests passed.
 
 Incular previously had no event by which the host could request this.
 `PlatformEvent::RequestExistingTextInputState` now emits one

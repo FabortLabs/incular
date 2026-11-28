@@ -134,6 +134,90 @@ fn client_command(
     controls.handle_platform_call(&bytes)
 }
 
+const EXISTING_STATE: &str = "TextInputClient.requestExistingInputState";
+
+#[test]
+fn reconnect_replays_the_same_client_and_exact_empty_value() {
+    let mut controls = Controls::new(false);
+    let configuration = Configuration::default();
+    let client = controls.attach(configuration.clone(), |_| {});
+    assert!(controls.set_editing_value_provider(client, || Some(AutofillEditingValue::default())));
+    let attach_call = wire("TextInput.setClient", json!([1, configuration.to_json()]));
+    assert_eq!(controls.take_platform_calls(), [attach_call.clone()]);
+    assert_eq!(
+        client_command(&mut controls, EXISTING_STATE, Value::Null).unwrap(),
+        Some(Value::Null)
+    );
+    assert_eq!(
+        controls.take_platform_calls(),
+        [
+            attach_call,
+            wire(
+                "TextInput.setEditingState",
+                json!({
+                    "text": "",
+                    "selectionBase": -1,
+                    "selectionExtent": -1,
+                    "selectionAffinity": "TextAffinity.downstream",
+                    "selectionIsDirectional": false,
+                    "composingBase": -1,
+                    "composingExtent": -1
+                })
+            )
+        ]
+    );
+    assert!(controls.is_attached(client));
+    assert!(!controls.has_shown(client));
+}
+
+#[test]
+fn reconnect_reads_live_client_state_and_retains_the_original_configuration() {
+    let mut controls = Controls::new(false);
+    let initial = original(TextInputType::Multiline);
+    let updated = original(TextInputType::Text);
+    let client = controls.attach(initial.clone(), |_| {});
+    let live = Rc::new(RefCell::new(None));
+    let provider = live.clone();
+    assert!(controls.set_editing_value_provider(client, move || provider.borrow().clone()));
+    let attach_call = wire("TextInput.setClient", json!([1, initial.to_json()]));
+    assert_eq!(controls.take_platform_calls(), [attach_call.clone()]);
+    assert!(
+        controls
+            .publish_configuration(client, updated.clone())
+            .unwrap()
+    );
+    controls
+        .update(
+            client,
+            Update::EditingState(AutofillEditingValue::new("old")),
+        )
+        .unwrap();
+    controls.take_platform_calls();
+    *live.borrow_mut() = Some(AutofillEditingValue::new("latest"));
+    assert_eq!(
+        client_command(&mut controls, EXISTING_STATE, json!(["not a client ID"])).unwrap(),
+        Some(Value::Null)
+    );
+    assert_eq!(
+        controls.take_platform_calls(),
+        [
+            attach_call.clone(),
+            wire(
+                "TextInput.setEditingState",
+                AutofillEditingValue::new("latest").to_json().unwrap()
+            )
+        ]
+    );
+    assert!(controls.publish_configuration(client, updated).unwrap());
+    controls.take_platform_calls();
+    *live.borrow_mut() = None;
+    client_command(&mut controls, EXISTING_STATE, Value::Null).unwrap();
+    assert_eq!(controls.take_platform_calls(), [attach_call]);
+    assert!(controls.connection_closed_received(client));
+    client_command(&mut controls, EXISTING_STATE, Value::Null).unwrap();
+    assert!(controls.take_platform_calls().is_empty());
+}
+
 #[test]
 fn registered_client_receives_unknown_selectors_in_order() {
     let mut controls = Controls::new(false);

@@ -179,9 +179,11 @@ pub enum FlutterTextInputControlsError {
 struct Attachment {
     id: TextInputClientId,
     client: Rc<ClientCallback>,
-    configuration: FlutterTextInputConfiguration,
+    initial_configuration: FlutterTextInputConfiguration,
+    updated_configuration: Option<FlutterTextInputConfiguration>,
     geometry: GeometryCache,
     editing: Option<AutofillEditingValue>,
+    editing_value_provider: Option<Box<dyn Fn() -> Option<AutofillEditingValue>>>,
     editing_batch_depth: Option<Rc<Cell<usize>>>,
     style: Option<FlutterTextInputStyle>,
     shown: bool,
@@ -334,21 +336,16 @@ impl FlutterTextInputControls {
         self.attached = Some(Attachment {
             id,
             client,
-            configuration: configuration.clone(),
+            initial_configuration: configuration.clone(),
+            updated_configuration: None,
             geometry: GeometryCache::default(),
             editing: None,
+            editing_value_provider: None,
             editing_batch_depth: None,
             style: None,
             shown: false,
         });
-        let arguments = json!([id.get(), self.platform_configuration(&configuration)]);
-        self.forward(
-            FlutterTextInputControlUpdate::Attach {
-                client: id,
-                configuration,
-            },
-            ("TextInput.setClient", arguments),
-        );
+        self.forward_attachment(id, configuration);
         true
     }
 
@@ -404,7 +401,7 @@ impl FlutterTextInputControls {
         attachment.geometry.record(&update);
         match &update {
             FlutterTextInputControlUpdate::Configuration(configuration) => {
-                attachment.configuration = configuration.clone();
+                attachment.updated_configuration = Some(configuration.clone());
             }
             FlutterTextInputControlUpdate::EditingState(value) => {
                 attachment.editing = Some(value.clone())
@@ -427,10 +424,33 @@ impl FlutterTextInputControls {
         let Some(attachment) = self.attached.as_ref().filter(|attached| attached.id == id) else {
             return Ok(false);
         };
-        if attachment.configuration == configuration {
+        if attachment
+            .updated_configuration
+            .as_ref()
+            .unwrap_or(&attachment.initial_configuration)
+            == &configuration
+        {
             return Ok(false);
         }
-        self.update(id, FlutterTextInputControlUpdate::Configuration(configuration))
+        self.update(
+            id,
+            FlutterTextInputControlUpdate::Configuration(configuration),
+        )
+    }
+
+    /// Supplies the client's live editing value when the host reconnects.
+    /// Without a provider, the most recent editing snapshot is used. A
+    /// provider that returns `None` deliberately suppresses state replay.
+    pub fn set_editing_value_provider(
+        &mut self,
+        id: TextInputClientId,
+        provider: impl Fn() -> Option<AutofillEditingValue> + 'static,
+    ) -> bool {
+        let Some(attached) = self.attached.as_mut().filter(|attached| attached.id == id) else {
+            return false;
+        };
+        attached.editing_value_provider = Some(Box::new(provider));
+        true
     }
 
     /// Publishes changed character bounds without copying a settled snapshot.
@@ -605,6 +625,10 @@ impl FlutterTextInputControls {
             return Ok(Some(Value::Null));
         }
         let method = call.method.as_str();
+        if method == "TextInputClient.requestExistingInputState" {
+            self.replay_attachment()?;
+            return Ok(Some(Value::Null));
+        }
         if !matches!(
             method,
             "TextInputClient.performSelectors"
@@ -676,6 +700,42 @@ impl FlutterTextInputControls {
         self.attached
             .as_ref()
             .is_some_and(|attachment| attachment.id == id && attachment.shown)
+    }
+
+    fn replay_attachment(&mut self) -> Result<(), FlutterTextInputControlsError> {
+        let Some(attached) = &mut self.attached else {
+            return Ok(());
+        };
+        let id = attached.id;
+        let configuration = attached.initial_configuration.clone();
+        attached.updated_configuration = None;
+        self.forward_attachment(id, configuration);
+        let editing =
+            self.attached
+                .as_ref()
+                .and_then(|attached| match &attached.editing_value_provider {
+                    Some(provide) => provide(),
+                    None => attached.editing.clone(),
+                });
+        if let Some(editing) = editing {
+            self.update(id, FlutterTextInputControlUpdate::EditingState(editing))?;
+        }
+        Ok(())
+    }
+
+    fn forward_attachment(
+        &mut self,
+        id: TextInputClientId,
+        configuration: FlutterTextInputConfiguration,
+    ) {
+        let arguments = json!([id.get(), self.platform_configuration(&configuration)]);
+        self.forward(
+            FlutterTextInputControlUpdate::Attach {
+                client: id,
+                configuration,
+            },
+            ("TextInput.setClient", arguments),
+        );
     }
 
     fn forward(
