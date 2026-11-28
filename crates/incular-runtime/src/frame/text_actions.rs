@@ -147,7 +147,7 @@ pub(super) enum ShortcutOverlays {
 /// An active keyboard selection edge and its retained vertical x baseline.
 #[derive(Clone, Copy)]
 pub(super) struct SelectableKeyboardEdge {
-    area: ElementId,
+    pub(super) area: ElementId,
     extent: bool,
     baseline: Option<f32>,
 }

@@ -461,9 +461,13 @@ impl SelectionAreaController {
         self.state.borrow_mut().selection_changed = None;
     }
 
-    /// Clears the active range while retaining the fact that selectable
-    /// content exists in the boundary. A disabled boundary always reports
-    /// content, matching Flutter's `_disabledGeometry`.
+    /// Clears this controller's snapshot while retaining whether selectable
+    /// content exists in the boundary. To clear a mounted region's live
+    /// selection and paragraph highlights, use the runtime's
+    /// `clear_selectable_region_selection` operation.
+    ///
+    /// A disabled boundary always reports content, matching Flutter's
+    /// `_disabledGeometry`.
     pub fn clear_selection(&self) {
         let disabled = self.state.borrow().disabled;
         let has_content = disabled || self.registered_child_count() > 0;

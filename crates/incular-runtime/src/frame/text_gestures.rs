@@ -822,6 +822,32 @@ pub(super) struct SelectableMouseTapRun {
 }
 
 impl Runtime {
+    /// Clears the live selection of a mounted region, including the
+    /// retained paragraph ranges and any pointer movement still editing them.
+    /// Pass the region's element, not a child paragraph or editable field.
+    pub fn clear_selectable_region_selection(&mut self, region: ElementId) -> bool {
+        if self.tree.selectable_keyboard_region(region) != Some(region) {
+            return false;
+        }
+        if self.captured_selectable_text.is_some_and(|label| {
+            self.tree.selectable_text_region(label) == Some(region)
+        }) {
+            self.cancel_text_long_press();
+            self.captured_selectable_text = None;
+            self.selectable_tap_menu_was_showing = false;
+            self.finalize_selectable_gesture();
+        }
+        if self.selectable_mouse_taps.is_some_and(|run| run.area == region) {
+            self.selectable_mouse_taps = None;
+        }
+        if self.selectable_keyboard_edge.is_some_and(|edge| edge.area == region) {
+            self.selectable_keyboard_edge = None;
+        }
+        let changed = self.tree.selectable_text_clear_selection(region);
+        self.frame_requested |= changed;
+        changed
+    }
+
     fn defers_single_selectable_tap(&self, kind: PointerDeviceKind) -> bool {
         !self.is_desktop_text_platform()
             && matches!(kind, PointerDeviceKind::Mouse | PointerDeviceKind::Touch)

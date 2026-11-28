@@ -2585,8 +2585,10 @@ impl WidgetTree {
 
     pub(super) fn selection_area_ancestor(&self, mut id: ElementId) -> Option<ElementId> {
         let selectable = id;
-        if self.is_selectable_region_focus(id) {
-            return Some(self.selection_command_owner(id));
+        if self.elements.get(id.0).is_some_and(|entry| {
+            matches!(entry.widget.kind(), WidgetKind::SelectionArea { .. })
+        }) {
+            return Some(id);
         }
         if !self.is_selection_label(id) {
             return None;

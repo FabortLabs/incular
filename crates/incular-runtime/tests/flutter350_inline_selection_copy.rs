@@ -2112,3 +2112,63 @@ fn selectable_regions_preserve_stretch_and_tight_parent_minimums() {
         assert_eq!(bounds(&scene, "bounded").size, Size::new(300., 400.), "{platform:?}");
     }
 }
+
+#[test]
+fn clearing_the_mounted_selection_region_retires_every_fragment() {
+    use incular_config::TargetPlatform;
+    use incular_text::TextSelection;
+    use incular_widgets::SelectionStatus;
+
+    let mut scene = keyboard_selection_scene(TargetPlatform::Linux);
+    let first = scene.offset_of("first", 2);
+    scene.finish_click(first);
+    scene.mouse(PointerPhase::Down, first);
+    scene.frame();
+    assert_eq!(paragraph_selections(&scene, "first"), [TextSelection::new(0, 3)]);
+    let check = |scene: &ParagraphScene, key, base, extent| {
+        assert_eq!(paragraph_selections(scene, key), [TextSelection::new(base, extent)]);
+    };
+    let end = scene.offset_of("first", 4);
+    scene.mouse(PointerPhase::Move, end);
+    scene.frame();
+    check(&scene, "first", 0, 7);
+    let end = scene.offset_of("second", 5);
+    scene.mouse(PointerPhase::Move, end);
+    scene.frame();
+    check(&scene, "first", 0, 12);
+    check(&scene, "second", 0, 6);
+    let end = scene.offset_of("third", 6);
+    scene.mouse(PointerPhase::Move, end);
+    scene.mouse(PointerPhase::Up, end);
+    scene.frame();
+    check(&scene, "first", 0, 12);
+    check(&scene, "second", 0, 14);
+    check(&scene, "third", 0, 11);
+
+    let tree = scene.runtime.tree();
+    let first_label = tree.element_with_key(&"first".into()).unwrap();
+    let region = tree.selectable_text_region(first_label).unwrap();
+    assert!(scene.runtime.clear_selectable_region_selection(region));
+    for key in ["first", "second", "third"] {
+        assert!(paragraph_selections(&scene, key).is_empty(), "{key}");
+    }
+    assert_eq!(scene.controller.selection_geometry().status, SelectionStatus::None);
+    assert!(scene.controller.selected_content().is_none());
+    assert_eq!(scene.controller.registered_child_count(), 3);
+
+    // A later contact can start selecting, but a clear during that drag
+    // must stop the current pointer from recreating a range on release.
+    let start = scene.offset_of("first", 2);
+    let middle = scene.offset_of("second", 4);
+    let end = scene.offset_of("third", 5);
+    scene.mouse(PointerPhase::Down, start);
+    scene.mouse(PointerPhase::Move, middle);
+    scene.frame();
+    assert!(scene.controller.selected_content().is_some());
+    assert!(scene.runtime.clear_selectable_region_selection(region));
+    scene.mouse(PointerPhase::Move, end);
+    scene.mouse(PointerPhase::Up, end);
+    scene.frame();
+    assert!(scene.controller.selected_content().is_none());
+    assert!(!scene.runtime.clear_selectable_region_selection(region));
+}
