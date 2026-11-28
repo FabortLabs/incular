@@ -2097,6 +2097,12 @@ impl WidgetTree {
                         .locale_for_subtree,
                 );
             }
+            if properties.traversal_parent.is_some() || properties.traversal_child.is_some() {
+                state.traversal_links = Some(Arc::new(incular_semantics::SemanticTraversalLinks {
+                    parent_identifier: properties.traversal_parent.clone(),
+                    child_identifier: properties.traversal_child.clone(),
+                }));
+            }
             if let Some(collection) = collection {
                 if collection.item_index.is_some() {
                     state.item_index = collection.item_index;

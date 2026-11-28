@@ -598,6 +598,14 @@ pub struct SemanticValueBoundsText {
     pub max: Option<String>,
 }
 
+/// Named traversal changes assistive reading order without moving paint
+/// or hit-test ancestry. The browser projects these links as DOM ownership.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SemanticTraversalLinks {
+    pub parent_identifier: Option<Arc<str>>,
+    pub child_identifier: Option<Arc<str>>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SemanticState {
     /// Whether the node accepts input. Flutter's default is "unspecified",
@@ -694,6 +702,8 @@ pub struct SemanticState {
     /// Identifiers of nodes whose visibility this node controls, in stable
     /// discovery order. Targets need not be present in the current tree.
     pub controls_nodes: Option<std::sync::Arc<[String]>>,
+    /// The optional named traversal relationship declared on this node.
+    pub traversal_links: Option<Arc<SemanticTraversalLinks>>,
     /// Flutter's `increasedValue`: the value an increment action would
     /// produce, for steppers and sliders.
     pub increased_value: Option<String>,
@@ -875,6 +885,7 @@ impl Default for SemanticState {
             link_url: None,
             identifier: None,
             controls_nodes: None,
+            traversal_links: None,
             increased_value: None,
             decreased_value: None,
             max_value_length: None,

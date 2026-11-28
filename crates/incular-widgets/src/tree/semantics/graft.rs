@@ -60,6 +60,10 @@ impl WidgetTree {
             return hit_orders;
         }
         let attached = attached_nodes(&traversal_parent);
+        // The browser expresses traversal with aria-owns rather than
+        // changing DOM or framework ancestry. Other hosts graft the
+        // semantic tree, preserving a separate physical hit order.
+        let browser = cfg!(target_arch = "wasm32");
         // A removed parent can already be gone from the retained arena by
         // this pass. Seed removal from each pruned member, not only from its
         // previously published parent's children.
@@ -80,19 +84,28 @@ impl WidgetTree {
                 Some(builds[index as usize].element())
             }
         };
-        for &parent in &changed_parents {
-            if parent == TOP_LEVEL || (parent != DETACHED && attached[parent as usize]) {
-                hit_orders.entry(element_for_parent(parent)).or_default();
+        if !browser {
+            for &parent in &changed_parents {
+                if parent == TOP_LEVEL || (parent != DETACHED && attached[parent as usize]) {
+                    hit_orders.entry(element_for_parent(parent)).or_default();
+                }
+            }
+            for &(physical_parent, sequence, child) in edges.iter() {
+                if (physical_parent == TOP_LEVEL || attached[physical_parent as usize])
+                    && attached[by_element[&child] as usize]
+                    && let Some(order) = hit_orders.get_mut(&element_for_parent(physical_parent))
+                {
+                    order.push((sequence, child));
+                }
             }
         }
-        for &(physical_parent, sequence, child) in edges.iter() {
-            if (physical_parent == TOP_LEVEL || attached[physical_parent as usize])
-                && attached[by_element[&child] as usize]
-                && let Some(order) = hit_orders.get_mut(&element_for_parent(physical_parent))
-            {
-                order.push((sequence, child));
+        let physical_parents = browser.then(|| {
+            let mut parents = vec![TOP_LEVEL; builds.len()];
+            for &(parent, _, child) in edges.iter() {
+                parents[by_element[&child] as usize] = parent;
             }
-        }
+            parents
+        });
 
         let mut relocated = vec![DETACHED; builds.len()];
         let mut next = 0;
@@ -107,7 +120,15 @@ impl WidgetTree {
             if !attached[index] {
                 return false;
             }
-            let target = traversal_parent[index];
+            let mut target = traversal_parent[index];
+            if let Some(physical) = &physical_parents {
+                target = physical[index];
+                // A linked descendant may survive a pruned physical
+                // branch. Reattach it at its closest retained ancestor.
+                while target != TOP_LEVEL && !attached[target as usize] {
+                    target = physical[target as usize];
+                }
+            }
             *parent = if target == TOP_LEVEL {
                 target
             } else {

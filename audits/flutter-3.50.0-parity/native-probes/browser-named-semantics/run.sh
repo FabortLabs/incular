@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Link the mounted runtime and run the browser accessibility adapter in Chrome.
+set -euo pipefail
+if (( $# < 1 )); then
+  printf 'Usage: bash run.sh PATH_TO_CHROME [CHROME_ARGUMENT ...]\n' >&2
+  exit 2
+fi
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+root=$(cd -- "$here/../../../.." && pwd -P)
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/incular-browser-named-semantics.XXXXXXXX")
+trap 'rm -rf -- "$scratch"' EXIT
+cd "$root"
+cargo build --locked --offline -j1 -p incular-web --lib --target wasm32-unknown-unknown \
+  --message-format=json > "$scratch/artifacts.json"
+mapfile -t artifacts < <(python3 - "$scratch/artifacts.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+names = ["incular_accessibility", "incular_config", "incular_core", "incular_desktop", "incular_runtime", "incular_widgets", "wasm_bindgen", "web_sys", "winit"]
+libraries = {}
+paths = set()
+for line in Path(sys.argv[1]).read_text().splitlines():
+    item = json.loads(line)
+    if item.get("reason") != "compiler-artifact":
+        continue
+    for file in map(Path, item["filenames"]):
+        if file.suffix in {".rlib", ".rmeta", ".so", ".dll", ".dylib"}:
+            paths.add(file.parent)
+        if file.suffix == ".rlib" and item["target"]["name"] in names:
+            libraries[item["target"]["name"]] = file
+for name in names:
+    print(f"{name}={libraries[name]}")
+print(*sorted(paths), sep="\n")
+PY
+)
+(( ${#artifacts[@]} >= 10 ))
+args=()
+for library in "${artifacts[@]:0:9}"; do args+=(--extern "$library"); done
+for directory in "${artifacts[@]:9}"; do args+=(-L "dependency=$directory"); done
+CARGO_MANIFEST_DIR="$here" CARGO_PKG_NAME=browser_named_semantics_probe CARGO_PKG_VERSION=0.1.0 \
+  rustc --edition 2024 --crate-type cdylib --target wasm32-unknown-unknown \
+  -C debuginfo=0 -C opt-level=1 "${args[@]}" \
+  "$here/browser_named_semantics.rs" -o "$scratch/raw.wasm"
+"${WASM_BINDGEN:-wasm-bindgen}" --target web --out-name browser_named_semantics \
+  --out-dir "$scratch" "$scratch/raw.wasm"
+cp -- "$here/index.html" "$here/../browser-platform/run.mjs" "$scratch/"
+INCULAR_TEST_WASM_MODULE=browser_named_semantics node "$scratch/run.mjs" "$@"

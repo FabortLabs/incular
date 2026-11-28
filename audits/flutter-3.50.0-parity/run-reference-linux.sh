@@ -6,6 +6,7 @@ usage() {
     '       bash run-reference-linux.sh upstream LIBRARY/FILE_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-text-input services/text_input_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-editable widgets/editable_text_test.dart "Exact full test name" [...]' \
+    '       bash run-reference-linux.sh web-semantics widgets/semantics_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-basic widgets/basic_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-selectable widgets/selectable_region_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-focus widgets/focus_traversal_test.dart "Exact full test name" [...]' \
@@ -36,7 +37,7 @@ case "$mode" in
     [[ "$test_file" =~ ^[a-z0-9_]+_test\.dart$ ]] || usage
     fixture="$audit/reference-probes/test/$test_file"
     ;;
-  upstream|web-text-input|web-editable|web-basic|web-selectable|web-focus|web-paragraph|web-scaffold|tooling|scaffold|scaffold-probe)
+  upstream|web-text-input|web-editable|web-semantics|web-basic|web-selectable|web-focus|web-paragraph|web-scaffold|tooling|scaffold|scaffold-probe)
     (( $# >= 1 && $# <= 5 )) || usage
     if [[ "$mode" == tooling ]]; then
       [[ "$test_file" =~ ^([a-z0-9_]+/)*[a-z0-9_]+_test\.dart$ ]] || usage
@@ -63,6 +64,7 @@ case "$mode" in
     else
       if [[ "$mode" == web-text-input && "$test_file" != services/text_input_test.dart ]] ||
          [[ "$mode" == web-editable && "$test_file" != widgets/editable_text_test.dart ]] ||
+         [[ "$mode" == web-semantics && "$test_file" != widgets/semantics_test.dart ]] ||
          [[ "$mode" == web-basic && "$test_file" != widgets/basic_test.dart ]] ||
          [[ "$mode" == web-selectable && "$test_file" != widgets/selectable_region_test.dart ]] ||
          [[ "$mode" == web-paragraph && "$test_file" != rendering/paragraph_test.dart ]] ||
@@ -151,6 +153,8 @@ PY
       cp "$fixture" "$source_root/widgets/"{button_tester,clipboard_utils,editable_text_tester,keyboard_utils,process_text_utils,semantics_tester,test_page_tester}.dart "$destination/"
     elif [[ "$mode" == web-focus ]]; then
       cp "$fixture" "$source_root/widgets/"{button_tester,semantics_tester,test_page_tester,utils}.dart "$destination/"
+    elif [[ "$mode" == web-semantics ]]; then
+      cp "$fixture" "$source_root/widgets/"{button_tester,semantics_tester}.dart "$destination/"
     elif [[ "$mode" == web-paragraph ]]; then
       cp "$fixture" "$source_root/rendering/rendering_tester.dart" "$destination/"
     else
