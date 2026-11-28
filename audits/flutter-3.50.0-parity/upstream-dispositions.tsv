@@ -4846,3 +4846,6 @@ packages/flutter/test/widgets/scrollable_test.dart	487	Scroll pointer signals ar
 packages/flutter/test/widgets/scrollable_test.dart	615	Scrolls in correct direction when scroll axis is reversed	paired-match	upstream-scroll-wheel-basics.md
 packages/flutter/test/widgets/scrollable_test.dart	1149	Zero offset pointer scroll should not trigger an assertion.	paired-match	upstream-scroll-wheel-basics.md
 packages/flutter/test/widgets/scrollable_test.dart	1787	Scrollable does not crash at zero area	paired-match	upstream-scroll-wheel-basics.md
+packages/flutter/test/widgets/scrollable_test.dart	448	Scroll pointer signals are handled when there is competition	paired-match	upstream-scroll-wheel-arbitration.md
+packages/flutter/test/widgets/scrollable_test.dart	1088	PointerScroll on nested NeverScrollable ListView goes to outer Scrollable.	paired-match	upstream-scroll-wheel-arbitration.md
+packages/flutter/test/widgets/scrollable_test.dart	1723	Diagonal scroll in nested scrollables: horizontal handles, vertical at edge should NOT call respond(true)	paired-match	upstream-scroll-wheel-arbitration.md

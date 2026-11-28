@@ -12,6 +12,14 @@ const MOMENTUM_RETAIN_STATIONARY_DURATION: std::time::Duration =
 /// Flutter `ScrollDragController.momentumRetainVelocityThresholdFactor`.
 const MOMENTUM_RETAIN_VELOCITY_THRESHOLD_FACTOR: f32 = 0.5;
 
+#[derive(Clone, Copy)]
+enum WheelRouting {
+    /// Incular's low-level scroll command can transfer unused distance.
+    Distance,
+    /// A physical discrete sample belongs to the first resolver claimant.
+    Signal,
+}
+
 impl WidgetTree {
     /// Routes one OS-recognized aggregate trackpad gesture. The native gesture
     /// has already been recognized, so the retained arena resolves only widget
@@ -4411,6 +4419,7 @@ impl WidgetTree {
         let (claimed, observed) = self.route_pointer_scroll(
             mouse_wheel_event(point, delta),
             flip_axes,
+            WheelRouting::Distance,
         );
         claimed || observed
     }
@@ -4428,6 +4437,7 @@ impl WidgetTree {
         let (claimed, observed) = self.route_pointer_scroll(
             mouse_wheel_event(point, delta),
             flip_axes,
+            WheelRouting::Distance,
         );
         if !claimed {
             respond(true);
@@ -4442,7 +4452,20 @@ impl WidgetTree {
         event: crate::raw_input::RawPointerEvent,
         flip_axes: bool,
     ) -> bool {
-        let (claimed, observed) = self.route_pointer_scroll(event, flip_axes);
+        let (claimed, observed) = self.route_pointer_scroll(event, flip_axes, WheelRouting::Signal);
+        claimed || observed
+    }
+
+    /// Like [Self::scroll_signal_at], reporting the resolver's exact
+    /// disposition once. Merely observing a sample does not claim it.
+    pub fn scroll_signal_at_with_platform_response(
+        &mut self,
+        event: crate::raw_input::RawPointerEvent,
+        flip_axes: bool,
+        respond: impl FnOnce(bool),
+    ) -> bool {
+        let (claimed, observed) = self.route_pointer_scroll(event, flip_axes, WheelRouting::Signal);
+        respond(!claimed);
         claimed || observed
     }
 
@@ -4467,6 +4490,7 @@ impl WidgetTree {
         &mut self,
         event: crate::raw_input::RawPointerEvent,
         flip_axes: bool,
+        routing: WheelRouting,
     ) -> (bool, bool) {
         let point = event.position;
         let delta = event.scroll_delta;
@@ -4484,8 +4508,15 @@ impl WidgetTree {
         // listeners and scrollables register innermost first. A scroll view
         // that would move for the delta registers in its own turn, so a
         // listener inside it wins over it and one outside it loses.
+        let signal_scroller = match routing {
+            WheelRouting::Signal => self.pointer_scroll_claim(point, delta),
+            WheelRouting::Distance => None,
+        };
         if let Some((listener, callback)) = claim {
-            let scroller = self.innermost_wheel_viewport(point, delta);
+            let scroller = match routing {
+                WheelRouting::Signal => signal_scroller.as_ref().map(|(element, ..)| *element),
+                WheelRouting::Distance => self.innermost_wheel_viewport(point, delta),
+            };
             let listener_wins = match (scroller, listener) {
                 (None, _) => true,
                 (Some(scroller), Some(listener)) => self.is_ancestor(scroller, listener),
@@ -4496,7 +4527,40 @@ impl WidgetTree {
                 return (true, signaled);
             }
         }
-        (self.scroll_viewports_at(point, delta), signaled)
+        match routing {
+            WheelRouting::Distance => (self.scroll_viewports_at(point, delta), signaled),
+            WheelRouting::Signal => {
+                let Some((_, controller, physics, logical)) = signal_scroller else {
+                    return (false, signaled);
+                };
+                if controller.apply_pointer_scroll(physics, logical).consumed != 0. {
+                    self.diagnostics.scroll_events += 1;
+                }
+                // The resolver claimed the entire sample, even if a custom
+                // position observer superseded the controller's movement.
+                (true, signaled)
+            }
+        }
+    }
+
+    fn pointer_scroll_claim(
+        &self,
+        point: Offset,
+        delta: Offset,
+    ) -> Option<(ElementId, ScrollController, ScrollPhysics, f32)> {
+        let element = self.hit_test(point).and_then(|render| self.element_for_render(render))?;
+        self.scrollable_viewport_chain(element).into_iter()
+            .find_map(|(element, controller, axis, reverse, physics)| {
+                let physical = scroll_delta_for_axis(axis, delta);
+                let logical = if reverse { -physical } else { physical };
+                let offset = controller.offset();
+                let min = controller.min_offset();
+                let max = controller.max_offset();
+                (logical.is_finite()
+                    && ((logical > 0. && offset < max) || (logical < 0. && offset > min))
+                    && physics.should_accept_user_offset(offset, min, max))
+                    .then_some((element, controller, physics, logical))
+            })
     }
 
     /// Whether `ancestor` is a strict ancestor of `element`.
