@@ -4956,3 +4956,8 @@ packages/flutter/test/widgets/selectable_region_test.dart	450	does not merge sem
 packages/flutter/test/widgets/selectable_region_test.dart	407	tapping outside the selectable region dismisses selection	paired-match	upstream-selectable-browser-outside.md
 packages/flutter/test/widgets/selectable_region_test.dart	6522	web can show flutter context menu when the browser context menu is disabled	paired-match	upstream-selectable-browser-menu.md
 packages/flutter/test/widgets/selectable_region_test.dart	6552	uses contextMenuBuilder by default on Android and iOS web	paired-match	upstream-selectable-browser-menu.md
+packages/flutter/test/widgets/selectable_region_test.dart	1171	touch can select word-by-word on double tap drag on mobile platforms	paired-match	upstream-selectable-touch-double-taps.md
+packages/flutter/test/widgets/selectable_region_test.dart	1247	touch can select multiple widgets on double tap drag on mobile platforms	paired-match	upstream-selectable-touch-double-taps.md
+packages/flutter/test/widgets/selectable_region_test.dart	1303	touch can select multiple widgets on double tap drag and return to origin word on mobile platforms	paired-match	upstream-selectable-touch-double-taps.md
+packages/flutter/test/widgets/selectable_region_test.dart	1371	touch can reverse selection across multiple widgets on double tap drag on mobile platforms	paired-match	upstream-selectable-touch-double-taps.md
+packages/flutter/test/widgets/selectable_region_test.dart	1426	touch cannot triple tap or triple tap drag on Android and iOS	paired-match	upstream-selectable-touch-double-taps.md

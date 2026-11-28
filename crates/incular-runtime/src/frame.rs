@@ -366,7 +366,7 @@ pub struct Runtime {
     selectable_tap_menu_was_showing: bool,
     selection_gesture_status: Option<incular_widgets::SelectableRegionSelectionStatusNotifier>,
     selectable_keyboard_edge: Option<text_actions::SelectableKeyboardEdge>,
-    selectable_mouse_taps: Option<text_gestures::SelectableMouseTapRun>,
+    selectable_taps: Option<text_gestures::SelectableTapRun>,
     pub(crate) secondary_text_press: Option<text_gestures::SecondaryTextPress>,
     /// `SelectableRegionState._lastSecondaryTapDownPosition`.
     pub(crate) last_selectable_secondary: Option<Offset>,
@@ -680,7 +680,7 @@ impl Runtime {
             selectable_tap_menu_was_showing: false,
             selection_gesture_status: None,
             selectable_keyboard_edge: None,
-            selectable_mouse_taps: None,
+            selectable_taps: None,
             secondary_text_press: None,
             last_selectable_secondary: None,
             text_taps: None,
@@ -1462,7 +1462,7 @@ impl Runtime {
         self.captured_selectable_text = None;
         self.selectable_keyboard_edge = None;
         self.finalize_selectable_gesture();
-        self.selectable_mouse_taps = None;
+        self.selectable_taps = None;
         self.hovered_button = None;
         self.pressed_button = None;
         self.legacy_pointer = None;
@@ -1525,7 +1525,7 @@ impl Runtime {
         self.captured_selectable_text = None;
         self.selectable_keyboard_edge = None;
         self.finalize_selectable_gesture();
-        self.selectable_mouse_taps = None;
+        self.selectable_taps = None;
         self.hovered_button = None;
         self.pressed_button = None;
     }
@@ -3222,8 +3222,10 @@ impl Runtime {
                 target.map(|(element, action)| EventTarget { element, action })
             }
             PointerPhase::Down => {
-                if selectable_target.is_none() || kind != PointerDeviceKind::Mouse {
-                    self.selectable_mouse_taps = None;
+                if selectable_target.is_none()
+                    || self.selectable_taps.is_some_and(|run| run.kind != kind)
+                {
+                    self.selectable_taps = None;
                 }
                 // Long press follows the pointer kind: touch and stylus only on
                 // selectable text (`_kLongPressSelectionDevices`), any device
@@ -3248,7 +3250,7 @@ impl Runtime {
                     self.captured_selectable_text = Some(label);
                     self.selectable_tap_menu_was_showing = selectable_tap_menu_was_showing;
                     if self.selectable_text_primary_down(label, position, kind, device) {
-                        if touch {
+                        if touch && self.selectable_tap_allows_long_press(kind) {
                             self.text_long_press_begin(
                                 text_gestures::LongPressTarget::Label(label),
                                 position,
@@ -3490,7 +3492,7 @@ impl Runtime {
                 self.finish_editable_scroll_drag();
                 self.captured_selectable_text = None;
                 self.finalize_selectable_gesture();
-                self.selectable_mouse_taps = None;
+                self.selectable_taps = None;
                 if let Some(element) = self.pressed_button.take() {
                     let _ = self
                         .tree
@@ -3703,7 +3705,7 @@ impl Runtime {
         }
         self.focused = next;
         if next.is_none() {
-            self.selectable_mouse_taps = None;
+            self.selectable_taps = None;
         }
         self.focused_selection_overlay_ready.set(false);
         self.primary_focus_node = next_node;
@@ -3862,7 +3864,7 @@ impl Runtime {
         }) {
             self.captured_selectable_text = None;
             self.finalize_selectable_gesture();
-            self.selectable_mouse_taps = None;
+            self.selectable_taps = None;
         }
         // A GlobalKey can move into a layout builder even after it was
         // detached during rebuild. Keep the old focus path until layout

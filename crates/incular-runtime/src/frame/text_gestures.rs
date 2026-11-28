@@ -857,7 +857,7 @@ fn previous_word(text: &str, offset: usize) -> Option<(usize, usize)> {
 }
 
 #[derive(Clone, Copy)]
-enum SelectableMouseUnit {
+enum SelectableTapUnit {
     Word(incular_text::TextSelection),
     Paragraph(incular_text::TextSelection),
 }
@@ -865,16 +865,19 @@ enum SelectableMouseUnit {
 /// A mouse click series is local to the selection region and input device,
 /// not tied to the first text box when the pointer crosses into another.
 #[derive(Clone, Copy)]
-pub(super) struct SelectableMouseTapRun {
+pub(super) struct SelectableTapRun {
     area: ElementId,
     anchor: ElementId,
     device: u64,
+    pub(super) kind: PointerDeviceKind,
     down: Offset,
     last_up: Option<Instant>,
     count: u32,
-    unit: Option<SelectableMouseUnit>,
+    effective: u32,
+    unit: Option<SelectableTapUnit>,
     dragged: bool,
     deferred: bool,
+    delayed_word: bool,
 }
 
 impl Runtime {
@@ -938,8 +941,8 @@ impl Runtime {
             self.selectable_tap_menu_was_showing = false;
             self.finalize_selectable_gesture();
         }
-        if self.selectable_mouse_taps.is_some_and(|run| run.area == region) {
-            self.selectable_mouse_taps = None;
+        if self.selectable_taps.is_some_and(|run| run.area == region) {
+            self.selectable_taps = None;
         }
         if self.selectable_keyboard_edge.is_some_and(|edge| edge.area == region) {
             self.selectable_keyboard_edge = None;
@@ -955,6 +958,11 @@ impl Runtime {
     fn defers_single_selectable_tap(&self, kind: PointerDeviceKind) -> bool {
         !self.is_desktop_text_platform()
             && matches!(kind, PointerDeviceKind::Mouse | PointerDeviceKind::Touch)
+    }
+
+    pub(super) fn selectable_tap_allows_long_press(&self, kind: PointerDeviceKind) -> bool {
+        kind != PointerDeviceKind::Touch
+            || self.selectable_taps.is_none_or(|run| run.kind != kind || run.effective == 1)
     }
 
     fn mark_selectable_gesture_changing(&mut self, label: ElementId) {
@@ -983,7 +991,8 @@ impl Runtime {
     ) -> bool {
         use incular_widgets::internal::gesture_constants::{DOUBLE_TAP_SLOP, DOUBLE_TAP_TIMEOUT};
         self.selectable_keyboard_edge = None;
-        let area = if kind == PointerDeviceKind::Mouse {
+        let mobile_touch = kind == PointerDeviceKind::Touch && self.defers_single_selectable_tap(kind);
+        let area = if kind == PointerDeviceKind::Mouse || mobile_touch {
             self.tree.selectable_text_region(label)
         } else {
             None
@@ -998,10 +1007,11 @@ impl Runtime {
         };
         let now = self.input_now();
         let count = self
-            .selectable_mouse_taps
+            .selectable_taps
             .filter(|run| {
                 let delta = position - run.down;
                 run.area == area
+                    && run.kind == kind
                     && run.device == device
                     && run
                         .last_up
@@ -1010,33 +1020,42 @@ impl Runtime {
             })
             .map_or(1, |run| run.count.saturating_add(1));
         let effective = match self.text_shortcut_platform {
+            TextShortcutPlatform::Android if mobile_touch => 1 + (count - 1) % 2,
             TextShortcutPlatform::Linux | TextShortcutPlatform::Android => 1 + (count - 1) % 3,
             _ => count.min(3),
         };
+        let delayed_word = effective == 2
+            && mobile_touch
+            && cfg!(target_arch = "wasm32")
+            && self.text_target_platform == TargetPlatform::Ios;
+        let inert_touch = effective == 3 && mobile_touch;
         let unit = match effective {
-            2 => self
+            2 if !delayed_word => self
                 .tree
                 .selectable_text_select_word_at(label, position)
-                .map(SelectableMouseUnit::Word),
-            3 => self
+                .map(SelectableTapUnit::Word),
+            3 if !inert_touch => self
                 .tree
                 .selectable_text_select_paragraph_at(label, position)
-                .map(SelectableMouseUnit::Paragraph),
+                .map(SelectableTapUnit::Paragraph),
             _ => None,
         };
         let deferred = effective == 1 && self.defers_single_selectable_tap(kind);
-        self.selectable_mouse_taps = Some(SelectableMouseTapRun {
+        self.selectable_taps = Some(SelectableTapRun {
             area,
             anchor: label,
             device,
+            kind,
             down: position,
             last_up: None,
             count,
+            effective,
             unit,
             dragged: false,
             deferred,
+            delayed_word,
         });
-        if deferred {
+        if deferred || inert_touch || delayed_word {
             return true;
         }
         let extend = effective == 1
@@ -1057,13 +1076,30 @@ impl Runtime {
         position: Offset,
         kind: PointerDeviceKind,
     ) -> Option<ElementId> {
-        if kind == PointerDeviceKind::Touch && self.defers_single_selectable_tap(kind) {
+        let mobile_touch = kind == PointerDeviceKind::Touch && self.defers_single_selectable_tap(kind);
+        if mobile_touch && self.selectable_taps.is_none_or(|run| run.effective != 2) {
             return None;
         }
-        if let Some(run) = self.selectable_mouse_taps.as_mut() {
+        if let Some(run) = self.selectable_taps.as_mut() {
             let delta = position - run.down;
             run.dragged |= delta.x.hypot(delta.y) > PRECISE_POINTER_HIT_SLOP;
-            let run = *run;
+            let mut run = *run;
+            if mobile_touch
+                && cfg!(target_arch = "wasm32")
+                && matches!(self.text_target_platform, TargetPlatform::Android | TargetPlatform::Fuchsia)
+            {
+                return None;
+            }
+            if run.delayed_word {
+                if !run.dragged {
+                    return None;
+                }
+                let word = self.tree.selectable_text_select_word_at(run.anchor, run.down)?;
+                run.unit = Some(SelectableTapUnit::Word(word));
+                run.delayed_word = false;
+                self.selectable_taps = Some(run);
+                self.mark_selectable_gesture_changing(run.anchor);
+            }
             if run.deferred {
                 if !run.dragged {
                     return None;
@@ -1071,7 +1107,7 @@ impl Runtime {
                 if !self.tree.selectable_text_set_selection(run.anchor, run.down, false) {
                     return None;
                 }
-                if let Some(run) = self.selectable_mouse_taps.as_mut() {
+                if let Some(run) = self.selectable_taps.as_mut() {
                     run.deferred = false;
                 }
             }
@@ -1080,9 +1116,9 @@ impl Runtime {
                     return None;
                 }
                 let target = match unit {
-                    SelectableMouseUnit::Word(word) => self.tree
+                    SelectableTapUnit::Word(word) => self.tree
                         .selectable_text_extend_word_drag(run.anchor, word, target, position),
-                    SelectableMouseUnit::Paragraph(paragraph) => self.tree
+                    SelectableTapUnit::Paragraph(paragraph) => self.tree
                         .selectable_text_extend_paragraph_drag(run.anchor, paragraph, target, position),
                 }?;
                 self.mark_selectable_gesture_changing(target);
@@ -1126,17 +1162,38 @@ impl Runtime {
         pending_label_tap: bool,
         menu_was_showing: bool,
     ) {
+        let now = self.input_now();
         if kind == PointerDeviceKind::Touch && self.defers_single_selectable_tap(kind) {
-            if pending_label_tap
-                && !self.toggle_ios_selection_toolbar_on_tap(label, position, menu_was_showing)
-                && self.tree.selectable_text_set_selection(label, position, false)
+            let run = self.selectable_taps.take();
+            let effective = run.map_or(1, |run| run.effective);
+            if effective == 1 && pending_label_tap {
+                if !self.toggle_ios_selection_toolbar_on_tap(label, position, menu_was_showing)
+                    && self.tree.selectable_text_set_selection(label, position, false)
+                {
+                    self.mark_selectable_gesture_changing(label);
+                }
+            } else if effective == 2 && run.is_some_and(|run| run.unit.is_some()) {
+                let dragged = run.is_some_and(|run| run.dragged);
+                if dragged || !self.toggle_ios_selection_toolbar_on_tap(
+                    label, position, menu_was_showing,
+                ) {
+                    self.show_selectable_touch_menu(label, position);
+                }
+            } else if effective == 3 {
+                // iOS retains its previous word; tapping it can still
+                // toggle the toolbar, but cannot select a whole paragraph.
+                self.toggle_ios_selection_toolbar_on_tap(label, position, menu_was_showing);
+            }
+            if let Some(mut run) = run
+                && !run.dragged
+                && (pending_label_tap || effective > 1)
             {
-                self.mark_selectable_gesture_changing(label);
+                run.last_up = Some(now);
+                self.selectable_taps = Some(run);
             }
             return;
         }
-        let now = self.input_now();
-        let Some(run) = self.selectable_mouse_taps.as_mut() else {
+        let Some(run) = self.selectable_taps.as_mut() else {
             return;
         };
         let delta = position - run.down;
@@ -1144,7 +1201,7 @@ impl Runtime {
             || run.dragged
             || delta.x.hypot(delta.y) > PRECISE_POINTER_HIT_SLOP
         {
-            self.selectable_mouse_taps = None;
+            self.selectable_taps = None;
         } else {
             run.last_up = Some(now);
             if run.deferred

@@ -1683,6 +1683,9 @@ fn ios_tapping_an_existing_selection_toggles_the_toolbar_without_collapsing() {
         assert_eq!(scene.selection_of("first"), TextSelection::new(0, 3));
         assert_eq!(toolbar(&scene), expected);
     }
+    // Test a new single tap, rather than extending the earlier tap
+    // series while this zero-size toolbar settles without animations.
+    scene.now += Duration::from_millis(301);
     let outside = scene.offset_of("first", 9);
     tap(&mut scene, outside);
     assert_eq!(scene.selection_of("first"), TextSelection::collapsed(9));
@@ -2381,4 +2384,176 @@ fn registering_plain_paragraphs_does_not_add_accessibility_focus_stops() {
     }).collect::<Vec<_>>();
     labels.sort_unstable();
     assert_eq!(labels, ["Line one", "Line two"]);
+}
+
+fn tap_selection_touch(scene: &mut ParagraphScene, point: Offset) {
+    use incular_core::PointerDeviceKind::Touch;
+
+    for phase in [PointerPhase::Down, PointerPhase::Up] {
+        scene.pointer(Touch, phase, point);
+        scene.frame();
+    }
+}
+
+#[test]
+fn mobile_touch_double_tap_drag_selects_whole_words_and_spaces() {
+    use incular_config::TargetPlatform;
+    use incular_core::PointerDeviceKind::Touch;
+    use incular_text::TextSelection;
+    use std::time::Duration;
+
+    let text = || {
+        Widget::from(Text::new("How are you").style(
+            TextStyle::new().font_family("monospace").font_size(48.),
+        )).with_key("text")
+    };
+    for platform in [TargetPlatform::Android, TargetPlatform::Fuchsia, TargetPlatform::Ios] {
+        let mut scene = ParagraphScene::new(
+            TextShortcutPlatform::Linux,
+            Align::new(Alignment::CENTER, text()),
+        );
+        scene.runtime.set_text_target_platform(platform);
+        let start = scene.offset_of("text", 2);
+        tap_selection_touch(&mut scene, start);
+        scene.pointer(Touch, PointerPhase::Down, start);
+        scene.frame();
+        assert_eq!(scene.selection_of("text"), TextSelection::new(0, 3), "{platform:?}");
+
+        for (offset, extent) in [(3, 4), (4, 7), (7, 8), (8, 11), (1, 3)] {
+            let point = scene.offset_of("text", offset);
+            scene.pointer(Touch, PointerPhase::Move, point);
+            scene.frame();
+            assert_eq!(scene.selection_of("text"), TextSelection::new(0, extent), "{platform:?} {offset}");
+        }
+        scene.pointer(Touch, PointerPhase::Up, scene.offset_of("text", 1));
+        scene.frame();
+        let next = scene.offset_of("text", 5);
+        tap_selection_touch(&mut scene, next);
+        assert_eq!(scene.selection_of("text"), TextSelection::collapsed(5));
+        scene.now += Duration::from_millis(301);
+        tap_selection_touch(&mut scene, next);
+        scene.pointer(Touch, PointerPhase::Down, next);
+        scene.frame();
+        assert_eq!(scene.selection_of("text"), TextSelection::new(4, 7));
+        let outside = next + Offset::new(0., 200.);
+        scene.pointer(Touch, PointerPhase::Move, outside);
+        scene.frame();
+        assert_eq!(scene.selection_of("text"), TextSelection::new(4, 11));
+        scene.pointer(Touch, PointerPhase::Up, outside);
+    }
+}
+
+#[test]
+fn mobile_touch_double_tap_drag_crosses_paragraphs_and_preserves_direction() {
+    use incular_config::TargetPlatform;
+    use incular_core::PointerDeviceKind::Touch;
+    use incular_text::TextSelection;
+
+    for platform in [TargetPlatform::Android, TargetPlatform::Fuchsia, TargetPlatform::Ios] {
+        let mut scene = keyboard_selection_scene(platform);
+        let point = scene.offset_of("first", 2);
+        tap_selection_touch(&mut scene, point);
+        scene.pointer(Touch, PointerPhase::Down, point);
+        scene.frame();
+        let check = |scene: &ParagraphScene, key, base, extent| {
+            assert_eq!(paragraph_selections(scene, key), [TextSelection::new(base, extent)], "{platform:?} {key}");
+        };
+        check(&scene, "first", 0, 3);
+        let mut to = point;
+        for (key, offset) in [("first", 4), ("second", 5), ("third", 6), ("second", 5), ("first", 4)] {
+            to = scene.offset_of(key, offset);
+            scene.pointer(Touch, PointerPhase::Move, to);
+            scene.frame();
+            match key {
+                "first" => {
+                    check(&scene, "first", 0, 7);
+                    assert!(paragraph_selections(&scene, "second").is_empty());
+                    assert!(paragraph_selections(&scene, "third").is_empty());
+                }
+                "second" => {
+                    check(&scene, "first", 0, 12);
+                    check(&scene, "second", 0, 6);
+                    assert!(paragraph_selections(&scene, "third").is_empty());
+                }
+                _ => {
+                    check(&scene, "first", 0, 12);
+                    check(&scene, "second", 0, 14);
+                    check(&scene, "third", 0, 11);
+                }
+            }
+        }
+        scene.pointer(Touch, PointerPhase::Up, to);
+        scene.frame();
+
+        let mut scene = keyboard_selection_scene(platform);
+        let point = scene.offset_of("third", 10);
+        tap_selection_touch(&mut scene, point);
+        scene.pointer(Touch, PointerPhase::Down, point);
+        scene.frame();
+        check(&scene, "third", 6, 11);
+        for (key, offset) in [("third", 4), ("second", 5), ("first", 6)] {
+            to = scene.offset_of(key, offset);
+            scene.pointer(Touch, PointerPhase::Move, to);
+            scene.frame();
+            match key {
+                "third" => check(&scene, "third", 11, 4),
+                "second" => {
+                    check(&scene, "third", 11, 0);
+                    check(&scene, "second", 14, 5);
+                }
+                _ => {
+                    check(&scene, "third", 11, 0);
+                    check(&scene, "second", 14, 0);
+                    check(&scene, "first", 12, 4);
+                }
+            }
+        }
+        scene.pointer(Touch, PointerPhase::Up, to);
+    }
+}
+
+#[test]
+fn android_and_ios_touch_triple_taps_do_not_select_a_paragraph() {
+    use incular_config::TargetPlatform;
+    use incular_core::PointerDeviceKind::Touch;
+    use incular_text::TextSelection;
+
+    let text = "Hello world this is some long piece of text \
+        that will represent a long paragraph, when triple clicking this block \
+        of text all of it will be selected.\n\
+        This will be the start of a new line. When triple clicking this block \
+        of text all of it should be selected.";
+    for platform in [TargetPlatform::Android, TargetPlatform::Ios] {
+        let view = Align::new(Alignment::CENTER, Widget::from(Text::new(text)).with_key("text"));
+        let mut scene = ParagraphScene::new(TextShortcutPlatform::Linux, view.clone());
+        scene.runtime.set_text_target_platform(platform);
+        let point = scene.offset_of("text", 2);
+        scene.finish_click(point);
+        scene.finish_click(point);
+        scene.mouse(PointerPhase::Down, point);
+        scene.frame();
+        assert_eq!(scene.selection_of("text"), TextSelection::new(0, 150));
+        let end = scene.offset_of("text", 155);
+        scene.mouse(PointerPhase::Move, end);
+        scene.frame();
+        assert_eq!(scene.selection_of("text"), TextSelection::new(0, 257));
+        scene.mouse(PointerPhase::Up, end);
+
+        let mut scene = ParagraphScene::new(TextShortcutPlatform::Linux, view);
+        scene.runtime.set_text_target_platform(platform);
+        let point = scene.offset_of("text", 2);
+        tap_selection_touch(&mut scene, point);
+        tap_selection_touch(&mut scene, point);
+        assert_eq!(scene.selection_of("text"), TextSelection::new(0, 5));
+        scene.pointer(Touch, PointerPhase::Down, point);
+        scene.frame();
+        scene.pointer(Touch, PointerPhase::Up, point);
+        scene.frame();
+        let want = if platform == TargetPlatform::Android {
+            TextSelection::collapsed(2)
+        } else {
+            TextSelection::new(0, 5)
+        };
+        assert_eq!(scene.selection_of("text"), want, "{platform:?}");
+    }
 }
