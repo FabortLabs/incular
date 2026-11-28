@@ -4950,7 +4950,7 @@ packages/flutter/test/widgets/selectable_region_test.dart	4636	can select all fr
 packages/flutter/test/widgets/selectable_region_test.dart	4680	can copy from toolbar	paired-match	upstream-selectable-toolbar-commands.md
 packages/flutter/test/widgets/selectable_region_test.dart	5468	can hide context menu with DismissIntent	paired-match	upstream-selectable-toolbar-commands.md
 packages/flutter/test/widgets/selectable_region_test.dart	5939	SelectionListener onSelectionChanged is accurate with WidgetSpans	paired-match	upstream-selectable-widgetspan-listener.md
-packages/flutter/test/widgets/selectable_region_test.dart	450	does not merge semantics node of the children	partial-mismatch	upstream-selectable-semantics-focus.md
+packages/flutter/test/widgets/selectable_region_test.dart	450	does not merge semantics node of the children	paired-match	upstream-selectable-semantics-focus.md#focus-and-tap-belong-to-the-labeled-node
 packages/flutter/test/widgets/selectable_region_test.dart	407	tapping outside the selectable region dismisses selection	paired-match	upstream-selectable-browser-outside.md
 packages/flutter/test/widgets/selectable_region_test.dart	6522	web can show flutter context menu when the browser context menu is disabled	paired-match	upstream-selectable-browser-menu.md
 packages/flutter/test/widgets/selectable_region_test.dart	6552	uses contextMenuBuilder by default on Android and iOS web	paired-match	upstream-selectable-browser-menu.md

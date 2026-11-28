@@ -6,11 +6,34 @@ native comparison showed each plain text node gained an unintended Focus
 action only when mounted inside a selection region. This is now fixed
 without removing the runtime's internal pointer/keyboard focus routing.
 
-The full registration is still a partial mismatch: the test button's
-inner label/action is one focusable accessibility node in Flutter.
-Incular exposes a separate unnamed gesture node and label, both with and
-without the region wrapper. Keep the broader FocusableActionDetector
-and GestureDetector action-grouping issue open.
+The first pass left the registration as a partial mismatch. The
+control's inner label and its focus/tap actions were separate in
+Incular, both with and without a selection region. The follow-up below
+resolves that remaining discrepancy.
 
 The pinned test passed. Three focused native targets passed 59 tests,
 including the exact plain-text regression and focus and label semantics.
+
+## Focus and tap belong to the labeled node
+
+The remaining control mismatch was reproduced in the pinned original
+`SelectableRegion does not merge semantics node of the children`
+(`widgets/selectable_region_test.dart:450`). The source test has two
+button-related nodes: an outer explicit, enabled `button` annotation
+with its own Focus and Tap handlers, and a child labeled `Button` with
+the detector's native Focus and gesture Tap. Before the fix Incular
+inserted an unnamed Tap node and a separate, non-actionable text node.
+
+Incular retains the explicit outer Focus action as an independent
+boundary. A single unannotated text label under a default tap gesture
+shares one accessible node with its enclosing Focus. Extra semantic
+annotations, additional actions, competing focus targets and branches
+with siblings are not collapsed by this rule.
+
+The mounted test checks the two separate plain labels, in order, with
+no Focus action, the outer and inner actions in their proper nodes,
+and real dispatch to the two separate Tap callbacks and the inner
+Focus node. App-route wrapper nodes are outside this standalone
+widget fixture. A pinned authored probe also rebuilds the inner label
+and tap callback in place and checks its semantic ID and focus persist,
+and that activation dispatches the replacement callback.

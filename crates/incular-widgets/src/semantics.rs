@@ -1154,11 +1154,20 @@ impl From<Semantics> for Widget {
             .child
             .unwrap_or_else(|| crate::SizedBox::shrink().into());
         let tags_children = value.tag_for_children.is_some();
+        // An independently bound focus action cannot be placed on the very
+        // node whose own Focus widget also publishes its keyboard action.
+        let conflicts_with_child_focus = value
+            .bound_callbacks
+            .iter()
+            .any(|binding| binding.kind == SemanticActionKind::Focus)
+            && matches!(widget.kind(), WidgetKind::Gesture { callbacks, .. }
+                if callbacks.annotates_focus && callbacks.include_semantics && callbacks.focus_node.is_some());
         if tags_children
             || (explicit.is_some()
                 && (value.state.explicit_child_nodes
                     || widget.has_explicit_semantics()
-                    || widget.excludes_semantics_subtree()))
+                    || widget.excludes_semantics_subtree()
+                    || conflicts_with_child_focus))
         {
             // An excluded child does not exclude its parent's annotation.
             // Preserve that boundary, just as for tags and nested metadata.

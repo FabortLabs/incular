@@ -416,3 +416,46 @@ fn regular_focus_mounts_with_defaults_and_updates_its_owned_node_in_place() {
     assert!(before.descendants_are_focusable());
     assert!(before.descendants_are_traversable());
 }
+
+#[test]
+fn focused_semantic_gesture_keeps_its_id_and_dispatches_the_current_callback_after_update() {
+    use incular_widgets::{FocusableActionDetector, GestureDetector};
+    use std::{cell::Cell, rc::Rc};
+
+    let focus = FocusNode::new();
+    let taps = Rc::new(Cell::new(0));
+    let bound = |label: &str, value| {
+        let taps = taps.clone();
+        let gesture =
+            GestureDetector::new(Text::new(label.to_owned())).on_tap(move || taps.set(value));
+        Directionality::new(
+            TextDirection::Rtl,
+            FocusableActionDetector::new(gesture).focus_node(focus.clone()),
+        )
+        .into()
+    };
+    let view = Constraints::tight(Size::new(800., 600.));
+    let mut runtime = Runtime::new(bound("before", 1)).unwrap();
+    runtime.run_frame(view).unwrap();
+    let id = semantic_text(&runtime, "before");
+    let before = runtime.tree().semantics().node(id).unwrap();
+    assert_eq!(before.state.text_direction, Some(TextDirection::Rtl));
+    assert!(before.state.focusable);
+    assert!(before.actions.contains(&SemanticActionKind::Activate));
+    assert!(runtime.dispatch_semantic_action(id, SemanticAction::Focus));
+    runtime.run_frame(view).unwrap();
+    assert!(focus.has_primary_focus());
+    assert!(runtime.dispatch_semantic_action(id, SemanticAction::Activate));
+    assert_eq!(taps.get(), 1);
+
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, bound("after", 2)).unwrap();
+    runtime.run_frame(view).unwrap();
+    assert_eq!(semantic_text(&runtime, "after"), id);
+    let after = runtime.tree().semantics().node(id).unwrap();
+    assert!(after.state.focused);
+    assert!(after.actions.contains(&SemanticActionKind::Focus));
+    assert!(after.actions.contains(&SemanticActionKind::Activate));
+    assert!(runtime.dispatch_semantic_action(id, SemanticAction::Activate));
+    assert_eq!(taps.get(), 2);
+}

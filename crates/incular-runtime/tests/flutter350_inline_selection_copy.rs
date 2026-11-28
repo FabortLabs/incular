@@ -2713,3 +2713,111 @@ fn reverse_mouse_drag_from_paragraph_corners_selects_all_nested_inline_fragments
         assert_eq!(scene.controller.selected_text(), "1. Item 12. Item 23. Item 34. Item 45. Item 5");
     }
 }
+
+#[test]
+fn selection_region_does_not_merge_its_child_semantics() {
+    use incular_semantics::{Role, SemanticAction, SemanticActionKind as Action};
+    use incular_widgets::{
+        Center, Column, FocusableActionDetector, GestureDetector, SelectableRegion, Semantics,
+    };
+    use std::{cell::Cell, rc::Rc};
+
+    let node = incular_widgets::FocusNode::new();
+    let outer_taps = Rc::new(Cell::new(0));
+    let inner_taps = Rc::new(Cell::new(0));
+    let button = Semantics::new(
+        FocusableActionDetector::new(GestureDetector::new(Text::new("Button")).on_tap({
+            let taps = inner_taps.clone();
+            move || taps.set(taps.get() + 1)
+        }))
+        .focus_node(node.clone()),
+    )
+    .label("button")
+    .button(true)
+    .enabled(true)
+    .focusable(true)
+    .on_tap({
+        let taps = outer_taps.clone();
+        move || taps.set(taps.get() + 1)
+    })
+    .on_focus(|| {});
+    let body = Column::new([
+        Widget::from(Text::new("Line one")),
+        Widget::from(Text::new("Line two")),
+        Widget::from(button),
+    ]);
+    let mut scene = ParagraphScene::new(
+        TextShortcutPlatform::Linux,
+        SelectableRegion::new(Center::new(body)),
+    );
+    let semantics = scene.runtime.tree().semantics();
+    let find = |label| {
+        let mut matching = semantics
+            .iter()
+            .filter_map(|(id, node)| (node.label.as_deref() == Some(label)).then_some((id, node)));
+        let target = matching
+            .next()
+            .unwrap_or_else(|| panic!("missing label {label:?}"));
+        assert!(matching.next().is_none(), "duplicate label {label:?}");
+        target
+    };
+    let (line_one, first) = find("Line one");
+    let (line_two, second) = find("Line two");
+    let (button_id, button) = find("button");
+    let (inner_button, inner) = find("Button");
+    for node in [first, second, button, inner] {
+        assert_eq!(node.state.text_direction, Some(TextDirection::Ltr));
+    }
+    let ordered_siblings = [line_one, line_two, button_id];
+    assert!(
+        semantics
+            .iter()
+            .any(|(_, node)| node.children.as_slice() == ordered_siblings)
+            || semantics.roots() == ordered_siblings
+    );
+    for node in [first, second] {
+        assert!(!node.state.focusable);
+        assert!(!node.actions.contains(&Action::Focus));
+    }
+    assert_eq!(button.role, Role::Button);
+    assert!(button.state.enabled && button.state.has_enabled_state && button.state.focusable);
+    assert!(button.actions.contains(&Action::Activate));
+    assert!(button.actions.contains(&Action::Focus));
+    assert!(
+        button.children.as_slice() == [inner_button],
+        "{:?}",
+        semantics
+            .iter()
+            .map(|(id, node)| {
+                (
+                    id,
+                    node.label.as_deref(),
+                    node.children.as_slice(),
+                    node.actions.as_slice(),
+                )
+            })
+            .collect::<Vec<_>>()
+    );
+    assert!(inner.children.is_empty());
+    assert!(inner.state.focusable && inner.actions.contains(&Action::Activate));
+    assert!(inner.actions.contains(&Action::Focus));
+    assert!(
+        scene
+            .runtime
+            .dispatch_semantic_action(button_id, SemanticAction::Activate)
+    );
+    assert!(
+        scene
+            .runtime
+            .dispatch_semantic_action(inner_button, SemanticAction::Activate)
+    );
+    assert_eq!(outer_taps.get(), 1);
+    assert_eq!(inner_taps.get(), 1);
+    assert!(
+        scene
+            .runtime
+            .dispatch_semantic_action(inner_button, SemanticAction::Focus)
+    );
+    scene.frame();
+    assert!(node.has_primary_focus());
+}
