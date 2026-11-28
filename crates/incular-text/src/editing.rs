@@ -83,6 +83,35 @@ impl Hash for FlutterTextSelection {
     }
 }
 
+/// Text editing data at Flutter's UTF-16 boundary. Its selection can point
+/// between the two code units of one scalar; it must not be used to index
+/// a Rust string directly. The retained editor instead uses [TextEditingValue].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlutterTextEditingValue {
+    pub text: String,
+    pub selection: FlutterTextSelection,
+    /// Half-open UTF-16 code-unit range, not a Rust byte range. `None`
+    /// represents Flutter's invalid/empty composing sentinel.
+    pub composing: Option<TextRange>,
+}
+
+impl FlutterTextEditingValue {
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            selection: FlutterTextSelection::new(-1, -1),
+            composing: None,
+        }
+    }
+}
+
+impl Default for FlutterTextEditingValue {
+    fn default() -> Self {
+        Self::new(String::new())
+    }
+}
+
 /// A half-open UTF-8 byte range. Text engines use byte offsets so ranges can
 /// be passed directly to shaping and grapheme segmentation without lossy
 /// conversions. Call [`Self::clamp_to`] before slicing arbitrary user input.

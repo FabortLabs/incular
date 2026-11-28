@@ -198,3 +198,92 @@ fn oversize_replacement_of_selected_text_uses_policy_specific_guard() {
         exactly_two
     );
 }
+
+#[test]
+fn flutter_length_formatter_keeps_an_interior_selection_when_truncating_complex_unicode() {
+    use incular_text::{FlutterTextEditingValue, FlutterTextSelection, TextEditingController};
+    use incular_widgets::LengthLimitingTextInputFormatter;
+
+    let limiter = LengthLimitingTextInputFormatter::new(1);
+    for (before, after) in [("🦄 ", "🦄"), ("XY", "X")] {
+        let input = FlutterTextEditingValue {
+            selection: FlutterTextSelection::new(1, 1),
+            ..FlutterTextEditingValue::new(before)
+        };
+        let output =
+            limiter.format_flutter_edit_update(&FlutterTextEditingValue::default(), &input);
+        assert_eq!(output.text, after);
+        assert_eq!(output.selection.base_offset, 1);
+        assert_eq!(output.selection.extent_offset, 1);
+        let controller = TextEditingController::with_text(output.text);
+        controller.set_flutter_caret_utf16(1, output.selection.affinity);
+        assert_eq!(controller.flutter_selection(), output.selection);
+    }
+}
+
+#[test]
+fn flutter_length_limiter_preserves_raw_ranges_and_keeps_clusters_whole() {
+    use incular_text::{FlutterTextEditingValue, FlutterTextSelection, TextAffinity, TextRange};
+    use incular_widgets::{LengthLimitingTextInputFormatter, MaxLengthEnforcement};
+
+    let limiter =
+        LengthLimitingTextInputFormatter::with_enforcement(1, MaxLengthEnforcement::Enforced);
+    let input = FlutterTextEditingValue {
+        text: "🏳️‍🌈e\u{301}X".into(),
+        selection: FlutterTextSelection {
+            affinity: TextAffinity::Upstream,
+            is_directional: true,
+            ..FlutterTextSelection::new(9, 1)
+        },
+        composing: Some(TextRange::new(2, 8)),
+    };
+    let output = limiter.format_flutter_edit_update(&FlutterTextEditingValue::default(), &input);
+    assert_eq!(output.text, "🏳️‍🌈");
+    assert_eq!(output.selection.base_offset, 1);
+    assert_eq!(output.selection.extent_offset, 6);
+    assert_eq!(output.selection.affinity, TextAffinity::Upstream);
+    assert!(output.selection.is_directional);
+    assert_eq!(output.composing, Some(TextRange::new(2, 6)));
+
+    let unselected = limiter.format_flutter_edit_update(
+        &FlutterTextEditingValue::default(),
+        &FlutterTextEditingValue::new("e\u{301}X"),
+    );
+    assert_eq!(unselected.text, "e\u{301}");
+    assert_eq!(unselected.selection.base_offset, -1);
+    assert_eq!(unselected.selection.extent_offset, -1);
+}
+
+#[test]
+fn flutter_length_limiter_retains_or_defers_raw_state_before_resolving_composition() {
+    use incular_text::{FlutterTextEditingValue, FlutterTextSelection, TextRange};
+    use incular_widgets::{LengthLimitingTextInputFormatter, MaxLengthEnforcement};
+    let old = FlutterTextEditingValue {
+        selection: FlutterTextSelection::new(1, 1),
+        ..FlutterTextEditingValue::new("🦄")
+    };
+    let new = FlutterTextEditingValue {
+        selection: FlutterTextSelection::new(3, 3),
+        composing: Some(TextRange::new(2, 3)),
+        ..FlutterTextEditingValue::new("🦄X")
+    };
+    let defer = LengthLimitingTextInputFormatter::with_enforcement(
+        1,
+        MaxLengthEnforcement::TruncateAfterCompositionEnds,
+    );
+    assert_eq!(defer.format_flutter_edit_update(&old, &new), old);
+    assert_eq!(
+        defer.format_flutter_edit_update(&FlutterTextEditingValue::default(), &new),
+        new
+    );
+    let result = defer.format_flutter_edit_update(
+        &new,
+        &FlutterTextEditingValue {
+            composing: None,
+            ..new.clone()
+        },
+    );
+    assert_eq!(result.text, "🦄");
+    assert_eq!(result.selection, FlutterTextSelection::new(2, 2));
+    assert_eq!(result.composing, None);
+}

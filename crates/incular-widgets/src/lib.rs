@@ -325,6 +325,7 @@ pub use incular_text::{
     TextOverflow, TextRange, TextScaler, TextSelection, TextSpan, TextStyle, TextStyleApply,
     TextWidthBasis, WidgetSpan, lerp_font_variations,
 };
+pub use incular_text::{FlutterTextEditingValue, FlutterTextSelection};
 pub use indexed_semantics::IndexedSemantics;
 #[doc(hidden)]
 pub use scrolling::SliverKeepAliveSource;

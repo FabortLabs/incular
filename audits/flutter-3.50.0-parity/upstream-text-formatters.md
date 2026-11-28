@@ -98,3 +98,21 @@ drops a composing span that collapses. A valid collapsed composing
 range can still defer the length limit until a committed update.
 The built-in fixed-width OTP control retains immediate enforcement
 explicitly, independent of the general host default.
+
+## UTF-16 selection inside a scalar
+
+The exact :328 original passed. The Flutter-facing length formatter now
+uses FlutterTextEditingValue, so truncating "🦄 " to "🦄" preserves
+the raw caret at UTF-16 offset 1 instead of snapping to a different
+position. The original "XY" fixture keeps the same offset after
+truncating to "X". Both use the same grapheme enforcement decision
+as the byte-addressed formatter. Applying the returned caret to the
+native controller also preserves its wire coordinate without slicing
+through a UTF-8 scalar.
+
+Two authored Flutter and native controls pass: the rainbow flag and
+combining mark are not split, reversed signed endpoints are sorted and
+clamped while preserving affinity and direction, the invalid selection
+stays invalid, and active IME composition is retained or deferred under
+the same policy before commit. The existing byte-addressed editor
+continues to normalize UTF-8 ranges. All focused formatter targets passed.

@@ -673,7 +673,7 @@ packages/flutter/test/services/text_formatter_test.dart	240	test digits only for
 packages/flutter/test/services/text_formatter_test.dart	257	test digits only formatter (deprecated names)	paired-match	upstream-text-formatters.md#literal-and-regex-patterns-in-retained-edits
 packages/flutter/test/services/text_formatter_test.dart	274	test length limiting formatter	paired-match	upstream-text-formatters.md
 packages/flutter/test/services/text_formatter_test.dart	289	test length limiting formatter with zero-length string	paired-match	upstream-text-formatters.md
-packages/flutter/test/services/text_formatter_test.dart	328	test length limiting formatter with complex Unicode characters	partial-match	upstream-text-formatters.md
+packages/flutter/test/services/text_formatter_test.dart	328	test length limiting formatter with complex Unicode characters	paired-match	upstream-text-formatters.md#utf-16-selection-inside-a-scalar
 packages/flutter/test/services/text_formatter_test.dart	379	test length limiting formatter when selection is off the end	paired-match	upstream-text-formatters.md
 packages/flutter/test/services/text_formatter_test.dart	437	Passes through when under limit	paired-match	upstream-text-formatters.md
 packages/flutter/test/services/text_formatter_test.dart	445	Uses old value when at the limit	paired-match	upstream-text-formatters.md#literal-and-regex-patterns-in-retained-edits

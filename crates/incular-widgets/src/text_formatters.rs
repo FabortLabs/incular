@@ -1,7 +1,10 @@
 //! Live editing formatters and selection/composition remapping.
 
 use incular_config::TargetPlatform;
-use incular_text::{TextEditingValue, TextRange, TextSelection, byte_offset_at_utf16_boundary};
+use incular_text::{
+    FlutterTextEditingValue, TextEditingValue, TextRange, TextSelection,
+    byte_offset_at_utf16_boundary,
+};
 use std::{ops::Range, rc::Rc};
 
 /// A contract for formatting and validating live text edits.
@@ -292,6 +295,12 @@ pub struct LengthLimitingTextInputFormatter {
     pub max_length_enforcement: MaxLengthEnforcement,
 }
 
+enum LengthDecision {
+    Accept,
+    Reject,
+    Truncate(usize),
+}
+
 impl LengthLimitingTextInputFormatter {
     #[must_use]
     pub const fn new(max_length: usize) -> Self {
@@ -342,6 +351,89 @@ impl LengthLimitingTextInputFormatter {
         value
     }
 
+    /// Formats Flutter's signed UTF-16 state without snapping a selection
+    /// that lies within a surrogate pair. Text is always truncated at a
+    /// complete grapheme boundary; only the coordinates retain UTF-16.
+    #[must_use]
+    pub fn format_flutter_edit_update(
+        &self,
+        old: &FlutterTextEditingValue,
+        new: &FlutterTextEditingValue,
+    ) -> FlutterTextEditingValue {
+        let composing =
+            |value: &FlutterTextEditingValue| value.composing.is_some_and(|range| range.is_valid());
+        let end = match self.length_decision(
+            &old.text,
+            &new.text,
+            old.selection.base_offset == old.selection.extent_offset,
+            composing(old),
+            composing(new),
+        ) {
+            LengthDecision::Accept => return new.clone(),
+            LengthDecision::Reject => return old.clone(),
+            LengthDecision::Truncate(end) => end,
+        };
+        let text = &new.text[..end];
+        let units = text.encode_utf16().count();
+        let limit = units as i64;
+        let mut selection = new.selection;
+        let (base, extent) = (selection.base_offset, selection.extent_offset);
+        selection.base_offset = base.min(extent).min(limit);
+        selection.extent_offset = base.max(extent).min(limit);
+        let composing = new
+            .composing
+            .filter(|range| range.start < units && range.is_valid() && !range.is_collapsed())
+            .map(|range| TextRange::new(range.start, range.end.min(units)));
+        FlutterTextEditingValue {
+            text: text.to_owned(),
+            selection,
+            composing,
+        }
+    }
+
+    fn length_decision(
+        &self,
+        old_text: &str,
+        new_text: &str,
+        old_selection_is_collapsed: bool,
+        old_composing_is_valid: bool,
+        new_composing_is_valid: bool,
+    ) -> LengthDecision {
+        // A grapheme occupies at least one UTF-8 byte. An at-most-length
+        // byte buffer cannot exceed the grapheme limit.
+        if self.max_length_enforcement == MaxLengthEnforcement::None
+            || new_text.len() <= self.max_length
+        {
+            return LengthDecision::Accept;
+        }
+        let segmenter = icu_segmenter::GraphemeClusterSegmenter::new();
+        let end = segmenter
+            .segment_str(new_text)
+            .nth(self.max_length)
+            .unwrap_or(new_text.len());
+        if end == new_text.len() {
+            return LengthDecision::Accept;
+        }
+        let (reject_at_limit, truncate) = match self.max_length_enforcement {
+            MaxLengthEnforcement::None => unreachable!(),
+            MaxLengthEnforcement::Enforced => (old_selection_is_collapsed, true),
+            MaxLengthEnforcement::TruncateAfterCompositionEnds => {
+                (!old_composing_is_valid, !new_composing_is_valid)
+            }
+        };
+        if reject_at_limit
+            && self.max_length != 0
+            && old_text.len() >= self.max_length
+            && segmenter.segment_str(old_text).nth(self.max_length) == Some(old_text.len())
+        {
+            LengthDecision::Reject
+        } else if truncate {
+            LengthDecision::Truncate(end)
+        } else {
+            LengthDecision::Accept
+        }
+    }
+
     #[must_use]
     pub const fn with_enforcement(max_length: usize, enforcement: MaxLengthEnforcement) -> Self {
         Self {
@@ -362,38 +454,16 @@ impl TextInputFormatter for LengthLimitingTextInputFormatter {
             .composing
             .filter(|range| range.is_valid())
             .map(|range| range.clamp_to(&value.text));
-        // Each grapheme cluster is at least one byte, so text no longer than
-        // `max_length` bytes never needs segmenting.
-        if self.max_length_enforcement != MaxLengthEnforcement::None
-            && value.text.len() > self.max_length
-        {
-            let segmenter = icu_segmenter::GraphemeClusterSegmenter::new();
-            let end = segmenter
-                .segment_str(&value.text)
-                .nth(self.max_length)
-                .unwrap_or(value.text.len());
-            if end < value.text.len() {
-                let (reject_at_limit, truncate) = match self.max_length_enforcement {
-                    MaxLengthEnforcement::None => (false, false),
-                    MaxLengthEnforcement::Enforced => (old_value.selection.is_collapsed(), true),
-                    MaxLengthEnforcement::TruncateAfterCompositionEnds => {
-                        let was_composing =
-                            old_value.composing.is_some_and(|range| range.is_valid());
-                        (!was_composing, value.composing.is_none())
-                    }
-                };
-                if reject_at_limit
-                    && self.max_length != 0
-                    && old_value.text.len() >= self.max_length
-                    && segmenter.segment_str(&old_value.text).nth(self.max_length)
-                        == Some(old_value.text.len())
-                {
-                    return old_value.clone();
-                }
-                if truncate {
-                    return Self::truncate_at(value, end);
-                }
-            }
+        match self.length_decision(
+            &old_value.text,
+            &value.text,
+            old_value.selection.is_collapsed(),
+            old_value.composing.is_some_and(|range| range.is_valid()),
+            value.composing.is_some(),
+        ) {
+            LengthDecision::Reject => return old_value.clone(),
+            LengthDecision::Truncate(end) => return Self::truncate_at(value, end),
+            LengthDecision::Accept => {}
         }
         value.selection = value.selection.clamp_to(&value.text);
         value
