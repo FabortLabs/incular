@@ -875,6 +875,7 @@ impl DesktopHost {
             let _ = self.application.record_platform_operation_error(id, error);
         }
         self.application.set_window_clipboard(id, clipboard);
+        self.platform_services.install_keyboard_traversal(&window);
         if let Some(browser) = self.platform_services.window_browser_selection(&window) {
             self.application.set_window_browser_selection(id, browser);
         }
@@ -1559,8 +1560,10 @@ impl DesktopHost {
     }
 
     fn route_window_event(&mut self, native_id: NativeWindowId, event: IncularWindowEvent) {
-        if self.windows.contains_key(&native_id) {
-            self.application.handle_window_event(event);
+        if let Some(state) = self.windows.get(&native_id)
+            && self.application.handle_window_event_for_host(event)
+        {
+            self.platform_services.release_keyboard_traversal(&state.window);
         }
     }
 

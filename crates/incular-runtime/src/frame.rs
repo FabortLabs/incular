@@ -352,6 +352,8 @@ pub struct Runtime {
     // application suspend/resume, which have separate retention contracts.
     view_parked_focus: Option<ParkedFocus>,
     pending_view_entry: Option<(incular_platform::WindowFocusDirection, u64)>,
+    /// Set only for the currently dispatched portable key's view exit.
+    pub(crate) keyboard_traversal_left_view: bool,
     focused_selection_lease: Option<incular_text::FocusedSelectionLease>,
     // A menu builder can exist before EditableText has activated its selection overlay.
     focused_selection_overlay_ready: std::cell::Cell<bool>,
@@ -677,6 +679,7 @@ impl Runtime {
             parked_focus: None,
             view_parked_focus: None,
             pending_view_entry: None,
+            keyboard_traversal_left_view: false,
             focused_selection_lease: None,
             focused_selection_overlay_ready: std::cell::Cell::new(false),
             adopted_focus_epoch: None,
@@ -4368,6 +4371,7 @@ impl Runtime {
             }
             SequentialFocusResolution::LeaveView => {
                 self.set_focus(None);
+                self.keyboard_traversal_left_view = true;
                 false
             }
             SequentialFocusResolution::Unchanged => false,
@@ -4790,7 +4794,15 @@ impl Runtime {
         event: KeyboardEvent,
         source: KeyboardInputSource,
     ) -> bool {
-        self.dispatch_keyboard_event_parts(event, source, KeyMessageSource::Portable)
+        self.keyboard_traversal_left_view = false;
+        let plain_tab = event.state.is_down()
+            && event.code == Code::Tab
+            && !event.modifiers.ctrl()
+            && !event.modifiers.alt()
+            && !event.modifiers.meta();
+        let handled = self.dispatch_keyboard_event_parts(event, source, KeyMessageSource::Portable);
+        self.keyboard_traversal_left_view &= plain_tab && !handled;
+        handled
     }
 
     fn observe_hardware_key_state(&mut self, event: &KeyboardEvent) {

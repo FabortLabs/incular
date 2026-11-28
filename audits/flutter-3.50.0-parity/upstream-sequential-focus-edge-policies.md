@@ -15,9 +15,27 @@ branch also passed in pinned Chromium. In the actual mounted Incular WASM
 route, the equivalent next/previous focus actions return true within
 the route, then return false and leave neither target focused at either
 edge. A Tab also remains unhandled at the runtime dispatcher. This
-pairs the original's framework action contract. The trusted browser
-key's default behavior outside the runtime is tracked separately:
-Winit cancels the DOM event by default before dispatch.
+pairs the original's framework action contract.
+
+## Real browser traversal beyond the route
+
+Winit used to cancel the browser's DOM event before Incular returned
+the route's unhandled Tab. The browser-specific gate now preserves
+the original Tab or Shift+Tab when the retained route explicitly
+releases it. Normal in-route and stopped traversal still cancels the
+browser default. A forwarded editor or semantic key can release its
+original DOM event too, with the canvas providing the actual position
+in the surrounding page's Tab order.
+
+The focused `native-probes/browser-tab-handoff/run.sh` drives the
+production WGPU/Winit web host and a mounted route with both a canvas
+focus target and a real editor textarea. Chromium confirms all five
+keydowns are trusted. Tab and Shift+Tab stay inside the route when
+appropriate, then land on the preceding and following HTML controls
+at the two edges. A later frame does not retake DOM focus. The native
+host test distinguishes Stop, ClosedLoop, and an actual LeaveView
+keydown; its keyup does not repeat the handoff. This authored fixture
+adds no extra Flutter registration.
 
 An authored pinned and native comparison also drives Tab across an inner
 ParentScope in both directions. After crossing the boundary, returning

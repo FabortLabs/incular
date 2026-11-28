@@ -1441,7 +1441,15 @@ impl Application {
 
     /// Routes a normalized event to exactly one retained root.
     pub fn handle_window_event(&mut self, event: WindowEvent) {
+        self.handle_window_event_for_host(event);
+    }
+
+    /// Like `handle_window_event`, but signals when a Tab traversal
+    /// explicitly released this window's focus to the host.
+    #[doc(hidden)]
+    pub fn handle_window_event_for_host(&mut self, event: WindowEvent) -> bool {
         let window_id = event.window_id;
+        let mut release_tab = false;
         match event.kind {
             WindowEventKind::Platform(PlatformEvent::CloseRequested) => {
                 self.request_close(window_id);
@@ -1485,7 +1493,15 @@ impl Application {
                         };
                         record.warm_up_pointer_events.push_back(packet);
                     } else {
+                        let is_key = matches!(
+                            &event,
+                            PlatformEvent::Input(InputEvent::Key(_))
+                                | PlatformEvent::InputAt { input: InputEvent::Key(_), .. }
+                                | PlatformEvent::KeyboardInput { .. }
+                        );
+                        record.runtime.keyboard_traversal_left_view = false;
                         let _ = record.runtime.handle_platform_event(event);
+                        release_tab = is_key && record.runtime.keyboard_traversal_left_view;
                     }
                 });
             }
@@ -1561,6 +1577,7 @@ impl Application {
                 });
             }
         }
+        release_tab
     }
 
     /// Applies one genuine application-level lifecycle transition to every

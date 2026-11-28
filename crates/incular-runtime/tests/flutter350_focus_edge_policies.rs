@@ -257,3 +257,58 @@ fn sequential_parent_scope_crossings_reenter_at_the_approached_edge() {
         }
     }
 }
+
+#[test]
+fn only_a_real_sequential_exit_releases_the_hosts_tab_default() {
+    use incular_core::{InputEvent, time::Instant};
+    use incular_platform::{PlatformEvent, WindowEvent};
+    use incular_runtime::Application;
+
+    let a = FocusNode::new();
+    let b = FocusNode::new();
+    let scope = FocusScopeNode::new();
+    let scene = FocusScope::new(tab_targets(&a, &b)).node(scope.clone());
+    let runtime = Runtime::new(Directionality::new(TextDirection::Ltr, scene).into()).unwrap();
+    let mut application = Application::from_runtime(runtime, |_| {});
+    let window = application.primary_window();
+    let layout = Constraints::tight(Size::new(800., 600.));
+    application
+        .run_window_frame_at(window, layout, Instant::now())
+        .unwrap();
+    let dispatch = |app: &mut Application, down| {
+        let key = KeyboardKey::Named(NamedKey::Tab);
+        let event = if down {
+            KeyboardEvent::key_down(key, Code::Tab)
+        } else {
+            KeyboardEvent::key_up(key, Code::Tab)
+        };
+        app.handle_window_event_for_host(WindowEvent::platform(
+            window,
+            PlatformEvent::Input(InputEvent::Key(event)),
+        ))
+    };
+
+    b.request_focus();
+    application
+        .run_window_frame_at(window, layout, Instant::now())
+        .unwrap();
+    check_tab_focus(&a, &b, Some(1));
+
+    scope.set_traversal_edge_behavior(Edge::Stop);
+    assert!(!dispatch(&mut application, true));
+    assert!(!dispatch(&mut application, false));
+    check_tab_focus(&a, &b, Some(1));
+
+    scope.set_traversal_edge_behavior(Edge::ClosedLoop);
+    assert!(!dispatch(&mut application, true));
+    assert!(!dispatch(&mut application, false));
+    check_tab_focus(&a, &b, Some(0));
+
+    scope.set_traversal_edge_behavior(Edge::LeaveFlutterView);
+    assert!(!dispatch(&mut application, true));
+    assert!(!dispatch(&mut application, false));
+    check_tab_focus(&a, &b, Some(1));
+    assert!(dispatch(&mut application, true));
+    assert!(!dispatch(&mut application, false));
+    check_tab_focus(&a, &b, None);
+}

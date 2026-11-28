@@ -445,6 +445,9 @@ fn forward_key(event: &web_sys::KeyboardEvent) {
     if composing {
         return;
     }
+    if crate::page_events::forward_traversal_key(event, &canvas) {
+        return;
+    }
     // The element must not insert the text itself; Winit's key event does.
     event.prevent_default();
     dispatch_key_copy(event, &canvas);

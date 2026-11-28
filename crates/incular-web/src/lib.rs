@@ -275,6 +275,14 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
         Some(Box::new(browser))
     }
 
+    fn install_keyboard_traversal(&self, window: &std::sync::Arc<winit::window::Window>) {
+        page_events::install_tab_gate(window);
+    }
+
+    fn release_keyboard_traversal(&self, window: &winit::window::Window) {
+        page_events::release_tab(window.id());
+    }
+
     fn window_created(&self, window: &winit::window::Window, title: &str) {
         use winit::platform::web::WindowExtWebSys as _;
 
@@ -297,6 +305,7 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
     fn window_destroyed(&self, window: &winit::window::Window) {
         use winit::platform::web::WindowExtWebSys as _;
 
+        page_events::remove_tab_gate(window.id());
         semantics::unregister(window.id());
         // Winit leaves a closed window's canvas, and its last frame, in the
         // document.

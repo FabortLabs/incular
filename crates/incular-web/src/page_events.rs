@@ -9,10 +9,20 @@
 //!   the browser instead of letting Winit cancel them;
 //! - hold paste chords for the [page clipboard](crate::clipboard).
 //!
+//! An event-scoped canvas gate leaves a route's exiting Tab to the browser.
+//!
 //! It also refuses file drops on canvases, which the browser would otherwise
 //! open in place of the application.
 
-use std::cell::Cell;
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+    sync::Arc,
+};
+
+use incular_platform::DomTabHandoffGate;
+use winit::platform::web::WindowExtWebSys as _;
 
 use wasm_bindgen::{JsCast as _, closure::Closure};
 use winit::keyboard::ModifiersState;
@@ -20,6 +30,61 @@ use winit::keyboard::ModifiersState;
 thread_local! {
     /// Modifiers of the key event Winit is about to handle.
     static MODIFIERS: Cell<Option<ModifiersState>> = const { Cell::new(None) };
+    static TAB_GATES: RefCell<HashMap<winit::window::WindowId, Rc<DomTabHandoffGate>>> =
+        RefCell::new(HashMap::new());
+}
+
+pub(crate) fn install_tab_gate(window: &Arc<winit::window::Window>) {
+    let Some(canvas) = window.canvas() else {
+        return;
+    };
+    let read = Arc::downgrade(window);
+    let set = read.clone();
+    let gate = DomTabHandoffGate::install(
+        canvas.into(),
+        move || read.upgrade().is_none_or(|window| window.prevent_default()),
+        move |prevents| {
+            if let Some(window) = set.upgrade() {
+                window.set_prevent_default(prevents);
+            }
+        },
+    );
+    if let Ok(gate) = gate {
+        TAB_GATES.with_borrow_mut(|windows| windows.insert(window.id(), Rc::new(gate)));
+    }
+}
+
+pub(crate) fn remove_tab_gate(window: winit::window::WindowId) {
+    let old = TAB_GATES.with_borrow_mut(|windows| windows.remove(&window));
+    drop(old);
+}
+
+pub(crate) fn release_tab(window: winit::window::WindowId) {
+    TAB_GATES.with_borrow(|windows| {
+        if let Some(gate) = windows.get(&window) {
+            gate.release();
+        }
+    });
+}
+
+pub(crate) fn forward_traversal_key(
+    event: &web_sys::KeyboardEvent,
+    canvas: &web_sys::HtmlCanvasElement,
+) -> bool {
+    if event.key() != "Tab" {
+        return false;
+    }
+    let gate = TAB_GATES.with_borrow(|windows| {
+        windows
+            .values()
+            .find(|gate| gate.owns_canvas(canvas.unchecked_ref()))
+            .cloned()
+    });
+    gate.is_some_and(|gate| {
+        gate.forward(event, || {
+            crate::text_input::dispatch_key_copy(event, canvas);
+        })
+    })
 }
 
 /// Installs the listeners once per page.

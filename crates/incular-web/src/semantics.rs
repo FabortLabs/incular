@@ -576,8 +576,11 @@ fn forward_key(window: WindowId, native_id: u64, event: &web_sys::KeyboardEvent)
     }) else {
         return;
     };
-    event.prevent_default();
     event.stop_propagation();
+    if crate::page_events::forward_traversal_key(event, &canvas) {
+        return;
+    }
+    event.prevent_default();
     // Enter and Space activate, as on a native button, whether or not the
     // application's own focus is on this node.
     let plain = !(event.ctrl_key() || event.alt_key() || event.meta_key() || event.shift_key());

@@ -34,7 +34,7 @@ url = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
     "CssStyleDeclaration", "Document", "DomRect", "Element", "Event", "EventInit", "EventTarget",
-    "HtmlElement", "Navigator", "Node", "NodeList", "Range", "Selection", "Window",
+    "HtmlElement", "KeyboardEvent", "Navigator", "Node", "NodeList", "Range", "Selection", "Window",
 ] }
 
 [package.metadata.docs.rs]

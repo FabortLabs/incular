@@ -15,6 +15,11 @@ mod application_shell;
 pub mod autofill;
 mod back_gesture;
 mod browser_context_menu;
+#[cfg(target_arch = "wasm32")]
+mod browser_tab_handoff;
+#[cfg(target_arch = "wasm32")]
+#[doc(hidden)]
+pub use browser_tab_handoff::DomTabHandoffGate;
 mod browser_iframe_drag;
 pub use browser_iframe_drag::{BrowserIframeDragGuard, suppress_browser_iframe_pointer_events};
 #[cfg(target_arch = "wasm32")]

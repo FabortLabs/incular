@@ -168,6 +168,12 @@ pub trait DesktopPlatformServices {
         None
     }
 
+    /// Installs a host that can hand Tab traversal back to its embedding UI.
+    fn install_keyboard_traversal(&self, _window: &Arc<Window>) {}
+
+    /// A Tab at a retained route edge released focus to the native host.
+    fn release_keyboard_traversal(&self, _window: &Window) {}
+
     /// An application window is live. `title` is its requested title, which
     /// some backends (browsers) cannot report back through Winit.
     fn window_created(&self, _window: &Window, _title: &str) {}
