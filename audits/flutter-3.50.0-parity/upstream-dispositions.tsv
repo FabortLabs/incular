@@ -4855,3 +4855,12 @@ packages/flutter/test/widgets/scrollable_test.dart	675	Scrolls horizontally when
 packages/flutter/test/widgets/scrollable_test.dart	703	Still scrolls horizontally when other keys are pressed at the same time	paired-match	upstream-scroll-wheel-axis-modifiers.md
 packages/flutter/test/widgets/scrollable_test.dart	499	Engine is notified of ignored pointer signals (no scroll physics)	paired-match	upstream-scroll-wheel-platform-response.md
 packages/flutter/test/widgets/scrollable_test.dart	525	Engine is notified of accepted and rejected scroll events	paired-match	upstream-scroll-wheel-platform-response.md
+packages/flutter/test/widgets/editable_text_test.dart	8152	home/end keys	paired-match	upstream-editable-home-end.md
+packages/flutter/test/widgets/editable_text_test.dart	8267	home keys and wordwraps	paired-match	upstream-editable-home-end.md
+packages/flutter/test/widgets/editable_text_test.dart	8390	end keys and wordwraps	paired-match	upstream-editable-home-end.md
+packages/flutter/test/widgets/editable_text_test.dart	8512	shift + home/end keys	paired-match	upstream-editable-home-end.md
+packages/flutter/test/widgets/editable_text_test.dart	8648	shift + home/end keys (Windows only)	paired-match	upstream-editable-home-end.md
+packages/flutter/test/widgets/editable_text_test.dart	8734	home/end keys scrolling (Mac only)	paired-match	upstream-editable-home-end.md
+packages/flutter/test/widgets/editable_text_test.dart	9067	shift + home/end keys to document boundary (Mac only)	paired-match	upstream-editable-home-end.md
+packages/flutter/test/widgets/editable_text_test.dart	9145	control + home/end keys	paired-match	upstream-editable-home-end.md
+packages/flutter/test/widgets/editable_text_test.dart	9229	control + shift + home/end keys	paired-match	upstream-editable-home-end.md

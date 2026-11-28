@@ -1,0 +1,37 @@
+# EditableText Home and End
+
+Nine exact registrations in `widgets/editable_text_test.dart`
+passed against Flutter `ab2912035e160d9cad6306df307576da6128ebdb`
+and the native `flutter350_editable_home_end` fixture.
+
+The 400-pixel, right-aligned raw editor uses the pinned FlutterTest
+font and fourteen-pixel geometry. Font registration uses
+`INCULAR_FLUTTER_TEST_FONT_PATH`; the fixtures do not use
+Material or Cupertino widgets. Tests focus the mounted editor and
+drive real key down/up events, observing the resulting selection,
+keyboard cause, and where required its cursor affinity or scroll.
+
+- :8152 and :8512 cover hard line delimiters, selection anchors,
+  collapsed affinity, and Apple vs. non-Apple behavior.
+- :8267 and :8390 use the same soft-wrap boundaries (29, 58, 84).
+  Linux stays at the current boundary; Windows, Android, and
+  Fuchsia continue to the neighboring wrapped line on repeated
+  Home and End. Plain Apple Home and End leave the caret alone.
+- :8648 reverses a Windows Shift selection twice without snapping
+  back to the anchor. :9145 and :9229 cover the document-edge
+  shortcuts and their lack of a counterpart on Apple platforms.
+- :8734 and :9067 check macOS document-edge scroll offsets and
+  the selection-preserving and selection-expanding paths.
+  Existing positive-extent native controls also passed.
+
+Previously a second End stayed at 58 on Android, Fuchsia, and Windows:
+the wrap check asked for the line identified by the shared byte offset
+rather than the line selected by its upstream affinity. The fix tests
+the preceding scalar's laid-out line before crossing the wrap; it does
+not cross a real LF or CRLF. For non-collapsed selections, equality in
+the original Dart tests checks the ordered range, not its stored
+affinity. The native comparisons likewise do not infer a stored
+affinity from that equality.
+
+The nine focused counterparts passed, as did 49 neighboring native
+shortcut, deletion, and scroll regressions.

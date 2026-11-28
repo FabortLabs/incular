@@ -1,0 +1,372 @@
+//! Pinned Flutter 3.50.0 EditableText Home and End behavior across six platforms.
+
+use std::{cell::Cell, rc::Rc};
+
+use incular_config::{Alignment, Constraints, TargetPlatform, TextDirection};
+use incular_core::{Code, KeyboardEvent, KeyboardKey, Modifiers, NamedKey, Size};
+use incular_runtime::Runtime;
+use incular_text::{
+    SelectionChangedCause, TextAffinity, TextAlign, TextEditingController, TextSelection, TextStyle,
+};
+use incular_widgets::{Align, EditableText, FocusNode, SizedBox};
+
+const HARD: &str = "Now is the time for\nall good people\nto come to the aid\nof their country.";
+const WRAPPED: &str = concat!(
+    "Now is the time for all good people to come to the aid of their country. ",
+    "Now is the time for all good people to come to the aid of their country."
+);
+const PLATFORMS: [TargetPlatform; 6] = [
+    TargetPlatform::Android,
+    TargetPlatform::Fuchsia,
+    TargetPlatform::Ios,
+    TargetPlatform::Linux,
+    TargetPlatform::MacOs,
+    TargetPlatform::Windows,
+];
+
+struct Scene {
+    runtime: Runtime,
+    controller: TextEditingController,
+    cause: Rc<Cell<Option<SelectionChangedCause>>>,
+    platform: TargetPlatform,
+}
+
+impl Scene {
+    fn new(platform: TargetPlatform, text: &str, font: &[u8]) -> Self {
+        const FONT: &str = "FlutterTest editor Home End";
+        incular_text::register_application_font_as(FONT, font.to_vec());
+        let controller = TextEditingController::with_text(text);
+        controller.set_selection_with_affinity(TextSelection::collapsed(0), TextAffinity::Upstream);
+        let focus = FocusNode::new();
+        let cause = Rc::new(Cell::new(None));
+        let seen = cause.clone();
+        let field = EditableText::new(controller.clone())
+            .focus_node(focus.clone())
+            .autofocus(true)
+            .text_direction(TextDirection::Ltr)
+            .text_align(TextAlign::Right)
+            .max_lines(Some(10))
+            .style(TextStyle::new().font_size(14.).font_family(FONT))
+            .on_selection_changed(move |_, cause| seen.set(Some(cause)));
+        let root = Align::new(
+            Alignment::TOP_LEFT,
+            SizedBox::new().width(400.).child(field),
+        );
+        let mut runtime = Runtime::new(root.into()).unwrap();
+        runtime.set_text_target_platform(platform);
+        let mut scene = Self {
+            runtime,
+            controller,
+            cause,
+            platform,
+        };
+        scene.frame();
+        assert!(focus.has_primary_focus());
+        scene
+    }
+
+    fn frame(&mut self) {
+        self.runtime
+            .run_frame(Constraints::tight(Size::new(800., 600.)))
+            .unwrap();
+    }
+
+    fn key(&mut self, code: Code, named: NamedKey, shift: bool) {
+        self.chord(code, named, shift, false);
+    }
+
+    fn chord(&mut self, code: Code, named: NamedKey, shift: bool, primary: bool) {
+        let (primary_flag, primary_key, primary_code) = if self.apple() {
+            (Modifiers::META, NamedKey::Meta, Code::MetaLeft)
+        } else {
+            (Modifiers::CONTROL, NamedKey::Control, Code::ControlLeft)
+        };
+        let mut modifiers = Modifiers::empty();
+        let mut keys = Vec::new();
+        if primary {
+            keys.push((primary_flag, KeyboardKey::Named(primary_key), primary_code));
+        }
+        if shift {
+            keys.push((
+                Modifiers::SHIFT,
+                KeyboardKey::Named(NamedKey::Shift),
+                Code::ShiftLeft,
+            ));
+        }
+        for (flag, key, code) in &keys {
+            modifiers.insert(*flag);
+            let _ = self.runtime.dispatch_keyboard_event(KeyboardEvent {
+                modifiers,
+                ..KeyboardEvent::key_down(key.clone(), *code)
+            });
+        }
+        let key = KeyboardKey::Named(named);
+        let _ = self.runtime.dispatch_keyboard_event(KeyboardEvent {
+            modifiers,
+            ..KeyboardEvent::key_down(key.clone(), code)
+        });
+        let _ = self.runtime.dispatch_keyboard_event(KeyboardEvent {
+            modifiers,
+            ..KeyboardEvent::key_up(key, code)
+        });
+        for (flag, key, code) in keys.into_iter().rev() {
+            modifiers.remove(flag);
+            let _ = self.runtime.dispatch_keyboard_event(KeyboardEvent {
+                modifiers,
+                ..KeyboardEvent::key_up(key, code)
+            });
+        }
+        self.frame();
+    }
+
+    fn enter_second_line(&mut self, offset: usize) {
+        self.key(Code::ArrowDown, NamedKey::ArrowDown, false);
+        for _ in 0..3 {
+            self.key(Code::ArrowRight, NamedKey::ArrowRight, false);
+        }
+        self.expect(offset, offset, TextAffinity::Downstream);
+        assert_eq!(self.cause.get(), Some(SelectionChangedCause::Keyboard));
+    }
+
+    fn apple(&self) -> bool {
+        matches!(self.platform, TargetPlatform::Ios | TargetPlatform::MacOs)
+    }
+
+    fn expect(&self, base: usize, extent: usize, affinity: TextAffinity) {
+        let actual = self.controller.selection();
+        assert_eq!(
+            (actual.base, actual.extent, self.controller.caret_affinity()),
+            (base, extent, affinity),
+            "{:?}",
+            self.platform
+        );
+    }
+}
+
+fn font() -> Option<Vec<u8>> {
+    let path = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")?;
+    Some(std::fs::read(path).unwrap())
+}
+
+#[test]
+fn home_and_end_match_platform_behavior_at_explicit_line_breaks() {
+    let Some(font) = font() else { return };
+    for platform in PLATFORMS {
+        let mut scene = Scene::new(platform, HARD, &font);
+        scene.enter_second_line(23);
+        scene.key(Code::Home, NamedKey::Home, false);
+        let home = if scene.apple() { 23 } else { 20 };
+        scene.expect(home, home, TextAffinity::Downstream);
+        assert_eq!(scene.controller.text(), HARD);
+        scene.key(Code::End, NamedKey::End, false);
+        if scene.apple() {
+            scene.expect(23, 23, TextAffinity::Downstream);
+        } else {
+            scene.expect(35, 35, TextAffinity::Upstream);
+        }
+        assert_eq!(scene.controller.text(), HARD);
+    }
+}
+
+#[test]
+fn repeated_home_obeys_the_host_soft_wrap_policy() {
+    let Some(font) = font() else { return };
+    for platform in PLATFORMS {
+        let mut scene = Scene::new(platform, WRAPPED, &font);
+        scene.enter_second_line(32);
+        scene.key(Code::Home, NamedKey::Home, false);
+        let first = if scene.apple() { 32 } else { 29 };
+        scene.expect(first, first, TextAffinity::Downstream);
+        assert_eq!(scene.controller.text(), WRAPPED);
+        scene.key(Code::Home, NamedKey::Home, false);
+        let second = match platform {
+            TargetPlatform::Ios | TargetPlatform::MacOs => 32,
+            TargetPlatform::Linux => 29,
+            _ => 0,
+        };
+        scene.expect(second, second, TextAffinity::Downstream);
+    }
+}
+
+#[test]
+fn repeated_end_obeys_the_host_soft_wrap_policy() {
+    let Some(font) = font() else { return };
+    for platform in PLATFORMS {
+        let mut scene = Scene::new(platform, WRAPPED, &font);
+        scene.enter_second_line(32);
+        scene.key(Code::End, NamedKey::End, false);
+        let first = if scene.apple() { 32 } else { 58 };
+        let affinity = if scene.apple() {
+            TextAffinity::Downstream
+        } else {
+            TextAffinity::Upstream
+        };
+        scene.expect(first, first, affinity);
+        assert_eq!(scene.controller.text(), WRAPPED);
+        scene.key(Code::End, NamedKey::End, false);
+        let second = match platform {
+            TargetPlatform::Ios | TargetPlatform::MacOs => 32,
+            TargetPlatform::Linux => 58,
+            _ => 84,
+        };
+        scene.expect(second, second, affinity);
+    }
+}
+
+#[test]
+fn shift_home_and_end_keep_the_keyboard_selection_anchor() {
+    let Some(font) = font() else { return };
+    for platform in PLATFORMS {
+        let mut scene = Scene::new(platform, HARD, &font);
+        scene.enter_second_line(23);
+        scene.key(Code::Home, NamedKey::Home, true);
+        let selection = scene.controller.selection();
+        assert_eq!(
+            (selection.base, selection.extent),
+            (23, if scene.apple() { 0 } else { 20 }),
+            "{platform:?}"
+        );
+        assert_eq!(scene.controller.text(), HARD);
+        scene.controller.set_selection(TextSelection::collapsed(23));
+        scene.frame();
+        scene.key(Code::End, NamedKey::End, true);
+        let selection = scene.controller.selection();
+        // Flutter's TextSelection equality intentionally does not compare
+        // its stored affinity for a non-collapsed range.
+        assert_eq!(
+            (selection.base, selection.extent),
+            (23, if scene.apple() { 72 } else { 35 }),
+            "{platform:?}"
+        );
+        assert_eq!(scene.controller.text(), HARD);
+    }
+}
+
+#[test]
+fn windows_shift_line_keys_invert_the_selection_without_collapsing() {
+    let Some(font) = font() else { return };
+    let mut scene = Scene::new(TargetPlatform::Windows, HARD, &font);
+    for _ in 0..4 {
+        scene.key(Code::ArrowRight, NamedKey::ArrowRight, false);
+    }
+    scene.expect(4, 4, TextAffinity::Downstream);
+    for (code, named, extent) in [
+        (Code::End, NamedKey::End, 19),
+        (Code::Home, NamedKey::Home, 0),
+        (Code::End, NamedKey::End, 19),
+    ] {
+        scene.key(code, named, true);
+        assert_eq!(scene.controller.selection(), TextSelection::new(4, extent));
+    }
+}
+
+#[test]
+fn primary_home_and_end_move_to_document_edges_off_apple() {
+    let Some(font) = font() else { return };
+    for platform in PLATFORMS {
+        let mut scene = Scene::new(platform, HARD, &font);
+        scene.chord(Code::End, NamedKey::End, false, true);
+        if scene.apple() {
+            scene.expect(0, 0, TextAffinity::Upstream);
+        } else {
+            scene.expect(HARD.len(), HARD.len(), TextAffinity::Downstream);
+        }
+        scene.chord(Code::Home, NamedKey::Home, false, true);
+        scene.expect(
+            0,
+            0,
+            if scene.apple() {
+                TextAffinity::Upstream
+            } else {
+                TextAffinity::Downstream
+            },
+        );
+    }
+}
+
+#[test]
+fn primary_shift_home_and_end_extend_to_document_edges_off_apple() {
+    let Some(font) = font() else { return };
+    for platform in PLATFORMS {
+        let mut scene = Scene::new(platform, HARD, &font);
+        scene.chord(Code::End, NamedKey::End, true, true);
+        if scene.apple() {
+            scene.expect(0, 0, TextAffinity::Upstream);
+        } else {
+            assert_eq!(
+                scene.controller.selection(),
+                TextSelection::new(0, HARD.len())
+            );
+        }
+        scene
+            .controller
+            .set_selection(TextSelection::collapsed(HARD.len()));
+        scene.frame();
+        scene.chord(Code::Home, NamedKey::Home, true, true);
+        if scene.apple() {
+            scene.expect(HARD.len(), HARD.len(), TextAffinity::Downstream);
+        } else {
+            assert_eq!(
+                scene.controller.selection(),
+                TextSelection::new(HARD.len(), 0)
+            );
+        }
+    }
+}
+
+#[test]
+fn mac_home_and_end_scroll_to_the_document_edges_without_changing_selection() {
+    let Some(font) = font() else { return };
+    let mut scene = Scene::new(TargetPlatform::MacOs, WRAPPED, &font);
+    let editor = scene.runtime.focused_element().unwrap();
+    let offset = |scene: &Scene| {
+        scene
+            .runtime
+            .tree()
+            .text_field_scroll_offset(editor)
+            .unwrap()
+            .y
+    };
+    assert_eq!(offset(&scene), 0.);
+    let max = scene
+        .runtime
+        .tree()
+        .editable_max_scroll_extent(editor)
+        .unwrap();
+    scene.key(Code::End, NamedKey::End, false);
+    assert_eq!(offset(&scene), max);
+    scene.key(Code::Home, NamedKey::Home, false);
+    assert_eq!(offset(&scene), 0.);
+    scene.expect(0, 0, TextAffinity::Upstream);
+}
+
+#[test]
+fn mac_shift_home_and_end_expand_a_range_to_both_document_edges() {
+    let Some(font) = font() else { return };
+    let mut scene = Scene::new(TargetPlatform::MacOs, WRAPPED, &font);
+    let editor = scene.runtime.focused_element().unwrap();
+    let offset = |scene: &Scene| {
+        scene
+            .runtime
+            .tree()
+            .text_field_scroll_offset(editor)
+            .unwrap()
+            .y
+    };
+    assert_eq!(offset(&scene), 0.);
+    scene.enter_second_line(32);
+    scene.key(Code::Home, NamedKey::Home, true);
+    assert_eq!(offset(&scene), 0.);
+    assert_eq!(scene.controller.selection(), TextSelection::new(32, 0));
+    scene.key(Code::End, NamedKey::End, true);
+    let max = scene
+        .runtime
+        .tree()
+        .editable_max_scroll_extent(editor)
+        .unwrap();
+    assert_eq!(offset(&scene), max);
+    assert_eq!(
+        scene.controller.selection(),
+        TextSelection::new(0, WRAPPED.len())
+    );
+}

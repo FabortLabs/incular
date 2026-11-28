@@ -4285,37 +4285,37 @@ fn line_boundary(
                 .is_some_and(|suffix| suffix.starts_with(b"\r\n")),
         )
     };
+    // A soft wrap has two visual positions at one byte offset.
+    // Query the previous scalar for upstream, not the start of the
+    // following shaped line at the same offset.
+    let leading = || {
+        text[..offset.min(text.len())]
+            .char_indices()
+            .next_back()
+            .map_or(0, |(index, _)| index)
+    };
     let mut affinity = affinity;
     if continues_at_wrap {
-        let line = line_containing(offset);
-        let byte = |at: usize| text.as_bytes().get(at).copied();
+        let byte = |at: usize| bytes.get(at).copied();
         if forward {
             if affinity == Upstream
-                && offset == logical_line_end(line)
                 && offset != text.len()
                 && !matches!(byte(offset), Some(b'\n' | b'\r'))
+                && offset == logical_line_end(line_containing(leading()))
             {
                 affinity = Downstream;
             }
         } else if affinity == Downstream
-            && offset == line.start()
             && offset != 0
             && byte(offset - 1) != Some(b'\n')
+            && offset == line_containing(offset).start()
         {
             affinity = Upstream;
         }
     }
     let caret_offset = match affinity {
-        Upstream => {
-            if offset < 1 && !forward {
-                return Some((0, Downstream));
-            }
-            // The grapheme before the caret.
-            text[..offset.min(text.len())]
-                .char_indices()
-                .next_back()
-                .map_or(0, |(index, _)| index)
-        }
+        Upstream if offset == 0 && !forward => return Some((0, Downstream)),
+        Upstream => leading(),
         Downstream => offset,
     };
     let line = line_containing(caret_offset);
