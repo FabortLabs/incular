@@ -113,6 +113,7 @@ impl WidgetTree {
             layout
                 .placeholders
                 .iter()
+                .filter(|box_| box_.rect.size.width > 0. && box_.rect.size.height > 0.)
                 .map(|box_| box_.index)
                 .collect::<FastHashSet<_>>()
         });
@@ -147,7 +148,8 @@ impl WidgetTree {
             {
                 children_by_slot.entry(slot).or_default().push(semantic);
             } else {
-                // A truncated placeholder has no exposed widget children.
+                // A truncated or zero-area placeholder exposes no inline
+                // accessibility child, even if the widget remains mounted.
                 changes.dropped.push(semantic);
             }
         }
