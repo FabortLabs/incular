@@ -860,6 +860,11 @@ impl Runtime {
         self.frame_requested |= self.tree.set_debug_paint_clip_shapes(enabled);
     }
 
+    /// Receives actual debug image paint sizes in this view.
+    pub fn set_debug_on_paint_image(&mut self, observer: Option<incular_widgets::ImagePaintObserver>) {
+        self.tree.set_debug_on_paint_image(observer);
+    }
+
     /// The view's allocated layout bounds in physical pixels. This is
     /// not the compositor's scene bounds: paint-only overflow does not
     /// enlarge the view itself.

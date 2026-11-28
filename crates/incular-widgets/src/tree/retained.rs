@@ -43,6 +43,8 @@ impl WidgetTree {
             debug_focus_boxes: None,
             #[cfg(debug_assertions)]
             debug_paint_clip_shapes: false,
+            #[cfg(debug_assertions)]
+            image_paint_diagnostics: None,
             unmounted: Vec::new(),
             text_editing_callback_errors: Rc::new(RefCell::new(Vec::new())),
             autofill_registry: None,

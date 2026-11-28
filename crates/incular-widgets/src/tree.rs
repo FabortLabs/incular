@@ -166,6 +166,8 @@ mod debug_focus_boxes;
 mod debug_clip_shapes;
 #[cfg(debug_assertions)]
 mod debug_overflow_indicator;
+mod image_paint_diagnostics;
+pub use image_paint_diagnostics::{ImagePaintObserver, ImagePaintSizeInfo};
 pub use painting::PointerHitTest;
 pub use rendering::{image_fit_rects, image_repeat_destinations, render_kind};
 pub use retained::{PERFORMANCE_OVERLAY_KEY, performance_overlay_placeholder};
@@ -899,6 +901,7 @@ pub enum RenderKind {
     },
     Image {
         image: Option<ImageHandle>,
+        debug_image_label: Option<Arc<str>>,
         width: Option<f32>,
         height: Option<f32>,
         scale: f32,
@@ -1597,6 +1600,8 @@ pub struct WidgetTree {
     debug_focus_boxes: Option<Box<debug_focus_boxes::DebugFocusBoxes>>,
     #[cfg(debug_assertions)]
     debug_paint_clip_shapes: bool,
+    #[cfg(debug_assertions)]
+    image_paint_diagnostics: Option<Box<image_paint_diagnostics::ImagePaintDiagnostics>>,
     unmounted: Vec<ElementId>,
     text_editing_callback_errors: Rc<RefCell<Vec<TextEditingCallbackError>>>,
     autofill_registry: Option<Box<autofill::AutofillRegistry>>,

@@ -113,6 +113,7 @@ impl std::fmt::Debug for WidgetKind {
                 .finish(),
             Self::Image {
                 image,
+                debug_image_label,
                 width,
                 height,
                 scale,
@@ -127,6 +128,7 @@ impl std::fmt::Debug for WidgetKind {
             } => f
                 .debug_struct("Image")
                 .field("id", &image.as_ref().map(incular_image::ImageHandle::id))
+                .field("debug_image_label", debug_image_label)
                 .field("width", width)
                 .field("height", height)
                 .field("scale", scale)
@@ -1235,6 +1237,7 @@ impl PartialEq for WidgetKind {
             (
                 Self::Image {
                     image: a,
+                    debug_image_label: a_label,
                     width: b,
                     height: c,
                     scale: s,
@@ -1249,6 +1252,7 @@ impl PartialEq for WidgetKind {
                 },
                 Self::Image {
                     image: f,
+                    debug_image_label: f_label,
                     width: g,
                     height: h,
                     scale: t,
@@ -1273,6 +1277,7 @@ impl PartialEq for WidgetKind {
                     && o == p
                     && q == r
                     && u == v
+                    && a_label == f_label
                     && m_effects == n_effects
             }
             (Self::TextField(left), Self::TextField(right)) => left == right,

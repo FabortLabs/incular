@@ -50,15 +50,19 @@ reference cases passed. This adds no original registration credit.
 
 ## Flutter-specific paint diagnostics
 
-The remaining five originals passed in the focused reference run.
-:55 and :135 check oversized-decode warnings against the view DPR,
-the specific debug color inversion, and the smaller-image threshold.
-:230, :269, and :312 check the paint-image report hook and its
-cross-frame deduplication, changed sizes, and unnamed source behavior.
-Incular exposes decoded handles and renderer diagnostics, but does not
-expose these oversize-inversion or per-frame image-size callbacks.
-These are reference-only; paint draw count is not a substitute for
-a reported event or warning.
+Pinned :230, :269, and :312 now pair at the actual retained image
+paint. A 300×300 decode in a 200×100 logical box reports a 600×300
+display size at DPR 3, even though the fitted draw is 100×100.
+A real repaint with unchanged image-size metadata does not repeat
+the event, while a resized 200×150 box reports 600×450. A generated
+300×200 bitmap without a label reports `<Unknown Image(300×200)>`.
+An empty box does not emit an event. The observer is debug-only and
+reports for the current retained view; the tests are single-view
+and do not certify multi-view DPR aggregation or timeline posting.
+
+The pinned :55 and :135 oversized-decode error/inversion cases
+remain reference-only. Paint counts are not a substitute for
+their warnings, threshold or visual effects.
 
 ## Translated fits, repeated tiles, and shape clipping
 

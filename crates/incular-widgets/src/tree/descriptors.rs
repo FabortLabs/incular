@@ -34,6 +34,7 @@ pub enum ImageRepeat {
 /// [`ProviderImage`](crate::ProviderImage).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ImageOptions {
+    pub(crate) debug_image_label: Option<Arc<str>>,
     pub(crate) width: Option<f32>,
     pub(crate) height: Option<f32>,
     pub(crate) scale: f32,
@@ -56,6 +57,7 @@ pub(crate) struct ImageOptions {
 impl Default for ImageOptions {
     fn default() -> Self {
         Self {
+            debug_image_label: None,
             width: None,
             height: None,
             scale: 1.0,
@@ -77,6 +79,12 @@ impl Default for ImageOptions {
 /// Builder methods for the [`ImageOptions`] in a type's `options` field.
 macro_rules! image_option_setters {
     () => {
+        /// Sets the source label used by the image paint diagnostics.
+        #[must_use]
+        pub fn debug_image_label(mut self, label: impl Into<std::sync::Arc<str>>) -> Self {
+            self.options.debug_image_label = Some(label.into());
+            self
+        }
         /// Sets an explicit width. Negative values floor to zero, matching
         /// the other size-bearing descriptors; core `Size::new` would
         /// otherwise panic later during layout.

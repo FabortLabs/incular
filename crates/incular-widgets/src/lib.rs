@@ -476,7 +476,7 @@ pub use tree::{FloatingCaretGeometry, StackParentData, TextEditingCallback, Text
 pub use tree::{
     AffineController, AffineParts, BoxFit, BuildContext, ColorFiltered, ConstraintOverflowDiagnostic,
     DecoratedBox, EditableText, FadeTransition, FlexOverflowDiagnostic, GlobalKey, Icon, Image,
-    ImageRepeat, Opacity, OpacityController, PathView,
+    ImagePaintObserver, ImagePaintSizeInfo, ImageRepeat, Opacity, OpacityController, PathView,
     RichParagraph, RotationController, RotationTransition, ScaleController, ScaleTransition,
     SlideTransition, Text, TextFieldInputSnapshot, TextInputActionHint, TextInputTypeHint,
     ToolbarOptions, Transform, TranslationController, Widget,

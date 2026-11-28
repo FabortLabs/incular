@@ -269,6 +269,7 @@ impl From<RawImage> for Widget {
         Widget::image(
             value.image,
             ImageOptions {
+                debug_image_label: None,
                 width: value.width,
                 height: value.height,
                 scale: if value.scale.is_finite() {

@@ -1149,9 +1149,9 @@ packages/flutter/test/widgets/focus_scope_test.dart	1846	Focus widget gains inpu
 packages/flutter/test/widgets/focus_scope_test.dart	1886	Focus does not crash at zero area	paired-match	upstream-focus-widget-semantics.md#pinning-the-initial-behavior
 packages/flutter/test/painting/paint_image_test.dart	55	debugInvertOversizedImages	reference-ran-incular-open	upstream-decoration-image-paint.md#flutter-specific-paint-diagnostics
 packages/flutter/test/painting/paint_image_test.dart	135	debugInvertOversizedImages smaller than overhead allowance	reference-ran-incular-open	upstream-decoration-image-paint.md#flutter-specific-paint-diagnostics
-packages/flutter/test/painting/paint_image_test.dart	230	Reports Image painting	reference-ran-incular-open	upstream-decoration-image-paint.md#flutter-specific-paint-diagnostics
-packages/flutter/test/painting/paint_image_test.dart	269	Reports Image painting - change per frame	reference-ran-incular-open	upstream-decoration-image-paint.md#flutter-specific-paint-diagnostics
-packages/flutter/test/painting/paint_image_test.dart	312	Reports Image painting - no debug label	reference-ran-incular-open	upstream-decoration-image-paint.md#flutter-specific-paint-diagnostics
+packages/flutter/test/painting/paint_image_test.dart	230	Reports Image painting	paired-match	upstream-decoration-image-paint.md#flutter-specific-paint-diagnostics
+packages/flutter/test/painting/paint_image_test.dart	269	Reports Image painting - change per frame	paired-match	upstream-decoration-image-paint.md#flutter-specific-paint-diagnostics
+packages/flutter/test/painting/paint_image_test.dart	312	Reports Image painting - no debug label	paired-match	upstream-decoration-image-paint.md#flutter-specific-paint-diagnostics
 packages/flutter/test/widgets/focus_scope_test.dart	1643	Focus updates the onKey handler when the widget updates	paired-match	upstream-focus-widget-semantics.md#typed-and-deprecated-raw-callbacks-on-the-same-node
 packages/flutter/test/widgets/focus_scope_test.dart	1696	Focus updates the onKeyEvent handler when the widget updates	paired-match	upstream-focus-widget-semantics.md#typed-and-deprecated-raw-callbacks-on-the-same-node
 packages/flutter/test/widgets/focus_manager_test.dart	1825	Autofocus works with global key reparenting	paired-match	upstream-focus-detach-history.md#scope-history-and-keyed-reparenting

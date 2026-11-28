@@ -374,6 +374,8 @@ impl WidgetTree {
         if let Some(root) = self.root.and_then(|id| self.render_id(id)) {
             self.paint_render(root);
         }
+        #[cfg(debug_assertions)]
+        self.finish_image_paint_diagnostics();
         self.sync_transient_surface_partitions();
         let scene = self.compositor.flatten();
         // Open popups paint above everything after their anchors, as

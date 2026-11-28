@@ -834,6 +834,7 @@ pub(crate) enum WidgetKind {
     },
     Image {
         image: Option<ImageHandle>,
+        debug_image_label: Option<Arc<str>>,
         width: Option<f32>,
         height: Option<f32>,
         scale: f32,

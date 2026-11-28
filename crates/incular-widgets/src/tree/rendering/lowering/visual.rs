@@ -171,6 +171,7 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
         },
         WidgetKind::Image {
             image,
+            debug_image_label,
             width,
             height,
             scale,
@@ -192,6 +193,7 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
             };
             RenderKind::Image {
                 image: image.clone(),
+                debug_image_label: debug_image_label.clone(),
                 width: *width,
                 height: *height,
                 scale: *scale,

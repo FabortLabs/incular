@@ -967,6 +967,7 @@ impl Widget {
             key: None,
             kind: WidgetKind::Image {
                 image,
+                debug_image_label: options.debug_image_label,
                 width: options.width,
                 height: options.height,
                 scale: options.scale,
