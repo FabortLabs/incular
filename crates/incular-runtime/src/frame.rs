@@ -4962,15 +4962,11 @@ impl Runtime {
         }
         let intent =
             crate::text_shortcuts::resolve(self.text_shortcut_platform, event.code, lock_modes);
-        // These are DefaultTextEditingShortcuts intents, not commands bound
-        // only on EditableText. With focus above an editor an application
-        // action can take them without moving or editing that field.
-        if let Some(focused) = self.focused.filter(|&id| !self.tree.is_text_field(id))
-            && let Some(intent @ (TextIntent::ExtendToNextWordBoundary { .. }
-                | TextIntent::ExtendToLineBreak { .. }
-                | TextIntent::ExtendToDocumentBoundary { .. }
-                | TextIntent::ExpandToDocumentBoundary { .. }
-                | TextIntent::Copy | TextIntent::Cut | TextIntent::Paste)) = intent
+        // Resolve an application action from the actual focused context,
+        // not from a nearby editable. With no matching action, normal
+        // focus navigation and editor fallback keep their existing order.
+        if let Some(focused) = self.focused
+            && let Some(intent) = intent
         {
             match self.override_default_text_action(focused, intent) {
                 KeyEventResult::Handled => {
@@ -4995,17 +4991,6 @@ impl Runtime {
         let Some(controller) = self.tree.text_controller(field) else {
             return false;
         };
-        // Default editing actions can be overridden from the focused context.
-        if let Some(intent) = intent {
-            match self.override_default_text_action(field, intent) {
-                KeyEventResult::Handled => {
-                    self.frame_requested = true;
-                    return true;
-                }
-                KeyEventResult::SkipRemainingHandlers => return false,
-                KeyEventResult::Ignored => {}
-            }
-        }
         // The platform's default shortcut resolves to the focused editor.
         let previous = self.observed_editor_selection(field);
         let _notifications = previous

@@ -388,10 +388,12 @@ impl Runtime {
         intent: TextIntent,
     ) -> incular_widgets::KeyEventResult {
         use incular_widgets::{
-            CopySelectionTextIntent, ExpandSelectionToDocumentBoundaryIntent,
-            ExtendSelectionByCharacterIntent, ExtendSelectionToDocumentBoundaryIntent,
-            ExtendSelectionToLineBreakIntent, ExtendSelectionToNextWordBoundaryIntent, KeyEventResult,
-            PasteTextIntent,
+            CopySelectionTextIntent, DeleteCharacterIntent, DeleteToNextWordBoundaryIntent,
+            ExpandSelectionToDocumentBoundaryIntent, ExtendSelectionByCharacterIntent,
+            ExtendSelectionToDocumentBoundaryIntent, ExtendSelectionToLineBreakIntent,
+            ExtendSelectionToNextParagraphBoundaryIntent, ExtendSelectionToNextWordBoundaryIntent,
+            ExtendSelectionVerticallyToAdjacentLineIntent, ExtendSelectionVerticallyToAdjacentPageIntent,
+            KeyEventResult, PasteTextIntent,
         };
         match intent {
             TextIntent::ExtendByCharacter { forward, collapse } => self.tree.dispatch_default_keyboard_intent(
@@ -413,6 +415,26 @@ impl Runtime {
             TextIntent::ExpandToDocumentBoundary { forward } => self.tree.dispatch_default_keyboard_intent(
                 focused,
                 ExpandSelectionToDocumentBoundaryIntent::new(forward),
+            ),
+            TextIntent::ExtendToNextParagraphBoundary { forward, collapse } => self.tree.dispatch_default_keyboard_intent(
+                focused,
+                ExtendSelectionToNextParagraphBoundaryIntent::new(forward, collapse),
+            ),
+            TextIntent::ExtendVerticallyToAdjacentLine { forward, collapse } => self.tree.dispatch_default_keyboard_intent(
+                focused,
+                ExtendSelectionVerticallyToAdjacentLineIntent::new(forward, collapse),
+            ),
+            TextIntent::ExtendVerticallyToAdjacentPage { forward, collapse } => self.tree.dispatch_default_keyboard_intent(
+                focused,
+                ExtendSelectionVerticallyToAdjacentPageIntent::new(forward, collapse),
+            ),
+            TextIntent::DeleteCharacter { forward } => self.tree.dispatch_default_keyboard_intent(
+                focused,
+                DeleteCharacterIntent::new(forward),
+            ),
+            TextIntent::DeleteToNextWordBoundary { forward } => self.tree.dispatch_default_keyboard_intent(
+                focused,
+                DeleteToNextWordBoundaryIntent::new(forward),
             ),
             TextIntent::Copy => self.tree.dispatch_default_keyboard_intent(focused, CopySelectionTextIntent::COPY),
             TextIntent::Cut => self.tree.dispatch_default_keyboard_intent(

@@ -1059,6 +1059,74 @@ impl ExpandSelectionToDocumentBoundaryIntent {
     }
 }
 
+/// Moves the selection extent to the adjacent visual line.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct ExtendSelectionVerticallyToAdjacentLineIntent {
+    pub forward: bool,
+    pub collapse_selection: bool,
+}
+
+impl ExtendSelectionVerticallyToAdjacentLineIntent {
+    #[must_use]
+    pub const fn new(forward: bool, collapse_selection: bool) -> Self {
+        Self { forward, collapse_selection }
+    }
+}
+
+/// Moves the selection extent by one visible page.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct ExtendSelectionVerticallyToAdjacentPageIntent {
+    pub forward: bool,
+    pub collapse_selection: bool,
+}
+
+impl ExtendSelectionVerticallyToAdjacentPageIntent {
+    #[must_use]
+    pub const fn new(forward: bool, collapse_selection: bool) -> Self {
+        Self { forward, collapse_selection }
+    }
+}
+
+/// Moves the selection extent to the next or previous paragraph boundary.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct ExtendSelectionToNextParagraphBoundaryIntent {
+    pub forward: bool,
+    pub collapse_selection: bool,
+}
+
+impl ExtendSelectionToNextParagraphBoundaryIntent {
+    #[must_use]
+    pub const fn new(forward: bool, collapse_selection: bool) -> Self {
+        Self { forward, collapse_selection }
+    }
+}
+
+/// Deletes the selection or one character in the requested direction.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct DeleteCharacterIntent {
+    pub forward: bool,
+}
+
+impl DeleteCharacterIntent {
+    #[must_use]
+    pub const fn new(forward: bool) -> Self {
+        Self { forward }
+    }
+}
+
+/// Deletes the selection or to the next word boundary in the requested direction.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct DeleteToNextWordBoundaryIntent {
+    pub forward: bool,
+}
+
+impl DeleteToNextWordBoundaryIntent {
+    #[must_use]
+    pub const fn new(forward: bool) -> Self {
+        Self { forward }
+    }
+}
+
 /// Built-in typed actions whose default implementation needs the runtime.
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
