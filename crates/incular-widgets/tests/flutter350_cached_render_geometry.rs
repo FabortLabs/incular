@@ -126,3 +126,52 @@ fn actual_baselines_follow_constraint_changes_and_reuse_unchanged_child_layout()
     assert_eq!(calls.get(), 3, "the child's input constraints did not change");
     assert_eq!(check(&tree, 7.), second);
 }
+
+#[test]
+fn a_dry_baseline_at_future_constraints_shares_its_constraint_probe_with_wet_layout() {
+    use incular_config::{Alignment, Constraints, TextDirection};
+    use incular_core::Size;
+    use incular_widgets::{Align, Baseline, Text};
+
+    let calls = Rc::new(Cell::new(0));
+    let measured = Widget::from(ConstraintsTransformBox::new(
+        {
+            let calls = Rc::clone(&calls);
+            move |bounds| {
+                calls.set(calls.get() + 1);
+                Constraints::tight(bounds.biggest())
+            }
+        },
+        Align::new(Alignment::CENTER, Text::new("Hello").text_direction(TextDirection::Ltr)),
+    )).with_key("bridge");
+    let layout = |side| Widget::from(SizedBox::square(side)
+        .child(Baseline::new(0., measured.clone())));
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(layout(200.)).unwrap();
+    let child = tree.element_with_key(&"bridge".into()).unwrap();
+    let render = tree.render_id(child).unwrap();
+    let view = Constraints::loose(Size::new(800., 600.));
+
+    tree.layout(view).unwrap();
+    let previous = tree.baseline(render).unwrap();
+    assert_eq!(calls.get(), 1);
+    let original = Constraints::at_most(200., 200.);
+    for _ in 0..2 {
+        assert_eq!(tree.dry_alphabetic_baseline(render, original), Some(previous));
+    }
+    assert_eq!(calls.get(), 1, "same-constraint dry queries reuse wet work");
+
+    let future = Constraints::at_most(10., 10.);
+    let dry = tree.dry_alphabetic_baseline(render, future).unwrap();
+    assert_ne!(dry, previous);
+    assert_eq!(tree.baseline(render), Some(previous), "dry never moves a mounted box");
+    assert_eq!(calls.get(), 2);
+    assert_eq!(tree.dry_alphabetic_baseline(render, future), Some(dry));
+    assert_eq!(calls.get(), 2);
+
+    tree.update(root, layout(10.)).unwrap();
+    tree.layout(view).unwrap();
+    assert_eq!(tree.render_id(child), Some(render));
+    assert_eq!(tree.baseline(render), Some(dry));
+    assert_eq!(calls.get(), 2, "wet layout reuses the exact prior dry constraint probe");
+}

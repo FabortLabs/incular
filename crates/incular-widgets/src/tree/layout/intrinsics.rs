@@ -103,13 +103,14 @@ impl WidgetTree {
         }
         let extent = if cross == 0. { 0 } else { cross.to_bits() };
         let key = (axis, matches!(kind, IntrinsicKind::Max), extent);
-        if let Some(value) = self.intrinsic_extent_cache.borrow()
-            .get(&id).and_then(|items| items.get(&key)).copied()
+        if let Some(value) = self.render_measurements.borrow()
+            .get(&id).and_then(|items| items.intrinsics.get(&key)).copied()
         {
             return Some(value);
         }
         let value = self.compute_dry_intrinsic_extent(id, axis, kind, cross)?;
-        self.intrinsic_extent_cache.borrow_mut().entry(id).or_default().insert(key, value);
+        self.render_measurements.borrow_mut()
+            .entry(id).or_default().intrinsics.insert(key, value);
         Some(value)
     }
 
@@ -318,8 +319,8 @@ impl WidgetTree {
                 if node.children.is_empty() {
                     return Some(constraints.smallest());
                 }
-                let bounds = transformed_unconstrained_bounds(
-                    constraints, *constrained_axis, transform.as_ref(),
+                let bounds = self.memoized_unconstrained_bounds(
+                    id, constraints, *constrained_axis, transform.as_ref(), ConstraintMeasurement::Dry,
                 ).ok()?;
                 child(bounds).map(|size| constraints.constrain(size))
             }

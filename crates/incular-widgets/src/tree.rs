@@ -1625,7 +1625,15 @@ pub(crate) enum PreviewLayoutPolicy {
 }
 
 type IntrinsicExtentKey = (Axis, bool, u32);
-type IntrinsicExtentCache = FastHashMap<RenderObjectId, FastHashMap<IntrinsicExtentKey, f32>>;
+type BoxConstraintKey = [u32; 4];
+
+#[derive(Default)]
+struct RenderMeasurementMemo {
+    intrinsics: FastHashMap<IntrinsicExtentKey, f32>,
+    baseline_metrics: FastHashMap<BoxConstraintKey, (Size, Option<f32>)>,
+    dry_mapped_bounds: FastHashMap<BoxConstraintKey, Constraints>,
+    last_layout_mapping: Option<(BoxConstraintKey, Constraints)>,
+}
 
 /// Persistent UI state. IDs become invalid immediately after unmount.
 pub struct WidgetTree {
@@ -1669,7 +1677,7 @@ pub struct WidgetTree {
     text_engine: RefCell<TextEngine>,
     text_keyboard_platform: incular_platform::autofill::AutofillKeyboardPlatform,
     dry_shape_refreshed_fonts: Cell<bool>,
-    intrinsic_extent_cache: RefCell<IntrinsicExtentCache>,
+    render_measurements: RefCell<FastHashMap<RenderObjectId, RenderMeasurementMemo>>,
     default_spell_check_provider: Option<crate::DefaultSpellCheckProvider>,
     compositor: LayerTree,
     compositor_initialized: bool,

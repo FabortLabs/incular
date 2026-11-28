@@ -62,7 +62,7 @@ impl WidgetTree {
             text_engine: RefCell::new(text_engine),
             text_keyboard_platform: incular_platform::autofill::AutofillKeyboardPlatform::current(),
             dry_shape_refreshed_fonts: Cell::new(false),
-            intrinsic_extent_cache: RefCell::default(),
+            render_measurements: RefCell::default(),
             compositor: LayerTree::new(),
             compositor_initialized: false,
             custom_painter_repaints: None,

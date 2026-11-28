@@ -50,6 +50,27 @@ impl WidgetTree {
         constraints: Constraints,
         measure_baseline: bool,
     ) -> Option<DryMetrics> {
+        if !measure_baseline || self.has_pending_application_fonts() {
+            return self.compute_dry_size_and_baseline(id, constraints, measure_baseline);
+        }
+        let key = constraint_measurement_key(constraints);
+        if let Some(metrics) = self.render_measurements.borrow()
+            .get(&id).and_then(|memo| memo.baseline_metrics.get(&key)).copied()
+        {
+            return Some(metrics);
+        }
+        let metrics = self.compute_dry_size_and_baseline(id, constraints, true)?;
+        self.render_measurements.borrow_mut()
+            .entry(id).or_default().baseline_metrics.insert(key, metrics);
+        Some(metrics)
+    }
+
+    fn compute_dry_size_and_baseline(
+        &self,
+        id: RenderObjectId,
+        constraints: Constraints,
+        measure_baseline: bool,
+    ) -> Option<DryMetrics> {
         let node = self.renders.get(id.0)?;
         let child = |bounds: Constraints| {
             node.children
@@ -158,8 +179,8 @@ impl WidgetTree {
                 if node.children.is_empty() {
                     return Some((constraints.smallest(), None));
                 }
-                let bounds = transformed_unconstrained_bounds(
-                    constraints, *constrained_axis, transform.as_ref(),
+                let bounds = self.memoized_unconstrained_bounds(
+                    id, constraints, *constrained_axis, transform.as_ref(), ConstraintMeasurement::Dry,
                 ).ok()?;
                 let measured = child(bounds)?;
                 Some(shifted(measured, *alignment, constraints.constrain(measured.0)))

@@ -407,8 +407,8 @@ impl WidgetTree {
                 clip_behavior,
             } => {
                 let measured = if let Some(&child) = children.first() {
-                    let child_constraints = transformed_unconstrained_bounds(
-                        constraints, constrained_axis, transform.as_ref(),
+                    let child_constraints = self.memoized_unconstrained_bounds(
+                        id, constraints, constrained_axis, transform.as_ref(), ConstraintMeasurement::Layout,
                     ).map_err(invalid_constraint_transform)?;
                     self.layout_render(child, child_constraints)?;
                     let child = self.render_live(child, "retained render must remain live");

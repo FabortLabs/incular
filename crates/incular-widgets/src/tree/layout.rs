@@ -23,6 +23,64 @@ fn transformed_unconstrained_bounds(
     }
 }
 
+fn constraint_measurement_key(bounds: Constraints) -> BoxConstraintKey {
+    [bounds.min_width(), bounds.max_width(), bounds.min_height(), bounds.max_height()]
+        .map(|extent| if extent == 0. { 0 } else { extent.to_bits() })
+}
+
+#[derive(Clone, Copy)]
+enum ConstraintMeasurement {
+    Dry,
+    Layout,
+}
+
+impl WidgetTree {
+    /// A constraint transformer is a function of its input bounds. Share the
+    /// successful mapping between dry measurement and real layout, but
+    /// invalidate it whenever the corresponding render object is dirtied.
+    fn memoized_unconstrained_bounds(
+        &self,
+        id: RenderObjectId,
+        bounds: Constraints,
+        constrained_axis: Option<Axis>,
+        transform: Option<&ConstraintMapper>,
+        measurement: ConstraintMeasurement,
+    ) -> Result<Constraints, incular_config::ConstraintError> {
+        let Some(transform) = transform else {
+            return Ok(unconstrained_constraints(bounds, constrained_axis));
+        };
+        let key = constraint_measurement_key(bounds);
+        let last_layout = {
+            let memos = self.render_measurements.borrow();
+            memos.get(&id).and_then(|memo| {
+                if let Some(&mapped) = memo.dry_mapped_bounds.get(&key) {
+                    return Some((mapped, true));
+                }
+                memo.last_layout_mapping.filter(|(last, _)| *last == key)
+                    .map(|(_, mapped)| (mapped, false))
+            })
+        };
+        let mapped = match last_layout {
+            Some((mapped, in_dry_cache)) => {
+                if in_dry_cache || matches!(measurement, ConstraintMeasurement::Layout) {
+                    return Ok(mapped);
+                }
+                mapped
+            }
+            None => transformed_unconstrained_bounds(bounds, constrained_axis, Some(transform))?,
+        };
+        let mut memos = self.render_measurements.borrow_mut();
+        let memo = memos.entry(id).or_default();
+        match measurement {
+            ConstraintMeasurement::Dry => { memo.dry_mapped_bounds.insert(key, mapped); }
+            // A resized/animated viewport has arbitrarily many consecutive
+            // constraints. Only explicit dry probes need a multi-key cache.
+            ConstraintMeasurement::Layout => memo.last_layout_mapping = Some((key, mapped)),
+        }
+        Ok(mapped)
+    }
+}
+
 fn transformed_unconstrained_intrinsic_probe(
     axis: Axis,
     cross: f32,
@@ -1253,7 +1311,7 @@ impl WidgetTree {
         let mut current = Some(id);
         while let Some(render) = current {
             if needs_layout {
-                self.intrinsic_extent_cache.get_mut().remove(&render);
+                self.render_measurements.get_mut().remove(&render);
             }
             let node = self.render_live_mut(render, "dirty propagation render must remain live");
             node.dirty.insert(flags);
