@@ -1,6 +1,10 @@
 //! Paired viewport geometry through the real input and retained layout path.
 
-use std::time::{Duration, Instant};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use incular_config::{Constraints, TargetPlatform, TextDirection};
 use incular_core::{
@@ -10,8 +14,9 @@ use incular_core::{
 use incular_runtime::Runtime;
 use incular_scroll::ScrollPhysics;
 use incular_widgets::{
-    Directionality, DraggableScrollableController, DraggableScrollableSheet, ListView,
-    ScrollBehavior, ScrollConfiguration, Stack, Widget, internal::Key,
+    Directionality, DraggableScrollableController, DraggableScrollableNotification,
+    DraggableScrollableSheet, ListView, NotificationListener, ScrollBehavior, ScrollConfiguration,
+    Stack, Widget, internal::Key,
 };
 
 const VIEW: Size = Size {
@@ -470,4 +475,194 @@ fn changing_sheet_parameters_updates_geometry_and_resnaps_after_user_motion() {
         }
         check(&runtime, 0.6);
     }
+}
+
+#[test]
+fn a_fling_reports_the_exact_minimum_through_the_mounted_notification_listener() {
+    let inner = Rc::new(RefCell::new(Vec::new()));
+    let inner_listeners = inner.clone();
+    let outer = Rc::new(RefCell::new(Vec::new()));
+    let outer_listeners = outer.clone();
+    let sheet = DraggableScrollableSheet::new(move |scroll| {
+        let listener = inner_listeners.clone();
+        let list = ListView::builder(100, |index| {
+            Widget::box_(Size::new(800., 25.), Color::WHITE)
+                .with_key(Key::Value(FIRST_ROW + index as u64))
+        })
+        .controller(scroll.clone())
+        .item_extent(25.);
+        let list = Widget::from(list).with_key(LIST);
+        Widget::from(NotificationListener::new(list).on(
+            move |event: &DraggableScrollableNotification| {
+                listener.borrow_mut().push(*event);
+                false
+            },
+        ))
+    })
+    .snap([], Duration::ZERO);
+    let controller = sheet.controller();
+    let widget = NotificationListener::new(with_direction(sheet)).on(
+        move |event: &DraggableScrollableNotification| {
+            outer_listeners.borrow_mut().push(*event);
+            false
+        },
+    );
+    let mut runtime = Runtime::new(widget.into()).unwrap();
+    let start = Instant::now();
+    let ms = Duration::from_millis;
+    frame(&mut runtime, start);
+
+    assert!(inner.borrow().is_empty());
+    let row = bounds(&runtime, Key::Value(FIRST_ROW + 1));
+    let y = row.origin.y + 12.5;
+    pointer(
+        &mut runtime,
+        start + ms(10),
+        PointerPhase::Down,
+        Offset::new(20., y),
+    );
+    for (time, displacement) in [(20, 20.), (30, 40.), (40, 60.), (50, 80.), (60, 100.)] {
+        pointer(
+            &mut runtime,
+            start + ms(time),
+            PointerPhase::Move,
+            Offset::new(20., y + displacement),
+        );
+    }
+    pointer(
+        &mut runtime,
+        start + ms(61),
+        PointerPhase::Up,
+        Offset::new(20., y + 100.),
+    );
+    for time in [62, 78, 110, 140, 500] {
+        frame(&mut runtime, start + ms(time));
+    }
+
+    assert_eq!(controller.size(), Some(0.25));
+    assert_eq!(bounds(&runtime, LIST), expected(450., 150.));
+    let inner = inner.borrow();
+    let last = inner
+        .last()
+        .expect("the inner list's actual notification listener");
+    assert_eq!(last.extent, 0.25);
+    assert_eq!(last.min_extent, 0.25);
+    assert_eq!(last.depth, 0);
+    assert!(last.should_close_on_min_extent);
+    assert_eq!(
+        *outer.borrow(),
+        *inner,
+        "extent changes bubble in FIFO order"
+    );
+}
+
+#[test]
+fn a_sheet_notification_counts_enclosing_viewports_and_stops_when_consumed() {
+    use incular_widgets::{SingleChildScrollView, SizedBox};
+    use std::cell::Cell;
+
+    let inside = Rc::new(RefCell::new(Vec::new()));
+    let outside = Rc::new(RefCell::new(Vec::new()));
+    let consume = Rc::new(Cell::new(false));
+    let configured = sheet(0.25, 1., 0.5, false, None);
+    let controller = configured.controller();
+    let inner_capture = inside.clone();
+    let inner_consume = consume.clone();
+    let inner =
+        NotificationListener::new(configured).on(move |event: &DraggableScrollableNotification| {
+            inner_capture.borrow_mut().push(*event);
+            inner_consume.get()
+        });
+    let body = SizedBox::new().width(800.).height(600.).child(inner);
+    let outer_capture = outside.clone();
+    let widget = NotificationListener::new(SingleChildScrollView::new(body)).on(
+        move |event: &DraggableScrollableNotification| {
+            outer_capture.borrow_mut().push(*event);
+            false
+        },
+    );
+    let mut runtime = Runtime::new(with_direction(widget)).unwrap();
+    let t = Instant::now();
+    frame(&mut runtime, t);
+
+    assert!(controller.jump_to(0.6));
+    assert_eq!(inside.borrow().len(), 1);
+    assert_eq!(outside.borrow().len(), 1);
+    assert_eq!(inside.borrow()[0].depth, 0);
+    assert_eq!(outside.borrow()[0].depth, 1);
+    assert_eq!(inside.borrow()[0].extent, outside.borrow()[0].extent);
+
+    consume.set(true);
+    assert!(controller.jump_to(0.7));
+    assert_eq!(inside.borrow().len(), 2);
+    assert_eq!(
+        outside.borrow().len(),
+        1,
+        "consumption stops the same event"
+    );
+}
+
+#[test]
+fn a_sheet_preserves_the_disabled_close_flag_in_notifications_after_rebuild() {
+    let controller = DraggableScrollableController::new();
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let scene = |marker: Key| {
+        let trace = trace.clone();
+        let sheet = DraggableScrollableSheet::new(move |scroll| {
+            let list = ListView::builder(100, move |index| {
+                Widget::box_(Size::new(800., 25.), Color::WHITE)
+                    .with_key(Key::Value(FIRST_ROW + index as u64))
+            })
+            .item_extent(25.)
+            .controller(scroll.clone());
+            let trace = trace.clone();
+            Widget::from(
+                NotificationListener::new(Widget::from(list).with_key(marker.clone())).on(
+                    move |event: &DraggableScrollableNotification| {
+                        trace.borrow_mut().push(*event);
+                        false
+                    },
+                ),
+            )
+        })
+        .with_controller(controller.clone())
+        .should_close_on_min_extent(false);
+        with_direction(sheet)
+    };
+    let mut runtime = Runtime::new(scene(LIST)).unwrap();
+    let t = Instant::now();
+    let ms = Duration::from_millis;
+    frame(&mut runtime, t);
+
+    let swipe = |runtime: &mut Runtime, base| {
+        pointer(runtime, base, PointerPhase::Down, Offset::new(20., 325.));
+        for step in 1..=5 {
+            pointer(
+                runtime,
+                base + ms(step * 325),
+                PointerPhase::Move,
+                Offset::new(20., 325. - step as f32 * 65.),
+            );
+        }
+        pointer(
+            runtime,
+            base + ms(1_630),
+            PointerPhase::Up,
+            Offset::new(20., 0.),
+        );
+        for time in [1_631, 1_647, 1_680, 2_150] {
+            frame(runtime, base + ms(time));
+        }
+    };
+    swipe(&mut runtime, t + ms(10));
+    assert!(!trace.borrow().last().unwrap().should_close_on_min_extent);
+    assert!(controller.jump_to(0.5));
+    let root = runtime.tree().root().unwrap();
+    runtime
+        .schedule_update(root, scene(Key::Value(4000)))
+        .unwrap();
+    frame(&mut runtime, t + ms(2_180));
+    trace.borrow_mut().clear();
+    swipe(&mut runtime, t + ms(2_190));
+    assert!(!trace.borrow().last().unwrap().should_close_on_min_extent);
 }

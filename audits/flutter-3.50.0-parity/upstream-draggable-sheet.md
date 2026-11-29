@@ -63,8 +63,8 @@ can supersede the sheet's internal motion. Nine focused runtime checks
 and 43 sheet controls passed.
 
 The exact upstream :1872 minimum-notification fixture passed on Flutter,
-but native bubbling at that observation point remains open. The paired
-count for this batch includes only :602.
+and was verified separately with mounted notifications below. The paired
+count for this batch included only :602.
 
 ## Reconfiguring an attached sheet
 
@@ -81,3 +81,20 @@ The callback coalesces configuration updates, targets only a still-live
 attached list, and only schedules movement after a user drag. Ownership
 tokens stop stale callbacks on later gestures or programmatic takeover.
 Ten focused runtime and 43 widget checks passed.
+
+## Extent notifications from the mounted list
+
+The pinned originals :1836 and :1872 passed. The native fling for :1872
+already reached the exact 0.25 limit, but its listener received no event.
+The actual attached list now supplies the bubbling route. Its last
+notification contains exactly 0.25 (with no tolerance), matches the
+150 px layout, and reaches both the list's listener and an enclosing
+listener in order. An additional mounted check verifies depth zero
+inside an enclosing viewport and one outside it, plus propagation
+stopping at a consuming listener.
+
+The :1836 native fixture sends the same real swipe before and after
+replacing the list in a retained sheet. The close-on-minimum flag remains
+false in both sets of extent notifications; the second is collected after
+the controller moves back to the starting size and the old trace is
+cleared. Thirteen focused runtime and 43 widget controls passed.

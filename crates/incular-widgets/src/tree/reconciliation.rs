@@ -2973,6 +2973,7 @@ impl WidgetTree {
                 if page_position.is_none() {
                     self.bind_scroll_storage(element, controller, true);
                     self.register_nested_body_position(element, controller);
+                    self.bind_draggable_extent_notifications(element, controller);
                 }
                 self.announce_viewport_attachments(element);
                 Ok(())
@@ -3087,6 +3088,7 @@ impl WidgetTree {
         if let Some(controller) = controller {
             self.bind_scroll_storage(element, &controller, true);
             self.register_nested_body_position(element, &controller);
+            self.bind_draggable_extent_notifications(element, &controller);
         }
         self.announce_viewport_attachments(element);
     }
@@ -3102,7 +3104,37 @@ impl WidgetTree {
         if ordinary {
             let controller = lease.controller().clone();
             self.bind_scroll_storage(element, &controller, false);
+            self.bind_draggable_extent_notifications(element, &controller);
         }
+    }
+
+    fn bind_draggable_extent_notifications(
+        &self,
+        viewport: ElementId,
+        controller: &ScrollController,
+    ) {
+        // Only the builder's actual attached sheet controller is a source.
+        // Do not scan ancestors of ordinary viewports.
+        if !controller.has_drive_delegate() {
+            return;
+        }
+        let ancestors = || std::iter::successors(self.parent(viewport), |parent| self.parent(*parent));
+        let Some(sheet) = ancestors().find_map(|ancestor| {
+            let render = self.render_id(ancestor)?;
+            let state = self.renders.get(render.0)?.draggable_sheet_state()?.state.as_ref()?;
+            (state.inner_controller() == *controller).then(|| state.clone())
+        }) else {
+            return;
+        };
+        let route = std::iter::once(viewport)
+            .chain(ancestors().filter(|parent| self.scroll_controller_for_element(*parent).is_some()))
+            .filter_map(|id| {
+                let element = self.elements.get(id.0)?;
+                let context = BuildContext::new(&element.build_context);
+                Some(crate::NotificationDispatcher::of(&context))
+            })
+            .collect();
+        sheet.bind_notification_route(route);
     }
 
     fn bind_scroll_storage(

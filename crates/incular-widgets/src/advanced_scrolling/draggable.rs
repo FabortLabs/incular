@@ -915,6 +915,7 @@ struct SheetState {
     inner_physics: ScrollPhysics,
     parent_controllers: Vec<ScrollController>,
     listeners: Rc<NotificationDrain>,
+    bubble_route: Option<Rc<[crate::NotificationDispatcher]>>,
     actuator_subscription: Option<ActuatorSubscription>,
     activity: Option<SheetActivity>,
     next_activity: u64,
@@ -980,6 +981,7 @@ impl DraggableScrollableState {
             inner_physics: ScrollPhysics::clamping(),
             parent_controllers: Vec::new(),
             listeners: Rc::new(NotificationDrain::default()),
+            bubble_route: None,
             actuator_subscription: None,
             activity: None,
             next_activity: 0,
@@ -1000,6 +1002,10 @@ impl DraggableScrollableState {
     #[must_use]
     pub fn inner_controller(&self) -> ScrollController {
         self.state.borrow().inner_controller.clone()
+    }
+
+    pub(crate) fn bind_notification_route(&self, route: Vec<crate::NotificationDispatcher>) {
+        self.state.borrow_mut().bubble_route = Some(route.into());
     }
 
     /// Whether a committed size has not been laid out yet, clearing the flag.
@@ -1356,9 +1362,23 @@ impl DraggableScrollableState {
                 let listeners = queue.listeners.clone();
                 (current, listeners)
             };
-            for (_, listener) in &listeners {
-                if listener(current) {
-                    break;
+            if listeners.iter().any(|(_, listener)| listener(current)) {
+                continue;
+            }
+            let route = {
+                let state = self.state.borrow();
+                if state.inner_controller.has_clients() {
+                    state.bubble_route.clone()
+                } else {
+                    None
+                }
+            };
+            if let Some(route) = route {
+                for (depth, dispatcher) in route.iter().enumerate() {
+                    let event = DraggableScrollableNotification { depth, ..current };
+                    if dispatcher.dispatch_until(&event, route.get(depth + 1)) {
+                        break;
+                    }
                 }
             }
         }

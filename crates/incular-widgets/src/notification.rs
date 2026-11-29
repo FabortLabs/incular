@@ -123,9 +123,20 @@ impl NotificationDispatcher {
     /// Layout-change listeners can receive qualifying concrete notifications.
     /// Returns whether a listener stopped propagation.
     pub fn dispatch<T: Any>(&self, notification: &T) -> bool {
+        self.dispatch_until(notification, None)
+    }
+
+    /// Dispatches from this context up to (but not including) an enclosing
+    /// context. Viewport notifications use the cutoff to attach the correct
+    /// depth to each segment of a single bubbling path.
+    pub(crate) fn dispatch_until<T: Any>(&self, notification: &T, stop: Option<&Self>) -> bool {
         let layout_change = LayoutChangedNotification::for_notification(notification);
+        let stop = stop.and_then(|dispatcher| dispatcher.nearest.as_ref());
         let mut node = self.nearest.clone();
         while let Some(current) = node {
+            if stop.is_some_and(|limit| Rc::ptr_eq(limit, &current)) {
+                break;
+            }
             let handlers = current.handlers.borrow().clone();
             for handler in handlers.iter() {
                 if handler.notify(notification, layout_change.as_ref()) {

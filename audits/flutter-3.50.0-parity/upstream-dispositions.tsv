@@ -5815,3 +5815,5 @@ packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1263	Can get 
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1548	DraggableScrollableSheet should not reset programmatic drag on rebuild	paired-match	upstream-draggable-sheet.md#programmatic-extent
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	602	Min and max are implicitly added to snapSizes	paired-match	upstream-draggable-sheet.md#touch-release-snapping
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	632	Changes to widget parameters are propagated	paired-match	upstream-draggable-sheet.md#reconfiguring-an-attached-sheet
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1836	DraggableScrollableSheet respects shouldCloseOnMinExtent	paired-match	upstream-draggable-sheet.md#extent-notifications-from-the-mounted-list
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1872	DraggableScrollableSheet snaps exactly to minChildSize	paired-match	upstream-draggable-sheet.md#extent-notifications-from-the-mounted-list
