@@ -674,6 +674,7 @@ pub(crate) struct HiddenVisibility {
 pub struct TextFieldRender {
     pub(crate) controller: TextEditingController,
     pub(crate) literal_spans: Option<Arc<EditableLiteralSpans>>,
+    pub(crate) inline: Option<InlinePlaceholders>,
     pub(crate) desired: Size,
     pub(crate) style: TextStyle,
     pub(crate) input_font_size: Option<f32>,

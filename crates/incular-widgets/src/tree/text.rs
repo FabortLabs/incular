@@ -215,6 +215,24 @@ impl TextFieldRender {
     }
 }
 
+/// Offset from editable-local coordinates to the painted inline content.
+pub(super) fn editable_inline_origin(node: &RenderNode, field: &TextFieldRender) -> Option<Offset> {
+    field.inline.as_ref()?;
+    let state = node.text_field_state()?;
+    let layout = node.text_layout()?;
+    let scroll = field.scroll_offset(state.scroll_x, state.scroll_y);
+    let top = text_field_content_top(
+        field.multiline,
+        node.size.height,
+        layout.metrics.line_height,
+        field.content_padding,
+    );
+    Some(Offset::new(
+        field.content_padding.left - scroll.x,
+        top - scroll.y,
+    ))
+}
+
 pub(super) fn editable_content_clip(
     field: &TextFieldRender,
     layout: &impl TextGeometry,

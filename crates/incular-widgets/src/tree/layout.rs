@@ -900,6 +900,8 @@ impl WidgetTree {
             ),
             RenderKind::Translate { controller } => CoreTransform::translation(controller.offset()),
             RenderKind::Follower { .. } => self.follower_content_transform(id),
+            RenderKind::TextField(field) => super::text::editable_inline_origin(node, field)
+                .map_or(CoreTransform::IDENTITY, CoreTransform::translation),
             _ => self
                 .content_transform(id)
                 .unwrap_or(CoreTransform::IDENTITY),

@@ -283,6 +283,9 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
             let (style, input_font_size) = resolve_field_style(&spec.style);
             let strut = match spec.strut.as_deref() {
                 Some(strut) if strut.font_size == Some(0.) => None,
+                // Raw RenderEditable inline content uses its actual child
+                // heights unless the caller explicitly requests a strut.
+                None if spec.inline.is_some() => None,
                 authored => {
                     let mut strut = authored.cloned().unwrap_or_else(|| {
                         incular_text::StrutStyle::new().force_strut_height(true)
@@ -309,6 +312,7 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
             RenderKind::TextField(Box::new(TextFieldRender {
                 controller: spec.controller.clone(),
                 literal_spans: spec.literal_spans.clone(),
+                inline: spec.inline.as_ref().map(|inline| inline.0.clone()),
                 desired: spec.size,
                 style,
                 input_font_size,

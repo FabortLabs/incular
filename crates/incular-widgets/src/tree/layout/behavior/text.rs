@@ -410,6 +410,22 @@ impl WidgetTree {
                     .as_ref()
                     .filter(|spans| !obscure_text && spans.is_current(controller));
                 let literal_runs = literal_spans.map(|spans| spans.hits.root.flatten(style));
+                let inline = field.inline.as_ref().filter(|_| literal_spans.is_some());
+                let mut placeholders = inline
+                    .map(|inline| inline.placeholders.to_vec())
+                    .unwrap_or_default();
+                if let Some(inline) = inline {
+                    let child_constraints =
+                        Constraints::new(0., constraints.max_width(), 0., f32::INFINITY);
+                    for (&child, &slot) in children.iter().zip(inline.slots.iter()) {
+                        self.layout_render(child, child_constraints)?;
+                        let node = self.render_live(child, "editable inline child remains live");
+                        if let Some(placeholder) = placeholders.get_mut(slot) {
+                            placeholder.size = node.size;
+                            placeholder.baseline = node.baseline;
+                        }
+                    }
+                }
                 let paragraphs =
                     paragraph_layout && multiline && max_lines.is_none() && literal_runs.is_none();
                 // Flutter `buildTextSpan`: an obscured field shows bullets, so
@@ -464,10 +480,12 @@ impl WidgetTree {
                         } else if let Some(runs) = literal_runs.as_deref()
                             && literal_spans.is_some_and(|spans| spans.plain == display)
                         {
-                            let layout = tree
-                                .text_engine
-                                .get_mut()
-                                .layout_runs_with_options(display, runs, options);
+                            let layout = tree.text_engine.get_mut().layout_rich_with_options(
+                                display,
+                                runs,
+                                &placeholders,
+                                options,
+                            );
                             (layout.metrics, Some(layout), None)
                         } else if paragraphs {
                             let document = tree
@@ -578,6 +596,37 @@ impl WidgetTree {
                     };
                     self.sync_editable_scroll_position(id, field, content, viewport)?;
                 }
+                let mut visible: Option<Vec<RenderObjectId>> = None;
+                let offsets = if let (Some(inline), Some(layout)) = (inline, &layout) {
+                    inline
+                        .slots
+                        .iter()
+                        .take(children.len())
+                        .enumerate()
+                        .map(|(child_index, &slot)| {
+                            let index = placeholders.get(slot).map(|placeholder| placeholder.index);
+                            let placement = layout
+                                .placeholders
+                                .iter()
+                                .find(|placed| Some(placed.index) == index);
+                            if let Some(placement) = placement {
+                                if let Some(visible) = &mut visible {
+                                    visible.push(children[child_index]);
+                                }
+                                placement.rect.origin
+                            } else {
+                                visible.get_or_insert_with(|| children[..child_index].to_vec());
+                                Offset::ZERO
+                            }
+                        })
+                        .collect()
+                } else if !children.is_empty() {
+                    visible = Some(Vec::new());
+                    children.iter().map(|_| Offset::ZERO).collect()
+                } else {
+                    ChildOffsets::default()
+                };
+                self.sync_inline_children(id, children, visible.map(Vec::into_boxed_slice), false);
                 let (revision, visual_revision) = controller.revisions();
                 {
                     let state = self.text_field_state_live_mut(id);
@@ -605,7 +654,7 @@ impl WidgetTree {
                 }
                 self.render_live_mut(id, "retained render must remain live")
                     .baseline = Some(metrics.baseline);
-                (size, ChildOffsets::default())
+                (size, offsets)
             }
             _ => unreachable!("text layout received a non-text render kind"),
         })

@@ -204,6 +204,7 @@ impl WidgetTree {
                 let mut active_scroll_x = initial_scroll.x;
                 let mut active_scroll_y = initial_scroll.y;
                 let mut painter_recording = None;
+                let mut inline_geometry = None;
                 if let Some(layout) = layout {
                     let mut isolated_clip = None;
                     let (caret, caret_y, caret_height) = text_field_caret_geometry(
@@ -283,6 +284,22 @@ impl WidgetTree {
                         size,
                         Offset::new(active_scroll_x, active_scroll_y),
                     );
+                    if field.inline.is_some()
+                        && self.renders.get(id.0).is_some_and(|node| {
+                            !node.children.is_empty()
+                                && node
+                                    .inline_visible_children()
+                                    .is_none_or(|visible| !visible.is_empty())
+                        })
+                    {
+                        inline_geometry = Some((
+                            Offset::new(
+                                content_padding.left - active_scroll_x,
+                                top - active_scroll_y,
+                            ),
+                            clip.map(|rect| (rect, field.clip_behavior)),
+                        ));
+                    }
                     if let Some(rect) = clip {
                         match field.clip_behavior {
                             Clip::None => unreachable!("an unclipped editor has no clip bounds"),
@@ -556,6 +573,15 @@ impl WidgetTree {
                             id, scroll.clone(), scroll.revision(), target,
                         ));
                     }
+                }
+                if let Some(node) = self.renders.get_mut(id.0)
+                    && node
+                        .object
+                        .layers
+                        .update_editable_inline_layers(&mut self.compositor, inline_geometry)
+                    && let Some(element) = self.element_for_render(id)
+                {
+                    self.sync_render_children(element);
                 }
                 let state = self.text_field_state_live_mut(id);
                 match (state.editable_paint.as_deref_mut(), painter_recording) {

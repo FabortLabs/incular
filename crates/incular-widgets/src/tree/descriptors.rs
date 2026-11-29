@@ -1359,6 +1359,7 @@ impl ToolbarOptions {
 pub struct EditableText {
     controller: TextEditingController,
     literal_spans: Option<Arc<super::EditableLiteralSpans>>,
+    inline: Option<Box<(InlinePlaceholders, Vec<Widget>)>>,
     group_id: crate::TapRegionGroupId,
     focus_node: Option<crate::FocusNode>,
     autofocus: bool,
@@ -1461,6 +1462,7 @@ impl EditableText {
         Self {
             controller,
             literal_spans: None,
+            inline: None,
             group_id: crate::TapRegionGroupId::text_field(),
             focus_node: None,
             autofocus: false,
@@ -1671,6 +1673,7 @@ impl EditableText {
     /// Inline widget placeholders are not accepted by this literal API.
     #[must_use]
     pub fn literal_text_spans(mut self, span: incular_text::TextSpan) -> Self {
+        self.inline = None;
         let plain = span.plain_text();
         self.literal_spans = if span.placeholders().is_empty() {
             paragraph_hit_spans(span)
@@ -1678,6 +1681,48 @@ impl EditableText {
         } else {
             None
         };
+        self
+    }
+
+    /// Places retained widgets in the inline span tree. The controller's
+    /// committed text must include the object replacement characters in the
+    /// same positions; this keeps editor selection offsets unambiguous.
+    #[must_use]
+    pub fn inline_text_spans(
+        mut self,
+        span: incular_text::TextSpan,
+        children: impl IntoIterator<Item = (u64, Widget)>,
+    ) -> Self {
+        let plain = span.plain_text();
+        let placeholders = span.placeholders();
+        if placeholders.is_empty() {
+            return self.literal_text_spans(span);
+        }
+        let mut slots = Vec::new();
+        let mut widgets = Vec::new();
+        for (id, child) in children {
+            if let Some(slot) = placeholders.iter().enumerate().find_map(|(slot, entry)| {
+                (entry.id == id && !slots.contains(&slot)).then_some(slot)
+            }) {
+                slots.push(slot);
+                widgets.push(child);
+            }
+        }
+        self.inline = Some(Box::new((
+            InlinePlaceholders {
+                placeholders: placeholders.into(),
+                slots: slots.into(),
+            },
+            widgets,
+        )));
+        // Even an all-widget span needs its original root for run shaping.
+        let hits = paragraph_hit_spans(span.clone()).unwrap_or_else(|| {
+            Arc::new(ParagraphMouseSpans {
+                root: span,
+                ranges: Vec::new(),
+            })
+        });
+        self.literal_spans = Some(Arc::new(super::EditableLiteralSpans { plain, hits }));
         self
     }
 
@@ -2604,6 +2649,7 @@ impl From<EditableText> for Widget {
             spell_check_suppressed,
             controller: value.controller,
             literal_spans: value.literal_spans,
+            inline: value.inline,
             group_id: value.group_id,
             focus_node: value.focus_node,
             autofocus: value.autofocus,

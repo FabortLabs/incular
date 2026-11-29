@@ -801,6 +801,7 @@ impl PartialEq for TextFieldSpec {
     fn eq(&self, other: &Self) -> bool {
         self.controller == other.controller
             && self.literal_spans == other.literal_spans
+            && self.inline == other.inline
             && self.group_id == other.group_id
             && self.focus_node == other.focus_node
             && self.autofocus == other.autofocus
@@ -2603,7 +2604,10 @@ impl WidgetKind {
                 WidgetChildren::Single(child),
             ),
             WidgetKind::Image { .. } => (WidgetType::Image, Visual, None, NoChildren),
-            WidgetKind::TextField(_) => (WidgetType::TextField, Visual, None, NoChildren),
+            WidgetKind::TextField(spec) => match &spec.inline {
+                Some(inline) => (WidgetType::TextField, Visual, Many, ManyChildren(&inline.1)),
+                Option::None => (WidgetType::TextField, Visual, None, NoChildren),
+            },
 
             WidgetKind::Padding { child, .. } => (
                 WidgetType::Padding,

@@ -860,7 +860,12 @@ impl WidgetTree {
             return (result, target);
         }
         let current = self.hit_origin(id, node, origin);
-        let child_origin = hit_child_origin(node.object.kind(), current);
+        let child_origin = match node.object.kind() {
+            RenderKind::TextField(field) => {
+                current + super::text::editable_inline_origin(node, field).unwrap_or(Offset::ZERO)
+            }
+            kind => hit_child_origin(kind, current),
+        };
         let hit_children = self.hit_children(id, node);
         let mut result = RawHitResult {
             subtree_hit: true,
@@ -1924,7 +1929,12 @@ impl WidgetTree {
         ) {
             return None;
         }
-        let child_origin = hit_child_origin(node.object.kind(), current);
+        let child_origin = match node.object.kind() {
+            RenderKind::TextField(field) => {
+                current + super::text::editable_inline_origin(node, field).unwrap_or(Offset::ZERO)
+            }
+            kind => hit_child_origin(kind, current),
+        };
         let hit_children = self.hit_children(id, node);
         for child in hit_children.iter().rev() {
             if let Some(hit) = self.hit_test_render(*child, point, child_origin) {

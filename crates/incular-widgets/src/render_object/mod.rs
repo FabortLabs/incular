@@ -694,14 +694,26 @@ impl RenderNode {
 
     pub(crate) fn inline_visible_children(&self) -> Option<&[RenderObjectId]> {
         match &self.object.feature {
-            RenderFeatureState::Text(state) => state.paragraph_extras.as_ref()?.inline_visible_children.as_deref(),
+            RenderFeatureState::Text(state) => state
+                .paragraph_extras
+                .as_ref()?
+                .inline_visible_children
+                .as_deref(),
+            RenderFeatureState::TextField(state) => state
+                .text
+                .paragraph_extras
+                .as_ref()?
+                .inline_visible_children
+                .as_deref(),
             _ => None,
         }
     }
 
     pub(crate) fn set_inline_visible_children(&mut self, visible: Option<Box<[RenderObjectId]>>) {
-        if let RenderFeatureState::Text(state) = &mut self.object.feature {
-            state.set_inline_visible_children(visible);
+        match &mut self.object.feature {
+            RenderFeatureState::Text(state) => state.set_inline_visible_children(visible),
+            RenderFeatureState::TextField(state) => state.text.set_inline_visible_children(visible),
+            _ => {}
         }
     }
 

@@ -199,3 +199,169 @@ fn editable_literal_span_dispatches_its_actual_tap_callback() {
         assert_eq!(count.load(Ordering::Relaxed), expected);
     }
 }
+
+fn with_inline(text: &str, count: usize, scroll: f32, nested: bool) -> Runtime {
+    use incular_text::WidgetSpan;
+    use incular_widgets::{Text, Widget};
+
+    let mut span = TextSpan::new(text);
+    let mut inner = TextSpan::new("");
+    let mut children = Vec::new();
+    let inline_style = ahem().font_size(14.);
+    for (index, letter) in ['a', 'b', 'c'].into_iter().take(count).enumerate() {
+        let id = index as u64 + 1;
+        if nested && index > 0 {
+            inner = inner.child(WidgetSpan::new(id));
+        } else {
+            span = span.child(WidgetSpan::new(id));
+        }
+        let widget = Widget::from(
+            Text::rich(TextSpan::new(letter.to_string()))
+                .text_direction(TextDirection::Ltr)
+                .style(inline_style.clone()),
+        )
+        .with_key(id);
+        children.push((id, widget));
+    }
+    if nested && count > 1 {
+        span = span.child(inner);
+    }
+    let editable = EditableText::new(TextEditingController::with_text(span.plain_text()))
+        .text_direction(TextDirection::Ltr)
+        .style(ahem())
+        .max_lines(None)
+        .fixed_scroll_offset(scroll)
+        .inline_text_spans(span, children);
+    let mut runtime = Runtime::new(editable.into()).unwrap();
+    runtime
+        .run_frame(Constraints::new(0., 500., 0., 500.))
+        .unwrap();
+    runtime
+}
+
+#[test]
+fn composing_bounds_cover_the_box_of_each_inline_widget() {
+    use incular_core::{Rect, Size};
+    use incular_text::TextRange;
+
+    for (count, scroll) in [(1, 0.), (3, 0.), (1, 100.)] {
+        let runtime = with_inline("test", count, scroll, false);
+        let editor = runtime.tree().root().unwrap();
+        let composing = runtime
+            .tree()
+            .editable_composing_rect(editor, TextRange::new(4, 4 + count * '\u{fffc}'.len_utf8()));
+        assert_eq!(
+            composing,
+            Some(Rect::from_origin_size(
+                Offset::new(40., -scroll),
+                Size::new(14. * count as f32, 14.)
+            )),
+            "{count} inline widgets after viewport scroll {scroll}"
+        );
+    }
+}
+
+#[test]
+fn widget_span_hit_paths_follow_both_retained_children_and_the_editor_scroll_transform() {
+    use incular_core::{Rect, Size};
+
+    for (text, offset) in [("test", 0.), ("\n\n\n\n\n\n\n\n\n\ntest", 100.)] {
+        let runtime = with_inline(text, 3, offset, true);
+        let tree = runtime.tree();
+        let (x, y) = if offset == 0. { (1., 5.) } else { (0., 4.) };
+        assert_eq!(at(&runtime, x, y), (true, vec![text.to_owned()]));
+        assert_eq!(at(&runtime, 15., y), (true, vec![text.to_owned()]));
+        for (index, (letter, x, y)) in [('a', 41., 0.), ('b', 55., 0.), ('c', 69., 5.)]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(
+                at(&runtime, x, y),
+                (true, vec![letter.to_string()]),
+                "{letter} at {offset}"
+            );
+            let child = tree.element_with_key(&(index as u64 + 1).into()).unwrap();
+            assert_eq!(
+                tree.element_bounds(child),
+                Some(Rect::from_origin_size(
+                    Offset::new(40. + 14. * index as f32, 0.),
+                    Size::new(14., 14.)
+                )),
+            );
+        }
+        assert_eq!(at(&runtime, 5., 15.), (offset != 0., vec![]));
+    }
+}
+
+#[test]
+fn editable_inline_paint_tracks_fixed_scroll_without_relayout_and_hides_stale_content() {
+    use incular_core::{Color, Rect, Size};
+    use incular_rendering::PaintCommand;
+    use incular_text::WidgetSpan;
+    use incular_widgets::Widget;
+
+    const BLUE: Color = Color::rgba(7, 29, 181, 255);
+    let span = TextSpan::new("AB").child(WidgetSpan::new(1));
+    let controller = TextEditingController::with_text(span.plain_text());
+    let style = ahem();
+    let scene = |scroll| -> Widget {
+        EditableText::new(controller.clone())
+            .text_direction(TextDirection::Ltr)
+            .style(style.clone())
+            .max_lines(None)
+            .fixed_scroll_offset(scroll)
+            .inline_text_spans(span.clone(), [(1, Widget::box_(Size::new(14., 14.), BLUE))])
+            .into()
+    };
+    let mut runtime = Runtime::new(scene(0.)).unwrap();
+    let viewport = Constraints::new(100., 100., 0., 500.);
+    let find_blue = |display: &incular_rendering::DisplayList| {
+        use incular_core::Transform;
+        let mut transforms = vec![Transform::IDENTITY];
+        for command in display.commands() {
+            match command {
+                PaintCommand::PushTransform { transform } => {
+                    transforms.push(transforms.last().unwrap().then(*transform));
+                }
+                PaintCommand::PopTransform => {
+                    transforms.pop();
+                }
+                PaintCommand::Rect { rect, color } if *color == BLUE => {
+                    return Some(transforms.last().unwrap().transform_rect_bbox(*rect));
+                }
+                _ => {}
+            }
+        }
+        None
+    };
+    let (original, _) = runtime.run_frame(viewport).unwrap();
+    assert_eq!(
+        find_blue(&original),
+        Some(Rect::from_origin_size(
+            Offset::new(20., 0.),
+            Size::new(14., 14.)
+        ))
+    );
+
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene(3.)).unwrap();
+    let (shifted, stats) = runtime.run_frame(viewport).unwrap();
+    assert_eq!(stats.laid_out_render_objects, 0);
+    assert_eq!(
+        find_blue(&shifted),
+        Some(Rect::from_origin_size(
+            Offset::new(20., -3.),
+            Size::new(14., 14.)
+        ))
+    );
+    assert!(
+        shifted
+            .commands()
+            .iter()
+            .any(|command| matches!(command, PaintCommand::PushClip { .. }))
+    );
+
+    controller.set_text("AB");
+    let (changed, _) = runtime.run_frame(viewport).unwrap();
+    assert_eq!(find_blue(&changed), None);
+}

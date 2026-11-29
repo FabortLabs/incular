@@ -264,6 +264,12 @@ pub(crate) struct ParagraphFadeLayers {
     selection: LayerId,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct EditableInlineLayers {
+    transform: LayerId,
+    clip: Option<LayerId>,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum LayerAttachment {
     Direct,
@@ -295,6 +301,7 @@ pub(crate) enum LayerAttachment {
     },
     Editable {
         handles: [Option<LayerId>; 2],
+        inline: Option<EditableInlineLayers>,
     },
     ColorFilter {
         layer: LayerId,
@@ -546,7 +553,10 @@ impl RenderLayers {
             },
             WidgetKind::TextField(_) => {
                 compositor.set_children(root, picture.into_iter().collect());
-                LayerAttachment::Editable { handles: [None; 2] }
+                LayerAttachment::Editable {
+                    handles: [None; 2],
+                    inline: None,
+                }
             }
             WidgetKind::ColorFiltered { filter, .. } => {
                 let layer = compositor.create_color_filter(**filter);
@@ -700,8 +710,14 @@ impl RenderLayers {
         self.spec() == LayerSpec::for_widget(widget)
     }
 
-    pub(crate) fn owned_ids(&self) -> [Option<LayerId>; 6] {
-        if let LayerAttachment::Paragraph { shadow, ref fade, clip, .. } = self.attachment {
+    pub(crate) fn owned_ids(&self) -> [Option<LayerId>; 8] {
+        if let LayerAttachment::Paragraph {
+            shadow,
+            ref fade,
+            clip,
+            ..
+        } = self.attachment
+        {
             return [
                 Some(self.root),
                 self.picture,
@@ -709,6 +725,8 @@ impl RenderLayers {
                 fade.as_ref().map(|fade| fade.mask),
                 fade.as_ref().map(|fade| fade.clip).or(clip),
                 fade.as_ref().map(|fade| fade.selection),
+                None,
+                None,
             ];
         }
         if let LayerAttachment::RasterEffects(layers) = &self.attachment {
@@ -719,12 +737,25 @@ impl RenderLayers {
                 layers.opacity,
                 layers.blend,
                 None,
+                None,
+                None,
+            ];
+        }
+        if let LayerAttachment::Editable { handles, inline } = self.attachment {
+            return [
+                Some(self.root),
+                self.picture,
+                self.foreground_picture,
+                handles[0],
+                handles[1],
+                inline.map(|layers| layers.transform),
+                inline.and_then(|layers| layers.clip),
+                None,
             ];
         }
         let (attachment_a, attachment_b) = match self.attachment {
             LayerAttachment::Direct => (None, None),
             LayerAttachment::Clip { clip, content, .. } => (Some(clip), Some(content)),
-            LayerAttachment::Editable { handles } => (handles[0], handles[1]),
             ref attachment => (attachment.primary_layer(), None),
         };
         [
@@ -733,6 +764,8 @@ impl RenderLayers {
             self.foreground_picture,
             attachment_a,
             attachment_b,
+            None,
+            None,
             None,
         ]
     }
@@ -815,7 +848,13 @@ impl RenderLayers {
         }
         match std::mem::replace(&mut self.attachment, LayerAttachment::Direct) {
             LayerAttachment::Direct => {}
-            LayerAttachment::Editable { handles } => {
+            LayerAttachment::Editable { handles, inline } => {
+                if let Some(inline) = inline {
+                    if let Some(clip) = inline.clip {
+                        compositor.remove(clip);
+                    }
+                    compositor.remove(inline.transform);
+                }
                 for handle in handles.into_iter().flatten() {
                     compositor.remove(handle);
                 }
@@ -885,13 +924,61 @@ impl RenderLayers {
         }
     }
 
+    /// Moves editable inline children with the text viewport without
+    /// relaying out the editor or restacking the editor's own picture.
+    pub(crate) fn update_editable_inline_layers(
+        &mut self,
+        compositor: &mut LayerTree,
+        geometry: Option<(Offset, Option<(Rect, Clip)>)>,
+    ) -> bool {
+        let LayerAttachment::Editable { inline, .. } = &mut self.attachment else {
+            return false;
+        };
+        let Some((offset, clip)) = geometry else {
+            if let Some(layers) = inline.take() {
+                if let Some(clip) = layers.clip {
+                    compositor.remove(clip);
+                }
+                compositor.remove(layers.transform);
+                return true;
+            }
+            return false;
+        };
+        let mut changed = inline.is_none();
+        let layers = inline.get_or_insert_with(|| EditableInlineLayers {
+            transform: compositor.create_transform(CoreTransform::translation(offset)),
+            clip: None,
+        });
+        compositor.update_transform(layers.transform, CoreTransform::translation(offset));
+        match (layers.clip, clip) {
+            (Some(id), Some((bounds, behavior))) => {
+                compositor.update_clip(id, bounds);
+                compositor.update_clip_rect_coverage(id, shape_clip_coverage(behavior));
+            }
+            (None, Some((bounds, behavior))) => {
+                layers.clip = Some(
+                    compositor
+                        .create_clip_rect_with_coverage(bounds, shape_clip_coverage(behavior)),
+                );
+                changed = true;
+            }
+            (Some(id), None) => {
+                compositor.remove(id);
+                layers.clip = None;
+                changed = true;
+            }
+            (None, None) => {}
+        }
+        changed
+    }
+
     pub(crate) fn update_editable_handle_leaders(
         &mut self,
         compositor: &mut LayerTree,
         links: Option<&[incular_rendering::LayerLink; 2]>,
         positions: [Option<Offset>; 2],
     ) -> bool {
-        let LayerAttachment::Editable { handles } = &mut self.attachment else {
+        let LayerAttachment::Editable { handles, .. } = &mut self.attachment else {
             return false;
         };
         let mut reconnect = false;
@@ -1337,10 +1424,19 @@ impl RenderLayers {
         }
         match self.attachment {
             LayerAttachment::Direct | LayerAttachment::Editable { .. } => {
-                let handles = match self.attachment {
-                    LayerAttachment::Editable { handles } => handles,
-                    _ => [None; 2],
+                let (handles, inline) = match self.attachment {
+                    LayerAttachment::Editable { handles, inline } => (handles, inline),
+                    _ => ([None; 2], None),
                 };
+                if let Some(inline) = inline {
+                    compositor.set_children(inline.transform, std::mem::take(&mut child_layers));
+                    if let Some(clip) = inline.clip {
+                        compositor.set_children(clip, vec![inline.transform]);
+                        child_layers.push(clip);
+                    } else {
+                        child_layers.push(inline.transform);
+                    }
+                }
                 let mut layers = Vec::with_capacity(
                     child_layers.len() + 1 + usize::from(self.foreground_picture.is_some())
                         + handles.iter().flatten().count(),

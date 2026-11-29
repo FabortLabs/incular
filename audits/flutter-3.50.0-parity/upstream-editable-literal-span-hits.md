@@ -18,3 +18,24 @@ invoke it. Twenty-four focused editable span, paragraph gesture and
 RenderEditable default checks passed. This comparison does not cover
 retained child widgets inside an editable `WidgetSpan` or span-specific
 accessibility nodes.
+
+## Editable WidgetSpan children use the same painted viewport
+
+Pinned `rendering/editable_test.dart:1490,1530,1736,1841,1922` passed.
+The low-level inline span API maps retained children to object replacement
+positions in the controller's UTF-8 text. The Flutter fixture's fake
+delegate keeps plain text separate; the native assertion maps to the
+same displayed composing ranges. The default forced strut of an ordinary
+editable stays unchanged; raw inline content does not force its 10 px
+text metrics over a 14 px child. One and three inline boxes measure
+exactly (40,0,14,14) and (40,0,42,14); a 100 px vertical offset moves the
+composing geometry to y=-100.
+
+A separate display-list check observes the actual child color rectangle
+move by the fixed scroll offset without relayout and disappear when the
+committed text no longer matches the span tree. Nested child hits at
+x=41,55,69 retain the pinned A/B/C order both before and after scrolling
+through ten empty lines. The exact off-glyph points distinguish a box-only
+hit from a hit outside the editor. Ten focused editable checks and three
+ordinary paragraph regressions passed. Wrapping, intrinsic widths, and
+span-specific accessibility remain separate comparisons.

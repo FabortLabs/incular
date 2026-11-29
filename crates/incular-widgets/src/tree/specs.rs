@@ -555,6 +555,7 @@ pub(crate) type AppPrivateCommandCallback =
 pub struct TextFieldSpec {
     pub(crate) controller: TextEditingController,
     pub(crate) literal_spans: Option<Arc<EditableLiteralSpans>>,
+    pub(crate) inline: Option<Box<(InlinePlaceholders, Vec<Widget>)>>,
     pub(crate) group_id: crate::TapRegionGroupId,
     pub(crate) focus_node: Option<crate::FocusNode>,
     pub(crate) autofocus: bool,
