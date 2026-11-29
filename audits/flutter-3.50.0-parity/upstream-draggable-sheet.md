@@ -113,3 +113,18 @@ snaps the sheet from 0.50 to 1.00, then either the public controller or
 the mounted actuator resets it to 0.50. It stays at 300 px over later
 frames rather than snapping again. Fourteen focused runtime and 44
 widget checks passed.
+
+## Controller size listeners
+
+The pinned :1319, :1376 and :1423 registrations passed. The native
+controller can register a listener before attachment. No event is sent
+on the initial layout. Real touch samples report 0.40, then 0.45 and
+0.50; a jump reports 0.60; four linear animation updates report
+0.70, 0.80, 0.90 and 1.00; and a mounted actuator reset reports 0.50.
+
+The same listener survives replacing widget parameters. Lowering the
+minimum without changing the live extent produces no event, and a
+parent resize that changes only pixels is also silent. Changing the
+pristine initial fraction or tightening a minimum that clamps a
+user-driven size produces exactly one notification. Seventeen focused
+runtime and 44 native widget tests passed.

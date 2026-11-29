@@ -15,6 +15,7 @@ use std::{
 };
 
 use incular_animation::Curve;
+use incular_core::{ChangeNotifier, ChangeNotifierSubscription};
 use incular_scroll::{MetricWriteError, ScrollController, ScrollPhysics};
 
 /// A notification emitted whenever a sheet extent changes.
@@ -396,6 +397,7 @@ pub struct DraggableScrollableController {
 #[derive(Default)]
 struct ControllerState {
     sheet: Option<Weak<RefCell<SheetState>>>,
+    size_changes: Option<ChangeNotifier>,
 }
 
 impl DraggableScrollableController {
@@ -403,6 +405,21 @@ impl DraggableScrollableController {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Observes changes to the attached sheet's fractional size.
+    ///
+    /// This can be registered before attachment. A fresh attachment and
+    /// a pixel-only parent resize do not emit notifications. Keep the
+    /// returned subscription alive to keep receiving changes.
+    pub fn add_listener(&self, listener: impl Fn() + 'static) -> ChangeNotifierSubscription {
+        let notifier = self
+            .state
+            .borrow_mut()
+            .size_changes
+            .get_or_insert_with(ChangeNotifier::new)
+            .clone();
+        notifier.add_listener(listener)
     }
 
     /// Returns whether the controller is attached to a live sheet.
@@ -514,8 +531,18 @@ impl DraggableScrollableController {
     }
 
     fn attach(&self, sheet: &Rc<RefCell<SheetState>>) -> Result<(), DraggableControllerInUse> {
-        self.check_attachment(Some(sheet))?;
-        self.state.borrow_mut().sheet = Some(Rc::downgrade(sheet));
+        {
+            let mut owner = self.state.borrow_mut();
+            if let Some(attached) = owner.sheet.as_ref().and_then(Weak::upgrade) {
+                return if Rc::ptr_eq(&attached, sheet) {
+                    Ok(())
+                } else {
+                    Err(DraggableControllerInUse)
+                };
+            }
+            owner.sheet = Some(Rc::downgrade(sheet));
+        }
+        sheet.borrow_mut().public_controller = Rc::downgrade(&self.state);
         Ok(())
     }
 
@@ -948,12 +975,16 @@ impl<T> DraggableSheetConfig<T> {
         }
         mounted.extent.has_dragged = has_dragged;
         mounted.extent.has_changed = has_changed;
+        let size_changed = current_size != mounted.extent.current_size;
         let resnap =
             self.snap.enabled && (!mounted.snap.enabled || mounted.snap.sizes != self.snap.sizes);
         if mounted.snap != self.snap {
             mounted.snap = self.snap.clone();
         }
         drop(mounted);
+        if size_changed {
+            state.notify_size_listeners();
+        }
         if resnap {
             state.queue_resnap();
         }
@@ -971,6 +1002,7 @@ impl<T> DraggableSheetConfig<T> {
 
 struct SheetState {
     extent: DraggableSheetExtent,
+    public_controller: Weak<RefCell<ControllerState>>,
     inner_controller: ScrollController,
     inner_physics: ScrollPhysics,
     parent_controllers: Vec<ScrollController>,
@@ -1037,6 +1069,7 @@ impl DraggableScrollableState {
                 initial_child_size,
                 should_close_on_min_extent,
             ),
+            public_controller: Weak::new(),
             inner_controller: ScrollController::new(),
             inner_physics: ScrollPhysics::clamping(),
             parent_controllers: Vec::new(),
@@ -1404,6 +1437,14 @@ impl DraggableScrollableState {
         })
     }
 
+    fn notify_size_listeners(&self) {
+        let owner = self.state.borrow().public_controller.upgrade();
+        let notifier = owner.and_then(|owner| owner.borrow().size_changes.clone());
+        if let Some(notifier) = notifier {
+            notifier.notify_listeners();
+        }
+    }
+
     fn dispatch_notification(&self, notification: DraggableScrollableNotification) {
         let shared = self.state.borrow().listeners.clone();
         shared.queue.borrow_mut().pending.push_back(notification);
@@ -1422,6 +1463,7 @@ impl DraggableScrollableState {
                 let listeners = queue.listeners.clone();
                 (current, listeners)
             };
+            self.notify_size_listeners();
             if listeners.iter().any(|(_, listener)| listener(current)) {
                 continue;
             }

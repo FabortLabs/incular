@@ -5819,3 +5819,6 @@ packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1836	Draggabl
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1872	DraggableScrollableSheet snaps exactly to minChildSize	paired-match	upstream-draggable-sheet.md#extent-notifications-from-the-mounted-list
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	155	Invalid snap targets throw assertion errors.	paired-match	upstream-draggable-sheet.md#snap-list-validation-and-reset
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	466	'Does not snap away from initial child on ${useActuator ? 'actuator' : 'controller'}.reset()'	paired-match	upstream-draggable-sheet.md#snap-list-validation-and-reset
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1319	Can listen for changes in sheet size	paired-match	upstream-draggable-sheet.md#controller-size-listeners
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1376	Listener does not fire on parameter change and persists after change	paired-match	upstream-draggable-sheet.md#controller-size-listeners
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1423	Listener fires if a parameter change forces a change in size	paired-match	upstream-draggable-sheet.md#controller-size-listeners

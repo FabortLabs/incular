@@ -703,3 +703,160 @@ fn controller_and_actuator_resets_do_not_snap_away_from_the_initial_fraction() {
         }
     }
 }
+
+fn listen_to_sizes(
+    controller: &DraggableScrollableController,
+) -> (
+    Rc<RefCell<Vec<f32>>>,
+    incular_core::ChangeNotifierSubscription,
+) {
+    let sizes = Rc::new(RefCell::new(Vec::new()));
+    let sink = sizes.clone();
+    let handle = controller.clone();
+    let subscription =
+        controller.add_listener(move || sink.borrow_mut().push(handle.size().unwrap()));
+    (sizes, subscription)
+}
+
+fn check_sizes(sizes: &RefCell<Vec<f32>>, expected: &[f32]) {
+    let received = std::mem::take(&mut *sizes.borrow_mut());
+    assert_eq!(received.len(), expected.len(), "received {received:?}");
+    for (observed, expected) in received.into_iter().zip(expected) {
+        assert!(
+            (observed - expected).abs() < 0.00001,
+            "received {observed}, expected {expected}"
+        );
+    }
+}
+
+#[test]
+fn size_listeners_only_log_committed_drag_samples_and_controller_commands() {
+    use incular_animation::Curves;
+    use incular_widgets::DraggableScrollableActuator;
+
+    let actuator = DraggableScrollableActuator::new();
+    let sheet = sheet(0.25, 1., 0.5, false, None);
+    let controller = sheet.controller();
+    let (sizes, _keep_alive) = listen_to_sizes(&controller);
+    let mut runtime = Runtime::new(with_direction(actuator.clone().with_child(sheet))).unwrap();
+    let t = Instant::now();
+    let ms = Duration::from_millis;
+    frame(&mut runtime, t);
+    check_sizes(&sizes, &[]);
+    let y = bounds(&runtime, Key::Value(FIRST_ROW + 1)).origin.y + 12.5;
+    drag(&mut runtime, t + ms(10), Offset::new(20., y), 60.);
+    check_sizes(&sizes, &[0.4]);
+
+    let y = bounds(&runtime, Key::Value(FIRST_ROW + 1)).origin.y + 12.5;
+    pointer(
+        &mut runtime,
+        t + ms(1_050),
+        PointerPhase::Down,
+        Offset::new(20., y),
+    );
+    for (time, delta) in [(1_550, -30.), (2_050, -60.)] {
+        pointer(
+            &mut runtime,
+            t + ms(time),
+            PointerPhase::Move,
+            Offset::new(20., y + delta),
+        );
+        frame(&mut runtime, t + ms(time));
+    }
+    pointer(
+        &mut runtime,
+        t + ms(2_550),
+        PointerPhase::Up,
+        Offset::new(20., y - 60.),
+    );
+    frame(&mut runtime, t + ms(2_550));
+    check_sizes(&sizes, &[0.45, 0.5]);
+
+    assert!(controller.jump_to(0.6));
+    frame(&mut runtime, t + ms(2_566));
+    check_sizes(&sizes, &[0.6]);
+
+    let mut animated = controller
+        .animate_to_with_curve(1., ms(400), Curves::LINEAR)
+        .unwrap();
+    for step in 1..=4 {
+        animated.tick(ms(100));
+        frame(&mut runtime, t + ms(2_566 + step * 100));
+    }
+    check_sizes(&sizes, &[0.7, 0.8, 0.9, 1.]);
+
+    assert!(actuator.reset());
+    frame(&mut runtime, t + ms(2_982));
+    check_sizes(&sizes, &[0.5]);
+}
+
+#[test]
+fn the_same_size_listener_survives_reconfiguration_but_ignores_unchanged_extent() {
+    let controller = DraggableScrollableController::new();
+    let (sizes, _keep_alive) = listen_to_sizes(&controller);
+    let scene = |min, initial| {
+        with_direction(sheet(min, 1., initial, false, None).with_controller(controller.clone()))
+    };
+    let mut runtime = Runtime::new(scene(0.25, 0.5)).unwrap();
+    let t = Instant::now();
+    let ms = Duration::from_millis;
+    frame(&mut runtime, t);
+    let root = runtime.tree().root().unwrap();
+    check_sizes(&sizes, &[]);
+
+    let row = bounds(&runtime, Key::Value(FIRST_ROW + 1));
+    drag(
+        &mut runtime,
+        t + ms(10),
+        Offset::new(20., row.origin.y + 12.5),
+        60.,
+    );
+    check_sizes(&sizes, &[0.4]);
+    runtime.schedule_update(root, scene(0.1, 0.5)).unwrap();
+    frame(&mut runtime, t + ms(1_042));
+    check_sizes(&sizes, &[]);
+
+    let row = bounds(&runtime, Key::Value(FIRST_ROW + 1));
+    drag(
+        &mut runtime,
+        t + ms(1_052),
+        Offset::new(20., row.origin.y + 12.5),
+        60.,
+    );
+    check_sizes(&sizes, &[0.3]);
+    runtime
+        .run_frame_at(Constraints::tight(Size::new(800., 640.)), t + ms(2_100))
+        .unwrap();
+    assert!((controller.pixels().unwrap() - 192.).abs() < 0.001);
+    check_sizes(&sizes, &[]);
+}
+
+#[test]
+fn changing_the_initial_or_minimum_extent_notifies_when_it_changes_the_live_fraction() {
+    let controller = DraggableScrollableController::new();
+    let (sizes, _keep_alive) = listen_to_sizes(&controller);
+    let scene = |min, initial| {
+        with_direction(sheet(min, 1., initial, false, None).with_controller(controller.clone()))
+    };
+    let mut runtime = Runtime::new(scene(0.25, 0.5)).unwrap();
+    let t = Instant::now();
+    let ms = Duration::from_millis;
+    frame(&mut runtime, t);
+    let root = runtime.tree().root().unwrap();
+    check_sizes(&sizes, &[]);
+    runtime.schedule_update(root, scene(0.25, 0.6)).unwrap();
+    frame(&mut runtime, t + ms(16));
+    check_sizes(&sizes, &[0.6]);
+
+    let row = bounds(&runtime, Key::Value(FIRST_ROW + 1));
+    drag(
+        &mut runtime,
+        t + ms(26),
+        Offset::new(20., row.origin.y + 12.5),
+        180.,
+    );
+    check_sizes(&sizes, &[0.3]);
+    runtime.schedule_update(root, scene(0.4, 0.6)).unwrap();
+    frame(&mut runtime, t + ms(1_062));
+    check_sizes(&sizes, &[0.4]);
+}
