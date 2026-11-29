@@ -144,3 +144,21 @@ size events. A pending animation from the previous controller becomes
 interrupted, and unmounting the sheet similarly interrupts the new
 pending driver. All 20 focused runtime checks passed. This covers the
 number of child builds, not a CPU or GPU throughput comparison.
+
+## Authored regression: leaving a reset actuator
+
+A pinned Flutter probe moves a globally keyed sheet from actuator A
+to a sibling with no actuator, then into actuator B. Both actuator
+scopes stay mounted. The sheet and its list retain their identity,
+0.80 extent, and 100 px offset when A broadcasts. After entering B,
+only B can restore 0.50 and zero offset. The native reproduction
+initially reset to 0.50 from A even after the move. Retained layout now
+clears the old subscription when there is no current actuator and
+does not resubscribe when the scope has not changed.
+
+The authored Flutter probe, 21 mounted native runtime tests, and 44
+widget tests passed. Flutter's mounted inherited notifier can
+acknowledge a broadcast even if no descendant changes; the Incular
+actuator's existing return value still reports a state change, not
+broadcast acknowledgement. This comparison checks actual geometry
+and consumes no original registration credit.

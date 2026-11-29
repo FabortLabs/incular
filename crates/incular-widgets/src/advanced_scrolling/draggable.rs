@@ -361,6 +361,16 @@ impl DraggableScrollableActuator {
 
     /// Attaches a sheet to this actuator.
     pub fn attach(&self, sheet: &DraggableScrollableState) {
+        if sheet
+            .state
+            .borrow()
+            .actuator_subscription
+            .as_ref()
+            .and_then(|subscription| subscription.state.upgrade())
+            .is_some_and(|current| Rc::ptr_eq(&current, &self.state))
+        {
+            return;
+        }
         let weak_sheet = Rc::downgrade(&sheet.state);
         let listener: ActuatorListener = Rc::new(move || {
             weak_sheet.upgrade().is_some_and(|state| {
@@ -1170,6 +1180,17 @@ impl DraggableScrollableState {
     /// Binds this sheet to an actuator reset channel.
     pub fn attach_actuator(&self, actuator: &DraggableScrollableActuator) {
         actuator.attach(self);
+    }
+
+    /// Moves the retained sheet to the currently inherited reset scope,
+    /// including moves to a branch that does not have an actuator.
+    pub(crate) fn bind_actuator(&self, actuator: Option<&DraggableScrollableActuator>) {
+        if let Some(actuator) = actuator {
+            self.attach_actuator(actuator);
+        } else {
+            let former = self.state.borrow_mut().actuator_subscription.take();
+            drop(former);
+        }
     }
 
     /// Begins a cancelable activity and returns its generation token.

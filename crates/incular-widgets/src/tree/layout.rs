@@ -698,9 +698,7 @@ impl WidgetTree {
                 };
                 state.set_parent_height(viewport_size.height);
                 state.set_parent_controllers(self.ancestor_scroll_controllers(element_id));
-                if let Some(actuator) = self.nearest_draggable_actuator(element_id) {
-                    state.attach_actuator(&actuator);
-                }
+                state.bind_actuator(self.nearest_draggable_actuator(element_id).as_ref());
             }
             RenderKind::TwoDimensionalScrollView { .. }
             | RenderKind::TwoDimensionalViewport { .. } => {

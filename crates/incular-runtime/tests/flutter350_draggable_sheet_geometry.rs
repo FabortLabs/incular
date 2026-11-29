@@ -1049,3 +1049,82 @@ fn tapping_a_controller_swap_rebinds_updates_and_invalidates_old_animations() {
         }
     }
 }
+
+#[test]
+fn a_retained_sheet_stops_obeying_the_actuator_it_moved_out_of() {
+    use incular_widgets::internal::GlobalKey;
+    use incular_widgets::{ClipRect, DraggableScrollableActuator};
+
+    let controller = DraggableScrollableController::new();
+    let a = DraggableScrollableActuator::new();
+    let b = DraggableScrollableActuator::new();
+    let key = Key::Global(GlobalKey::new());
+    let inner = Rc::new(RefCell::new(None::<incular_scroll::ScrollController>));
+    let scene = |location| {
+        let sheet = || {
+            let seen = inner.clone();
+            let sheet = DraggableScrollableSheet::new(move |scroll| {
+                *seen.borrow_mut() = Some(scroll.clone());
+                ListView::builder(100, |_| Widget::box_(Size::new(800., 50.), Color::WHITE))
+                    .controller(scroll.clone())
+                    .item_extent(50.)
+                    .into()
+            })
+            .with_controller(controller.clone());
+            Widget::from(sheet).with_key(key.clone())
+        };
+        let panel = |place| {
+            ClipRect::new(if location == place {
+                sheet()
+            } else {
+                Widget::box_(Size::ZERO, Color::TRANSPARENT)
+            })
+        };
+        with_direction(Stack::new([
+            a.clone().with_child(panel(0)),
+            Widget::from(panel(1)),
+            b.clone().with_child(panel(2)),
+        ]))
+    };
+    let mut runtime = Runtime::new(scene(0)).unwrap();
+    let t = Instant::now();
+    let ms = Duration::from_millis;
+    frame(&mut runtime, t);
+    let root = runtime.tree().root().unwrap();
+    let element = runtime.tree().element_with_key(&key).unwrap();
+    let inner = || inner.borrow().as_ref().unwrap().clone();
+    assert!(controller.jump_to(0.7));
+    frame(&mut runtime, t + ms(16));
+    assert!(inner().jump_to(100.));
+    frame(&mut runtime, t + ms(32));
+
+    runtime.schedule_update(root, scene(1)).unwrap();
+    frame(&mut runtime, t + ms(48));
+    assert_eq!(runtime.tree().element_with_key(&key), Some(element));
+    assert_eq!(controller.size(), Some(0.7));
+    assert_eq!(inner().offset(), 100.);
+    assert!(controller.jump_to(0.8));
+    frame(&mut runtime, t + ms(64));
+    let changed_by_previous_scope = a.reset();
+    frame(&mut runtime, t + ms(80));
+    assert_eq!(controller.size(), Some(0.8));
+    assert_eq!(inner().offset(), 100.);
+    assert!(!changed_by_previous_scope);
+
+    runtime.schedule_update(root, scene(2)).unwrap();
+    frame(&mut runtime, t + ms(96));
+    assert_eq!(runtime.tree().element_with_key(&key), Some(element));
+    assert_eq!(controller.size(), Some(0.8));
+    assert_eq!(inner().offset(), 100.);
+    assert!(!a.reset());
+    frame(&mut runtime, t + ms(112));
+    assert_eq!(controller.size(), Some(0.8));
+    assert_eq!(inner().offset(), 100.);
+    assert!(b.reset());
+    frame(&mut runtime, t + ms(128));
+    assert_eq!(controller.size(), Some(0.5));
+    assert_eq!(inner().offset(), 0.);
+    // The Rust API reports whether something changed, independently of
+    // Flutter's scope-notifier acknowledgement.
+    assert!(!b.reset());
+}
