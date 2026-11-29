@@ -396,6 +396,15 @@ impl WidgetTree {
                         dimension: "width",
                     });
                 }
+                let handwriting_anchor = self
+                    .text_field_state_live(id)
+                    .handwriting_placeholder_from_end
+                    .filter(|_| {
+                        !obscure_text
+                            && self
+                                .element_for_render(id)
+                                .is_some_and(|element| self.flutter_handwriting_eligible(element))
+                    });
                 let paragraphs = paragraph_layout && multiline && max_lines.is_none();
                 // Flutter `buildTextSpan`: an obscured field shows bullets, so
                 // spell check styling never reaches it.
@@ -429,7 +438,24 @@ impl WidgetTree {
                         let _external_call = tree
                             .recursion_diagnostics
                             .external_text_call("TextEngine::layout_with_options", display);
-                        if paragraphs {
+                        let handwriting = handwriting_anchor.and_then(|remaining| {
+                            let units = display.encode_utf16().count().checked_sub(remaining)?;
+                            Some(incular_text::byte_offset_at_utf16_boundary(display, units))
+                        });
+                        if let Some(at) = handwriting {
+                            let sizes = if multiline && width.is_finite() {
+                                &[Size::ZERO, Size::new(width, 0.)][..]
+                            } else {
+                                &[Size::new(100., 0.)][..]
+                            };
+                            let layout = tree
+                                .text_engine
+                                .get_mut()
+                                .layout_with_transient_placeholders(
+                                    display, style, options, at, sizes,
+                                );
+                            (layout.metrics, Some(layout), None)
+                        } else if paragraphs {
                             let document = tree
                                 .text_engine
                                 .get_mut()

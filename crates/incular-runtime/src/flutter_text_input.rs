@@ -141,6 +141,12 @@ pub enum FlutterTextInputFloatingCursorError {
     Position(#[from] incular_platform::FlutterFloatingCursorPointError),
 }
 
+#[derive(Debug, thiserror::Error)]
+enum FlutterHandwritingPlaceholderError {
+    #[error("expected a client ID and, for insertion, two finite dimensions")]
+    InvalidArguments,
+}
+
 fn sender_matches(sender: &Value, client: TextInputClientId) -> Option<bool> {
     if let Some(id) = sender.as_u64() {
         Some(id == client.get())
@@ -504,6 +510,12 @@ impl crate::Runtime {
             "TextInputClient.updateFloatingCursor" => {
                 method_result(self.handle_flutter_floating_cursor_method(call), unit)
             }
+            "TextInputClient.insertTextPlaceholder" | "TextInputClient.removeTextPlaceholder" => {
+                method_result(
+                    self.handle_flutter_handwriting_placeholder_method(call),
+                    unit,
+                )
+            }
             "TextInputClient.performAction" => {
                 method_result(self.handle_flutter_keyboard_content_method(call), unit)
             }
@@ -663,6 +675,39 @@ impl crate::Runtime {
             return Ok(Some(false));
         }
         Ok(Some(self.show_flutter_editor_toolbar()))
+    }
+
+    fn handle_flutter_handwriting_placeholder_method(
+        &mut self,
+        call: &MethodCall<Value>,
+    ) -> Result<Option<bool>, FlutterHandwritingPlaceholderError> {
+        use FlutterHandwritingPlaceholderError::InvalidArguments;
+        let Some(active) = self.active_flutter_editable_client() else {
+            return Ok(Some(false));
+        };
+        let args = call.arguments.as_array().ok_or(InvalidArguments)?;
+        let sender = args.first().ok_or(InvalidArguments)?;
+        if !sender_matches(sender, active).ok_or(InvalidArguments)? {
+            return Ok(Some(false));
+        }
+        let insert = call.method == "TextInputClient.insertTextPlaceholder";
+        if insert
+            && ![1, 2].into_iter().all(|index| {
+                args.get(index)
+                    .and_then(Value::as_f64)
+                    .is_some_and(f64::is_finite)
+            })
+        {
+            return Err(InvalidArguments);
+        }
+        let changed = self.supports_native_handwriting_placeholder()
+            && self.focused_element().is_some_and(|field| {
+                self.tree.set_editable_handwriting_placeholder(field, insert)
+            });
+        if changed {
+            self.request_frame();
+        }
+        Ok(Some(changed))
     }
 
     /// Receives Flutter's keyboard floating-cursor gesture for the current

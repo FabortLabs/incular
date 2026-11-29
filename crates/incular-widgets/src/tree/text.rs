@@ -2,6 +2,7 @@
 
 use super::*;
 use super::selection_order::{ScreenSelectable, sort_in_screen_order};
+use crate::render_object::FieldLayout;
 use crate::selection::{
     SelectedContentRange, SelectionGeometry, SelectionHandleType, SelectionPoint, SelectionStatus,
     TextSelectionPoint,
@@ -540,7 +541,7 @@ impl WidgetTree {
         let node = self.render_live_mut(render, "retained render must remain live");
         let mut repaint = false;
         let mut changed_editor_focus = false;
-        let mut editor_composition_changed = false;
+        let mut editor_geometry_changed = false;
         if let Some(button) = node.button_state_mut() {
             let changed = button.focused != focused;
             button.focused = focused;
@@ -574,11 +575,12 @@ impl WidgetTree {
             state.cursor_frame = CursorFrame::Unmanaged;
             if !focused {
                 state.autocorrection_prompt = None;
+                editor_geometry_changed = state.handwriting_placeholder_from_end.take().is_some();
             }
             repaint = true;
             changed_editor_focus = true;
             if let RenderKind::TextField(field) = node.object.kind() {
-                editor_composition_changed = !field.read_only
+                editor_geometry_changed |= !field.read_only
                     && !field.obscure_text
                     && (field.controller.with_value(|value| value.composing.is_some())
                         || field.controller.preedit().is_some());
@@ -602,7 +604,7 @@ impl WidgetTree {
         if changed_editor_focus {
             self.set_editor_sliver_keep_alive(id, focused);
         }
-        if editor_composition_changed {
+        if editor_geometry_changed {
             self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
         } else if repaint {
             self.mark_render_paint(render);
@@ -4243,7 +4245,64 @@ impl WidgetTree {
         ))
     }
 
-    fn flutter_handwriting_eligible(&self, id: ElementId) -> bool {
+    /// Changes a temporary Scribble layout slot without modifying controller
+    /// text, selection, semantics or undo state. Its distance from the end is
+    /// stored in UTF-16, like the attached platform text client.
+    #[doc(hidden)]
+    pub fn set_editable_handwriting_placeholder(&mut self, id: ElementId, insert: bool) -> bool {
+        let Some(render) = self.render_id(id) else {
+            return false;
+        };
+        let anchor = if insert {
+            if !self.flutter_handwriting_eligible(id) {
+                return false;
+            }
+            let Some(controller) = self.text_controller(id) else {
+                return false;
+            };
+            let Some(selection) = controller.selection_if_set() else {
+                return false;
+            };
+            let Some(trailing) = controller.with_value(|value| {
+                value
+                    .text
+                    .get(selection.end()..)
+                    .map(|suffix| suffix.encode_utf16().count())
+            }) else {
+                return false;
+            };
+            Some(trailing)
+        } else {
+            None
+        };
+        let Some(state) = self
+            .renders
+            .get_mut(render.0)
+            .and_then(|node| node.text_field_state_mut())
+        else {
+            return false;
+        };
+        if state.handwriting_placeholder_from_end == anchor {
+            return false;
+        }
+        state.handwriting_placeholder_from_end = anchor;
+        self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
+        true
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn editable_handwriting_placeholder_boxes(
+        &self,
+        id: ElementId,
+    ) -> Option<&[incular_text::TextPlaceholderBox]> {
+        let render = self.render_id(id)?;
+        let node = self.renders.get(render.0)?;
+        let layout = node.text_field_state()?.text.layout.as_ref()?;
+        Some(&layout.placeholders)
+    }
+
+    pub(super) fn flutter_handwriting_eligible(&self, id: ElementId) -> bool {
         self.elements.get(id.0).is_some_and(|element| {
             matches!(element.widget.kind(), WidgetKind::TextField(spec)
                 if spec.enabled && !spec.read_only && spec.stylus_handwriting_enabled)
@@ -5060,7 +5119,7 @@ pub(super) fn caret_geometry(
 /// An empty editor's placeholder must not decide the Start/End caret edge.
 /// Flutter TextPainter resolves the empty paragraph against textDirection.
 pub(super) fn text_field_caret_geometry(
-    layout: &dyn TextGeometry,
+    layout: &FieldLayout,
     byte: usize,
     affinity: incular_text::TextAffinity,
     text_is_empty: bool,
@@ -5071,7 +5130,21 @@ pub(super) fn text_field_caret_geometry(
         byte,
         field.obscure_text.then_some(field.obscuring_character),
     );
-    let (mut x, y, height) = caret_geometry(layout, byte, affinity);
+    let (mut x, y, height) = if let FieldLayout::Whole(whole) = layout
+        && let Some(slot) = whole
+            .placeholders
+            .iter()
+            .filter(|slot| slot.index == byte)
+            .max_by_key(|slot| slot.id)
+    {
+        (
+            slot.rect.origin.x,
+            slot.line as f32 * layout.metrics().line_height,
+            layout.metrics().line_height,
+        )
+    } else {
+        caret_geometry(layout, byte, affinity)
+    };
     if text_is_empty
         && field.controller.preedit().is_none()
         && matches!(field.text_align, TextAlign::Start | TextAlign::End)

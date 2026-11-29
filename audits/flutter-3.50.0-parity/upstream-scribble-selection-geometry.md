@@ -105,3 +105,19 @@ leaked Parley's empty-glyph sentinel into the caret range. Six focused
 text-engine cases passed. This paragraph-level comparison does not cover
 right-to-left whitespace, host presentation, or physical Apple Pencil
 input, and on its own does not raise the paired upstream count.
+
+## Mounted handwriting placeholders
+
+The pinned iOS registrations at `widgets/editable_text_scribble_test.dart:327`
+and `:410` and the two authored geometry probes passed. Flutter's real
+insert and remove method calls now reach the attached Incular editor
+through its installed text-input binding. Single-line and multiline
+editors reserve the same one or two temporary inline boxes. The retained
+geometry agrees with Flutter's exact caret, hanging space, and first
+suffix glyph bounds, including the multiline caret at (0, 13) and
+suffix at (0, 28). Removing the slot restores the original bounds.
+The controller text, selection and composing state remain unchanged.
+The opt-out and a stale client are no-ops. Sixteen focused runtime tests
+passed, including existing caret paint, Scribble rectangle, and input
+connection cases. This does not exercise Apple Pencil/UIKit hardware or
+claim the separate emoji-fallback width in :496.

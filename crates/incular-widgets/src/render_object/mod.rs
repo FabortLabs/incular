@@ -250,6 +250,7 @@ pub(crate) struct RenderTextFieldState {
     pub(crate) focused: bool,
     pub(crate) cursor_frame: CursorFrame,
     pub(crate) floating_cursor: Option<FloatingCaretPaint>,
+    pub(crate) handwriting_placeholder_from_end: Option<usize>,
     pub(crate) autocorrection_prompt: Option<(incular_text::TextEditingController, u64, incular_text::TextRange)>,
     /// The editing value (content revision and selection), focus and size
     /// whose caret the scroll offsets last revealed. Like Flutter's

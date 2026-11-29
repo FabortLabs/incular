@@ -2033,6 +2033,10 @@ impl Runtime {
         );
     }
 
+    pub(crate) fn supports_native_handwriting_placeholder(&self) -> bool {
+        !cfg!(target_arch = "wasm32") && self.text_target_platform == TargetPlatform::Ios
+    }
+
     fn configure_text_platform(&mut self, shortcuts: TextShortcutPlatform, target: TargetPlatform) {
         use incular_platform::autofill::AutofillKeyboardPlatform;
         self.text_shortcut_platform = shortcuts;
