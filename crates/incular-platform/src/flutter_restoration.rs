@@ -10,6 +10,9 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
+use crate::flutter_restoration_session::{
+    FlutterRestorationBucketHandle, FlutterRestorationSession,
+};
 use crate::message_codecs::{
     MessageCodecError, MessageValue, MethodCall, MethodCodecError, StandardMessageCodec,
     StandardMethodCodec,
@@ -83,7 +86,12 @@ fn string_map(
         .collect()
 }
 
-type Root = Option<Rc<FlutterRestorationBucket>>;
+struct PublishedRoot {
+    snapshot: Rc<FlutterRestorationBucket>,
+    writable: FlutterRestorationSession,
+}
+
+type Root = Option<Rc<PublishedRoot>>;
 
 #[derive(Default)]
 struct PendingRoot {
@@ -108,12 +116,25 @@ impl FlutterRestorationRoot {
     pub fn shares_completion_with(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.pending, &other.pending)
     }
+
+    /// Views the same completion as a stable, writable bucket handle.
+    #[must_use]
+    pub fn into_writable(self) -> FlutterRestorationWritableRoot {
+        FlutterRestorationWritableRoot(self)
+    }
 }
 
 impl Future for FlutterRestorationRoot {
     type Output = Option<Rc<FlutterRestorationBucket>>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        self.poll_root(cx)
+            .map(|value| value.map(|root| root.snapshot.clone()))
+    }
+}
+
+impl FlutterRestorationRoot {
+    fn poll_root(&self, cx: &mut Context<'_>) -> Poll<Root> {
         if let Some(value) = self.pending.value.borrow().as_ref() {
             return Poll::Ready(value.clone());
         }
@@ -122,6 +143,26 @@ impl Future for FlutterRestorationRoot {
             waiters.push(cx.waker().clone());
         }
         Poll::Pending
+    }
+}
+
+/// A writable view of the channel's shared root completion.
+pub struct FlutterRestorationWritableRoot(FlutterRestorationRoot);
+
+impl FlutterRestorationWritableRoot {
+    #[must_use]
+    pub fn shares_completion_with(&self, other: &Self) -> bool {
+        self.0.shares_completion_with(&other.0)
+    }
+}
+
+impl Future for FlutterRestorationWritableRoot {
+    type Output = Option<FlutterRestorationBucketHandle>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        self.0
+            .poll_root(cx)
+            .map(|value| value.map(|root| root.writable.root()))
     }
 }
 
@@ -198,6 +239,21 @@ impl FlutterRestorationChannel {
         }
     }
 
+    /// Reads the live root using the same get command and shared completion
+    /// as the read-only snapshot API, without issuing a second request.
+    pub fn writable_root_bucket(
+        &self,
+    ) -> Result<
+        (
+            FlutterRestorationWritableRoot,
+            Option<FlutterRestorationGet>,
+        ),
+        FlutterRestorationError,
+    > {
+        let (root, get) = self.root_bucket()?;
+        Ok((root.into_writable(), get))
+    }
+
     /// A push supersedes the active get. Foreign and stale replies do
     /// not change the root or wake any listeners.
     pub fn complete_get(
@@ -257,19 +313,30 @@ impl FlutterRestorationChannel {
         let old = self.state.replace(RootState::Ready(root.clone()));
         self.replacing
             .set(matches!(old, RootState::Ready(_)) && root.is_some());
-        let old_had_root = matches!(&old, RootState::Ready(Some(_)));
-        let waiters = match old {
-            RootState::Pending(pending) => pending.complete(root.clone()),
-            _ => Vec::new(),
+        let (previous, waiters) = match old {
+            RootState::Pending(pending) => (None, pending.complete(root.clone())),
+            RootState::Ready(previous) => (previous, Vec::new()),
+            RootState::Unrequested => (None, Vec::new()),
         };
-        if root.is_some() || old_had_root {
+        if root.is_some() || previous.is_some() {
             let listeners = self.listeners.borrow().clone();
             for listener in listeners {
                 listener();
             }
         }
+        if let Some(previous) = previous {
+            previous.writable.retire();
+        }
         for waiter in waiters {
             waiter.wake();
+        }
+    }
+}
+
+impl Drop for FlutterRestorationChannel {
+    fn drop(&mut self) {
+        if let RootState::Ready(Some(current)) = self.state.get_mut() {
+            current.writable.retire();
         }
     }
 }
@@ -304,7 +371,11 @@ fn decode_update(update: MessageValue) -> Result<Root, FlutterRestorationError> 
                 },
                 None => FlutterRestorationBucket::default(),
             };
-            Ok(Some(Rc::new(root)))
+            let writable = FlutterRestorationSession::new(Some(&root), None);
+            Ok(Some(Rc::new(PublishedRoot {
+                snapshot: Rc::new(root),
+                writable,
+            })))
         }
         _ => Err(FlutterRestorationError::InvalidUpdate),
     }

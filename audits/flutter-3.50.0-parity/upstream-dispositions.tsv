@@ -5385,10 +5385,10 @@ packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1979	cut non app
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1995	cut apple	partial-mismatch	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2008	paste non apple	partial-mismatch	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2022	paste apple	partial-mismatch	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
-packages/flutter/test/services/restoration_test.dart	24	root bucket retrieval	partial-match	upstream-restoration-root-channel.md#root-retrieval-and-replacement
+packages/flutter/test/services/restoration_test.dart	24	root bucket retrieval	paired-match	upstream-restoration-root-channel.md#root-retrieval-and-replacement
 packages/flutter/test/services/restoration_test.dart	78	root bucket received from engine before retrieval	paired-match	upstream-restoration-root-channel.md#engine-push-and-disabled-restoration
 packages/flutter/test/services/restoration_test.dart	100	root bucket received while engine retrieval is pending	paired-match	upstream-restoration-root-channel.md#engine-push-and-disabled-restoration
-packages/flutter/test/services/restoration_test.dart	135	root bucket is properly replaced when new data is available	partial-match	upstream-restoration-root-channel.md#root-retrieval-and-replacement
+packages/flutter/test/services/restoration_test.dart	135	root bucket is properly replaced when new data is available	paired-match	upstream-restoration-root-channel.md#root-retrieval-and-replacement
 packages/flutter/test/services/restoration_test.dart	183	returns null as root bucket when restoration is disabled	paired-match	upstream-restoration-root-channel.md#engine-push-and-disabled-restoration
 packages/flutter/test/services/restoration_bucket_test.dart	394	rename to used id throws if id is not given up	paired-match	upstream-restoration-bucket-moves.md
 packages/flutter/test/services/restoration_bucket_test.dart	412	rename to used id does not throw if id is given up	paired-match	upstream-restoration-bucket-moves.md

@@ -109,7 +109,7 @@ pub use capabilities::{
 pub use clipboard_channel::{ClipboardChannelError, FlutterClipboardCodec};
 pub use flutter_restoration::{
     FlutterRestorationBucket, FlutterRestorationChannel, FlutterRestorationError,
-    FlutterRestorationGet, FlutterRestorationRoot,
+    FlutterRestorationGet, FlutterRestorationRoot, FlutterRestorationWritableRoot,
 };
 pub use flutter_restoration_session::{
     FlutterRestorationBucketError, FlutterRestorationBucketHandle, FlutterRestorationDebugOwner,

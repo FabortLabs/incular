@@ -28,12 +28,18 @@ an enabled but empty bucket.
 :24 has the one get, shared pending completion, synchronous subsequent
 reads, and correct root and child values. :135 has a distinct new root,
 synchronous lookup inside the listener, and the new root's correct
-values and children. These remain partial: the decoded bucket is
-an immutable snapshot and has no writable child claim or disposal yet.
+values and children. Both cases now use writable handles from the actual
+engine completion. A loaded child is claimed from each live tree. The
+previous root remains available inside the change notification, then
+retires and detaches its child. The old child can still be disposed
+without disrupting either the new root or previously returned read-only
+snapshots.
 The channel exposes the replacement marker and a frame acknowledgment
 for hosts, but this does not pair the separate host-frame test.
 
-Seven focused Rust restoration checks and five adjacent clipboard
-channel checks passed. The binding does not install a platform host
+The two pinned root cases were repeated after adding the writable
+completion. All ten focused channel checks and nineteen writable bucket
+checks passed. The initial channel slice also ran five adjacent clipboard
+channel checks. The binding does not install a platform host
 automatically; it gives that host the request and processes its
 eventual binary reply or push.

@@ -124,6 +124,13 @@ impl FlutterRestorationSession {
         self.0.dirty.get()
     }
 
+    pub(crate) fn retire(&self) {
+        // Existing child owners remain usable but are detached; only the
+        // channel-owned root is disposed when the engine replaces its tree.
+        let _ = self.root().dispose();
+        self.0.dirty.set(false);
+    }
+
     /// Reads the attached raw bucket graph. A competing claim remains private
     /// until the incumbent releases that address.
     pub fn raw_data(&self) -> Result<MessageValue, FlutterRestorationBucketError> {
@@ -215,6 +222,11 @@ pub struct FlutterRestorationBucketHandle {
 }
 
 impl FlutterRestorationBucketHandle {
+    #[must_use]
+    pub fn is_same_bucket(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.node, &other.node)
+    }
+
     pub fn restoration_id(&self) -> Result<String, FlutterRestorationBucketError> {
         let node = self.node.borrow();
         node.check()?;

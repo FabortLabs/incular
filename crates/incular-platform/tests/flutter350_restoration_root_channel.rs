@@ -10,7 +10,8 @@ use incular_platform::message_codecs::{
     MessageValue as V, MethodCall, StandardMessageCodec, StandardMethodCodec,
 };
 use incular_platform::{
-    FlutterRestorationBucket, FlutterRestorationChannel, FlutterRestorationRoot,
+    FlutterRestorationBucket, FlutterRestorationBucketError, FlutterRestorationBucketHandle,
+    FlutterRestorationChannel, FlutterRestorationRoot, FlutterRestorationWritableRoot,
 };
 
 fn map(pairs: impl IntoIterator<Item = (&'static str, V)>) -> V {
@@ -255,4 +256,131 @@ fn missing_optional_get_is_disabled_but_an_enabled_empty_snapshot_has_a_root() {
         map([("enabled", V::Bool(true)), ("data", V::Bytes(vec![0]))]),
     );
     assert!(ready(&channel).unwrap().child("child1").is_none());
+}
+
+fn poll_writable(
+    root: &mut FlutterRestorationWritableRoot,
+) -> Poll<Option<FlutterRestorationBucketHandle>> {
+    pin!(root).poll(&mut Context::from_waker(Waker::noop()))
+}
+
+fn writable_ready(channel: &FlutterRestorationChannel) -> Option<FlutterRestorationBucketHandle> {
+    let (mut root, request) = channel.writable_root_bucket().unwrap();
+    assert!(request.is_none());
+    match poll_writable(&mut root) {
+        Poll::Ready(value) => value,
+        Poll::Pending => panic!("a known writable root resolves synchronously"),
+    }
+}
+
+#[test]
+fn a_shared_writable_get_claims_loaded_children_from_the_same_live_root() {
+    let channel = FlutterRestorationChannel::default();
+    let (mut first, request) = channel.writable_root_bucket().unwrap();
+    let request = request.unwrap();
+    let actual = StandardMethodCodec::decode_method_call(request.payload()).unwrap();
+    assert_eq!(actual.method, "get");
+    let (mut second, no_get) = channel.writable_root_bucket().unwrap();
+    assert!(no_get.is_none());
+    assert!(first.shares_completion_with(&second));
+    assert!(poll_writable(&mut first).is_pending());
+    assert!(poll_writable(&mut second).is_pending());
+    let (mut snapshot, no_get) = channel.root_bucket().unwrap();
+    assert!(no_get.is_none());
+    assert!(read(&mut snapshot).is_pending());
+
+    let encoded =
+        StandardMethodCodec::encode_success_envelope(&update(true, Some(data_one()))).unwrap();
+    assert!(channel.complete_get(&request, Some(&encoded)).unwrap());
+    let Poll::Ready(Some(first)) = poll_writable(&mut first) else {
+        panic!("writable completion did not resolve");
+    };
+    let Poll::Ready(Some(second)) = poll_writable(&mut second) else {
+        panic!("shared completion did not resolve");
+    };
+    assert!(first.is_same_bucket(&second));
+    assert!(first.is_same_bucket(&writable_ready(&channel).unwrap()));
+    assert!(matches!(read(&mut snapshot), Poll::Ready(Some(_))));
+    assert_eq!(first.read("value1").unwrap(), Some(V::Int(10)));
+    assert_eq!(
+        first.read("value2").unwrap(),
+        Some(V::String("Hello".into()))
+    );
+    let child = first.claim_child("child1", None).unwrap();
+    assert_eq!(child.read("another value").unwrap(), Some(V::Int(22)));
+    child.dispose().unwrap();
+}
+
+#[test]
+fn replacing_a_root_notifies_with_the_new_live_root_before_retiring_the_old_one() {
+    let channel = Rc::new(FlutterRestorationChannel::default());
+    let (mut waiting, request) = channel.writable_root_bucket().unwrap();
+    let encoded =
+        StandardMethodCodec::encode_success_envelope(&update(true, Some(data_one()))).unwrap();
+    assert!(
+        channel
+            .complete_get(&request.unwrap(), Some(&encoded))
+            .unwrap()
+    );
+    let Poll::Ready(Some(old)) = poll_writable(&mut waiting) else {
+        panic!("first writable root");
+    };
+    assert_eq!(old.read("value1").unwrap(), Some(V::Int(10)));
+    let old_child = old.claim_child("child1", None).unwrap();
+    assert_eq!(old_child.read("another value").unwrap(), Some(V::Int(22)));
+
+    let observed = Rc::new(RefCell::new(None));
+    channel.on_root_changed({
+        let channel = Rc::downgrade(&channel);
+        let old = old.clone();
+        let observed = observed.clone();
+        move || {
+            assert_eq!(old.read("value1").unwrap(), Some(V::Int(10)));
+            *observed.borrow_mut() = writable_ready(&channel.upgrade().unwrap());
+        }
+    });
+    push(&channel, update(true, Some(data_two())));
+    let new = observed.borrow().clone().unwrap();
+    assert!(!old.is_same_bucket(&new));
+    assert!(new.is_same_bucket(&writable_ready(&channel).unwrap()));
+    assert!(matches!(
+        old.read("value1"),
+        Err(FlutterRestorationBucketError::Disposed(id)) if id == "root"
+    ));
+    old_child.dispose().unwrap();
+
+    assert_eq!(new.read("foo").unwrap(), Some(V::Int(33)));
+    assert_eq!(new.read("value1").unwrap(), None);
+    let new_child = new.claim_child("childFoo", None).unwrap();
+    assert_eq!(
+        new_child.read("bar").unwrap(),
+        Some(V::String("Hello".into()))
+    );
+    new_child.dispose().unwrap();
+}
+
+#[test]
+fn disabling_and_dropping_the_channel_retire_only_its_current_root() {
+    let channel = FlutterRestorationChannel::default();
+    push(&channel, update(true, Some(data_one())));
+    let first = writable_ready(&channel).unwrap();
+    let first_child = first.claim_child("child1", None).unwrap();
+    let immutable = ready(&channel).unwrap();
+    push(&channel, update(false, None));
+    assert!(writable_ready(&channel).is_none());
+    assert!(matches!(
+        first.read("value1"),
+        Err(FlutterRestorationBucketError::Disposed(_))
+    ));
+    assert_eq!(first_child.read("another value").unwrap(), Some(V::Int(22)));
+    assert_eq!(immutable.read("value1"), Some(&V::Int(10)));
+
+    push(&channel, update(true, Some(data_two())));
+    let current = writable_ready(&channel).unwrap();
+    drop(channel);
+    assert!(matches!(
+        current.read("foo"),
+        Err(FlutterRestorationBucketError::Disposed(_))
+    ));
+    first_child.dispose().unwrap();
 }
