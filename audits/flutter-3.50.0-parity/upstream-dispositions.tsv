@@ -5591,4 +5591,4 @@ packages/flutter/test/widgets/binding_deferred_first_frame_test.dart	53	Two widg
 packages/flutter/test/widgets/scrollable_animations_test.dart	11	Does not animate if already at target position	paired-match	upstream-scrollable-animations.md#immediate-and-driven-targets
 packages/flutter/test/widgets/scrollable_animations_test.dart	39	Does not animate if already at target position within tolerance	paired-match	upstream-scrollable-animations.md#immediate-and-driven-targets
 packages/flutter/test/widgets/scrollable_animations_test.dart	73	Animates if going to a position outside of tolerance	paired-match	upstream-scrollable-animations.md#immediate-and-driven-targets
-packages/flutter/test/widgets/scrollable_animations_test.dart	108	HoldActivity can interrupt ScrollPosition.animateTo	partial-mismatch	upstream-scrollable-animations.md#reentrant-animation-still-open
+packages/flutter/test/widgets/scrollable_animations_test.dart	108	HoldActivity can interrupt ScrollPosition.animateTo	paired-match	upstream-scrollable-animations.md#reentrant-animation-and-touch-hold

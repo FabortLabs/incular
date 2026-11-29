@@ -17,12 +17,20 @@ scale change without an offset change, the exact boundary remaining
 animated, and cancelling an existing driven motion by targeting its
 current pixels.
 
-## Reentrant animation still open
+## Reentrant animation and touch hold
 
-Flutter :108 reaches 50 pixels after 500 ms and then 20 pixels after
-a touch holds the animation and drags back by 30. Incular's same
-notification listener queues a second request when the initial driven
-activity emits its start. The next frame restarts the drive at zero
-instead of reaching 50, before the interrupting touch can be compared.
-The native regression is executable with the ignored-test selector;
-the normal focused target excludes this known failure until it is fixed.
+Original :108 now pairs. The native listener requests the same driven
+scroll from each scroll notification. A 1-pixel initiating touch starts
+the drive, which reaches exactly 50 after 500 ms. A second touch holds
+the drive and moves back by 30; after the next 500-ms pump the controller
+is exactly at 20. Previously the second pending request restarted the
+drive on its next tick and left it at zero.
+
+A new driven request now takes ownership of the open notification
+bracket before the old driver retires. A replacement requested by a
+start listener inherits the same frame clock. A native control uses a
+different replacement target and observes one start and one end across
+multiple drives. The authored reference trace records the finer
+notification order through both touches; only the original offset and
+interruption assertions are credited here, not parity of that extra
+trace. Seventeen focused native tests passed.

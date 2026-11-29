@@ -107,7 +107,6 @@ fn contact(runtime: &mut Runtime, id: u64, phase: PointerPhase, y: f32, time: In
 }
 
 #[test]
-#[ignore = "known Flutter drift: reentrant notification restarts the drive before its first tick"]
 fn a_touch_hold_interrupts_an_animation_restarted_by_scroll_notifications() {
     let controller = ScrollController::new();
     let events = Rc::new(RefCell::new(Vec::new()));
@@ -195,4 +194,52 @@ fn animating_to_current_pixels_stops_an_existing_drive() {
     assert!(!controller.is_scrolling());
     frame(&mut runtime, now + Duration::from_millis(6016));
     assert_eq!(controller.offset(), current);
+}
+
+#[test]
+fn replacing_a_running_drive_does_not_end_and_restart_its_scroll_bracket() {
+    let controller = ScrollController::new();
+    let now = Instant::now();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut runtime = mount(list(&controller), now, 3.);
+    let _listener = controller.add_listener({
+        let events = events.clone();
+        let controller = controller.clone();
+        move |event| {
+            if event.kind != ScrollNotificationType::Metrics {
+                events.borrow_mut().push(event.kind);
+            }
+            if event.kind == ScrollNotificationType::Start {
+                controller.animate_to(200., Duration::from_secs(1), Curve::Linear);
+            }
+            false
+        }
+    });
+    controller.animate_to(100., Duration::from_secs(1), Curve::Linear);
+    frame(&mut runtime, now + Duration::from_millis(16));
+    frame(&mut runtime, now + Duration::from_millis(516));
+    assert_eq!(controller.offset(), 100.);
+    assert_eq!(
+        *events.borrow(),
+        [
+            ScrollNotificationType::Start,
+            ScrollNotificationType::Update
+        ]
+    );
+
+    controller.animate_to(300., Duration::from_secs(1), Curve::Linear);
+    frame(&mut runtime, now + Duration::from_millis(532));
+    frame(&mut runtime, now + Duration::from_millis(1032));
+    assert_eq!(controller.offset(), 200.);
+    assert_eq!(
+        *events.borrow(),
+        [
+            ScrollNotificationType::Start,
+            ScrollNotificationType::Update,
+            ScrollNotificationType::Update
+        ]
+    );
+    frame(&mut runtime, now + Duration::from_millis(1532));
+    assert_eq!(controller.offset(), 300.);
+    assert_eq!(events.borrow().last(), Some(&ScrollNotificationType::End));
 }
