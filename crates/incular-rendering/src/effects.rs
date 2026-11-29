@@ -992,6 +992,26 @@ pub enum BlurProfile {
     /// Hard rectangular coverage whose normal or solid shadow may use the
     /// analytic rectangular mask instead of raster convolution.
     RectangleMask,
+    /// A hard rectangle that follows the discrete coverage mask profile.
+    RectangleCoverageMask,
+}
+
+impl BlurProfile {
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn is_rectangle(self) -> bool {
+        matches!(self, Self::RectangleMask | Self::RectangleCoverageMask)
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn without_rectangle(self) -> Self {
+        match self {
+            Self::RectangleMask => Self::Gaussian,
+            Self::RectangleCoverageMask => Self::CoverageMask,
+            other => other,
+        }
+    }
 }
 
 /// Flutter's `ui.ImageFilter` as a renderer-neutral value: the filter forms

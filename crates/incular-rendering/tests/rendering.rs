@@ -2359,4 +2359,8 @@ fn rectangular_shadow_optimization_is_not_used_through_a_nontranslation() {
     assert_eq!(profile(&tree.flatten()), BlurProfile::RectangleMask);
     assert!(tree.update_transform(transform, Transform::scale(1.5)));
     assert_eq!(profile(&tree.flatten()), BlurProfile::Gaussian);
+    assert!(tree.update_blur_profile(blur, BlurProfile::RectangleCoverageMask));
+    assert_eq!(profile(&tree.flatten()), BlurProfile::CoverageMask);
+    assert!(tree.update_transform(transform, Transform::translation(Offset::new(3., 2.))));
+    assert_eq!(profile(&tree.flatten()), BlurProfile::RectangleCoverageMask);
 }

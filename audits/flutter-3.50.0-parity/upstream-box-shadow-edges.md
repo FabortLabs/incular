@@ -176,3 +176,26 @@ improve but remain partial: the colored composite differs on some
 pixels by one channel level. Wide inner and outer are unchanged
 in this pass. The exact-bounds path is restricted to static
 framework masks; ordinary CustomPaint retains its existing bounds.
+
+### One-pass discrete inner and outer rectangles
+
+The opposite profiles keep their discrete three-box response, but
+a qualified rect uses cumulative mask sums instead of discarding
+physical resolution to downsample a wide kernel. The shader
+reconstructs both rounded byte axes and uses the same tight shifted
+footprint as normal and solid. Nonrectangular, transformed, and
+unsupported extents still use their existing fallback.
+
+| Style | Identical pixels of 16,384 | Pixels differing by more than one channel level | Maximum channel delta |
+| --- | ---: | ---: | ---: |
+| Outer | 12,563 | 0 | 1 |
+| Inner | 16,028 | 0 | 1 |
+
+All four wide cases now have a full-frame wgpu regression requiring
+every channel to be within one level of the locally generated pinned
+PNG. They are not credited as exact. The four small cases remain
+byte-exact. A scalar control reproduces every wide normal/solid
+Flutter pixel when both color terms are added before rounding, and
+every corresponding wgpu pixel when the source and destination
+terms are rounded separately. Do not substitute a framebuffer read
+just to hide this measured colored-composite quantization.

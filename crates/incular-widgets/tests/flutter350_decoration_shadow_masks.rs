@@ -244,16 +244,17 @@ fn wide_offset_shadow_moves_its_mask_without_adding_a_border_or_moving_the_box_f
         let expected = 16. * 0.57735 + 0.5;
         assert!((sigmas[0].0 - expected).abs() < 0.00001);
         assert_eq!(sigmas[0].0, sigmas[0].1);
-        if matches!(style, BlurStyle::Normal | BlurStyle::Solid) {
-            assert_eq!(
-                blur_extent,
-                Some((
-                    form(34., 34., 68., 68.),
-                    incular_rendering::BlurProfile::RectangleMask
-                )),
-                "the filter samples the shifted mask, not its unshifted layout",
-            );
-        }
+        let profile = match style {
+            BlurStyle::Inner | BlurStyle::Outer => {
+                incular_rendering::BlurProfile::RectangleCoverageMask
+            }
+            _ => incular_rendering::BlurProfile::RectangleMask,
+        };
+        assert_eq!(
+            blur_extent,
+            Some((form(34., 34., 68., 68.), profile)),
+            "the filter samples the shifted mask, not its unshifted layout",
+        );
         if let Some(mask) = mask {
             assert_eq!(modes, [BlendMode::SrcOver, mask]);
         } else {

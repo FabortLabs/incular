@@ -2848,12 +2848,10 @@ impl LayerTree {
                 });
                 // The analytic rectangle is certified only for translated
                 // masks. A transformed box may no longer be axis-aligned.
-                let profile = if profile == crate::BlurProfile::RectangleMask
-                    && !world_transform.is_translation()
-                {
-                    crate::BlurProfile::Gaussian
-                } else {
+                let profile = if world_transform.is_translation() {
                     profile
+                } else {
+                    profile.without_rectangle()
                 };
                 out.push(PaintCommand::PushBlur {
                     layer: id,

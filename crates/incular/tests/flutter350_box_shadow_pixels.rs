@@ -118,15 +118,22 @@ fn offset_shadow_styles_change_pixels_on_only_the_correct_side_of_the_mask() {
 }
 
 #[test]
-fn capture_original_wide_radius_box_shadows() {
-    let Some(directory) = std::env::var_os("INCULAR_WIDE_SHADOW_CAPTURE_DIR") else {
-        return;
-    };
-    let directory = std::path::PathBuf::from(directory);
+fn wide_shifted_shadows_are_within_one_channel_of_flutter() {
+    let directory =
+        std::env::var_os("INCULAR_WIDE_SHADOW_CAPTURE_DIR").map(std::path::PathBuf::from);
     let executor = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
-    let mut renderer = executor.block_on(WgpuRenderer::new_headless()).unwrap();
+    let mut renderer = match executor.block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error)
+            if directory.is_none() && std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() =>
+        {
+            eprintln!("No renderer for the wide shadow frames: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
     const GREEN: Color = Color::from_argb32(0xff4caf50);
     const GREY: Color = Color::from_argb32(0xff9e9e9e);
     const PURPLE: Color = Color::from_argb32(0xff9c27b0);
@@ -149,7 +156,48 @@ fn capture_original_wide_radius_box_shadows() {
             .unwrap();
         let pixels = renderer.capture_layer_image(&image).unwrap();
         assert_eq!((pixels.width, pixels.height), (SIDE as u32, SIDE as u32));
-        std::fs::write(directory.join(format!("incular_{name}.rgba")), pixels.rgba8).unwrap();
+        if let Some(directory) = &directory {
+            std::fs::write(
+                directory.join(format!("incular_{name}.rgba")),
+                &pixels.rgba8,
+            )
+            .unwrap();
+        }
+        let png: &[u8] = match style {
+            BlurStyle::Normal => include_bytes!(
+                "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/box-shadow-normal-128x128.png"
+            ),
+            BlurStyle::Outer => include_bytes!(
+                "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/box-shadow-outer-128x128.png"
+            ),
+            BlurStyle::Solid => include_bytes!(
+                "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/box-shadow-solid-128x128.png"
+            ),
+            BlurStyle::Inner => include_bytes!(
+                "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/box-shadow-inner-128x128.png"
+            ),
+        };
+        let reference = incular_image::ImageHandle::embedded(png).unwrap();
+        let expected = reference.decoded().pixels();
+        assert_eq!(pixels.rgba8.len(), expected.len());
+        let first = pixels
+            .rgba8
+            .chunks_exact(4)
+            .zip(expected.chunks_exact(4))
+            .enumerate()
+            .find(|(_, (actual, expected))| {
+                actual
+                    .iter()
+                    .zip(*expected)
+                    .any(|(a, b)| a.abs_diff(*b) > 1)
+            });
+        if let Some((index, (actual, expected))) = first {
+            panic!(
+                "{name} at ({}, {}): actual {actual:?}, pinned {expected:?}",
+                index % SIDE,
+                index / SIDE,
+            );
+        }
     }
 }
 

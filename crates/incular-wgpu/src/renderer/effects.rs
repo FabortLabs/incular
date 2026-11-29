@@ -588,7 +588,7 @@ impl WgpuRenderer {
         let sigma_x_physical = normalize_sigma(blur.sigma_x * scale);
         let sigma_y_physical = normalize_sigma(blur.sigma_y * scale);
         let physical_source = [source.width as f32, source.height as f32];
-        let profile = if profile == BlurProfile::RectangleMask {
+        let profile = if profile.is_rectangle() {
             let sigma = sigma_x_physical;
             let source_is_pixel_aligned = source_bounds.origin == source.origin
                 && source_bounds.size.width * scale == physical_source[0]
@@ -602,20 +602,21 @@ impl WgpuRenderer {
                 let pad = (6. * sigma).ceil() as u32 / 2;
                 // The fast mask needs a center strip beyond both blur
                 // edges. Smaller rectangles use the discrete coverage plan.
-                if source.width.min(source.height) >= 2 * pad + 3
+                if (profile == BlurProfile::RectangleMask
+                    && source.width.min(source.height) >= 2 * pad + 3)
                     || coverage_mask_window(sigma).is_some()
                 {
-                    BlurProfile::RectangleMask
+                    profile
                 } else {
                     BlurProfile::CoverageMask
                 }
             } else {
-                BlurProfile::Gaussian
+                profile.without_rectangle()
             }
         } else {
             profile
         };
-        let downsample_factor = if profile == BlurProfile::RectangleMask {
+        let downsample_factor = if profile.is_rectangle() {
             1
         } else {
             choose_blur_downsample_factor(sigma_x_physical.max(sigma_y_physical))
@@ -840,7 +841,7 @@ impl WgpuRenderer {
         let sampling_mode = sampling_code(tile_mode);
         let final_target = self.take_effect_temp(output.width, output.height);
         self.counters.blur_output_texels += output.area();
-        if profile == BlurProfile::RectangleMask {
+        if profile.is_rectangle() {
             let params = rectangle_mask_params(
                 [
                     source_origin[0] - output.x as f32,
@@ -849,6 +850,7 @@ impl WgpuRenderer {
                 source_size,
                 [output.width as f32, output.height as f32],
                 sigma[0],
+                profile == BlurProfile::RectangleCoverageMask,
             );
             self.record_effect_pass(passes, source, &final_target.color_view, &params, false)?;
             return Ok((final_target, Vec::new()));
@@ -1087,7 +1089,7 @@ impl WgpuRenderer {
     ) -> BlurKernel {
         let window = match profile {
             BlurProfile::CoverageMask => coverage_mask_window(sigma),
-            BlurProfile::Gaussian | BlurProfile::RectangleMask => None,
+            _ => None,
         };
         let sigma = quantize_blur_sigma(sigma);
         let key = BlurKernelKey {
@@ -1266,11 +1268,12 @@ fn rectangle_mask_params(
     source_size: [f32; 2],
     output_size: [f32; 2],
     sigma: f32,
+    force_discrete: bool,
 ) -> GpuBlurParams {
     const ANALYTIC_RECTANGLE_MASK: u32 = 12;
     const DISCRETE_RECTANGLE_MASK: u32 = 13;
     let profile_size = (6. * sigma).ceil() as u32;
-    if source_size[0].min(source_size[1]) as u32 >= 2 * (profile_size / 2) + 3 {
+    if !force_discrete && source_size[0].min(source_size[1]) as u32 >= 2 * (profile_size / 2) + 3 {
         return resample_params(
             source_origin,
             source_size,

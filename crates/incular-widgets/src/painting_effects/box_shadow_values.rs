@@ -134,16 +134,17 @@ pub(super) fn styled_shadow(
         return CustomPaint::new(size, paint(shadow)).into();
     }
     let profile = match shadow.blur_style {
+        BlurStyle::Inner | BlurStyle::Outer if rectangle_bounds.is_some() => {
+            BlurProfile::RectangleCoverageMask
+        }
         BlurStyle::Inner | BlurStyle::Outer => BlurProfile::CoverageMask,
         BlurStyle::Normal | BlurStyle::Solid if rectangle_bounds.is_some() => {
             BlurProfile::RectangleMask
         }
         _ => BlurProfile::Gaussian,
     };
-    let source = |picture| match (profile, rectangle_bounds) {
-        (BlurProfile::RectangleMask, Some(bounds)) => {
-            Widget::tight_shadow_mask(size, picture, bounds)
-        }
+    let source = |picture| match rectangle_bounds {
+        Some(bounds) => Widget::tight_shadow_mask(size, picture, bounds),
         _ => CustomPaint::new(size, picture).into(),
     };
     if shadow.blur_style == BlurStyle::Normal {
