@@ -896,7 +896,7 @@ pub(crate) enum WidgetKind {
     TextField(Box<TextFieldSpec>),
     Padding {
         padding: EdgeInsets,
-        child: Widget,
+        child: Option<Widget>,
     },
     Constrained {
         constraints: Constraints,

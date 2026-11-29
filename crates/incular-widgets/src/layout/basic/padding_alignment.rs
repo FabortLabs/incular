@@ -10,8 +10,8 @@ use crate::{Widget, WidgetKind, macros::widget_from_kind};
 pub struct Padding {
     #[builder(setter(into))]
     pub(crate) padding: EdgeInsets,
-    #[builder(setter(into))]
-    pub(crate) child: Widget,
+    #[builder(default, setter(strip_option, into))]
+    pub(crate) child: Option<Widget>,
 }
 
 impl Padding {
@@ -20,8 +20,24 @@ impl Padding {
     pub fn new(padding: impl Into<EdgeInsets>, child: impl Into<Widget>) -> Self {
         Self {
             padding: padding.into(),
-            child: child.into(),
+            child: Some(child.into()),
         }
+    }
+
+    /// Reserves the insets without adding a child.
+    #[must_use]
+    pub fn empty(padding: impl Into<EdgeInsets>) -> Self {
+        Self {
+            padding: padding.into(),
+            child: None,
+        }
+    }
+
+    /// Replaces the child while preserving the insets.
+    #[must_use]
+    pub fn child(mut self, child: impl Into<Widget>) -> Self {
+        self.child = Some(child.into());
+        self
     }
 
     /// Convenience constructor with uniform padding on all edges.

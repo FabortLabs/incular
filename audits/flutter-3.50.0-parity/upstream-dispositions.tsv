@@ -5916,3 +5916,7 @@ packages/flutter/test/rendering/debug_test.dart	230	debugAssertAllRenderVarsUnse
 packages/flutter/test/rendering/debug_test.dart	236	debugAssertAllRenderVarsUnset warns when debugDisablePhysicalShapeLayers set	reference-ran-incular-open	upstream-render-debug-switches.md
 packages/flutter/test/rendering/debug_test.dart	242	debugAssertAllRenderVarsUnset warns when debugDisableOpacityLayers set	partial-match	upstream-render-debug-switches.md
 packages/flutter/test/rendering/debug_test.dart	56	debugPaintPadding	paired-match	upstream-render-debug-padding.md
+packages/flutter/test/rendering/debug_test.dart	85	debugPaintPadding from render objects	partial-match	upstream-render-debug-padding.md#mounted-boxes-and-slivers
+packages/flutter/test/rendering/debug_test.dart	123	debugPaintPadding from render objects	partial-match	upstream-render-debug-padding.md#mounted-boxes-and-slivers
+packages/flutter/test/rendering/debug_test.dart	159	debugPaintPadding from render objects with inverted direction vertical	reference-ran-incular-open	upstream-render-debug-padding.md#mounted-boxes-and-slivers
+packages/flutter/test/rendering/debug_test.dart	181	debugPaintPadding from render objects with inverted direction horizontal	reference-ran-incular-open	upstream-render-debug-padding.md#mounted-boxes-and-slivers

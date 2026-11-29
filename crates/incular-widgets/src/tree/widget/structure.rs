@@ -2636,8 +2636,8 @@ impl WidgetKind {
             WidgetKind::Padding { child, .. } => (
                 WidgetType::Padding,
                 Layout,
-                Single,
-                WidgetChildren::Single(child),
+                Optional,
+                WidgetChildren::Optional(child.as_ref()),
             ),
             WidgetKind::Constrained { child, .. } => (
                 WidgetType::Constrained,

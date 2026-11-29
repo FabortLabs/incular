@@ -461,6 +461,63 @@ impl WidgetTree {
         }
     }
 
+    /// Toggles debug bounds and padding rings for mounted padding boxes.
+    /// This does not invalidate layout or apply to release painting.
+    pub fn set_debug_paint_padding(&mut self, enabled: bool) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            if std::mem::replace(&mut self.debug_paint_padding, enabled) == enabled {
+                return false;
+            }
+            let targets: Vec<_> = self
+                .renders
+                .iter()
+                .filter_map(|(id, node)| {
+                    matches!(node.object.kind(), RenderKind::Padding { .. })
+                        .then_some(RenderObjectId(id))
+                })
+                .collect();
+            for id in targets {
+                self.mark_render_paint(id);
+            }
+            true
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            let _ = enabled;
+            false
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    fn paint_debug_padding_box(
+        &self,
+        id: RenderObjectId,
+        bounds: Rect,
+        padding: EdgeInsets,
+        picture: &mut DisplayList,
+    ) {
+        let node = self.render_live(id, "debug padding render remains live");
+        let mut canvas = incular_rendering::Canvas::default();
+        if let Some(inset) = EdgeInsets::all(0.5).deflate_rect(bounds) {
+            let mut shape = incular_rendering::PathBuilder::default();
+            shape.rounded_rect(inset, CornerRadii::ZERO);
+            canvas.stroke_path(
+                Arc::new(shape.build()),
+                Color::rgba(0, 255, 255, 255),
+                incular_rendering::Stroke {
+                    width: 1.,
+                    ..Default::default()
+                },
+            );
+        }
+        let inner = (!node.children.is_empty())
+            .then(|| padding.deflate_rect(bounds))
+            .flatten();
+        incular_rendering::debug_paint_padding(&mut canvas, bounds, inner);
+        picture.extend_from(&canvas.finish());
+    }
+
     /// Records a painted RepaintBoundary for image rasterization. The
     /// default Flutter pixel ratio is 1, independent of the window scale.
     /// An unpainted, invalidated, or unmounted boundary has no recording.
@@ -1754,9 +1811,21 @@ impl WidgetTree {
                 .layers
                 .has_debug_foreground_picture();
             let clip_outline = self.debug_clip_outline(id);
-            if overflow || focus_color.is_some() || existing || clip_outline.is_some() {
+            let debug_padding = match kind.as_ref() {
+                RenderKind::Padding { padding } if self.debug_paint_padding => Some(*padding),
+                _ => None,
+            };
+            if overflow
+                || focus_color.is_some()
+                || existing
+                || clip_outline.is_some()
+                || debug_padding.is_some()
+            {
                 picture.clear();
                 let clip_label = clip_outline.map(|outline| self.paint_debug_clip_shape(outline, &mut picture));
+                if let Some(padding) = debug_padding {
+                    self.paint_debug_padding_box(id, bounds, padding, &mut picture);
+                }
                 if overflow {
                     self.paint_debug_overflow_indicator(id, &kind, size, &mut picture);
                 }

@@ -1796,6 +1796,8 @@ pub struct WidgetTree {
     #[cfg(debug_assertions)]
     debug_paint_clip_shapes: bool,
     #[cfg(debug_assertions)]
+    debug_paint_padding: bool,
+    #[cfg(debug_assertions)]
     image_paint_diagnostics: Option<Box<image_paint_diagnostics::ImagePaintDiagnostics>>,
     #[cfg(debug_assertions)]
     debug_oversized_images: Option<Box<DebugOversizedImages>>,

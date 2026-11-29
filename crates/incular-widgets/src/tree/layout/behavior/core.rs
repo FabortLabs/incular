@@ -300,7 +300,10 @@ impl WidgetTree {
                 } else {
                     self.render_live_mut(id, "padding render must remain live")
                         .baseline = None;
-                    (constraints.constrain(Size::ZERO), ChildOffsets::default())
+                    (
+                        constraints.constrain(Size::new(padding.horizontal(), padding.vertical())),
+                        ChildOffsets::default(),
+                    )
                 }
             }
             RenderKind::Constrained {

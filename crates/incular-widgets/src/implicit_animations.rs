@@ -1838,7 +1838,7 @@ impl crate::dx::transition::Transitionable for Padding {
     fn into_transitioning(self, transition: Transition) -> Widget {
         AnimatedPadding {
             padding: self.padding.into(),
-            child: Some(self.child),
+            child: self.child,
             timing: ImplicitTiming::from_transition(transition, Channel::Geometry),
         }
         .into()

@@ -1050,7 +1050,10 @@ impl Widget {
     pub(crate) fn padding(padding: EdgeInsets, child: Self) -> Self {
         Self::from_node(WidgetNode {
             key: None,
-            kind: WidgetKind::Padding { padding, child },
+            kind: WidgetKind::Padding {
+                padding,
+                child: Some(child),
+            },
             semantics: None,
         })
     }

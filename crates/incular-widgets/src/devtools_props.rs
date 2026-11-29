@@ -256,7 +256,9 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             property.max = Some(200.);
             property.step = Some(1.);
             out.push(property);
-            summarize_child(&mut out, child);
+            if let Some(child) = child {
+                summarize_child(&mut out, child);
+            }
         }
         WidgetKind::Align {
             alignment, child, ..

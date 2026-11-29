@@ -4949,13 +4949,14 @@ pub(super) fn widget_main_extent_hint(widget: &Widget, axis: Axis) -> Option<f32
         .filter(|extent| *extent > 0.),
         WidgetKind::TextField(spec) => dimension(spec.size, axis),
         WidgetKind::Padding { padding, child } => {
-            widget_main_extent_hint(child, axis).map(|extent| {
-                extent
-                    + if axis.is_vertical() {
-                        padding.top + padding.bottom
-                    } else {
-                        padding.left + padding.right
-                    }
+            let extent = match child.as_ref() {
+                Some(child) => widget_main_extent_hint(child, axis)?,
+                None => 0.,
+            };
+            Some(extent + if axis.is_vertical() {
+                padding.vertical()
+            } else {
+                padding.horizontal()
             })
         }
         WidgetKind::Constrained { constraints, fill_axes, child } => {

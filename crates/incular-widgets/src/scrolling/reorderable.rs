@@ -131,6 +131,7 @@ pub(crate) fn install_listener(
         | WidgetKind::Unconstrained { child, .. }
         | WidgetKind::ClipPath { child, .. }
         | WidgetKind::Align { child, .. }
+        | WidgetKind::Padding { child, .. }
         | WidgetKind::Constrained { child, .. } => child
             .as_mut()
             .and_then(|child| install_listener(child, wrap)),
@@ -140,7 +141,6 @@ pub(crate) fn install_listener(
         | WidgetKind::IndexedSemantics { child, .. }
         | WidgetKind::SemanticsDebugger { child, .. }
         | WidgetKind::Decorated { child, .. }
-        | WidgetKind::Padding { child, .. }
         | WidgetKind::Baseline { child, .. }
         | WidgetKind::RepaintBoundary { child, .. }
         | WidgetKind::AnimationTicker { child, .. }

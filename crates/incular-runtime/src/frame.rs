@@ -933,6 +933,12 @@ impl Runtime {
         self.frame_requested |= self.tree.set_debug_paint_clip_shapes(enabled);
     }
 
+    /// Paints debug bounds and inset diagrams for mounted padding boxes.
+    /// The overlay is off by default, and release frames emit no debug paint.
+    pub fn set_debug_paint_padding(&mut self, enabled: bool) {
+        self.frame_requested |= self.tree.set_debug_paint_padding(enabled);
+    }
+
     /// Whether the debug compositor is bypassing translucent opacity.
     #[must_use]
     pub fn debug_disable_opacity_layers(&self) -> bool {
