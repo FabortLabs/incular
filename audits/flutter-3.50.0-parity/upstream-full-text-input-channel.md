@@ -10,8 +10,8 @@ Both the active real ID and Flutter's debug-only -1 path are exercised.
 
 Native controls preserve reversed selection order across an astral
 character, convert composition to byte boundaries, reject partial
-sentinels, malformed metadata and range endpoints inside a surrogate,
-and check stale client identity before decoding the state. Diagnostics
+sentinels, malformed metadata and composing endpoints inside a
+surrogate, and check stale client identity before decoding the state. Diagnostics
 do not include the supplied editing text. A valid update uses the
 existing platform-to-controller path, so it does not echo the same
 state back to the host.
@@ -91,9 +91,18 @@ affinity.
 
 The mounted native control verifies all four updates, their programmatic
 notifications, unchanged focus, and no redundant native IME editing
-command. Noncollapsed selections and composing ranges still require
-valid UTF-8 boundaries for the retained editor. The control is authored
-supplemental evidence, not an additional upstream registration.
+command. This control is authored supplemental evidence, not an additional
+upstream registration.
+
+Noncollapsed selection endpoints can also fall inside a surrogate pair.
+The full-state channel stores the original oriented UTF-16 range and uses
+a scalar-aligned covering range for the native editor. Reversing the range
+keeps its direction; changing only a raw offset still changes the wire
+selection even when both values use the same byte range. Host-originated
+updates do not echo. Endpoints outside the text and invalid composing
+boundaries remain typed errors. The pinned authored
+`full_input_utf16_range_test.dart` verifies the same three wire
+selections, unchanged focus and no equivalent-state echo.
 
 ## Repairing an unset selection from an attached input client
 

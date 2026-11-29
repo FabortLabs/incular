@@ -738,3 +738,65 @@ fn physical_delete_shortcuts_use_the_actual_utf16_only_caret_inside_a_cluster() 
         }
     }
 }
+
+#[test]
+fn physical_delete_respects_flutter_ranges_inside_across_and_at_cluster_boundaries() {
+    use incular_text::FlutterTextSelection;
+
+    let family = "👨‍👩‍👦";
+    let text = family.repeat(3);
+    let remaining = family.repeat(2);
+    let bounds = Constraints::tight(Size::new(201., 200.));
+    for (base, extent, obscured, expected, after_utf16) in [
+        (9, 12, false, remaining.as_str(), 8),
+        (8, 16, false, remaining.as_str(), 8),
+        (1, 9, false, family, 0),
+        (1, 9, true, "‍👩‍👦👨‍👩‍👦", 0),
+        (9, 1, false, family, 0),
+        (9, 1, true, "‍👩‍👦👨‍👩‍👦", 0),
+    ] {
+        for &platform in NON_IOS {
+            let controller = TextEditingController::with_text(text.clone());
+            let selection = FlutterTextSelection {
+                base_offset: base,
+                extent_offset: extent,
+                affinity: TextAffinity::Downstream,
+                is_directional: base > extent,
+            };
+            assert!(controller.set_flutter_selection_utf16(selection));
+            let editor = EditableText::new(controller.clone())
+                .text_direction(TextDirection::Ltr)
+                .style(TextStyle::new().font_size(10.))
+                .cursor_width(0.)
+                .multiline(!obscured)
+                .obscure_text(obscured)
+                .select_all_on_focus(false)
+                .autofocus(true);
+            let mut runtime = Runtime::new(editor.into()).unwrap();
+            runtime.set_text_shortcut_platform(platform);
+            runtime.run_frame(bounds).unwrap();
+            let focus = runtime.focused_element().unwrap();
+            assert_eq!(controller.flutter_selection(), selection);
+            for event in DeleteKey::Delete.events(platform) {
+                let _ = runtime.handle_input(event);
+            }
+            runtime.run_frame(bounds).unwrap();
+            assert_eq!(runtime.focused_element(), Some(focus));
+            assert_eq!(
+                controller.text(),
+                expected,
+                "{platform:?}: {base} → {extent}"
+            );
+            assert_eq!(
+                controller.flutter_selection(),
+                FlutterTextSelection {
+                    base_offset: after_utf16,
+                    extent_offset: after_utf16,
+                    affinity: TextAffinity::Downstream,
+                    is_directional: false,
+                },
+            );
+            assert_eq!(controller.projected_flutter_selection(), None);
+        }
+    }
+}

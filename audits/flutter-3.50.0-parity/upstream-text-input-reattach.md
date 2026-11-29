@@ -403,12 +403,12 @@ passed.
 Pinned `widgets/editable_text_test.dart:17194` accepts a selection from
 UTF-16 offsets 0 to 1 inside the first surrogate pair of the family emoji
 and paints without an exception. Incular's whole-editing-state transport
-rejects that broken scalar boundary with a typed error and does not mutate
-the mounted editor. Moving the endpoint to 2, still strictly inside the
-same extended grapheme but at a scalar boundary, does accept the edit,
-retains the noncollapsed selection, and paints the emoji without crashing.
-This is a partial comparison, not full UTF-16 editing-state equivalence.
-All 17 focused native whole-editing-state tests passed.
+now accepts that exact range, preserves its raw offsets, and paints the
+mounted two-line, right-aligned editor with a scalar-aligned selection.
+The host receives no redundant editing-state message when moving from
+offset 1 to 2, which leaves the native selection unchanged, or when
+reversing the range. This remains partial evidence for :17194 until
+the explicit user edit and visible selection-handle path are reproduced.
 
 ## A retained editor covered by another route
 

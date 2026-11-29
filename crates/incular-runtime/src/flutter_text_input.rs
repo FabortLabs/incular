@@ -9,7 +9,9 @@ use incular_platform::{
     TextInputState,
     message_codecs::{JsonMethodCodec, JsonMethodCodecError, MethodCall},
 };
-use incular_text::{FlutterTextDeltaError, FlutterTextEditingDelta, TextAffinity, project_flutter_caret};
+use incular_text::{
+    FlutterTextDeltaError, FlutterTextEditingDelta, TextAffinity, project_flutter_selection,
+};
 use serde_json::{Map, Value, json};
 
 /// The default inbound `flutter/textinput` handler for an opt-in Flutter
@@ -308,7 +310,7 @@ fn editing_endpoint(
 pub(crate) struct FlutterFullEditingMetadata {
     pub(crate) affinity: TextAffinity,
     pub(crate) directional: bool,
-    pub(crate) interior_units: Option<usize>,
+    pub(crate) raw_utf16_selection: Option<(usize, usize)>,
     pub(crate) unset_selection: bool,
 }
 
@@ -338,25 +340,30 @@ fn decode_full_editing_state(
     };
     let base = read_offset("selectionBase")?;
     let extent = read_offset("selectionExtent")?;
-    let mut interior_units = None;
+    let mut raw_utf16_selection = None;
     let (selection_start, selection_end) = if (base, extent) == (-1, -1) {
         // A mounted native editor represents absent selection as an
         // unselected caret at the end, never as an invalid byte index.
         (text.len(), text.len())
-    } else if base == extent
-        && let Some(units) = usize::try_from(base).ok()
-        && let Some((byte, interior)) = project_flutter_caret(text, units, affinity)
+    } else if let (Ok(base), Ok(extent)) = (usize::try_from(base), usize::try_from(extent))
+        && let Some((selection, split)) = project_flutter_selection(text, base, extent, affinity)
     {
-        interior_units = interior.map(|_| units);
-        (byte, byte)
+        raw_utf16_selection = split.then_some((base, extent));
+        (selection.base, selection.extent)
     } else {
-        let start = editing_endpoint(text, base.min(extent), "selection", "start")?;
-        let end = editing_endpoint(text, base.max(extent), "selection", "end")?;
-        if base <= extent {
-            (start, end)
+        let length = text.encode_utf16().count();
+        let start = base.min(extent);
+        let (edge, offset) = if usize::try_from(start).is_ok_and(|start| start <= length) {
+            ("end", base.max(extent))
         } else {
-            (end, start)
-        }
+            ("start", start)
+        };
+        return Err(FlutterTextInputEditingError::OutOfRange {
+            range: "selection",
+            edge,
+            offset,
+            length,
+        });
     };
     let start = read_offset("composingBase")?;
     let end = read_offset("composingExtent")?;
@@ -381,7 +388,7 @@ fn decode_full_editing_state(
         FlutterFullEditingMetadata {
             affinity,
             directional,
-            interior_units,
+            raw_utf16_selection,
             unset_selection: (base, extent) == (-1, -1),
         },
     ))

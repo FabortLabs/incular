@@ -84,8 +84,22 @@ fn invalid_utf16_ranges_are_reported_and_leave_the_mounted_editing_state_unchang
         assert_eq!(debug_override.unwrap(), Some(false));
     }
 
+    let split_start = update(
+        json!(client.get()),
+        json!({"text":"a😀z", "selectionBase":2, "selectionExtent":5}),
+    );
+    assert!(matches!(
+        runtime.handle_flutter_text_input_editing_call(&split_start),
+        Err(FlutterTextInputEditingError::OutOfRange {
+            range: "selection",
+            edge: "end",
+            offset: 5,
+            length: 4,
+        }),
+    ));
+
     for invalid in [
-        json!({"text":"a😀z", "selectionBase":2, "selectionExtent":3}),
+        json!({"text":"a😀z", "selectionBase":2, "selectionExtent":5}),
         json!({"text":"private-value", "selectionBase":-1, "selectionExtent":1}),
         json!({"text":"private-value", "composingBase":3, "composingExtent":2}),
         json!({"text":"private-value", "selectionAffinity":17}),
@@ -1027,7 +1041,8 @@ fn persian_keyboard_updates_move_the_rtl_caret_left_even_after_trailing_space() 
 }
 
 #[test]
-fn a_partial_grapheme_selection_renders_and_a_split_surrogate_is_rejected_safely() {
+fn a_partial_grapheme_selection_renders_and_exact_split_offsets_round_trip() {
+    use incular_platform::{FlutterTextInputConfiguration, FlutterTextInputControls};
     use incular_rendering::PaintCommand;
 
     const FAMILY: &str = "👨‍👩‍👦";
@@ -1043,41 +1058,71 @@ fn a_partial_grapheme_selection_renders_and_a_split_surrogate_is_rejected_safely
     .unwrap();
     frame(&mut runtime);
     let client = attached(&mut runtime);
-    let packet = |extent| {
-        update(
-            json!(client.get()),
-            json!({"text": FAMILY, "selectionBase": 0, "selectionExtent": extent}),
-        )
-    };
+    let mut controls = FlutterTextInputControls::new(false);
+    assert!(controls.attach_existing(client, FlutterTextInputConfiguration::default(), |_| {}));
+    runtime
+        .publish_flutter_text_input_snapshot(&mut controls)
+        .unwrap();
+    controls.take_platform_calls();
 
-    // The exact Flutter fixture uses a UTF-16 index inside the leading
-    // surrogate pair; the Rust transport refuses that unrepresentable edge.
+    // Offsets 1 and 2 project to the same scalar edge, but the host still
+    // owns different selections. Reverse direction must survive as well.
+    for (base, extent, projected) in [
+        (0, 1, TextSelection::new(0, '👨'.len_utf8())),
+        (0, 2, TextSelection::new(0, '👨'.len_utf8())),
+        (1, 0, TextSelection::new('👨'.len_utf8(), 0)),
+    ] {
+        let packet = update(
+            json!(client.get()),
+            json!({
+                "text": FAMILY, "selectionBase": base, "selectionExtent": extent,
+                "selectionAffinity": "TextAffinity.downstream", "selectionIsDirectional": true,
+                "composingBase": -1, "composingExtent": -1,
+            }),
+        );
+        assert_eq!(controls.handle_platform_edit(&packet).unwrap(), Some(true));
+        assert_eq!(
+            runtime
+                .handle_flutter_text_input_editing_call(&packet)
+                .unwrap(),
+            Some(true)
+        );
+        let (display, _) = runtime
+            .run_frame(Constraints::tight(Size::new(180., 80.)))
+            .unwrap();
+        assert_eq!(text.text(), FAMILY);
+        assert_eq!(text.selection(), projected);
+        let raw = text.flutter_selection();
+        assert_eq!((raw.base_offset, raw.extent_offset), (base, extent));
+        assert!(raw.is_directional);
+        assert!(node.has_primary_focus());
+        assert!(display.commands().iter().any(|command| {
+            matches!(command, PaintCommand::GlyphRun { run, .. } if !run.glyphs.is_empty())
+        }));
+        assert!(
+            !runtime
+                .publish_flutter_text_input_snapshot(&mut controls)
+                .unwrap()
+        );
+        assert!(controls.take_platform_calls().is_empty());
+    }
+
+    let bad_composition = update(
+        json!(client.get()),
+        json!({
+            "text": FAMILY, "selectionBase": 0, "selectionExtent": 1,
+            "composingBase": 0, "composingExtent": 1,
+        }),
+    );
     assert!(matches!(
-        runtime.handle_flutter_text_input_editing_call(&packet(1)),
+        runtime.handle_flutter_text_input_editing_call(&bad_composition),
         Err(FlutterTextInputEditingError::SplitScalar {
-            range: "selection",
+            range: "composing",
             offset: 1
         })
     ));
-    assert_eq!(text.text(), "12345");
-
-    // Ending after the first scalar is still strictly inside the family
-    // grapheme, but is representable. Exercise the real shaping/paint path.
-    assert_eq!(
-        runtime
-            .handle_flutter_text_input_editing_call(&packet(2))
-            .unwrap(),
-        Some(true)
-    );
-    let (display, _) = runtime
-        .run_frame(Constraints::tight(Size::new(180., 80.)))
-        .unwrap();
-    assert_eq!(text.text(), FAMILY);
-    assert_eq!(text.selection(), TextSelection::new(0, '👨'.len_utf8()));
-    assert!(node.has_primary_focus());
-    assert!(display.commands().iter().any(|command| {
-        matches!(command, PaintCommand::GlyphRun { run, .. } if !run.glyphs.is_empty())
-    }));
+    assert_eq!(text.flutter_selection().base_offset, 1);
+    assert_eq!(text.flutter_selection().extent_offset, 0);
 }
 
 #[test]

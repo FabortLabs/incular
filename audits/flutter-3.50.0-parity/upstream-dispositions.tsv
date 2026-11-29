@@ -3755,7 +3755,7 @@ packages/flutter/test/widgets/editable_text_shortcuts_test.dart	260	delete reado
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	278	delete at start	paired-match	upstream-editable-plain-deletion.md
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	296	delete at end	paired-match	upstream-editable-plain-deletion.md
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	335	delete at cluster boundary	paired-match	upstream-editable-plain-deletion.md
-packages/flutter/test/widgets/editable_text_shortcuts_test.dart	367	at the boundaries of a cluster	paired-match	upstream-editable-plain-deletion.md
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	367	at the boundaries of a cluster	paired-match	upstream-editable-plain-deletion.md#selected-ranges-inside-and-across-emoji-clusters
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	414	WordModifier-backspace	paired-match	upstream-editable-plain-deletion.md#word-modified-backspace-and-delete
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	436	readonly	paired-match	upstream-editable-plain-deletion.md#word-modified-backspace-and-delete
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	454	at start	paired-match	upstream-editable-plain-deletion.md#word-modified-backspace-and-delete
@@ -5305,3 +5305,6 @@ packages/flutter/test/widgets/editable_text_shortcuts_test.dart	493	inside of a 
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	608	inside of a cluster	paired-match	upstream-editable-plain-deletion.md#caret-inside-a-surrogate-pair
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	759	inside of a cluster	paired-match	upstream-editable-plain-deletion.md#caret-inside-a-surrogate-pair
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	911	inside of a cluster	paired-match	upstream-editable-plain-deletion.md#caret-inside-a-surrogate-pair
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	355	inside of a cluster	paired-match	upstream-editable-plain-deletion.md#selected-ranges-inside-and-across-emoji-clusters
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	379	cross-cluster	paired-match	upstream-editable-plain-deletion.md#selected-ranges-inside-and-across-emoji-clusters
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	391	cross-cluster obscured text	paired-match	upstream-editable-plain-deletion.md#selected-ranges-inside-and-across-emoji-clusters

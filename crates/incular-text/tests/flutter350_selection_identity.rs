@@ -77,3 +77,41 @@ fn collapsed_affinity_notifies_before_observers_read_the_visual_caret() {
     assert!(observed.borrow().is_empty());
     drop(observer);
 }
+
+#[test]
+fn raw_utf16_range_changes_notify_even_when_native_projection_is_unchanged() {
+    let controller = TextEditingController::with_text("a👨z");
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    let _observer = controller.observe({
+        let controller = controller.clone();
+        let observed = observed.clone();
+        move |value| {
+            let raw = controller.flutter_selection();
+            observed
+                .borrow_mut()
+                .push((raw.base_offset, raw.extent_offset, value.selection));
+        }
+    });
+    let native = TextSelection::new(1, 5);
+    assert!(controller.set_flutter_selection_utf16(FlutterTextSelection::new(1, 2)));
+    assert!(controller.set_flutter_selection_utf16(FlutterTextSelection::new(1, 3)));
+    let before = controller.revisions();
+    assert!(!controller.set_flutter_selection_utf16(FlutterTextSelection::new(2, 5)));
+    assert!(!controller.set_flutter_selection_utf16(FlutterTextSelection::new(-1, 1)));
+    assert_eq!(controller.revisions(), before);
+    assert_eq!(observed.take(), [(1, 2, native), (1, 3, native)]);
+
+    let reversed = FlutterTextSelection {
+        is_directional: true,
+        ..FlutterTextSelection::new(2, 1)
+    };
+    assert!(controller.set_flutter_selection_utf16(reversed));
+    assert_eq!(controller.flutter_selection(), reversed);
+    assert_eq!(controller.projected_flutter_selection(), Some((2, 1)));
+    controller.set_selection(TextSelection::collapsed(5));
+    assert_eq!(controller.projected_flutter_selection(), None);
+    let raw = controller.flutter_selection();
+    assert_eq!((raw.base_offset, raw.extent_offset), (3, 3));
+    assert!(controller.set_flutter_selection_utf16(FlutterTextSelection::new(-1, -1)));
+    assert_eq!(controller.selection_if_set(), None);
+}

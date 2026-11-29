@@ -102,7 +102,12 @@ pub struct PointerPacketDispatchError<E> {
 
 type PacketContactKey = (u64, u64);
 type PendingPacketCancels = RefCell<Vec<PacketContactKey>>;
-type EditorSelectionSnapshot = (Option<TextSelection>, incular_text::TextAffinity, bool, Option<usize>);
+type EditorSelectionSnapshot = (
+    Option<TextSelection>,
+    incular_text::TextAffinity,
+    bool,
+    Option<(usize, usize)>,
+);
 
 enum WarmUpPacketInput {
     Event(ConvertedPointerEvent),
@@ -5526,7 +5531,7 @@ impl Runtime {
             controller.selection_if_set(),
             controller.caret_affinity(),
             controller.selection_is_directional(),
-            controller.interior_flutter_caret().map(|(units, _)| units),
+            controller.projected_flutter_selection(),
         ))
     }
 
@@ -5813,7 +5818,7 @@ impl Runtime {
             Some(crate::flutter_text_input::FlutterFullEditingMetadata {
                 affinity: incular_text::TextAffinity::Downstream,
                 directional: false,
-                interior_units: None,
+                raw_utf16_selection: None,
                 unset_selection: false,
             }),
             false,
@@ -5870,13 +5875,23 @@ impl Runtime {
             // Flutter compares the UTF-16 origin. Two distinct offsets may
             // project to the same byte, and an affinity change can move that
             // projection without changing the actual origin.
-            let existing_interior = controller.interior_flutter_caret().map(|(units, _)| units);
+            let existing = controller.projected_flutter_selection();
+            let incoming = metadata.raw_utf16_selection;
             let keep_affinity = controller.with_value(|current| {
                 current.text == value.text
                     && current.selection.is_collapsed() == value.selection.is_collapsed()
-                    && match (existing_interior, metadata.interior_units) {
+                    && match (existing, incoming) {
                         (None, None) => current.selection.start() == value.selection.start(),
-                        (old, new) => old == new,
+                        (old, new) => {
+                            let start_utf16 = |pair: Option<(usize, usize)>, byte: usize| {
+                                pair.map_or_else(
+                                    || current.text[..byte].encode_utf16().count(),
+                                    |(base, extent)| base.min(extent),
+                                )
+                            };
+                            start_utf16(old, current.selection.start())
+                                == start_utf16(new, value.selection.start())
+                        }
                     }
             });
             let affinity = if keep_affinity {
@@ -5885,8 +5900,10 @@ impl Runtime {
                 metadata.affinity
             };
             if affinity != metadata.affinity
-                && let Some(units) = metadata.interior_units
-                && let Some((byte, _)) = incular_text::project_flutter_caret(&value.text, units, affinity)
+                && value.selection.is_collapsed()
+                && let Some((units, _)) = incoming
+                && let Some((byte, _)) =
+                    incular_text::project_flutter_caret(&value.text, units, affinity)
             {
                 value.selection = TextSelection::collapsed(byte);
             }
@@ -5894,12 +5911,12 @@ impl Runtime {
             if metadata.unset_selection {
                 controller.apply_focused_platform_value_with_unset_selection(value.clone());
             } else {
-                controller.apply_platform_editing_value_with_interior_caret(
+                controller.apply_platform_editing_value_with_utf16_selection(
                     value.clone(),
                     true,
                     affinity,
                     metadata.directional,
-                    metadata.interior_units,
+                    incoming,
                 );
             }
             // A formatter may reject a text change. Still publish the
