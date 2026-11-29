@@ -2820,6 +2820,15 @@ impl WidgetTree {
             return None;
         }
         let Some(explicit) = properties.explicit.as_deref() else {
+            let kind = entry.widget.kind();
+            if is_label_gesture_detector(kind)
+                && super::focus::annotated_focus_node(kind).is_none()
+                && let Some(mask) = self.gesture_action_mask(element, entry)
+            {
+                // A raw gesture's action is compatible with a plain
+                // ancestor label. Equal actions still conflict above.
+                return Some(mask);
+            }
             return (!self.focus_semantics_boundary(element, entry)).then_some(0);
         };
         if explicit.role != SemanticRole::GenericContainer
@@ -2878,12 +2887,13 @@ impl WidgetTree {
         action: SemanticActionKind,
     ) -> Option<Rc<dyn Fn() + 'static>> {
         let child = self.merged_compatible_action_source(element, action)?;
-        self.elements
-            .get(child.0)?
+        let entry = self.elements.get(child.0)?;
+        entry
             .widget
             .semantic_properties()
             .callbacks
             .callback(action)
+            .or_else(|| self.gesture_semantic_callback(child, entry, action))
     }
 
     fn can_merge_text_fragment(

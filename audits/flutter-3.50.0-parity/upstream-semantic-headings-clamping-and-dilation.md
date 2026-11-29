@@ -137,3 +137,17 @@ passed. The separate pointer-blocker regression target reproduces
 the same three pre-existing focusability assertion failures with
 and without the exclusion option; this change does not affect those
 cases.
+
+## Direct semantic metadata and the platform root
+
+Pinned :2039 now has a direct native comparison in addition to the
+earlier retained MergeSemantics test. Each parent heading annotation
+is obtained from a mounted text widget, then passed through Incular's
+production `SemanticAnnotationMetadata::absorb` API with the exact
+child level. All nine original combinations match.
+
+Pinned :1876 is also compared at the published accessibility root.
+The exact 0-height fitted layout leaves no retained semantic nodes.
+The actual AccessKit host root is still present, has no transform,
+and has no children. This closes the earlier incomplete check on
+whether the singular descendant transform leaked into the root.
