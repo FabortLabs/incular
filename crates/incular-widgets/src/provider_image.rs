@@ -354,6 +354,7 @@ struct ProviderImageState {
     /// The stream was complete when this state subscribed to it (Flutter's
     /// `synchronousCall`).
     complete_on_subscribe: Cell<bool>,
+    frames_before_subscription: Cell<u64>,
     /// `_scrollAwareContext` of the current resolution.
     scroll_context: RefCell<Option<ScrollAwareContext>>,
 }
@@ -426,7 +427,11 @@ impl ProviderImageState {
                 requested_provider.clone()
             };
         let next = ScrollAwareImageProvider::new(scroll_context, provider).resolve(&key.1);
-        self.complete_on_subscribe.set(next.is_completed());
+        let synchronous = next.has_ready_frame();
+        self.complete_on_subscribe.set(synchronous);
+        self.frames_before_subscription.set(
+            next.frames_published().saturating_sub(u64::from(synchronous)),
+        );
         *resolved = Some(key);
         *stream = Some(next.clone());
         next
@@ -481,13 +486,15 @@ impl ProviderImageState {
             ImageLoadState::Ready(image) => {
                 self.stop_observing_chunks();
                 // `_handleImageFrame`.
-                let first =
-                    self.frame.get().is_none() || self.image.borrow().as_ref() != Some(&image);
-                if first {
+                let index = stream
+                    .frames_published()
+                    .saturating_sub(self.frames_before_subscription.get())
+                    .saturating_sub(1);
+                if self.image.borrow().as_ref() != Some(&image) {
                     *self.image.borrow_mut() = Some(image);
-                    self.frame.set(Some(0));
-                    self.synchronous.set(self.complete_on_subscribe.get());
                 }
+                self.frame.set(Some(u32::try_from(index).unwrap_or(u32::MAX)));
+                self.synchronous.set(self.complete_on_subscribe.get());
                 (None, None)
             }
             ImageLoadState::Failed(error) => {

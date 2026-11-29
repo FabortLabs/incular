@@ -321,3 +321,119 @@ fn a_later_good_frame_clears_the_error_builder_on_the_same_stream() {
         "the same provider stream recovered"
     );
 }
+
+type FrameLog = Rc<RefCell<Vec<(Option<u32>, bool)>>>;
+
+fn frame_log_view(source: &Feed, log: &FrameLog) -> Widget {
+    let log = log.clone();
+    Image::provider(source.clone())
+        .exclude_from_semantics(true)
+        .frame_builder(move |_, child, number, sync| {
+            log.borrow_mut().push((number, sync));
+            child
+        })
+        .into()
+}
+
+#[test]
+fn an_async_frame_builder_starts_without_a_frame_and_counts_coalesced_deliveries() {
+    let (stream, publisher) = ImageStream::frame_sequence();
+    let source = Feed {
+        stream,
+        resolves: Rc::default(),
+    };
+    let log = FrameLog::default();
+    let mut runtime = Runtime::new(frame_log_view(&source, &log)).unwrap();
+    assert!(!has_image(&frame(&mut runtime)));
+    assert_eq!(*log.borrow(), [(None, false)]);
+
+    let decoded = ImageHandle::from_rgba8(10, 10, vec![255; 400]).unwrap();
+    assert!(publisher.publish_frame(decoded.clone()));
+    assert!(has_image(&frame(&mut runtime)));
+    assert_eq!(*log.borrow(), [(None, false), (Some(0), false)]);
+
+    // The display can coalesce changes, but the builder's counter belongs
+    // to decoded frame events, not to painting or texture identity.
+    assert!(publisher.publish_frame(decoded.clone()));
+    assert!(publisher.publish_frame(decoded));
+    assert!(has_image(&frame(&mut runtime)));
+    assert_eq!(log.borrow().last(), Some(&(Some(2), false)));
+}
+
+#[test]
+fn a_synchronously_available_frame_keeps_the_flag_across_shared_pixel_frames() {
+    let (stream, publisher) = ImageStream::frame_sequence();
+    let source = Feed {
+        stream,
+        resolves: Rc::default(),
+    };
+    let decoded = ImageHandle::from_rgba8(10, 10, vec![255; 400]).unwrap();
+    assert!(publisher.publish_frame(decoded.clone()));
+    let log = FrameLog::default();
+    let mut runtime = Runtime::new(frame_log_view(&source, &log)).unwrap();
+    assert!(has_image(&frame(&mut runtime)));
+    assert_eq!(*log.borrow(), [(Some(0), true)]);
+
+    assert!(
+        !publisher.publish(decoded.clone()),
+        "the deduplicating API is unchanged"
+    );
+    assert!(!runtime.frame_requested());
+    assert!(publisher.publish_frame(decoded));
+    assert!(runtime.frame_requested());
+    assert!(has_image(&frame(&mut runtime)));
+    assert_eq!(*log.borrow(), [(Some(0), true), (Some(1), true)]);
+}
+
+#[test]
+fn updating_the_frame_builder_keeps_image_state_and_uses_the_new_wrapper() {
+    let (source, completer) = feed();
+    let (image, center, padding) = (GlobalKey::new(), GlobalKey::new(), GlobalKey::new());
+    let initial = Image::provider(source.clone())
+        .frame_builder(move |_, child, _, _| Widget::from(Center::new(child)).with_key(center));
+    let mut runtime = Runtime::new(Widget::from(initial).with_key(image)).unwrap();
+    frame(&mut runtime);
+    let mounted = runtime
+        .tree()
+        .element_with_key(&Key::Global(image))
+        .unwrap();
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&Key::Global(center))
+            .is_some()
+    );
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&Key::Global(padding))
+            .is_none()
+    );
+
+    let next = Image::provider(source.clone()).frame_builder(move |_, child, _, _| {
+        Widget::from(Padding::new(EdgeInsets::all(1.), child)).with_key(padding)
+    });
+    runtime
+        .schedule_update(mounted, Widget::from(next).with_key(image))
+        .unwrap();
+    frame(&mut runtime);
+    assert_eq!(
+        runtime.tree().element_with_key(&Key::Global(image)),
+        Some(mounted)
+    );
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&Key::Global(center))
+            .is_none()
+    );
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&Key::Global(padding))
+            .is_some()
+    );
+    assert_eq!(source.resolves.get(), 1);
+    complete(&completer);
+    assert!(has_image(&frame(&mut runtime)));
+}

@@ -331,3 +331,22 @@ fn a_reentrant_recovery_does_not_replace_the_first_error_for_other_listeners() {
         ImageLoadState::Failed(ImageError::InvalidDimensions)
     );
 }
+
+#[test]
+fn following_a_ready_sequence_counts_its_latest_frame_as_the_first() {
+    let (source, publisher) = ImageStream::frame_sequence();
+    let (follower, forwarding) = ImageStream::loading();
+    let current = pixel();
+    assert!(publisher.publish_frame(current.clone()));
+    assert!(publisher.publish_frame(current.clone()));
+    assert_eq!(source.frames_published(), 2);
+    assert!(forwarding.follow(&source));
+    assert_eq!(follower.frames_published(), 1);
+
+    assert!(publisher.report_chunk(ImageChunkEvent::new(1, Some(2))));
+    assert!(publisher.publish_recoverable_error(ImageError::InvalidDimensions));
+    assert_eq!(follower.frames_published(), 1);
+    assert!(publisher.publish_frame(current.clone()));
+    assert_eq!(follower.frames_published(), 2);
+    assert_eq!(follower.frame_state(), ImageLoadState::Ready(current));
+}

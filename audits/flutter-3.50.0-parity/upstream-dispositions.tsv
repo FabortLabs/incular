@@ -5652,3 +5652,6 @@ packages/flutter/test/widgets/image_test.dart	2579	errorBuilder - fails on key	r
 packages/flutter/test/widgets/image_test.dart	2599	errorBuilder - fails on load	reference-ran-incular-open	upstream-image-stream-recovery.md
 packages/flutter/test/widgets/image_test.dart	2619	no errorBuilder - failure reported to FlutterError	reference-ran-incular-open	upstream-image-stream-recovery.md
 packages/flutter/test/widgets/image_test.dart	2806	Load a good image after a bad image was loaded should not call errorBuilder	paired-match	upstream-image-stream-recovery.md
+packages/flutter/test/widgets/image_test.dart	1121	Image invokes frameBuilder with correct wasSynchronouslyLoaded=false	paired-match	upstream-image-frame-builder.md
+packages/flutter/test/widgets/image_test.dart	1154	Image invokes frameBuilder with correct wasSynchronouslyLoaded=true	paired-match	upstream-image-frame-builder.md
+packages/flutter/test/widgets/image_test.dart	1186	Image state handles frameBuilder update	paired-match	upstream-image-frame-builder.md

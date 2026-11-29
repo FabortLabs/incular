@@ -74,6 +74,8 @@ struct StreamCell {
     chunks: OnceCell<ChunkListeners>,
     unhandled_errors: OnceCell<UnhandledImageErrors>,
     completed: Cell<bool>,
+    frames_published: Cell<u64>,
+    source_frame_offset: Cell<u64>,
     live_listeners: Cell<usize>,
     /// The stream this one follows after [`ImageStreamCompleter::follow`].
     source: RefCell<Option<ImageStream>>,
@@ -182,6 +184,7 @@ impl ImageStream {
 
     fn with(state: ImageLoadState) -> Self {
         let completed = !matches!(state, ImageLoadState::Loading(_));
+        let frames_published = u64::from(matches!(&state, ImageLoadState::Ready(_)));
         Self {
             cell: Rc::new(StreamCell {
                 state: RefCell::new(state),
@@ -191,6 +194,8 @@ impl ImageStream {
                 chunks: OnceCell::new(),
                 unhandled_errors: OnceCell::new(),
                 completed: Cell::new(completed),
+                frames_published: Cell::new(frames_published),
+                source_frame_offset: Cell::new(0),
                 live_listeners: Cell::new(0),
                 source: RefCell::new(None),
                 map: RefCell::new(None),
@@ -415,6 +420,27 @@ impl ImageStream {
         self.read_state(false, true)
     }
 
+    /// Number of decoded frame events seen on this stream, including events
+    /// coalesced into the same rendered frame. Errors and chunks do not count.
+    #[must_use]
+    pub fn frames_published(&self) -> u64 {
+        self.source().map_or_else(
+            || self.cell.frames_published.get(),
+            |source| source.frames_published().saturating_sub(self.cell.source_frame_offset.get()),
+        )
+    }
+
+    /// Whether a new consumer can synchronously receive a ready frame.
+    #[must_use]
+    pub fn has_ready_frame(&self) -> bool {
+        matches!(self.read_state(false, false), ImageLoadState::Ready(_))
+    }
+
+    fn record_frame(&self) {
+        let count = &self.cell.frames_published;
+        count.set(count.get().saturating_add(1));
+    }
+
     /// Listens once for a decoded frame or its error, not for download
     /// progress. The second callback argument is true if the outcome was
     /// already available when the listener was attached. Drop the token to
@@ -537,6 +563,9 @@ impl ImageStream {
                 }
                 self.cell.completed.set(true);
                 self.set_source(None);
+                if matches!(&outcome, ImageLoadState::Ready(_)) {
+                    self.record_frame();
+                }
                 *self.cell.state.borrow_mut() = outcome.clone();
                 if let Some(listeners) = self.cell.chunks.get() {
                     let upstream = listeners.upstream.borrow_mut().take();
@@ -604,6 +633,9 @@ impl ImageStream {
         };
         let unhandled = self.unhandled_error_report(&state);
         let completes = !matches!(state, ImageLoadState::Loading(_));
+        if matches!(&state, ImageLoadState::Ready(_)) {
+            self.record_frame();
+        }
         *self.cell.state.borrow_mut() = state;
         self.cell.completed.set(completes);
         let listeners = if completes {
@@ -834,6 +866,16 @@ impl ImageFramePublisher {
         true
     }
 
+    /// Publishes an explicit animation frame even if its pixels are shared
+    /// with the previous frame. Use [Self::publish] for deduplicated updates.
+    pub fn publish_frame(&self, image: ImageHandle) -> bool {
+        if self.0.terminal_failure.get() {
+            return false;
+        }
+        self.enqueue(FramePublication::Frame(image));
+        true
+    }
+
     /// Reports download progress independently of published frames. Once a
     /// frame is ready, its pixels remain ready while chunk listeners are
     /// notified; readers that only watch frames are not invalidated.
@@ -885,6 +927,9 @@ impl ImageFramePublisher {
             };
             if state.stream.cell.completed.get() {
                 let unhandled = state.stream.unhandled_error_report(&outcome);
+                if matches!(&outcome, ImageLoadState::Ready(_)) {
+                    state.stream.record_frame();
+                }
                 *state.stream.cell.state.borrow_mut() = outcome;
                 state.stream.cell.changes.notify();
                 if let Some(changes) = state.stream.cell.frame_changes.get() {
@@ -982,6 +1027,12 @@ impl ImageStreamCompleter {
         {
             source.suppress_unhandled_errors();
         }
+        let frames_to_skip = if source.has_ready_frame() {
+            source.frames_published().saturating_sub(1)
+        } else {
+            source.frames_published()
+        };
+        stream.cell.source_frame_offset.set(frames_to_skip);
         let mut listeners = stream.cell.take_frame_listeners();
         stream.set_source(Some(source.clone()));
         if !listeners.is_empty() && !source.is_completed() {
