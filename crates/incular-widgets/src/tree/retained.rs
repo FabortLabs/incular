@@ -1439,10 +1439,22 @@ impl WidgetTree {
         bounds: Rect,
         viewport: Rect,
     ) -> bool {
-        let Some(mut visible) = viewport.intersection(bounds) else {
+        // A split autocomplete intentionally uses a full-width anchor of
+        // zero height. Keep that line visible within the half-open clip
+        // without treating a nonempty field that merely touches as visible.
+        let horizontal_anchor = bounds.size.height == 0.;
+        let clip_anchor = |bounds: Rect, clip: Rect| {
+            if horizontal_anchor && bounds.origin.y >= clip.origin.y + clip.size.height {
+                return None;
+            }
+            let visible = bounds.intersection(clip)?;
+            (visible.size.width > 0. && (horizontal_anchor || visible.size.height > 0.))
+                .then_some(visible)
+        };
+        let Some(mut visible) = clip_anchor(bounds, viewport) else {
             return false;
         };
-        while visible.size.width > 0. && visible.size.height > 0. {
+        loop {
             let Some(node) = self.renders.get(render.0) else {
                 return false;
             };
@@ -1457,7 +1469,7 @@ impl WidgetTree {
             if clips {
                 let Some(clip) = self.render_world_transform(render)
                     .try_transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, node.size))
-                    .and_then(|clip| visible.intersection(clip))
+                    .and_then(|clip| clip_anchor(visible, clip))
                 else {
                     return false;
                 };
@@ -1466,10 +1478,9 @@ impl WidgetTree {
             if let Some(parent) = node.parent {
                 render = parent;
             } else {
-                return visible.size.width > 0. && visible.size.height > 0.;
+                return true;
             }
         }
-        false
     }
 
     /// Returns the viewport-local approximate paint clip for a laid-out

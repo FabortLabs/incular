@@ -970,6 +970,38 @@ pub type AutocompleteFieldViewBuilder = Rc<
 >;
 
 type SelectedCallback<T> = Rc<dyn Fn(&T)>;
+type AutocompleteSubmitCallback = Rc<dyn Fn()>;
+type WeakSubmitCallback = std::rc::Weak<dyn Fn()>;
+
+/// A submission bridge from an external editor to a mounted autocomplete.
+/// Unlike a global-key lookup, it addresses one explicit widget lifetime.
+/// Use one controller per mounted autocomplete.
+#[derive(Clone, Default)]
+pub struct AutocompleteSubmitController(Rc<RefCell<Option<WeakSubmitCallback>>>);
+
+impl AutocompleteSubmitController {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Forwards submission to the current field callback, if mounted.
+    /// As for a normal field, nothing is selected if the options are closed.
+    /// Returns false when no autocomplete is bound.
+    pub fn submit(&self) -> bool {
+        let callback = self.0.borrow().as_ref().and_then(std::rc::Weak::upgrade);
+        if let Some(callback) = callback {
+            callback();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn bind(&self, submit: &AutocompleteSubmitCallback) {
+        self.0.replace(Some(Rc::downgrade(submit)));
+    }
+}
 
 /// Flutter `RawAutocomplete._pageSize`: options a page key moves.
 const AUTOCOMPLETE_PAGE_SIZE: usize = 4;
@@ -1005,6 +1037,7 @@ pub struct RawAutocomplete<T: Clone + 'static> {
     initial_value: Option<TextEditingValue>,
     focus_node: Option<crate::FocusNode>,
     on_selected: Option<SelectedCallback<T>>,
+    split_submit: Option<AutocompleteSubmitController>,
 }
 
 impl<T: Clone + 'static> RawAutocomplete<T> {
@@ -1028,6 +1061,7 @@ impl<T: Clone + 'static> RawAutocomplete<T> {
             initial_value: None,
             focus_node: None,
             on_selected: None,
+            split_submit: None,
         }
     }
 
@@ -1037,6 +1071,27 @@ impl<T: Clone + 'static> RawAutocomplete<T> {
     #[must_use]
     pub fn child(mut self, child: impl Into<Widget>) -> Self {
         self.child = Some(child.into());
+        self
+    }
+
+    /// Shares the supplied editor controller and focus node with a field
+    /// mounted elsewhere. The external field's submit handler can call
+    /// `submit.submit()`. Without an explicit child or field builder, this
+    /// widget renders only a full-width, zero-height popup anchor.
+    #[must_use]
+    pub fn split_field(
+        mut self,
+        controller: TextEditingController,
+        focus_node: crate::FocusNode,
+        submit: AutocompleteSubmitController,
+    ) -> Self {
+        assert!(
+            self.initial_value.is_none(),
+            "RawAutocomplete.initialValue and textEditingController cannot both be set"
+        );
+        self.controller = Some(controller);
+        self.focus_node = Some(focus_node);
+        self.split_submit = Some(submit);
         self
     }
 
@@ -1173,6 +1228,8 @@ struct RawAutocompleteState<T> {
     showing: Cell<bool>,
     /// `_selecting`: the field change a selection makes builds no options.
     selecting: Cell<bool>,
+    /// The external handle is weak; this mounted state owns the callback.
+    split_callback: RefCell<Option<AutocompleteSubmitCallback>>,
 }
 
 impl<T: 'static> crate::tree::RetainedState for RawAutocompleteState<T> {
@@ -1366,6 +1423,7 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                     highlighted: Cell::new(0),
                     showing: Cell::new(false),
                     selecting: Cell::new(false),
+                    split_callback: RefCell::new(None),
                 }
             },
             move |state, context, _| {
@@ -1392,7 +1450,7 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                 });
                 // `_onFieldSubmitted`: selects the highlighted option while
                 // the options view shows.
-                let submitted: Rc<dyn Fn()> = Rc::new({
+                let submitted: AutocompleteSubmitCallback = Rc::new({
                     let select = select.clone();
                     let weak = weak.clone();
                     move || {
@@ -1408,9 +1466,18 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                         }
                     }
                 });
+                if let Some(handle) = &config.split_submit {
+                    handle.bind(&submitted);
+                    state.split_callback.replace(Some(submitted.clone()));
+                } else {
+                    state.split_callback.take();
+                }
                 let field = match (&config.field_view_builder, &config.child) {
                     (Some(builder), _) => builder(context, &controller, &focus, submitted),
                     (None, Some(child)) => child.clone(),
+                    (None, None) if config.split_submit.is_some() => {
+                        crate::SizedBox::new().width(f32::INFINITY).height(0.).into()
+                    }
                     (None, None) => {
                         let submitted = submitted.clone();
                         crate::Focus::new(

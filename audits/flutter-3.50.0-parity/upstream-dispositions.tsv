@@ -5945,3 +5945,8 @@ packages/flutter/test/widgets/autocomplete_test.dart	2596	screen changes portrai
 packages/flutter/test/widgets/autocomplete_test.dart	2691	when opening up screen changes portrait to landscape and overflows	paired-match	upstream-raw-autocomplete-window-geometry.md
 packages/flutter/test/widgets/autocomplete_test.dart	2782	when field scrolled offscreen, options are hidden and not reshown when scrolled back on desktop and web	partial-match	upstream-raw-autocomplete-offscreen.md
 packages/flutter/test/widgets/autocomplete_test.dart	2888	when field scrolled offscreen, options are hidden and reshown when scrolled back on mobile	paired-match	upstream-raw-autocomplete-offscreen.md
+packages/flutter/test/widgets/autocomplete_test.dart	58	can filter and select a list of string options	paired-match	upstream-raw-autocomplete-split-and-options.md
+packages/flutter/test/widgets/autocomplete_test.dart	151	can split the field and options	paired-match	upstream-raw-autocomplete-split-and-options.md
+packages/flutter/test/widgets/autocomplete_test.dart	636	can filter and select a list of custom User options	paired-match	upstream-raw-autocomplete-split-and-options.md
+packages/flutter/test/widgets/autocomplete_test.dart	723	can specify a custom display string for a list of custom User options	paired-match	upstream-raw-autocomplete-split-and-options.md
+packages/flutter/test/widgets/autocomplete_test.dart	1358	can create a field outside of fieldViewBuilder	paired-match	upstream-raw-autocomplete-split-and-options.md

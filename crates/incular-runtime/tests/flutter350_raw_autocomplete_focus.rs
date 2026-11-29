@@ -745,3 +745,279 @@ fn selecting_from_the_mounted_options_view_closes_the_floating_menu() {
     assert!(!shown(&fixture.runtime, "options"));
     assert_eq!(fixture.controller.text(), "aardvark");
 }
+
+struct SplitAutocomplete {
+    runtime: Runtime,
+    controller: TextEditingController,
+    focus: FocusNode,
+    submit: incular_widgets::AutocompleteSubmitController,
+    select: SelectOption,
+    seen: Shown,
+}
+
+impl SplitAutocomplete {
+    fn mount() -> Self {
+        use incular_widgets::AutocompleteSubmitController;
+
+        let controller = TextEditingController::new();
+        let focus = FocusNode::new();
+        let submit = AutocompleteSubmitController::new();
+        assert!(!submit.submit());
+        let seen = Shown::default();
+        let select = SelectOption::default();
+        let split = RawAutocomplete::new(ANIMALS.iter().copied(), |option| (*option).to_owned())
+            .split_field(controller.clone(), focus.clone(), submit.clone())
+            .options_builder(|value| {
+                let text = value.text.to_lowercase();
+                ANIMALS
+                    .iter()
+                    .copied()
+                    .filter(|option| option.contains(&text))
+                    .collect()
+            })
+            .options_view_builder({
+                let seen = seen.clone();
+                let select = select.clone();
+                move |_, selected, choices| {
+                    seen.replace(choices.to_vec());
+                    select.replace(Some(selected));
+                    Widget::from(SizedBox::new().width(f32::INFINITY).height(48.))
+                        .with_key("options")
+                }
+            });
+        let external = EditableText::new(controller.clone())
+            .focus_node(focus.clone())
+            .text_direction(TextDirection::Ltr)
+            .size(Size::new(800., 30.))
+            .on_submit({
+                let submit = submit.clone();
+                move |_| {
+                    assert!(
+                        submit.submit(),
+                        "the split field resolves a live submit target"
+                    );
+                }
+            });
+        let split = Widget::from(split).with_key("split anchor");
+        let runtime = app(Column::new([
+            Widget::from(external).with_key("external field"),
+            Expanded::new(Align::new(Alignment::TOP_LEFT, split)).into(),
+        ]));
+        assert_eq!(runtime.tree().text_field_elements().count(), 1);
+        assert!(shown(&runtime, "external field"));
+        assert!(!shown(&runtime, "options"));
+        let anchor = runtime
+            .tree()
+            .element_with_key(&"split anchor".into())
+            .unwrap();
+        assert_eq!(
+            runtime.tree().element_layout_size(anchor),
+            Some(Size::new(800., 0.))
+        );
+        Self {
+            runtime,
+            controller,
+            focus,
+            submit,
+            select,
+            seen,
+        }
+    }
+}
+
+#[test]
+fn split_field_focus_and_text_updates_drive_the_separate_options_anchor() {
+    let mut fixture = SplitAutocomplete::mount();
+    fixture.focus.request_focus();
+    frame(&mut fixture.runtime);
+    assert!(shown(&fixture.runtime, "options"));
+    assert_eq!(*fixture.seen.borrow(), ANIMALS);
+    let popup = fixture
+        .runtime
+        .tree()
+        .element_with_key(&"options".into())
+        .unwrap();
+    let bounds = fixture.runtime.tree().element_bounds(popup).unwrap();
+    assert_eq!(bounds.size.width, 800.);
+    assert_eq!(bounds.origin.y, 30.);
+
+    set_query(&fixture.controller, "ele");
+    frame(&mut fixture.runtime);
+    assert_eq!(*fixture.seen.borrow(), ["chameleon", "elephant"]);
+    let select = fixture.select.borrow().clone().unwrap();
+    select("elephant");
+    frame(&mut fixture.runtime);
+    assert!(!shown(&fixture.runtime, "options"));
+    assert!(shown(&fixture.runtime, "external field"));
+    assert_eq!(fixture.controller.text(), "elephant");
+
+    set_query(&fixture.controller, "e");
+    frame(&mut fixture.runtime);
+    assert!(shown(&fixture.runtime, "options"));
+    assert_eq!(*fixture.seen.borrow(), E_OPTIONS);
+}
+
+#[test]
+fn done_on_a_separate_editable_field_submits_the_live_autocomplete() {
+    use incular_platform::{PlatformEvent, TextInputAction};
+
+    let mut fixture = SplitAutocomplete::mount();
+    fixture.focus.request_focus();
+    set_query(&fixture.controller, "ele");
+    frame(&mut fixture.runtime);
+    assert_eq!(*fixture.seen.borrow(), ["chameleon", "elephant"]);
+    assert!(shown(&fixture.runtime, "options"));
+    let _ = fixture
+        .runtime
+        .handle_platform_event(PlatformEvent::TextInputAction(TextInputAction::Done));
+    frame(&mut fixture.runtime);
+    assert!(!shown(&fixture.runtime, "options"));
+    assert!(shown(&fixture.runtime, "external field"));
+    assert_eq!(fixture.controller.text(), "chameleon");
+
+    let root = fixture.runtime.tree().root().unwrap();
+    fixture
+        .runtime
+        .schedule_update(root, WidgetsApp::new(SizedBox::shrink()).into())
+        .unwrap();
+    frame(&mut fixture.runtime);
+    assert!(
+        !fixture.submit.submit(),
+        "the handle must not invoke a disposed widget"
+    );
+}
+
+#[test]
+fn a_string_choice_updates_the_field_and_filtering_can_immediately_continue() {
+    let mut fixture = KeyboardOptions::mount();
+    assert!(!shown(&fixture.runtime, "options"));
+    fixture.query("");
+    fixture.assert_options(ANIMALS, 0);
+    fixture.query("ele");
+    fixture.assert_options(&E_OPTIONS[..2], 0);
+    let select = fixture.select.borrow().clone().unwrap();
+    select("elephant");
+    frame(&mut fixture.runtime);
+    assert!(shown(&fixture.runtime, "autocomplete field"));
+    assert!(!shown(&fixture.runtime, "options"));
+    assert_eq!(fixture.controller.text(), "elephant");
+    fixture.query("e");
+    fixture.assert_options(E_OPTIONS, 0);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct UserChoice {
+    name: &'static str,
+    email: &'static str,
+}
+
+impl std::fmt::Display for UserChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}, {}", self.name, self.email)
+    }
+}
+
+fn verify_user_options(name_only: bool) {
+    const USERS: [UserChoice; 3] = [
+        UserChoice {
+            name: "Alice",
+            email: "alice@example.com",
+        },
+        UserChoice {
+            name: "Bob",
+            email: "bob@example.com",
+        },
+        UserChoice {
+            name: "Charlie",
+            email: "charlie123@gmail.com",
+        },
+    ];
+    let binding = Binding::default();
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let selected = Rc::new(RefCell::new(None));
+    let select = Rc::new(RefCell::new(None));
+    let field = RawAutocomplete::new(USERS, move |user| {
+        if name_only {
+            user.name.to_owned()
+        } else {
+            user.to_string()
+        }
+    })
+    .options_builder(|value| {
+        let query = value.text.to_lowercase();
+        USERS
+            .iter()
+            .copied()
+            .filter(|user| user.to_string().contains(&query))
+            .collect()
+    })
+    .on_selected({
+        let selected = selected.clone();
+        move |user| {
+            selected.replace(Some(*user));
+        }
+    })
+    .field_view_builder({
+        let binding = binding.clone();
+        move |_, controller, focus, _| {
+            binding.replace(Some((controller.clone(), focus.clone())));
+            Widget::from(
+                EditableText::new(controller.clone())
+                    .focus_node(focus.clone())
+                    .text_direction(TextDirection::Ltr)
+                    .size(Size::new(800., 30.)),
+            )
+            .with_key("autocomplete field")
+        }
+    })
+    .options_view_builder({
+        let seen = seen.clone();
+        let select = select.clone();
+        move |_, choose, options| {
+            seen.replace(options.to_vec());
+            select.replace(Some(choose));
+            Widget::from(SizedBox::new().width(800.).height(50.)).with_key("options")
+        }
+    });
+    let mut runtime = app(field);
+    assert!(shown(&runtime, "autocomplete field"));
+    assert!(!shown(&runtime, "options"));
+    let (controller, focus) = binding.borrow().clone().unwrap();
+    focus.request_focus();
+    set_query(&controller, "example");
+    frame(&mut runtime);
+    assert!(shown(&runtime, "options"));
+    assert_eq!(*seen.borrow(), USERS[..2]);
+
+    let callback = select.borrow().clone().unwrap();
+    callback(USERS[1]);
+    frame(&mut runtime);
+    assert!(!shown(&runtime, "options"));
+    assert!(shown(&runtime, "autocomplete field"));
+    assert_eq!(*selected.borrow(), Some(USERS[1]));
+    let expected = if name_only {
+        "Bob"
+    } else {
+        "Bob, bob@example.com"
+    };
+    assert_eq!(controller.text(), expected);
+    assert_eq!(
+        controller.selection(),
+        TextSelection::collapsed(expected.len())
+    );
+
+    set_query(&controller, "B");
+    frame(&mut runtime);
+    assert!(shown(&runtime, "options"));
+    assert_eq!(*seen.borrow(), [USERS[1]]);
+}
+
+#[test]
+fn custom_typed_users_filter_by_email_then_by_name_and_preserve_the_selected_value() {
+    verify_user_options(false);
+}
+
+#[test]
+fn a_custom_display_string_changes_inserted_text_but_not_option_identity_or_filtering() {
+    verify_user_options(true);
+}

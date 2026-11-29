@@ -271,7 +271,7 @@ pub use forms::{
     CallbackTextInputFormatter,
     FilteringTextInputFormatter, Form, FormController, FormField, FormFieldState, FormState,
     GenericFormField, LengthLimitingTextInputFormatter, MaxLengthEnforcement, OptionsViewOpenDirection,
-    RawAutocomplete, TextInputFormatter, UndoHistory,
+    AutocompleteSubmitController, RawAutocomplete, TextInputFormatter, UndoHistory,
 };
 pub use gestures::{
     AbsorbPointer, DragDownDetails, DragEndDetails, DragStartDetails, DragUpdateDetails,
