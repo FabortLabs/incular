@@ -21,3 +21,20 @@ It accepts neutral/custom artwork without auditing a design system.
 Existing grouped overlay builders keep their layout contract; the
 separate Cupertino-controls registration is not counted here. The
 new check and 42 neighboring native tests passed.
+
+## Apple platform variants
+
+The distinct :9485 registration runs on iOS and macOS. Both original
+variants passed. The counterpart uses the Apple policy and explicitly
+requests visible handles, then taps and selects a word through the
+mounted editor's word-selection entry point. Its own ScrollController
+drives 20px, maximum extent, 150px, and zero. The two endpoints
+independently track both-visible, either-visible, and both-hidden
+states, while retaining the selection and focus.
+
+The test measures the 75ms half-opacity in both directions, real paint
+for one and two handles, and clamping at each viewport edge. It uses
+neutral marker artwork rather than comparing Cupertino-specific
+paint. Both native platform policies, the existing Android path,
+and the adjacent right-aligned editor check pass. The two Apple
+variants are one additional paired original registration.

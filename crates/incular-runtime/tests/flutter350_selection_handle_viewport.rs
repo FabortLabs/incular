@@ -7,6 +7,7 @@ use incular_core::{
 };
 use incular_rendering::{DisplayList, PaintCommand};
 use incular_runtime::{Runtime, TextShortcutPlatform};
+use incular_scroll::ScrollController;
 use incular_text::{TextEditingController, TextSelection, TextStyle};
 use incular_widgets::{
     Align, ColoredBox, EditableText, FocusNode, Positioned, SelectionHandleType, SizedBox, Stack,
@@ -20,8 +21,7 @@ fn check_alpha(actual: (f32, Option<f32>), expected: (f32, f32)) {
     );
 }
 
-#[test]
-fn offscreen_selection_handles_stay_on_the_viewport_edge_and_fade_independently() {
+fn verify_offscreen_handles(platform: TextShortcutPlatform, explicit_selection: bool) {
     let controller = TextEditingController::with_text("XXXXX          XXXXX");
     let focus = FocusNode::new();
     let Some(font) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
@@ -56,6 +56,14 @@ fn offscreen_selection_handles_stay_on_the_viewport_edge_and_fade_independently(
             .clip_behavior(Clip::None)
             .into()
         });
+    let programmatic_scroll = explicit_selection.then(ScrollController::new);
+    let editor = if let Some(scroll) = &programmatic_scroll {
+        editor
+            .show_selection_handles(true)
+            .scroll_controller(scroll.clone())
+    } else {
+        editor
+    };
     let mut runtime = Runtime::new(
         Align::new(
             Alignment::TOP_LEFT,
@@ -64,7 +72,7 @@ fn offscreen_selection_handles_stay_on_the_viewport_edge_and_fade_independently(
         .into(),
     )
     .unwrap();
-    runtime.set_text_shortcut_platform(TextShortcutPlatform::Android);
+    runtime.set_text_shortcut_platform(platform);
     let constraints = Constraints::tight(Size::new(800., 600.));
     let now = Instant::now();
     let frame = |rt: &mut Runtime, ms| {
@@ -97,7 +105,20 @@ fn offscreen_selection_handles_stay_on_the_viewport_edge_and_fade_independently(
         frame(rt, ms + 551);
     };
     frame(&mut runtime, 0);
-    long_press(&mut runtime, 20., 10);
+    if explicit_selection {
+        touch(&mut runtime, 20., PointerPhase::Down, 10);
+        touch(&mut runtime, 20., PointerPhase::Up, 30);
+        frame(&mut runtime, 30);
+        let field = runtime.focused_element().unwrap();
+        assert!(runtime.select_editable_words_in_range(
+            field,
+            Offset::new(20., 7.),
+            Offset::new(20., 7.),
+        ));
+        frame(&mut runtime, 31);
+    } else {
+        long_press(&mut runtime, 20., 10);
+    }
     let field = runtime.focused_element().unwrap();
     assert_eq!(controller.selection(), TextSelection::new(0, 5));
 
@@ -123,6 +144,10 @@ fn offscreen_selection_handles_stay_on_the_viewport_edge_and_fade_independently(
         assert!(focus.has_primary_focus());
     };
     let scroll_to = |rt: &mut Runtime, pixels: f32| {
+        if let Some(scroll) = &programmatic_scroll {
+            assert!(scroll.jump_to(pixels));
+            return;
+        }
         let current = rt.tree().text_field_scroll_offset(field).unwrap().x;
         assert!(rt.tree_mut().editable_drag_scroll(
             field,
@@ -201,4 +226,16 @@ fn offscreen_selection_handles_stay_on_the_viewport_edge_and_fade_independently(
     frame(&mut runtime, 2640);
     check(&runtime, (false, false), Some((100., 100.)), (0., 0.));
     assert_eq!(controller.selection(), TextSelection::new(15, 20));
+}
+
+#[test]
+fn offscreen_selection_handles_stay_on_the_viewport_edge_and_fade_independently() {
+    verify_offscreen_handles(TextShortcutPlatform::Android, false);
+}
+
+#[test]
+fn apple_selection_handles_fade_independently_after_explicit_word_selection() {
+    for platform in [TextShortcutPlatform::Ios, TextShortcutPlatform::MacOs] {
+        verify_offscreen_handles(platform, true);
+    }
 }
