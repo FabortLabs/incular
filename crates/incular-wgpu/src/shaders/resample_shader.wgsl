@@ -148,21 +148,21 @@ fn matrix_mip_tap(extent: u32, index: u32) -> f32 {
 // A separable rectangle morphology pass. Coordinates refer to integer
 // device texels, including the offset between source and output origins.
 // Transparent exterior is neutral for dilation and absorbing for erosion.
-fn morphology(centre: vec2<i32>, axis: u32, dilate: bool) -> vec4<f32> {
+fn morphology(centre: vec2<f32>, axis: u32, dilate: bool) -> vec4<f32> {
   let size = vec2<i32>(params.source_size);
   let cross_axis = 1u - axis;
-  if (centre[cross_axis] < 0 || centre[cross_axis] >= size[cross_axis]) {
+  if (centre[cross_axis] < 0 || centre[cross_axis] >= params.source_size[cross_axis]) {
     return vec4<f32>(0.);
   }
-  let radius = i32(params.radius);
+  let radius = f32(params.radius);
   let first = centre[axis] - radius;
   let last = centre[axis] + radius;
-  if (!dilate && (first < 0 || last >= size[axis])) {
+  if (!dilate && (first < 0 || last >= params.source_size[axis])) {
     return vec4<f32>(0.);
   }
   var value = vec4<f32>(select(1., 0., dilate));
-  var tap = centre;
-  for (var i = max(0, first); i <= min(size[axis] - 1, last); i += 1) {
+  var tap = vec2<i32>(centre);
+  for (var i = i32(max(0., first)); i <= i32(min(f32(size[axis] - 1), last)); i += 1) {
     tap[axis] = i;
     let sample = textureLoad(source, tap, 0);
     if (dilate) {
@@ -180,7 +180,7 @@ fn morphology(centre: vec2<i32>, axis: u32, dilate: bool) -> vec4<f32> {
 @fragment fn fs_main(input: Out) -> @location(0) vec4<f32> {
   if (params.mode == 10u || params.mode == 11u) {
     return morphology(
-      vec2<i32>(input.position.xy) - vec2<i32>(params.source_origin),
+      floor(input.position.xy) - params.source_origin,
       select(0u, 1u, params.direction.y != 0.), params.mode == 10u,
     );
   }

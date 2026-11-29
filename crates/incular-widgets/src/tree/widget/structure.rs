@@ -658,6 +658,13 @@ impl std::fmt::Debug for WidgetKind {
                 .field("controller", controller)
                 .field("enabled", enabled)
                 .finish(),
+            Self::Morphology {
+                filter, enabled, ..
+            } => f
+                .debug_struct("ImageFiltered")
+                .field("filter", filter)
+                .field("enabled", enabled)
+                .finish(),
             Self::DropShadow {
                 offset,
                 sigma_x,
@@ -1707,6 +1714,18 @@ impl PartialEq for WidgetKind {
                     child: h,
                 },
             ) => a == e && b == f && c == g && active == next_active && d == h,
+            (
+                Self::Morphology {
+                    filter,
+                    enabled,
+                    child,
+                },
+                Self::Morphology {
+                    filter: next_filter,
+                    enabled: next_enabled,
+                    child: next_child,
+                },
+            ) => filter == next_filter && enabled == next_enabled && child == next_child,
             (
                 Self::DropShadow {
                     offset: a,
@@ -2913,7 +2932,7 @@ impl WidgetKind {
                 Single,
                 WidgetChildren::Single(child),
             ),
-            WidgetKind::Blur { child, .. } => (
+            WidgetKind::Blur { child, .. } | WidgetKind::Morphology { child, .. } => (
                 WidgetType::Blur,
                 Effects,
                 Single,

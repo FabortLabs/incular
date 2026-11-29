@@ -4540,6 +4540,7 @@ impl WidgetTree {
                     *kind,
                     RenderKind::Opacity { .. }
                         | RenderKind::Blur { .. }
+                        | RenderKind::Morphology { .. }
                         | RenderKind::DropShadow { .. }
                         | RenderKind::ColorFiltered { .. }
                         | RenderKind::Blend { .. }

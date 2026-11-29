@@ -9,6 +9,7 @@ mod frame;
 mod lowering;
 mod matrix_filter;
 mod memory;
+mod morphology;
 mod rendering;
 mod resources;
 mod state;

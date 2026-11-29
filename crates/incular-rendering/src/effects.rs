@@ -25,6 +25,70 @@ impl GaussianBlur {
     }
 }
 
+/// Per-channel extremum selected over a rectangular source neighborhood.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum MorphologyOp {
+    Dilate,
+    Erode,
+}
+
+/// Isolated image morphology. Radii are expressed in the filter's local
+/// logical coordinates and rounded only after mapping to device pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Morphology {
+    pub op: MorphologyOp,
+    pub radius_x: f32,
+    pub radius_y: f32,
+}
+
+impl Morphology {
+    #[must_use]
+    pub fn new(op: MorphologyOp, radius_x: f32, radius_y: f32) -> Self {
+        Self {
+            op,
+            radius_x: finite_non_negative(radius_x),
+            radius_y: finite_non_negative(radius_y),
+        }
+    }
+
+    /// The layer is an identity if either logical radius is effectively
+    /// zero. This validity check precedes device-pixel rounding; a valid
+    /// filter can still resolve to zero taps in just one device axis.
+    #[must_use]
+    pub fn is_active(self) -> bool {
+        const NEARLY_ZERO: f32 = 1. / 4096.;
+        self.radius_x.is_finite()
+            && self.radius_x > NEARLY_ZERO
+            && self.radius_y.is_finite()
+            && self.radius_y > NEARLY_ZERO
+    }
+
+    /// Axis-aligned support of the mapped filter footprint.
+    #[must_use]
+    pub fn mapped_radii(self, stage: incular_core::Transform) -> Offset {
+        if !self.is_active() {
+            return Offset::ZERO;
+        }
+        let x = stage.transform_vector(Offset::new(self.radius_x, 0.));
+        let y = stage.transform_vector(Offset::new(0., self.radius_y));
+        Offset::new(x.x.abs() + y.x.abs(), x.y.abs() + y.y.abs())
+    }
+
+    /// Conservative logical paint extent, before resolving texel centers
+    /// at the renderer's device scale. Erosion never grows the source.
+    #[must_use]
+    pub fn visual_bounds(self, source: Rect, stage: incular_core::Transform) -> Rect {
+        if self.op == MorphologyOp::Erode || source.size.width <= 0. || source.size.height <= 0. {
+            return source;
+        }
+        let r = self.mapped_radii(stage);
+        Rect::from_origin_size(
+            source.origin - r,
+            Size::new(source.size.width + 2. * r.x, source.size.height + 2. * r.y),
+        )
+    }
+}
+
 /// Renderer-neutral arbitrary-subtree shadow description. The source is
 /// isolated first, then its alpha is blurred and colorized by the compositor.
 #[derive(Clone, Copy, Debug, PartialEq)]

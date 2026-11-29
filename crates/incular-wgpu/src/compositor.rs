@@ -81,6 +81,7 @@ pub(crate) fn find_effect_end(
     for (index, command) in commands.iter().enumerate().skip(start) {
         match command {
             PaintCommand::PushBlur { .. }
+            | PaintCommand::PushMorphology { .. }
             | PaintCommand::PushDropShadow { .. }
             | PaintCommand::PushColorFilter { .. }
             | PaintCommand::PushBlend { .. }
@@ -104,6 +105,7 @@ pub(crate) fn commands_have_effects(commands: &[PaintCommand]) -> bool {
             command,
             PaintCommand::PushOpacity { .. }
                 | PaintCommand::PushBlur { .. }
+                | PaintCommand::PushMorphology { .. }
                 | PaintCommand::PushDropShadow { .. }
                 | PaintCommand::PushColorFilter { .. }
                 | PaintCommand::PushBlend { .. }
@@ -306,6 +308,12 @@ pub(crate) fn display_list_composition_bounds(
             } => {
                 add_composition_bounds(&mut bounds, blur_bounds(*rect, blur.sigma_x, blur.sigma_y))
             }
+            PaintCommand::PushMorphology {
+                filter,
+                stage,
+                bounds: rect,
+                ..
+            } => add_composition_bounds(&mut bounds, filter.visual_bounds(*rect, *stage)),
             PaintCommand::PushDropShadow {
                 bounds: rect,
                 shadow,

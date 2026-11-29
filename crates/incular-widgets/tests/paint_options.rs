@@ -303,9 +303,9 @@ fn linear_border_paints_only_its_edges() {
 }
 
 /// `ImageFiltered` with a composed filter runs each stage in order (inner
-/// first), and refuses dilate and erode instead of painting unfiltered.
+/// first), including an isolated morphology filter.
 #[test]
-fn image_filtered_executes_composed_filters_and_refuses_morphology() {
+fn image_filtered_executes_composed_filters_in_application_order() {
     let filter = ImageFilter::compose(
         ImageFilter::color(ColorFilter::linear_to_srgb_gamma()),
         ImageFilter::blur(3., 3.),
@@ -366,13 +366,39 @@ fn image_filtered_executes_composed_filters_and_refuses_morphology() {
     assert_rect(source, rect(0., 0., 10., 10.));
     assert_rect(output, rect(0., 0., 20., 20.));
 
-    let refused = ImageFiltered::new(
-        ImageFilter::compose(ImageFilter::blur(1., 1.), ImageFilter::dilate(2., 2.)),
-        SizedBox::new(),
+    use incular_rendering::{Morphology, MorphologyOp};
+    let composed = ImageFiltered::new(
+        ImageFilter::compose(ImageFilter::dilate(2., 3.), ImageFilter::erode(1., 4.)),
+        Widget::box_(Size::new(10., 10.), Color::WHITE),
     )
-    .expect_err("dilate has no subtree stage");
-    assert_eq!(refused.target, ImageFilterTarget::Subtree);
-    assert_eq!(refused.filter, ImageFilter::dilate(2., 2.));
+    .expect("subtree morphology stages");
+    let commands = painted(
+        Stack::new([Widget::from(composed.clone())]).into(),
+        Size::new(100., 100.),
+    );
+    let filters: Vec<_> = commands
+        .iter()
+        .filter_map(|command| match command {
+            PaintCommand::PushMorphology { filter, .. } => Some(*filter),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        filters,
+        [
+            Morphology::new(MorphologyOp::Dilate, 2., 3.),
+            Morphology::new(MorphologyOp::Erode, 1., 4.),
+        ],
+    );
+    let unfiltered = painted(
+        Stack::new([Widget::from(composed.enabled(false))]).into(),
+        Size::new(100., 100.),
+    );
+    assert!(
+        !unfiltered
+            .iter()
+            .any(|op| matches!(op, PaintCommand::PushMorphology { .. }))
+    );
 }
 
 /// `BackdropFilter` executes blur, matrix, colour and composed filters and

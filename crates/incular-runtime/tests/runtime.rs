@@ -285,6 +285,7 @@ fn picture_origins(list: &DisplayList) -> (Offset, Offset) {
             | PaintCommand::PushOpacity { .. }
             | PaintCommand::PopOpacity
             | PaintCommand::PushBlur { .. }
+            | PaintCommand::PushMorphology { .. }
             | PaintCommand::PushDropShadow { .. }
             | PaintCommand::PushColorFilter { .. }
             | PaintCommand::PushBlend { .. }

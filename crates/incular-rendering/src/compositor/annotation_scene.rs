@@ -281,6 +281,7 @@ impl AnnotationScene {
             LayerKind::Picture { .. }
             | LayerKind::Opacity { .. }
             | LayerKind::Blur { .. }
+            | LayerKind::Morphology { .. }
             | LayerKind::DropShadow { .. }
             | LayerKind::ColorFilter { .. }
             | LayerKind::Blend { .. }

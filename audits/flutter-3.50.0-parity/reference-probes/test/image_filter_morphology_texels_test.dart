@@ -11,6 +11,14 @@ void main() {
       (false, 1.49, 0.51),
       (true, 1.5, 0.5),
       (false, 1.5, 0.5),
+      (true, 0.24, 1.0),
+      (false, 2.0, 0.24),
+      (true, 0.0, 1.0),
+      (false, 2.0, 0.0),
+      (true, -1.0, 1.0),
+      (false, 2.0, double.infinity),
+      (true, 1 / 4096, 1.0),
+      (false, 2.0, 1 / 2048),
     ]) {
       final recorder = ui.PictureRecorder();
       final canvas = ui.Canvas(recorder);
@@ -32,7 +40,8 @@ void main() {
           for (var x = 0; x < image.width; x++)
             if (bytes.getUint8((y * image.width + x) * 4 + 3) != 0) (x, y),
       ];
-      final (radiusX, radiusY) = (rx.round(), ry.round());
+      final active = rx.isFinite && ry.isFinite && rx > 1 / 4096 && ry > 1 / 4096;
+      final (radiusX, radiusY) = active ? (rx.round(), ry.round()) : (0, 0);
       final dx = isDilate ? radiusX : -radiusX;
       final dy = isDilate ? radiusY : -radiusY;
       expect(occupied, <(int, int)>[

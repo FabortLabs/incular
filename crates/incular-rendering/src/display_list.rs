@@ -1,5 +1,7 @@
 use crate::compositor::LayerId;
-use crate::effects::{BlendMode, ColorFilter, DropShadowEffect, GaussianBlur, ImageFilter};
+use crate::effects::{
+    BlendMode, ColorFilter, DropShadowEffect, GaussianBlur, ImageFilter, Morphology,
+};
 use crate::geometry::RRect;
 use crate::glyphs::GlyphRun;
 use crate::gradients::Brush;
@@ -181,6 +183,14 @@ pub enum PaintCommand {
     PushBlur {
         layer: LayerId,
         blur: GaussianBlur,
+        generation: u64,
+        bounds: Rect,
+    },
+    /// Begins a retained dilation or erosion stage over its child output.
+    PushMorphology {
+        layer: LayerId,
+        filter: Morphology,
+        stage: Transform,
         generation: u64,
         bounds: Rect,
     },

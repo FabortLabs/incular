@@ -1255,6 +1255,11 @@ pub(crate) enum WidgetKind {
         enabled: bool,
         child: Widget,
     },
+    Morphology {
+        filter: incular_rendering::Morphology,
+        enabled: bool,
+        child: Widget,
+    },
     DropShadow {
         offset: Offset,
         sigma_x: f32,

@@ -313,6 +313,10 @@ packages/flutter/test/rendering/flex_test.dart	494	MainAxisAlignment.spaceBetwee
 packages/flutter/test/rendering/flex_test.dart	914	children with no baselines are top-aligned	partial-match	upstream-repeat-focus-restoration-flex-and-image-filter.md
 packages/flutter/test/rendering/flex_test.dart	1256	Negative RenderFlex.spacing throws an exception	paired-match	upstream-flex-retained-placement.md#negative-spacing
 packages/flutter/test/widgets/baseline_test.dart	115	Baseline does not crash at zero area	partial-match	upstream-repeat-focus-restoration-flex-and-image-filter.md
+packages/flutter/test/widgets/image_filter_test.dart	20	Image filter - blur	partial-match	upstream-image-filter-config.md#original-subtree-filter-captures
+packages/flutter/test/widgets/image_filter_test.dart	32	Image filter - blur with offset	partial-match	upstream-image-filter-config.md#original-subtree-filter-captures
+packages/flutter/test/widgets/image_filter_test.dart	49	Image filter - dilate	partial-match	upstream-image-filter-config.md#original-subtree-filter-captures
+packages/flutter/test/widgets/image_filter_test.dart	61	Image filter - erode	partial-match	upstream-image-filter-config.md#original-subtree-filter-captures
 packages/flutter/test/widgets/image_filter_test.dart	104	Image filter - matrix	partial-match	upstream-repeat-focus-restoration-flex-and-image-filter.md#full-original-matrix-captures-and-transparent-edges
 packages/flutter/test/widgets/image_filter_test.dart	158	Image filter - enabled and disabled	paired-match	upstream-image-filter-lifecycle.md
 packages/flutter/test/widgets/raw_tooltip_test.dart	573	RawTooltip dismiss countdown begins on long press release	paired-match	upstream-raw-tooltip-trigger-and-hold.md#current-mounted-deadline-behavior

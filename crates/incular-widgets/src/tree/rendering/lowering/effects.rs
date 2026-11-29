@@ -96,6 +96,7 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             sigma_y: *sigma_y,
             controller: controller.clone(),
         },
+        WidgetKind::Morphology { filter, .. } => RenderKind::Morphology { filter: *filter },
         WidgetKind::DropShadow {
             offset,
             sigma_x,

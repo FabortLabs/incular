@@ -4,7 +4,8 @@ use incular_config::Alignment;
 use incular_core::Color;
 use incular_image::{ImageHandle, ImageInfo};
 use incular_rendering::{
-    BlendMode, ColorFilter, FilterQuality, ImageFilter, ImageFilterTarget, UnsupportedImageFilter,
+    BlendMode, ColorFilter, FilterQuality, ImageFilter, ImageFilterTarget, Morphology,
+    MorphologyOp, UnsupportedImageFilter,
 };
 use typed_builder::TypedBuilder;
 
@@ -378,20 +379,17 @@ pub struct ImageFiltered {
 }
 
 impl ImageFiltered {
-    /// Flutter `ImageFiltered(imageFilter: filter)`. Refuses a filter with a
-    /// dilate or erode stage.
+    /// Flutter `ImageFiltered(imageFilter: filter)`. Sampled blur stages
+    /// that require explicit tile behavior remain unsupported here.
     pub fn new(
         filter: ImageFilter,
         child: impl Into<Widget>,
     ) -> Result<Self, UnsupportedImageFilter> {
-        if let Some(stage) = filter.stages().into_iter().find(|stage| {
-            matches!(
-                stage,
-                ImageFilter::Dilate { .. }
-                    | ImageFilter::Erode { .. }
-                    | ImageFilter::SampledBlur(_)
-            )
-        }) {
+        if let Some(stage) = filter
+            .stages()
+            .into_iter()
+            .find(|stage| matches!(stage, ImageFilter::SampledBlur(_)))
+        {
             return Err(UnsupportedImageFilter {
                 filter: stage,
                 target: ImageFilterTarget::Subtree,
@@ -441,9 +439,14 @@ impl From<ImageFiltered> for Widget {
         if let Some(filter) = value.filter {
             let stages = filter.stages();
             if !value.enabled
-                && !stages
-                    .iter()
-                    .all(|stage| matches!(stage, ImageFilter::Blur(_)))
+                && !stages.iter().all(|stage| {
+                    matches!(
+                        stage,
+                        ImageFilter::Blur(_)
+                            | ImageFilter::Dilate { .. }
+                            | ImageFilter::Erode { .. }
+                    )
+                })
             {
                 return value.child;
             }
@@ -452,6 +455,19 @@ impl From<ImageFiltered> for Widget {
                 .fold(value.child, |child, stage| match stage {
                     ImageFilter::Blur(blur) => {
                         Widget::blur_stage(blur.sigma_x, blur.sigma_y, None, value.enabled, child)
+                    }
+                    ref stage @ (ImageFilter::Dilate { radius_x, radius_y }
+                    | ImageFilter::Erode { radius_x, radius_y }) => {
+                        let op = if matches!(stage, ImageFilter::Dilate { .. }) {
+                            MorphologyOp::Dilate
+                        } else {
+                            MorphologyOp::Erode
+                        };
+                        Widget::from_kind(crate::tree::WidgetKind::Morphology {
+                            filter: Morphology::new(op, radius_x, radius_y),
+                            enabled: value.enabled,
+                            child,
+                        })
                     }
                     ImageFilter::Color(filter) => ColorFiltered::new(filter, child).into(),
                     matrix @ (ImageFilter::Matrix(_) | ImageFilter::SampledMatrix { .. }) => {
@@ -470,10 +486,7 @@ impl From<ImageFiltered> for Widget {
                         })
                     }
                     // `new` refuses these and flattens compositions.
-                    ImageFilter::Dilate { .. }
-                    | ImageFilter::Erode { .. }
-                    | ImageFilter::SampledBlur(_)
-                    | ImageFilter::Compose { .. } => child,
+                    ImageFilter::SampledBlur(_) | ImageFilter::Compose { .. } => child,
                 });
         }
         let sigma = value

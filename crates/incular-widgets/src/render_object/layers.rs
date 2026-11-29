@@ -71,6 +71,7 @@ enum AttachmentSpec {
     Clip,
     Opacity,
     Blur,
+    Morphology,
     DropShadow,
     Paragraph { shadow: bool },
     Editable,
@@ -131,6 +132,7 @@ impl LayerSpec {
             | WidgetKind::FittedBox { .. } => AttachmentSpec::Transform,
             WidgetKind::Opacity { .. } => AttachmentSpec::Opacity,
             WidgetKind::Blur { enabled: true, .. } => AttachmentSpec::Blur,
+            WidgetKind::Morphology { enabled: true, .. } => AttachmentSpec::Morphology,
             WidgetKind::DropShadow { .. } | WidgetKind::Banner { .. } => AttachmentSpec::DropShadow,
             WidgetKind::Text { style, .. } => AttachmentSpec::Paragraph {
                 shadow: crate::utilities::layered_text_shadow(&style.shadows).is_some(),
@@ -279,6 +281,9 @@ pub(crate) enum LayerAttachment {
     Blur {
         layer: LayerId,
     },
+    Morphology {
+        layer: LayerId,
+    },
     DropShadow {
         layer: LayerId,
     },
@@ -323,6 +328,7 @@ impl LayerAttachment {
             Self::Transform { layer }
             | Self::Opacity { layer }
             | Self::Blur { layer }
+            | Self::Morphology { layer }
             | Self::DropShadow { layer }
             | Self::ColorFilter { layer }
             | Self::Blend { layer }
@@ -491,6 +497,15 @@ impl RenderLayers {
                 compositor.set_children(root, vec![layer]);
                 LayerAttachment::Blur { layer }
             }
+            WidgetKind::Morphology {
+                filter,
+                enabled: true,
+                ..
+            } => {
+                let layer = compositor.create_morphology(*filter);
+                compositor.set_children(root, vec![layer]);
+                LayerAttachment::Morphology { layer }
+            }
             WidgetKind::DropShadow {
                 offset,
                 sigma_x,
@@ -651,6 +666,7 @@ impl RenderLayers {
             LayerAttachment::Clip { .. } => AttachmentSpec::Clip,
             LayerAttachment::Opacity { .. } => AttachmentSpec::Opacity,
             LayerAttachment::Blur { .. } => AttachmentSpec::Blur,
+            LayerAttachment::Morphology { .. } => AttachmentSpec::Morphology,
             LayerAttachment::DropShadow { .. } => AttachmentSpec::DropShadow,
             LayerAttachment::Paragraph { shadow, .. } => AttachmentSpec::Paragraph {
                 shadow: shadow.is_some(),
@@ -851,7 +867,7 @@ impl RenderLayers {
     }
     pub(crate) fn blur(&self) -> Option<LayerId> {
         match self.attachment {
-            LayerAttachment::Blur { layer } => Some(layer),
+            LayerAttachment::Blur { layer } | LayerAttachment::Morphology { layer } => Some(layer),
             _ => None,
         }
     }
@@ -1057,6 +1073,9 @@ impl RenderLayers {
                 },
             ) => {
                 compositor.update_blur(*layer, GaussianBlur::new(*sigma_x, *sigma_y));
+            }
+            (LayerAttachment::Morphology { layer }, RenderKind::Morphology { filter }) => {
+                compositor.update_morphology(*layer, *filter);
             }
             (
                 LayerAttachment::DropShadow { layer },

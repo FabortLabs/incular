@@ -4,7 +4,7 @@ use crate::display_list::{
     SurfacePartitionId,
 };
 use crate::effects::{
-    BlendMode, ColorFilter, DropShadowEffect, GaussianBlur, ImageFilter, blur_bounds,
+    BlendMode, ColorFilter, DropShadowEffect, GaussianBlur, ImageFilter, Morphology, blur_bounds,
     drop_shadow_bounds,
 };
 use crate::geometry::RRect;
@@ -497,6 +497,9 @@ pub enum LayerKind {
     },
     Blur {
         blur: GaussianBlur,
+    },
+    Morphology {
+        filter: Morphology,
     },
     DropShadow {
         shadow: DropShadowEffect,
@@ -1001,6 +1004,12 @@ impl LayerTree {
     pub fn create_blur(&mut self, blur: GaussianBlur) -> LayerId {
         self.insert(LayerKind::Blur {
             blur: GaussianBlur::new(blur.sigma_x, blur.sigma_y),
+        })
+    }
+    /// Creates an isolated dilation or erosion group.
+    pub fn create_morphology(&mut self, filter: Morphology) -> LayerId {
+        self.insert(LayerKind::Morphology {
+            filter: Morphology::new(filter.op, filter.radius_x, filter.radius_y),
         })
     }
     /// Creates an isolated arbitrary-subtree drop-shadow compositor group.
@@ -1761,6 +1770,22 @@ impl LayerTree {
         self.scene_dirty = true;
         true
     }
+    /// Changes the morphology operator or radii without changing source pixels.
+    pub fn update_morphology(&mut self, id: LayerId, filter: Morphology) -> bool {
+        let Some(layer) = self.layers.get_mut(id.0) else {
+            return false;
+        };
+        let LayerKind::Morphology { filter: current } = &mut layer.kind else {
+            return false;
+        };
+        let filter = Morphology::new(filter.op, filter.radius_x, filter.radius_y);
+        if *current == filter {
+            return false;
+        }
+        *current = filter;
+        self.scene_dirty = true;
+        true
+    }
     /// Updates shadow presentation properties without changing source pixels.
     /// Sigma invalidates the filtered mask; offset/color remain composite-only
     /// in GPU backends.
@@ -2421,7 +2446,9 @@ impl LayerTree {
         let own_cullable = layer.surface_partition.is_none()
             && !matches!(
                 layer.kind,
-                LayerKind::Follower(_) | LayerKind::BackdropFilter { .. }
+                LayerKind::Follower(_)
+                    | LayerKind::BackdropFilter { .. }
+                    | LayerKind::Morphology { .. }
             );
         let (local, own_bounds) = match &layer.kind {
             LayerKind::Picture { bounds, .. } => (Transform::IDENTITY, Some(*bounds)),
@@ -2690,6 +2717,23 @@ impl LayerTree {
                     tree.flatten_layer(child, world_transform, clip, out)
                 });
                 out.push(PaintCommand::PopEffect);
+            }
+            LayerKind::Morphology { filter } => {
+                if let Some(bounds) = self.effect_source_bounds(id, world_transform) {
+                    out.push(PaintCommand::PushMorphology {
+                        layer: id,
+                        filter,
+                        stage: world_transform,
+                        generation: self.subtree_generation(id),
+                        bounds,
+                    });
+                    // The parent clip applies to the filtered result. Source
+                    // pixels outside it can still dilate into the clip.
+                    self.visit_children(id, false, |tree, child| {
+                        tree.flatten_layer(child, world_transform, None, out)
+                    });
+                    out.push(PaintCommand::PopEffect);
+                }
             }
             LayerKind::DropShadow { shadow } => {
                 let bounds = (shadow.color.alpha != 0)
@@ -3136,6 +3180,12 @@ impl LayerTree {
                             ^ u64::from(blur.sigma_x.to_bits())
                             ^ u64::from(blur.sigma_y.to_bits()).rotate_left(17);
                     }
+                    LayerKind::Morphology { filter } => {
+                        value = value.rotate_left(13)
+                            ^ ((filter.op as u64 + 1) << 48)
+                            ^ u64::from(filter.radius_x.to_bits())
+                            ^ u64::from(filter.radius_y.to_bits()).rotate_left(17);
+                    }
                     LayerKind::DropShadow { shadow } => {
                         value = value.rotate_left(13)
                             ^ u64::from(shadow.offset.x.to_bits())
@@ -3264,6 +3314,7 @@ impl LayerTree {
             }
             LayerKind::Opacity { .. }
             | LayerKind::Blur { .. }
+            | LayerKind::Morphology { .. }
             | LayerKind::DropShadow { .. }
             | LayerKind::ColorFilter { .. }
             | LayerKind::Blend { .. }
@@ -3320,6 +3371,8 @@ impl LayerTree {
             }
             LayerKind::Blur { blur } => child_bounds(self, world_transform)
                 .map(|bounds| blur_bounds(bounds, blur.sigma_x, blur.sigma_y)),
+            LayerKind::Morphology { filter } => child_bounds(self, world_transform)
+                .map(|bounds| filter.visual_bounds(bounds, world_transform)),
             LayerKind::DropShadow { shadow } => child_bounds(self, world_transform).map(|bounds| {
                 // A zero-area source cannot cast a shadow. Do not turn an
                 // empty rectangle into positive GPU bounds by inflating it.
@@ -3407,6 +3460,11 @@ impl LayerTree {
                 blur.sigma_x,
                 blur.sigma_y,
                 self.subtree_bounds(id, world_transform),
+                self.subtree_generation(id)
+            ),
+            LayerKind::Morphology { filter } => format!(
+                "Morphology({filter:?}, bounds={:?}, generation={})",
+                self.effect_source_bounds(id, world_transform),
                 self.subtree_generation(id)
             ),
             LayerKind::DropShadow { shadow } => format!(
@@ -3517,7 +3575,9 @@ impl LayerTree {
                 (world_transform, narrowed.or(clip))
             }
             LayerKind::Opacity { .. } => (world_transform, clip),
-            LayerKind::Blur { .. } | LayerKind::DropShadow { .. } => (world_transform, clip),
+            LayerKind::Blur { .. }
+            | LayerKind::Morphology { .. }
+            | LayerKind::DropShadow { .. } => (world_transform, clip),
             LayerKind::ColorFilter { .. } | LayerKind::Blend { .. } => (world_transform, clip),
             LayerKind::ShaderMask { .. }
             | LayerKind::BackdropFilter { .. }

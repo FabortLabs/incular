@@ -94,7 +94,7 @@ impl WidgetTree {
                     (constraints.constrain(Size::ZERO), ChildOffsets::default())
                 }
             }
-            RenderKind::BackdropFilter { .. } => {
+            RenderKind::BackdropFilter { .. } | RenderKind::Morphology { .. } => {
                 let (size, baseline, offsets) = if let Some(&child) = children.first() {
                     self.layout_render(child, constraints)?;
                     let child = self.render_live(child, "backdrop child must remain live");

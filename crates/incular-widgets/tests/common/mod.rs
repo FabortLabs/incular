@@ -92,6 +92,7 @@ pub(super) fn rect_origins(list: &DisplayList) -> Vec<Offset> {
             | PaintCommand::PushOpacity { .. }
             | PaintCommand::PopOpacity
             | PaintCommand::PushBlur { .. }
+            | PaintCommand::PushMorphology { .. }
             | PaintCommand::PushDropShadow { .. }
             | PaintCommand::PushColorFilter { .. }
             | PaintCommand::PushBlend { .. }
@@ -134,6 +135,7 @@ pub(super) fn glyph_origins(list: &DisplayList) -> Vec<Offset> {
             | PaintCommand::PushOpacity { .. }
             | PaintCommand::PopOpacity
             | PaintCommand::PushBlur { .. }
+            | PaintCommand::PushMorphology { .. }
             | PaintCommand::PushDropShadow { .. }
             | PaintCommand::PushColorFilter { .. }
             | PaintCommand::PushBlend { .. }

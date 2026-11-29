@@ -472,6 +472,7 @@ fn same_compositor_family(old: &RenderKind, new: &RenderKind) -> bool {
         (old, new),
         (RenderKind::Opacity { .. }, RenderKind::Opacity { .. })
             | (RenderKind::Blur { .. }, RenderKind::Blur { .. })
+            | (RenderKind::Morphology { .. }, RenderKind::Morphology { .. })
             | (RenderKind::DropShadow { .. }, RenderKind::DropShadow { .. })
             | (
                 RenderKind::ColorFiltered { .. },

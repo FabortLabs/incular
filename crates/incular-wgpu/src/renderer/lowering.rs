@@ -556,6 +556,46 @@ impl WgpuRenderer {
                     }
                     continue;
                 }
+                PaintCommand::PushMorphology {
+                    layer,
+                    filter,
+                    stage,
+                    generation,
+                    bounds,
+                } => {
+                    let end = find_effect_end(commands, command_index)?;
+                    let start = command_index + 1;
+                    command_index = end.saturating_add(1);
+                    let radii = filter.mapped_radii(*stage);
+                    let radii = [
+                        (radii.x * scale).round() as u32,
+                        (radii.y * scale).round() as u32,
+                    ];
+                    if radii == [0, 0] {
+                        self.lower_commands_into(
+                            &commands[start..end],
+                            scale,
+                            transform,
+                            clip,
+                            batches,
+                        )?;
+                    } else if let Some(batch) = self.lower_morphology_group(
+                        LayerGroup {
+                            commands: &commands[start..end],
+                            scale,
+                            layer: *layer,
+                            generation: *generation,
+                            bounds: *bounds,
+                            parent_clip: clip,
+                            translation,
+                        },
+                        filter.op,
+                        radii,
+                    )? {
+                        batches.push(batch);
+                    }
+                    continue;
+                }
                 PaintCommand::PushDropShadow {
                     layer,
                     shadow,

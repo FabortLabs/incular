@@ -1080,6 +1080,9 @@ pub enum RenderKind {
         sigma_y: f32,
         controller: Option<BlurController>,
     },
+    Morphology {
+        filter: incular_rendering::Morphology,
+    },
     DropShadow {
         offset: Offset,
         sigma_x: f32,
@@ -2119,6 +2122,7 @@ impl TrackedElements {
                         | RenderKind::FittedBox { .. }
                         | RenderKind::Opacity { .. }
                         | RenderKind::Blur { .. }
+                        | RenderKind::Morphology { .. }
                         | RenderKind::DropShadow { .. }
                         | RenderKind::ColorFiltered { .. }
                         | RenderKind::Blend { .. }
