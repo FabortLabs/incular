@@ -1197,18 +1197,20 @@ impl WidgetTree {
         if self.semantics_hidden(entry) {
             return;
         }
-        if matches!(
-            entry.widget.kind(),
-            WidgetKind::CompositedTransformFollower { .. }
-        ) && !self.follower_content_visible(entry.render)
-        {
-            return;
-        }
         let render_id = entry.render;
         let render = self.render_live(render_id, "semantic render must remain live");
         // The world transform accumulates down the walk, so bounds cost no
         // walk over the ancestors per node.
         let world = parent_world.then(CoreTransform::translation(render.offset));
+        if matches!(
+            entry.widget.kind(),
+            WidgetKind::CompositedTransformFollower { .. }
+        ) && (!world.has_drawable_area() || !self.follower_content_visible(render_id))
+        {
+            // Unlinked followers can show their fallback only in a
+            // drawable ancestor space. Collapsed paint cannot expose it.
+            return;
+        }
         let child_world = world.then(self.child_content_transform(render_id));
         if let Some(clips) = &render.parent_sliver_layers {
             for placement in clips.iter() {
@@ -3421,7 +3423,8 @@ impl WidgetTree {
             && (!matches!(
                 entry.widget.kind(),
                 WidgetKind::CompositedTransformFollower { .. }
-            ) || self.follower_content_visible(entry.render))
+            ) || (self.render_world_transform(entry.render).has_drawable_area()
+                && self.follower_content_visible(entry.render)))
     }
 
     /// Flutter's merged focus flags come from focus nodes that actually

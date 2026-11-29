@@ -75,3 +75,20 @@ The native compositor keeps the actual transform layer ID and its
 projected Y scale across a real repaint without layout. This tests
 layer reuse, not perspective or retained depth. Both pinned originals
 and 20 focused native proxy and FittedBox tests passed.
+
+### Layer-link handoff and duplicate leaders
+
+The two pinned `rendering/object_test.dart:386,428` originals pass.
+A checked native frame accepts a link moving between two retained
+leaders in either order. The target at (70, 0) and the target at (70, 30)
+retain their render IDs; the link tracks exactly one after each frame.
+Leaving both attached on the same link produces a typed debug-frame
+error; resolving the conflict restores normal display on the next frame.
+Low-level unchecked composition and release keep the established first
+drawable leader fallback, and separate Incular views retain their
+isolated link scopes.
+
+A singular ancestor also previously let the unlinked follower fallback
+announce a zero-area semantic child. Paint and hits already culled it;
+semantic collection now uses its accumulated world transform and agrees.
+All 29 focused link, boundary, and disposal tests passed.

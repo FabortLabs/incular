@@ -656,6 +656,9 @@ pub struct LayerTree {
     /// that needs this same link before it can paint its child.
     #[cfg(debug_assertions)]
     leader_inside_follower: bool,
+    /// Two attached leaders still share one link at the end of this frame.
+    #[cfg(debug_assertions)]
+    duplicate_leader_link: bool,
     /// Whether any layer changed since the last [`Self::flatten`]. An
     /// unchanged scene hands out the published list without walking it.
     scene_dirty: bool,
@@ -721,6 +724,8 @@ impl LayerTree {
             follower_layers: 0,
             #[cfg(debug_assertions)]
             leader_inside_follower: false,
+            #[cfg(debug_assertions)]
+            duplicate_leader_link: false,
             scene_dirty: true,
             opacity_sources: std::collections::HashSet::new(),
             recording_layer_image: false,
@@ -3115,6 +3120,21 @@ impl LayerTree {
         { false }
     }
 
+    /// Whether this scene still has distinct attached leaders using the
+    /// same link in debug builds. Intra-frame handoffs are checked only
+    /// after the latest retained topology has been published.
+    #[must_use]
+    pub fn has_duplicate_leader_link(&self) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            self.leader_layers > 1 && self.duplicate_leader_link
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            false
+        }
+    }
+
     /// Republishes leader links from current layer state for readers that
     /// run before `flatten` (notably semantic collection, which the frame
     /// runs pre-paint). Same pass `flatten` runs, so follower visibility
@@ -3122,7 +3142,10 @@ impl LayerTree {
     /// genuinely hidden leaders still stay unpublished. Idempotent.
     pub fn publish_leader_links(&mut self) {
         #[cfg(debug_assertions)]
-        { self.leader_inside_follower = false; }
+        {
+            self.leader_inside_follower = false;
+            self.duplicate_leader_link = false;
+        }
         if self.leader_layers == 0 {
             return;
         }
@@ -3146,6 +3169,13 @@ impl LayerTree {
         self.collect_publish_state(root, &mut parents, &mut leaders);
         if leaders.is_empty() {
             return;
+        }
+        #[cfg(debug_assertions)]
+        if leaders.len() > 1 {
+            let mut seen = std::collections::HashSet::new();
+            self.duplicate_leader_link = leaders
+                .iter()
+                .any(|leader| !seen.insert(Rc::as_ptr(&leader.link.0)));
         }
         #[cfg(debug_assertions)]
         if self.follower_layers > 0 {

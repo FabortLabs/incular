@@ -112,6 +112,12 @@ fn a_dirty_repaint_boundary_keeps_its_render_identity_after_reparenting() {
     let element = tree.element_with_key(&key.into()).unwrap();
     let render = tree.render_id(element).unwrap();
     assert_eq!(tree.parent(element), Some(root));
+    let layer = tree.render_compositing_layer(element).unwrap();
+    tree.mark_composited_layer_update(element).unwrap();
+    assert_eq!(
+        tree.render_needs_composited_layer_update(render),
+        Some(true)
+    );
 
     tree.update(element, boundary(Color::BLACK)).unwrap();
     tree.update(
@@ -122,6 +128,11 @@ fn a_dirty_repaint_boundary_keeps_its_render_identity_after_reparenting() {
     let display = frame(&mut tree);
     assert_eq!(tree.element_with_key(&key.into()), Some(element));
     assert_eq!(tree.render_id(element), Some(render));
+    assert_eq!(tree.render_compositing_layer(element), Some(layer));
+    assert_eq!(
+        tree.render_needs_composited_layer_update(render),
+        Some(false)
+    );
     assert_ne!(tree.parent(element), Some(root));
     assert_eq!(
         tree.element_bounds(element).unwrap().origin,

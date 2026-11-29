@@ -338,6 +338,9 @@ pub enum TreeError {
     /// A follower cannot depend on a leader inside its own subtree.
     #[error("LeaderLayer anchor must come before FollowerLayer in paint order")]
     LeaderAfterFollower,
+    /// A debug frame ended with two attached leaders on one link.
+    #[error("Multiple LeaderLayers still use the same LayerLink after the frame")]
+    DuplicateLeaderLink,
     /// A debug Flex layout cannot distribute remaining space if its parent
     /// leaves the main axis unbounded.
     #[error(

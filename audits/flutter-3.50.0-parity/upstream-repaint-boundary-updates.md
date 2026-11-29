@@ -49,3 +49,11 @@ paint before and after removal, queues a compositor refresh before
 removal, and queues both operations before removal. All orders settle
 without an exception, lost content, or an old live layer. Six focused
 tests passed, including unchanged static flow and layer-disposal controls.
+
+Disabling a conditional boundary and removing its render before the next
+frame invalidates both the old layer and the queued composited update,
+without invoking its removed child painter. This covers
+`rendering/object_test.dart:468`. The 50-pixel relocation fixture now
+also carries a real pending layer refresh through reparenting. It keeps
+the original layer ID and consumes the request on the next frame. That
+still does not implement Flutter's distinct compositing-bits traversal.

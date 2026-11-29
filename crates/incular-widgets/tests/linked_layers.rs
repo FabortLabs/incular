@@ -1039,13 +1039,11 @@ fn singular_ancestor_culls_everywhere() {
     // and hit testing plus semantics agree that nothing is observable.
     let link = LayerLink::new();
     let mut tree = WidgetTree::new();
-    let root = tree
-        .mount(Widget::from(incular_widgets::Transform::scale(
-            0.,
-            Column::new([leader_box(&link), follower_button(&link)]),
-        )))
-        .unwrap();
-    let follower = tree.children(root).unwrap()[0];
+    tree.mount(Widget::from(incular_widgets::Transform::scale(
+        0.,
+        Column::new([leader_box(&link), follower_button(&link)]),
+    )))
+    .unwrap();
     tree.layout(Constraints::tight(Size::new(200., 200.)))
         .expect("layout");
     let list = tree.paint();
@@ -1058,16 +1056,77 @@ fn singular_ancestor_culls_everywhere() {
         }),
         "singular follower must not paint at its resolved location"
     );
-    assert!(
-        tree.hit_test(Offset::new(75., 7.)).is_none()
-            || tree
-                .hit_test(Offset::new(75., 7.))
-                .and_then(|render| tree.element_for_render(render))
-                != Some(follower)
-    );
+    assert!(tree.hit_test(Offset::new(75., 7.)).is_none());
     tree.update_semantics();
     assert!(
         !tree.semantics_debug_dump().contains("linked child"),
         "singular follower must not be semantically exposed"
     );
+}
+
+#[test]
+fn checked_frames_allow_leader_handoffs_but_reject_a_duplicate_that_stays_attached() {
+    let shared = LayerLink::new();
+    let spare = LayerLink::new();
+    let first_key = incular_widgets::internal::Key::Value(3861);
+    let second_key = incular_widgets::internal::Key::Value(3862);
+    let draw = |first, second| {
+        Column::new([
+            leader_box(if first { &shared } else { &spare }).with_key(first_key.clone()),
+            leader_box(if second { &shared } else { &spare }).with_key(second_key.clone()),
+        ])
+        .into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(draw(true, false)).unwrap();
+    let view = Constraints::tight(Size::new(200., 200.));
+    let leader_origin = || {
+        shared
+            .leader_transform()
+            .unwrap()
+            .transform_point(Offset::ZERO)
+    };
+    tree.layout(view).unwrap();
+    tree.try_paint().unwrap();
+    assert_eq!(leader_origin(), Offset::new(70., 0.));
+    let first = tree.element_with_key(&first_key).unwrap();
+    let second = tree.element_with_key(&second_key).unwrap();
+    let render_ids = [first, second].map(|element| tree.render_id(element).unwrap());
+
+    for second_active in [true, false, true] {
+        tree.update(root, draw(!second_active, second_active))
+            .unwrap();
+        tree.layout(view).unwrap();
+        tree.try_paint().unwrap();
+        assert_eq!(
+            leader_origin(),
+            if second_active {
+                Offset::new(70., 30.)
+            } else {
+                Offset::new(70., 0.)
+            }
+        );
+        assert_eq!(
+            [first, second].map(|element| tree.render_id(element).unwrap()),
+            render_ids
+        );
+    }
+
+    tree.update(root, draw(true, true)).unwrap();
+    tree.layout(view).unwrap();
+    if cfg!(debug_assertions) {
+        assert!(matches!(
+            tree.try_paint(),
+            Err(TreeError::DuplicateLeaderLink)
+        ));
+    } else {
+        tree.try_paint().unwrap();
+    }
+
+    // Removing the conflict before the next publication restores an
+    // ordinary usable frame rather than leaving a stale duplicate flag.
+    tree.update(root, draw(true, false)).unwrap();
+    tree.layout(view).unwrap();
+    tree.try_paint().unwrap();
+    assert_eq!(leader_origin(), Offset::new(70., 0.));
 }

@@ -388,13 +388,16 @@ impl WidgetTree {
         self.composited_layer_updates = pending;
     }
 
-    /// Paints a runtime scene and checks Flutter's invalid nested link
-    /// diagnostic in debug builds. Independent sibling links still use the
-    /// compositor's order-independent publication.
+    /// Paints a runtime scene and checks Flutter's invalid nested and
+    /// unresolved duplicate leader links in debug builds. Independent
+    /// siblings still use the compositor's order-independent publication.
     pub fn try_paint(&mut self) -> Result<DisplayList, TreeError> {
         let list = self.paint();
         if self.compositor.has_enclosed_linked_leader() {
             return Err(TreeError::LeaderAfterFollower);
+        }
+        if self.compositor.has_duplicate_leader_link() {
+            return Err(TreeError::DuplicateLeaderLink);
         }
         Ok(list)
     }

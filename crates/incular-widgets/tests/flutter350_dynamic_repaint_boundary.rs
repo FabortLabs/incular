@@ -214,3 +214,41 @@ fn removal_settles_dirty_paint_and_composition_requests_in_each_order() {
         );
     }
 }
+
+#[test]
+fn disabling_a_boundary_then_unmounting_before_a_frame_releases_its_layer() {
+    let mut scene = Scene::new(true);
+    let _ = scene.paint();
+    let old_render = scene.tree.render_id(scene.boundary).unwrap();
+    let old_layer = scene.tree.render_compositing_layer(scene.boundary).unwrap();
+    scene
+        .tree
+        .mark_composited_layer_update(scene.boundary)
+        .unwrap();
+
+    scene.update(false);
+    scene
+        .tree
+        .update(
+            scene.root,
+            CustomPaint::from_painter_filling(PaintCounter(scene.outside.clone()))
+                .child(incular_widgets::SizedBox::shrink())
+                .into(),
+        )
+        .unwrap();
+    let _ = scene.paint();
+    assert!(
+        scene
+            .tree
+            .render_compositing_layer(scene.boundary)
+            .is_none()
+    );
+    assert!(scene.tree.compositor_layers().layer(old_layer).is_none());
+    assert!(
+        scene
+            .tree
+            .render_needs_composited_layer_update(old_render)
+            .is_none()
+    );
+    assert_eq!(scene.inside.get(), 1);
+}
