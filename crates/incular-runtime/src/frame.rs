@@ -407,6 +407,7 @@ pub struct Runtime {
     pub(crate) caret_reveal_key: Option<(ElementId, u64, TextSelection)>,
     caret_reveal_after_inset_growth: bool,
     ime_composition: Option<ImeCompositionOwner>,
+    pub(crate) browser_text_input: bool,
     pub(crate) text_histories: HashMap<ElementId, UndoHistoryController>,
     text_history_time: Option<Instant>,
     text_history_epoch: Option<(u64, u64)>,
@@ -725,6 +726,7 @@ impl Runtime {
             caret_reveal_key: None,
             caret_reveal_after_inset_growth: false,
             ime_composition: None,
+            browser_text_input: cfg!(target_arch = "wasm32"),
             text_histories: HashMap::new(),
             text_history_time: None,
             text_history_epoch: None,
@@ -5823,11 +5825,21 @@ impl Runtime {
         self.frame_requested = true;
     }
 
+    /// Selects the browser text-input contract for a platform embedder.
+    /// The WASM host uses this automatically. Read-only clients remain
+    /// attached for selection; text and composing edits are still blocked.
+    pub fn set_browser_text_input(&mut self, browser: bool) {
+        if self.browser_text_input != browser {
+            self.browser_text_input = browser;
+            self.sync_text_input_client();
+        }
+    }
+
     fn can_attach_text_input(&self, target: ElementId) -> bool {
         // macOS selectors and the web need a connection even for
         // read-only selection and traversal; other native targets do not.
         self.tree.text_field_is_editable(target)
-            || ((cfg!(target_arch = "wasm32")
+            || ((self.browser_text_input
                 || self.text_shortcut_platform == TextShortcutPlatform::MacOs)
                 && self.tree.text_field_is_read_only(target))
     }
@@ -5895,6 +5907,61 @@ impl Runtime {
         scribble_in_progress: bool,
     ) {
         self.editing_diagnostics.ime_events += 1;
+        if self.browser_text_input
+            && let Some(field) = self
+                .focused
+                .filter(|&field| self.tree.text_field_is_read_only(field))
+            && let Some(controller) = self.tree.text_controller(field)
+        {
+            // Incoming text and composition are not authoritative. Project
+            // any raw UTF-16 selection against the original document rather
+            // than reusing byte offsets derived from the engine proposal.
+            let mut value = controller.value();
+            let mut metadata = metadata;
+            value.selection = if let Some(wire) = metadata.as_mut() {
+                if wire.unset_selection {
+                    TextSelection::collapsed(value.text.len())
+                } else {
+                    let offsets = wire.raw_utf16_selection.or_else(|| {
+                        Some((
+                            state
+                                .text
+                                .get(..state.selection_start)?
+                                .encode_utf16()
+                                .count(),
+                            state
+                                .text
+                                .get(..state.selection_end)?
+                                .encode_utf16()
+                                .count(),
+                        ))
+                    });
+                    let Some((base, extent)) = offsets else {
+                        return;
+                    };
+                    let Some((selection, split)) = incular_text::project_flutter_selection(
+                        &value.text,
+                        base,
+                        extent,
+                        wire.affinity,
+                    ) else {
+                        return;
+                    };
+                    wire.raw_utf16_selection = split.then_some((base, extent));
+                    selection
+                }
+            } else {
+                TextSelection::new(state.selection_start, state.selection_end).clamp_to(&value.text)
+            };
+            self.apply_editor_input_value(
+                ImeCompositionOwner { field, controller },
+                value,
+                metadata,
+                false,
+                false,
+            );
+            return;
+        }
         let had_preedit = self.ime_composition.is_some();
         self.cancel_ime_composition();
         let Some(owner) = self.ime_focused_target() else {

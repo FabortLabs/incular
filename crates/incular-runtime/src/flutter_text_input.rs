@@ -551,7 +551,8 @@ impl crate::Runtime {
             "TextInputClient.performSelectors"
                 | "TextInputClient.requestExistingInputState"
                 | "TextInputClient.onConnectionClosed"
-        );
+        ) || (self.browser_text_input
+            && call.method == "TextInputClient.updateEditingState");
         let active = if accepts_read_only {
             self.active_flutter_text_input_client()
         } else {
@@ -606,7 +607,8 @@ impl crate::Runtime {
     }
 
     /// Applies a validated Flutter `TextInputClient.updateEditingState`
-    /// message to the current editable attachment only. Wrong client IDs
+    /// message to the current attachment. Browser read-only clients can
+    /// update the selection only. Wrong client IDs
     /// return `Some(false)`; unrelated methods return `None`.
     ///
     /// # Errors
@@ -628,7 +630,12 @@ impl crate::Runtime {
         if call.method != "TextInputClient.updateEditingState" {
             return Ok(None);
         }
-        let Some(active) = self.active_flutter_editable_client() else {
+        let active = if self.browser_text_input {
+            self.active_flutter_text_input_client()
+        } else {
+            self.active_flutter_editable_client()
+        };
+        let Some(active) = active else {
             return Ok(Some(false));
         };
         let args = call.arguments.as_array().ok_or(InvalidArguments)?;

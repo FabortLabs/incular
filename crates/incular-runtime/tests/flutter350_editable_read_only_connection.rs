@@ -242,3 +242,152 @@ fn macos_read_only_client_accepts_selection_and_traversal_selectors_but_not_dele
         Some(false)
     );
 }
+
+#[test]
+fn browser_read_only_client_accepts_selection_but_not_text_or_composition() {
+    use incular_platform::FlutterTextInputControls;
+    use incular_text::SelectionChangedCause;
+    use serde_json::json;
+
+    let text = TextEditingController::with_text(TEXT);
+    let focus = FocusNode::new();
+    let formatter_calls = Rc::new(Cell::new(0));
+    let last_selection = Rc::new(Cell::new(None));
+    let build = |read_only| {
+        editor(&text, &focus, read_only)
+            .input_formatter(CallbackTextInputFormatter::new({
+                let calls = formatter_calls.clone();
+                move |_: &TextEditingValue, next: &TextEditingValue| {
+                    calls.set(calls.get() + 1);
+                    next.clone()
+                }
+            }))
+            .on_selection_changed({
+                let selection = last_selection.clone();
+                move |range, cause| selection.set(Some((range, cause)))
+            })
+    };
+
+    let mut runtime = Runtime::new(build(true).into()).unwrap();
+    runtime.set_browser_text_input(true);
+    frame(&mut runtime);
+    click(&mut runtime);
+    let target = runtime.focused_element().unwrap();
+    assert!(focus.has_primary_focus());
+    let (client, configuration) = runtime.flutter_text_input_configuration().unwrap();
+    assert!(configuration.read_only);
+    let mut host = FlutterTextInputControls::new(false);
+    assert!(host.attach_existing(client, configuration, |_| {}));
+    let attached = host.take_platform_calls();
+    assert_eq!(attached.len(), 1);
+    assert_eq!(attached[0].method, "TextInput.setClient");
+    assert_eq!(attached[0].arguments[1]["readOnly"], true);
+
+    let _ = runtime.take_text_input_commands();
+    text.set_selection(TextSelection::new(0, 5));
+    frame(&mut runtime);
+    let commands = runtime.take_text_input_commands();
+    assert!(commands.iter().any(|command| matches!(command,
+        TextInputCommand::Update { client: id, state } if *id == client
+                && state.text == TEXT && state.selection_start == 0 && state.selection_end == 5
+    )));
+
+    last_selection.set(None);
+    let packet = |id, proposed: &str, extent, composing: bool| {
+        let (base, end) = if composing { (3, 4) } else { (-1, -1) };
+        serde_json::to_vec(&json!({
+            "method": "TextInputClient.updateEditingState",
+            "args": [id, {
+                "text": proposed,
+                "selectionBase": 0,
+                "selectionExtent": extent,
+                "composingBase": base,
+                "composingExtent": end
+            }]
+        }))
+        .unwrap()
+    };
+    let stale = packet(client.get() + 1, "Foo bar", 3, true);
+    assert_eq!(
+        runtime
+            .handle_flutter_text_input_editing_call(&stale)
+            .unwrap(),
+        Some(false)
+    );
+    assert_eq!(text.selection(), TextSelection::new(0, 5));
+    assert_eq!(last_selection.get(), None);
+
+    for (extent, composition) in [(3, true), (4, false)] {
+        let active = packet(client.get(), "Foo bar", extent, composition);
+        assert_eq!(
+            runtime
+                .handle_flutter_text_input_editing_call(&active)
+                .unwrap(),
+            Some(true)
+        );
+        let expected = TextSelection::new(0, extent as usize);
+        assert_eq!(text.text(), TEXT);
+        assert_eq!(text.selection(), expected);
+        assert_eq!(text.composing(), None);
+        assert_eq!(
+            last_selection.get(),
+            Some((expected, SelectionChangedCause::Keyboard))
+        );
+        assert_eq!(formatter_calls.get(), 0);
+    }
+
+    runtime
+        .schedule_update(target, build(false).into())
+        .unwrap();
+    frame(&mut runtime);
+    assert_eq!(
+        runtime.flutter_text_input_configuration().unwrap().0,
+        client
+    );
+    assert!(
+        runtime
+            .publish_flutter_text_input_configuration(&mut host, |_| {})
+            .unwrap()
+    );
+    let updated = host.take_platform_calls();
+    assert_eq!(updated.len(), 1);
+    assert_eq!(updated[0].method, "TextInput.updateConfig");
+    assert_eq!(updated[0].arguments["readOnly"], false);
+    assert!(host.is_attached(client));
+    assert!(focus.has_primary_focus());
+}
+
+#[test]
+fn browser_read_only_selection_projects_utf16_against_the_retained_text() {
+    use serde_json::json;
+
+    let text = TextEditingController::with_text("a😀b");
+    let focus = FocusNode::new();
+    let mut runtime = Runtime::new(editor(&text, &focus, true).into()).unwrap();
+    runtime.set_browser_text_input(true);
+    frame(&mut runtime);
+    click(&mut runtime);
+    let (client, _) = runtime.flutter_text_input_configuration().unwrap();
+    let packet = serde_json::to_vec(&json!({
+        "method": "TextInputClient.updateEditingState",
+        "args": [client.get(), {
+            "text": "changed",
+            "selectionBase": 4,
+            "selectionExtent": 2,
+            "selectionAffinity": "TextAffinity.upstream",
+            "selectionIsDirectional": true
+        }]
+    }))
+    .unwrap();
+    assert_eq!(
+        runtime
+            .handle_flutter_text_input_editing_call(&packet)
+            .unwrap(),
+        Some(true)
+    );
+    assert_eq!(text.text(), "a😀b");
+    assert_eq!(text.selection(), TextSelection::new(6, 1));
+    assert_eq!(text.projected_flutter_selection(), Some((4, 2)));
+    assert!(text.selection_is_directional());
+    assert_eq!(text.composing(), None);
+}

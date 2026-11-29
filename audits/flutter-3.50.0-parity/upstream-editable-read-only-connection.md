@@ -40,3 +40,25 @@ Flutter probe and matching native runtime test send move, delete and Tab
 selectors to a read-only client: the caret moves, deletion is ignored and
 Tab focuses the next editor. Incular rejects a later selector from the old
 connection ID. The read-only client does not get editing privileges.
+
+## Browser-profile wire contract
+
+The exact four originals passed in pinned headless Chromium. The
+native runtime now also runs their browser-profile text-input
+contract over the actual Flutter method codec: read-only editors
+keep a client, local selection 0–5 publishes with the original
+text, and an incoming proposal with different text or a composing
+range changes only selection. This reports a keyboard selection
+cause and never calls the text formatter. A stale client cannot
+change either selection or contents. Flipping the flag sends one
+`updateConfig` on the same client without losing focus.
+
+The supplemental Unicode test projects the received offsets
+against the original text, not the untrusted replacement. A reversed
+selection keeps its original UTF-16 endpoints even when one splits
+a surrogate pair. All focused read-only and full channel controls
+passed, including the independent macOS native behavior.
+
+These are mounted runtime and wire tests. The default Incular
+browser's hidden textarea still needs its read-only attachment
+and DOM-selection checks, so these registrations remain partial.
