@@ -6016,3 +6016,8 @@ packages/flutter/test/foundation/service_extensions_test.dart	403	Service extens
 packages/flutter/test/foundation/service_extensions_test.dart	482	Service extensions - debugPaintBaselinesEnabled	partial-match	upstream-render-debug-baselines.md
 packages/flutter/test/foundation/service_extensions_test.dart	1088	Service extensions - debugDisableClipLayers	partial-match	upstream-render-debug-clip-bypass.md
 packages/flutter/test/foundation/service_extensions_test.dart	1151	Service extensions - debugDisablePhysicalShapeLayers	partial-match	upstream-render-debug-physical-shape-flag.md
+packages/flutter/test/rendering/layers_test.dart	47	updateSubtreeNeedsAddToScene propagates Layer.alwaysNeedsAddToScene up the tree	partial-match	upstream-layer-invalidation.md
+packages/flutter/test/rendering/layers_test.dart	93	updateSubtreeNeedsAddToScene propagates Layer._needsAddToScene up the tree	partial-match	upstream-layer-invalidation.md
+packages/flutter/test/rendering/layers_test.dart	156	follower layers are always dirty	partial-match	upstream-layer-invalidation.md
+packages/flutter/test/rendering/layers_test.dart	408	mutating PictureLayer fields triggers needsAddToScene	partial-match	upstream-layer-invalidation.md
+packages/flutter/test/rendering/layers_test.dart	993	Layer types that support rasterization	reference-ran-incular-open	upstream-layer-invalidation.md

@@ -392,6 +392,23 @@ impl LayerLink {
             .find(|leader| std::ptr::eq(leader.tree.as_ptr(), Rc::as_ptr(tree)))
             .map(|leader| (leader.transform, leader.size))
     }
+    fn source_generation_in(&self, tree: &Rc<()>) -> u64 {
+        self.0
+            .borrow()
+            .live()
+            .find(|leader| std::ptr::eq(leader.tree.as_ptr(), Rc::as_ptr(tree)))
+            .map_or(0, |leader| {
+                // The leader object may be unchanged while an ancestor
+                // moves it. Cache the resolved placement that actually
+                // reaches its follower, not just the leader's own revision.
+                0xc521_2b3a_87c3_5f49
+                    ^ leader.generation
+                    ^ transform_generation(leader.transform).rotate_left(17)
+                    ^ u64::from(leader.size.width.to_bits()).rotate_left(31)
+                    ^ u64::from(leader.size.height.to_bits()).rotate_left(43)
+            })
+    }
+
     /// Releases the publication only when `owner` made it. Removing or
     /// rebinding any other leader layer must not disturb the winner.
     fn clear_if_owned_by(&self, owner: &PublisherIdentity) {
@@ -3947,7 +3964,7 @@ impl LayerTree {
                         link, size, offset, ..
                     } => {
                         value = value.rotate_left(13)
-                            ^ link.leader_generation()
+                            ^ link.source_generation_in(&self.scope)
                             ^ u64::from(size.width.to_bits()).rotate_left(9)
                             ^ u64::from(size.height.to_bits()).rotate_left(15)
                             ^ u64::from(offset.x.to_bits()).rotate_left(21)
@@ -3955,7 +3972,7 @@ impl LayerTree {
                     }
                     LayerKind::Follower(follower) => {
                         value = value.rotate_left(13)
-                            ^ follower.link.leader_generation()
+                            ^ follower.link.source_generation_in(&self.scope)
                             ^ u64::from(follower.show_when_unlinked as u8)
                             ^ u64::from(follower.offset.x.to_bits())
                             ^ u64::from(follower.offset.y.to_bits()).rotate_left(7)

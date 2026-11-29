@@ -473,3 +473,93 @@ fn read_rgba8_texture(
         rgba8,
     })
 }
+
+#[cfg(all(test, not(target_arch = "wasm32"), not(incular_d3d11)))]
+mod follower_source_cache {
+    use super::*;
+    use incular_core::Color;
+    use incular_rendering::{FollowerLayer, LayerAnchor, LayerLink, LayerTree};
+
+    #[test]
+    fn an_unchanged_effect_extent_does_not_reuse_a_follower_at_its_old_position() {
+        let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+            Ok(renderer) => renderer,
+            Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+                eprintln!("No GPU renderer for follower source cache: {error}");
+                return;
+            }
+            Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+        };
+        renderer.target_width = 100;
+        renderer.target_height = 60;
+        let area = Rect::from_origin_size(Offset::ZERO, Size::new(100., 60.));
+        let tile = Rect::from_origin_size(Offset::ZERO, Size::new(10., 10.));
+        let mut tree = LayerTree::new();
+        let root = tree.create_transform(Transform::IDENTITY);
+        let target_parent = tree.create_transform(Transform::translation(Offset::new(12., 17.)));
+        let link = LayerLink::new();
+        let target = tree.create_leader(link.clone(), tile.size);
+        let group = tree.create_opacity(128. / 255.);
+        let follower = tree.create_follower(FollowerLayer {
+            link,
+            show_when_unlinked: false,
+            offset: Offset::ZERO,
+            target_anchor: LayerAnchor::TOP_LEFT,
+            follower_anchor: LayerAnchor::TOP_LEFT,
+            size: tile.size,
+        });
+        let mut picture = |rect, color| {
+            let mut list = DisplayList::new();
+            list.push(PaintCommand::Rect { rect, color });
+            tree.create_picture(list, rect)
+        };
+        let black = picture(area, Color::BLACK);
+        let white = picture(tile, Color::WHITE);
+        tree.set_children(target_parent, vec![target]);
+        tree.set_children(follower, vec![white]);
+        tree.set_children(group, vec![black, follower]);
+        tree.set_children(root, vec![target_parent, group]);
+        tree.set_root(root);
+
+        let raster = |renderer: &mut WgpuRenderer, tree: &mut LayerTree| {
+            // Explicit screenshots normally isolate their caches from the
+            // window. Keep the real lowering cache alive across these captures
+            // so the test exercises reuse, not merely updated paint commands.
+            let _ = tree.flatten();
+            let scene = tree.record_offset_layer_for_image(root, area, 1.).unwrap();
+            LayerGpuImage {
+                target: renderer.raster_layer_image(&scene).unwrap(),
+                device: renderer.device.clone(),
+                queue: renderer.queue.clone(),
+            }
+            .read_rgba8()
+            .unwrap()
+        };
+        let pixel = |image: &CapturedFrame, x: u32| {
+            let byte = ((20 * image.width + x) * 4) as usize;
+            <[u8; 4]>::try_from(&image.rgba8[byte..byte + 4]).unwrap()
+        };
+        let half_white = [255, 255, 255, 128];
+        let half_black = [0, 0, 0, 128];
+        let first = raster(&mut renderer, &mut tree);
+        assert_eq!(
+            (pixel(&first, 15), pixel(&first, 65)),
+            (half_white, half_black)
+        );
+        let misses = renderer.counters.offscreen_group_cache_misses;
+        let hits = renderer.counters.offscreen_group_cache_hits;
+        assert_eq!(raster(&mut renderer, &mut tree).rgba8, first.rgba8);
+        assert_eq!(renderer.counters.offscreen_group_cache_misses, misses);
+        assert_eq!(renderer.counters.offscreen_group_cache_hits, hits + 1);
+
+        tree.update_transform(target_parent, Transform::translation(Offset::new(62., 17.)));
+        let moved = raster(&mut renderer, &mut tree);
+        assert_eq!(
+            (pixel(&moved, 15), pixel(&moved, 65)),
+            (half_black, half_white)
+        );
+        assert_eq!(renderer.counters.offscreen_group_cache_misses, misses + 1);
+        assert_eq!(raster(&mut renderer, &mut tree).rgba8, moved.rgba8);
+        assert_eq!(renderer.counters.offscreen_group_cache_hits, hits + 2);
+    }
+}
