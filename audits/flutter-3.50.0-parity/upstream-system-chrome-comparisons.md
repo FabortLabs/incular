@@ -81,3 +81,22 @@ partial because the Rust service tells its embedder when to schedule
 a flush rather than registering a Dart microtask directly. Both
 pinned originals and 14 focused Rust host channel tests passed.
 This does not assert any physical change to system bar pixels.
+
+## RenderView selects Android navigation style at the physical edge
+
+Pinned `rendering/view_chrome_style_test.dart:48,55,112,127,136,151,172`
+passed, including the Android, iOS, and Fuchsia status-bar variants.
+The retained native tests observe the style sent to the host: no style
+from an unannotated view, the expected status color from a full region,
+and no Android navigation fields on iOS or Fuchsia. Android's navigation
+color comes from the lower region only when that region reaches the
+sampling point. The prior native code incorrectly included four
+navigation fields on iOS and missed the true device-pixel boundary.
+
+A paired authored probe checks both sides of the edge and exact
+inclusion at DPR 1, 2, and 4. Flutter subtracts one physical pixel,
+not one logical pixel. The view's current padding is used, including
+when the keyboard covers the bottom edge and persistent view padding
+is still nonzero. Thirteen focused native tests passed. The imperative
+setter still forwards all requested fields; this is a comparison of
+annotation lookup and emitted styles, not native system bar rasterization.

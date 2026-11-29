@@ -37,29 +37,44 @@ impl Runtime {
         Some(style)
     }
 
-    /// Probes the composited annotations at the two system-bar points, in
-    /// logical pixels: the centre of the status bar (`padding.top / 2`) and
-    /// the centre of the navigation bar (`bottom - 1 - padding.bottom / 2`,
-    /// the last drawn row). Flutter reads the navigation bar only on Android;
-    /// hosts without one never drain the navigation-bar fields.
+    /// Probes the composited annotations in logical coordinates, converting
+    /// Flutter's final physical pixel offset by the current device scale.
     pub(crate) fn update_system_ui_overlay_style_from_annotations(&mut self) {
         let (center_x, status_y, nav_y) = {
             let environment = self.environment.borrow();
             let viewport = environment.viewport;
-            let padding = environment.view_padding;
-            let center_x = viewport.width / 2.;
+            let padding = environment.safe_insets;
+            let scale = environment.scale_factor;
+            let one_physical_pixel = if scale.is_finite() && scale > 0. {
+                (1. / scale) as f32
+            } else {
+                1.
+            };
             (
-                center_x,
+                viewport.width / 2.,
                 padding.top / 2.,
-                viewport.height - 1. - padding.bottom / 2.,
+                viewport.height - one_physical_pixel - padding.bottom / 2.,
             )
         };
         let compositor = self.tree.compositor_layers();
         let upper =
             compositor.find_annotation::<SystemUiOverlayStyle>(Offset::new(center_x, status_y));
-        let lower =
-            compositor.find_annotation::<SystemUiOverlayStyle>(Offset::new(center_x, nav_y));
-        if let Some(style) = SystemUiOverlayStyle::merge_annotations(upper, lower) {
+        let style = if self.text_target_platform == TargetPlatform::Android {
+            let lower =
+                compositor.find_annotation::<SystemUiOverlayStyle>(Offset::new(center_x, nav_y));
+            SystemUiOverlayStyle::merge_annotations(upper, lower)
+        } else {
+            // Only Android samples the lower region and receives navigation
+            // fields from an annotation. Imperative styles are not filtered.
+            upper.map(|style| SystemUiOverlayStyle {
+                system_navigation_bar_color: None,
+                system_navigation_bar_divider_color: None,
+                system_navigation_bar_icon_brightness: None,
+                system_navigation_bar_contrast_enforced: None,
+                ..style
+            })
+        };
+        if let Some(style) = style {
             self.system_ui_overlay_style = Some(style);
         }
     }
