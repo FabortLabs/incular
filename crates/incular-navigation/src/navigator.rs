@@ -117,6 +117,7 @@ struct CommitEffects {
 struct RouteRetirement {
     lifetime: RouteLifetime,
     result: Option<Box<dyn Any>>,
+    pop_local_history: bool,
 }
 
 impl From<RouteLifetime> for RouteRetirement {
@@ -124,6 +125,7 @@ impl From<RouteLifetime> for RouteRetirement {
         Self {
             lifetime,
             result: None,
+            pop_local_history: false,
         }
     }
 }
@@ -272,10 +274,10 @@ impl RouteLifetime {
     /// completes as a nested commit first; a second `end` is a no-op, so
     /// every removal path shares this call.
     fn end(&self) {
-        self.end_with_result(None);
+        self.end_with_result(None, false);
     }
 
-    fn end_with_result(&self, result: Option<Box<dyn Any>>) {
+    fn end_with_result(&self, result: Option<Box<dyn Any>>, pop_local_history: bool) {
         let (callbacks, completion, history) = {
             let mut state = self.state.borrow_mut();
             if state.ended {
@@ -295,8 +297,14 @@ impl RouteLifetime {
             )
         };
         let mut pending = None;
-        for entry in history {
-            deliver_isolated(&mut pending, move || entry.detach());
+        for entry in history.into_iter().rev() {
+            deliver_isolated(&mut pending, move || {
+                if pop_local_history {
+                    entry.notify_removed();
+                } else {
+                    entry.detach();
+                }
+            });
         }
         if let Some(completion) = completion {
             deliver_isolated(&mut pending, move || completion.finish(result));
@@ -602,7 +610,9 @@ impl Navigator {
             // The route is marked ended before waking waiters and invoking
             // callbacks. The outer commit continues after any callback panic.
             deliver_isolated(&mut pending, move || {
-                retired.lifetime.end_with_result(retired.result)
+                retired
+                    .lifetime
+                    .end_with_result(retired.result, retired.pop_local_history)
             });
         }
         for event in effects.events {
@@ -1070,18 +1080,22 @@ impl Navigator {
             // above the nearest kept route below it in the old stack.
             let mut location = None;
             let mut exiting = Vec::new();
+            let mut retires_local_history = false;
             for ((id, _), slot) in previous_identity.iter().zip(&previous) {
                 match slot {
                     None => location = Some(*id),
-                    Some(entry) => exiting.push((
-                        entry.route.id,
-                        entry.route.name.clone(),
-                        entry.key.clone(),
-                        location,
-                    )),
+                    Some(entry) => {
+                        retires_local_history |= entry.lifetime.handles_pop_internally();
+                        exiting.push((
+                            entry.route.id,
+                            entry.route.name.clone(),
+                            entry.key.clone(),
+                            location,
+                        ));
+                    }
                 }
             }
-            let transition = state.records_page_transitions.then(|| {
+            let transition = (state.records_page_transitions || retires_local_history).then(|| {
                 PageTransition::new(
                     next.iter().zip(&added).map(|(entry, added)| {
                         (
@@ -1107,26 +1121,37 @@ impl Navigator {
                 transition,
             )
         };
-        if let Some(mut transition) = transition {
+        let decisions = transition.map(|mut transition| {
             // The delegate is application code: it runs without a borrow,
             // after the stack has changed and before observers hear of it.
             let delegate = self.state.borrow().transition_delegate.clone();
             if let Some(delegate) = delegate {
                 delegate.resolve(&mut transition);
             }
-            let mut state = self.state.borrow_mut();
-            let live: HashSet<RouteId> = state.routes.iter().map(|entry| entry.route.id).collect();
-            state.page_transitions.merge(transition.decisions(), &live);
-        }
+            transition.decisions()
+        });
         let mut effects = CommitEffects::default();
-        // Declarative removal ends lifetimes through the same retirement
-        // path as pop and replace — while persisted restoration data stays
-        // retained by design, independent of lifetime ending.
-        effects.lifetimes.extend(
-            retired
-                .iter()
-                .map(|entry| RouteRetirement::from(entry.lifetime.clone())),
-        );
+        // Flutter's markForPop drains local back entries before popping
+        // the page. A mark-for-complete detaches them without those pops.
+        for entry in &retired {
+            let pop_local_history = decisions
+                .as_ref()
+                .and_then(|decisions| decisions.exiting(entry.route.id))
+                .is_some_and(|(action, _)| action.animates());
+            effects.lifetimes.push(RouteRetirement {
+                lifetime: entry.lifetime.clone(),
+                result: None,
+                pop_local_history,
+            });
+        }
+        if let Some(decisions) = decisions {
+            let mut state = self.state.borrow_mut();
+            if state.records_page_transitions {
+                let live: HashSet<RouteId> =
+                    state.routes.iter().map(|entry| entry.route.id).collect();
+                state.page_transitions.merge(decisions, &live);
+            }
+        }
         drop(retired);
         drop(retired_children);
         drop(retired_owned);
@@ -1214,6 +1239,7 @@ impl Navigator {
         effects.lifetimes.push(RouteRetirement {
             lifetime,
             result: result.take(),
+            pop_local_history: false,
         });
         effects.events.push(NavigationEvent::Popped {
             route: route.clone(),
@@ -1424,6 +1450,7 @@ impl Navigator {
         effects.lifetimes.push(RouteRetirement {
             lifetime,
             result: result.take(),
+            pop_local_history: false,
         });
         effects.events.push(NavigationEvent::Removed {
             route: route.clone(),

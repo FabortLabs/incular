@@ -5292,3 +5292,4 @@ packages/flutter/test/widgets/navigator_test.dart	1449	popUntilWithResult return
 packages/flutter/test/widgets/navigator_test.dart	1950	restorable replace route by an other whose value is awaited	paired-match	upstream-navigator-route-results.md#restorable-replacement
 packages/flutter/test/widgets/routes_test.dart	2017	child with local history can be disposed	paired-match	upstream-navigator-route-results.md#child-disposal-and-local-history
 packages/flutter/test/widgets/routes_test.dart	2034	child with no local history can be disposed	paired-match	upstream-navigator-route-results.md#child-disposal-and-local-history
+packages/flutter/test/widgets/navigator_test.dart	3944	Can pop route with local history entries using page api	paired-match	upstream-navigator-route-results.md#declarative-page-pop

@@ -404,3 +404,27 @@ fn restorable_replacement_preserves_its_recipe_and_never_runs_for_a_stale_target
     );
     assert_eq!(restored.current().unwrap().name, "/B/24");
 }
+
+#[test]
+fn a_declarative_completion_does_not_pop_lower_local_history() {
+    use incular_navigation::{LocalHistoryEntry, Navigator, Page};
+    use incular_widgets::SizedBox;
+    use std::{cell::RefCell, rc::Rc};
+    let make = |name| Page::new(name, SizedBox::shrink());
+    let navigator = Navigator::new();
+    navigator
+        .set_pages([make("/"), make("lower"), make("upper")])
+        .unwrap();
+    let routes = navigator.routes();
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let entries = ["lower", "upper"].map(|name| {
+        let log = log.clone();
+        LocalHistoryEntry::new(move || log.borrow_mut().push(name))
+    });
+    for (route, history) in routes[1..].iter().zip(&entries) {
+        assert!(navigator.add_local_history_entry(route.id, history.clone()));
+    }
+    navigator.set_pages([make("/")]).unwrap();
+    assert_eq!(&*log.borrow(), &["upper"]);
+    assert!(entries.iter().all(|entry| !entry.is_attached()));
+}

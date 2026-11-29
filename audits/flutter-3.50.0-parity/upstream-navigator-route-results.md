@@ -98,3 +98,20 @@ entry while the route remains mounted. The registered callback fires
 once; the unregistered call is a no-op. Both runs finish subsequent
 frames without a layout or navigator borrow error. All six mounted
 checks passed.
+
+## Declarative page pop
+
+The unchanged :3944 passed. Removing the top page declaratively
+does not ask the imperative pop guard. It invokes the local
+history callback and leaves the previous page current. Previously
+Incular detached the local history without invoking the callback.
+
+The pinned authored probe tests one and two entries. When the
+transition delegate marks a page for pop, entries drain newest
+first. Flutter already marks the page inactive at that frame
+and continues painting its exit animation until it settles.
+Native independently verifies the same callback order and route
+retirement; its fixture has no animated exit. An adjacent
+native test also verifies that a lower page marked for completion
+does not perform those local pops. All 100 focused navigation
+and seven mounted checks passed.

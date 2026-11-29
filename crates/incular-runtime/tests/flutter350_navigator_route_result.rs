@@ -467,3 +467,42 @@ fn disposing_a_route_child_removes_its_local_history_only_if_registered() {
         let _ = navigator.remove_route(root);
     }
 }
+
+#[test]
+fn declarative_pop_drains_the_exiting_pages_local_entries() {
+    use incular_navigation::{LocalHistoryEntry, Page, PopDecision};
+    for count in [1, 2] {
+        let navigator = Navigator::new();
+        let first = Page::new("/", page("/", || {}).child);
+        let second = Page::new("/B", page("/B", || {}).child);
+        navigator.set_pages([first.clone(), second]).unwrap();
+        let root = navigator.routes()[0].id;
+        let previous = navigator.current().unwrap().id;
+        let lifetime = navigator.lifetime_of(previous).unwrap();
+        let history = Rc::new(RefCell::new(Vec::new()));
+        for i in 0..count {
+            let history = history.clone();
+            assert!(navigator.add_local_history_entry(
+                previous,
+                LocalHistoryEntry::new(move || {
+                    history.borrow_mut().push(i);
+                })
+            ));
+        }
+        let mut host = Host::new(&navigator);
+        host.frame();
+        assert!(navigator.will_handle_pop_internally(previous));
+        navigator.set_pop_guard(|_| PopDecision::Deny);
+        navigator.set_pages([first]).unwrap();
+        host.frame();
+        assert_eq!(&*history.borrow(), &(0..count).rev().collect::<Vec<_>>());
+        assert!(!lifetime.is_live());
+        assert_eq!(navigator.current().unwrap().id, root);
+        assert!(
+            host.runtime
+                .tree()
+                .element_with_key(&Key::from("/"))
+                .is_some()
+        );
+    }
+}
