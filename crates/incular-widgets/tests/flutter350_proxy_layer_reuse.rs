@@ -1,7 +1,7 @@
 //! A forced repaint must not churn retained proxy layers.
 
 use incular_config::{Clip, Constraints};
-use incular_core::{Color, Offset, Rect, Size, Transform as CoreTransform};
+use incular_core::{Color, Matrix4, Offset, Rect, Size, Transform as CoreTransform};
 use incular_rendering::{
     Brush, GaussianBlur, GradientStops, LayerId, LayerKind, LayerTree, Path, RRect, RadialGradient,
 };
@@ -31,6 +31,7 @@ enum Proxy {
     ShaderMask,
     BackdropFilter,
     AffineTransform,
+    XAxisTransform,
 }
 
 impl Proxy {
@@ -69,12 +70,18 @@ impl Proxy {
             .into(),
             Self::BackdropFilter => BackdropFilter::new(GaussianBlur::new(0., 0.), child).into(),
             Self::AffineTransform => Transform::new(CoreTransform::rotation(0.1), child).into(),
+            Self::XAxisTransform => Transform::from_matrix4(Matrix4::rotation_x(0.1), child)
+                .unwrap()
+                .into(),
         }
     }
 
     fn owns(self, layer: &LayerKind) -> bool {
         if let (Self::AffineTransform, LayerKind::Transform { transform, .. }) = (self, layer) {
             return *transform != CoreTransform::IDENTITY;
+        }
+        if let (Self::XAxisTransform, LayerKind::Transform { transform, .. }) = (self, layer) {
+            return transform.coefficients() == [1., 0., 0., 0.1_f64.cos(), 0., 0.];
         }
         matches!(
             (self, layer),
@@ -129,6 +136,7 @@ fn clip_and_effect_proxy_layers_survive_forced_repaint() {
         Proxy::ShaderMask,
         Proxy::BackdropFilter,
         Proxy::AffineTransform,
+        Proxy::XAxisTransform,
     ] {
         let mut tree = WidgetTree::new();
         let root = tree.mount(proxy.widget()).unwrap();
@@ -136,6 +144,9 @@ fn clip_and_effect_proxy_layers_survive_forced_repaint() {
             .unwrap();
         let before = tree.try_paint().unwrap();
         let id = proxy_layer(tree.compositor_layers(), proxy);
+        if matches!(proxy, Proxy::XAxisTransform) {
+            assert_eq!(tree.render_compositing_layer(root), Some(id));
+        }
         let baseline = tree.diagnostics();
 
         tree.mark_paint(root).unwrap();
@@ -152,5 +163,8 @@ fn clip_and_effect_proxy_layers_survive_forced_repaint() {
             "{proxy:?}"
         );
         assert_eq!(before, after, "{proxy:?}");
+        if matches!(proxy, Proxy::XAxisTransform) {
+            assert_eq!(tree.render_compositing_layer(root), Some(id));
+        }
     }
 }

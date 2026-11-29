@@ -1358,7 +1358,7 @@ packages/flutter/test/widgets/focus_manager_test.dart	1081	Unfocus with disposit
 packages/flutter/test/widgets/focus_manager_test.dart	1172	Unfocus with disposition scope works properly	paired-match	upstream-mounted-focus-scope-nodes.md#unfocus-and-fallback-through-scope-history
 packages/flutter/test/widgets/focus_manager_test.dart	1265	Unfocus works properly when some nodes are unfocusable	paired-match	upstream-mounted-focus-scope-nodes.md#unfocus-and-fallback-through-scope-history
 packages/flutter/test/widgets/focus_manager_test.dart	1341	Requesting focus on a scope works properly when some focusedChild nodes are unfocusable	paired-match	upstream-mounted-focus-scope-nodes.md#unfocus-and-fallback-through-scope-history
-packages/flutter/test/rendering/proxy_box_test.dart	16	RenderFittedBox handles applying paint transform and hit-testing with empty size	partial-match	upstream-render-proxies.md
+packages/flutter/test/rendering/proxy_box_test.dart	16	RenderFittedBox handles applying paint transform and hit-testing with empty size	paired-match	upstream-render-proxies.md
 packages/flutter/test/rendering/proxy_box_test.dart	30	RenderFittedBox does not paint with empty sizes	paired-match	upstream-render-proxies.md
 packages/flutter/test/rendering/proxy_box_test.dart	81	RenderPhysicalModel paints shadow only for non-zero elevation	paired-match	upstream-render-proxies.md
 packages/flutter/test/rendering/proxy_box_test.dart	122	shape change triggers repaint	paired-match	upstream-render-proxies.md
@@ -1853,7 +1853,7 @@ packages/flutter/test/rendering/proxy_box_test.dart	482	RenderClipOval reuses it
 packages/flutter/test/rendering/proxy_box_test.dart	493	RenderClipPath reuses its layer	paired-match	upstream-hit-transforms.md#retained-proxy-layer-identity-on-repaint
 packages/flutter/test/rendering/proxy_box_test.dart	504	RenderPhysicalModel reuses its layer	paired-match	upstream-hit-transforms.md#retained-proxy-layer-identity-on-repaint
 packages/flutter/test/rendering/proxy_box_test.dart	516	RenderPhysicalShape reuses its layer	paired-match	upstream-hit-transforms.md#retained-proxy-layer-identity-on-repaint
-packages/flutter/test/rendering/proxy_box_test.dart	529	RenderTransform reuses its layer	partial-match	upstream-hit-transforms.md#retained-proxy-layer-identity-on-repaint
+packages/flutter/test/rendering/proxy_box_test.dart	529	RenderTransform reuses its layer	paired-match	upstream-hit-transforms.md#retained-proxy-layer-identity-on-repaint
 packages/flutter/test/rendering/viewport_test.dart	91	Viewport getOffsetToReveal - down	paired-match	upstream-viewport-reveal.md#leading-trailing-and-subrectangle-geometry
 packages/flutter/test/rendering/viewport_test.dart	145	Viewport getOffsetToReveal - right	paired-match	upstream-viewport-reveal.md#leading-trailing-and-subrectangle-geometry
 packages/flutter/test/rendering/viewport_test.dart	201	Viewport getOffsetToReveal - up	paired-match	upstream-viewport-reveal.md#leading-trailing-and-subrectangle-geometry

@@ -8,8 +8,12 @@ native ports found three distinct issues.
 - Empty FittedBox skipped drawing the retained child but still called
   its painter. It now skips pending child paint while either measured
   dimension is zero. The comparison checks the actual callback, misses
-  at the origin and a singular retained affine transform. Flutter's
-  full 4×4 paint-transform API has no exact analogue, so :16 is partial.
+  at the origin and a singular retained affine transform. The native
+  direct-child paint-transform query now also checks the complete zero
+  4×4 requested by :16, including its Z axis and homogeneous coordinate.
+  It returns zero whether the child or the parent has no area. A nonempty
+  20×10 control still hits and paints the same child and appends its scale
+  to the caller's matrix.
 - The physical model toggled between two widget types when PhysicalModel's
   elevation went from zero to positive. A retained root rejected that
   update. The same retained proxy now stays active, but a completely

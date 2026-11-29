@@ -1084,6 +1084,49 @@ impl WidgetTree {
         }
         world
     }
+    /// Appends the painted placement of a direct render child to a matrix
+    /// (Flutter `RenderObject.applyPaintTransform`). The ordinary retained
+    /// scene projects onto XY, so its affine edge leaves the Z axis intact.
+    /// When a FittedBox suppresses an empty child, the entire matrix is
+    /// zeroed, including its Z and homogeneous coordinates.
+    ///
+    /// Returns false and leaves the matrix unchanged if the render IDs
+    /// do not describe a laid-out parent and its live direct child.
+    pub fn apply_child_paint_transform(
+        &self,
+        parent: RenderObjectId,
+        child: RenderObjectId,
+        matrix: &mut incular_core::Matrix4,
+    ) -> bool {
+        let (Some(parent_node), Some(child_node)) =
+            (self.renders.get(parent.0), self.renders.get(child.0))
+        else {
+            return false;
+        };
+        if child_node.parent != Some(parent)
+            || parent_node.parked
+            || child_node.parked
+            || parent_node.geometry.constraints.is_none()
+            || child_node.geometry.constraints.is_none()
+        {
+            return false;
+        }
+        if matches!(parent_node.object.kind(), RenderKind::FittedBox { .. })
+            && !self.fitted_content_is_visible(parent)
+        {
+            *matrix = incular_core::Matrix4::ZERO;
+        } else {
+            let [a, b, c, d, x, y] = self
+                .child_content_transform(parent)
+                .then(CoreTransform::translation(child_node.offset))
+                .coefficients();
+            *matrix = matrix.multiply(incular_core::Matrix4::from_columns([
+                a, b, 0., 0., c, d, 0., 0., 0., 0., 1., 0., x, y, 0., 1.,
+            ]));
+        }
+        true
+    }
+
     /// Qualifies a mounted element with its owning tree. The resulting
     /// address cannot accidentally resolve to the same arena slot in a
     /// different window.

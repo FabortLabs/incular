@@ -69,8 +69,9 @@ and keep the corresponding display list unchanged. Native oval clips
 use an analytic oval layer instead of Flutter's internal path layer.
 This comparison establishes layer lifetime, not pixel equivalence.
 
-Pinned :529 uses a 3D X-axis rotation to force composition. Native
-affine rotation retains its real transform layer across the same forced
-paint; that is partial rather than 3D projection parity. The proxy
-suite, five physical-model controls, and fifteen shader/backdrop
-controls passed.
+Pinned :529 and the native test now both use the original 0.1-radian
+X-axis matrix over a repaint boundary under tight 10×10 constraints.
+The native compositor keeps the actual transform layer ID and its
+projected Y scale across a real repaint without layout. This tests
+layer reuse, not perspective or retained depth. Both pinned originals
+and 20 focused native proxy and FittedBox tests passed.

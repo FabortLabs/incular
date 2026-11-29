@@ -633,3 +633,55 @@ fn debug_clip_outlines_keep_paint_order_and_inherit_ancestor_clips() {
             .all(|(name, _, _)| matches!(*name, "begin clip" | "end clip" | "placeholder"))
     );
 }
+
+#[test]
+fn fitted_box_zeros_the_entire_child_paint_matrix_and_culls_hits_when_empty() {
+    use incular_core::Matrix4;
+
+    let unit = Size::new(1., 1.);
+    let view = Size::new(20., 10.);
+    for (preferred, bounds, result) in [
+        (Size::ZERO, Constraints::loose(view), Matrix4::ZERO),
+        (unit, Constraints::tight(Size::ZERO), Matrix4::ZERO),
+        (unit, Constraints::tight(view), Matrix4::scale(20., 10., 1.)),
+    ] {
+        let paint = Rc::new(Cell::new(0));
+        let mut tree = WidgetTree::new();
+        let root = tree
+            .mount(
+                FittedBox::new(CustomPaint::from_painter(
+                    preferred,
+                    CountPaint(paint.clone()),
+                ))
+                .fit(BoxFit::Fill)
+                .into(),
+            )
+            .unwrap();
+        let parent = tree.render_id(root).unwrap();
+        let [child] = tree.children(root).unwrap() else {
+            panic!("the fitted box must keep its direct painter");
+        };
+        let child = tree.render_id(*child).unwrap();
+        let mut before_layout = Matrix4::IDENTITY;
+        assert!(!tree.apply_child_paint_transform(parent, child, &mut before_layout));
+        assert_eq!(before_layout, Matrix4::IDENTITY);
+
+        tree.layout(bounds).unwrap();
+        let _ = tree.paint();
+        let mut identity = Matrix4::IDENTITY;
+        assert!(tree.apply_child_paint_transform(parent, child, &mut identity));
+        assert_eq!(identity, result);
+
+        let input = Matrix4::translation(10., 20., 30.);
+        let mut transformed = input;
+        assert!(tree.apply_child_paint_transform(parent, child, &mut transformed));
+        assert_eq!(transformed, input.multiply(result));
+        assert!(!tree.apply_child_paint_transform(child, parent, &mut transformed));
+        assert_eq!(transformed, input.multiply(result));
+
+        let visible = result != Matrix4::ZERO;
+        let hit = tree.hit_test(Offset::ZERO);
+        assert_eq!(hit, visible.then_some(child));
+        assert_eq!(paint.get(), usize::from(visible));
+    }
+}
