@@ -1557,6 +1557,15 @@ impl WidgetTree {
                     let member = self.input.gesture_arena.add(key, false);
                     let mut recognizer = PointerGestureRecognizer::new(callbacks);
                     recognizer.set_gesture_settings(self.gesture_settings_at(viewport));
+                    // As with an application drag recognizer, scrollable
+                    // callbacks consume its local delta. The recognizer
+                    // still evaluates touch slop in physical screen units.
+                    if let Some(local) = self
+                        .render_id(viewport)
+                        .and_then(|render| self.pointer_world_to_local(render))
+                    {
+                        recognizer.set_local_transform(local);
+                    }
                     // Flutter's `Scrollable` hands its physics' fling
                     // thresholds to the drag recognizer.
                     recognizer.set_velocity_tracker(
