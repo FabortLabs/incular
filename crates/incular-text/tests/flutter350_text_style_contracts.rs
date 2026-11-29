@@ -242,3 +242,49 @@ fn nullable_style_lerp_keeps_the_identical_reference_but_not_an_equal_copy() {
     };
     assert_eq!(midpoint.size, 20.);
 }
+
+#[test]
+fn weight_interpolation_rounds_and_clamps_the_extrapolated_result() {
+    use incular_text::FontWeight;
+
+    assert_eq!(FontWeight::lerp_optional(None, None, -0.5), None);
+    let lightest = FontWeight::new(1);
+    let heaviest = FontWeight::new(1000);
+    assert_eq!(lightest.lerp(&heaviest, 0.).value(), 100);
+    assert_eq!(lightest.lerp(&heaviest, 1.).value(), 900);
+    assert_eq!(
+        FontWeight::W400
+            .lerp(&FontWeight::new(656), 1. / 512.)
+            .value(),
+        401
+    );
+
+    let normal = TextStyle::new().font_weight(FontWeight::W400);
+    let bold = TextStyle::new().font_weight(FontWeight::W700);
+    for (t, expected) in [(-2., 100), (-0.5, 250), (1.5, 850), (2., 900)] {
+        assert_eq!(
+            FontWeight::W400.lerp(&FontWeight::W700, t).value(),
+            expected
+        );
+        assert_eq!(normal.lerp(&bold, t).weight.value(), expected);
+        assert_eq!(
+            TextStyle::lerp_optional(None, Some(&bold), t)
+                .unwrap()
+                .weight
+                .value(),
+            expected
+        );
+        assert_eq!(
+            TextStyle::lerp_optional(Some(&bold), None, 1. - t)
+                .unwrap()
+                .weight
+                .value(),
+            expected
+        );
+    }
+    let absent = TextStyle::new();
+    let red = TextStyle::new().color(Color::rgba(255, 0, 0, 255));
+    let output = absent.lerp(&red, 0.5);
+    assert!(!output.has_explicit_weight);
+    assert_eq!(output.weight, FontWeight::W400);
+}

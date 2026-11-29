@@ -875,6 +875,10 @@ impl TextStyle {
 }
 
 impl TextStyle {
+    fn specified_weight(&self) -> Option<FontWeight> {
+        (self.has_explicit_weight || self.weight != FontWeight::NORMAL).then_some(self.weight)
+    }
+
     /// Interpolates nullable styles, returning the original reference when
     /// both endpoints name the same style. Equal but separately stored styles
     /// still interpolate; missing endpoints retain their nullable behavior.
@@ -921,9 +925,13 @@ impl TextStyle {
         // background in both nullable branches.
         result.background_color = source.background_color.map(|color| fade(color, t));
         result.decoration_color = source.decoration_color.map(|color| fade(color, amount));
-        result.weight = FontWeight::NORMAL.lerp(&source.weight, amount);
-        result.has_explicit_weight =
-            source.has_explicit_weight || source.weight != FontWeight::NORMAL;
+        let weights = FontWeight::lerp_optional(
+            a.and_then(Self::specified_weight),
+            b.and_then(Self::specified_weight),
+            t,
+        );
+        result.weight = weights.unwrap_or(FontWeight::NORMAL);
+        result.has_explicit_weight = weights.is_some();
         result.font_variations = lerp_font_variation_settings(
             a.and_then(|style| style.font_variations.as_ref()),
             b.and_then(|style| style.font_variations.as_ref()),
@@ -966,6 +974,8 @@ impl Lerp for TextStyle {
             (Some(left), Some(right)) => Some(mix(left, right)),
             (left, right) => left.or(right),
         };
+        let weight =
+            FontWeight::lerp_optional(self.specified_weight(), other.specified_weight(), t);
         let t = t.clamp(0.0, 1.0);
         let endpoint = if t < 0.5 { self } else { other };
         let size = |style: &Self| {
@@ -1049,7 +1059,7 @@ impl Lerp for TextStyle {
             inherit: endpoint.inherit,
             has_explicit_color: foreground.is_none() && color.is_some(),
             has_explicit_size: size.is_some(),
-            has_explicit_weight: self.has_explicit_weight || other.has_explicit_weight,
+            has_explicit_weight: weight.is_some(),
             has_explicit_style: endpoint.has_explicit_style,
             has_explicit_family: endpoint.has_explicit_family,
             has_explicit_fallback_families: endpoint.has_explicit_fallback_families
@@ -1062,7 +1072,7 @@ impl Lerp for TextStyle {
             family: endpoint.family.clone(),
             fallback_families: endpoint.fallback_families.clone(),
             size: size.unwrap_or(WidgetDefaults::DEFAULT.text_size),
-            weight: self.weight.lerp(&other.weight, t),
+            weight: weight.unwrap_or(FontWeight::NORMAL),
             style: endpoint.style,
             color: foreground.or(color).unwrap_or(Color::WHITE),
             background_color: if uses_background_paint {
