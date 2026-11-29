@@ -136,6 +136,16 @@ impl WidgetTree {
         node.parent = None;
         node.parked = false;
         node.parent_sliver_layers = None;
+        // Placement is parent data, not part of the retained widget. Clear
+        // it in both coordinate readers and the compositor before adoption;
+        // otherwise a measurement or hit before the next layout sees the
+        // previous parent's inset in the new branch.
+        if node.offset != Offset::ZERO {
+            node.offset = Offset::ZERO;
+            let layer = node.object.layers.root;
+            self.compositor
+                .update_transform(layer, CoreTransform::IDENTITY);
+        }
     }
 
     /// Takes over the element that owns `widget`'s global key for a mount

@@ -5494,3 +5494,6 @@ packages/flutter/test/rendering/editable_test.dart	1623	able to render WidgetSpa
 packages/flutter/test/rendering/editable_test.dart	1680	able to render WidgetSpans nested spans	paired-match	upstream-editable-literal-span-hits.md#wrapping-and-dry-intrinsic-queries-with-nested-widgetspans
 packages/flutter/test/rendering/editable_test.dart	1777	can compute IntrinsicWidth for WidgetSpans	paired-match	upstream-editable-literal-span-hits.md#wrapping-and-dry-intrinsic-queries-with-nested-widgetspans
 packages/flutter/test/rendering/editable_test.dart	2096	getWordAtOffset with a negative position	paired-match	upstream-editable-literal-span-hits.md#signed-utf-16-word-position
+packages/flutter/test/rendering/box_test.dart	390	reparenting should clear position	paired-match	upstream-render-parent-and-layer-lifetime.md
+packages/flutter/test/rendering/object_paint_dispose_test.dart	10	Tracks picture layers accurately when painting is interleaved with a pushLayer	paired-match	upstream-render-parent-and-layer-lifetime.md
+packages/flutter/test/rendering/object_test.dart	456	RenderObject.dispose null the layer on repaint boundaries	paired-match	upstream-render-parent-and-layer-lifetime.md
