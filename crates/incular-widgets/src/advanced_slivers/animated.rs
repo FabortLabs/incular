@@ -361,9 +361,18 @@ impl AnimatedCollectionController {
         now: Instant,
         removed_builder: Option<AnimatedRemovedItemBuilder>,
     ) -> Option<u64> {
+        self.remove_with_builder_and_duration(index, now, self.duration(), removed_builder)
+    }
+
+    fn remove_with_builder_and_duration(
+        &self,
+        index: usize,
+        now: Instant,
+        duration: Duration,
+        removed_builder: Option<AnimatedRemovedItemBuilder>,
+    ) -> Option<u64> {
         let mut state = self.state.borrow_mut();
         let physical_index = state.physical_index_for_logical(index)?;
-        let duration = state.duration;
         let id = {
             for existing in &mut state.entries {
                 if existing.phase == AnimatedItemPhase::Outgoing && existing.original_index >= index
@@ -377,8 +386,12 @@ impl AnimatedCollectionController {
             }
             entry.original_index = index;
             entry.removed_builder = removed_builder;
+            // Flutter reverses the same in-flight insertion controller;
+            // an already stable item starts a controller of the new duration.
+            if entry.phase != AnimatedItemPhase::Incoming {
+                entry.animation.set_duration(duration);
+            }
             entry.phase = AnimatedItemPhase::Outgoing;
-            entry.animation.set_duration(duration);
             entry.animation.reverse(now);
             entry.id
         };
@@ -405,6 +418,27 @@ impl AnimatedCollectionController {
         )
     }
 
+    /// Removes one item with a custom builder and reverse duration. If
+    /// still entering, the item reverses its original animation instead.
+    pub fn remove_at_with_builder_and_duration<W, F>(
+        &self,
+        index: usize,
+        now: Instant,
+        duration: Duration,
+        removed_builder: F,
+    ) -> Option<u64>
+    where
+        W: Into<Widget> + 'static,
+        F: Fn(AnimatedItem) -> W + 'static,
+    {
+        self.remove_with_builder_and_duration(
+            index,
+            now,
+            duration,
+            Some(Rc::new(move |item| removed_builder(item).into())),
+        )
+    }
+
     /// Animates all live items out and returns their identities in reverse logical order.
     pub fn remove_all(&self, now: Instant) -> Vec<u64> {
         let count = self.item_count();
@@ -414,19 +448,35 @@ impl AnimatedCollectionController {
             .collect()
     }
 
-    /// Removes all live items using clones of the supplied outgoing-content builder.
+    /// Removes all live items with the supplied outgoing-content builder.
     /// Returns their identities in reverse logical order.
     pub fn remove_all_with_builder<W, F>(&self, now: Instant, removed_builder: F) -> Vec<u64>
     where
         W: Into<Widget> + 'static,
-        F: Fn(AnimatedItem) -> W + Clone + 'static,
+        F: Fn(AnimatedItem) -> W + 'static,
     {
+        self.remove_all_with_builder_and_duration(now, self.duration(), removed_builder)
+    }
+
+    /// Removes live items but leaves previously outgoing items on their
+    /// original durations and builders, even if their slots are visible.
+    pub fn remove_all_with_builder_and_duration<W, F>(
+        &self,
+        now: Instant,
+        duration: Duration,
+        removed_builder: F,
+    ) -> Vec<u64>
+    where
+        W: Into<Widget> + 'static,
+        F: Fn(AnimatedItem) -> W + 'static,
+    {
+        let builder: AnimatedRemovedItemBuilder =
+            Rc::new(move |item| removed_builder(item).into());
         let count = self.item_count();
         (0..count)
             .rev()
             .filter_map(|index| {
-                let builder = removed_builder.clone();
-                self.remove_at_with_builder(index, now, builder)
+                self.remove_with_builder_and_duration(index, now, duration, Some(builder.clone()))
             })
             .collect()
     }
@@ -485,6 +535,7 @@ struct AnimatedCollectionSliver {
     builder: AnimatedItemBuilder,
     removed_builder: Option<AnimatedRemovedItemBuilder>,
     layout: CollectionLayout,
+    scale_list_extents: bool,
 }
 
 impl AnimatedCollectionSliver {
@@ -498,6 +549,7 @@ impl AnimatedCollectionSliver {
             builder,
             removed_builder,
             layout: CollectionLayout::List,
+            scale_list_extents: false,
         }
     }
 
@@ -512,6 +564,7 @@ impl AnimatedCollectionSliver {
             builder,
             removed_builder,
             layout: CollectionLayout::Grid(delegate),
+            scale_list_extents: false,
         }
     }
 
@@ -521,6 +574,7 @@ impl AnimatedCollectionSliver {
             self.builder.clone(),
             self.removed_builder.clone(),
             self.layout.clone(),
+            self.scale_list_extents,
         )
     }
 }
@@ -547,6 +601,7 @@ struct AnimatedCollectionRenderSliver {
     builder: AnimatedItemBuilder,
     removed_builder: Option<AnimatedRemovedItemBuilder>,
     layout: CollectionLayout,
+    scale_list_extents: bool,
     entries: Vec<AnimatedItem>,
     index: MeasuredExtentIndex,
     measured_extents: HashMap<u64, f32>,
@@ -561,6 +616,7 @@ impl AnimatedCollectionRenderSliver {
         builder: AnimatedItemBuilder,
         removed_builder: Option<AnimatedRemovedItemBuilder>,
         layout: CollectionLayout,
+        scale_list_extents: bool,
     ) -> Self {
         let count = controller.physical_item_count();
         Self {
@@ -568,6 +624,7 @@ impl AnimatedCollectionRenderSliver {
             builder,
             removed_builder,
             layout,
+            scale_list_extents,
             entries: Vec::new(),
             index: MeasuredExtentIndex::new(count, DEFAULT_ITEM_EXTENT),
             measured_extents: HashMap::new(),
@@ -629,7 +686,7 @@ impl AnimatedCollectionRenderSliver {
             .copied()
             .unwrap_or(self.estimated_extent)
             .max(0.0);
-        if entry.is_outgoing() || entry.is_incoming() {
+        if self.scale_list_extents && (entry.is_outgoing() || entry.is_incoming()) {
             base_extent * entry.value
         } else {
             base_extent
@@ -687,7 +744,8 @@ impl AnimatedCollectionRenderSliver {
                     constraints: animated_list_row_constraints(
                         constraints.axis,
                         constraints.cross_axis_extent,
-                        (entry.is_incoming() || entry.is_outgoing()).then_some(extent),
+                        (self.scale_list_extents && (entry.is_incoming() || entry.is_outgoing()))
+                            .then_some(extent),
                     ),
                     extent,
                     placement: crate::scrolling::SliverChildPlacement::Flow,
@@ -820,7 +878,9 @@ impl RenderSliver for AnimatedCollectionRenderSliver {
             return false;
         };
         let entry = self.entries[position];
-        let base_extent = if entry.value <= f32::EPSILON {
+        let base_extent = if !self.scale_list_extents {
+            extent
+        } else if entry.value <= f32::EPSILON {
             self.measured_extents
                 .get(&entry.id)
                 .copied()
@@ -954,6 +1014,7 @@ impl AnimatedList {
         F: Fn(usize) -> W + 'static,
     {
         Self::with_animation_builder(item_count, move |index, _| builder(index))
+            .animate_item_extent(true)
     }
 
     #[must_use]
@@ -1003,6 +1064,16 @@ impl AnimatedList {
     #[must_use]
     pub fn padding(mut self, padding: impl Into<EdgeInsetsGeometry>) -> Self {
         self.padding = Some(padding.into());
+        self
+    }
+
+    /// Optionally scales incoming and outgoing row lengths automatically.
+    /// This is enabled by the animation-blind `new` convenience; explicit
+    /// animation builders determine the row length from their own widget
+    /// by default, as in Flutter.
+    #[must_use]
+    pub fn animate_item_extent(mut self, enabled: bool) -> Self {
+        self.collection.scale_list_extents = enabled;
         self
     }
 

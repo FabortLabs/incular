@@ -200,7 +200,8 @@ fn an_empty_zero_area_animated_list_accepts_a_scroll_animation_request() {
     assert_eq!(tree.element_bounds(list).unwrap().size, Size::ZERO);
     assert!(controller.has_clients());
 
-    let animate = controller.animate_to_completion(0., Duration::from_millis(250), Curve::EaseInBounce);
+    let animate =
+        controller.animate_to_completion(0., Duration::from_millis(250), Curve::EaseInBounce);
     runtime
         .run_frame_at(zero, start + Duration::from_millis(250))
         .unwrap();
@@ -210,4 +211,165 @@ fn an_empty_zero_area_animated_list_accepts_a_scroll_animation_request() {
 
 fn panic_row() -> Widget {
     panic!("an empty animated list cannot build a row")
+}
+
+#[test]
+fn explicit_animation_builders_control_layout_during_insertion_and_removal() {
+    use incular_widgets::AnimatedListController;
+    use std::time::Duration;
+
+    let edits = AnimatedListController::new(2);
+    let first_item = edits.item_at(0).unwrap().id;
+    let list = AnimatedList::animated(2, |i, _| row(100.).with_key(Key::Value(6000 + i as u64)))
+        .controller(edits.clone());
+    let mut runtime = runtime(list);
+    let at = Instant::now();
+    let mut frame = |millis| {
+        runtime
+            .run_frame_at(
+                Constraints::tight(Size::new(800., 600.)),
+                at + Duration::from_millis(millis),
+            )
+            .unwrap();
+        let tree = runtime.tree();
+        let height = |number| {
+            tree.element_with_key(&Key::Value(number))
+                .and_then(|index| tree.element_bounds(index))
+                .map(|bounds| bounds.size.height)
+        };
+        (
+            height(6000),
+            height(6001),
+            height(6002),
+            height(6003),
+            height(6100),
+            height(6200 + first_item),
+        )
+    };
+
+    assert_eq!(frame(0), (Some(100.), Some(100.), None, None, None, None));
+    edits.insert(0, at + Duration::from_millis(10));
+    assert_eq!(
+        frame(10),
+        (Some(100.), Some(100.), Some(100.), None, None, None)
+    );
+
+    edits.remove_at_with_builder_and_duration(
+        2,
+        at + Duration::from_millis(20),
+        Duration::from_millis(100),
+        |_| row(100.).with_key(Key::Value(6100)),
+    );
+    assert_eq!(
+        frame(20),
+        (Some(100.), Some(100.), None, None, Some(100.), None)
+    );
+    assert_eq!(frame(119).4, Some(100.));
+    assert_eq!(frame(121).4, None);
+
+    edits.insert_all(0, 2, at + Duration::from_millis(130));
+    assert_eq!(
+        frame(130),
+        (Some(100.), Some(100.), Some(100.), Some(100.), None, None)
+    );
+    let _ = frame(230); // Give both inserted items elapsed time before reversing.
+    edits.remove_all_with_builder_and_duration(
+        at + Duration::from_millis(230),
+        Duration::from_millis(100),
+        |item| row(100.).with_key(Key::Value(6200 + item.id)),
+    );
+    assert_eq!(frame(231), (None, None, None, None, None, Some(100.)));
+    assert_eq!(edits.item_count(), 0);
+    assert_eq!(edits.physical_item_count(), 4);
+    assert_eq!(frame(530), (None, None, None, None, None, None));
+    assert_eq!(edits.physical_item_count(), 0);
+}
+
+#[test]
+fn remove_all_preserves_the_separate_outgoing_builder_and_duration() {
+    use incular_widgets::AnimatedListController;
+    use std::{cell::Cell, time::Duration};
+
+    let edits = AnimatedListController::new(2);
+    let first = edits.item_at(0).unwrap().id;
+    let inserted = Cell::new(None::<u64>);
+    let list = AnimatedList::animated(2, |i, _| row(100.).with_key(Key::Value(7000 + i as u64)))
+        .controller(edits.clone());
+    let mut runtime = runtime(list);
+    let at = Instant::now();
+    let mut frame = |millis| {
+        runtime
+            .run_frame_at(
+                Constraints::tight(Size::new(800., 600.)),
+                at + Duration::from_millis(millis),
+            )
+            .unwrap();
+        let tree = runtime.tree();
+        let has = |key| tree.element_with_key(&Key::Value(key)).is_some();
+        let batch_count = usize::from(has(7200 + first))
+            + usize::from(inserted.get().is_some_and(|id| has(7200 + id)));
+        (has(7000), has(7001), has(7002), has(7100), batch_count)
+    };
+
+    assert_eq!(frame(0), (true, true, false, false, 0));
+    inserted.set(Some(edits.insert_with_duration(
+        0,
+        at + Duration::from_millis(10),
+        Duration::from_millis(200),
+    )));
+    assert_eq!(frame(60), (true, true, true, false, 0));
+    edits.remove_at_with_builder_and_duration(
+        2,
+        at + Duration::from_millis(60),
+        Duration::from_millis(200),
+        |_| row(100.).with_key(Key::Value(7100)),
+    );
+    assert_eq!(frame(110), (true, true, false, true, 0));
+    edits.remove_all_with_builder_and_duration(
+        at + Duration::from_millis(110),
+        Duration::from_millis(100),
+        |item| row(100.).with_key(Key::Value(7200 + item.id)),
+    );
+    assert_eq!(frame(160), (false, false, false, true, 2));
+    assert_eq!(edits.item_count(), 0);
+    assert_eq!(edits.physical_item_count(), 3);
+    assert_eq!(frame(211), (false, false, false, true, 0));
+    assert_eq!(edits.physical_item_count(), 1);
+    assert_eq!(frame(261), (false, false, false, false, 0));
+    assert_eq!(edits.physical_item_count(), 0);
+}
+
+#[test]
+fn a_builder_can_choose_a_nonlinear_size_at_mid_animation() {
+    use incular_widgets::AnimatedListController;
+    use std::time::Duration;
+
+    let edits = AnimatedListController::new(1);
+    let list = AnimatedList::animated(1, |index, item| {
+        row(100. * item.value * item.value).with_key(Key::Value(8000 + index as u64))
+    })
+    .controller(edits.clone());
+    let mut runtime = runtime(list);
+    let now = Instant::now();
+    let mut frame = |ms| {
+        runtime
+            .run_frame_at(
+                Constraints::tight(Size::new(800., 600.)),
+                now + Duration::from_millis(ms),
+            )
+            .unwrap();
+        let tree = runtime.tree();
+        tree.element_with_key(&Key::Value(8001))
+            .and_then(|element| tree.element_bounds(element))
+            .map(|bounds| bounds.size.height)
+    };
+    assert_eq!(frame(0), None);
+    edits.insert_with_duration(
+        1,
+        now + Duration::from_millis(10),
+        Duration::from_millis(200),
+    );
+    assert_eq!(frame(10), Some(0.));
+    assert_eq!(frame(110), Some(25.));
+    assert_eq!(frame(210), Some(100.));
 }

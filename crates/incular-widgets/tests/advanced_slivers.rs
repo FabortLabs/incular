@@ -97,6 +97,7 @@ fn tree_sliver_flattens_active_hierarchy_with_stable_semantics_and_indent() {
 fn animated_list_keeps_physical_slots_until_removal_completes_and_reuses_ids() {
     let controller = AnimatedListController::with_duration(3, Duration::from_millis(100));
     let list = AnimatedList::animated(3, |_index, _item| fixed_child(100.0, 20.0))
+        .animate_item_extent(true)
         .controller(controller.clone());
     let mut render = list.create_render_sliver(&Default::default(), Axis::Vertical, false);
     let now = Instant::now();
