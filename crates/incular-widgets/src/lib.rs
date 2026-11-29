@@ -214,9 +214,9 @@ pub use drag_drop::{
 };
 pub use environment::{
     ContentSensitivity, DefaultSelectionStyle, DefaultTextHeightBehavior, DefaultTextStyle,
-    Directionality, IconTheme, Localizations, LookupBoundary, MediaQuery, MediaQueryData,
-    MediaQueryEdges, Orientation, OrientationBuilder, PrimaryScrollController, ScrollConfiguration,
-    SensitiveContent, SensitiveContentHost, TickerMode,
+    Directionality, IconTheme, InheritedProvider, Localizations, LookupBoundary, MediaQuery,
+    MediaQueryData, MediaQueryEdges, Orientation, OrientationBuilder, PrimaryScrollController,
+    ScrollConfiguration, SensitiveContent, SensitiveContentHost, TickerMode,
 };
 pub use editable_paint::{EditableTextPaintContext, EditableTextPainter, EditableTextPainterDelegate};
 pub use explicit_animations::{

@@ -226,7 +226,7 @@ fn missing_directionality_for_directional_container_radii_is_a_detailed_error() 
 }
 
 #[test]
-fn directional_decoration_reads_the_local_scope_and_cannot_cross_a_lookup_boundary() {
+fn directional_decoration_crosses_lookup_only_boundaries_but_not_isolation() {
     use incular_widgets::{
         BorderRadiusDirectional, DecoratedBox, Directionality, LookupBoundary, SizedBox,
         TextDirection, internal::TreeError,
@@ -252,9 +252,23 @@ fn directional_decoration_reads_the_local_scope_and_cannot_cross_a_lookup_bounda
     let mut tree = WidgetTree::new();
     let root: Widget =
         Directionality::new(TextDirection::Rtl, LookupBoundary::new(decorate())).into();
+    tree.mount(root).unwrap();
+    tree.layout(Constraints::tight(Size::new(80., 80.)))
+        .unwrap();
+    assert!(tree.paint().commands().iter().any(|command| {
+        matches!(command, PaintCommand::RRect { rrect, .. }
+            if rrect.radii.top_left == 4.)
+    }));
+
+    let mut tree = WidgetTree::new();
+    let root: Widget = Directionality::new(
+        TextDirection::Rtl,
+        Widget::environment_boundary(decorate().into()),
+    )
+    .into();
     let error = tree
         .mount(root)
-        .expect_err("the boundary hides the outer direction");
+        .expect_err("environment isolation hides the outer direction");
     assert!(matches!(
         error,
         TreeError::MissingDirectionality {

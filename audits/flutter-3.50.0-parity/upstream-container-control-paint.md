@@ -13,8 +13,8 @@ Two exact originals in pinned `widgets/container_test.dart` passed.
   error before attempting to resolve it. The error names Container and
   includes the two original diagnostic fragments about missing text
   direction and the missing Directionality ancestor. A separate
-  control covers DecoratedBox resolving valid RTL and not reading
-  across a LookupBoundary.
+  control covers DecoratedBox resolving valid RTL through a lookup-only
+  LookupBoundary, but not through an explicit hard environment reset.
 
 The original expected Dart paint operations; Incular checks the retained
 fill commands before wgpu. No pixel identity claim was made. Five

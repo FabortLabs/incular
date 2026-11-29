@@ -5,7 +5,9 @@ use std::{cell::RefCell, rc::Rc};
 use incular_config::Constraints;
 use incular_core::Size;
 use incular_widgets::internal::WidgetTree;
-use incular_widgets::{LayoutBuilder, View, ViewController, ViewId, ViewMetrics, Widget};
+use incular_widgets::{
+    LayoutBuilder, LookupBoundary, View, ViewController, ViewId, ViewMetrics, Widget,
+};
 
 fn mount(widget: Widget) -> WidgetTree {
     let mut tree = WidgetTree::new();
@@ -66,4 +68,16 @@ fn view_of_without_a_view_panics_as_flutter_throws() {
         let _ = View::of(context);
         Widget::box_(Size::new(1., 1.), incular_core::Color::WHITE)
     })));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "does have a View widget ancestor, but it is hidden by a LookupBoundary")]
+fn view_of_diagnoses_a_hidden_view_instead_of_a_missing_view() {
+    let target = LayoutBuilder::new(|context, _| {
+        assert!(View::maybe_of(context).is_none());
+        let _ = View::of(context);
+        Widget::box_(Size::new(1., 1.), incular_core::Color::WHITE)
+    });
+    let _tree = mount(View::new(ViewId::new(3), LookupBoundary::new(target)).into());
 }

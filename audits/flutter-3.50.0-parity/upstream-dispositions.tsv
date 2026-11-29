@@ -5238,3 +5238,12 @@ packages/flutter/test/widgets/overlay_test.dart	1927	Overlay.wrap with alwaysSiz
 packages/flutter/test/widgets/image_filter_test.dart	121	Image filter - matrix with offset	partial-match	upstream-repeat-focus-restoration-flex-and-image-filter.md#full-original-matrix-captures-and-transparent-edges
 packages/flutter/test/painting/box_painter_test.dart	303	BoxShadow BoxStyle.normal.wide_radius	partial-match	upstream-box-shadow-edges.md#complete-original-wide-radius-captures
 packages/flutter/test/painting/box_painter_test.dart	384	BoxShadow BoxStyle.solid.wide_radius	partial-match	upstream-box-shadow-edges.md#complete-original-wide-radius-captures
+packages/flutter/test/widgets/lookup_boundary_test.dart	14	respects boundary	paired-match	upstream-lookup-boundary.md
+packages/flutter/test/widgets/lookup_boundary_test.dart	42	ignores ancestor boundary	paired-match	upstream-lookup-boundary.md
+packages/flutter/test/widgets/lookup_boundary_test.dart	66	finds widget before boundary	paired-match	upstream-lookup-boundary.md
+packages/flutter/test/widgets/lookup_boundary_test.dart	97	creates dependency	paired-match	upstream-lookup-boundary.md
+packages/flutter/test/widgets/lookup_boundary_test.dart	245	respects boundary	paired-match	upstream-lookup-boundary.md
+packages/flutter/test/widgets/lookup_boundary_test.dart	275	ignores ancestor boundary	paired-match	upstream-lookup-boundary.md
+packages/flutter/test/widgets/lookup_boundary_test.dart	301	finds widget before boundary	paired-match	upstream-lookup-boundary.md
+packages/flutter/test/widgets/lookup_boundary_test.dart	334	does not creates dependency	paired-match	upstream-lookup-boundary.md
+packages/flutter/test/widgets/view_test.dart	58	cannot find View behind a LookupBoundary	paired-match	upstream-lookup-boundary.md

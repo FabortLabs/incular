@@ -352,6 +352,29 @@ impl<'a> BuildContext<'a> {
         self.inner.depend::<T>()
     }
 
+    /// Reads the nearest inherited provider and its retained identity,
+    /// without registering a dependency or respecting lookup-only fences.
+    #[must_use]
+    pub fn inherited_provider<T: Any>(&self) -> Option<crate::InheritedProvider<T>> {
+        self.inner
+            .inherited_provider()
+            .map(crate::InheritedProvider::new)
+    }
+
+    pub(crate) fn provider_below_lookup_boundary<T: Any>(
+        &self,
+    ) -> Option<crate::InheritedProvider<T>> {
+        self.inner
+            .inherited_provider_before::<T, crate::environment::LookupBoundaryScope>()
+            .map(crate::InheritedProvider::new)
+    }
+
+    pub(crate) fn depend_below_lookup_boundary<T: Any + Clone>(&self) -> Option<T> {
+        self.inner
+            .depend_before::<T, crate::environment::LookupBoundaryScope>()
+            .map(|value| (*value).clone())
+    }
+
     /// Reads the nearest inherited value without creating an invalidation edge.
     #[must_use]
     pub fn find<T: Any + Clone>(&self) -> Option<T> {

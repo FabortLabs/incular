@@ -1232,7 +1232,7 @@ impl Overlay {
     /// build. The lookup itself does not subscribe to entry mutations.
     #[must_use]
     pub fn maybe_of(context: &incular_widgets::BuildContext<'_>) -> Option<Self> {
-        context.find::<Self>()
+        incular_widgets::LookupBoundary::lookup::<Self>(context)
     }
 
     /// Appends `entry` on top and returns its identity.

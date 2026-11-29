@@ -500,7 +500,7 @@ impl View {
     /// `View` by the runtime, so outside one this is `None`.
     #[must_use]
     pub fn maybe_of(context: &BuildContext<'_>) -> Option<ViewData> {
-        context.depend_on::<ViewData>()
+        crate::LookupBoundary::depend_on::<ViewData>(context)
     }
 
     /// Flutter's `View.of`.
@@ -509,8 +509,13 @@ impl View {
     /// Panics without an enclosing [`View`], where Flutter throws.
     #[must_use]
     pub fn of(context: &BuildContext<'_>) -> ViewData {
-        Self::maybe_of(context)
-            .expect("View::of was called with a context that has no View ancestor")
+        Self::maybe_of(context).unwrap_or_else(|| {
+            assert!(
+                !crate::LookupBoundary::debug_is_hiding_provider::<ViewData>(context),
+                "The context provided to View::of() does have a View widget ancestor, but it is hidden by a LookupBoundary."
+            );
+            panic!("View::of was called with a context that has no View ancestor");
+        })
     }
 
     /// Builds a retained environment scope that disappears when the view is

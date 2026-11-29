@@ -1082,12 +1082,41 @@ impl SensitiveContentHost {
     }
 }
 
-/// Stops retained typed-environment lookup at this subtree boundary.
-///
-/// The retained equivalent of Flutter's static `LookupBoundary` methods is
-/// [`LookupBoundary::lookup`]. Ordinary environment scopes nested inside the
-/// boundary remain visible to descendants; only scopes outside the nearest
-/// boundary are hidden.
+/// A snapshot of a typed inherited value and its retained provider identity.
+/// Reading a provider does not subscribe to changes in it.
+#[derive(Clone, Debug)]
+pub struct InheritedProvider<T> {
+    owner: u64,
+    value: Rc<T>,
+}
+
+impl<T> InheritedProvider<T> {
+    pub(crate) fn new((owner, value): (u64, Rc<T>)) -> Self {
+        Self { owner, value }
+    }
+
+    #[must_use]
+    pub fn value(&self) -> &T {
+        &self.value
+    }
+
+    /// True when the snapshots came from the same mounted provider, even
+    /// if its value has changed since the first lookup.
+    #[must_use]
+    pub fn same_provider(&self, other: &Self) -> bool {
+        self.owner == other.owner
+    }
+}
+
+pub(crate) struct LookupBoundaryScope;
+
+thread_local! {
+    static LOOKUP_BOUNDARY_SCOPE: Rc<LookupBoundaryScope> = Rc::new(LookupBoundaryScope);
+}
+
+/// Limits ancestor queries that explicitly respect a lookup boundary.
+/// Ordinary inherited lookups, such as Directionality, still pass through.
+/// Use [Widget::environment_boundary] to isolate the entire environment.
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
 pub struct LookupBoundary {
     #[builder(setter(into))]
@@ -1107,17 +1136,39 @@ impl LookupBoundary {
         &self.child
     }
 
-    /// Reads a typed environment value visible from the currently materialized
-    /// retained builder. A lookup never crosses the nearest boundary.
+    /// Reads a scope below the nearest boundary without subscribing.
     #[must_use]
     pub fn lookup<T: Any + Clone>(context: &BuildContext<'_>) -> Option<T> {
-        context.find::<T>()
+        Self::provider::<T>(context).map(|provider| provider.value().clone())
+    }
+
+    /// Reads the nearest retained provider below the boundary, without
+    /// subscribing to changes in the provider.
+    #[must_use]
+    pub fn provider<T: Any>(context: &BuildContext<'_>) -> Option<InheritedProvider<T>> {
+        context.provider_below_lookup_boundary()
+    }
+
+    /// Reads and subscribes to the nearest matching value below the boundary.
+    #[must_use]
+    pub fn depend_on<T: Any + Clone>(context: &BuildContext<'_>) -> Option<T> {
+        context.depend_below_lookup_boundary()
+    }
+
+    /// In debug builds, tells whether a provider exists but is hidden by the
+    /// nearest lookup boundary. An absent or unhidden provider returns false.
+    #[must_use]
+    pub fn debug_is_hiding_provider<T: Any>(context: &BuildContext<'_>) -> bool {
+        cfg!(debug_assertions)
+            && context.inherited_provider::<T>().is_some()
+            && Self::provider::<T>(context).is_none()
     }
 }
 
 impl From<LookupBoundary> for Widget {
     fn from(value: LookupBoundary) -> Self {
-        Widget::environment_boundary(value.child)
+        LOOKUP_BOUNDARY_SCOPE
+            .with(|scope| Widget::shared_environment_scope(scope.clone(), value.child))
     }
 }
 

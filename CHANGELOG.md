@@ -48,6 +48,11 @@ a version and date when publishing.
 
 ### Changed
 
+- **Breaking (`incular-widgets`):** Ordinary inherited values now pass
+  through `LookupBoundary`, matching Flutter. Use `LookupBoundary::lookup`
+  or `LookupBoundary::depend_on` to stop a lookup at the boundary. Use
+  `Widget::environment_boundary` to hide all outer inherited values.
+
 - **Breaking (`incular-widgets`):** `FocusScope::autofocus(true)` focuses the
   scope itself rather than an arbitrary child. Use
   `autofocus_first_descendant(true)` to retain the previous traversal-first

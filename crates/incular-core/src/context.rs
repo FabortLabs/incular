@@ -602,28 +602,54 @@ impl BuildContext {
             .and_then(|(_, value)| value.downcast::<T>().ok())
     }
 
+    #[doc(hidden)]
+    pub fn inherited_provider<T: Any>(&self) -> Option<(u64, Rc<T>)> {
+        let (owner, value) = self.lookup_value(TypeId::of::<T>())?;
+        Some((owner, value.downcast().ok()?))
+    }
+
+    #[doc(hidden)]
+    pub fn inherited_provider_before<T: Any, Stop: Any>(&self) -> Option<(u64, Rc<T>)> {
+        let stop = TypeId::of::<Stop>();
+        let target = TypeId::of::<T>();
+        let mut current = Some(self.environment.as_ref());
+        while let Some(environment) = current {
+            let values = environment.values.borrow();
+            if values.contains_key(&stop) {
+                return None;
+            }
+            if let Some(value) = values.get(&target) {
+                return Some((environment.id, value.clone().downcast().ok()?));
+            }
+            current = environment.parent.as_deref();
+        }
+        None
+    }
+
+    #[doc(hidden)]
+    pub fn depend_before<T: Any, Stop: Any>(&self) -> Option<Rc<T>> {
+        // Like Flutter, a bounded dependent observes the scope marker
+        // even when the actual value is missing or lies above it.
+        self.record_environment(TypeId::of::<Stop>());
+        let (environment, value) = self.inherited_provider_before::<T, Stop>()?;
+        self.record_environment_at(environment, TypeId::of::<T>());
+        Some(value)
+    }
+
     fn record_environment(&self, type_id: TypeId) {
         let environment = self
             .lookup_value(type_id)
             .map_or(self.environment.id, |(environment, _)| environment);
-        with_active_scope(|scope| {
-            scope.tracker.record(
-                scope.consumer,
-                DependencyKey::Environment {
-                    environment,
-                    type_id,
-                },
-            );
-        })
-        .unwrap_or_else(|| {
-            self.tracker.record(
-                self.consumer,
-                DependencyKey::Environment {
-                    environment,
-                    type_id,
-                },
-            )
-        });
+        self.record_environment_at(environment, type_id);
+    }
+
+    fn record_environment_at(&self, environment: u64, type_id: TypeId) {
+        let key = DependencyKey::Environment {
+            environment,
+            type_id,
+        };
+        with_active_scope(|scope| scope.tracker.record(scope.consumer, key))
+            .unwrap_or_else(|| self.tracker.record(self.consumer, key));
     }
 
     /// Reads a value and records the environment lookup as a dependency.
