@@ -138,3 +138,20 @@ the provider again. A paint-changing rebuild also sends exactly one
 failure to the current handler. Both behavior paths were tested for
 mounted box and shape decorations, along with the older stale-stream
 and placeholder cases. All 18 targeted native tests passed.
+
+## Repeated and nested image crossfades
+
+Pinned `painting/decoration_image_lerp_test.dart:21` passed its original
+pixel assertions. The unchanged Dart test was also run in an isolated
+package with `--update-goldens` to capture the full 792×48 frame locally,
+not merely rely on the standard runner's Skia Gold skip. Its packed
+straight RGBA is the fixed original for the retained wgpu/Vulkan test.
+It checks every channel within one byte across all 41 padded cells.
+
+The paired scene includes the explicit green/red percentages and all
+four nested green retargeting sequences. Flutter's center assertions
+read RGB only. The full original image also shows that nested identical
+green can be translucent: at the middle crossfade the center's alpha
+is 192, not 255. The native pixels match this and all transparent gutters
+without changing the original layer contract. The one targeted Vulkan
+readback passed.
