@@ -76,3 +76,14 @@ callback exactly once, and an internal handling step does not steal a
 value meant for the final real pop. Routes with local history do not
 start a route-level predictive gesture while the entry is present.
 All 98 focused native navigation checks and five mounted tests passed.
+
+## Restorable replacement
+
+The unchanged original :1950 passed. A real touch pushes an awaited
+/A. Replacing it with a route built from a registered restoration
+recipe completes /A with None and mounts the new route. An extra
+core control retains the replacement's ID, arguments and application
+state in the saved stack, restores the same destination in a fresh
+navigator, and proves that retrying with the retired ID does not run
+the route builder. All 99 focused native navigation checks and five
+mounted tests passed.

@@ -180,6 +180,13 @@ fn removing_the_route_below_a_new_top_completes_only_the_lower_caller() {
 
 #[test]
 fn replacing_the_awaited_route_completes_it_with_no_value() {
+    for restorable in [false, true] {
+        verify_replace_result(restorable);
+    }
+}
+
+fn verify_replace_result(restorable: bool) {
+    use incular_navigation::{Page, RestorableRoute, RouteRegistry};
     let navigator = Navigator::new();
     let captured = Rc::new(RefCell::new(None::<PendingRoute<String>>));
     let root = navigator.push(page("/", {
@@ -195,10 +202,27 @@ fn replacing_the_awaited_route_completes_it_with_no_value() {
     let mut completion = Box::pin(pending.wait());
     let mut context = Context::from_waker(Waker::noop());
     assert_eq!(completion.as_mut().poll(&mut context), Poll::Pending);
-    let previous = navigator
-        .replace_route(pending.id(), page("/B", || {}))
-        .unwrap();
-    assert_eq!(previous.id, pending.id());
+    if restorable {
+        let registry = RouteRegistry::new();
+        let id = registry
+            .register_restorable("replacement", |_| {
+                Ok(Page::new("/B", page("/B", || {}).child))
+            })
+            .unwrap();
+        let recipe = RestorableRoute::new(id, serde_json::Value::Null);
+        assert!(
+            registry
+                .replace_restorable(&navigator, pending.id(), recipe.clone())
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(navigator.current_restorable_route(), Some(recipe));
+    } else {
+        let previous = navigator
+            .replace_route(pending.id(), page("/B", || {}))
+            .unwrap();
+        assert_eq!(previous.id, pending.id());
+    }
     assert_eq!(completion.as_mut().poll(&mut context), Poll::Ready(None));
     assert_eq!(navigator.current().unwrap().name, "/B");
     host.frame();

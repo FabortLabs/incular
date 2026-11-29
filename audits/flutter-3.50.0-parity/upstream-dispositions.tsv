@@ -5289,3 +5289,4 @@ packages/flutter/test/widgets/navigator_test.dart	1991	push named route and remo
 packages/flutter/test/widgets/navigator_test.dart	2042	push route and remove until where routes values are awaited	paired-match	upstream-navigator-route-results.md#bulk-removal-from-named-and-direct-pushes
 packages/flutter/test/widgets/navigator_test.dart	1378	popUntilWithResult return value to the last popped route	paired-match	upstream-navigator-route-results.md#pop-until-with-a-value
 packages/flutter/test/widgets/navigator_test.dart	1449	popUntilWithResult returns value to the last popped route when destination route has local history entries	paired-match	upstream-navigator-route-results.md#destination-local-history
+packages/flutter/test/widgets/navigator_test.dart	1950	restorable replace route by an other whose value is awaited	paired-match	upstream-navigator-route-results.md#restorable-replacement

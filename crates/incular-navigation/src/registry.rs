@@ -141,6 +141,30 @@ impl RouteRegistry {
         navigator: &Navigator,
         route: RestorableRoute,
     ) -> Result<RouteId, RestorableNavigationError> {
+        let (page, route) = self.build_restorable(route)?;
+        Ok(navigator.push_registered_restorable(page, route))
+    }
+
+    /// Replaces a live route with a registered, persistent route and
+    /// completes the previous route's awaiter without a value. A stale
+    /// target returns None and does not run the registered builder.
+    pub fn replace_restorable(
+        &self,
+        navigator: &Navigator,
+        old: RouteId,
+        route: RestorableRoute,
+    ) -> Result<Option<RouteId>, RestorableNavigationError> {
+        if navigator.lifetime_of(old).is_none() {
+            return Ok(None);
+        }
+        let (page, route) = self.build_restorable(route)?;
+        Ok(navigator.replace_registered_restorable(old, page, route))
+    }
+
+    fn build_restorable(
+        &self,
+        route: RestorableRoute,
+    ) -> Result<(Page, RestorableRoute), RestorableNavigationError> {
         let definition = self
             .restorable_builders
             .borrow()
@@ -149,7 +173,7 @@ impl RouteRegistry {
             .ok_or_else(|| RestorableNavigationError::UnknownRoute(route.route_id.clone()))?;
         let page = (definition.builder)(&route.arguments)
             .map_err(RestorableNavigationError::BuildFailed)?;
-        Ok(navigator.push_registered_restorable(
+        Ok((
             page,
             route.with_registered_scope_cleanup(definition.clear_scope_on_pop),
         ))

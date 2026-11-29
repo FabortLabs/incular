@@ -346,3 +346,61 @@ fn a_local_pop_does_not_steal_the_value_intended_for_the_final_popped_route() {
         Poll::Ready(Some(42))
     );
 }
+
+#[test]
+fn restorable_replacement_preserves_its_recipe_and_never_runs_for_a_stale_target() {
+    use incular_navigation::{Navigator, Page, RestorableRoute, Route, RouteRegistry};
+    use incular_widgets::SizedBox;
+    use serde_json::json;
+    use std::{cell::Cell, rc::Rc};
+    let navigator = Navigator::new();
+    let routes = RouteRegistry::new();
+    let root = routes
+        .register_restorable("home", |_| Ok(Page::new("/", SizedBox::shrink())))
+        .unwrap();
+    let _ = routes
+        .navigate_restorable(&navigator, RestorableRoute::new(root, json!(null)))
+        .unwrap();
+
+    let builds = Rc::new(Cell::new(0));
+    let detail = routes
+        .register_restorable("detail", {
+            let builds = builds.clone();
+            move |arguments| {
+                builds.set(builds.get() + 1);
+                Ok(Page::new(
+                    format!("/B/{}", arguments["id"]),
+                    SizedBox::shrink(),
+                ))
+            }
+        })
+        .unwrap();
+    let recipe = RestorableRoute::new(detail, json!({"id": 24})).state(json!({"position": 10}));
+    let old = navigator.push_with_result::<u32>(Route::new("/A", SizedBox::shrink()));
+    let current = routes
+        .replace_restorable(&navigator, old.id(), recipe.clone())
+        .unwrap()
+        .unwrap();
+    assert_eq!(builds.get(), 1);
+    assert_eq!(navigator.current().unwrap().id, current);
+    assert_eq!(navigator.current_restorable_route(), Some(recipe.clone()));
+    assert!(
+        routes
+            .replace_restorable(&navigator, old.id(), recipe.clone())
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(builds.get(), 1);
+    assert!(old.is_complete());
+    let snapshot = navigator.restoration_snapshot();
+    assert_eq!(snapshot.routes.len(), 2);
+    assert_eq!(snapshot.routes[1], recipe);
+    let restored = Navigator::new();
+    assert_eq!(
+        routes
+            .restore_navigator(&restored, &snapshot)
+            .restored_routes,
+        2
+    );
+    assert_eq!(restored.current().unwrap().name, "/B/24");
+}

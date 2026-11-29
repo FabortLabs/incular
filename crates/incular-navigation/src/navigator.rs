@@ -733,17 +733,23 @@ impl Navigator {
 
     pub(crate) fn push_registered_restorable(&self, page: Page, route: RestorableRoute) -> RouteId {
         let key = page.key.clone();
-        let pushed = Route {
-            id: RouteId(0),
-            settings: RouteSettings::new(page.name.clone()),
-            name: page.name,
-            child: page.child,
-            transition: page.transition,
-            presentation: page.presentation,
-            request_focus: page.request_focus,
-            heroes: RouteHeroes::new(),
-        };
-        self.push_entry(pushed, Some(route), key)
+        self.push_entry(page.into(), Some(route), key)
+    }
+
+    pub(crate) fn replace_registered_restorable(
+        &self,
+        old: RouteId,
+        page: Page,
+        route: RestorableRoute,
+    ) -> Option<RouteId> {
+        let key = page.key.clone();
+        self.replace_at(
+            page.into(),
+            |state| route_index(state, old),
+            true,
+            (key, Some(route)),
+        )
+        .map(|(_, id)| id)
     }
 
     pub(crate) fn replace_with_restored_routes(&self, routes: Vec<(Page, RestorableRoute)>) {
@@ -1250,14 +1256,17 @@ impl Navigator {
                 .then(|| state.routes.len() - 1)
             },
             false,
+            (None, None),
         )
+        .map(|(previous, _)| previous)
     }
 
     /// Replaces a live route in place without consulting the pop guard or
     /// running a push/reverse transition. Its pending result completes with
     /// no value. Returns None if the target is no longer in this navigator.
     pub fn replace_route(&self, old: RouteId, route: Route) -> Option<Route> {
-        self.replace_at(route, |state| route_index(state, old), true)
+        self.replace_at(route, |state| route_index(state, old), true, (None, None))
+            .map(|(previous, _)| previous)
     }
 
     /// Replaces the route immediately below the live anchor, leaving the
@@ -1267,7 +1276,9 @@ impl Navigator {
             route,
             |state| route_index(state, anchor)?.checked_sub(1),
             true,
+            (None, None),
         )
+        .map(|(previous, _)| previous)
     }
 
     fn replace_at(
@@ -1275,7 +1286,8 @@ impl Navigator {
         mut route: Route,
         select: impl FnOnce(&NavigatorState) -> Option<usize>,
         immediate: bool,
-    ) -> Option<Route> {
+        (key, restorable): (Option<PageKey>, Option<RestorableRoute>),
+    ) -> Option<(Route, RouteId)> {
         let (previous, previous_lifetime, previous_top, current_top, cleanup) = {
             let mut state = self.state.borrow_mut();
             let index = select(&state)?;
@@ -1286,8 +1298,8 @@ impl Navigator {
                 &mut state.routes[index],
                 RouteEntry {
                     route: route.clone(),
-                    restorable: None,
-                    key: None,
+                    restorable,
+                    key,
                     page_based: false,
                     lifetime: RouteLifetime::new(),
                 },
@@ -1315,6 +1327,7 @@ impl Navigator {
         let mut effects = CommitEffects::default();
         effects.cleanups.extend(cleanup);
         effects.lifetimes.push(previous_lifetime.into());
+        let new = route.id;
         effects.events.push(NavigationEvent::Replaced {
             previous: previous.clone(),
             route,
@@ -1323,7 +1336,7 @@ impl Navigator {
             .events
             .extend(Self::active_transition(previous_top, current_top));
         self.dispatch_effects(effects);
-        Some(previous)
+        Some((previous, new))
     }
     /// Removes the route with `id` from anywhere in the stack, as Flutter's
     /// `removeRoute` does: immediately, without the pop guard. Removing the
