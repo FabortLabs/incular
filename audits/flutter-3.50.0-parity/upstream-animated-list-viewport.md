@@ -20,3 +20,17 @@ exercise the rendered viewport rather than just inspecting option names:
 This batch does not change the legacy insertion/removal extent policy.
 Animation-dependent sizing, ambient padding, and separated lists are
 independent audit cases.
+
+## MediaQuery and zero-area changes
+
+The original :716 and :1282 passed on the pinned Flutter runner.
+The native MediaQuery test observes both layout and the row's inherited
+data. A 30 px top inset positions the first row at y=30; scrolling to the
+true end leaves the last row ending at y=570 in a 600 px viewport. The
+row fills horizontally, keeps the horizontal layout inset in its context,
+and still sees independent persistent view padding. Explicit zero padding
+overrides the ambient layout inset and does not alter the row's media data.
+
+The empty native viewport attaches its explicit scroll position even at
+zero width and height. A 250 ms request targeting the current offset
+completes without a crash, offset drift, or even one item-builder call.

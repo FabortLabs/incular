@@ -93,3 +93,121 @@ fn viewport_relative_cache_materializes_more_rows_than_the_inherited_default() {
     );
     assert!(relative.len() < 100, "offscreen items are still lazy");
 }
+
+#[test]
+fn ambient_padding_is_consumed_only_along_the_list_axis() {
+    use incular_config::EdgeInsets;
+    use incular_scroll::ScrollController;
+    use incular_widgets::{Builder, MediaQuery, MediaQueryData};
+    use std::{cell::Cell, time::Duration};
+
+    let controller = ScrollController::new();
+    let seen = Rc::new(Cell::new(None));
+    let observer = seen.clone();
+    let list = AnimatedList::new(3, move |index| {
+        let observer = observer.clone();
+        Builder::new(move |context| {
+            observer.set(Some((
+                context.media_query_padding().unwrap(),
+                context.media_query_view_padding().unwrap(),
+            )));
+            row(400.).with_key(Key::Value(500 + index as u64))
+        })
+    })
+    .scroll_controller(controller.clone());
+    let media = MediaQueryData {
+        safe_insets: EdgeInsets::all(30.),
+        view_padding: EdgeInsets::all(40.),
+        ..MediaQueryData::default()
+    };
+    let mut runtime = runtime(MediaQuery::new(media, list));
+    let view = Constraints::tight(Size::new(800., 600.));
+    let start = Instant::now();
+    runtime.run_frame_at(view, start).unwrap();
+    let bounds = |runtime: &Runtime, key| {
+        let tree = runtime.tree();
+        tree.element_bounds(tree.element_with_key(&Key::Value(key)).unwrap())
+            .unwrap()
+    };
+    assert_eq!(bounds(&runtime, 500).origin.y, 30.);
+    assert_eq!(bounds(&runtime, 500).origin.x, 0.);
+    assert_eq!(controller.max_offset(), 660.);
+    assert_eq!(
+        seen.get(),
+        Some((EdgeInsets::only(30., 0., 30., 0.), EdgeInsets::all(40.)))
+    );
+
+    assert!(controller.jump_to(660.));
+    runtime
+        .run_frame_at(view, start + Duration::from_millis(16))
+        .unwrap();
+    let last = bounds(&runtime, 502);
+    assert_eq!(last.origin.y + last.size.height, 570.);
+    assert_eq!(last.origin.x, 0.);
+}
+
+#[test]
+fn explicit_zero_padding_leaves_the_nearest_media_data_untouched() {
+    use incular_config::EdgeInsets;
+    use incular_widgets::{Builder, MediaQuery, MediaQueryData};
+    use std::cell::Cell;
+
+    let seen = Rc::new(Cell::new(None));
+    let observer = seen.clone();
+    let key = Key::Value(550);
+    let list = AnimatedList::new(1, move |_| {
+        let observer = observer.clone();
+        Builder::new(move |context| {
+            observer.set(context.media_query_padding());
+            row(100.).with_key(Key::Value(550))
+        })
+    })
+    .padding(EdgeInsets::ZERO);
+    let mut runtime = runtime(MediaQuery::new(
+        MediaQueryData {
+            safe_insets: EdgeInsets::all(30.),
+            ..MediaQueryData::default()
+        },
+        list,
+    ));
+    runtime
+        .run_frame_at(Constraints::tight(Size::new(800., 600.)), Instant::now())
+        .unwrap();
+    let tree = runtime.tree();
+    let element = tree.element_with_key(&key).unwrap();
+    assert_eq!(tree.element_bounds(element).unwrap().origin.y, 0.);
+    assert_eq!(seen.get(), Some(EdgeInsets::all(30.)));
+}
+
+#[test]
+fn an_empty_zero_area_animated_list_accepts_a_scroll_animation_request() {
+    use incular_animation::Curve;
+    use incular_scroll::ScrollController;
+    use incular_widgets::Center;
+    use std::time::Duration;
+
+    let controller = ScrollController::new();
+    let key = Key::from("zero animated list");
+    let list =
+        Widget::from(AnimatedList::new(0, |_| panic_row()).scroll_controller(controller.clone()))
+            .with_key(key.clone());
+    let mut runtime = runtime(Center::new(list));
+    let zero = Constraints::tight(Size::ZERO);
+    let start = Instant::now();
+    runtime.run_frame_at(zero, start).unwrap();
+    let tree = runtime.tree();
+    let list = tree.element_with_key(&key).unwrap();
+    assert_eq!(tree.element_bounds(list).unwrap().size, Size::ZERO);
+    assert!(controller.has_clients());
+
+    let animate = controller.animate_to_completion(0., Duration::from_millis(250), Curve::EaseInBounce);
+    runtime
+        .run_frame_at(zero, start + Duration::from_millis(250))
+        .unwrap();
+    assert!(animate.is_complete());
+    assert_eq!(controller.offset(), 0.);
+}
+
+fn panic_row() -> Widget {
+    panic!("an empty animated list cannot build a row")
+}

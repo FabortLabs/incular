@@ -242,6 +242,21 @@ impl MediaQuery {
         Self::map_query(child, move |data| data.remove_padding(edges))
     }
 
+    /// Removes only current layout padding, without modifying persistent
+    /// view padding. Animated scroll views split MediaQuery padding this way.
+    pub(crate) fn remove_only_padding(child: impl Into<Widget>, edges: MediaQueryEdges) -> Widget {
+        Self::map_query(child, move |mut data| {
+            let padding = data.safe_insets;
+            data.safe_insets = incular_config::EdgeInsets::only(
+                if edges.left { 0. } else { padding.left },
+                if edges.top { 0. } else { padding.top },
+                if edges.right { 0. } else { padding.right },
+                if edges.bottom { 0. } else { padding.bottom },
+            );
+            data
+        })
+    }
+
     /// Removes selected transient insets from the nearest media scope.
     #[must_use]
     pub fn remove_view_insets(child: impl Into<Widget>, edges: MediaQueryEdges) -> Widget {

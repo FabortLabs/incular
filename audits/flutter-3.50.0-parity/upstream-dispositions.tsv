@@ -5721,3 +5721,5 @@ packages/flutter/test/widgets/animated_list_test.dart	624	AnimatedList.clipBehav
 packages/flutter/test/widgets/animated_list_test.dart	648	AnimatedList.shrinkwrap is forwarded to its inner CustomScrollView	paired-match	upstream-animated-list-viewport.md
 packages/flutter/test/widgets/animated_list_test.dart	673	AnimatedList.scrollCacheExtent is forwarded to its inner CustomScrollView	paired-match	upstream-animated-list-viewport.md
 packages/flutter/test/widgets/animated_list_test.dart	697	AnimatedList.scrollCacheExtent defaults to null	paired-match	upstream-animated-list-viewport.md
+packages/flutter/test/widgets/animated_list_test.dart	716	AnimatedList applies MediaQuery padding	paired-match	upstream-animated-list-viewport.md#mediaquery-and-zero-area-changes
+packages/flutter/test/widgets/animated_list_test.dart	1282	AnimatedList does not crash at zero area	paired-match	upstream-animated-list-viewport.md#mediaquery-and-zero-area-changes

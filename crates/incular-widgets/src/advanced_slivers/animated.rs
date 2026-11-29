@@ -1,5 +1,5 @@
 use super::*;
-use crate::ScrollCacheExtent;
+use crate::{EdgeInsetsGeometry, ScrollCacheExtent, SliverPadding, SliverSafeArea};
 use incular_config::Clip;
 
 const DEFAULT_ANIMATION_DURATION: Duration = Duration::from_millis(300);
@@ -936,6 +936,8 @@ fn grid_metrics(
 #[derive(Clone)]
 pub struct AnimatedList {
     collection: AnimatedCollectionSliver,
+    scroll_controller: Option<ScrollController>,
+    padding: Option<EdgeInsetsGeometry>,
     scroll_direction: Axis,
     reverse: bool,
     physics: Option<ScrollPhysics>,
@@ -973,6 +975,8 @@ impl AnimatedList {
         let builder = Rc::new(move |index, item| builder(index, item).into());
         Self {
             collection: AnimatedCollectionSliver::list(controller, builder, None),
+            scroll_controller: None,
+            padding: None,
             scroll_direction: WidgetDefaults::DEFAULT.scroll_direction,
             reverse: false,
             physics: None,
@@ -985,6 +989,20 @@ impl AnimatedList {
     #[must_use]
     pub fn controller(mut self, controller: AnimatedListController) -> Self {
         self.collection.controller = controller;
+        self
+    }
+
+    /// Attaches the scroll position, separately from the item animation controller.
+    #[must_use]
+    pub fn scroll_controller(mut self, controller: ScrollController) -> Self {
+        self.scroll_controller = Some(controller);
+        self
+    }
+
+    /// Overrides automatic main-axis MediaQuery padding, including with zero.
+    #[must_use]
+    pub fn padding(mut self, padding: impl Into<EdgeInsetsGeometry>) -> Self {
+        self.padding = Some(padding.into());
         self
     }
 
@@ -1059,13 +1077,19 @@ impl AnimatedList {
         self.collection.controller.clone()
     }
 
-    fn viewport(&self, controller: &ScrollController) -> Widget {
-        let mut viewport = CustomScrollView::new(vec![Box::new(self.clone()) as Box<dyn Sliver>])
-            .controller(controller.clone())
+    fn viewport(&self, controller: Option<&ScrollController>) -> Widget {
+        let sliver: Box<dyn Sliver> = match self.padding {
+            Some(padding) => Box::new(SliverPadding::new(padding, self.clone())),
+            None => Box::new(SliverSafeArea::media_main_axis(self.clone(), self.scroll_direction)),
+        };
+        let mut viewport = CustomScrollView::new([sliver])
             .scroll_direction(self.scroll_direction)
             .reverse(self.reverse)
             .clip_behavior(self.clip_behavior)
             .shrink_wrap(self.shrink_wrap);
+        if let Some(controller) = self.scroll_controller.as_ref().or(controller) {
+            viewport = viewport.controller(controller.clone());
+        }
         if let Some(cache_extent) = self.cache_extent {
             viewport = viewport.scroll_cache_extent(cache_extent);
         }
@@ -1078,7 +1102,7 @@ impl AnimatedList {
 
 impl Sliver for AnimatedList {
     fn build(&self, controller: &ScrollController) -> Widget {
-        self.viewport(controller)
+        self.viewport(Some(controller))
     }
 
     fn create_render_sliver(
@@ -1093,8 +1117,7 @@ impl Sliver for AnimatedList {
 
 impl From<AnimatedList> for Widget {
     fn from(list: AnimatedList) -> Self {
-        let controller = ScrollController::new();
-        list.viewport(&controller)
+        list.viewport(None)
     }
 }
 

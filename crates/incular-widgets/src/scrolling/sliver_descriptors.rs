@@ -1,4 +1,4 @@
-use super::layout::fill_viewport_extent;
+use super::layout::{SliverSafePadding, fill_viewport_extent};
 use super::*;
 use incular_core::finite_non_negative;
 use incular_scroll::FixedExtentSliverMetrics;
@@ -2484,6 +2484,8 @@ pub struct SliverSafeArea {
     edges: incular_config::MediaQueryEdges,
     #[builder(default = EdgeInsets::ZERO)]
     minimum: EdgeInsets,
+    #[builder(default, setter(skip))]
+    preserve_view_padding: bool,
     #[builder(setter(transform = |sliver: impl Sliver + 'static| {
         Box::new(sliver) as Box<dyn Sliver>
     }))]
@@ -2496,8 +2498,19 @@ impl SliverSafeArea {
         Self {
             edges: incular_config::MediaQueryEdges::ALL,
             minimum: EdgeInsets::ZERO,
+            preserve_view_padding: false,
             sliver: Box::new(sliver),
         }
+    }
+
+    /// Applies only main-axis MediaQuery padding for an animated scroll view.
+    pub(crate) fn media_main_axis(sliver: impl Sliver + 'static, axis: Axis) -> Self {
+        let mut area = match axis {
+            Axis::Horizontal => Self::new(sliver).top(false).bottom(false),
+            Axis::Vertical => Self::new(sliver).left(false).right(false),
+        };
+        area.preserve_view_padding = true;
+        area
     }
 
     #[must_use]
@@ -2542,7 +2555,22 @@ impl Sliver for SliverSafeArea {
         axis: Axis,
         reverse: bool,
     ) -> Widget {
-        crate::SafeArea::new(self.sliver.build_with_config(controller, axis, reverse))
+        let child = self.sliver.build_with_config(controller, axis, reverse);
+        if self.preserve_view_padding {
+            let edges = self.edges;
+            let child = crate::MediaQuery::remove_only_padding(child, edges);
+            return crate::Builder::new(move |context| {
+                let data = context.media_query_padding().unwrap_or_default();
+                let padding = EdgeInsets::only(
+                    if edges.left { data.left } else { 0. },
+                    if edges.top { data.top } else { 0. },
+                    if edges.right { data.right } else { 0. },
+                    if edges.bottom { data.bottom } else { 0. },
+                );
+                Padding::new(padding, child.clone()).into()
+            }).into();
+        }
+        crate::SafeArea::new(child)
             .sides(
                 self.edges.left,
                 self.edges.top,
@@ -2563,7 +2591,11 @@ impl Sliver for SliverSafeArea {
         Box::new(PaddingRenderSliver {
             inner: RefCell::new(inner),
             padding: crate::EdgeInsetsGeometry::Physical(EdgeInsets::ZERO),
-            safe_padding: Some((self.minimum, self.edges)),
+            safe_padding: Some(SliverSafePadding {
+                minimum: self.minimum,
+                edges: self.edges,
+                preserve_view_padding: self.preserve_view_padding,
+            }),
             resolved_main_axis: None,
         })
     }

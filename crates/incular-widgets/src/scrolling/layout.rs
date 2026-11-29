@@ -2836,10 +2836,17 @@ impl RenderSliver for EmptyRenderSliver {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct SliverSafePadding {
+    pub(super) minimum: EdgeInsets,
+    pub(super) edges: incular_config::MediaQueryEdges,
+    pub(super) preserve_view_padding: bool,
+}
+
 pub(super) struct PaddingRenderSliver {
     pub(super) inner: RefCell<Box<dyn RenderSliver>>,
     pub(super) padding: crate::EdgeInsetsGeometry,
-    pub(super) safe_padding: Option<(EdgeInsets, incular_config::MediaQueryEdges)>,
+    pub(super) safe_padding: Option<SliverSafePadding>,
     pub(super) resolved_main_axis: Option<SliverPaddingExtents>,
 }
 
@@ -2891,7 +2898,7 @@ impl RenderSliver for PaddingRenderSliver {
     }
 
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
-        let padding = if let Some((minimum, edges)) = self.safe_padding {
+        let padding = if let Some(SliverSafePadding { minimum, edges, .. }) = self.safe_padding {
             let safe = constraints.safe_insets.normalized();
             EdgeInsets::only(
                 if edges.left { safe.left } else { 0. }.max(minimum.left),
@@ -2959,7 +2966,7 @@ impl RenderSliver for PaddingRenderSliver {
         inner_constraints.growth_direction = constraints.growth_direction;
         let safe = constraints.safe_insets;
         inner_constraints.safe_insets = match self.safe_padding {
-            Some((_, edges)) => EdgeInsets::only(
+            Some(SliverSafePadding { edges, .. }) => EdgeInsets::only(
                 if edges.left { 0. } else { safe.left },
                 if edges.top { 0. } else { safe.top },
                 if edges.right { 0. } else { safe.right },
@@ -2977,8 +2984,12 @@ impl RenderSliver for PaddingRenderSliver {
         for child in &mut layout.children {
             child.offset += before;
             child.cross_offset += cross_before(constraints.axis, padding);
-            if let Some((_, edges)) = self.safe_padding {
-                child.widget = crate::MediaQuery::remove_padding(child.widget.clone(), edges);
+            if let Some(SliverSafePadding { edges, preserve_view_padding, .. }) = self.safe_padding {
+                child.widget = if preserve_view_padding {
+                    crate::MediaQuery::remove_only_padding(child.widget.clone(), edges)
+                } else {
+                    crate::MediaQuery::remove_padding(child.widget.clone(), edges)
+                };
             }
         }
         let scroll_extent = total_padding + inner_geometry.scroll_extent;
