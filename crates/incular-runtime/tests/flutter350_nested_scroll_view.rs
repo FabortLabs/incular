@@ -744,7 +744,10 @@ fn wheel_clamps_the_coordinated_pair_even_after_selecting_a_different_body() {
 #[test]
 fn a_coordinated_wheel_sample_notifies_both_positions_before_and_after_updates() {
     use incular_scroll::ScrollNotificationType::{End, Start, Update};
-    use std::{cell::RefCell, rc::Rc};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
 
     let outer = ScrollController::new();
     let inner = ScrollController::new();
@@ -762,9 +765,23 @@ fn a_coordinated_wheel_sample_notifies_both_positions_before_and_after_updates()
     let body = ListView::builder(30, |_| Widget::box_(Size::new(800., 48.), Color::WHITE))
         .item_extent(48.)
         .controller(inner.clone());
-    let mut runtime = Runtime::new(tree(&outer, body.into(), 250., None)).unwrap();
+    let scrolled = Rc::new(Cell::new(false));
+    let nested = NestedScrollView::new(std::iter::empty::<Box<dyn Sliver>>(), body)
+        .controller(outer.clone())
+        .header_sliver_builder({
+            let scrolled = scrolled.clone();
+            move |_, is_scrolled| {
+                scrolled.set(is_scrolled);
+                vec![Box::new(SliverToBoxAdapter::new(Widget::box_(
+                    Size::new(800., 250.),
+                    Color::WHITE,
+                )))]
+            }
+        });
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, nested).into()).unwrap();
     let at = Instant::now();
     runtime.run_frame_at(Constraints::tight(SIZE), at).unwrap();
+    assert!(!scrolled.get());
     wheel(&mut runtime, at + Duration::from_millis(1), 300., 300.);
     assert_eq!((outer.offset(), inner.offset()), (250., 50.));
     assert_eq!(
@@ -778,4 +795,14 @@ fn a_coordinated_wheel_sample_notifies_both_positions_before_and_after_updates()
             ('i', End)
         ]
     );
+    runtime
+        .run_frame_at(Constraints::tight(SIZE), at + Duration::from_millis(16))
+        .unwrap();
+    assert!(scrolled.get());
+    wheel(&mut runtime, at + Duration::from_millis(20), 300., -50.);
+    runtime
+        .run_frame_at(Constraints::tight(SIZE), at + Duration::from_millis(36))
+        .unwrap();
+    assert_eq!((outer.offset(), inner.offset()), (250., 0.));
+    assert!(!scrolled.get());
 }

@@ -14,5 +14,7 @@ its own extent and the tall row still occupies the viewport.
 The pinned :2732 also passed. Its native companion verifies each
 position emits one Start before either writes its offset, then one
 Update and one End. A 300 px signal moves the pair to (250, 50).
-The source case also checks the header builder's inner-box-scrolled
-input; this part needs a native header builder and is not yet paired.
+The header builder receives false before the wheel sample and true
+when the inner body advances. Reversing the inner motion to zero
+rebuilds the header with false again, while the outer offset stays
+at its collapsed extent.

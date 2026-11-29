@@ -915,6 +915,9 @@ impl From<Scrollable> for Widget {
     }
 }
 
+type NestedHeaderBuilder =
+    Rc<dyn for<'a> Fn(&crate::BuildContext<'a>, bool) -> Vec<Box<dyn Sliver>>>;
+
 /// Coordinates outer and inner scroll views with sliver headers.
 #[derive(TypedBuilder)]
 pub struct NestedScrollView {
@@ -927,6 +930,8 @@ pub struct NestedScrollView {
         })
     )]
     header_slivers: Vec<Box<dyn Sliver>>,
+    #[builder(default, setter(skip))]
+    header_builder: Option<NestedHeaderBuilder>,
     #[builder(setter(into))]
     body: Widget,
     /// Flutter `NestedScrollView.floatHeaderSlivers`.
@@ -947,11 +952,24 @@ impl NestedScrollView {
         Self {
             controller: None,
             header_slivers: header_slivers.into_iter().collect(),
+            header_builder: None,
             body: body.into(),
             float_header_slivers: false,
             clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
             physics: None,
         }
+    }
+
+    /// Rebuilds the header slivers with the current inner-body scroll state.
+    /// The flag becomes true once the attached inner position moves past its
+    /// leading extent; collapsing only the outer header leaves it false.
+    #[must_use]
+    pub fn header_sliver_builder(
+        mut self,
+        builder: impl for<'a> Fn(&crate::BuildContext<'a>, bool) -> Vec<Box<dyn Sliver>> + 'static,
+    ) -> Self {
+        self.header_builder = Some(Rc::new(builder));
+        self
     }
 
     /// The outer (header) position. The body's scroll view is the inner
@@ -998,18 +1016,62 @@ impl From<NestedScrollView> for Widget {
         });
         coordinator.set_float_header_slivers(value.float_header_slivers);
         coordinator.attach_outer(&controller);
-        let mut slivers = value.header_slivers;
-        // Flutter `NestedScrollView._buildSlivers`: the body fills the
-        // remaining viewport as a scroll body.
-        slivers.push(Box::new(SliverFillRemaining::new(value.body)) as Box<dyn Sliver>);
-        let mut viewport = CustomScrollView::new(slivers)
-            .controller(controller)
-            .clip_behavior(value.clip_behavior);
-        if let Some(physics) = value.physics {
-            viewport = viewport.physics(physics);
-        }
-        viewport.into()
+        let Some(builder) = value.header_builder else {
+            return build_nested_viewport(
+                value.header_slivers,
+                value.body,
+                controller,
+                value.clip_behavior,
+                value.physics,
+            );
+        };
+        let revision = Rc::new(std::cell::Cell::<u64>::new(0));
+        let inner_scrolled = Rc::new(std::cell::Cell::new(false));
+        let dynamic_viewport = Widget::stateful_builder(revision.clone(), {
+            let inner_scrolled = inner_scrolled.clone();
+            let body = value.body;
+            let (clip, physics) = (value.clip_behavior, value.physics);
+            move |context| {
+                build_nested_viewport(
+                    builder(context, inner_scrolled.get()),
+                    body.clone(),
+                    controller.clone(),
+                    clip,
+                    physics,
+                )
+            }
+        });
+        NotificationListener::new(dynamic_viewport)
+            .on_notification(move |_| {
+                let next = coordinator.inner().is_some_and(|inner| {
+                    inner.has_clients() && inner.offset() > inner.min_offset()
+                });
+                if inner_scrolled.replace(next) != next {
+                    revision.set(revision.get().checked_add(1).expect("nested header revision exhausted"));
+                }
+                false
+            })
+            .into()
     }
+}
+
+fn build_nested_viewport(
+    mut headers: Vec<Box<dyn Sliver>>,
+    body: Widget,
+    controller: ScrollController,
+    clip: Clip,
+    physics: Option<ScrollPhysics>,
+) -> Widget {
+    // Flutter `NestedScrollView._buildSlivers`: the body fills the
+    // remaining viewport as a scroll body.
+    headers.push(Box::new(SliverFillRemaining::new(body)));
+    let mut viewport = CustomScrollView::new(headers)
+        .controller(controller)
+        .clip_behavior(clip);
+    if let Some(physics) = physics {
+        viewport = viewport.physics(physics);
+    }
+    viewport.into()
 }
 
 /// A viewport bounding visible slivers.
