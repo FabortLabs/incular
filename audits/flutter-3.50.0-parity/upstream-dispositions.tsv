@@ -5705,3 +5705,4 @@ packages/flutter/test/widgets/scrollbar_test.dart	1159	Scrollbar hit test area a
 packages/flutter/test/widgets/scrollbar_test.dart	1238	hit test	paired-match	upstream-raw-scrollbar-hit-depth.md
 packages/flutter/test/widgets/scrollbar_test.dart	1287	RawScrollbar.thumbVisibility asserts that a ScrollPosition is attached	paired-match	upstream-raw-scrollbar-attachment.md
 packages/flutter/test/widgets/scrollbar_test.dart	1324	RawScrollbar.thumbVisibility asserts that a ScrollPosition is attached	paired-match	upstream-raw-scrollbar-attachment.md
+packages/flutter/test/widgets/scrollbar_test.dart	2564	Skip the ScrollPosition check if the bar was unmounted	paired-match	upstream-raw-scrollbar-attachment.md

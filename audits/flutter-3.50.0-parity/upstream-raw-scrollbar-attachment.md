@@ -20,3 +20,8 @@ without a widget lease. Those metrics still support mounted and standalone
 scrollbar use. This does not implement Flutter's separate implicit
 primary-controller selection or the later assertion when a previously
 hidden scrollbar becomes interactive.
+
+Line 2564 also passes. A scoped media change rebuilds the LayoutBuilder and
+removes the always-visible scrollbar during layout. The frame no longer
+contains its thumb, does not report a stale position check, and the
+replacement viewport can still scroll with the same controller.

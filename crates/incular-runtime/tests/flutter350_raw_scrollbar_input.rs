@@ -764,3 +764,52 @@ fn a_detached_position_does_not_validate_an_always_visible_scrollbar() {
         })
     ));
 }
+
+#[test]
+fn removing_an_always_visible_scrollbar_during_layout_skips_its_position_check() {
+    use incular_widgets::{LayoutBuilder, MediaQuery, MediaQueryData};
+
+    let controller = ScrollController::new();
+    let build = |with_bar| {
+        let controller = controller.clone();
+        let viewport = LayoutBuilder::new(move |_, _| {
+            let view = SingleChildScrollView::new(Widget::box_(
+                Size::new(4000., 4000.),
+                Color::WHITE,
+            ))
+            .controller(controller.clone());
+            if with_bar {
+                RawScrollbar::new(controller.clone())
+                    .thumb_visibility(true)
+                    .with_child(view)
+            } else {
+                view.into()
+            }
+        });
+        let media = MediaQueryData {
+            invert_colors: with_bar,
+            ..MediaQueryData::default()
+        };
+        Directionality::new(TextDirection::Ltr, MediaQuery::new(media, viewport)).into()
+    };
+    let mut runtime = Runtime::new(build(true)).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let now = Instant::now();
+
+    runtime.run_frame_at(Constraints::tight(SIZE), now).unwrap();
+    let shown = runtime
+        .run_frame_at(Constraints::tight(SIZE), now + Duration::from_millis(300))
+        .unwrap()
+        .0;
+    assert_eq!(thumb(&shown), Some(rect(0., 90.)));
+    assert!(controller.has_clients());
+
+    runtime.schedule_update(root, build(false)).unwrap();
+    let after = runtime
+        .run_frame_at(Constraints::tight(SIZE), now + Duration::from_millis(301))
+        .unwrap()
+        .0;
+    assert_eq!(thumb(&after), None);
+    assert!(controller.has_clients());
+    assert!(controller.jump_to(100.));
+}
