@@ -199,3 +199,17 @@ offset 29 and restore ordinary painting after the boundary (126 ms in the
 probe). Incular previously committed one sample early at exactly 125 ms.
 All 16 focused native tests passed. This authored case does not increase
 the original upstream paired count.
+
+## Apple floating and background caret paint
+
+Both pinned Apple variants of `widgets/editable_text_cursor_test.dart:890`
+pass. The native replay uses the same 0.25 logical pixel top inset, 3× view,
+16 px test font, text, and gesture origin. It compares every actual rounded
+rectangle: the floating cursor is 3×20 with radius one and alpha 191, and
+the distant background cursor is 2×18 with radius two. The regular Apple
+caret now uses the taller Apple prototype, snaps to the view's physical
+grid, and keeps the geometry API and retained paint in agreement. A
+separate native regression changes view scale from 3× to 2× and back
+without changing the editor's size or focus; both paint and reported
+geometry follow. This change does not assert equivalence for the
+uncompared cursor goldens or non-Apple fractional pixel snapping.

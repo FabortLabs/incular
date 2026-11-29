@@ -2037,6 +2037,7 @@ impl Runtime {
         use incular_platform::autofill::AutofillKeyboardPlatform;
         self.text_shortcut_platform = shortcuts;
         self.text_target_platform = target;
+        self.frame_requested |= self.tree.set_editable_target_platform(target);
         let android_history = target == TargetPlatform::Android;
         let keyboard_platform = if !cfg!(target_arch = "wasm32")
             && matches!(

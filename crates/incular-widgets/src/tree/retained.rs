@@ -60,6 +60,7 @@ impl WidgetTree {
             view_transitions: Vec::new(),
             default_spell_check_provider: None,
             text_engine: RefCell::new(text_engine),
+            editable_target_platform: incular_config::TargetPlatform::current(),
             text_keyboard_platform: incular_platform::autofill::AutofillKeyboardPlatform::current(),
             dry_shape_refreshed_fonts: Cell::new(false),
             render_measurements: RefCell::default(),
@@ -167,8 +168,11 @@ impl WidgetTree {
             &self.environment,
             &environment,
         );
+        let caret_pixel_ratio_changed = self.editable_target_platform.is_apple()
+            && self.environment.scale_factor != environment.scale_factor;
         self.environment = environment;
-        self.dependency_root.has_dirty_consumers()
+        let repainted = caret_pixel_ratio_changed && self.repaint_editable_carets();
+        repainted || self.dependency_root.has_dirty_consumers()
     }
 
     /// Returns a reference to the ambient runtime environment.

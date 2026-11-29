@@ -375,6 +375,7 @@ impl WidgetTree {
                             controller.caret_opacity(Instant::now(), cursor_opacity_animates),
                         )
                     });
+                    let apple_view = self.editable_apple_view(id);
                     let shape_caret = |x, y, height| {
                         editable_cursor_rect(
                             field,
@@ -384,6 +385,7 @@ impl WidgetTree {
                                 top + y - active_scroll_y,
                             ),
                             height,
+                            apple_view,
                         )
                     };
                     let regular_caret = |rect: Rect, color: Color| {

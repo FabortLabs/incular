@@ -108,15 +108,65 @@ pub(super) fn editable_horizontal_max_scroll(
 
 /// The cursor's painted size and vertical alignment. The IME anchor also
 /// uses these dimensions, even when the visual caret is not painted.
-pub(super) fn editable_cursor_rect(field: &TextFieldRender, origin: Offset, line_height: f32) -> Rect {
-    let height = field.cursor_height.unwrap_or(line_height).max(0.);
+pub(super) fn editable_cursor_rect(
+    field: &TextFieldRender,
+    origin: Offset,
+    line_height: f32,
+    apple_view: Option<(incular_core::Transform, f64)>,
+) -> Rect {
+    let height = field.cursor_height.unwrap_or(line_height).max(0.)
+        + if apple_view.is_some() { 2. } else { 0. };
     // When the caret is taller than its line, the signed offset evenly
     // distributes the overflow above and below the line's center.
-    let top = origin.y + (line_height - height) * 0.5;
-    Rect::from_origin_size(
-        Offset::new(origin.x, top),
-        Size::new(field.cursor_width.max(0.), height),
-    )
+    let mut local = Offset::new(origin.x, origin.y + (line_height - height) * 0.5);
+    if let Some((world, pixel_ratio)) = apple_view {
+        let global = world.transform_point(local);
+        let correction = |coordinate: f32| {
+            if !coordinate.is_finite() || !pixel_ratio.is_finite() || pixel_ratio <= 0. {
+                return 0.;
+            }
+            let coordinate = f64::from(coordinate);
+            (((coordinate * pixel_ratio).round() / pixel_ratio) - coordinate) as f32
+        };
+        local = local + Offset::new(correction(global.x), correction(global.y));
+    }
+    Rect::from_origin_size(local, Size::new(field.cursor_width.max(0.), height))
+}
+
+impl WidgetTree {
+    pub(super) fn editable_apple_view(
+        &self,
+        render: RenderObjectId,
+    ) -> Option<(incular_core::Transform, f64)> {
+        self.editable_target_platform.is_apple().then(|| {
+            (
+                self.render_world_transform(render),
+                self.environment.scale_factor,
+            )
+        })
+    }
+
+    #[doc(hidden)]
+    pub fn set_editable_target_platform(&mut self, target: incular_config::TargetPlatform) -> bool {
+        let changed = self.editable_target_platform.is_apple() != target.is_apple();
+        self.editable_target_platform = target;
+        changed && self.repaint_editable_carets()
+    }
+
+    pub(super) fn repaint_editable_carets(&mut self) -> bool {
+        let fields: Vec<_> = self
+            .renders
+            .iter()
+            .filter_map(|(id, render)| {
+                matches!(render.object.kind(), RenderKind::TextField(_))
+                    .then_some(RenderObjectId(id))
+            })
+            .collect();
+        for &field in &fields {
+            self.mark_render_paint(field);
+        }
+        !fields.is_empty()
+    }
 }
 
 pub(super) fn editable_vertical_max_scroll(layout: &impl TextGeometry, viewport: f32) -> f32 {
@@ -253,6 +303,7 @@ pub struct FloatingCaretGeometry {
     pub minimum: Offset,
     pub maximum: Offset,
     pub world: incular_core::Transform,
+    apple: bool,
 }
 
 impl FloatingCaretGeometry {
@@ -264,8 +315,8 @@ impl FloatingCaretGeometry {
         // RenderEditable paints from the platform's raw prototype, not
         // from the resolved regular caret rectangle. Inflation then adds
         // half a pixel on each horizontal edge and one on each vertical edge.
-        let (prototype_top, prototype_height) = if incular_config::TargetPlatform::current().is_apple() {
-            (0., size.height + 2.)
+        let (prototype_top, prototype_height) = if self.apple {
+            (0., size.height)
         } else {
             (2., size.height - 4.)
         };
@@ -322,6 +373,7 @@ impl WidgetTree {
                     .max(minimum.y),
             ),
             world: self.render_world_transform(render),
+            apple: self.editable_target_platform.is_apple(),
         })
     }
 
@@ -4084,7 +4136,9 @@ impl WidgetTree {
         );
         let rect = match mode {
             EditableCaret::Visual => Rect::from_origin_size(local, Size::new(1., height.max(1.))),
-            EditableCaret::ImeAnchor => editable_cursor_rect(field, local, height),
+            EditableCaret::ImeAnchor => {
+                editable_cursor_rect(field, local, height, self.editable_apple_view(render))
+            }
         };
         Some((render, rect))
     }
