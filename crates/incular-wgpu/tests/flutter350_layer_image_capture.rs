@@ -167,3 +167,75 @@ fn independently_recorded_boundaries_do_not_share_layer_local_image_caches() {
         assert_eq!(renderer.counters().offscreen_cached_bytes, 0);
     }
 }
+
+#[test]
+fn retained_opacity_rasterizes_only_live_sources_and_bypasses_full_alpha_isolation() {
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for opacity readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let opacity = tree.create_opacity(128. / 255.);
+    tree.set_children(root, vec![opacity]);
+    tree.set_root(root);
+    let viewport = Rect::from_origin_size(Offset::ZERO, Size::new(16., 16.));
+
+    let picture = |tree: &mut LayerTree, x| {
+        let rect = Rect::from_origin_size(Offset::new(x, 0.), Size::new(8., 8.));
+        let mut list = DisplayList::new();
+        list.push(PaintCommand::Rect {
+            rect,
+            color: Color::BLACK,
+        });
+        tree.create_picture(list, rect)
+    };
+    let raster = |renderer: &mut WgpuRenderer, tree: &mut LayerTree| {
+        let before = renderer.counters();
+        let scene = tree
+            .record_offset_layer_for_image(root, viewport, 1.)
+            .unwrap();
+        let pixels = renderer
+            .submit_layer_image(&scene)
+            .unwrap()
+            .read_rgba8()
+            .unwrap();
+        let after = renderer.counters();
+        (
+            pixels,
+            after.offscreen_group_rerenders - before.offscreen_group_rerenders,
+            after.opacity_one_fast_paths - before.opacity_one_fast_paths,
+        )
+    };
+
+    let (blank, isolated, passed_through) = raster(&mut renderer, &mut tree);
+    assert_eq!((isolated, passed_through), (0, 0));
+    assert!(blank.rgba8.iter().all(|&byte| byte == 0));
+
+    let first = picture(&mut tree, 0.);
+    tree.set_children(opacity, vec![first]);
+    for (alpha, expected_passes) in [(128, (1, 0)), (200, (1, 0)), (255, (0, 1)), (200, (1, 0))] {
+        tree.update_opacity(opacity, f32::from(alpha) / 255.);
+        let (pixels, isolated, passed_through) = raster(&mut renderer, &mut tree);
+        assert_eq!((isolated, passed_through), expected_passes);
+        assert_eq!(pixel(&pixels, 2, 2), [0, 0, 0, alpha]);
+        assert_eq!(pixel(&pixels, 10, 2), [0, 0, 0, 0]);
+    }
+
+    tree.set_children(opacity, vec![]);
+    tree.remove(first);
+    let (blank, isolated, passed_through) = raster(&mut renderer, &mut tree);
+    assert_eq!((isolated, passed_through), (0, 0));
+    assert!(blank.rgba8.iter().all(|&byte| byte == 0));
+
+    let second = picture(&mut tree, 8.);
+    tree.set_children(opacity, vec![second]);
+    let (pixels, isolated, passed_through) = raster(&mut renderer, &mut tree);
+    assert_eq!((isolated, passed_through), (1, 0));
+    assert_eq!(pixel(&pixels, 2, 2), [0, 0, 0, 0]);
+    assert_eq!(pixel(&pixels, 10, 2), [0, 0, 0, 200]);
+}
