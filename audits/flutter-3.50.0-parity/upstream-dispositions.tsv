@@ -6021,3 +6021,4 @@ packages/flutter/test/rendering/layers_test.dart	93	updateSubtreeNeedsAddToScene
 packages/flutter/test/rendering/layers_test.dart	156	follower layers are always dirty	partial-match	upstream-layer-invalidation.md
 packages/flutter/test/rendering/layers_test.dart	408	mutating PictureLayer fields triggers needsAddToScene	partial-match	upstream-layer-invalidation.md
 packages/flutter/test/rendering/layers_test.dart	993	Layer types that support rasterization	reference-ran-incular-open	upstream-layer-invalidation.md
+packages/flutter/test/widgets/navigator_and_layers_test.dart	28	Do we paint when coming back from a navigation	paired-match	upstream-navigator-return-paint.md
