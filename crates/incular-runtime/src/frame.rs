@@ -4366,6 +4366,7 @@ impl Runtime {
         {
             history.set_max_entries(max_entries);
         }
+        history.bind_widget_controller(tree.text_undo_action_controller(field));
         Some(history)
     }
 

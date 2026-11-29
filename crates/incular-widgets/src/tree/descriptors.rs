@@ -1358,6 +1358,7 @@ impl ToolbarOptions {
 /// re-clamping.
 pub struct EditableText {
     controller: TextEditingController,
+    undo_controller: Option<crate::UndoHistoryController>,
     literal_spans: Option<Arc<super::EditableLiteralSpans>>,
     inline: Option<Box<(InlinePlaceholders, Vec<Widget>)>>,
     group_id: crate::TapRegionGroupId,
@@ -1461,6 +1462,7 @@ impl EditableText {
     pub fn new(controller: TextEditingController) -> Self {
         Self {
             controller,
+            undo_controller: None,
             literal_spans: None,
             inline: None,
             group_id: crate::TapRegionGroupId::text_field(),
@@ -1615,6 +1617,14 @@ impl EditableText {
     #[must_use]
     pub fn focus_node(mut self, node: crate::FocusNode) -> Self {
         self.focus_node = Some(node);
+        self
+    }
+
+    /// Flutter's `EditableText.undoController`: exposes this mounted
+    /// editor's undo availability and lets a control request undo or redo.
+    #[must_use]
+    pub fn undo_controller(mut self, controller: crate::UndoHistoryController) -> Self {
+        self.undo_controller = Some(controller);
         self
     }
 
@@ -2744,14 +2754,21 @@ impl From<EditableText> for Widget {
             scroll_padding: value.scroll_padding,
             cursor_opacity_animates: value.cursor_opacity_animates,
         };
+        let undo_controller = value.undo_controller;
         let field = move |spec: TextFieldSpec| {
-            Widget::from_kind(WidgetKind::TextField(Box::new(spec)))
-                .with_text_input_hints(input_type, input_action)
+            let field = Widget::from_kind(WidgetKind::TextField(Box::new(spec)))
+                .with_text_input_hints(input_type, input_action);
+            if let Some(controller) = &undo_controller {
+                field.with_undo_action_controller(controller.clone())
+            } else {
+                field
+            }
         };
         let with_menu = move |spec: TextFieldSpec| {
             if context_menu_builder.is_none() && spell_toolbar_builder.is_none() {
                 return field(spec);
             }
+            let field = field.clone();
             crate::context_menu::with_editable_toolbars(
                 move |state| {
                     let mut spec = spec.clone();

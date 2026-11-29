@@ -25,3 +25,18 @@ the Incular host chooses the current editor per window. The
 typed command outcomes and lifetime checks match; arbitrary
 value-backed widget undo and the original client API are not
 verified replacements. The shipping UIKit shell is not tested.
+
+## Attaching the widget controller to an editor
+
+`EditableText::undo_controller` now binds this controller to the
+editor's actual retained history. An unfocused editor can be driven
+by its controller, while native undo still requires the active
+client. The mounted regression checks the 500 ms group boundary,
+two edits with synchronous undo/redo responses, a new edit clearing
+redo, swapping controllers without discarding the stack, and
+unmounting without leaving old listeners attached.
+
+The original :140 passed in all six Flutter platform variants.
+The native comparison uses editable text values `0` through `3`
+and compares the same sequence and availability flags. It remains
+partial for the generic `UndoHistory<int>` widget API itself.

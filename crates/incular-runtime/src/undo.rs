@@ -228,7 +228,14 @@ struct Inner {
     applying: Cell<bool>,
     restoration_generation: Cell<u64>,
     state: Signal<UndoHistoryState>,
+    widget_binding: RefCell<Option<Box<WidgetUndoBinding>>>,
     listener: usize,
+}
+
+struct WidgetUndoBinding {
+    controller: incular_widgets::UndoHistoryController,
+    _undo: incular_core::ChangeNotifierSubscription,
+    _redo: incular_core::ChangeNotifierSubscription,
 }
 
 impl Inner {
@@ -242,6 +249,18 @@ impl Inner {
 
     fn sync_state(&self) {
         let _ = self.state.set(self.availability());
+        let widget = self
+            .widget_binding
+            .borrow()
+            .as_ref()
+            .map(|binding| binding.controller.clone());
+        if let Some(widget) = widget {
+            let state = self.availability();
+            widget.set_value(incular_widgets::UndoHistoryValue {
+                can_undo: state.can_undo,
+                can_redo: state.can_redo,
+            });
+        }
     }
 
     /// Records a committed value borrowed from the editor. Returns `true` when
@@ -383,6 +402,7 @@ impl UndoHistoryController {
                 applying: Cell::new(false),
                 restoration_generation: Cell::new(editor.restoration_generation()),
                 state: Signal::new(UndoHistoryState::default()),
+                widget_binding: RefCell::new(None),
                 listener,
             }
         });
@@ -398,6 +418,46 @@ impl UndoHistoryController {
             .pending
             .as_ref()
             .map(|(due, _)| *due)
+    }
+
+    /// Keeps widget requests attached only while this editor owns the
+    /// retained history. The listeners do not keep the editor alive.
+    pub(crate) fn bind_widget_controller(
+        &self,
+        next: Option<incular_widgets::UndoHistoryController>,
+    ) {
+        if self
+            .inner
+            .widget_binding
+            .borrow()
+            .as_ref()
+            .map(|binding| &binding.controller)
+            == next.as_ref()
+        {
+            return;
+        }
+        self.inner.widget_binding.borrow_mut().take();
+        let Some(controller) = next else {
+            return;
+        };
+        let weak = Rc::downgrade(&self.inner);
+        let undo = controller.on_undo().add_listener(move || {
+            if let Some(inner) = weak.upgrade() {
+                let _ = UndoHistoryController { inner }.undo();
+            }
+        });
+        let weak = Rc::downgrade(&self.inner);
+        let redo = controller.on_redo().add_listener(move || {
+            if let Some(inner) = weak.upgrade() {
+                let _ = UndoHistoryController { inner }.redo();
+            }
+        });
+        *self.inner.widget_binding.borrow_mut() = Some(Box::new(WidgetUndoBinding {
+            controller,
+            _undo: undo,
+            _redo: redo,
+        }));
+        self.inner.sync_state();
     }
 
     pub(crate) fn advance_to(&self, now: Instant) {

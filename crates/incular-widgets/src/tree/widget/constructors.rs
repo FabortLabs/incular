@@ -445,6 +445,14 @@ impl Widget {
         self
     }
 
+    pub(crate) fn with_undo_action_controller(
+        mut self,
+        controller: crate::UndoHistoryController,
+    ) -> Self {
+        self.semantic_properties_mut().undo_action_controller = Some(controller);
+        self
+    }
+
     pub(crate) fn with_focus_scope_wrapper(mut self) -> Self {
         self.semantic_properties_mut().wraps_focus_scope = true;
         self

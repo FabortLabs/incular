@@ -298,6 +298,7 @@ pub(crate) struct SemanticProperties {
     pub(super) exclude_focus: bool,
     pub(super) exclude_focus_traversal: bool,
     pub(super) undo_history_max_entries: Option<usize>,
+    pub(super) undo_action_controller: Option<crate::UndoHistoryController>,
     pub(super) autofill_group: Option<incular_platform::autofill::AutofillContextAction>,
     /// Associates the synthesized semantic wrapper of a FocusScope with
     /// its actual focus anchor below that wrapper.

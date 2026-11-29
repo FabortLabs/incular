@@ -6096,6 +6096,7 @@ packages/flutter/test/widgets/selectable_region_context_menu_test.dart	362	losin
 packages/flutter/test/widgets/undo_history_test.dart	31	UndoHistory widget registers as global undo/redo client	partial-match	upstream-undo-history-controller.md
 packages/flutter/test/widgets/undo_history_test.dart	66	UndoHistory widget deregisters as global undo/redo client when it loses focus	partial-match	upstream-undo-history-controller.md
 packages/flutter/test/widgets/undo_history_test.dart	103	UndoHistory widget deregisters as global undo/redo client when disposed	partial-match	upstream-undo-history-controller.md
+packages/flutter/test/widgets/undo_history_test.dart	140	allows undo and redo to be called programmatically from the UndoHistoryController	partial-match	upstream-undo-history-controller.md#attaching-the-widget-controller-to-an-editor
 packages/flutter/test/widgets/undo_history_test.dart	437	changes should send setUndoState to the UndoManagerConnection on iOS	partial-match	upstream-undo-history-controller.md
 packages/flutter/test/widgets/undo_history_test.dart	531	handlePlatformUndo should undo or redo appropriately on iOS	partial-match	upstream-undo-history-controller.md
 packages/flutter/test/widgets/undo_history_test.dart	623	UndoHistoryController notifies onUndo listeners onUndo	paired-match	upstream-undo-history-controller.md

@@ -3882,6 +3882,17 @@ impl WidgetTree {
         }
     }
 
+    /// The optional widget controller for this particular editor.
+    #[doc(hidden)]
+    pub fn text_undo_action_controller(&self, id: ElementId) -> Option<crate::UndoHistoryController> {
+        self.elements
+            .get(id.0)?
+            .widget
+            .semantic_properties()
+            .undo_action_controller
+            .clone()
+    }
+
     /// Returns the nearest [`UndoHistory`](crate::UndoHistory) capacity that
     /// wraps this text field. The value is kept on widget metadata so the
     /// renderer-neutral Widgets crate does not depend on Runtime.

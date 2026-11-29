@@ -43,6 +43,23 @@ struct Inner {
 #[derive(Clone)]
 pub struct UndoHistoryController(Rc<Inner>);
 
+impl PartialEq for UndoHistoryController {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for UndoHistoryController {}
+
+impl fmt::Debug for UndoHistoryController {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("UndoHistoryController")
+            .field("value", &self.value())
+            .finish()
+    }
+}
+
 impl Default for UndoHistoryController {
     fn default() -> Self {
         Self::new(UndoHistoryValue::EMPTY)
