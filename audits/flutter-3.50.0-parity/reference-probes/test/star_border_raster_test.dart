@@ -106,48 +106,96 @@ Uint8List coverageMask(Uint8List rgba, int width, int height) {
   return mask;
 }
 
+Future<void> capture(
+  WidgetTester tester,
+  Iterable<ShapeBorder> shapes,
+  String output, {
+  double pixelRatio = 1,
+}) async {
+  final key = GlobalKey();
+  final archive = BytesBuilder();
+  for (final shape in shapes) {
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: key,
+        child: Container(
+          alignment: Alignment.center,
+          width: 200,
+          height: 100,
+          decoration: ShapeDecoration(color: const Color(0xff000000), shape: shape),
+        ),
+      ),
+    );
+    final render = tester.renderObject<RenderRepaintBoundary>(find.byKey(key));
+    final size = tester.getSize(find.byType(Container));
+    final frame = (await tester.runAsync(() async {
+      final image = await render.toImage(pixelRatio: pixelRatio);
+      try {
+        final bytes = (await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba))!;
+        final mask = coverageMask(
+          bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
+          image.width,
+          image.height,
+        );
+        final packed = ZLibEncoder(level: 9).convert(mask);
+        final header = ByteData(12)
+          ..setUint32(0, image.width, Endian.little)
+          ..setUint32(4, image.height, Endian.little)
+          ..setUint32(8, packed.length, Endian.little);
+        return (header.buffer.asUint8List(), packed);
+      } finally {
+        image.dispose();
+      }
+    }))!;
+    archive
+      ..add(frame.$1)
+      ..add(frame.$2);
+    expect(size, render.size);
+  }
+
+  File(output).writeAsBytesSync(archive.takeBytes());
+}
+
+Iterable<ShapeBorder> morphCases() sync* {
+  const star = StarBorder();
+  const otherShapes = <ShapeBorder>[
+    StarBorder(
+      points: 6,
+      pointRounding: 0.5,
+      valleyRounding: 0.5,
+      innerRadiusRatio: 0.5,
+      rotation: 90,
+    ),
+    CircleBorder(),
+    CircleBorder(eccentricity: 0.6),
+    RoundedRectangleBorder(),
+    RoundedRectangleBorder(
+      borderRadius: BorderRadius.only(
+        bottomLeft: Radius.circular(10),
+        bottomRight: Radius.circular(10),
+      ),
+    ),
+    StadiumBorder(),
+  ];
+  for (final other in otherShapes) {
+    for (final reverse in [false, true]) {
+      for (final t in [0.2, 0.7, 1.0]) {
+        yield (reverse ? star.lerpFrom(other, t) : star.lerpTo(other, t))!;
+      }
+    }
+  }
+}
+
 void main() {
   testWidgets('Captures the original star and polygon parameter scenes', (tester) async {
-    final key = GlobalKey();
-    final archive = BytesBuilder();
-    for (final shape in cases) {
-      await tester.pumpWidget(
-        RepaintBoundary(
-          key: key,
-          child: Container(
-            alignment: Alignment.center,
-            width: 200,
-            height: 100,
-            decoration: ShapeDecoration(color: const Color(0xff000000), shape: shape),
-          ),
-        ),
-      );
-      final render = tester.renderObject<RenderRepaintBoundary>(find.byKey(key));
-      final size = tester.getSize(find.byType(Container));
-      final frame = (await tester.runAsync(() async {
-        final image = await render.toImage();
-        try {
-          final bytes = (await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba))!;
-          final mask = coverageMask(
-            bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
-            image.width,
-            image.height,
-          );
-          final packed = ZLibEncoder(level: 9).convert(mask);
-          final header = ByteData(12)
-            ..setUint32(0, image.width, Endian.little)
-            ..setUint32(4, image.height, Endian.little)
-            ..setUint32(8, packed.length, Endian.little);
-          return (header.buffer.asUint8List(), packed);
-        } finally {
-          image.dispose();
-        }
-      }))!;
-      archive
-        ..add(frame.$1)
-        ..add(frame.$2);
-      expect(size, render.size);
-    }
-    File('star-border-parameter-coverage.zlib').writeAsBytesSync(archive.takeBytes());
+    await capture(tester, cases, 'star-border-parameter-coverage.zlib');
+  });
+  testWidgets('Captures both timelines of the original star animation scenes', (tester) async {
+    await capture(
+      tester,
+      morphCases(),
+      'star-border-morph-coverage.zlib',
+      pixelRatio: tester.view.devicePixelRatio,
+    );
   });
 }

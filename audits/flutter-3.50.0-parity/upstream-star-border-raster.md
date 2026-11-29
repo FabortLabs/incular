@@ -33,3 +33,30 @@ edges for those joins, without omitting actual rounded corners.
 All eight visible border variants produce a mesh and all forty
 raster scenes pass. The non-Vulkan outline test also guards the
 straight versus genuinely rounded path structure.
+
+## Both directions of the star morphs at original device scale
+
+The pinned star-to-star, circle (round and eccentric), rectangle
+(square and asymmetric rounded corners), and stadium registrations
+use 20%, 70% and 100%, in both directions: 36 frames. The standard
+runner cannot check the hosted Skia Gold files. To avoid treating
+the skip as image evidence, the byte-identical original Dart file
+was also copied into a clean scratch package and run with Flutter's
+local golden comparator and `--update-goldens`. It generated all 36
+actual `2400 × 1800` images, at the original 3× device scale.
+
+The independent authored capture of the same pinned shapes decodes
+to masks that agree with all 36 original PNGs on more than 154 million
+classified pixels. The mounted native regression consumes these fixed
+masks and reads the same 3× geometry through production wgpu/Vulkan.
+It checks stable opaque black and transparent coverage without
+demanding the same antialias kernel. It also checks each interpolated
+shape emits no outline when both sides specify none. The basic 40-frame
+parameter fixture still regenerates byte for byte and retains its
+separate red-outline checks.
+The 3× comparison permits up to 8/255 alpha difference only for
+otherwise opaque pixels on the outermost physical row or column,
+with identical RGB. No interior tolerance changes. All three
+focused native tests passed, using the Vulkan backend on SwiftShader.
+This is a comparison against locally regenerated pinned originals,
+not a claim that Skia Gold's stored baselines were fetched.

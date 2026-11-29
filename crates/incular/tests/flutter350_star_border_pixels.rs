@@ -1,10 +1,13 @@
 #![cfg(all(feature = "vulkan", target_os = "linux"))]
 
+use std::rc::Rc;
+
 use incular_config::Constraints;
 use incular_core::{Color, Size, time::Instant};
 use incular_wgpu::WgpuRenderer;
 use incular_widgets::{
-    BorderSide, BorderStyle, DecoratedShapeBox, RepaintBoundary, ShapeDecoration, SizedBox,
+    BorderRadius, BorderSide, BorderStyle, CircleBorder, DecoratedShapeBox, Radius,
+    RepaintBoundary, RoundedRectangleBorder, ShapeBorder, ShapeDecoration, SizedBox, StadiumBorder,
     StarBorder, Widget, internal::WidgetTree,
 };
 
@@ -67,9 +70,16 @@ fn fixtures() -> Vec<(&'static str, StarBorder)> {
     ]
 }
 
-fn scene(shape: StarBorder) -> Widget {
+fn scene(shape: Rc<dyn ShapeBorder>) -> Widget {
     RepaintBoundary::new(DecoratedShapeBox::new(
-        ShapeDecoration::new(shape).color(Color::BLACK),
+        ShapeDecoration {
+            color: Some(Color::BLACK),
+            gradient: None,
+            aligned_gradient: None,
+            shadows: Vec::new(),
+            image: None,
+            shape,
+        },
         SizedBox::new().width(200.).height(100.),
     ))
     .into()
@@ -77,6 +87,98 @@ fn scene(shape: StarBorder) -> Widget {
 
 #[test]
 fn star_and_polygon_parameters_follow_the_pinned_raster() {
+    check_raster(
+        1.,
+        fixtures()
+            .into_iter()
+            .map(|(name, shape)| (name, Rc::new(shape) as Rc<dyn ShapeBorder>)),
+        include_bytes!(
+            "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/star-border-parameter-coverage.zlib"
+        ),
+    );
+}
+
+#[test]
+fn star_morphs_follow_the_pinned_raster_in_both_directions() {
+    let star = StarBorder::new();
+    let other: [(&str, Rc<dyn ShapeBorder>); 6] = [
+        (
+            "star",
+            Rc::new(
+                star.points(6.)
+                    .point_rounding(0.5)
+                    .valley_rounding(0.5)
+                    .inner_radius_ratio(0.5)
+                    .rotation(90.),
+            ),
+        ),
+        ("circle", Rc::new(CircleBorder::default())),
+        (
+            "eccentric_circle",
+            Rc::new(CircleBorder::default().with_eccentricity(0.6)),
+        ),
+        (
+            "rect",
+            Rc::new(RoundedRectangleBorder::new(
+                BorderSide::NONE,
+                BorderRadius::ZERO,
+            )),
+        ),
+        (
+            "rrect",
+            Rc::new(RoundedRectangleBorder::new(
+                BorderSide::NONE,
+                BorderRadius::only(
+                    Radius::ZERO,
+                    Radius::ZERO,
+                    Radius::circular(10.),
+                    Radius::circular(10.),
+                ),
+            )),
+        ),
+        ("stadium", Rc::new(StadiumBorder::default())),
+    ];
+    let mut fixtures = Vec::new();
+    for (label, other) in other {
+        for reverse in [false, true] {
+            for t in [0.2, 0.7, 1.] {
+                let (direction, shape) = if reverse {
+                    ("from", star.lerp_from(Some(other.as_ref()), t))
+                } else {
+                    ("to", star.lerp_to(Some(other.as_ref()), t))
+                };
+                let name = format!("{direction}_{label}_{t}");
+                let shape = shape.expect("compatible star transition");
+                let mut canvas = incular_rendering::Canvas::default();
+                shape.paint(
+                    &mut canvas,
+                    incular_core::Rect::from_origin_size(
+                        incular_core::Offset::ZERO,
+                        Size::new(800., 600.),
+                    ),
+                );
+                assert!(
+                    canvas.finish().commands().is_empty(),
+                    "{name}: no outline was requested"
+                );
+                fixtures.push((name, shape));
+            }
+        }
+    }
+    check_raster(
+        3.,
+        fixtures,
+        include_bytes!(
+            "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/star-border-morph-coverage.zlib"
+        ),
+    );
+}
+
+fn check_raster<N: AsRef<str>>(
+    pixel_ratio: f32,
+    fixtures: impl IntoIterator<Item = (N, Rc<dyn ShapeBorder>)>,
+    mut frames: &[u8],
+) {
     let io = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
@@ -88,13 +190,11 @@ fn star_and_polygon_parameters_follow_the_pinned_raster() {
         }
         Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
     };
-    let mut frames = include_bytes!(
-        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/star-border-parameter-coverage.zlib"
-    ).as_slice();
     let mut tree = WidgetTree::new();
-    let boundary = tree.mount(scene(StarBorder::new())).unwrap();
+    let boundary = tree.mount(scene(Rc::new(StarBorder::new()))).unwrap();
     let mut failures = Vec::new();
-    for (name, shape) in fixtures() {
+    for (name, shape) in fixtures {
+        let name = name.as_ref();
         let take_u32 = |bytes: &[u8], i| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
         let (width, height, len) = (
             take_u32(frames, 0),
@@ -105,12 +205,15 @@ fn star_and_polygon_parameters_follow_the_pinned_raster() {
         frames = rest;
         let expected = miniz_oxide::inflate::decompress_to_vec_zlib(encoded).unwrap();
         tree.update(boundary, scene(shape)).unwrap();
-        tree.layout(Constraints::tight(Size::new(width as f32, height as f32)))
-            .unwrap();
+        tree.layout(Constraints::tight(Size::new(
+            width as f32 / pixel_ratio,
+            height as f32 / pixel_ratio,
+        )))
+        .unwrap();
         tree.update_compositor(Instant::now()).unwrap();
         let _ = tree.paint();
         let scene = tree
-            .record_repaint_boundary_for_image(boundary, 1.)
+            .record_repaint_boundary_for_image(boundary, f64::from(pixel_ratio))
             .unwrap();
         let frame = renderer.capture_layer_image(&scene).unwrap();
         assert_eq!((frame.width, frame.height), (width, height), "{name}");
@@ -153,11 +256,14 @@ fn star_and_polygon_parameters_follow_the_pinned_raster() {
                 if let Some(wanted) = wanted {
                     stable += 1;
                     let surface_edge = x == 0 || y == 0 || x + 1 == width || y + 1 == height;
-                    // At the clipped physical edge only, tolerate a two
-                    // unit coverage difference in an otherwise solid pixel.
+                    // A contour tangent to the capture boundary can lose
+                    // a fractional AA sample where the path meets the
+                    // physical clip. Keep interiors exact. The 3x pass
+                    // allows up to 8/255 alpha on that outermost row/column.
+                    let minimum_edge_alpha = if pixel_ratio == 1. { 253 } else { 247 };
                     let tiny_clip_delta = surface_edge
                         && wanted[3] == 255
-                        && got[3] >= 253
+                        && got[3] >= minimum_edge_alpha
                         && wanted[..3] == got[..3];
                     if wanted != got && !tiny_clip_delta {
                         first_bad.get_or_insert((x, y, wanted, got));
@@ -184,7 +290,7 @@ fn star_and_polygon_parameters_follow_the_pinned_raster() {
         );
         if mismatched != 0 || unmatched_stroke != 0 {
             failures.push((
-                name,
+                name.to_owned(),
                 stable,
                 mismatched,
                 first_bad,

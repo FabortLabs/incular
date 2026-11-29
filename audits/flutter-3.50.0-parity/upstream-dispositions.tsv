@@ -5160,3 +5160,7 @@ packages/flutter/test/widgets/editable_text_test.dart	2986	can show the toolbar 
 packages/flutter/test/widgets/editable_text_test.dart	2705	can hide toolbar with DismissIntent	paired-match	upstream-editable-scroll-toolbar.md#dismiss-acts-on-the-focused-open-editor-before-ancestors
 packages/flutter/test/widgets/editable_text_test.dart	3021	can dynamically disable options in toolbar	paired-match	upstream-fit-overlays-scroll-notifications-clipboard.md#mounted-clipboard-and-explicit-toolbar-flags
 packages/flutter/test/widgets/editable_text_test.dart	3084	can dynamically disable select all option in toolbar - material	paired-match	upstream-fit-overlays-scroll-notifications-clipboard.md#mounted-clipboard-and-explicit-toolbar-flags
+packages/flutter/test/painting/star_border_test.dart	250	StarBorder lerped with StarBorder	paired-match	upstream-star-border-raster.md#both-directions-of-the-star-morphs-at-original-device-scale
+packages/flutter/test/painting/star_border_test.dart	267	StarBorder lerped with CircleBorder	paired-match	upstream-star-border-raster.md#both-directions-of-the-star-morphs-at-original-device-scale
+packages/flutter/test/painting/star_border_test.dart	327	StarBorder lerped with RoundedRectangleBorder	paired-match	upstream-star-border-raster.md#both-directions-of-the-star-morphs-at-original-device-scale
+packages/flutter/test/painting/star_border_test.dart	405	StarBorder lerped with StadiumBorder	paired-match	upstream-star-border-raster.md#both-directions-of-the-star-morphs-at-original-device-scale
