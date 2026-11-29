@@ -707,6 +707,7 @@ struct OverlayEntryIdentity {
     owner: RefCell<Weak<OverlayStore>>,
     opaque: Cell<bool>,
     maintain_state: Cell<bool>,
+    can_size_overlay: Cell<bool>,
     mounts: Cell<usize>,
     disposed: Cell<bool>,
     dispatch_depth: Cell<usize>,
@@ -720,6 +721,7 @@ impl OverlayEntryIdentity {
             owner: RefCell::default(),
             opaque: Cell::new(false),
             maintain_state: Cell::new(false),
+            can_size_overlay: Cell::new(false),
             mounts: Cell::new(0),
             disposed: Cell::new(false),
             dispatch_depth: Cell::new(0),
@@ -958,6 +960,20 @@ impl OverlayEntry {
         }
     }
 
+    /// Whether this entry may determine its manual host's natural size.
+    #[must_use]
+    pub fn can_size_overlay(&self) -> bool {
+        self.identity.can_size_overlay.get()
+    }
+
+    /// Makes a non-positioned entry eligible to size the host. The
+    /// topmost visible eligible entry wins when a natural size is needed.
+    pub fn set_can_size_overlay(&self, can_size: bool) {
+        if self.identity.can_size_overlay.replace(can_size) != can_size {
+            self.identity.notify_owner();
+        }
+    }
+
     #[must_use]
     pub fn modal(mut self, barrier: ModalBarrier) -> Self {
         self.barrier = Some(barrier);
@@ -1054,15 +1070,41 @@ impl Overlay {
     /// Mounts the same manual overlay with an explicit paint clip.
     #[must_use]
     pub fn host_with_clip(&self, clip: incular_widgets::Clip) -> Widget {
-        use incular_widgets::{Alignment, Builder, Clip, ClipRect, Stack, StackFit};
+        self.host_with_sizing(clip, false)
+    }
+
+    /// Mounts an overlay that uses its topmost visible sizing entry when
+    /// the incoming limits are unbounded or `always_size_to_content` is set.
+    #[must_use]
+    pub fn host_with_sizing(
+        &self,
+        clip: incular_widgets::Clip,
+        always_size_to_content: bool,
+    ) -> Widget {
+        use incular_widgets::{
+            Alignment, Clip, ClipRect, LayoutBuilder, Positioned, Stack, StackFit,
+        };
 
         let overlay = self.clone();
-        let content = Builder::new(move |_| {
+        let content = LayoutBuilder::new(move |_, constraints| {
             let visible = overlay.entries();
             let first = visible
                 .iter()
                 .rposition(OverlayEntry::is_opaque)
                 .unwrap_or_default();
+            let measure_content = always_size_to_content
+                || !constraints.is_width_bounded()
+                || !constraints.is_height_bounded();
+            let sizing_entry = if measure_content {
+                visible[first..]
+                    .iter()
+                    .rposition(|entry| {
+                        entry.can_size_overlay() && !entry.child.has_stack_position()
+                    })
+                    .map(|index| first + index)
+            } else {
+                None
+            };
             let entries = visible
                 .into_iter()
                 .enumerate()
@@ -1072,6 +1114,7 @@ impl Overlay {
                         return None;
                     }
                     let id = entry.id();
+                    let sizing = sizing_entry == Some(index);
                     let identity = entry.identity.clone();
                     let children = if let Some(barrier) = entry.barrier {
                         let owner = overlay.clone();
@@ -1084,26 +1127,41 @@ impl Overlay {
                         if let Some(label) = barrier.label {
                             veil = veil.semantics_label(label);
                         }
-                        vec![Widget::from(veil), entry.child]
+                        vec![Widget::from(Positioned::fill(veil)), entry.child]
                     } else {
                         vec![entry.child]
                     };
                     let entry: Widget = Stack::new(children)
                         .alignment(Alignment::TOP_LEFT)
-                        .fit(StackFit::Expand)
+                        .fit(if sizing {
+                            StackFit::Passthrough
+                        } else {
+                            StackFit::Expand
+                        })
                         .clip_behavior(Clip::None)
                         .into();
-                    Some(
-                        entry
-                            .overlay_entry_visibility(shown)
-                            .observe_retained_mount(move |mounted| identity.note_mount(mounted))
-                            .with_key(id.0),
-                    )
+                    let content = entry
+                        .overlay_entry_visibility(shown)
+                        .observe_retained_mount(move |mounted| identity.note_mount(mounted));
+                    // Keep the Positioned wrapper even on the sizing entry.
+                    // All-null parent data participates in natural sizing;
+                    // fill stretches every other entry after size is known.
+                    let positioned: Widget =
+                        if sizing || (sizing_entry.is_none() && measure_content) {
+                            Positioned::new(content).into()
+                        } else {
+                            Positioned::fill(content).into()
+                        };
+                    Some(positioned.with_key(id.0))
                 });
             ClipRect::new(
                 Stack::new(entries)
                     .alignment(Alignment::TOP_LEFT)
-                    .fit(StackFit::Expand)
+                    .fit(if measure_content {
+                        StackFit::Passthrough
+                    } else {
+                        StackFit::Expand
+                    })
                     .clip_behavior(Clip::None),
             )
             .clip_behavior(clip)

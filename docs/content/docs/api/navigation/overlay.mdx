@@ -85,7 +85,10 @@ sides, alignment, flip/shift/constrain policy, and dismissal reasons.
 Mount `overlay.host()` in a bounded area to display its entries. The
 host clips paint to its bounds with HardEdge. Use
 `overlay.host_with_clip(mode)` to change the clipping mode. An entry builder can find the nearest
-host with `Overlay::maybe_of(context)`. An entry marked opaque with
+host with `Overlay::maybe_of(context)`. In an unbounded area, mark an
+entry with `set_can_size_overlay(true)`. The topmost visible eligible
+entry sets the host's size; remaining entries lay out within those
+bounds. An entry marked opaque with
 `entry.set_opaque(true)` hides entries beneath it, even if its content
 draws only part of the host. Covered entries unmount by default.
 Use `entry.set_maintain_state(true)` to keep the entry and its child

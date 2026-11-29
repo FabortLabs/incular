@@ -128,3 +128,18 @@ Observation is mount-scoped and not an inferred list length. A clone
 shares the same entry lifecycle. The native host's regular retained,
 opaque, clip and rearrangement tests still pass. All five pinned
 originals, twelve mounted tests and four ownership controls passed.
+
+## Sizing a manual host from its content
+
+Pinned :1777 pairs. An unconstrained host measures its topmost
+visible eligible entry, not the biggest overlapping child. A
+123×456 base establishes the geometry; a 600×600 non-sizing entry
+does not change it. Inserting a 222×111 eligible entry changes it
+to 222×111, removing the unrelated entry keeps that size, and
+removing the new sizing entry restores 123×456. Existing visible
+entries keep their elements while the host changes size. Actual
+positioned wrappers keep their keys between natural and fill modes.
+
+The pinned original and thirteen focused native overlay tests passed.
+This section covers successful sizing with an eligible child, not the
+separate diagnostic paths for an invalid configuration.

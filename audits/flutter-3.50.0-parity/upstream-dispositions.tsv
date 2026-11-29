@@ -5223,3 +5223,4 @@ packages/flutter/test/widgets/overlay_test.dart	1522	throw if disposed before re
 packages/flutter/test/widgets/overlay_test.dart	1543	dispose works	paired-match	upstream-overlay-entry-ownership.md#entry-mount-lifecycle
 packages/flutter/test/widgets/overlay_test.dart	1550	delayed dispose	paired-match	upstream-overlay-entry-ownership.md#entry-mount-lifecycle
 packages/flutter/test/widgets/overlay_test.dart	1575	asserts when remove is called twice	paired-match	upstream-overlay-entry-ownership.md#entry-mount-lifecycle
+packages/flutter/test/widgets/overlay_test.dart	1777	Overlay is sized by child in an unconstrained environment	paired-match	upstream-overlay-entry-ownership.md#sizing-a-manual-host-from-its-content

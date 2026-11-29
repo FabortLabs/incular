@@ -2058,6 +2058,39 @@ impl Widget {
             semantics: None,
         })
     }
+    /// Detects a statically known Positioned root for overlay sizing.
+    /// Ordinary transparent scopes preserve the child's parent data.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_stack_position(&self) -> bool {
+        let mut widget = self;
+        loop {
+            match widget.kind() {
+                WidgetKind::Positioned {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                    width,
+                    height,
+                    ..
+                } => {
+                    return left.is_some()
+                        || top.is_some()
+                        || right.is_some()
+                        || bottom.is_some()
+                        || width.is_some()
+                        || height.is_some();
+                }
+                WidgetKind::LayoutBuilder {
+                    static_child: Some(child),
+                    ..
+                } => widget = child,
+                _ => return false,
+            }
+        }
+    }
+
     #[must_use]
     pub fn with_key(mut self, key: impl Into<Key>) -> Self {
         self.set_key(Some(key.into()));

@@ -753,3 +753,84 @@ fn a_detached_entry_can_be_disposed_without_mounted_state() {
         Err(OverlayEntryLifecycleError::AlreadyDisposed)
     );
 }
+
+#[test]
+fn the_topmost_visible_sizing_entry_sets_an_unbounded_manual_hosts_size() {
+    use incular_widgets::{Directionality, SizedBox, Text, TextDirection, UnconstrainedBox};
+
+    let overlay = Overlay::new();
+    let base = OverlayEntry::new(SizedBox::from_dimensions(
+        Some(123.),
+        Some(456.),
+        None::<Widget>,
+    ));
+    base.set_opaque(true);
+    base.set_can_size_overlay(true);
+    overlay.insert(base);
+
+    let host_key = Key::from("content sized overlay");
+    let scene = Directionality::new(
+        TextDirection::Ltr,
+        UnconstrainedBox::new(overlay.host().with_key(host_key.clone())),
+    );
+    let mut runtime = Runtime::new(scene.into()).unwrap();
+    let dimensions = |runtime: &Runtime| {
+        let node = runtime.tree().element_with_key(&host_key).unwrap();
+        runtime.tree().element_bounds(node).unwrap().size
+    };
+    let label = |label| -> Widget { Widget::from(Text::new(label)).with_key(label) };
+    frame(&mut runtime);
+    assert_eq!(dimensions(&runtime), Size::new(123., 456.));
+
+    let hello = overlay.insert(OverlayEntry::new(SizedBox::from_dimensions(
+        Some(600.),
+        Some(600.),
+        Some(label("Hello")),
+    )));
+    frame(&mut runtime);
+    assert_eq!(dimensions(&runtime), Size::new(123., 456.));
+    let hello_at = runtime
+        .tree()
+        .element_with_key(&Key::from("Hello"))
+        .unwrap();
+
+    let world = OverlayEntry::new(SizedBox::from_dimensions(
+        Some(222.),
+        Some(111.),
+        Some(label("World")),
+    ));
+    world.set_can_size_overlay(true);
+    let world = overlay.insert(world);
+    frame(&mut runtime);
+    assert_eq!(dimensions(&runtime), Size::new(222., 111.));
+    assert_eq!(
+        runtime.tree().element_with_key(&Key::from("Hello")),
+        Some(hello_at)
+    );
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&Key::from("World"))
+            .is_some()
+    );
+
+    overlay.remove(hello).unwrap();
+    frame(&mut runtime);
+    assert_eq!(dimensions(&runtime), Size::new(222., 111.));
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&Key::from("Hello"))
+            .is_none()
+    );
+
+    overlay.remove(world).unwrap();
+    frame(&mut runtime);
+    assert_eq!(dimensions(&runtime), Size::new(123., 456.));
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&Key::from("World"))
+            .is_none()
+    );
+}
