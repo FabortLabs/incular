@@ -200,3 +200,44 @@ fn horizontal_cylinder_projects_with_the_vertical_axis_of_rotation() {
     close(projected.x, (20. * cos + radius * sin) / w);
     close(projected.y, 9. / w);
 }
+
+#[test]
+fn unprojects_the_local_plane_without_assuming_projected_depth() {
+    let camera = Matrix4::translation(40., -62., 2.)
+        .multiply(Matrix4::cylindrical_projection_with(
+            27., -0.48, 0.003, Vertical,
+        ))
+        .multiply(Matrix4::translation(-8., 15., 0.));
+    assert!(camera.affine_xy_plane().is_none());
+    for local in [
+        Point64::new(0., 0.),
+        Point64::new(40., 90.),
+        Point64::new(-3., 27.),
+    ] {
+        let screen = camera.transform_point(local);
+        let recovered = camera.unproject_xy_plane(screen).unwrap();
+        close(recovered.x, local.x);
+        close(recovered.y, local.y);
+    }
+}
+
+#[test]
+fn unprojection_rejects_a_collapsed_plane_and_the_projective_horizon() {
+    assert_eq!(
+        Matrix4::scale(1., 0., 1.).unproject_xy_plane(Point64::ORIGIN),
+        None
+    );
+    // x' = x / (1 + x / 2), so x' = 2 has no finite preimage.
+    let mut coefficients = *Matrix4::IDENTITY.columns();
+    coefficients[3] = 0.5;
+    let projective = Matrix4::from_columns(coefficients);
+    assert_eq!(projective.unproject_xy_plane(Point64::new(2., 0.)), None);
+    assert_eq!(
+        projective.unproject_xy_plane(Point64::new(f64::NAN, 0.)),
+        None
+    );
+    assert_eq!(
+        projective.unproject_xy_plane(Point64::new(1., 0.)),
+        Some(Point64::new(2., 0.))
+    );
+}

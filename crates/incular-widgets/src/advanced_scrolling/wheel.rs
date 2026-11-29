@@ -322,21 +322,14 @@ impl WheelMatrix {
 
     /// Maps a projected point back to the child plane for hit testing.
     #[must_use]
-    pub fn inverse_transform_point(mut self, point: Offset) -> Option<Offset> {
-        // Flutter removes Z coupling before inversion, since the input
-        // position specifies a point on the projected XY plane, not a
-        // depth. Keep the homogeneous W row needed for the perspective.
-        for entry in 0..4 {
-            let value = if entry == 2 { 1. } else { 0. };
-            self.set(2, entry, value);
-            self.set(entry, 2, value);
-        }
-        let inverse = self.inverse()?;
-        let x = inverse.get(0, 0) * point.x + inverse.get(0, 1) * point.y + inverse.get(0, 3);
-        let y = inverse.get(1, 0) * point.x + inverse.get(1, 1) * point.y + inverse.get(1, 3);
-        let w = inverse.get(3, 0) * point.x + inverse.get(3, 1) * point.y + inverse.get(3, 3);
-        (w.is_finite() && w.abs() > f32::EPSILON && x.is_finite() && y.is_finite())
-            .then(|| Offset::new(x / w, y / w))
+    pub fn inverse_transform_point(self, point: Offset) -> Option<Offset> {
+        let matrix = incular_core::Matrix4::from_columns(self.values.map(f64::from));
+        let local = matrix.unproject_xy_plane(incular_core::Point64::new(
+            f64::from(point.x),
+            f64::from(point.y),
+        ))?;
+        let (x, y) = (local.x as f32, local.y as f32);
+        (x.is_finite() && y.is_finite()).then_some(Offset::new(x, y))
     }
 
     /// Computes a general 4×4 inverse for a perspective transform.

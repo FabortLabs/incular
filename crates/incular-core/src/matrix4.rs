@@ -276,6 +276,27 @@ impl Matrix4 {
         }
     }
 
+    /// Recovers a point on the local z=0 plane from its projected XY position.
+    /// Returns `None` for a nonfinite point, singular projected plane, or a
+    /// projected point whose preimage lies at infinity. An inverse of the whole
+    /// 4×4 matrix at z=0 would instead assume a depth in projected space.
+    #[must_use]
+    pub fn unproject_xy_plane(self, point: Point64) -> Option<Point64> {
+        let [a, b, _, wx, c, d, _, wy, _, _, _, _, tx, ty, _, w] = self.0;
+        // Multiply each projected coordinate by W and solve for local X/Y.
+        let (a, b) = (a - point.x * wx, b - point.y * wx);
+        let (c, d) = (c - point.x * wy, d - point.y * wy);
+        let x = point.x * w - tx;
+        let y = point.y * w - ty;
+        let determinant = a * d - b * c;
+        if determinant == 0. || !determinant.is_finite() {
+            return None;
+        }
+        let local = Point64::new((d * x - c * y) / determinant, (a * y - b * x) / determinant);
+        let divisor = wx * local.x + wy * local.y + w;
+        (local.is_finite() && divisor.is_finite() && divisor != 0.).then_some(local)
+    }
+
     /// Bounds the transformed corners. Uses the edges directly so subtracting
     /// two very large finite edges cannot overflow before the transform.
     #[must_use]
