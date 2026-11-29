@@ -5281,3 +5281,5 @@ packages/flutter/test/widgets/lookup_boundary_test.dart	548	does not establish a
 packages/flutter/test/widgets/lookup_boundary_test.dart	679	does not establish a dependency	paired-match	upstream-lookup-boundary.md#dependency-effects-on-retained-moves
 packages/flutter/test/widgets/lookup_boundary_test.dart	812	does not establish a dependency	paired-match	upstream-lookup-boundary.md#dependency-effects-on-retained-moves
 packages/flutter/test/widgets/lookup_boundary_test.dart	949	does not establish a dependency	paired-match	upstream-lookup-boundary.md#dependency-effects-on-retained-moves
+packages/flutter/test/widgets/navigator_test.dart	1775	remove a route whose value is awaited	paired-match	upstream-navigator-route-results.md#imperative-removal
+packages/flutter/test/widgets/navigator_test.dart	1818	remove route below an other one whose value is awaited	paired-match	upstream-navigator-route-results.md#imperative-removal

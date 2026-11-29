@@ -97,3 +97,52 @@ fn one_panicking_waker_does_not_strand_other_route_waiters() {
     );
     assert!(result.is_complete());
 }
+
+#[test]
+fn a_wrong_result_type_never_removes_or_completes_a_route() {
+    use incular_navigation::{Navigator, Route};
+    use incular_widgets::SizedBox;
+    let navigator = Navigator::new();
+    let pending = navigator.push_with_result::<String>(Route::new("typed", SizedBox::shrink()));
+    assert!(matches!(
+        navigator.remove_route_with_result(pending.id(), 12_u32),
+        Err(12)
+    ));
+    assert_eq!(navigator.current().unwrap().id, pending.id());
+    assert!(!pending.is_complete());
+    assert!(navigator.remove_route(pending.id()).is_some());
+    let mut waited = Box::pin(pending.wait());
+    assert_eq!(
+        waited
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop())),
+        Poll::Ready(None)
+    );
+}
+
+#[test]
+fn the_result_is_already_bound_when_a_push_observer_reenters_to_remove_the_route() {
+    use incular_navigation::{NavigationEvent, Navigator, Route};
+    use incular_widgets::SizedBox;
+    let navigator = Navigator::new();
+    let _observer = navigator.observe({
+        let navigator = navigator.clone();
+        move |event| {
+            if let NavigationEvent::Pushed { route } = event
+                && route.name == "reentrant"
+            {
+                assert!(navigator.remove_route_with_result(route.id, 42_u32).is_ok());
+            }
+        }
+    });
+    let pending = navigator.push_with_result::<u32>(Route::new("reentrant", SizedBox::shrink()));
+    assert!(pending.is_complete());
+    assert!(navigator.current().is_none());
+    let mut waited = Box::pin(pending.wait());
+    assert_eq!(
+        waited
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop())),
+        Poll::Ready(Some(42))
+    );
+}

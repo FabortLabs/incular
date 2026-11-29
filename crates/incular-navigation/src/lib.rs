@@ -16,7 +16,8 @@ mod transition_delegate;
 pub use hero_controller::HeroController;
 pub use navigator::{
     BackAttachError, BackDispatchReport, BackDispatcher, DuplicatePageKey, NavigationEvent,
-    Navigator, NavigatorObserver, PopDecision, PopResult, RouteLifetime, RouteLifetimeSubscription,
+    Navigator, NavigatorObserver, PendingRoute, PopDecision, PopResult, RouteLifetime,
+    RouteLifetimeSubscription,
 };
 pub use presentation::{
     BottomSheet, BottomSheetBuilder, Dialog, DialogBuilder, ModalBarrier, ModalBarrierBuilder,

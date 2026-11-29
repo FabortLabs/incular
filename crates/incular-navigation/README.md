@@ -74,3 +74,12 @@ deepest active navigator first and walks outward only when that child cannot
 pop, so one platform back event can never pop two stacks. `set_pop_guard`
 supports unsaved-work confirmation by returning `PopDecision::Deny` until an
 application is ready to permit the route mutation.
+
+### Awaiting route results
+
+`Navigator::push_with_result::<T>(route)` returns a `PendingRoute<T>`.
+Use its `id()` with `Navigator::remove_route_with_result(id, value)`;
+`remove_route_below_with_result(anchor, value)` completes the result of the
+route below the anchor instead. A missing route or a wrong type returns
+the value without changing the stack. The caller can await `pending.wait()`.
+Retiring the route without a supplied value completes the wait with `None`.

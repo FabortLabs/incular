@@ -153,11 +153,12 @@ pub mod prelude {
         BackDispatchReport, BackDispatcher, BottomSheet, Dialog, HeroController, ModalBarrier,
         NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigationEvent, NavigationRestoreReport, Navigator,
         NavigatorObserver, NavigatorSnapshot, Overlay, OverlayEntry, OverlayEntryLifecycleError,
-        OverlayInsertError, OverlayInsertPosition, Page, PageRouteBuilder, PopDecision, PopResult,
-        RestorableNavigationError, RestorableRoute, RestorableRouteBuildError, RestorableRouteId,
-        RestorableRouteIdError, RestorableRouteRegistrationError, Route, RouteLifetime,
-        RouteLifetimeSubscription, RoutePresentation, RouteRegistry, RouteResult, RouteScopeKey,
-        RouteScopeKeyError, RouteSettings, RouteTransition,
+        OverlayInsertError, OverlayInsertPosition, Page, PageRouteBuilder, PendingRoute,
+        PopDecision, PopResult, RestorableNavigationError, RestorableRoute,
+        RestorableRouteBuildError, RestorableRouteId, RestorableRouteIdError,
+        RestorableRouteRegistrationError, Route, RouteLifetime, RouteLifetimeSubscription,
+        RoutePresentation, RouteRegistry, RouteResult, RouteScopeKey, RouteScopeKeyError,
+        RouteSettings, RouteTransition,
     };
     pub use incular_navigation::{ModalRoute, RouteAware, RouteAwareCallbacks, RouteObserver};
     #[cfg(any(

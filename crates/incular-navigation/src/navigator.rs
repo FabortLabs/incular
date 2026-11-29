@@ -1,5 +1,5 @@
 use std::{
-    any::Any,
+    any::{Any, TypeId},
     cell::RefCell,
     collections::{HashMap, HashSet},
     fmt,
@@ -34,7 +34,7 @@ use incular_widgets::Widget;
 
 use super::{
     NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigatorSnapshot, Page, PageKey, RestorableRoute, Route,
-    RouteId, RoutePresentation, RouteScopeKey, RouteSettings, RouteTransition,
+    RouteId, RoutePresentation, RouteResult, RouteScopeKey, RouteSettings, RouteTransition,
 };
 use crate::transition_delegate::{PageTransition, PageTransitionDecisions, TransitionDelegate};
 
@@ -105,12 +105,26 @@ struct NavigatorObserverEntry {
 #[derive(Default)]
 struct CommitEffects {
     cleanups: Vec<(RouteScopeKey, RouteScopeCleanup)>,
-    lifetimes: Vec<RouteLifetime>,
+    lifetimes: Vec<RouteRetirement>,
     events: Vec<NavigationEvent>,
 }
 
 /// Mounted-route liveness handle.
 ///
+struct RouteRetirement {
+    lifetime: RouteLifetime,
+    result: Option<Box<dyn Any>>,
+}
+
+impl From<RouteLifetime> for RouteRetirement {
+    fn from(lifetime: RouteLifetime) -> Self {
+        Self {
+            lifetime,
+            result: None,
+        }
+    }
+}
+
 /// Each stack entry owns exactly one lifetime. Keyed reconciliation moves
 /// the entry — and its lifetime — so reorder and retained updates preserve
 /// identity; permanent removal ends it exactly once. The handle is
@@ -127,6 +141,52 @@ pub struct RouteLifetime {
 struct RouteLifetimeState {
     ended: bool,
     callbacks: Vec<std::rc::Weak<dyn Fn()>>,
+    result: Option<Box<dyn RouteCompletion>>,
+}
+
+trait RouteCompletion {
+    fn value_type(&self) -> TypeId;
+    fn finish(self: Box<Self>, value: Option<Box<dyn Any>>);
+}
+
+impl<T: 'static> RouteCompletion for RouteResult<Option<T>> {
+    fn value_type(&self) -> TypeId {
+        TypeId::of::<T>()
+    }
+
+    fn finish(self: Box<Self>, value: Option<Box<dyn Any>>) {
+        let typed = value.map(|value| {
+            *value
+                .downcast::<T>()
+                .unwrap_or_else(|_| unreachable!("route result type checked before stack mutation"))
+        });
+        let _ = self.complete(typed);
+    }
+}
+
+/// The typed result of one pushed route. Completion follows that route's
+/// retirement, even if it was removed instead of popped.
+pub struct PendingRoute<T> {
+    id: RouteId,
+    result: RouteResult<Option<T>>,
+}
+
+impl<T> PendingRoute<T> {
+    #[must_use]
+    pub fn id(&self) -> RouteId {
+        self.id
+    }
+
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        self.result.is_complete()
+    }
+
+    /// Waits for the route to complete. An ordinary removal without a
+    /// result yields None. A value can only be taken once.
+    pub async fn wait(&self) -> Option<T> {
+        self.result.wait().await.flatten()
+    }
 }
 
 type RouteLifetimeCallback = Rc<dyn Fn()>;
@@ -146,8 +206,24 @@ impl RouteLifetime {
             state: Rc::new(RefCell::new(RouteLifetimeState {
                 ended: false,
                 callbacks: Vec::new(),
+                result: None,
             })),
         }
+    }
+
+    fn with_result<T: 'static>(result: RouteResult<Option<T>>) -> Self {
+        let lifetime = Self::new();
+        lifetime.state.borrow_mut().result = Some(Box::new(result));
+        lifetime
+    }
+
+    fn accepts_result(&self, value_type: TypeId) -> bool {
+        let state = self.state.borrow();
+        !state.ended
+            && state
+                .result
+                .as_ref()
+                .is_some_and(|result| result.value_type() == value_type)
     }
 
     /// Returns whether the route is still mounted. Once ended, never live again.
@@ -187,7 +263,11 @@ impl RouteLifetime {
     /// completes as a nested commit first; a second `end` is a no-op, so
     /// every removal path shares this call.
     fn end(&self) {
-        let callbacks = {
+        self.end_with_result(None);
+    }
+
+    fn end_with_result(&self, result: Option<Box<dyn Any>>) {
+        let (callbacks, completion) = {
             let mut state = self.state.borrow_mut();
             if state.ended {
                 return;
@@ -199,9 +279,12 @@ impl RouteLifetime {
                 .filter_map(|callback| callback.upgrade())
                 .collect::<Vec<_>>();
             state.callbacks.clear();
-            live
+            (live, state.result.take())
         };
         let mut pending = None;
+        if let Some(completion) = completion {
+            deliver_isolated(&mut pending, move || completion.finish(result));
+        }
         for callback in callbacks {
             deliver_isolated(&mut pending, move || callback());
         }
@@ -394,6 +477,10 @@ type PopGuard = Rc<dyn Fn(&Route) -> PopDecision>;
 
 /// The scope cleanup owed when `entry` is permanently removed, as a pop
 /// would owe it. Only restorable routes that remove their scope on pop qualify.
+fn route_index(state: &NavigatorState, id: RouteId) -> Option<usize> {
+    state.routes.iter().position(|entry| entry.route.id == id)
+}
+
 fn scope_cleanup(
     state: &NavigatorState,
     entry: &RouteEntry,
@@ -484,10 +571,12 @@ impl Navigator {
         for (scope_key, cleanup) in effects.cleanups {
             deliver_isolated(&mut pending, move || cleanup(&scope_key));
         }
-        for lifetime in effects.lifetimes {
-            // `end` commits its terminal mark before delivering, and resumes
-            // its own first panic here — caught below, so siblings still end.
-            deliver_isolated(&mut pending, move || lifetime.end());
+        for retired in effects.lifetimes {
+            // The route is marked ended before waking waiters and invoking
+            // callbacks. The outer commit continues after any callback panic.
+            deliver_isolated(&mut pending, move || {
+                retired.lifetime.end_with_result(retired.result)
+            });
         }
         for event in effects.events {
             self.notify(event, &mut pending);
@@ -554,6 +643,15 @@ impl Navigator {
     pub fn push(&self, route: Route) -> RouteId {
         self.push_entry(route, None, None)
     }
+    /// Pushes a route and gives its caller a typed asynchronous result.
+    /// The result is attached before observers can reenter and retire it.
+    pub fn push_with_result<T: 'static>(&self, route: Route) -> PendingRoute<T> {
+        let result = RouteResult::new();
+        let lifetime = RouteLifetime::with_result(result.clone());
+        let id = self.push_entry_with_lifetime(route, None, None, lifetime);
+        PendingRoute { id, result }
+    }
+
     /// Pushes a declarative page as a new route lifetime.
     ///
     /// Imperative pushes perform no identity validation: pushing the same
@@ -566,9 +664,19 @@ impl Navigator {
 
     fn push_entry(
         &self,
+        route: Route,
+        restorable: Option<RestorableRoute>,
+        key: Option<PageKey>,
+    ) -> RouteId {
+        self.push_entry_with_lifetime(route, restorable, key, RouteLifetime::new())
+    }
+
+    fn push_entry_with_lifetime(
+        &self,
         mut route: Route,
         restorable: Option<RestorableRoute>,
         key: Option<PageKey>,
+        lifetime: RouteLifetime,
     ) -> RouteId {
         let (id, previous, route) = {
             let mut state = self.state.borrow_mut();
@@ -580,7 +688,7 @@ impl Navigator {
                 restorable,
                 key,
                 page_based: false,
-                lifetime: RouteLifetime::new(),
+                lifetime,
             });
             state.revision = state.revision.checked_add(1).expect("revision exhausted");
             (id, previous, route)
@@ -644,9 +752,11 @@ impl Navigator {
             (previous, current, retired)
         };
         let mut effects = CommitEffects::default();
-        effects
-            .lifetimes
-            .extend(retired.iter().map(|entry| entry.lifetime.clone()));
+        effects.lifetimes.extend(
+            retired
+                .iter()
+                .map(|entry| RouteRetirement::from(entry.lifetime.clone())),
+        );
         drop(retired);
         effects
             .events
@@ -683,9 +793,11 @@ impl Navigator {
             (previous, current, retired)
         };
         let mut effects = CommitEffects::default();
-        effects
-            .lifetimes
-            .extend(retired.iter().map(|entry| entry.lifetime.clone()));
+        effects.lifetimes.extend(
+            retired
+                .iter()
+                .map(|entry| RouteRetirement::from(entry.lifetime.clone())),
+        );
         drop(retired);
         effects
             .events
@@ -977,9 +1089,11 @@ impl Navigator {
         // Declarative removal ends lifetimes through the same retirement
         // path as pop and replace — while persisted restoration data stays
         // retained by design, independent of lifetime ending.
-        effects
-            .lifetimes
-            .extend(retired.iter().map(|entry| entry.lifetime.clone()));
+        effects.lifetimes.extend(
+            retired
+                .iter()
+                .map(|entry| RouteRetirement::from(entry.lifetime.clone())),
+        );
         drop(retired);
         drop(retired_children);
         drop(retired_owned);
@@ -1030,7 +1144,7 @@ impl Navigator {
         let current = self.current();
         let mut effects = CommitEffects::default();
         effects.cleanups.extend(cleanup);
-        effects.lifetimes.push(lifetime);
+        effects.lifetimes.push(lifetime.into());
         effects.events.push(NavigationEvent::Popped {
             route: route.clone(),
         });
@@ -1094,7 +1208,7 @@ impl Navigator {
         };
         let mut effects = CommitEffects::default();
         effects.cleanups.extend(cleanup);
-        effects.lifetimes.push(previous_lifetime);
+        effects.lifetimes.push(previous_lifetime.into());
         effects.events.push(NavigationEvent::Replaced {
             previous: previous.clone(),
             route: route.clone(),
@@ -1110,27 +1224,66 @@ impl Navigator {
     /// top route changes the active route. Returns the removed route, or
     /// `None` when no live route has `id`.
     pub fn remove_route(&self, id: RouteId) -> Option<Route> {
-        self.remove_at(|state| state.routes.iter().position(|entry| entry.route.id == id))
+        self.remove_at(|state| route_index(state, id), &mut None)
+    }
+
+    /// Removes a route and completes its caller with a typed value. On an
+    /// absent route or result-type mismatch, leaves the stack untouched and
+    /// returns the value to the caller.
+    pub fn remove_route_with_result<T: 'static>(&self, id: RouteId, value: T) -> Result<Route, T> {
+        self.remove_at_with_result(|state| route_index(state, id), value)
     }
 
     /// Flutter `removeRouteBelow`: removes the route directly below the route
     /// `anchor`. Returns the removed route, or `None` when `anchor` is absent
     /// or is the bottom route.
     pub fn remove_route_below(&self, anchor: RouteId) -> Option<Route> {
-        self.remove_at(|state| {
-            state
-                .routes
-                .iter()
-                .position(|entry| entry.route.id == anchor)?
-                .checked_sub(1)
+        self.remove_at(
+            |state| route_index(state, anchor)?.checked_sub(1),
+            &mut None,
+        )
+    }
+
+    /// Removes the route below the anchor and completes that route's result.
+    /// The anchor itself stays on the stack. A missing target or wrong
+    /// result type leaves both routes unchanged.
+    pub fn remove_route_below_with_result<T: 'static>(
+        &self,
+        anchor: RouteId,
+        value: T,
+    ) -> Result<Route, T> {
+        self.remove_at_with_result(|state| route_index(state, anchor)?.checked_sub(1), value)
+    }
+
+    fn remove_at_with_result<T: 'static>(
+        &self,
+        select: impl FnOnce(&NavigatorState) -> Option<usize>,
+        value: T,
+    ) -> Result<Route, T> {
+        let mut result: Option<Box<dyn Any>> = Some(Box::new(value));
+        self.remove_at(select, &mut result).ok_or_else(|| {
+            *result
+                .take()
+                .expect("uncommitted result")
+                .downcast::<T>()
+                .unwrap_or_else(|_| unreachable!("uncommitted result retains its type"))
         })
     }
 
     /// Removes the entry in one commit, without a pop or reverse transition.
-    fn remove_at(&self, select: impl FnOnce(&NavigatorState) -> Option<usize>) -> Option<Route> {
+    fn remove_at(
+        &self,
+        select: impl FnOnce(&NavigatorState) -> Option<usize>,
+        result: &mut Option<Box<dyn Any>>,
+    ) -> Option<Route> {
         let (route, lifetime, cleanup, previous, previous_top, current_top) = {
             let mut state = self.state.borrow_mut();
             let index = select(&state)?;
+            if let Some(value) = result.as_deref()
+                && !state.routes[index].lifetime.accepts_result(value.type_id())
+            {
+                return None;
+            }
             let previous_top = state.routes.last().map(|entry| entry.route.clone());
             let previous = index.checked_sub(1).map(|index| state.routes[index].route.clone());
             let cleanup = scope_cleanup(&state, &state.routes[index]);
@@ -1154,7 +1307,10 @@ impl Navigator {
         };
         let mut effects = CommitEffects::default();
         effects.cleanups.extend(cleanup);
-        effects.lifetimes.push(lifetime);
+        effects.lifetimes.push(RouteRetirement {
+            lifetime,
+            result: result.take(),
+        });
         effects.events.push(NavigationEvent::Removed {
             route: route.clone(),
             previous,
@@ -1235,8 +1391,11 @@ impl Navigator {
         // Flutter flushes the route addition, then its removals from top
         // to bottom, and finally announces the collective top change.
         for (entry, previous) in removed.into_iter().rev() {
-            effects.lifetimes.push(entry.lifetime);
-            effects.events.push(NavigationEvent::Removed { route: entry.route, previous });
+            effects.lifetimes.push(entry.lifetime.into());
+            effects.events.push(NavigationEvent::Removed {
+                route: entry.route,
+                previous,
+            });
         }
         effects.events.extend(Self::active_transition(previous_top, current_top));
         self.dispatch_effects(effects);
