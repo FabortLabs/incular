@@ -5793,3 +5793,6 @@ packages/flutter/test/widgets/nested_scroll_view_test.dart	2605	NestedScrollView
 packages/flutter/test/widgets/nested_scroll_view_test.dart	3103	SliverOverlapInjector asserts when there is no SliverOverlapAbsorber	paired-match	upstream-nested-scroll-boundaries.md#early-rebuilds-and-missing-overlap-producers
 packages/flutter/test/widgets/nested_scroll_view_test.dart	678	NestedScrollView	paired-match	upstream-nested-scroll-boundaries.md#header-origin-touch-and-bounce-geometry
 packages/flutter/test/widgets/nested_scroll_view_test.dart	1189	NestedScrollView and bouncing	paired-match	upstream-nested-scroll-boundaries.md#header-origin-touch-and-bounce-geometry
+packages/flutter/test/widgets/tracking_scroll_controller_test.dart	9	TrackingScrollController saves offset	paired-match	upstream-tracking-scroll-controller.md
+packages/flutter/test/widgets/tracking_scroll_controller_test.dart	60	TrackingScrollController saves offset	paired-match	upstream-tracking-scroll-controller.md
+packages/flutter/test/widgets/nested_scroll_view_test.dart	786	Three NestedScrollViews with one ScrollController	paired-match	upstream-tracking-scroll-controller.md

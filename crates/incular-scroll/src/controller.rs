@@ -1030,7 +1030,7 @@ impl ScrollController {
         completion
     }
 
-    fn queue_animation(
+    pub(crate) fn queue_animation(
         &self,
         offset: f32,
         duration: std::time::Duration,

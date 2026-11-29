@@ -123,20 +123,20 @@ pub trait ScrollDriveDelegate {
 /// A weak handle to a controller, so coordinators stored in a controller's
 /// own state never keep it alive.
 #[derive(Clone)]
-struct WeakController {
+pub(crate) struct WeakController {
     state: Weak<RefCell<ScrollState>>,
     changes: incular_core::reactivity::DependencySource,
 }
 
 impl WeakController {
-    fn new(controller: &ScrollController) -> Self {
+    pub(crate) fn new(controller: &ScrollController) -> Self {
         Self {
             state: Rc::downgrade(&controller.state),
             changes: controller.changes.clone(),
         }
     }
 
-    fn upgrade(&self) -> Option<ScrollController> {
+    pub(crate) fn upgrade(&self) -> Option<ScrollController> {
         Some(ScrollController::from_shared_position(
             self.state.upgrade()?,
             self.changes.clone(),

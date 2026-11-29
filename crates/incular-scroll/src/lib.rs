@@ -14,6 +14,7 @@ mod physics;
 mod restoration;
 mod scrollbar;
 mod sliver;
+mod tracking;
 
 pub use activity::{
     ActivityId, ActivityOrigin, DragStartBehavior, OwnedActivity, OwnedDrive,
@@ -47,3 +48,5 @@ pub use sliver::{
     SliverGrowthDirection, SliverLayoutDimensions, SliverUserScrollDirection,
     apply_growth_direction_to_axis_direction,
 };
+
+pub use tracking::TrackingScrollController;
