@@ -6044,3 +6044,13 @@ packages/flutter/test/services/platform_views_test.dart	421	set Android view's o
 packages/flutter/test/services/platform_views_test.dart	433	doesn't set Android view's offset if view isn't created	partial-match	upstream-platform-view-host-placement.md
 packages/flutter/test/services/platform_views_test.dart	604	create iOS views	paired-match	upstream-platform-view-host-placement.md
 packages/flutter/test/services/platform_views_test.dart	642	dispose iOS view	paired-match	upstream-platform-view-host-placement.md
+packages/flutter/test/rendering/platform_view_test.dart	52	send semantics update if id is changed	paired-match	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
+packages/flutter/test/rendering/platform_view_test.dart	121	multi-finger touch test	partial-match	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
+packages/flutter/test/rendering/platform_view_test.dart	477	RenderUiKitView does not handle pointer events when not laid out	partial-match	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
+packages/flutter/test/rendering/platform_view_test.dart	509	RenderUiKitView handles pointer events when laid out	partial-match	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
+packages/flutter/test/rendering/platform_view_test.dart	548	RenderAppKitView does not handle pointer events when not laid out	partial-match	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
+packages/flutter/test/rendering/platform_view_test.dart	580	RenderAppKitView handles pointer events when laid out	partial-match	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
+packages/flutter/test/rendering/platform_view_test.dart	619	PlatformViewRenderBox has transparent hitTestBehavior in semantics	paired-match	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
+packages/flutter/test/rendering/platform_view_test.dart	635	rejectGesture invokes rejectGesture on the controller	reference-ran-incular-open	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
+packages/flutter/test/rendering/platform_view_test.dart	666	rejectGesture passes pointer embedderId to rejectGesture	reference-ran-incular-open	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing
+packages/flutter/test/rendering/platform_view_test.dart	707	rejectGesture does not invoke controller when embedderId is 0	reference-ran-incular-open	upstream-platform-view-host-placement.md#transparent-semantics-and-native-touch-routing

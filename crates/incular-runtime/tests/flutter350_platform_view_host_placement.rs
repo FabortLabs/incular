@@ -223,3 +223,213 @@ fn a_layout_required_view_does_not_publish_a_position_before_creation() {
     assert!(view.is_created());
     assert_eq!(host.0[&view.id()].bounds, Some(bounds));
 }
+
+#[test]
+fn changing_the_embedded_id_updates_only_the_existing_transparent_semantic_leaf() {
+    use incular_accessibility::MobileAccessibilityProjection;
+    use incular_semantics::SemanticsHitTestBehavior;
+    use incular_widgets::Semantics;
+
+    let original = PlatformViewController::new("webview", vec![], TextDirection::Ltr);
+    let replacement = PlatformViewController::new("webview", vec![], TextDirection::Ltr);
+    let build = |controller| {
+        Widget::from(
+            Semantics::new(scene([layer(controller, rect(0., 0., 20., 20.))])).container(true),
+        )
+    };
+    let mut runtime = Runtime::new(build(&original)).unwrap();
+    let attach = |runtime: &mut Runtime, controller: &PlatformViewController| {
+        frame(runtime);
+        assert!(runtime.take_platform_view_commands().iter().any(|command| {
+            matches!(command, PlatformViewCommand::Create { id, .. } if *id == controller.id())
+        }));
+        let _ = runtime.handle_platform_event(PlatformEvent::PlatformView(
+            PlatformViewHostEvent::Created(controller.id()),
+        ));
+        frame(runtime);
+    };
+    attach(&mut runtime, &original);
+    let leaf = |runtime: &Runtime, controller: &PlatformViewController| {
+        let tree = runtime.tree().semantics();
+        let entry = tree
+            .iter()
+            .find_map(|(_, node)| {
+                (node.state.platform_view_id == Some(controller.id().0)).then_some(node)
+            })
+            .expect("live platform view is represented in the semantic scene");
+        assert!(entry.state.container && entry.children.is_empty());
+        assert_eq!(
+            entry.state.hit_test_behavior,
+            SemanticsHitTestBehavior::Transparent
+        );
+        assert_eq!(entry.bounds, rect(0., 0., 20., 20.));
+        entry.id
+    };
+    let mut projection = MobileAccessibilityProjection::new();
+    let first = leaf(&runtime, &original);
+    assert!(projection.sync(runtime.tree().semantics()).is_some());
+    let native_id = projection.native_node_id(first).unwrap();
+    runtime.tree_mut().mark_platform_view_semantics(original.id());
+    runtime.request_frame();
+    frame(&mut runtime);
+    assert!(projection.sync(runtime.tree().semantics()).is_none());
+
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, build(&replacement)).unwrap();
+    attach(&mut runtime, &replacement);
+    let next = leaf(&runtime, &replacement);
+    assert_eq!(next, first);
+    let changed = projection.sync(runtime.tree().semantics()).unwrap();
+    assert!(changed.removed.is_empty());
+    assert_eq!(changed.nodes.len(), 1);
+    assert_eq!(
+        changed
+            .nodes
+            .iter()
+            .filter(|update| update.native_id == native_id)
+            .count(),
+        1
+    );
+    assert!(changed.nodes.iter().any(|update| {
+        update.native_id == native_id
+            && update.semantic.state.platform_view_id == Some(replacement.id().0)
+    }));
+    assert!(projection.sync(runtime.tree().semantics()).is_none());
+}
+
+#[test]
+fn an_unlaid_or_zero_size_view_does_not_receive_pointer_events() {
+    use incular_core::{
+        InputEvent, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, PointerSampleMetadata,
+    };
+
+    let view = PlatformViewController::new("webview", vec![], TextDirection::Ltr);
+    assert!(view.create_without_layout());
+    let build = |dimensions| scene([layer(&view, rect(0., 0., dimensions, dimensions))]);
+    let mut runtime = Runtime::new(build(0.)).unwrap();
+    let tap = |runtime: &mut Runtime| {
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let _ = runtime.handle_input(InputEvent::PointerWithMetadata {
+                pointer: 1,
+                device: 2,
+                kind: PointerDeviceKind::Touch,
+                buttons: if phase == PointerPhase::Down {
+                    PRIMARY_POINTER_BUTTON
+                } else {
+                    0
+                },
+                button: Some(PRIMARY_POINTER_BUTTON),
+                phase,
+                position: Offset::new(10., 10.),
+                sample: PointerSampleMetadata::default(),
+            });
+        }
+        runtime.take_platform_view_commands()
+    };
+    assert!(
+        !tap(&mut runtime)
+            .iter()
+            .any(|command| matches!(command, PlatformViewCommand::Pointer { .. }))
+    );
+
+    let mut host = Host::default();
+    frame(&mut runtime);
+    assert!(matches!(
+        host.process(&mut runtime).as_slice(),
+        [PlatformViewCommand::Create { .. }]
+    ));
+    assert!(view.is_created());
+    assert!(tap(&mut runtime).is_empty());
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), build(100.))
+        .unwrap();
+    frame(&mut runtime);
+    host.process(&mut runtime);
+    let events = tap(&mut runtime);
+    assert_eq!(events.len(), 2);
+    for (command, phase) in events.iter().zip([PointerPhase::Down, PointerPhase::Up]) {
+        let PlatformViewCommand::Pointer { id, event } = command else {
+            panic!("expected a view-local pointer event");
+        };
+        assert_eq!(*id, view.id());
+        assert_eq!(event.phase, phase);
+        assert_eq!(event.local_position, Offset::new(10., 10.));
+    }
+}
+
+#[test]
+fn cancelling_the_second_touch_leaves_the_first_views_stream_alive() {
+    use incular_core::{
+        InputEvent, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, PointerSampleMetadata,
+    };
+    use incular_widgets::{GestureRecognizerFactoryWithHandlers, VerticalDragGestureRecognizer};
+
+    let view = PlatformViewController::new("webview", vec![], TextDirection::Rtl);
+    let recognizer =
+        GestureRecognizerFactoryWithHandlers::<VerticalDragGestureRecognizer>::with_initializer(
+            |_| {},
+        );
+    let surface = PlatformViewSurface::new(view.clone()).gesture_recognizers([recognizer]);
+    let mut runtime = Runtime::new(scene([Positioned::new(surface)
+        .left(10.)
+        .top(20.)
+        .width(150.)
+        .height(150.)
+        .into()]))
+    .unwrap();
+    frame(&mut runtime);
+    Host::default().process(&mut runtime);
+    let mut events = Vec::new();
+    for (pointer, phase, local) in [
+        (1, PointerPhase::Down, Offset::new(10., 10.)),
+        (2, PointerPhase::Down, Offset::new(20., 10.)),
+        (2, PointerPhase::Cancel, Offset::new(20., 10.)),
+        (1, PointerPhase::Move, Offset::new(10., 45.)),
+        (1, PointerPhase::Up, Offset::new(10., 45.)),
+    ] {
+        let _ = runtime.handle_input(InputEvent::PointerWithMetadata {
+            pointer,
+            device: 2,
+            kind: PointerDeviceKind::Touch,
+            buttons: if matches!(phase, PointerPhase::Up | PointerPhase::Cancel) {
+                0
+            } else {
+                PRIMARY_POINTER_BUTTON
+            },
+            button: matches!(phase, PointerPhase::Down | PointerPhase::Up)
+                .then_some(PRIMARY_POINTER_BUTTON),
+            phase,
+            position: Offset::new(10., 20.) + local,
+            sample: PointerSampleMetadata::default(),
+        });
+        for command in runtime.take_platform_view_commands() {
+            let PlatformViewCommand::Pointer { id, event } = command else {
+                panic!("unexpected command during a touch batch");
+            };
+            assert_eq!(id, view.id());
+            events.push((event.pointer, event.phase, event.local_position));
+        }
+    }
+    let first: Vec<_> = events
+        .iter()
+        .filter(|(pointer, ..)| *pointer == 1)
+        .map(|(_, phase, local)| (*phase, *local))
+        .collect();
+    assert_eq!(
+        first,
+        [
+            (PointerPhase::Down, Offset::new(10., 10.)),
+            (PointerPhase::Move, Offset::new(10., 45.)),
+            (PointerPhase::Up, Offset::new(10., 45.)),
+        ]
+    );
+    let second: Vec<_> = events
+        .iter()
+        .filter(|(pointer, ..)| *pointer == 2)
+        .map(|(_, phase, _)| *phase)
+        .collect();
+    assert!(
+        second.is_empty() || second == [PointerPhase::Down, PointerPhase::Cancel],
+        "{events:?}"
+    );
+}

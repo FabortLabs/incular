@@ -41,3 +41,35 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_platform_view_host_placement --test platform_views \
   --test flutter350_platform_view_hit_paths -- --test-threads=1
 ```
+
+## Transparent semantics and native touch routing
+
+Ten `rendering/platform_view_test.dart` originals passed. Native
+projection pairs :52 and :619 at the framework boundary: the opaque
+pointer target has its own transparent named-platform semantic leaf.
+Explicitly dirtying the same leaf produces no outbound change.
+Replacing the acknowledged controller ID, then projecting the
+settled frame, sends exactly one changed leaf with its existing
+accessibility identity and no removal or parent update. This does
+not graft a real operating-system view's accessibility children.
+
+The four Darwin before/after layout registrations are partial.
+An unlaid or zero-sized mounted view gets no framework pointer;
+the same ID gets Down and Up in its local coordinates once laid
+out. Flutter's positive assertion uses a Darwin reject callback,
+not the portable raw Pointer command. The multi-finger registration
+is also partial: normalized native events preserve the first
+finger's full translated stream after cancelling the second, but the
+test does not replay Flutter's raw engine add/remove packet format.
+
+The three explicit rejectGesture registrations passed upstream but
+remain open natively. A losing Incular arena participant does not
+forward its buffered touches, which is not a host rejectGesture
+message. The adapter does not carry the embedder's stream ID or
+expose that operation; taking an ordinary pointer number as an
+embedder ID would not be equivalent.
+
+```sh
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_platform_view_host_placement -- --test-threads=1
+```
