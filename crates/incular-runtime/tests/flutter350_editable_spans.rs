@@ -365,3 +365,114 @@ fn editable_inline_paint_tracks_fixed_scroll_without_relayout_and_hides_stale_co
     let (changed, _) = runtime.run_frame(viewport).unwrap();
     assert_eq!(find_blue(&changed), None);
 }
+
+#[test]
+fn widget_spans_wrap_with_exact_nested_and_alternating_composing_boxes() {
+    use incular_core::{Rect, Size};
+    use incular_text::{TextRange, WidgetSpan, byte_offset_at_utf16_boundary};
+    use incular_widgets::{Text, Widget};
+
+    for (nested, alternating) in [(false, false), (true, false), (false, true)] {
+        let mut span = TextSpan::new("test").child(WidgetSpan::new(1));
+        if nested {
+            span = span.child(
+                TextSpan::new("")
+                    .child(WidgetSpan::new(2))
+                    .child(WidgetSpan::new(3)),
+            );
+        } else {
+            span = span.child(WidgetSpan::new(2)).child(WidgetSpan::new(3));
+        }
+        let count = if alternating {
+            span = span.child(TextSpan::new("HI")).child(WidgetSpan::new(4));
+            4
+        } else {
+            3
+        };
+        let children: Vec<_> = (1..=count)
+            .map(|id| {
+                let label = ['a', 'b', 'c', 'd'][id as usize - 1];
+                let child = Text::new(label.to_string())
+                    .text_direction(TextDirection::Ltr)
+                    .style(ahem().font_size(14.));
+                (id, Widget::from(child))
+            })
+            .collect();
+        let text = span.plain_text();
+        let editor = EditableText::new(TextEditingController::with_text(&text))
+            .text_direction(TextDirection::Ltr)
+            .style(ahem())
+            .min_lines(Some(2))
+            .max_lines(Some(2))
+            .inline_text_spans(span, children);
+        let mut runtime = Runtime::new(editor.into()).unwrap();
+        runtime
+            .run_frame(Constraints::new(0., 75., 0., 500.))
+            .unwrap();
+        let root = runtime.tree().root().unwrap();
+        let range = |start, end| {
+            TextRange::new(
+                byte_offset_at_utf16_boundary(&text, start),
+                byte_offset_at_utf16_boundary(&text, end),
+            )
+        };
+        let rect = |x, y, w, h| Some(Rect::from_origin_size(Offset::new(x, y), Size::new(w, h)));
+        let bounds = |start, end| {
+            runtime
+                .tree()
+                .editable_composing_rect(root, range(start, end))
+        };
+        if nested {
+            assert_eq!(bounds(4, 5), rect(40., 0., 14., 14.));
+            assert_eq!(bounds(5, 6), rect(54., 0., 14., 14.));
+            assert_eq!(bounds(7, 8), None);
+        } else {
+            assert_eq!(bounds(4, 6), rect(40., 0., 28., 14.));
+        }
+        assert_eq!(bounds(6, 7), rect(0., 14., 14., 14.));
+        if alternating {
+            assert_eq!(bounds(7, 8), rect(14., 14., 10., 14.));
+            assert_eq!(bounds(8, 9), rect(24., 14., 10., 14.));
+            assert_eq!(bounds(9, 10), rect(34., 14., 14., 14.));
+        }
+    }
+}
+
+#[test]
+fn editable_intrinsics_measure_inline_words_before_layout_without_scaling_the_child_twice() {
+    use incular_text::{TextScaler, WidgetSpan};
+    use incular_widgets::{Text, Widget};
+
+    let span = TextSpan::new("test").child(WidgetSpan::new(1));
+    let text = span.plain_text();
+    let style = ahem();
+    let child = Text::new("one two")
+        .text_direction(TextDirection::Ltr)
+        .style(style.clone().font_size(14.));
+    let editor = EditableText::new(TextEditingController::with_text(text))
+        .text_direction(TextDirection::Ltr)
+        .style(style)
+        .cursor_width(0.)
+        .text_scaler(TextScaler::linear(2.))
+        .min_lines(Some(2))
+        .max_lines(Some(2))
+        .inline_text_spans(span, [(1, Widget::from(child))]);
+    let mut runtime = Runtime::new(editor.into()).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let before = runtime.tree().diagnostics().layouts;
+    let widths = runtime.tree_mut().editable_intrinsic_widths(root).unwrap();
+    assert_eq!((widths.min, widths.max), (80., 179.));
+    assert_eq!(
+        runtime.tree_mut().editable_intrinsic_height(root, 1000.),
+        Some(40.)
+    );
+    assert_eq!(runtime.tree().diagnostics().layouts, before);
+
+    runtime
+        .run_frame(Constraints::new(0., 1000., 0., 1000.))
+        .unwrap();
+    assert_eq!(
+        runtime.tree_mut().editable_max_intrinsic_width(root),
+        Some(179.)
+    );
+}

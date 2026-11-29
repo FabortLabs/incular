@@ -10,22 +10,85 @@ impl WidgetTree {
     ) -> Option<incular_text::TextIntrinsicWidths> {
         self.refresh_application_fonts();
         let field = self.editable_measurement_field(element)?;
-        let mut widths = with_text_field_display(
-            &field.controller,
-            &field.placeholder,
-            field.obscure_text.then_some(field.obscuring_character),
-            |display| {
-                self.text_engine.get_mut().intrinsic_widths(
-                    display,
-                    &field.style,
-                    field.text_direction,
-                )
-            },
-        );
+        let rich = field
+            .literal_spans
+            .as_ref()
+            .filter(|spans| !field.obscure_text && spans.is_current(&field.controller));
+        let mut widths = if let Some(rich) = rich {
+            let runs = rich.hits.root.flatten(&field.style);
+            let (min_boxes, max_boxes) = self.editable_inline_intrinsic_boxes(element, &field)?;
+            let engine = self.text_engine.get_mut();
+            let mut widths = engine.intrinsic_widths_rich(
+                &rich.plain,
+                &field.style,
+                field.text_direction,
+                &runs,
+                &min_boxes,
+            );
+            if min_boxes != max_boxes {
+                widths.max = engine
+                    .intrinsic_widths_rich(
+                        &rich.plain,
+                        &field.style,
+                        field.text_direction,
+                        &runs,
+                        &max_boxes,
+                    )
+                    .max;
+            }
+            widths
+        } else {
+            with_text_field_display(
+                &field.controller,
+                &field.placeholder,
+                field.obscure_text.then_some(field.obscuring_character),
+                |display| {
+                    self.text_engine.get_mut().intrinsic_widths(
+                        display,
+                        &field.style,
+                        field.text_direction,
+                    )
+                },
+            )
+        };
         let padding = field.content_padding.horizontal();
         widths.min += padding;
         widths.max += padding + crate::tree::text::editable_caret_margin(&field);
         Some(widths)
+    }
+
+    fn editable_inline_intrinsic_boxes(
+        &self,
+        element: ElementId,
+        field: &TextFieldRender,
+    ) -> Option<(
+        Vec<incular_text::TextPlaceholder>,
+        Vec<incular_text::TextPlaceholder>,
+    )> {
+        let Some(inline) = &field.inline else {
+            return Some((Vec::new(), Vec::new()));
+        };
+        let node = self.renders.get(self.render_id(element)?.0)?;
+        let mut min_boxes = inline.placeholders.to_vec();
+        let mut max_boxes = min_boxes.clone();
+        for (&child, &slot) in node.children.iter().zip(inline.slots.iter()) {
+            let dry = || {
+                self.dry_layout_size(
+                    child,
+                    Constraints::loose(Size::new(f32::INFINITY, f32::INFINITY)),
+                )
+                .map(|size| size.width)
+            };
+            let min = self
+                .min_intrinsic_width(child, f32::INFINITY)
+                .or_else(dry)?;
+            let max = self
+                .max_intrinsic_width(child, f32::INFINITY)
+                .or_else(dry)?;
+            min_boxes.get_mut(slot)?.size.width = min;
+            max_boxes.get_mut(slot)?.size.width = max;
+        }
+        Some((min_boxes, max_boxes))
     }
 
     /// Measures the editable's minimum width, without the caret gap.

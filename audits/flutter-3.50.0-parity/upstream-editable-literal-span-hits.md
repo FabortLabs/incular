@@ -39,3 +39,23 @@ through ten empty lines. The exact off-glyph points distinguish a box-only
 hit from a hit outside the editor. Ten focused editable checks and three
 ordinary paragraph regressions passed. Wrapping, intrinsic widths, and
 span-specific accessibility remain separate comparisons.
+
+## Wrapping and dry intrinsic queries with nested WidgetSpans
+
+Pinned `rendering/editable_test.dart:1575,1623,1680,1777` passed.
+With the original 75 px width, the first two 14 px widget boxes stay
+at x=40 and x=54; the third wraps to (0,14), both when consecutive
+and when nested. Alternating literal H/I and a following widget
+retain the pinned composing rectangles on the second line.
+
+Before any live layout, a 2× editor containing four 10 px letters
+and a 14 px inline child measuring “one two” reports minimum width
+80, maximum width 179 (including the one-pixel caret gap), and
+both intrinsic heights 40. The child is measured at its own minimum
+and maximum rather than scaled a second time. The same maximum
+is available after layout. Twenty-four focused editable tests passed.
+
+The pinned negative-position lookup `:2096` also ran on Flutter.
+It checks a debug assertion or a platform-specific fallback for a signed
+negative offset. Incular's existing word-boundary lookup takes unsigned
+positions; the original is not paired by the type restriction alone.
