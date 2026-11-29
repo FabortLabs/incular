@@ -4,7 +4,7 @@ All six named originals below passed with the pinned Flutter 3.50.0 snapshot via
 
 | Flutter registration | Incular verification |
 | --- | --- |
-| :452 | Reference only. The Flutter SliverLayoutBuilder callback reads MediaQuery through its build context, despite the test title. The Rust callback only receives SliverConstraints. |
+| :452 | Paired. The callback reads MediaQuery despite the test title. The native context-aware sliver builder reruns once for the change from 400×300 to 300×400 at unchanged real SliverConstraints. |
 | :490 | Reference only. Flutter nests sliver builders and the inner result remains a sliver. The Rust callback returns a box Widget, so it cannot reproduce that configuration. |
 | :698 | Partial match. Resizing the host ancestor from 800x600 to 700x500 with identical inner 10x10 constraints does not rerun the builder. Replacing the descriptor reruns it even with identical constraints, and a later 20x20 size updates the measured geometry. This does not reproduce manually marking the Flutter render box or count the low-level child layout/resize hooks. |
 | :779 | Reference only. The Flutter build callback inspects the previously laid-out child RenderBox size; the Rust public build context does not expose equivalent access. |
@@ -23,3 +23,15 @@ mounted and its LayoutBuilder has never run. Removing the cover with
 the lower entry eligible for sizing then invokes the same callback
 once. The native fixture uses the actual application reassembly path,
 not a manually overwritten widget or a simulated layout skip.
+
+### Dependencies read from a sliver builder
+
+`SliverLayoutBuilder::with_context` retains a normal dependency-tracking
+builder for its box child at the current sliver constraints. The
+unchanged Flutter :452 passed. The native viewport runs zero callbacks
+before mounting, one at first layout, and one after the read MediaQuery
+changes without any change in SliverConstraints (800 cross-axis, 600
+remaining paint extent). An otherwise identical context-aware callback
+that ignores MediaQuery stays at one call. The Flutter fixture returns
+a SliverToBoxAdapter; the native builder supplies that box directly.
+Returning arbitrary or nested slivers remains open.

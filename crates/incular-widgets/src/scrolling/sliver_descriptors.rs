@@ -1628,6 +1628,25 @@ impl SliverLayoutBuilder {
             builder: Rc::new(move |constraints| builder(constraints).into()),
         }
     }
+
+    /// Builds the box child at layout time with the ambient widget context.
+    /// Inherited values read by the callback invalidate it independently
+    /// of changes to the sliver constraints.
+    #[must_use]
+    pub fn with_context<W>(
+        builder: impl for<'a> Fn(&crate::BuildContext<'a>, SliverConstraints) -> W + 'static,
+    ) -> Self
+    where
+        W: Into<Widget> + 'static,
+    {
+        let builder = Rc::new(builder);
+        Self::new(move |constraints| {
+            let builder = Rc::clone(&builder);
+            // The sliver retains a normal dependency-tracking child
+            // builder at this constraint revision.
+            crate::Builder::new(move |context| builder(context, constraints).into())
+        })
+    }
 }
 
 impl Sliver for SliverLayoutBuilder {

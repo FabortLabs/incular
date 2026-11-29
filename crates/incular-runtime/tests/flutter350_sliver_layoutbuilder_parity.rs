@@ -178,6 +178,46 @@ fn no_read_of_media_query_does_not_reinvoke_sliver_builder() {
     assert_eq!(count.get(), 1);
 }
 
+#[test]
+fn inherited_media_query_reinvokes_only_its_sliver_builder_reader() {
+    for reads_inherited in [true, false] {
+        let builds = Rc::new(RefCell::new(Vec::new()));
+        let sliver: Box<dyn Sliver> = Box::new(SliverLayoutBuilder::with_context({
+            let builds = builds.clone();
+            move |context, constraints| {
+                let inherited = reads_inherited
+                    .then(|| context.depend_on::<MediaQueryData>().unwrap().viewport);
+                builds.borrow_mut().push((inherited, constraints));
+                SizedBox::shrink()
+            }
+        }));
+        let target = viewport(&ScrollController::new(), [sliver], false);
+        let scene = |viewport| {
+            Widget::from(MediaQuery::new(
+                MediaQueryData {
+                    viewport,
+                    ..MediaQueryData::default()
+                },
+                target.clone(),
+            ))
+        };
+        let (first, second) = (Size::new(400., 300.), Size::new(300., 400.));
+        assert!(builds.borrow().is_empty());
+        let mut host = Host::new(scene(first));
+        assert_eq!(builds.borrow().len(), 1);
+        assert_eq!(builds.borrow()[0].0, reads_inherited.then_some(first));
+        host.change(scene(second));
+        let builds = builds.borrow();
+        assert_eq!(builds.len(), if reads_inherited { 2 } else { 1 });
+        if reads_inherited {
+            assert_eq!(builds[1].0, Some(second));
+            assert_eq!(builds[0].1, builds[1].1);
+        }
+        assert_eq!(builds[0].1.cross_axis_extent, 800.);
+        assert_eq!(builds[0].1.remaining_paint_extent, 600.);
+    }
+}
+
 fn top_pair(tail: f32) -> ([f32; 2], [f32; 2], f32) {
     let scroll = ScrollController::new();
     let mut slivers = vec![
