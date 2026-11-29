@@ -3304,7 +3304,11 @@ impl WidgetTree {
             let jobs = bracket
                 .outer
                 .iter()
-                .filter(|link| link.axis == bracket.axis)
+                .filter(|link| {
+                    link.axis == bracket.axis
+                        && (bracket.controller.participates_in_nested_scope()
+                            || link.controller.nested_outer_coordinator().is_none())
+                })
                 .map(|link| Job {
                     element: link.element,
                     controller: link.controller.clone(),

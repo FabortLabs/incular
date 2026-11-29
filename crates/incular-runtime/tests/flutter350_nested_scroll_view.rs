@@ -55,7 +55,7 @@ fn pointer(runtime: &mut Runtime, time: Instant, phase: PointerPhase, y: f32) {
 fn the_body_only_moves_after_the_outer_header_extent_has_been_consumed() {
     for (drag, expected) in [(54., (54., 0.)), (104., (104., 0.)), (154., (104., 50.))] {
         let outer = ScrollController::new();
-        let inner = ScrollController::new();
+        let inner = ScrollController::new().with_nested_scope_participation(true);
         let body = ListView::builder(40, |_| Widget::box_(Size::new(800., 60.), Color::WHITE))
             .item_extent(60.)
             .controller(inner.clone());
@@ -160,7 +160,7 @@ fn a_resizing_header_uses_its_full_outer_extent_before_the_body_moves() {
 
     for (drag, offsets) in [(150., (150., 0.)), (200., (200., 0.)), (250., (200., 50.))] {
         let outer = ScrollController::new();
-        let inner = ScrollController::new();
+        let inner = ScrollController::new().with_nested_scope_participation(true);
         let header: Box<dyn Sliver> = Box::new(
             SliverResizingHeader::new(
                 104.,
@@ -234,7 +234,7 @@ fn inertia_cancel(runtime: &mut Runtime, time: Instant, position: Offset) {
 #[test]
 fn an_inertia_cancel_packet_does_not_displace_either_nested_position() {
     let outer = ScrollController::new();
-    let inner = ScrollController::new();
+    let inner = ScrollController::new().with_nested_scope_participation(true);
     let body = ListView::builder(40, |_| Widget::box_(Size::new(800., 60.), Color::WHITE))
         .item_extent(60.)
         .controller(inner.clone());
@@ -363,7 +363,8 @@ fn an_explicit_outer_controller_keeps_header_motion_separate_from_body_selection
         move || observed.set(Some(outer.offset()))
     });
     let selection = Rc::new(Cell::new(0));
-    let inners: [ScrollController; 4] = std::array::from_fn(|_| ScrollController::new());
+    let inners: [ScrollController; 4] =
+        std::array::from_fn(|_| ScrollController::new().with_nested_scope_participation(true));
     let body = Widget::stateful_builder(selection.clone(), {
         let selection = selection.clone();
         let inners = inners.clone();
@@ -452,7 +453,7 @@ impl BounceScene {
     fn new(platform: incular_config::TargetPlatform) -> Self {
         use incular_widgets::{ScrollBehavior, ScrollConfiguration, SliverResizingHeader};
         let outer = ScrollController::new();
-        let inner = ScrollController::new();
+        let inner = ScrollController::new().with_nested_scope_participation(true);
         let header: Box<dyn Sliver> = Box::new(SliverResizingHeader::new(
             104.,
             200.,
@@ -687,8 +688,8 @@ fn wheel_clamps_the_coordinated_pair_even_after_selecting_a_different_body() {
     use std::{cell::Cell, rc::Rc};
 
     let outer = ScrollController::new();
-    let short = ScrollController::new();
-    let tall = ScrollController::new();
+    let short = ScrollController::new().with_nested_scope_participation(true);
+    let tall = ScrollController::new().with_nested_scope_participation(true);
     let selection = Rc::new(Cell::new(0));
     const TALL_ROW: Key = Key::Value(6_120);
     let body = Widget::stateful_builder(selection.clone(), {
@@ -750,7 +751,7 @@ fn a_coordinated_wheel_sample_notifies_both_positions_before_and_after_updates()
     };
 
     let outer = ScrollController::new();
-    let inner = ScrollController::new();
+    let inner = ScrollController::new().with_nested_scope_participation(true);
     let trace = Rc::new(RefCell::new(Vec::new()));
     let listener = |name, position: &ScrollController| {
         let trace = trace.clone();
@@ -850,7 +851,7 @@ fn adding_an_inner_wrapper_during_an_active_drag_releases_the_old_viewport() {
     use std::{cell::Cell, rc::Rc};
 
     let outer = ScrollController::new();
-    let inner = ScrollController::new();
+    let inner = ScrollController::new().with_nested_scope_participation(true);
     let wrapped = Rc::new(Cell::new(0_u64));
     let body = Widget::stateful_builder(wrapped.clone(), {
         let (wrapped, inner) = (wrapped.clone(), inner.clone());
@@ -906,7 +907,7 @@ fn a_nested_header_that_resizes_mid_fling_keeps_the_outer_position_in_range() {
     use std::{cell::Cell, rc::Rc};
 
     let outer = ScrollController::new();
-    let inner = ScrollController::new();
+    let inner = ScrollController::new().with_nested_scope_participation(true);
     let direction = Rc::new(Cell::new(0_u64));
     let handle = SliverOverlapHandle::new();
     let body = CustomScrollView::new([
@@ -1036,7 +1037,7 @@ fn empty_and_zero_extent_headers_let_only_a_long_body_drag() {
                     .into_iter()
                     .collect();
                 let outer = ScrollController::new();
-                let inner = ScrollController::new();
+                let inner = ScrollController::new().with_nested_scope_participation(true);
                 let body = CustomScrollView::new([
                     Box::new(SliverList::builder(rows, |_| {
                         Widget::box_(Size::new(800., 20.), Color::WHITE)
@@ -1078,7 +1079,7 @@ fn nested_user_direction_bubbles_from_the_body_until_a_fling_or_drag_stops() {
     use std::{cell::RefCell, rc::Rc};
 
     let outer = ScrollController::new();
-    let inner = ScrollController::new();
+    let inner = ScrollController::new().with_nested_scope_participation(true);
     let directions = Rc::new(RefCell::new(Vec::new()));
     let row_key = |i| Key::Value(20_000 + i as u64);
     let body = ListView::builder(30, move |i| {
@@ -1142,7 +1143,7 @@ fn nested_tappable_fling_scene() -> (BounceScene, std::rc::Rc<std::cell::RefCell
     use std::{cell::RefCell, rc::Rc};
 
     let outer = ScrollController::new();
-    let inner = ScrollController::new();
+    let inner = ScrollController::new().with_nested_scope_participation(true);
     let taps = Rc::new(RefCell::new(Vec::new()));
     let body = ListView::builder(15, {
         let taps = taps.clone();
@@ -1290,8 +1291,8 @@ fn mounted_nested_bodies() -> (Runtime, ScrollController, [ScrollController; 2],
     use incular_widgets::{Expanded, Row, SizedBox};
 
     let outer = ScrollController::new();
-    let left = ScrollController::new();
-    let right = ScrollController::new();
+    let left = ScrollController::new().with_nested_scope_participation(true);
+    let right = ScrollController::new().with_nested_scope_participation(true);
     let embedded = ScrollController::new();
     let left_body = ListView::new([
         Widget::from(SizedBox::new().height(180.).child(
@@ -1379,7 +1380,7 @@ fn nested_controller_jumps_produce_the_same_mapped_positions_from_all_initial_pa
     for (outer_seed, inner_seed) in [(0., 0.), (0., 10.), (10., 0.), (10., 10.)] {
         let build = || {
             let outer = ScrollController::new();
-            let inner = ScrollController::new();
+            let inner = ScrollController::new().with_nested_scope_participation(true);
             let body = ListView::new([Widget::box_(Size::new(800., 1000.), Color::WHITE)])
                 .controller(inner.clone());
             let mut runtime = Runtime::new(tree(&outer, body.into(), 250., None)).unwrap();
@@ -1409,7 +1410,7 @@ fn nested_controller_jumps_produce_the_same_mapped_positions_from_all_initial_pa
 #[test]
 fn the_explicit_outer_handle_is_the_retained_nested_position_after_a_header_drag() {
     let outer = ScrollController::new();
-    let inner = ScrollController::new();
+    let inner = ScrollController::new().with_nested_scope_participation(true);
     let body = ListView::new([Widget::box_(Size::new(800., 1000.), Color::WHITE)])
         .controller(inner.clone());
     let mut runtime = Runtime::new(tree(&outer, body.into(), 250., None)).unwrap();
@@ -1434,7 +1435,7 @@ fn fractional_floating_header_drag_before_fling_preserves_finite_scroll_extents(
     use incular_scroll::ScrollPhysics;
 
     let outer = ScrollController::new();
-    let inner = ScrollController::new();
+    let inner = ScrollController::new().with_nested_scope_participation(true);
     let row_key = |i| Key::Value(22_000 + i as u64);
     let body = ListView::builder(30, move |i| {
         Widget::box_(Size::new(784., 48.), Color::WHITE).with_key(row_key(i))
@@ -1500,7 +1501,7 @@ fn a_leading_overscroll_fling_recovers_without_moving_the_outer_header() {
     use std::{cell::Cell, rc::Rc};
 
     let outer = ScrollController::new();
-    let inner = ScrollController::new();
+    let inner = ScrollController::new().with_nested_scope_participation(true);
     let headers: Vec<Box<dyn Sliver>> = vec![
         Box::new(SliverToBoxAdapter::new(Widget::box_(
             Size::new(800., 300.),
@@ -1573,7 +1574,7 @@ fn a_zero_velocity_release_or_tap_returns_the_last_nested_row_to_585_pixels() {
     };
     for tap_instead_of_hold in [false, true] {
         let outer = ScrollController::new();
-        let inner = ScrollController::new();
+        let inner = ScrollController::new().with_nested_scope_participation(true);
         let body = ListView::builder(50, move |index| {
             Widget::box_(Size::new(800., 30.), Color::WHITE).with_key(row_key(index))
         })
@@ -1638,7 +1639,7 @@ fn reversing_five_pixels_of_nested_overscroll_routes_the_exact_remaining_delta()
 
     for platform in [Ios, MacOs] {
         let outer = ScrollController::new();
-        let inner = ScrollController::new();
+        let inner = ScrollController::new().with_nested_scope_participation(true);
         let header: Box<dyn Sliver> = Box::new(SliverToBoxAdapter::new(
             Widget::box_(Size::new(800., 200.), Color::BLACK),
         ));
@@ -1751,7 +1752,7 @@ fn recorded_nested_header_scene(
     use std::{cell::Cell, rc::Rc};
 
     let outer = ScrollController::new();
-    let inner = ScrollController::new();
+    let inner = ScrollController::new().with_nested_scope_participation(true);
     let sample = Rc::new(Cell::new((0., false)));
     let header = RecordedHeader {
         header: Box::new(SliverResizingHeader::new(
@@ -1963,7 +1964,7 @@ fn a_pinned_header_inside_the_nested_body_is_painted_below_the_outer_obstruction
     use std::{cell::Cell, rc::Rc};
 
     let outer = ScrollController::new();
-    let inner = ScrollController::new();
+    let inner = ScrollController::new().with_nested_scope_participation(true);
     let header = SliverOverlapAbsorber::new(SliverResizingHeader::new(
         56., 56., Widget::box_(Size::new(800., 56.), Color::BLACK),
     ));
@@ -2011,7 +2012,7 @@ fn a_fixed_pinned_header_does_not_make_a_short_nested_body_draggable() {
 
     for (rows, scrolls) in [(10, false), (100, true)] {
         let outer = ScrollController::new();
-        let inner = ScrollController::new();
+        let inner = ScrollController::new().with_nested_scope_participation(true);
         let header = SliverOverlapAbsorber::new(SliverResizingHeader::new(
             81., 81., Widget::box_(Size::new(800., 81.), Color::BLACK),
         ));
@@ -2108,7 +2109,7 @@ fn each_inactive_nested_page_recovers_its_own_vertical_position() {
     let view = PageView::builder(3, {
         let positions = positions.clone();
         move |page| {
-            let controller = ScrollController::new();
+            let controller = ScrollController::new().with_nested_scope_participation(true);
             positions[page].replace(Some(controller.clone()));
             let rows = SliverFixedExtentList::new(30, 56., move |index| {
                 Widget::box_(Size::new(784., 56.), Color::WHITE)
@@ -2241,7 +2242,7 @@ fn nested_header_and_body_rects_move_continuously_through_leading_bounce() {
 
     for platform in [Ios, MacOs] {
         let outer = ScrollController::new();
-        let inner = ScrollController::new();
+        let inner = ScrollController::new().with_nested_scope_participation(true);
         let header: Box<dyn Sliver> = Box::new(SliverToBoxAdapter::new(
             Widget::box_(Size::new(800., 100.), Color::BLACK).with_key(HEADER),
         ));
@@ -2293,7 +2294,7 @@ fn nested_header_height_survives_body_switches_and_expands_from_a_header_fling()
 
     let outer = ScrollController::new();
     let pages = PageController::new();
-    let first = ScrollController::new();
+    let first = ScrollController::new().with_nested_scope_participation(true);
     let row = |height, index| Widget::box_(Size::new(800., height), Color::WHITE)
         .with_key(Key::Value(27_100 + index as u64));
     let body = PageView::new([
@@ -2429,19 +2430,65 @@ fn overlap_handle_reports_one_creation_and_one_disposal_across_its_clones() {
 }
 
 #[test]
-#[ignore = "known primary-controller ownership mismatch; run explicitly when working on scoped controller selection"]
-fn an_explicit_body_controller_does_not_join_the_nested_primary_scope() {
-    let outer = ScrollController::new();
-    let independent = ScrollController::new();
-    let body = ListView::new([Widget::box_(Size::new(800., 1400.), Color::WHITE)])
-        .controller(independent.clone());
-    let mut runtime = Runtime::new(tree(&outer, body.into(), 100., None)).unwrap();
-    let start = Instant::now();
-    let constraints = Constraints::tight(SIZE);
-    runtime.run_frame_at(constraints, start).unwrap();
-    pointer(&mut runtime, start + Duration::from_millis(10), PointerPhase::Down, 300.);
-    pointer(&mut runtime, start + Duration::from_millis(26), PointerPhase::Move, 150.);
-    runtime.run_frame_at(constraints, start + Duration::from_millis(26)).unwrap();
-    assert_eq!((outer.offset(), independent.offset()), (0., 150.));
-    assert!(outer.nested_outer_coordinator().unwrap().inner().is_none());
+fn nested_primary_inheritance_keeps_explicit_and_opted_out_bodies_independent() {
+    use incular_scroll::ScrollNotificationType::Update;
+    use incular_widgets::NotificationListener;
+    use std::{cell::Cell, rc::Rc};
+
+    for (explicit, primary, participates) in [
+        (false, None, true),
+        (false, Some(true), true),
+        (false, Some(false), false),
+        (true, None, false),
+    ] {
+        let outer = ScrollController::new();
+        let independent = explicit.then(ScrollController::new);
+        let mut body = ListView::new([
+            Widget::box_(Size::new(800., 1400.), Color::WHITE),
+        ]).drag_start_behavior(incular_core::DragStartBehavior::Down);
+        if let Some(primary) = primary {
+            body = body.primary(primary);
+        }
+        if let Some(independent) = &independent {
+            body = body.controller(independent.clone());
+        }
+        let seen = Rc::new(Cell::new(0.));
+        let body = NotificationListener::new(body).on_notification({
+            let seen = seen.clone();
+            move |notification| {
+                if notification.kind == Update {
+                    seen.set(notification.metrics.pixels);
+                }
+                false
+            }
+        });
+        let mut runtime = Runtime::new(tree(&outer, body.into(), 100., None)).unwrap();
+        let start = Instant::now();
+        let time = |ms| start + Duration::from_millis(ms);
+        let constraints = Constraints::tight(SIZE);
+        runtime.run_frame_at(constraints, time(0)).unwrap();
+        let scope = outer.nested_outer_coordinator().unwrap();
+        assert_eq!(scope.inner().is_some(), participates, "{explicit:?} {primary:?}");
+        pointer(&mut runtime, time(10), PointerPhase::Down, 300.);
+        pointer(&mut runtime, time(26), PointerPhase::Move, 150.);
+        runtime.run_frame_at(constraints, time(26)).unwrap();
+        let expected_outer = if participates { 100. } else { 0. };
+        assert_eq!(outer.offset(), expected_outer, "{explicit:?} {primary:?}");
+        let body_position = independent.or_else(|| scope.inner());
+        if let Some(position) = &body_position {
+            assert_eq!(position.offset(), 150. - expected_outer);
+        }
+        assert_eq!(seen.get(), 150. - expected_outer, "drag {explicit:?} {primary:?}");
+        assert_eq!(scope.inner().is_some(), participates);
+        pointer(&mut runtime, time(526), PointerPhase::Up, 150.);
+
+        wheel(&mut runtime, time(550), 300., 30.);
+        runtime.run_frame_at(constraints, time(550)).unwrap();
+        assert_eq!(outer.offset(), expected_outer);
+        if let Some(position) = &body_position {
+            assert_eq!(position.offset(), 180. - expected_outer);
+        }
+        assert_eq!(seen.get(), 180. - expected_outer, "wheel {explicit:?} {primary:?}");
+        assert_eq!(scope.inner().is_some(), participates);
+    }
 }

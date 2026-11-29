@@ -5104,7 +5104,7 @@ fn nested_scroll_view_drag_collapses_the_header_then_scrolls_the_body() {
     use incular_core::PointerPhase::{Down, Move, Up};
     use incular_widgets::{NestedScrollView, Sliver, SliverToBoxAdapter};
     let outer = ScrollController::new();
-    let inner = ScrollController::new();
+    let inner = ScrollController::new().with_nested_scope_participation(true);
     let header: Vec<Box<dyn Sliver>> = vec![Box::new(SliverToBoxAdapter::new(Widget::box_(
         Size::new(200., 50.),
         Color::WHITE,

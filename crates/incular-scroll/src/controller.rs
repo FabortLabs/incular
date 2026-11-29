@@ -256,6 +256,8 @@ pub(crate) struct ScrollState {
     pub(crate) nested_outer: Option<crate::coordinator::NestedScrollViewCoordinator>,
     /// The scoped primary body membership of this attached position.
     pub(crate) nested_body: Option<crate::coordinator::NestedScrollViewCoordinator>,
+    /// Whether the viewport can inherit a surrounding nested primary scope.
+    pub(crate) nested_primary: bool,
     /// A ballistic velocity handed to this position by a delegate, started
     /// by the owning viewport on its next frame.
     pub(crate) pending_ballistic: Option<(f32, crate::physics::ScrollPhysics)>,
@@ -305,6 +307,21 @@ impl ScrollController {
         controller.bind_restoration(scope, key);
         controller
     }
+    /// Opts an external position handle into a nested primary scope.
+    /// Ordinary explicit handles stay independent; built-in scroll views
+    /// automatically opt in their implicit vertical positions.
+    #[must_use]
+    pub fn with_nested_scope_participation(self, participate: bool) -> Self {
+        self.state.borrow_mut().nested_primary = participate;
+        self
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn participates_in_nested_scope(&self) -> bool {
+        self.state.borrow().nested_primary
+    }
+
     /// Flutter `keepScrollOffset` (default true): whether a scroll view with a
     /// `PageStorageKey` saves this position into the nearest `PageStorage`
     /// when scrolling ends and restores it when the view is rebuilt.

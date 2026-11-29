@@ -267,6 +267,9 @@ impl NestedScrollViewCoordinator {
     /// target. An outer command reaches every attached primary position.
     #[doc(hidden)]
     pub fn mount_body_position(&self, inner: &ScrollController) {
+        if !inner.participates_in_nested_scope() {
+            return;
+        }
         let Some(attachment) = inner.attachment_id() else {
             return;
         };
@@ -284,6 +287,13 @@ impl NestedScrollViewCoordinator {
         if self.inner().is_none_or(|current| !current.has_clients()) {
             self.bind_inner(inner);
         }
+    }
+
+    fn has_body_position(&self, position: &ScrollController) -> bool {
+        let attachment = position.attachment_id();
+        self.state.borrow().mounted_bodies.iter().any(|body| {
+            body.controller.is(position) && Some(body.attachment) == attachment
+        })
     }
 
     pub(crate) fn command_targets(
@@ -828,7 +838,7 @@ impl ScrollController {
         };
         for (index, controller) in chain.enumerate() {
             if let Some(coordinator) = controller.nested_outer_coordinator() {
-                if axis_of(first) != axis_of(controller) {
+                if axis_of(first) != axis_of(controller) || !coordinator.has_body_position(first) {
                     return None;
                 }
                 coordinator.bind_inner(first);

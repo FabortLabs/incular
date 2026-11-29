@@ -517,6 +517,8 @@ pub struct CustomScrollView {
     slivers: Vec<Box<dyn Sliver>>,
     #[builder(default, setter(strip_option))]
     controller: Option<ScrollController>,
+    #[builder(default, setter(strip_option))]
+    primary: Option<bool>,
     /// Total indexed children in the semantic collection, when supplied.
     #[builder(default, setter(strip_option))]
     semantic_child_count: Option<usize>,
@@ -581,6 +583,7 @@ impl CustomScrollView {
         Self {
             slivers: slivers.into_iter().collect(),
             controller: None,
+            primary: None,
             semantic_child_count: None,
             scroll_direction: WidgetDefaults::DEFAULT.scroll_direction,
             reverse: false,
@@ -606,6 +609,14 @@ impl CustomScrollView {
         self.controller = Some(controller);
         self
     }
+
+    /// Controls whether an implicit position inherits a nested primary scope.
+    #[must_use]
+    pub fn primary(mut self, primary: bool) -> Self {
+        self.primary = Some(primary);
+        self
+    }
+
 
     /// Sets the total indexed child count reported to assistive technology.
     #[must_use]
@@ -773,10 +784,9 @@ impl From<CustomScrollView> for Widget {
 impl CustomScrollView {
     fn into_viewport(mut self, ambient_horizontal_axis: bool) -> Widget {
         let implicit = self.controller.is_none() && self.page_storage_key.is_none();
-        let controller = self
-            .controller
-            .get_or_insert_with(ScrollController::default)
-            .clone();
+        let controller = super::scroll_views::scroll_view_controller(
+            &mut self.controller, self.primary, self.scroll_direction,
+        );
         let key = self.page_storage_key.take();
         let increment_calculator = self.increment_calculator.take();
         let inherit = self

@@ -15,6 +15,8 @@ pub struct SingleChildScrollView {
     #[builder(default, setter(strip_option))]
     controller: Option<ScrollController>,
     #[builder(default, setter(strip_option))]
+    primary: Option<bool>,
+    #[builder(default, setter(strip_option))]
     physics: Option<ScrollPhysics>,
     /// Overrides the default 50-pixel line and 80%-viewport page increments.
     #[builder(default, setter(transform = |calculator: impl Fn(ScrollIncrementDetails) -> f32 + 'static| {
@@ -50,6 +52,7 @@ impl SingleChildScrollView {
             reverse: false,
             padding: None,
             controller: None,
+            primary: None,
             physics: None,
             clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
             keyboard_dismiss_behavior: None,
@@ -93,6 +96,14 @@ impl SingleChildScrollView {
         self.controller = Some(controller);
         self
     }
+
+    /// Controls whether an implicit position inherits a nested primary scope.
+    #[must_use]
+    pub fn primary(mut self, primary: bool) -> Self {
+        self.primary = Some(primary);
+        self
+    }
+
 
     /// Sets scroll physics.
     #[must_use]
@@ -172,12 +183,33 @@ pub(super) fn inherit_physics(widget: Widget, inherit: Option<InheritedPhysics>)
     }
 }
 
+/// Creates a local position eligible to inherit a surrounding nested scope.
+pub(super) fn scroll_view_controller(
+    controller: &mut Option<ScrollController>,
+    primary: Option<bool>,
+    axis: Axis,
+) -> ScrollController {
+    assert!(
+        controller.is_none() || primary != Some(true),
+        "a primary scroll view cannot also receive an explicit controller",
+    );
+    let position = controller
+        .get_or_insert_with(|| {
+            ScrollController::new().with_nested_scope_participation(
+                axis == Axis::Vertical && primary != Some(false),
+            )
+        })
+        .clone();
+    if primary == Some(false) {
+        position.with_nested_scope_participation(false)
+    } else {
+        position
+    }
+}
+
 impl From<SingleChildScrollView> for Widget {
     fn from(mut value: SingleChildScrollView) -> Self {
-        let controller = value
-            .controller
-            .get_or_insert_with(ScrollController::default)
-            .clone();
+        let controller = scroll_view_controller(&mut value.controller, value.primary, value.scroll_direction);
         let key = value.page_storage_key.take();
         let increment_calculator = value.increment_calculator.take();
         let inherit = value.physics.is_none().then_some(InheritedPhysics::Scroll);
@@ -468,6 +500,8 @@ pub struct ListView {
     #[builder(default, setter(strip_option))]
     controller: Option<ScrollController>,
     #[builder(default, setter(strip_option))]
+    primary: Option<bool>,
+    #[builder(default, setter(strip_option))]
     padding: Option<EdgeInsets>,
     #[builder(default, setter(strip_option))]
     cache_extent: Option<f32>,
@@ -518,6 +552,7 @@ impl ListView {
             shrink_wrap: false,
             add_automatic_keep_alives: true,
             controller: None,
+            primary: None,
             padding: None,
             cache_extent: None,
             physics: None,
@@ -552,6 +587,7 @@ impl ListView {
             shrink_wrap: false,
             add_automatic_keep_alives: true,
             controller: None,
+            primary: None,
             padding: None,
             cache_extent: None,
             physics: None,
@@ -613,6 +649,7 @@ impl ListView {
             shrink_wrap: false,
             add_automatic_keep_alives: true,
             controller: None,
+            primary: None,
             padding: None,
             cache_extent: None,
             physics: None,
@@ -666,6 +703,14 @@ impl ListView {
         self.controller = Some(controller);
         self
     }
+
+    /// Controls whether an implicit position inherits a nested primary scope.
+    #[must_use]
+    pub fn primary(mut self, primary: bool) -> Self {
+        self.primary = Some(primary);
+        self
+    }
+
 
     /// Sets inner padding.
     #[must_use]
@@ -815,10 +860,7 @@ impl ListView {
 
 impl From<ListView> for Widget {
     fn from(mut value: ListView) -> Self {
-        let controller = value
-            .controller
-            .get_or_insert_with(ScrollController::default)
-            .clone();
+        let controller = scroll_view_controller(&mut value.controller, value.primary, value.scroll_direction);
         let key = value.page_storage_key.take();
         let increment_calculator = value.increment_calculator.take();
         let inherit = value.physics.is_none().then_some(InheritedPhysics::Scroll);
@@ -1067,6 +1109,8 @@ pub struct GridView {
     #[builder(default, setter(strip_option))]
     controller: Option<ScrollController>,
     #[builder(default, setter(strip_option))]
+    primary: Option<bool>,
+    #[builder(default, setter(strip_option))]
     padding: Option<EdgeInsets>,
     #[builder(default, setter(strip_option))]
     cache_extent: Option<f32>,
@@ -1113,6 +1157,7 @@ impl GridView {
             shrink_wrap: false,
             add_automatic_keep_alives: true,
             controller: None,
+            primary: None,
             padding: None,
             cache_extent: None,
             physics: None,
@@ -1196,6 +1241,7 @@ impl GridView {
             shrink_wrap: false,
             add_automatic_keep_alives: true,
             controller: None,
+            primary: None,
             padding: None,
             cache_extent: None,
             physics: None,
@@ -1213,6 +1259,14 @@ impl GridView {
         self.controller = Some(controller);
         self
     }
+
+    /// Controls whether an implicit position inherits a nested primary scope.
+    #[must_use]
+    pub fn primary(mut self, primary: bool) -> Self {
+        self.primary = Some(primary);
+        self
+    }
+
 
     /// Whether the delegate installs an automatic keep-alive listener
     /// around each materialized item. Defaults to true.
@@ -1327,10 +1381,7 @@ impl GridView {
 
 impl From<GridView> for Widget {
     fn from(mut value: GridView) -> Self {
-        let controller = value
-            .controller
-            .get_or_insert_with(ScrollController::default)
-            .clone();
+        let controller = scroll_view_controller(&mut value.controller, value.primary, value.scroll_direction);
         let key = value.page_storage_key.take();
         let inherit = value.physics.is_none().then_some(InheritedPhysics::Scroll);
         keep_scroll_offset(

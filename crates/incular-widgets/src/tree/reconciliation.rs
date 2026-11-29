@@ -2984,6 +2984,9 @@ impl WidgetTree {
     /// Retain all mounted vertical bodies for outer controller commands;
     /// the first live body also seeds header-originated gestures.
     fn register_nested_body_position(&self, element: ElementId, controller: &ScrollController) {
+        if !controller.participates_in_nested_scope() {
+            return;
+        }
         let Some(element) = self.elements.get(element.0) else {
             return;
         };
