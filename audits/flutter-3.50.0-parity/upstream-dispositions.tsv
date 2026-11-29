@@ -1542,11 +1542,11 @@ packages/flutter/test/painting/text_scaler_test.dart	25	clamping	paired-match	up
 packages/flutter/test/painting/text_scaler_test.dart	48	equality	paired-match	upstream-linear-text-scaler.md#platform-scaling-snapshots-and-clamp-composition
 packages/flutter/test/painting/text_scaler_test.dart	61	Reclamping	paired-match	upstream-linear-text-scaler.md#platform-scaling-snapshots-and-clamp-composition
 packages/flutter/test/painting/text_scaler_test.dart	86	ClampedScaler asserts	paired-match	upstream-linear-text-scaler.md#platform-scaling-snapshots-and-clamp-composition
-packages/flutter/test/painting/text_style_test.dart	340	TextStyle using package font	partial-match	upstream-package-fonts.md
+packages/flutter/test/painting/text_style_test.dart	340	TextStyle using package font	paired-match	upstream-text-run-style-projection.md
 packages/flutter/test/painting/text_style_test.dart	375	TextStyle package font merge	paired-match	upstream-package-fonts.md
-packages/flutter/test/painting/text_style_test.dart	400	TextStyle font family fallback	partial-match	upstream-package-fonts.md
+packages/flutter/test/painting/text_style_test.dart	400	TextStyle font family fallback	paired-match	upstream-text-run-style-projection.md
 packages/flutter/test/painting/text_style_test.dart	506	TextStyle foreground and color combos	partial-match	upstream-text-paint.md
-packages/flutter/test/painting/text_style_test.dart	547	backgroundColor	partial-match	upstream-text-paint.md#solid-run-backgrounds
+packages/flutter/test/painting/text_style_test.dart	547	backgroundColor	paired-match	upstream-text-run-style-projection.md
 packages/flutter/test/painting/text_style_test.dart	562	TextStyle background and backgroundColor combos	paired-match	upstream-text-paint.md#solid-run-backgrounds
 packages/flutter/test/painting/text_style_test.dart	743	lerpFontVariations	paired-match	upstream-text-paint.md#variable-font-axes-during-animation
 packages/flutter/test/painting/text_style_test.dart	711	TextStyle.lerp identical a,b	paired-match	upstream-text-style-height-and-identity.md
@@ -5032,7 +5032,7 @@ packages/flutter/test/widgets/gesture_detector_test.dart	845	long press	paired-m
 packages/flutter/test/widgets/gesture_detector_test.dart	901	horizontal drag	paired-match	upstream-default-gesture-semantics.md
 packages/flutter/test/widgets/gesture_detector_test.dart	956	vertical drag	paired-match	upstream-default-gesture-semantics.md
 packages/flutter/test/widgets/gesture_detector_test.dart	1011	pan	paired-match	upstream-default-gesture-semantics.md
-packages/flutter/test/painting/text_style_test.dart	106	TextStyle control test	partial-match	upstream-text-style-diagnostics.md#nullable-styles-and-control-values
+packages/flutter/test/painting/text_style_test.dart	106	TextStyle control test	paired-match	upstream-text-run-style-projection.md
 packages/flutter/test/widgets/default_text_style_test.dart	11	DefaultTextStyle changes propagate to Text	paired-match	upstream-default-text-style.md#inherited-and-animated-styles
 packages/flutter/test/widgets/default_text_style_test.dart	41	AnimatedDefaultTextStyle changes propagate to Text	paired-match	upstream-default-text-style.md#inherited-and-animated-styles
 packages/flutter/test/widgets/text_test.dart	23	DefaultTextStyle.merge correctly merges arguments	paired-match	upstream-default-text-style.md#inherited-and-animated-styles

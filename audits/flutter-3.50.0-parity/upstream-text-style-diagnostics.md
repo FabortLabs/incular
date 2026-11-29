@@ -22,8 +22,8 @@ The pinned `painting/text_style_test.dart:106` control passed. Its
 native counterpart verifies inheritance, nullable merge, explicit and
 omitted dimensions, exact diagnostic strings, weight clamping, and
 the resolved paragraph's alignment, height, color and weight inputs.
-The separate Dart engine TextStyle object equality has no paired
-native fixture, so the original remains a partial comparison.
+The [run-style projection](upstream-text-run-style-projection.md)
+checks the remaining engine style values and property order.
 
 An authored pinned case provides the exact nullable behavior:
 font size and height switch at one half, but foreground, decoration

@@ -27,8 +27,9 @@ This does not compare Incular GPU pixels.
 Pinned `painting/text_style_test.dart:547,562` pass. Solid paint wins
 over plain background color in both merge directions and apply. A
 paint tween switches halfway, while simple colors interpolate and
-may fade from or to absent. The :562 solid assertions pair; :547 is
-partial because Flutter also checks its exact diagnostic strings.
+may fade from or to absent. The :562 solid assertions pair. The
+[run-style comparison](upstream-text-run-style-projection.md) pairs
+:547 with the background paint's diagnostic output.
 
 The authored Flutter pixel probe checks a right-aligned 90-pixel
 paragraph: the first Ahem line paints x=57–96 and the shorter

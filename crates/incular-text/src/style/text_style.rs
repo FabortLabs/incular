@@ -875,7 +875,7 @@ impl TextStyle {
 }
 
 impl TextStyle {
-    fn specified_weight(&self) -> Option<FontWeight> {
+    pub(super) fn specified_weight(&self) -> Option<FontWeight> {
         (self.has_explicit_weight || self.weight != FontWeight::NORMAL).then_some(self.weight)
     }
 
@@ -1164,7 +1164,7 @@ fn diagnostic_operation(label: &Option<String>, operation: &str) -> Option<Strin
         .map(|label| format!("({label}).{operation}"))
 }
 
-struct FlutterStyleColor(Color);
+pub(super) struct FlutterStyleColor(pub(super) Color);
 
 impl fmt::Display for FlutterStyleColor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
