@@ -9,14 +9,19 @@
 <script type="module">
 import init, { EditorClipboardProbe } from './browser_editor_clipboard.js';
 await init();
-const probe = new EditorClipboardProbe();
 const canvas = document.getElementById('canvas');
+const probe = new EditorClipboardProbe(canvas);
 let error;
 let copy = 'system-new';
 window.probe = {
   get error() { return error; },
   text: () => { probe.frame(); return probe.text(); },
   reset: () => probe.reset(),
+  setText: text => probe.set_text(text),
+  focus: () => probe.focus_editor(),
+  setBrowserMenuEnabled: enabled => probe.set_browser_menu_enabled(enabled),
+  show: () => probe.show_programmatic_toolbar(),
+  hide: () => probe.hide_programmatic_toolbar(),
   errorCode: () => { probe.frame(); return probe.error_code(); },
   hasPaste: () => { probe.frame(); return probe.has_paste(); },
   choose: value => { copy = value; },

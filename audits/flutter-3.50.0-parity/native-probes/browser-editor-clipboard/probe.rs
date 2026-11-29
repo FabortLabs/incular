@@ -1,11 +1,19 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::RefCell,
+    future::Future,
+    pin::pin,
+    rc::Rc,
+    task::{Context, Poll, Waker},
+};
 
 use incular_config::Constraints;
 use incular_core::{
     Code, InputEvent, KeyboardEvent, KeyboardKey, Modifiers, Offset, PointerDeviceKind,
     PointerPhase, SECONDARY_POINTER_BUTTON, Size,
 };
-use incular_platform::ClipboardError;
+use incular_platform::{
+    BrowserContextMenu, ClipboardError, DomBrowserSelection, DomContextMenuMessenger,
+};
 use incular_runtime::{Runtime, TextShortcutPlatform};
 use incular_text::{SelectionChangedCause, TextEditingController, TextSelection};
 use incular_widgets::{
@@ -20,6 +28,7 @@ mod clipboard;
 #[wasm_bindgen]
 pub struct EditorClipboardProbe {
     runtime: Runtime,
+    browser_menu: BrowserContextMenu<DomContextMenuMessenger>,
     editor: TextEditingController,
     paste: Rc<RefCell<Option<ContextMenuButtonItem>>>,
     paste_error: Rc<RefCell<Option<String>>>,
@@ -28,7 +37,7 @@ pub struct EditorClipboardProbe {
 #[wasm_bindgen]
 impl EditorClipboardProbe {
     #[wasm_bindgen(constructor)]
-    pub fn new() -> Self {
+    pub fn new(canvas: web_sys::Element) -> Self {
         clipboard::install();
         let editor = TextEditingController::with_text("page-old");
         let paste = Rc::new(RefCell::new(None));
@@ -51,6 +60,9 @@ impl EditorClipboardProbe {
         let paste_error = Rc::new(RefCell::new(None));
         let mut this = Self {
             runtime: Runtime::new(widget).unwrap(),
+            browser_menu: BrowserContextMenu::new(DomContextMenuMessenger::new(
+                canvas.clone().into(),
+            )),
             editor,
             paste,
             paste_error: paste_error.clone(),
@@ -61,14 +73,56 @@ impl EditorClipboardProbe {
             }
         });
         this.runtime
+            .set_browser_selection(Box::new(DomBrowserSelection::new(canvas)));
+        this.runtime
             .set_clipboard(Box::new(clipboard::PageClipboard));
         this.runtime
             .set_text_shortcut_platform(TextShortcutPlatform::Windows);
         this.frame();
-        let field = this.runtime.tree().text_field_elements().next().unwrap();
-        assert!(this.runtime.request_text_input_focus_for(field));
-        this.frame();
         this
+    }
+
+    pub fn set_browser_menu_enabled(&mut self, enabled: bool) {
+        fn finish<T>(task: impl Future<Output = T>) -> T {
+            match pin!(task).poll(&mut Context::from_waker(Waker::noop())) {
+                Poll::Ready(value) => value,
+                Poll::Pending => panic!("the DOM channel should reply immediately"),
+            }
+        }
+        if enabled {
+            finish(self.browser_menu.enable_context_menu()).unwrap();
+        } else {
+            finish(self.browser_menu.disable_context_menu()).unwrap();
+        }
+    }
+
+    pub fn focus_editor(&mut self) {
+        let field = self.runtime.tree().text_field_elements().next().unwrap();
+        if self.runtime.focused_element() != Some(field) {
+            assert!(self.runtime.request_text_input_focus_for(field));
+        }
+        self.frame();
+    }
+
+    pub fn set_text(&mut self, text: String) {
+        self.editor.set_text(text);
+        self.editor
+            .set_selection(TextSelection::collapsed(self.editor.text().len()));
+        self.frame();
+    }
+
+    pub fn show_programmatic_toolbar(&mut self) -> bool {
+        let field = self.runtime.tree().text_field_elements().next().unwrap();
+        let shown = self.runtime.show_editable_text_toolbar(field);
+        self.frame();
+        shown
+    }
+
+    pub fn hide_programmatic_toolbar(&mut self) {
+        let field = self.runtime.tree().text_field_elements().next().unwrap();
+        self.runtime.hide_editable_text_toolbar(field, true);
+        self.paste.borrow_mut().take();
+        self.frame();
     }
 
     pub fn frame(&mut self) {

@@ -45,3 +45,17 @@ reads it again. Native synchronous menus continue to inspect their
 normal clipboard directly. The new native control holds multiple
 replies and verifies the same mounted menu and focused editor survive.
 The Chromium reproduction and all 25 focused native tests pass.
+
+## Programmatic toolbar after disabling the browser menu
+
+Pinned `widgets/editable_text_test.dart:2656` ran in Chrome. The old
+native programmatic entry point returned false unconditionally on
+WASM, even after the real browser context-menu toggle was disabled.
+The toolbar now reads ownership from the canvas's DOM selection
+adapter. With the browser menu enabled it leaves that menu alone;
+with it disabled, only the focused editor can open a framework
+toolbar. The mounted Chromium test sees Paste in the empty editor
+and again after adding text, and verifies explicit hide between the
+two. The Chromium probe and 20 adjacent native tests passed.
+This does not change other input routes or certify native browser
+menu contents.

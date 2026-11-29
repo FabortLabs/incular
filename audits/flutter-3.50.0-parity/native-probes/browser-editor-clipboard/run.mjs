@@ -109,6 +109,22 @@ try {
     await until(() => evaluate("probe.hasPaste()"), detail);
   };
 
+  // BrowserContextMenu original: disabling the real DOM menu allows an
+  // In-framework programmatic menu only after acquiring editor focus.
+  await evaluate("probe.setBrowserMenuEnabled(false)");
+  if (await evaluate("probe.show()")) throw Error("an unfocused editor showed a toolbar");
+  await evaluate("probe.focus(); probe.setBrowserMenuEnabled(true)");
+  if (await evaluate("probe.show()")) throw Error("the framework competed with the enabled browser menu");
+  await evaluate("probe.setBrowserMenuEnabled(false); probe.setText(''); probe.choose('system-only')");
+  await click("copyExternal");
+  await until(() => evaluate("probe.clipboard().then(x => x === 'system-only')"), "initial system clipboard write failed");
+  if (!await evaluate("probe.show()")) throw Error("disabling the browser menu did not release programmatic EditableText.showToolbar");
+  await until(() => evaluate("probe.hasPaste()"), "programmatic empty editor toolbar did not offer Paste");
+  await evaluate("probe.hide(); probe.setText('blah')");
+  if (!await evaluate("probe.show()")) throw Error("a populated focused editor could not reopen its toolbar");
+  await until(() => evaluate("probe.hasPaste()"), "populated editor did not offer Clipboard Paste");
+  await evaluate("probe.hide()");
+
   // There has been no Incular copy or native DOM paste in this fresh page.
   await evaluate("probe.reset(); probe.choose('system-only')");
   await click("copyExternal");

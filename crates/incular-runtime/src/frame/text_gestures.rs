@@ -2501,8 +2501,14 @@ impl Runtime {
     }
 
     fn show_focused_editable_text_toolbar(&mut self, field: ElementId) -> bool {
-        // On web the default browser context menu owns this affordance.
-        if cfg!(target_arch = "wasm32") || self.focused != Some(field) {
+        // The browser owns programmatic editor menus by default, but the
+        // canvas can explicitly relinquish that policy through its DOM host.
+        let browser_owns_menu = cfg!(target_arch = "wasm32")
+            && self
+                .browser_selection
+                .as_ref()
+                .is_none_or(|browser| browser.menu_enabled());
+        if browser_owns_menu || self.focused != Some(field) {
             return false;
         }
         let Some(menu) = self.tree.text_field_context_menu(field) else {
