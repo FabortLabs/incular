@@ -9,7 +9,8 @@ use incular_scroll::{
 };
 
 use super::wheel::{
-    ListWheelScrollView, WheelChildLayout, WheelProjection, WheelRowGeometry, hit_wheel_children,
+    ChangeReportingBehavior, ListWheelScrollView, WheelChildLayout, WheelProjection,
+    WheelRowGeometry, hit_wheel_children,
 };
 
 /// Measured children of a signed wheel, in ascending logical index order.
@@ -31,6 +32,13 @@ impl<T> SignedWheelLayout<T> {
     }
 }
 
+#[derive(Default)]
+pub(super) struct SignedWheelSelection {
+    pub(super) behavior: ChangeReportingBehavior,
+    pub(super) callback: Option<Rc<dyn Fn(i64)>>,
+    pub(super) loop_count: Option<usize>,
+}
+
 /// A signed lazy wheel, usable as a headless model or converted to a widget.
 /// A delegate supplies one
 /// contiguous interval around the initial item, and returns `None` just
@@ -46,6 +54,7 @@ pub struct SignedWheelViewport<T> {
     empty: bool,
     first: Option<i64>,
     last: Option<i64>,
+    selection: SignedWheelSelection,
 }
 
 impl<T: Clone> SignedWheelViewport<T> {
@@ -81,11 +90,26 @@ impl<T: Clone> SignedWheelViewport<T> {
     where
         T: 'static,
     {
-        Self::new(initial_item, item_extent, move |index| {
-            (!children.is_empty())
-                .then(|| i128::from(index).rem_euclid(children.len() as i128) as usize)
+        let count = children.len();
+        let mut wheel = Self::new(initial_item, item_extent, move |index| {
+            (count != 0)
+                .then(|| i128::from(index).rem_euclid(count as i128) as usize)
                 .and_then(|index| children.get(index).cloned())
-        })
+        });
+        wheel.selection.loop_count = Some(count);
+        wheel
+    }
+
+    /// Reports selection changes after mounting. Looping delegates report
+    /// the index in the repeated list; the controller still reports the
+    /// signed logical position on the wheel. Initial layout is silent.
+    pub fn set_selection_callback(
+        &mut self,
+        behavior: ChangeReportingBehavior,
+        callback: Option<impl Fn(i64) + 'static>,
+    ) {
+        self.selection.behavior = behavior;
+        self.selection.callback = callback.map(|callback| Rc::new(callback) as Rc<dyn Fn(i64)>);
     }
 
     pub(super) fn with_shared(
@@ -107,6 +131,7 @@ impl<T: Clone> SignedWheelViewport<T> {
             empty: false,
             first: None,
             last: None,
+            selection: SignedWheelSelection::default(),
         }
     }
 
@@ -345,6 +370,7 @@ impl From<SignedWheelViewport<crate::Widget>> for crate::Widget {
             value.physics,
             value.projection,
             value.builder,
+            value.selection,
         )
         .into()
     }

@@ -72,8 +72,40 @@ pub enum ChangeReportingBehavior {
 /// renderer-only viewport retains its existing explicit reporting path.
 #[derive(Default)]
 pub(crate) struct WheelSelectionReporter {
-    last_reported: Option<usize>,
+    last_reported: Option<i128>,
     binding: Option<WheelSelectionBinding>,
+}
+
+#[derive(Clone)]
+enum WheelSelectionCallback {
+    Unsigned(Rc<dyn Fn(usize)>),
+    Signed(Rc<dyn Fn(i64)>, Option<usize>),
+}
+
+impl WheelSelectionCallback {
+    fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Unsigned(a), Self::Unsigned(b)) => Rc::ptr_eq(a, b),
+            (Self::Signed(a, count_a), Self::Signed(b, count_b)) => {
+                count_a == count_b && Rc::ptr_eq(a, b)
+            }
+            _ => false,
+        }
+    }
+
+    fn report(&self, logical: i128) {
+        match self {
+            Self::Unsigned(callback) => callback(logical as usize),
+            Self::Signed(callback, count) => {
+                let displayed = match count {
+                    Some(0) => return,
+                    Some(count) => logical.rem_euclid(*count as i128),
+                    None => logical,
+                };
+                callback(displayed as i64);
+            }
+        }
+    }
 }
 
 struct WheelSelectionBinding {
@@ -81,8 +113,8 @@ struct WheelSelectionBinding {
     trigger: ScrollNotificationType,
     item_extent: f32,
     count: Option<usize>,
-    callback: Rc<dyn Fn(usize)>,
-    last_reported: Rc<Cell<Option<usize>>>,
+    callback: WheelSelectionCallback,
+    last_reported: Rc<Cell<Option<i128>>>,
     _listener: ScrollNotificationSubscription,
 }
 
@@ -92,15 +124,21 @@ impl WheelSelectionReporter {
             ChangeReportingBehavior::OnScrollUpdate => ScrollNotificationType::Update,
             ChangeReportingBehavior::OnScrollEnd => ScrollNotificationType::End,
         };
-        let count = viewport.resolved_child_count();
+        let signed = viewport.signed_builder.is_some();
+        let (count, callback) = if signed {
+            (None, viewport.signed_selection_callback.clone()
+                .map(|callback| WheelSelectionCallback::Signed(callback, viewport.signed_loop_count)))
+        } else {
+            (viewport.resolved_child_count(), viewport.on_selected_item_changed.clone()
+                .map(WheelSelectionCallback::Unsigned))
+        };
         let item_extent = viewport.item_extent;
-        let callback = viewport.on_selected_item_changed.as_ref();
         if self.binding.as_ref().is_some_and(|binding| {
             binding.controller == viewport.controller
                 && binding.trigger == trigger
                 && binding.count == count
                 && binding.item_extent == item_extent
-                && callback.is_some_and(|callback| Rc::ptr_eq(&binding.callback, callback))
+                && callback.as_ref().is_some_and(|callback| binding.callback.same(callback))
         }) {
             return;
         }
@@ -108,23 +146,34 @@ impl WheelSelectionReporter {
             self.last_reported = previous.last_reported.get();
         }
         if self.last_reported.is_none() {
-            self.last_reported = Some(viewport.controller.fixed_initial_item().unwrap_or(0));
+            self.last_reported = Some(if signed {
+                i128::from(viewport.controller.signed_fixed_initial_item().unwrap_or(0))
+            } else {
+                viewport.controller.fixed_initial_item().unwrap_or(0) as i128
+            });
         }
-        let Some(callback) = callback.cloned() else {
-            return;
-        };
+        let Some(callback) = callback else { return; };
         let last_reported = Rc::new(Cell::new(self.last_reported));
         let subscription = viewport.controller.add_viewport_notification_listener({
             let last_reported = last_reported.clone();
             let callback = callback.clone();
             move |notification| {
-                if notification.depth == 0
-                    && notification.kind == trigger
-                    && let Some(index) =
-                        wheel_selected_index(notification.metrics.pixels, item_extent, count)
+                if notification.depth != 0 || notification.kind != trigger {
+                    return false;
+                }
+                let metrics = notification.metrics;
+                let index = if signed {
+                    let pixels = metrics.pixels.clamp(metrics.min_scroll_extent, metrics.max_scroll_extent);
+                    Some(i128::from((f64::from(pixels) / f64::from(item_extent)).round() as i64))
+                } else {
+                    wheel_selected_index(metrics.pixels, item_extent, count).map(|index| index as i128)
+                };
+                // Deduplicate by physical row, not the repeated label of a
+                // looping delegate. Jumping a full turn is a real change.
+                if let Some(index) = index
                     && last_reported.replace(Some(index)) != Some(index)
                 {
-                    callback(index);
+                    callback.report(index);
                 }
                 false
             }
@@ -682,6 +731,8 @@ pub struct ListWheelViewport<T> {
     clip_behavior: Clip,
     delegate: WheelChildDelegate<T>,
     signed_builder: Option<Rc<dyn Fn(i64) -> Option<T>>>,
+    signed_selection_callback: Option<Rc<dyn Fn(i64)>>,
+    signed_loop_count: Option<usize>,
     // Keep descriptor identity (including a missing child) for each visited
     // index. Only the small active layout window has mounted render nodes.
     built_children: HashMap<usize, Option<T>>,
@@ -709,6 +760,8 @@ pub struct WheelViewportConfig<T> {
     hit_test_behavior: crate::HitTestBehavior,
     delegate: WheelChildDelegate<T>,
     signed_builder: Option<Rc<dyn Fn(i64) -> Option<T>>>,
+    signed_selection_callback: Option<Rc<dyn Fn(i64)>>,
+    signed_loop_count: Option<usize>,
     change_reporting_behavior: ChangeReportingBehavior,
     on_selected_item_changed: Option<Rc<dyn Fn(usize)>>,
 }
@@ -746,6 +799,8 @@ impl<T: PartialEq> PartialEq for WheelViewportConfig<T> {
             && self.hit_test_behavior == other.hit_test_behavior
             && wheel_delegate_eq(&self.delegate, &other.delegate)
             && same_rc(&self.signed_builder, &other.signed_builder)
+            && same_rc(&self.signed_selection_callback, &other.signed_selection_callback)
+            && self.signed_loop_count == other.signed_loop_count
             && self.change_reporting_behavior == other.change_reporting_behavior
             && same_rc(
                 &self.on_selected_item_changed,
@@ -824,6 +879,8 @@ impl<T> ListWheelViewport<T> {
             clip_behavior: Clip::None,
             delegate,
             signed_builder: None,
+            signed_selection_callback: None,
+            signed_loop_count: None,
             built_children: HashMap::new(),
             detected_child_count: None,
             change_reporting_behavior: ChangeReportingBehavior::OnScrollUpdate,
@@ -873,6 +930,8 @@ impl<T> ListWheelViewport<T> {
             hit_test_behavior: crate::HitTestBehavior::DeferToChild,
             delegate: self.delegate,
             signed_builder: self.signed_builder,
+            signed_selection_callback: self.signed_selection_callback,
+            signed_loop_count: self.signed_loop_count,
             change_reporting_behavior: self.change_reporting_behavior,
             on_selected_item_changed: self.on_selected_item_changed,
         }
@@ -1318,6 +1377,8 @@ impl<T: Clone> WheelViewportConfig<T> {
             clip_behavior: self.clip_behavior,
             delegate: self.delegate.clone(),
             signed_builder: self.signed_builder.clone(),
+            signed_selection_callback: self.signed_selection_callback.clone(),
+            signed_loop_count: self.signed_loop_count,
             built_children: HashMap::new(),
             detected_child_count: None,
             change_reporting_behavior: self.change_reporting_behavior,
@@ -1387,11 +1448,15 @@ impl<T> ListWheelScrollView<T> {
         physics: ScrollPhysics,
         projection: WheelProjection,
         builder: Rc<dyn Fn(i64) -> Option<T>>,
+        selection: super::signed_wheel::SignedWheelSelection,
     ) -> Self {
         let mut view = Self::new(controller, item_extent, WheelChildDelegate::children(Vec::new()));
         view.viewport.physics = physics;
         view.viewport.projection = projection;
         view.viewport.signed_builder = Some(builder);
+        view.viewport.change_reporting_behavior = selection.behavior;
+        view.viewport.signed_selection_callback = selection.callback;
+        view.viewport.signed_loop_count = selection.loop_count;
         view
     }
 

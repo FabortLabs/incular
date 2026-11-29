@@ -266,3 +266,16 @@ negative slot at (200, 150). Real jumps to +1,000 and -1,000 px
 retain logical items +10 and -10 respectively while centering
 label 0 again. An empty loop mounts no rows and publishes no
 scroll range. Seventeen focused runtime checks passed.
+
+### Authored verification: signed selection callbacks
+
+Pinned `signed_wheel_selection_test.dart` verifies both signed
+touch settlement and wrapped callback indices. For logical jumps
+-1 → 9 → 10 → 10 the looping callback reports [9, 9, 0]; it
+deduplicates the physical row, not merely the repeated label.
+A signed drag starts at -10, reaches -12 without a callback, and
+reports -12 only when the scroll activity ends. Initial layout is
+silent in both cases. The retained wheel shares the existing
+notification binding between unsigned and signed delegates.
+Twenty-eight focused native checks passed; these authored cases
+do not increase the original scenario count.

@@ -214,3 +214,78 @@ fn an_empty_loop_has_no_rows_or_scroll_range() {
         (0., 0., 0.)
     );
 }
+
+#[test]
+fn looping_callback_maps_labels_without_deduplicating_different_turns() {
+    use incular_widgets::ChangeReportingBehavior;
+
+    let mut wheel = SignedWheelViewport::looping(
+        0,
+        100.,
+        (0..10).map(|_| Widget::from(SizedBox::expand())).collect(),
+    );
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    let callbacks = observed.clone();
+    wheel.set_selection_callback(
+        ChangeReportingBehavior::OnScrollUpdate,
+        Some(move |row| callbacks.borrow_mut().push(row)),
+    );
+    let controller = wheel.controller();
+    let mut runtime = Runtime::new(wheel.into()).unwrap();
+    let time = Instant::now();
+    frame(&mut runtime, time);
+    assert!(observed.borrow().is_empty());
+    for (step, row) in [-1, 9, 10, 10].into_iter().enumerate() {
+        let _ = controller.jump_to(row as f32 * 100.);
+        frame(
+            &mut runtime,
+            time + Duration::from_millis(16 * (step as u64 + 1)),
+        );
+        assert_eq!(controller.signed_fixed_selected_item(), Some(row));
+    }
+    assert_eq!(*observed.borrow(), [9, 9, 0]);
+}
+
+#[test]
+fn signed_end_callback_reports_the_item_only_after_the_drag_settles() {
+    use incular_widgets::ChangeReportingBehavior;
+
+    let mut wheel = SignedWheelViewport::new(-10, 100., |_| Some(Widget::from(SizedBox::expand())));
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    let callbacks = observed.clone();
+    wheel.set_selection_callback(
+        ChangeReportingBehavior::OnScrollEnd,
+        Some(move |row| callbacks.borrow_mut().push(row)),
+    );
+    let controller = wheel.controller();
+    let mut runtime = Runtime::new(wheel.into()).unwrap();
+    let start = Instant::now();
+    frame(&mut runtime, start);
+    assert!(observed.borrow().is_empty());
+    let send = |runtime: &mut Runtime, phase, y, millis| {
+        let _ = runtime.handle_raw_pointer_event(RawPointerEvent::new(
+            1,
+            0,
+            PointerDeviceKind::Touch,
+            if phase == PointerPhase::Up {
+                0
+            } else {
+                PRIMARY_POINTER_BUTTON
+            },
+            Offset::new(400., y),
+            phase,
+            start + Duration::from_millis(millis),
+        ));
+    };
+    send(&mut runtime, PointerPhase::Down, 300., 10);
+    send(&mut runtime, PointerPhase::Move, 490., 150);
+    frame(&mut runtime, start + Duration::from_millis(150));
+    assert_eq!(controller.signed_fixed_selected_item(), Some(-12));
+    assert!(observed.borrow().is_empty());
+    send(&mut runtime, PointerPhase::Up, 490., 250);
+    for millis in (250..1500).step_by(16) {
+        frame(&mut runtime, start + Duration::from_millis(millis));
+    }
+    assert!((controller.offset() - (-1200.)).abs() < 1.);
+    assert_eq!(*observed.borrow(), [-12]);
+}
