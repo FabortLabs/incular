@@ -103,3 +103,12 @@ Previously laid-out dirty builders can update using their last
 constraints without laying out the children. Two ordinary Visibility
 matrix controls and the targeted native overlay and LayoutBuilder
 checks passed. Neither hidden path replaces the existing child state.
+
+## Lookup boundaries
+
+Pinned :1600 pairs. An entry built beneath LookupBoundary cannot find
+its enclosing outer Overlay. The native control also mounts an inner
+host on the same side of the boundary and verifies its child receives
+that inner state, not the original outer one. Both focused cases passed.
+This is the optional lookup contract, not Flutter's verbose required
+lookup failure diagnostics.

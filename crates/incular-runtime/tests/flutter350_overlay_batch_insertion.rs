@@ -621,3 +621,39 @@ fn toggling_or_inserting_an_opaque_entry_does_not_rebuild_retained_children() {
         assert_eq!(calls.each_ref().map(|value| value.get()), [1, 1, 1]);
     }
 }
+
+#[test]
+fn lookup_boundary_hides_the_outer_overlay_but_not_a_nearer_host() {
+    use incular_widgets::{Column, LookupBoundary, SizedBox};
+    use std::cell::Cell;
+
+    let root = Overlay::new();
+    let child = Overlay::new();
+    let outer_inside = Rc::new(Cell::new(false));
+    let inner_found = Rc::new(Cell::new(None));
+    let inner = child.insert(OverlayEntry::new(Builder::new({
+        let inner_found = inner_found.clone();
+        move |context| {
+            inner_found.set(
+                Overlay::maybe_of(context)
+                    .and_then(|host| host.entries().first().map(OverlayEntry::id)),
+            );
+            SizedBox::square(10.).into()
+        }
+    })));
+    root.insert(OverlayEntry::new(LookupBoundary::new(Column::new([
+        Widget::from(Builder::new({
+            let outer_inside = outer_inside.clone();
+            move |context| {
+                assert!(Overlay::maybe_of(context).is_none());
+                outer_inside.set(true);
+                SizedBox::square(10.).into()
+            }
+        })),
+        incular_widgets::Expanded::new(child.host()).into(),
+    ]))));
+    let mut runtime = Runtime::new(root.host()).unwrap();
+    frame(&mut runtime);
+    assert!(outer_inside.get());
+    assert_eq!(inner_found.get(), Some(inner));
+}

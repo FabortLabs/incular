@@ -5217,3 +5217,4 @@ packages/flutter/test/widgets/overlay_test.dart	1014	OverlayEntries do not rebui
 packages/flutter/test/widgets/overlay_test.dart	1087	OverlayEntries do not rebuild when opaque entry is added	paired-match	upstream-overlay-entry-ownership.md#covered-entries-that-maintain-state
 packages/flutter/test/widgets/overlay_test.dart	1159	entries below opaque entries are ignored for hit testing	paired-match	upstream-overlay-entry-ownership.md#covered-entries-that-maintain-state
 packages/flutter/test/widgets/overlay_test.dart	1256	Semantics of entries below opaque entries are ignored	paired-match	upstream-overlay-entry-ownership.md#covered-entries-that-maintain-state
+packages/flutter/test/widgets/overlay_test.dart	1600	hides Overlay from Overlay.maybeOf	paired-match	upstream-overlay-entry-ownership.md#lookup-boundaries
