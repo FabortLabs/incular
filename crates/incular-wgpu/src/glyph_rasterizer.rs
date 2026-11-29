@@ -318,3 +318,28 @@ impl RasterFont {
         Some((metrics, bitmap))
     }
 }
+
+#[cfg(test)]
+mod flutter350_hints {
+    use super::*;
+
+    #[test]
+    fn embedded_flutter_test_square_fills_exact_device_rows() {
+        if std::env::var_os("INCULAR_TEST_REQUIRE_FLUTTER_FONT_HINTS").is_none() {
+            return;
+        }
+        let path = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")
+            .expect("provide the pinned embedded FlutterTest face");
+        let bytes = std::fs::read(path).expect("read the embedded FlutterTest face");
+        let font = RasterFont::new(bytes.into(), 0).unwrap();
+        let glyph = font.font.borrow_dependent().charmap().map('a').unwrap();
+        let (metrics, mask) = font
+            .rasterize_indexed(glyph.to_u32() as u16, 42., [0, 0], &FontLocation::default())
+            .unwrap();
+        // The reference's 14px font at device ratio 3 covers 42 full rows,
+        // not 41 full rows bracketed by two half-coverage rows.
+        assert_eq!((metrics.width, metrics.height), (42, 42));
+        assert_eq!((metrics.xmin, metrics.ymin), (0, -10));
+        assert!(mask.iter().all(|&coverage| coverage == 255));
+    }
+}

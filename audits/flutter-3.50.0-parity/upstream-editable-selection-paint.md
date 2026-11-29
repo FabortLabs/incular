@@ -162,3 +162,31 @@ retains its previous measured bounds and 1,007,160 exact editor pixels.
 bash audits/flutter-3.50.0-parity/replay-original-editable-selection-linux.sh height
 bash audits/flutter-3.50.0-parity/replay-original-editable-selection-linux.sh
 ```
+
+### Why the last glyph rows differ
+
+This is mask rasterization, not a selection-layout or glyph-origin drift.
+The pinned FlutterTest generator deliberately includes a vertical
+TrueType program to grid-fit the square's two edges. At 42 physical
+pixels per em the original Flutter image has 42 full-coverage rows.
+The current native mask is 43 rows: 41 full-coverage rows and two
+half-coverage edge rows. The interior colors match.
+
+The font's preparation program expects an integer point size from
+`MPS`; the pinned Rust interpreter returns ppem in 26.6 fixed-point.
+Selecting its complete hinting target for the original font did not
+change the native failure. As an isolated diagnostic, replacing just
+that one instruction in a temporary copy with the integer pixels-per-em
+instruction produced a 42×42 fully covered mask, even with the ordinary
+hinting target. No fixture rewrite, renderer switch, or font-specific
+production workaround was shipped. A complete fix needs a compatible
+interpreter mode before either original golden is counted.
+
+To expose the recorded gap without a full test run, after extracting the
+pinned face with `extract-flutter-test-font.py`:
+
+```sh
+INCULAR_TEST_REQUIRE_FLUTTER_FONT_HINTS=1 INCULAR_FLUTTER_TEST_FONT_PATH=/path/to/FlutterTest.ttf \
+  cargo test --locked --offline -j1 -p incular-wgpu --features vulkan \
+  --lib embedded_flutter_test_square -- --test-threads=1
+```
