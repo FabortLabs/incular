@@ -263,7 +263,8 @@ pub use focus_keyboard::{
 #[doc(hidden)]
 pub use focus_keyboard::RuntimeKeyIntent;
 pub use forms::{
-    AutocompleteFieldViewBuilder, AutocompleteHighlightedOption, AutocompleteOnSelected,
+    AutocompleteAsyncOptionsBuilder, AutocompleteFieldViewBuilder, AutocompleteHighlightedOption,
+    AutocompleteOnSelected,
     AutocompleteOptionsBuilder, AutocompleteOptionsViewBuilder, AutofillGroup, AutovalidateMode,
     CallbackTextInputFormatter,
     FilteringTextInputFormatter, Form, FormController, FormField, FormFieldState, FormState,

@@ -946,6 +946,10 @@ impl<T: Clone + 'static> From<GenericFormField<T>> for Widget {
 
 /// Flutter `AutocompleteOptionsBuilder`: the options for the field's value.
 pub type AutocompleteOptionsBuilder<T> = Rc<dyn Fn(&TextEditingValue) -> Vec<T>>;
+/// An options lookup completed on the UI thread. Errors may be handled by
+/// the caller before completing the source with choices or an empty list.
+pub type AutocompleteAsyncOptionsBuilder<T> =
+    Rc<dyn Fn(&TextEditingValue) -> crate::UiFuture<Vec<T>, std::convert::Infallible>>;
 /// Flutter `AutocompleteOnSelected`: selects an option from the options view.
 pub type AutocompleteOnSelected<T> = Rc<dyn Fn(T)>;
 /// Flutter `AutocompleteOptionsViewBuilder`: builds the options view from the
@@ -993,6 +997,7 @@ pub struct RawAutocomplete<T: Clone + 'static> {
     display_string_for_option: Rc<dyn Fn(&T) -> String>,
     child: Option<Widget>,
     options_builder: Option<AutocompleteOptionsBuilder<T>>,
+    async_options_builder: Option<AutocompleteAsyncOptionsBuilder<T>>,
     options_view_builder: Option<AutocompleteOptionsViewBuilder<T>>,
     options_view_open_direction: OptionsViewOpenDirection,
     field_view_builder: Option<AutocompleteFieldViewBuilder>,
@@ -1015,6 +1020,7 @@ impl<T: Clone + 'static> RawAutocomplete<T> {
             display_string_for_option: Rc::new(display_string_for_option),
             child: None,
             options_builder: None,
+            async_options_builder: None,
             options_view_builder: None,
             options_view_open_direction: OptionsViewOpenDirection::default(),
             field_view_builder: None,
@@ -1041,6 +1047,20 @@ impl<T: Clone + 'static> RawAutocomplete<T> {
         builder: impl Fn(&TextEditingValue) -> Vec<T> + 'static,
     ) -> Self {
         self.options_builder = Some(Rc::new(builder));
+        self.async_options_builder = None;
+        self
+    }
+
+    /// Supplies a UI future for each text query. An older result cannot
+    /// replace the current query's options, even if it finishes later.
+    #[must_use]
+    pub fn async_options_builder(
+        mut self,
+        builder: impl Fn(&TextEditingValue) -> crate::UiFuture<Vec<T>, std::convert::Infallible>
+            + 'static,
+    ) -> Self {
+        self.options_builder = None;
+        self.async_options_builder = Some(Rc::new(builder));
         self
     }
 
@@ -1143,6 +1163,8 @@ struct RawAutocompleteState<T> {
     controller: TextEditingController,
     focus_node: crate::FocusNode,
     options: RefCell<Rc<[T]>>,
+    pending_options: RefCell<Option<crate::UiFuture<Vec<T>, std::convert::Infallible>>>,
+    async_initial_revision: Cell<Option<u64>>,
     /// `_lastFieldText`: options are rebuilt only when the text changes.
     last_text: RefCell<Option<String>>,
     had_focus: Cell<bool>,
@@ -1207,18 +1229,46 @@ impl<T: Clone + 'static> RawAutocompleteState<T> {
         let focused = focus.has_focus();
         let text_changed = controller
             .with_value(|value| self.last_text.borrow().as_deref() != Some(value.text.as_str()));
-        if text_changed && !self.selecting.get() {
+        let initial_async_unchanged = if config.async_options_builder.is_some()
+            && !focused
+            && self.last_text.borrow().is_none()
+        {
+            // An untouched, unfocused editor hasn't issued its first
+            // asynchronous lookup. Actual edits or focus can start one.
+            let current = controller.editing_revision();
+            let initial = self.async_initial_revision.get().unwrap_or_else(|| {
+                self.async_initial_revision.set(Some(current));
+                current
+            });
+            current == initial
+        } else {
+            false
+        };
+        if text_changed && !self.selecting.get() && !initial_async_unchanged {
             let value = controller.value();
             *self.last_text.borrow_mut() = Some(value.text.clone());
-            *self.options.borrow_mut() = config.build_options(&value);
-            // Building already rebuilds: no revision bump here.
-            let count = self.options.borrow().len();
-            self.highlighted
-                .set(self.highlighted.get().min(count.saturating_sub(1)));
-            self.showing.set(self.can_show(focus));
-        } else if text_changed {
+            if let Some(builder) = &config.async_options_builder {
+                // A retained builder observes exactly one future. Old
+                // completions cannot mutate the state or replace its query.
+                self.pending_options.replace(Some(builder(&value)));
+            } else {
+                self.pending_options.take();
+                self.install_options(config.build_options(&value), focus);
+            }
+        } else if text_changed && self.selecting.get() {
             let value = controller.value();
             *self.last_text.borrow_mut() = Some(value.text);
+        }
+        if config.async_options_builder.is_some() {
+            let outcome = self
+                .pending_options
+                .borrow()
+                .as_ref()
+                .and_then(crate::UiFuture::outcome);
+            if let Some(Ok(options)) = outcome {
+                self.pending_options.take();
+                self.install_options(options.into(), focus);
+            }
         }
         if self.had_focus.replace(focused) != focused {
             // Gaining focus can open the options view; losing it closes it.
@@ -1226,9 +1276,19 @@ impl<T: Clone + 'static> RawAutocompleteState<T> {
         }
     }
 
+    fn install_options(&self, options: Rc<[T]>, focus: &crate::FocusNode) {
+        let count = options.len();
+        self.options.replace(options);
+        self.highlighted
+            .set(self.highlighted.get().min(count.saturating_sub(1)));
+        // Called while building; no separate revision bump is needed.
+        self.showing.set(self.can_show(focus));
+    }
+
     /// `_select`.
     fn select(&self, config: &RawAutocomplete<T>, controller: &TextEditingController, option: T) {
         self.selecting.set(true);
+        self.pending_options.take();
         let text = config.display_string(&option);
         // The listener skips this change while `_selecting`: the options
         // stay and the view does not reopen.
@@ -1299,6 +1359,8 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                     }),
                     focus_node: config.focus_node.clone().unwrap_or_default(),
                     options: RefCell::new(Rc::from([])),
+                    pending_options: RefCell::new(None),
+                    async_initial_revision: Cell::new(None),
                     last_text: RefCell::new(None),
                     had_focus: Cell::new(false),
                     highlighted: Cell::new(0),

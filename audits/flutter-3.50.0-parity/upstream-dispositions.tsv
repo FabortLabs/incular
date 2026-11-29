@@ -5611,3 +5611,8 @@ packages/flutter/test/widgets/autocomplete_test.dart	3711	Options view is constr
 packages/flutter/test/widgets/autocomplete_test.dart	3776	Options view is constrained by MediaQuery top padding	paired-match	upstream-raw-autocomplete.md#placement-safe-areas-and-retained-width
 packages/flutter/test/widgets/autocomplete_test.dart	1433	initialValue sets initial text field value	paired-match	upstream-raw-autocomplete.md#initial-editing-value
 packages/flutter/test/widgets/autocomplete_test.dart	1502	initialValue cannot be defined if TextEditingController is defined	paired-match	upstream-raw-autocomplete.md#initial-editing-value
+packages/flutter/test/widgets/autocomplete_test.dart	1543	support asynchronous options builder	paired-match	upstream-raw-autocomplete.md#asynchronous-queries-and-stale-results
+packages/flutter/test/widgets/autocomplete_test.dart	2996	can prevent older optionsBuilder results from replacing the new ones	paired-match	upstream-raw-autocomplete.md#asynchronous-queries-and-stale-results
+packages/flutter/test/widgets/autocomplete_test.dart	3074	updates result only from the last call made to optionsBuilder	paired-match	upstream-raw-autocomplete.md#asynchronous-queries-and-stale-results
+packages/flutter/test/widgets/autocomplete_test.dart	3161	update options view when field input changes return to the starting keyword	paired-match	upstream-raw-autocomplete.md#asynchronous-queries-and-stale-results
+packages/flutter/test/widgets/autocomplete_test.dart	3650	does not crash when disposed during async optionsBuilder	paired-match	upstream-raw-autocomplete.md#asynchronous-queries-and-stale-results

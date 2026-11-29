@@ -76,3 +76,26 @@ live text, selection, and focus when a later configuration changes the
 seed. The ordinary undecorated, unseeded editor starts with an unset
 selection while unfocused. These controls verify retained state rather
 than only reading back builder parameters.
+
+## Asynchronous queries and stale results
+
+All five pinned async registrations passed (:1543, :2996, :3074,
+:3161, :3650). The native RawAutocomplete accepts a UI future while
+retaining its synchronous builder. Mounted tests control completion
+order rather than sleeping: a delayed query renders no options until
+completion; an already complete follow-up changes the rendered
+options in the next frame. A slow older query cannot replace a
+newer one, and neither of two earlier completions can publish while
+the latest query is still waiting.
+
+Returning to "ele" after dismissing the popup and entering "eleo"
+reopens the options only when the new "ele" call finishes. Removing
+the editor before a completion leaves the replacement mounted
+without invoking the old options view. An authored native control
+also moves the caret during a pending query: the text result still
+arrives and the caret keeps its new selection. The retained view
+observes only the current future, so old completions cannot write
+to the widget or retain it after removal.
+
+Six native async tests and 18 adjacent native focus and geometry
+tests passed. The library check passed with no default features.

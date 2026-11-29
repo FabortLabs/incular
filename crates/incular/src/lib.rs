@@ -306,7 +306,7 @@ pub mod prelude {
         AnimatedRemovedItemBuilder, AnimatedRotation, AnimatedScale, AnimatedSize, AnimatedSlide,
         AnimatedSwitcher, AnimatedTransitionBuilder, AnnotatedRegion, ApplicationBootstrapHost,
         ApplicationBootstrapOptions, ApplicationBootstrapSpec, AspectRatio, AsyncSnapshot, AsyncSnapshotDataError,
-        AsyncWidgetBuilder, AutocompleteHighlightedOption, AutofillContextAction, AutofillGroup,
+        AsyncWidgetBuilder, AutocompleteAsyncOptionsBuilder, AutocompleteHighlightedOption, AutofillContextAction, AutofillGroup,
         AutomaticKeepAlive, AutomaticKeepAliveClient, AutomaticKeepAliveClientController,
         AutovalidateMode, AuxiliaryViewError, AuxiliaryViewHandle, AuxiliaryViewHost,
         AuxiliaryViewOutcome, AuxiliaryViewRequest, BackButtonDispatcher, BackButtonListener,
