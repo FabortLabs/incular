@@ -5212,3 +5212,4 @@ packages/flutter/test/widgets/overlay_test.dart	715	rearrange below	partial-matc
 packages/flutter/test/widgets/overlay_test.dart	916	OverlayState.maybeOf() works when an Overlay does and doesn't exist	paired-match	upstream-overlay-entry-ownership.md#mounted-lookup-and-default-clip
 packages/flutter/test/widgets/overlay_test.dart	1381	Overlay always applies clip	paired-match	upstream-overlay-entry-ownership.md#mounted-lookup-and-default-clip
 packages/flutter/test/widgets/overlay_test.dart	1330	Overlay can set and update clipBehavior	paired-match	upstream-overlay-entry-ownership.md#retained-clip-updates
+packages/flutter/test/widgets/overlay_test.dart	965	OverlayEntry.opaque can be changed when OverlayEntry is not part of an Overlay (yet)	paired-match	upstream-overlay-entry-ownership.md#opaque-entries-and-non-retained-content

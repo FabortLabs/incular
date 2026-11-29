@@ -77,3 +77,14 @@ bounds for all active modes. The submitted paint commands use the
 specified hard, antialiased, or isolated coverage, and None emits
 no clip. The pinned original and all four focused native overlay
 tests passed.
+
+## Opaque entries and non-retained content
+
+Pinned :965 pairs. An entry starts non-opaque and can be marked opaque
+while detached without affecting any host. Once inserted, it removes
+lower, non-retained entries from the mounted tree. The native test
+checks actual paint and pointer input as well as element absence. A
+tap outside a small opaque entry does not fall through to the removed
+base. Clearing opacity through a retained entry handle reveals the
+base and remounts it with a new element identity. All five mounted
+and four native ownership checks passed.

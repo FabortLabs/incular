@@ -1,7 +1,7 @@
 use incular_core::reactivity::DependencySource;
 use incular_core::time::Instant;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     rc::{Rc, Weak},
     time::Duration,
 };
@@ -696,11 +696,16 @@ impl OverlayEntryId {
     }
 }
 
-type OverlayEntries = RefCell<Vec<OverlayEntry>>;
+#[derive(Default)]
+struct OverlayStore {
+    entries: RefCell<Vec<OverlayEntry>>,
+    changes: DependencySource,
+}
 
 struct OverlayEntryIdentity {
     id: OverlayEntryId,
-    owner: RefCell<Weak<OverlayEntries>>,
+    owner: RefCell<Weak<OverlayStore>>,
+    opaque: Cell<bool>,
 }
 
 impl OverlayEntryIdentity {
@@ -708,10 +713,11 @@ impl OverlayEntryIdentity {
         Rc::new(Self {
             id: OverlayEntryId::next(),
             owner: RefCell::default(),
+            opaque: Cell::new(false),
         })
     }
 
-    fn validate_owner(&self, target: &Rc<OverlayEntries>) -> Result<(), OverlayInsertError> {
+    fn validate_owner(&self, target: &Rc<OverlayStore>) -> Result<(), OverlayInsertError> {
         if let Some(current) = self.owner.borrow().upgrade() {
             return Err(if Rc::ptr_eq(&current, target) {
                 OverlayInsertError::AlreadyInTarget
@@ -722,11 +728,11 @@ impl OverlayEntryIdentity {
         Ok(())
     }
 
-    fn attach(&self, target: &Rc<OverlayEntries>) {
+    fn attach(&self, target: &Rc<OverlayStore>) {
         *self.owner.borrow_mut() = Rc::downgrade(target);
     }
 
-    fn claim(&self, target: &Rc<OverlayEntries>) -> Result<(), OverlayInsertError> {
+    fn claim(&self, target: &Rc<OverlayStore>) -> Result<(), OverlayInsertError> {
         self.validate_owner(target)?;
         self.attach(target);
         Ok(())
@@ -799,6 +805,23 @@ impl OverlayEntry {
     pub fn id(&self) -> OverlayEntryId {
         self.identity.id
     }
+    /// Whether this entry obscures the entries behind it in a mounted host.
+    #[must_use]
+    pub fn is_opaque(&self) -> bool {
+        self.identity.opaque.get()
+    }
+
+    /// Sets occlusion for this entry and all its handles. This is also safe
+    /// before insertion; a change only notifies a live owning overlay.
+    pub fn set_opaque(&self, opaque: bool) {
+        if self.identity.opaque.replace(opaque) != opaque {
+            let owner = self.identity.owner.borrow().upgrade();
+            if let Some(owner) = owner {
+                owner.changes.notify();
+            }
+        }
+    }
+
     #[must_use]
     pub fn modal(mut self, barrier: ModalBarrier) -> Self {
         self.barrier = Some(barrier);
@@ -878,8 +901,7 @@ impl BottomSheet {
 /// its overlay for a rebuild).
 #[derive(Clone, Default)]
 pub struct Overlay {
-    entries: Rc<OverlayEntries>,
-    changes: DependencySource,
+    store: Rc<OverlayStore>,
 }
 impl Overlay {
     #[must_use]
@@ -900,7 +922,12 @@ impl Overlay {
 
         let overlay = self.clone();
         let content = Builder::new(move |_| {
-            let entries = overlay.entries().into_iter().map(|entry| {
+            let visible = overlay.entries();
+            let first = visible
+                .iter()
+                .rposition(OverlayEntry::is_opaque)
+                .unwrap_or_default();
+            let entries = visible.into_iter().skip(first).map(|entry| {
                 let id = entry.id();
                 let children = if let Some(barrier) = entry.barrier {
                     let owner = overlay.clone();
@@ -955,10 +982,10 @@ impl Overlay {
     /// Appends a detached entry. A rejected insertion changes neither
     /// collection and does not notify either collection's dependents.
     pub fn try_insert(&self, entry: OverlayEntry) -> Result<OverlayEntryId, OverlayInsertError> {
-        entry.identity.claim(&self.entries)?;
+        entry.identity.claim(&self.store)?;
         let id = entry.id();
-        self.entries.borrow_mut().push(entry);
-        self.changes.notify();
+        self.store.entries.borrow_mut().push(entry);
+        self.store.changes.notify();
         Ok(id)
     }
 
@@ -1006,18 +1033,18 @@ impl Overlay {
         entry: OverlayEntry,
         offset: usize,
     ) -> Result<Option<OverlayEntryId>, OverlayInsertError> {
-        let mut entries = self.entries.borrow_mut();
+        let mut entries = self.store.entries.borrow_mut();
         let Some(index) = entries
             .iter()
             .position(|candidate| candidate.id() == anchor)
         else {
             return Ok(None);
         };
-        entry.identity.claim(&self.entries)?;
+        entry.identity.claim(&self.store)?;
         let id = entry.id();
         entries.insert(index + offset, entry);
         drop(entries);
-        self.changes.notify();
+        self.store.changes.notify();
         Ok(Some(id))
     }
     /// Inserts the group in its iterator order at `position`, without
@@ -1031,7 +1058,7 @@ impl Overlay {
         use std::collections::HashSet;
 
         let incoming: Vec<_> = entries.into_iter().collect();
-        let mut existing = self.entries.borrow_mut();
+        let mut existing = self.store.entries.borrow_mut();
         let index = position
             .index(&existing)
             .ok_or(OverlayInsertError::MissingAnchor)?;
@@ -1040,17 +1067,17 @@ impl Overlay {
         }
         let mut seen = HashSet::with_capacity(incoming.len());
         for entry in &incoming {
-            entry.identity.validate_owner(&self.entries)?;
+            entry.identity.validate_owner(&self.store)?;
             if !seen.insert(entry.id()) {
                 return Err(OverlayInsertError::DuplicateInBatch);
             }
         }
         for entry in &incoming {
-            entry.identity.attach(&self.entries);
+            entry.identity.attach(&self.store);
         }
         existing.splice(index..index, incoming);
         drop(existing);
-        self.changes.notify();
+        self.store.changes.notify();
         Ok(())
     }
 
@@ -1069,7 +1096,7 @@ impl Overlay {
         use std::collections::HashMap;
 
         let mut requested: Vec<_> = requested.into_iter().collect();
-        let mut existing = self.entries.borrow_mut();
+        let mut existing = self.store.entries.borrow_mut();
         if let OverlayInsertPosition::Above(anchor) | OverlayInsertPosition::Below(anchor) =
             untouched_position
             && !existing.iter().any(|entry| entry.id() == anchor)
@@ -1087,7 +1114,7 @@ impl Overlay {
             if requested_positions.insert(entry.id(), position).is_some() {
                 return Err(OverlayInsertError::DuplicateInBatch);
             }
-            match entry.identity.validate_owner(&self.entries) {
+            match entry.identity.validate_owner(&self.store) {
                 Ok(()) | Err(OverlayInsertError::AlreadyInTarget) => {}
                 Err(error) => return Err(error),
             }
@@ -1114,12 +1141,12 @@ impl Overlay {
             }
         }
         for entry in &requested {
-            entry.identity.attach(&self.entries);
+            entry.identity.attach(&self.store);
         }
         requested.splice(index..index, untouched);
         *existing = requested;
         drop(existing);
-        self.changes.notify();
+        self.store.changes.notify();
         // Discarded declarations can contain user-owned callbacks with
         // a destructor that reads or mutates this overlay.
         drop(redundant);
@@ -1129,12 +1156,12 @@ impl Overlay {
     /// Flutter `OverlayEntry.remove`: removes the entry with `id`, wherever
     /// it sits, and leaves the others in place. Returns the removed entry.
     pub fn remove(&self, id: OverlayEntryId) -> Option<OverlayEntry> {
-        let mut entries = self.entries.borrow_mut();
+        let mut entries = self.store.entries.borrow_mut();
         let index = entries.iter().position(|entry| entry.id() == id)?;
         let removed = entries.remove(index);
         removed.identity.release();
         drop(entries);
-        self.changes.notify();
+        self.store.changes.notify();
         Some(removed)
     }
     pub fn show_dialog(&self, dialog: Dialog) {
@@ -1144,10 +1171,10 @@ impl Overlay {
         self.insert(sheet.into_entry());
     }
     pub fn remove_top(&self) -> Option<OverlayEntry> {
-        let removed = self.entries.borrow_mut().pop();
+        let removed = self.store.entries.borrow_mut().pop();
         if let Some(entry) = &removed {
             entry.identity.release();
-            self.changes.notify();
+            self.store.changes.notify();
         }
         removed
     }
@@ -1155,6 +1182,7 @@ impl Overlay {
     /// Removes the top entry only when it has a dismissible barrier.
     pub fn dismiss_top(&self) -> Option<OverlayEntry> {
         let dismissible = self
+            .store
             .entries
             .borrow()
             .last()
@@ -1166,8 +1194,9 @@ impl Overlay {
     /// before it reaches the route underneath it.
     #[must_use]
     pub fn blocks_background_input(&self) -> bool {
-        self.changes.track();
-        self.entries
+        self.store.changes.track();
+        self.store
+            .entries
             .borrow()
             .iter()
             .rev()
@@ -1175,7 +1204,7 @@ impl Overlay {
     }
     #[must_use]
     pub fn entries(&self) -> Vec<OverlayEntry> {
-        self.changes.track();
-        self.entries.borrow().clone()
+        self.store.changes.track();
+        self.store.entries.borrow().clone()
     }
 }

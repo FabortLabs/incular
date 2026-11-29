@@ -314,3 +314,69 @@ fn a_retained_overlay_host_updates_all_clip_modes_and_its_approximate_clip() {
         assert_eq!(actual, coverage.map(|mode| (hull, mode)));
     }
 }
+
+#[test]
+fn an_entry_marked_opaque_while_detached_unmounts_covered_nonretained_entries() {
+    use incular_widgets::Positioned;
+
+    let overlay = Overlay::new();
+    let taps = Rc::new(RefCell::new(Vec::new()));
+    overlay.insert(entry("base", BASE, &taps));
+    let mut runtime = Runtime::new(overlay.host()).unwrap();
+    assert_eq!(frame(&mut runtime), [BASE]);
+    let base_key = Key::from("base");
+    let original = runtime.tree().element_with_key(&base_key).unwrap();
+    let top = OverlayEntry::new(
+        Positioned::new(entry("opaque top", NEW1, &taps).child)
+            .left(10.)
+            .top(10.)
+            .width(40.)
+            .height(40.),
+    );
+    assert!(!top.is_opaque());
+    top.set_opaque(true);
+    assert!(top.is_opaque());
+    assert_eq!(
+        frame(&mut runtime),
+        [BASE],
+        "detached setter did not mutate the host"
+    );
+    overlay.insert(top.clone());
+    assert_eq!(frame(&mut runtime), [NEW1]);
+    assert!(runtime.tree().element_with_key(&base_key).is_none());
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&Key::from("opaque top"))
+            .is_some()
+    );
+
+    let press = |runtime: &mut Runtime, point: Offset| {
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let _ = runtime.handle_input(InputEvent::PointerWithId {
+                pointer: 1,
+                phase,
+                position: point,
+            });
+        }
+    };
+    press(&mut runtime, Offset::new(75., 75.));
+    assert!(
+        taps.borrow().is_empty(),
+        "no tap reaches content below the opaque entry"
+    );
+    press(&mut runtime, Offset::new(20., 20.));
+    assert_eq!(&*taps.borrow(), &["opaque top"]);
+
+    // Clones share the attached flag. Revealing a non-retained previous
+    // entry creates a new mount under the same descriptor.
+    top.set_opaque(false);
+    assert!(!overlay.entries().last().unwrap().is_opaque());
+    assert_eq!(frame(&mut runtime), [BASE, NEW1]);
+    assert_ne!(
+        runtime.tree().element_with_key(&base_key).unwrap(),
+        original
+    );
+    press(&mut runtime, Offset::new(75., 75.));
+    assert_eq!(&*taps.borrow(), &["opaque top", "base"]);
+}
