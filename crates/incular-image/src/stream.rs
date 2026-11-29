@@ -242,6 +242,7 @@ impl ImageStream {
             stream: stream.clone(),
             queue: RefCell::new(VecDeque::new()),
             publishing: Cell::new(false),
+            terminal_failure: Cell::new(false),
         }));
         (stream, publisher)
     }
@@ -577,15 +578,11 @@ impl ImageStream {
             .map_or_else(|| self.cell.completed.get(), |source| source.is_completed())
     }
 
-    fn set(&self, state: ImageLoadState) -> bool {
-        if self.cell.completed.get() || self.cell.source.borrow().is_some() {
-            return false;
-        }
-        let chunk = match &state {
-            ImageLoadState::Loading(event) => *event,
-            _ => None,
-        };
-        let unhandled = match &state {
+    fn unhandled_error_report(
+        &self,
+        state: &ImageLoadState,
+    ) -> Option<(Rc<dyn Fn(ImageError)>, ImageError)> {
+        match state {
             ImageLoadState::Failed(error) => self
                 .cell
                 .unhandled_errors
@@ -594,7 +591,18 @@ impl ImageStream {
                 .and_then(|policy| policy.reporter.borrow().clone())
                 .map(|report| (report, error.clone())),
             _ => None,
+        }
+    }
+
+    fn set(&self, state: ImageLoadState) -> bool {
+        if self.cell.completed.get() || self.cell.source.borrow().is_some() {
+            return false;
+        }
+        let chunk = match &state {
+            ImageLoadState::Loading(event) => *event,
+            _ => None,
         };
+        let unhandled = self.unhandled_error_report(&state);
         let completes = !matches!(state, ImageLoadState::Loading(_));
         *self.cell.state.borrow_mut() = state;
         self.cell.completed.set(completes);
@@ -786,10 +794,16 @@ fn abandoned_image_load() -> ImageError {
     ImageError::Io("image loader disconnected before delivering a result".into())
 }
 
+enum FramePublication {
+    Frame(ImageHandle),
+    RecoverableError(ImageError),
+}
+
 struct FramePublisherState {
     stream: ImageStream,
-    queue: RefCell<VecDeque<ImageHandle>>,
+    queue: RefCell<VecDeque<FramePublication>>,
     publishing: Cell<bool>,
+    terminal_failure: Cell<bool>,
 }
 
 /// Source of a provider's decoded frames. Repeating a clone of the
@@ -802,23 +816,56 @@ impl ImageFramePublisher {
     /// current one, so all first-frame callbacks see the same initial frame.
     pub fn publish(&self, image: ImageHandle) -> bool {
         let state = &*self.0;
-        {
-            let mut queue = state.queue.borrow_mut();
-            let duplicate = queue.back().map_or_else(
-                || match &*state.stream.cell.state.borrow() {
-                    ImageLoadState::Ready(current) => current == &image,
-                    ImageLoadState::Failed(_) => true,
-                    ImageLoadState::Loading(_) => false,
-                },
-                |queued| queued == &image,
-            );
-            if duplicate {
-                return false;
-            }
-            queue.push_back(image);
+        if state.terminal_failure.get() {
+            return false;
         }
+        let duplicate = match state.queue.borrow().back() {
+            Some(FramePublication::Frame(queued)) => queued == &image,
+            Some(FramePublication::RecoverableError(_)) => false,
+            None => matches!(
+                &*state.stream.cell.state.borrow(),
+                ImageLoadState::Ready(current) if current == &image
+            ),
+        };
+        if duplicate {
+            return false;
+        }
+        self.enqueue(FramePublication::Frame(image));
+        true
+    }
+
+    /// Reports download progress independently of published frames. Once a
+    /// frame is ready, its pixels remain ready while chunk listeners are
+    /// notified; readers that only watch frames are not invalidated.
+    pub fn report_chunk(&self, chunk: ImageChunkEvent) -> bool {
+        let state = &*self.0;
+        if state.terminal_failure.get() {
+            return false;
+        }
+        if state.stream.cell.completed.get() {
+            state.stream.cell.deliver_chunk(chunk);
+            true
+        } else {
+            state.stream.set(ImageLoadState::Loading(Some(chunk)))
+        }
+    }
+
+    /// Reports an error to current receivers without closing a frame sequence.
+    /// A later frame clears the error. First-outcome listeners remain
+    /// one-shot; continuing widgets observe the stream state instead.
+    pub fn publish_recoverable_error(&self, error: ImageError) -> bool {
+        if self.0.terminal_failure.get() {
+            return false;
+        }
+        self.enqueue(FramePublication::RecoverableError(error));
+        true
+    }
+
+    fn enqueue(&self, event: FramePublication) {
+        let state = &*self.0;
+        state.queue.borrow_mut().push_back(event);
         if state.publishing.replace(true) {
-            return true;
+            return;
         }
         struct PublishGuard<'a>(&'a FramePublisherState);
         impl Drop for PublishGuard<'_> {
@@ -830,23 +877,34 @@ impl ImageFramePublisher {
         }
         let _guard = PublishGuard(state);
         loop {
-            let frame = state.queue.borrow_mut().pop_front();
-            let Some(frame) = frame else { break };
+            let event = state.queue.borrow_mut().pop_front();
+            let Some(event) = event else { break };
+            let outcome = match event {
+                FramePublication::Frame(frame) => ImageLoadState::Ready(frame),
+                FramePublication::RecoverableError(error) => ImageLoadState::Failed(error),
+            };
             if state.stream.cell.completed.get() {
-                *state.stream.cell.state.borrow_mut() = ImageLoadState::Ready(frame);
+                let unhandled = state.stream.unhandled_error_report(&outcome);
+                *state.stream.cell.state.borrow_mut() = outcome;
                 state.stream.cell.changes.notify();
                 if let Some(changes) = state.stream.cell.frame_changes.get() {
                     changes.notify();
                 }
+                if let Some((report, error)) = unhandled {
+                    report(error);
+                }
             } else {
-                state.stream.set(ImageLoadState::Ready(frame));
+                state.stream.set(outcome);
             }
         }
-        true
     }
 
-    /// Fails a sequence that has not published its first frame yet.
+    /// Permanently fails a sequence that has not published its first outcome.
     pub fn fail_before_first_frame(&self, error: ImageError) -> bool {
+        if self.0.stream.is_completed() {
+            return false;
+        }
+        self.0.terminal_failure.set(true);
         self.0.stream.set(ImageLoadState::Failed(error))
     }
 }

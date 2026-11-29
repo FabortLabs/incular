@@ -5644,7 +5644,11 @@ packages/flutter/test/widgets/image_test.dart	148	Verify Image doesn't reset its
 packages/flutter/test/widgets/image_test.dart	184	Verify Image resets its RenderImage when changing providers if it has a key	paired-match	upstream-image-provider-swap-and-empty-layout.md
 packages/flutter/test/widgets/image_test.dart	213	Verify Image doesn't reset its RenderImage when changing providers if it has gaplessPlayback set	paired-match	upstream-image-provider-swap-and-empty-layout.md
 packages/flutter/test/widgets/image_test.dart	2082	Image invokes loadingBuilder on chunk event notification	paired-match	upstream-image-loading-builder.md
-packages/flutter/test/widgets/image_test.dart	2137	Image doesn't rebuild on chunk events if loadingBuilder is null	partial-match	upstream-image-loading-builder.md
+packages/flutter/test/widgets/image_test.dart	2137	Image doesn't rebuild on chunk events if loadingBuilder is null	paired-match	upstream-image-stream-recovery.md#accepted-late-chunks-do-not-wake-a-frame-only-image
 packages/flutter/test/widgets/image_test.dart	2162	Image chains the results of frameBuilder and loadingBuilder	paired-match	upstream-image-loading-builder.md
 packages/flutter/test/widgets/image_test.dart	2197	Image state handles loadingBuilder update from null to non-null	paired-match	upstream-image-loading-builder.md
 packages/flutter/test/widgets/image_test.dart	2233	Image state handles loadingBuilder update from non-null to null	paired-match	upstream-image-loading-builder.md
+packages/flutter/test/widgets/image_test.dart	2579	errorBuilder - fails on key	reference-ran-incular-open	upstream-image-stream-recovery.md
+packages/flutter/test/widgets/image_test.dart	2599	errorBuilder - fails on load	reference-ran-incular-open	upstream-image-stream-recovery.md
+packages/flutter/test/widgets/image_test.dart	2619	no errorBuilder - failure reported to FlutterError	reference-ran-incular-open	upstream-image-stream-recovery.md
+packages/flutter/test/widgets/image_test.dart	2806	Load a good image after a bad image was loaded should not call errorBuilder	paired-match	upstream-image-stream-recovery.md

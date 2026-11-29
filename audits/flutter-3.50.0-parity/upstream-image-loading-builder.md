@@ -17,11 +17,10 @@ wrapper remains inside the loading builder's wrapper. Real progress at
 10 and 30 bytes replaces the pending image with a placeholder, and the
 completed decoded handle replaces that placeholder.
 
-The reference at :2137 also delivers a chunk after its first decoded
-frame. The one-shot native completer rejects that late chunk rather
-than delivering it to an otherwise-ready stream, so :2137 is partial.
-The pending no-builder path, the two toggles and their subscription
-lifetime, and the complete-draw path are verified independently.
+The initial check of :2137 used a native one-shot completer, which
+rejects a late chunk after the first decoded frame. The later
+[frame-sequence comparison](upstream-image-stream-recovery.md#accepted-late-chunks-do-not-wake-a-frame-only-image)
+adds an accepted late report and completes this comparison.
 
 Forty-eight focused native tests passed (runtime loading builders,
 animated providers, asynchronous decoration images, widget-provider

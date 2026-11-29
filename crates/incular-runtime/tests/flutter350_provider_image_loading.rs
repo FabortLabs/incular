@@ -135,19 +135,35 @@ fn each_chunk_schedules_a_frame_and_the_loaded_frame_replaces_progress() {
 
 #[test]
 fn chunks_do_not_schedule_frames_when_no_loading_builder_is_registered() {
-    let (source, completer) = feed();
+    let (stream, publisher) = ImageStream::frame_sequence();
+    let source = Feed {
+        stream,
+        resolves: Rc::default(),
+    };
     let mut runtime = Runtime::new(scene(&source, GlobalKey::new(), None)).unwrap();
     assert!(!has_image(&frame(&mut runtime)));
     assert!(!runtime.frame_requested());
     assert!(!source.stream.has_chunk_listeners());
 
-    assert!(completer.report_chunk(chunk(10)));
+    assert!(publisher.report_chunk(chunk(10)));
     assert!(!runtime.frame_requested());
-    complete(&completer);
+    assert!(publisher.publish(ImageHandle::from_rgba8(10, 10, vec![255; 400]).unwrap()));
     assert!(runtime.frame_requested());
     assert!(has_image(&frame(&mut runtime)));
-    assert!(!completer.report_chunk(chunk(10)));
+
+    let received = Rc::new(RefCell::new(Vec::new()));
+    let _observer = source.stream.listen_chunks({
+        let received = received.clone();
+        move |event| received.borrow_mut().push(event)
+    });
+    assert!(publisher.report_chunk(chunk(10)));
+    assert_eq!(
+        *received.borrow(),
+        [chunk(10)],
+        "the late event actually reached the stream"
+    );
     assert!(!runtime.frame_requested());
+    assert!(has_image(&frame(&mut runtime)));
 }
 
 #[test]
@@ -243,4 +259,65 @@ fn adding_a_loading_builder_enables_new_progress_on_the_same_stream() {
 #[test]
 fn removing_a_loading_builder_detaches_progress_without_reloading() {
     assert_loading_builder_change(false);
+}
+
+#[test]
+fn a_later_good_frame_clears_the_error_builder_on_the_same_stream() {
+    use incular_widgets::SizedBox;
+
+    let (stream, publisher) = ImageStream::frame_sequence();
+    let source = Feed {
+        stream,
+        resolves: Rc::default(),
+    };
+    let (failed, framed) = (GlobalKey::new(), GlobalKey::new());
+    let errors = Rc::new(RefCell::new(Vec::new()));
+    let view = Image::provider(source.clone())
+        .exclude_from_semantics(true)
+        .frame_builder(move |_, child, _, _| {
+            Widget::from(Padding::new(EdgeInsets::all(1.), child)).with_key(framed)
+        })
+        .error_builder({
+            let errors = errors.clone();
+            move |_, error| {
+                errors.borrow_mut().push(error.clone());
+                Widget::from(SizedBox::expand()).with_key(failed)
+            }
+        });
+    let mut runtime = Runtime::new(Center::new(SizedBox::square(50.).child(view)).into()).unwrap();
+    let visible =
+        |runtime: &Runtime, key| runtime.tree().element_with_key(&Key::Global(key)).is_some();
+    let initial = frame(&mut runtime);
+    assert!(visible(&runtime, framed));
+    assert!(!visible(&runtime, failed) && !has_image(&initial));
+    assert!(publisher.report_chunk(chunk(10)));
+    assert!(!runtime.frame_requested());
+    frame(&mut runtime);
+    assert!(visible(&runtime, framed));
+
+    let error = ImageError::Decode("thrown".to_owned());
+    assert!(publisher.publish_recoverable_error(error.clone()));
+    assert!(runtime.frame_requested());
+    let failure = frame(&mut runtime);
+    assert!(!has_image(&failure));
+    assert!(visible(&runtime, failed));
+    assert!(!visible(&runtime, framed));
+    assert_eq!(*errors.borrow(), [error.clone()]);
+
+    assert!(publisher.publish(ImageHandle::from_rgba8(10, 10, vec![255; 400]).unwrap()));
+    assert!(runtime.frame_requested());
+    let recovered = frame(&mut runtime);
+    assert!(has_image(&recovered));
+    assert!(visible(&runtime, framed));
+    assert!(!visible(&runtime, failed));
+    assert_eq!(
+        *errors.borrow(),
+        [error],
+        "the good frame never calls the error builder"
+    );
+    assert_eq!(
+        source.resolves.get(),
+        1,
+        "the same provider stream recovered"
+    );
 }
