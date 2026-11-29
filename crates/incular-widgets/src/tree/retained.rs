@@ -1467,10 +1467,15 @@ impl WidgetTree {
         let entry = self.elements.get(viewport.0)?;
         let slot = entry.children.iter().position(|&child| child == row)?;
         let wheel = self.renders.get(entry.render.0)?.wheel_state()?;
-        let layout = wheel.layout.as_ref()?;
-        let child = layout.children.get(slot)?;
-        let center_y = (layout.size.height - child.untransformed_rect.size.height) * 0.5;
-        Some((row, child.layout_offset.y, center_y))
+        let (height, item_height, offset) = if let Some(layout) = &wheel.signed_layout {
+            let child = layout.children.get(slot)?;
+            (layout.size.height, child.untransformed_rect.size.height, child.layout_offset.y)
+        } else {
+            let layout = wheel.layout.as_ref()?;
+            let child = layout.children.get(slot)?;
+            (layout.size.height, child.untransformed_rect.size.height, child.layout_offset.y)
+        };
+        Some((row, offset, (height - item_height) * 0.5))
     }
 
     /// The concrete mounted child immediately under a sliver viewport.

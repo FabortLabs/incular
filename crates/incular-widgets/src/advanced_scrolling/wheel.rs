@@ -681,6 +681,7 @@ pub struct ListWheelViewport<T> {
     render_children_outside_viewport: bool,
     clip_behavior: Clip,
     delegate: WheelChildDelegate<T>,
+    signed_builder: Option<Rc<dyn Fn(i64) -> Option<T>>>,
     // Keep descriptor identity (including a missing child) for each visited
     // index. Only the small active layout window has mounted render nodes.
     built_children: HashMap<usize, Option<T>>,
@@ -707,6 +708,7 @@ pub struct WheelViewportConfig<T> {
     clip_behavior: Clip,
     hit_test_behavior: crate::HitTestBehavior,
     delegate: WheelChildDelegate<T>,
+    signed_builder: Option<Rc<dyn Fn(i64) -> Option<T>>>,
     change_reporting_behavior: ChangeReportingBehavior,
     on_selected_item_changed: Option<Rc<dyn Fn(usize)>>,
 }
@@ -743,6 +745,7 @@ impl<T: PartialEq> PartialEq for WheelViewportConfig<T> {
             && self.clip_behavior == other.clip_behavior
             && self.hit_test_behavior == other.hit_test_behavior
             && wheel_delegate_eq(&self.delegate, &other.delegate)
+            && same_rc(&self.signed_builder, &other.signed_builder)
             && self.change_reporting_behavior == other.change_reporting_behavior
             && same_rc(
                 &self.on_selected_item_changed,
@@ -820,6 +823,7 @@ impl<T> ListWheelViewport<T> {
             render_children_outside_viewport: false,
             clip_behavior: Clip::None,
             delegate,
+            signed_builder: None,
             built_children: HashMap::new(),
             detected_child_count: None,
             change_reporting_behavior: ChangeReportingBehavior::OnScrollUpdate,
@@ -868,6 +872,7 @@ impl<T> ListWheelViewport<T> {
             clip_behavior: self.clip_behavior,
             hit_test_behavior: crate::HitTestBehavior::DeferToChild,
             delegate: self.delegate,
+            signed_builder: self.signed_builder,
             change_reporting_behavior: self.change_reporting_behavior,
             on_selected_item_changed: self.on_selected_item_changed,
         }
@@ -1312,11 +1317,32 @@ impl<T: Clone> WheelViewportConfig<T> {
             render_children_outside_viewport: self.render_children_outside_viewport,
             clip_behavior: self.clip_behavior,
             delegate: self.delegate.clone(),
+            signed_builder: self.signed_builder.clone(),
             built_children: HashMap::new(),
             detected_child_count: None,
             change_reporting_behavior: self.change_reporting_behavior,
             on_selected_item_changed: self.on_selected_item_changed.clone(),
             last_selected_index: None,
+        }
+    }
+
+    pub(crate) fn create_or_update_signed_model(
+        &self,
+        current: &mut Option<Box<super::SignedWheelViewport<T>>>,
+    ) {
+        let Some(builder) = &self.signed_builder else {
+            *current = None;
+            return;
+        };
+        if let Some(current) = current {
+            current.update_shared(
+                &self.controller, self.item_extent, self.physics, self.projection, builder,
+            );
+        } else {
+            *current = Some(Box::new(super::SignedWheelViewport::with_shared(
+                self.controller.clone(), self.item_extent, self.physics, self.projection,
+                builder.clone(),
+            )));
         }
     }
 
@@ -1353,6 +1379,20 @@ impl<T> ListWheelScrollView<T> {
             viewport,
             hit_test_behavior: crate::HitTestBehavior::Opaque,
         }
+    }
+
+    pub(super) fn from_signed_parts(
+        controller: ScrollController,
+        item_extent: f32,
+        physics: ScrollPhysics,
+        projection: WheelProjection,
+        builder: Rc<dyn Fn(i64) -> Option<T>>,
+    ) -> Self {
+        let mut view = Self::new(controller, item_extent, WheelChildDelegate::children(Vec::new()));
+        view.viewport.physics = physics;
+        view.viewport.projection = projection;
+        view.viewport.signed_builder = Some(builder);
+        view
     }
 
     /// Returns the viewport model for configuration and layout.

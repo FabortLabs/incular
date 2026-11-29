@@ -3600,52 +3600,63 @@ impl WidgetTree {
     }
     pub(super) fn detach_gesture_member(&mut self, element: ElementId) {
         let mut cancel = Vec::new();
-        for (&key, active) in &mut self.input.active_gestures {
-            let was_member = active
-                .members
-                .iter()
-                .any(|candidate| candidate.element == element);
-            let drag = self.input.active_drags.get(&key);
-            if !was_member && !(drag.is_some() && active.element == element) {
+        let mut retarget = Vec::new();
+        for (&key, active) in &self.input.active_gestures {
+            let was_member = active.members.iter().any(|candidate| candidate.element == element);
+            if !was_member && active.element != element {
                 continue;
             }
-            if let Some(drag) = drag
-                && drag.source_element != element
-                && self.elements.contains(drag.source_element.0)
-                && active.members.iter().any(|candidate| {
-                    candidate.element == drag.source_element
-                        && self.input.gesture_arena.disposition(key, candidate.member)
-                            == Some(GestureDisposition::Accepted)
-                })
-                && active
-                    .members
-                    .iter()
-                    .filter(|candidate| candidate.element == element)
-                    .all(|candidate| {
-                        matches!(
-                            self.input.gesture_arena.disposition(key, candidate.member),
-                            Some(GestureDisposition::Rejected | GestureDisposition::Cancelled)
-                        )
-                    })
+            let drag = self.input.active_drags.get(&key);
+            let bracket = self.input.scroll_brackets.get(&key);
+            if !was_member && drag.is_none() && bracket.is_none() {
+                continue;
+            }
+            let accepted = |member| {
+                self.input.gesture_arena.disposition(key, member) == Some(GestureDisposition::Accepted)
+            };
+            let owner = drag
+                .filter(|drag| active.members.iter().any(|candidate| {
+                    candidate.element == drag.source_element && accepted(candidate.member)
+                }))
+                .map(|drag| drag.source_element)
+                .or_else(|| {
+                    let bracket = bracket?;
+                    let member = bracket.member;
+                    if !accepted(member) || !self.captured_scroll_bracket_is_live(key, member, bracket) {
+                        return None;
+                    }
+                    active.members.iter().find(|candidate| candidate.member == member)
+                        .map(|candidate| candidate.element)
+                });
+            let retiring_members_already_lost = active.members.iter()
+                .filter(|candidate| candidate.element == element)
+                .all(|candidate| matches!(
+                    self.input.gesture_arena.disposition(key, candidate.member),
+                    Some(GestureDisposition::Rejected | GestureDisposition::Cancelled)
+                ));
+            if let Some(owner) = owner
+                && owner != element
+                && self.elements.contains(owner.0)
+                && retiring_members_already_lost
             {
-                // childWhenDragging may remove the losing tap recognizer
-                // and original hit target. Keep the winning source and its
-                // pointer route alive until release or explicit cancel.
-                active
-                    .members
-                    .retain(|candidate| candidate.element != element);
-                active.quiet_taps.retain(|candidate| *candidate != element);
-                active.cancelled_elements.remove(&element);
-                if active.element == element {
-                    active.element = drag.source_element;
-                }
-                if let Some(capture) = self.input.pointer_captures.get_mut(&key)
-                    && *capture == element
-                {
-                    *capture = drag.source_element;
-                }
+                retarget.push((key, owner));
             } else {
                 cancel.push(key);
+            }
+        }
+        for (key, owner) in retarget {
+            // A lazy viewport can recycle the original touched row after
+            // accepting the drag. Like a Draggable whose losing child is
+            // replaced, the surviving recognizer owns the pointer route.
+            let active = self.input.active_gestures.get_mut(&key).expect("retargeted live stream");
+            active.members.retain(|candidate| candidate.element != element);
+            active.quiet_taps.retain(|candidate| *candidate != element);
+            active.cancelled_elements.remove(&element);
+            if active.element == element {
+                active.element = owner;
+            }
+            if let Some(capture) = self.input.pointer_captures.get_mut(&key) && *capture == element {
+                *capture = owner;
             }
         }
         for key in cancel {

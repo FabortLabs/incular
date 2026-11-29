@@ -8,12 +8,15 @@ use incular_scroll::{
     MetricWriteError, ScrollBounds, ScrollController, ScrollPhysics, ViewportMetricsUpdate,
 };
 
-use super::wheel::{WheelChildLayout, WheelProjection, WheelRowGeometry, hit_wheel_children};
+use super::wheel::{
+    ListWheelScrollView, WheelChildLayout, WheelProjection, WheelRowGeometry, hit_wheel_children,
+};
 
 /// Measured children of a signed wheel, in ascending logical index order.
 pub struct SignedWheelLayout<T> {
     pub size: Size,
     pub offset: f32,
+    pub(crate) controller_revision: u64,
     pub selected_index: Option<i64>,
     pub min_scroll_extent: f32,
     pub max_scroll_extent: f32,
@@ -28,7 +31,8 @@ impl<T> SignedWheelLayout<T> {
     }
 }
 
-/// Headless geometry for a signed lazy wheel. A delegate supplies one
+/// A signed lazy wheel, usable as a headless model or converted to a widget.
+/// A delegate supplies one
 /// contiguous interval around the initial item, and returns `None` just
 /// beyond either end. Both ends can stay open indefinitely.
 pub struct SignedWheelViewport<T> {
@@ -56,13 +60,29 @@ impl<T: Clone> SignedWheelViewport<T> {
         item_extent: f32,
         builder: impl Fn(i64) -> Option<T> + 'static,
     ) -> Self {
+        Self::with_shared(
+            ScrollController::new().with_signed_fixed_initial_item(initial_item, None),
+            item_extent,
+            ScrollPhysics::clamping().fixed_extent_snapping(item_extent),
+            WheelProjection::default(),
+            Rc::new(builder),
+        )
+    }
+
+    pub(super) fn with_shared(
+        controller: ScrollController,
+        item_extent: f32,
+        physics: ScrollPhysics,
+        projection: WheelProjection,
+        builder: Rc<dyn Fn(i64) -> Option<T>>,
+    ) -> Self {
         assert!(item_extent.is_finite() && item_extent > 0.);
         Self {
-            controller: ScrollController::new().with_signed_fixed_initial_item(initial_item, None),
+            controller,
             item_extent,
-            physics: ScrollPhysics::clamping().fixed_extent_snapping(item_extent),
-            projection: WheelProjection::default(),
-            builder: Rc::new(builder),
+            physics,
+            projection,
+            builder,
             cache: HashMap::new(),
             known_valid: None,
             first: None,
@@ -79,6 +99,30 @@ impl<T: Clone> SignedWheelViewport<T> {
         self.projection = projection;
     }
 
+    pub(super) fn update_shared(
+        &mut self,
+        controller: &ScrollController,
+        item_extent: f32,
+        physics: ScrollPhysics,
+        projection: WheelProjection,
+        builder: &Rc<dyn Fn(i64) -> Option<T>>,
+    ) {
+        if !Rc::ptr_eq(&self.builder, builder) {
+            *self = Self::with_shared(
+                controller.clone(),
+                item_extent,
+                physics,
+                projection,
+                builder.clone(),
+            );
+        } else {
+            self.controller = controller.clone();
+            self.item_extent = item_extent;
+            self.physics = physics;
+            self.projection = projection;
+        }
+    }
+
     /// Measures a signed window like the unsigned wheel's headless API.
     /// Unknown ends are refined only when the builder confirms a boundary.
     ///
@@ -90,28 +134,46 @@ impl<T: Clone> SignedWheelViewport<T> {
         size: Size,
         measure: impl Fn(&T, Constraints) -> Size,
     ) -> Result<SignedWheelLayout<T>, MetricWriteError> {
+        self.layout_with_publisher(size, measure, |controller, update, bounds| {
+            controller.try_publish_viewport_metrics_with_bounds(update, bounds)
+        })
+    }
+
+    pub(crate) fn layout_with_publisher(
+        &mut self,
+        size: Size,
+        measure: impl Fn(&T, Constraints) -> Size,
+        mut publish: impl FnMut(
+            &ScrollController,
+            ViewportMetricsUpdate,
+            ScrollBounds,
+        ) -> Result<(), MetricWriteError>,
+    ) -> Result<SignedWheelLayout<T>, MetricWriteError> {
         let update =
             ViewportMetricsUpdate::with_axis(0., size.height, Axis::Vertical, false, self.physics)
                 .with_fixed_item_extent(self.item_extent);
-        let publish = |controller: &ScrollController, min, max| {
-            controller.try_publish_viewport_metrics_with_bounds(
+        let mut publish = |controller: &ScrollController, min, max| {
+            publish(
+                controller,
                 update,
                 ScrollBounds::new(min, max).expect("discovered interval contains a child"),
             )
         };
         let previous = self.scroll_extents();
         publish(&self.controller, previous.0, previous.1)?;
-        let mut window = self.window(size.height, self.controller.offset());
+        let mut offset = self.controller.offset();
+        let mut controller_revision = self.controller.revision();
+        let mut window = self.window(size.height, offset);
         let bounds = self.scroll_extents();
         if previous != bounds {
-            let prev = self.controller.offset();
             publish(&self.controller, bounds.0, bounds.1)?;
             let clamped = self.controller.offset();
-            if clamped != prev {
+            if clamped != offset {
+                offset = clamped;
+                controller_revision = self.controller.revision();
                 window = self.window(size.height, clamped);
             }
         }
-        let offset = self.controller.offset();
         let geometry = WheelRowGeometry {
             size,
             item_extent: self.item_extent,
@@ -141,6 +203,7 @@ impl<T: Clone> SignedWheelViewport<T> {
         Ok(SignedWheelLayout {
             size,
             offset,
+            controller_revision,
             selected_index: center,
             min_scroll_extent,
             max_scroll_extent,
@@ -237,5 +300,18 @@ impl<T: Clone> SignedWheelViewport<T> {
             }
         }
         inside
+    }
+}
+
+impl From<SignedWheelViewport<crate::Widget>> for crate::Widget {
+    fn from(value: SignedWheelViewport<crate::Widget>) -> Self {
+        ListWheelScrollView::from_signed_parts(
+            value.controller,
+            value.item_extent,
+            value.physics,
+            value.projection,
+            value.builder,
+        )
+        .into()
     }
 }

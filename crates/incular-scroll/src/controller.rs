@@ -414,6 +414,16 @@ impl ScrollController {
         (owner == current).then_some(extent)
     }
 
+    /// The signed item nearest the center of an attached fixed-extent wheel.
+    /// Returns `None` until the owner publishes its measured item extent.
+    #[must_use]
+    pub fn signed_fixed_selected_item(&self) -> Option<i64> {
+        let extent = self.attached_fixed_item_extent()?;
+        let state = self.state.borrow();
+        let pixels = state.offset.clamp(state.min_offset, state.max_offset);
+        Some((f64::from(pixels) / f64::from(extent)).round() as i64)
+    }
+
     /// Defers an explicit page request until a non-zero viewport can
     /// translate it to pixels. It takes precedence over the initial page
     /// and a saved PageStorage position.

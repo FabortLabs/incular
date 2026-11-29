@@ -89,31 +89,20 @@ impl WidgetTree {
                 (size, offsets)
             }
             RenderKind::ListWheelScrollView { .. } | RenderKind::ListWheelViewport { .. } => {
-                let (layout_size, placements) = self
-                    .wheel_state_live(id)
-                    .layout
-                    .as_ref()
-                    .map(|layout| {
-                        (
-                            layout.size,
-                            layout
-                                .children
-                                .iter()
-                                .map(|child| {
-                                    (
-                                        Constraints::new(
-                                            0.0,
-                                            layout.size.width,
-                                            child.untransformed_rect.size.height,
-                                            child.untransformed_rect.size.height,
-                                        ),
-                                        child.untransformed_rect.origin,
-                                    )
-                                })
-                                .collect::<Vec<_>>(),
-                        )
-                    })
-                    .unwrap_or_else(|| (advanced_viewport_size(constraints), Vec::new()));
+                let wheel = self.wheel_state_live(id);
+                let placement = |width, rect: incular_core::Rect| (
+                    Constraints::new(0., width, rect.size.height, rect.size.height),
+                    rect.origin,
+                );
+                let (layout_size, placements) = if let Some(layout) = &wheel.signed_layout {
+                    (layout.size, layout.children.iter()
+                        .map(|c| placement(layout.size.width, c.untransformed_rect)).collect::<Vec<_>>())
+                } else if let Some(layout) = &wheel.layout {
+                    (layout.size, layout.children.iter()
+                        .map(|c| placement(layout.size.width, c.untransformed_rect)).collect::<Vec<_>>())
+                } else {
+                    (advanced_viewport_size(constraints), Vec::new())
+                };
                 let mut offsets = Vec::with_capacity(children.len());
                 for (child, (child_constraints, offset)) in children.iter().zip(placements) {
                     self.layout_render(*child, child_constraints)?;

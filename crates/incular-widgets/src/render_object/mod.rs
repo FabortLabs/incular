@@ -21,7 +21,7 @@ use incular_text::{
 use crate::{
     advanced_scrolling::draggable::DraggableSheetConfig,
     advanced_scrolling::{
-        DraggableScrollableState, ListWheelViewport, RawScrollbar, TwoDimensionalViewport,
+        DraggableScrollableState, ListWheelViewport, RawScrollbar, SignedWheelLayout, SignedWheelViewport, TwoDimensionalViewport,
         TwoDimensionalViewportLayout, WheelLayout,
     },
     tree::{ButtonState, ElementId, RenderKind, RenderObjectId, Widget},
@@ -303,6 +303,8 @@ pub(crate) struct RenderScrollState {
 pub(crate) struct RenderWheelState {
     pub(crate) viewport: Option<Box<ListWheelViewport<Widget>>>,
     pub(crate) layout: Option<WheelLayout<Widget>>,
+    pub(crate) signed_viewport: Option<Box<SignedWheelViewport<Widget>>>,
+    pub(crate) signed_layout: Option<SignedWheelLayout<Widget>>,
     pub(crate) front_facing_children: Vec<RenderObjectId>,
     pub(crate) selection: crate::advanced_scrolling::WheelSelectionReporter,
 }
@@ -408,12 +410,14 @@ impl RenderFeatureState {
     fn for_kind(kind: &RenderKind) -> Self {
         match kind {
             RenderKind::ListWheelScrollView { config }
-            | RenderKind::ListWheelViewport { config } => Self::Wheel(Box::new(RenderWheelState {
-                viewport: Some(Box::new(config.instantiate())),
-                layout: None,
-                front_facing_children: Vec::new(),
-                selection: Default::default(),
-            })),
+            | RenderKind::ListWheelViewport { config } => {
+                let mut state = Box::new(RenderWheelState {
+                    viewport: Some(Box::new(config.instantiate())),
+                    ..RenderWheelState::default()
+                });
+                config.create_or_update_signed_model(&mut state.signed_viewport);
+                Self::Wheel(state)
+            }
             RenderKind::TwoDimensionalScrollView { config }
             | RenderKind::TwoDimensionalViewport { config } => {
                 Self::TwoDimensional(Box::new(RenderTwoDimensionalState {
@@ -453,10 +457,16 @@ impl RenderFeatureState {
                 Self::Wheel(state),
                 RenderKind::ListWheelScrollView { config }
                 | RenderKind::ListWheelViewport { config },
-            ) => match state.viewport.as_mut() {
-                Some(viewport) => config.update_runtime(viewport.as_mut()),
-                None => state.viewport = Some(Box::new(config.instantiate())),
-            },
+            ) => {
+                match state.viewport.as_mut() {
+                    Some(viewport) => config.update_runtime(viewport.as_mut()),
+                    None => state.viewport = Some(Box::new(config.instantiate())),
+                }
+                config.create_or_update_signed_model(&mut state.signed_viewport);
+                if state.signed_viewport.is_none() {
+                    state.signed_layout = None;
+                }
+            }
             (
                 Self::TwoDimensional(state),
                 RenderKind::TwoDimensionalScrollView { config }

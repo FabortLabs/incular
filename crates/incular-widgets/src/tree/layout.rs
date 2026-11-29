@@ -715,6 +715,9 @@ impl WidgetTree {
         element_id: ElementId,
         viewport_size: Size,
     ) -> Result<(), TreeError> {
+        if self.wheel_state_live(id).signed_viewport.is_some() {
+            return self.prepare_signed_wheel_children(id, element_id, viewport_size);
+        }
         // Attached publication under the same single-owner contract as
         // ordinary viewports: a retained wheel viewport claims its
         // controller, publishes geometry and vertical context together
@@ -814,27 +817,69 @@ impl WidgetTree {
         // live revision: callbacks during layout may have moved the
         // controller past it, and that newer work must stay pending.
         let consumed = layout.controller_revision;
-        // Both painting and hit testing skip the cylinder's back side,
-        // but layout must keep those children available for the next frame.
-        let node = self.render_live(id, "wheel must remain live");
-        let front_facing_children = node
-            .children
-            .iter()
-            .zip(&layout.children)
-            .filter_map(|(&render, child)| child.faces_viewer().then_some(render));
-        let faces = &node.wheel_state().expect("retained wheel").front_facing_children;
-        let new_faces = (!front_facing_children.clone().eq(faces.iter().copied()))
-            .then(|| front_facing_children.collect());
-        let state = self.wheel_state_live_mut(id);
-        state.layout = Some(layout);
-        if let Some(faces) = new_faces {
-            state.front_facing_children = faces;
-            self.sync_render_children(element_id);
-        }
+        self.sync_front_facing_wheel_rows(id, element_id, layout.children.iter().map(|c| c.faces_viewer()));
+        self.wheel_state_live_mut(id).layout = Some(layout);
         if let Some(element) = self.elements.get_mut(element_id.0) {
             element.scrolling_state_mut().wheel_scroll_revision = consumed;
         }
         Ok(())
+    }
+
+    fn prepare_signed_wheel_children(
+        &mut self,
+        id: RenderObjectId,
+        element_id: ElementId,
+        viewport_size: Size,
+    ) -> Result<(), TreeError> {
+        let controller = self.wheel_state_live(id).signed_viewport.as_ref().expect("signed wheel").controller();
+        let mut handoff = self.scroll_attachments.get(&element_id).and_then(|leases| leases.first())
+            .filter(|lease| lease.controller() != &controller)
+            .map(|lease| incular_scroll::ViewportPositionHandoff::Pixels(lease.controller().offset()));
+        self.claim_scroll_viewport(element_id, &controller, None)?;
+        let pixels = self.environment.scale_factor as f32;
+        let lease = self.scroll_attachments.get(&element_id)
+            .and_then(|leases| leases.first()).expect("signed wheel lease");
+        let signed = self.renders.get_mut(id.0).expect("retained wheel")
+            .wheel_state_mut().expect("retained wheel state").signed_viewport.as_mut().expect("signed wheel");
+        let layout = signed.layout_with_publisher(
+            viewport_size,
+            |_, bounds| bounds.biggest(),
+            |_, mut update, bounds| {
+                update.physics = update.physics.with_device_pixel_ratio(pixels);
+                lease.update_extents_with_bounds(update.with_position_handoff(handoff.take()), bounds)
+            },
+        ).expect("signed wheel extent publication retains its lease");
+        let desired = layout.children.iter()
+            .map(|child| (AdvancedChildKey::SignedWheel(child.index), child.child.clone()))
+            .collect();
+        self.reconcile_advanced_children(element_id, desired)?;
+        let consumed = layout.controller_revision;
+        self.sync_front_facing_wheel_rows(id, element_id, layout.children.iter().map(|c| c.faces_viewer()));
+        let state = self.wheel_state_live_mut(id);
+        state.layout = None;
+        state.signed_layout = Some(layout);
+        if let Some(element) = self.elements.get_mut(element_id.0) {
+            element.scrolling_state_mut().wheel_scroll_revision = consumed;
+        }
+        Ok(())
+    }
+
+    fn sync_front_facing_wheel_rows(
+        &mut self,
+        id: RenderObjectId,
+        element_id: ElementId,
+        faces_viewer: impl Iterator<Item = bool> + Clone,
+    ) {
+        // Use the same front-face set for both painting and hit testing.
+        let node = self.render_live(id, "wheel must remain live");
+        let front_facing = node.children.iter().copied().zip(faces_viewer)
+            .filter_map(|(render, visible)| visible.then_some(render));
+        let prior = &node.wheel_state().expect("retained wheel").front_facing_children;
+        if !front_facing.clone().eq(prior.iter().copied()) {
+            let faces = front_facing.collect();
+            self.wheel_state_live_mut(id).front_facing_children = faces;
+            self.sync_render_children(element_id);
+        }
     }
 
     fn prepare_two_dimensional_children(
@@ -1985,8 +2030,10 @@ impl WidgetTree {
         {
             let overflow = node
                 .wheel_state()
-                .and_then(|state| state.layout.as_ref())
-                .is_some_and(|layout| config.clips_layout(layout));
+                .is_some_and(|state| {
+                    state.signed_layout.as_ref().is_some_and(|layout| !layout.children.is_empty())
+                        || state.layout.as_ref().is_some_and(|layout| config.clips_layout(layout))
+                });
             node.object.layers.apply_overflow_clip_with_coverage(
                 &mut self.compositor,
                 size,

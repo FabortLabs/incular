@@ -379,6 +379,7 @@ pub enum TreeError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum AdvancedChildKey {
     Wheel(usize),
+    SignedWheel(i64),
     TwoDimensional(ChildVicinity),
     Sheet,
 }

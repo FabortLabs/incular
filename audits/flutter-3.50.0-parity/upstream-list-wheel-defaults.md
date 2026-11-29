@@ -238,3 +238,21 @@ large jumps with fewer than 35 builder calls total. Existing
 unsigned wheel callers and behavior remain unchanged. Twenty-one
 focused native tests passed. This is still headless: the exact
 originals remain open until mounted rows and real touch flings match.
+
+### Mounted verification
+
+The exact :279 and :316 cases now match in the retained wheel.
+The mounted infinite delegate centers -1000 and +1000 at (200, 250)
+after the corresponding signed pixel jumps. A genuinely negative-only
+delegate starts at -10, invokes the real painters in order for -13
+through -7, and lands at -15 and -5 after two real 50-sample touch
+flings. The earlier native drag stopped at -1,360 px when the lazy
+viewport recycled the row that received pointer down. An accepted
+scroll now keeps its capture with the still-live viewport when that
+losing row detaches. Replacing the actual scroll owner still cancels.
+
+The previous :552 partial is also closed: the mounted signed builder
+follows the exact -10,000 → +10,000 → -10,000 px sequence, building
+21 distinct rows once each and retaining only the destination window.
+Twenty-three focused native wheel and scroll activity checks passed.
+The separate retained perspective-hit regression remains open.
