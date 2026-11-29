@@ -5308,3 +5308,20 @@ packages/flutter/test/widgets/editable_text_shortcuts_test.dart	911	inside of a 
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	355	inside of a cluster	paired-match	upstream-editable-plain-deletion.md#selected-ranges-inside-and-across-emoji-clusters
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	379	cross-cluster	paired-match	upstream-editable-plain-deletion.md#selected-ranges-inside-and-across-emoji-clusters
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	391	cross-cluster obscured text	paired-match	upstream-editable-plain-deletion.md#selected-ranges-inside-and-across-emoji-clusters
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	946	at start	paired-match	upstream-editable-arrow-movement.md#horizontal-arrows-and-modifiers
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	964	base arrow key movement	paired-match	upstream-editable-arrow-movement.md#horizontal-arrows-and-modifiers
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	974	word modifier + arrow key movement	paired-match	upstream-editable-arrow-movement.md#horizontal-arrows-and-modifiers
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	986	line modifier + arrow key movement	paired-match	upstream-editable-arrow-movement.md#horizontal-arrows-and-modifiers
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1002	at end	paired-match	upstream-editable-arrow-movement.md#horizontal-arrows-and-modifiers
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1017	base arrow key movement	paired-match	upstream-editable-arrow-movement.md#horizontal-arrows-and-modifiers
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1027	word modifier + arrow key movement	paired-match	upstream-editable-arrow-movement.md#horizontal-arrows-and-modifiers
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1039	line modifier + arrow key movement	paired-match	upstream-editable-arrow-movement.md#horizontal-arrows-and-modifiers
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1059	base arrow key movement	paired-match	upstream-editable-arrow-movement.md#horizontal-arrows-and-modifiers
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1091	word modifier + arrow key movement	paired-match	upstream-editable-arrow-movement.md#horizontal-arrows-and-modifiers
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1156	line modifier + arrow key movement	paired-match	upstream-editable-arrow-movement.md#horizontal-arrows-and-modifiers
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1541	word modifier + arrowLeft	paired-match	upstream-editable-arrow-movement.md#horizontal-arrows-and-modifiers
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1556	word modifier + arrowRight	paired-match	upstream-editable-arrow-movement.md#horizontal-arrows-and-modifiers
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1576	line modifier + arrowLeft	paired-match	upstream-editable-arrow-movement.md#horizontal-arrows-and-modifiers
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1591	line modifier + arrowRight	paired-match	upstream-editable-arrow-movement.md#horizontal-arrows-and-modifiers
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1612	word modifier + arrow key movement	paired-match	upstream-editable-arrow-movement.md#horizontal-arrows-and-modifiers
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1677	line modifier + arrow key movement	paired-match	upstream-editable-arrow-movement.md#horizontal-arrows-and-modifiers
