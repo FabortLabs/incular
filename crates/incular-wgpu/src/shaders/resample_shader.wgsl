@@ -69,6 +69,19 @@ fn cubic_matrix(px: vec2<f32>) -> vec4<f32> {
   let alpha = clamp(sum.a, 0., 1.);
   return vec4<f32>(clamp(sum.rgb, vec3<f32>(0.), vec3<f32>(alpha)), alpha);
 }
+// A decal filter samples transparent texels beyond the captured source.
+// The hardware sampler clamps those taps to the edge texel instead. Near
+// the edge, scale its contribution by the bilinear in-image tap weight.
+fn matrix_decal_bilinear(px: vec2<f32>) -> vec4<f32> {
+  let left = clamp(px + vec2<f32>(0.5), vec2<f32>(0.), vec2<f32>(1.));
+  let right = clamp(params.source_size + vec2<f32>(0.5) - px, vec2<f32>(0.), vec2<f32>(1.));
+  let coverage = left.x * left.y * right.x * right.y;
+  if (coverage == 0.) {
+    return vec4<f32>(0.);
+  }
+  return textureSampleLevel(source, source_sampler, px / params.source_size, 0.) * coverage;
+}
+
 @fragment fn fs_main(input: Out) -> @location(0) vec4<f32> {
   if (params.mode == 5u) {
     // A bounded blur masks the pre-filter copy of the backdrop, not the
@@ -154,6 +167,13 @@ fn cubic_matrix(px: vec2<f32>) -> vec4<f32> {
       px = floor(px) + vec2<f32>(0.5);
     }
   }
+  let level = select(0., params.weights[1].z, params.mode == 6u);
+  // Minifying mip filters retain their existing finite surface policy.
+  // Apply decal reconstruction to ordinary bilinear samples, including
+  // Medium when it does not activate the mip chain.
+  if (params.sampling_mode == 0u && level == 0. && (params.mode == 2u || params.mode == 6u)) {
+    return matrix_decal_bilinear(px);
+  }
   if (params.sampling_mode == 0u &&
       (px.x < 0. || px.y < 0. || px.x >= params.source_size.x || px.y >= params.source_size.y)) {
     return vec4<f32>(0.);
@@ -161,6 +181,5 @@ fn cubic_matrix(px: vec2<f32>) -> vec4<f32> {
   if (params.mode == 8u) {
     return cubic_matrix(px);
   }
-  let level = select(0., params.weights[1].z, params.mode == 6u);
   return textureSampleLevel(source, source_sampler, px / params.source_size, level);
 }

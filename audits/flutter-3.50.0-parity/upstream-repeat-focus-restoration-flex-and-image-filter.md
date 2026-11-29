@@ -246,3 +246,31 @@ channel level. The retained widget tests compare all four modes and
 the generation change inside a composed backdrop, with the color
 stage still in order. This compares an isolated offscreen capture,
 not the full original golden or the optional D3D11 fallback.
+
+### Full original matrix captures and transparent edges
+
+The two unchanged pinned originals (:104 and :121) regenerated
+800×600 Linux reference PNGs. Incular rendered their scaled and
+translated/rotated scenes through its retained widget tree and
+headless Vulkan wgpu, using the pinned Ahem font. This supersedes
+the older nearest-sampling mismatch, not the full original goldens:
+scale matches 477,037 of 480,000 RGBA pixels exactly; rotation
+matches 477,571. The counts of visible samples differing by more
+than one level are 2,857 and 2,300. The original cases remain
+partial for the remaining minification and scene raster differences.
+
+The authored 24×24 probe isolates a blue rectangle. Before the fix
+the native Low edge alphas were [0, 255, 0, 255, 255, 255, 255];
+pinned Low reports [24, 231, 113, 157, 182, 255, 255]. Native
+matrix bilinear sampling now uses transparent taps outside the
+captured surface rather than extending the edge texel as opaque
+or cutting it off outright. This applies to base-level bilinear reconstruction. Minifying
+mip filters retain their existing coverage policy; the four focused
+Vulkan shader controls for minification, cubic sampling, mip area and
+backdrop mapping still pass. The mounted Vulkan test checks the pinned Low and Medium
+samples within their observed rounding ranges and unchanged solid
+blue interiors. Nearest and cubic are not changed by this fix.
+
+Use [the local matrix replay](replay-original-matrix-filter-linux.sh)
+to regenerate the exact references, capture the native output and
+report pixel differences. No remote Skia Gold match is claimed.

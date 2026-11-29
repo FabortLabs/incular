@@ -1,0 +1,173 @@
+#![cfg(all(feature = "vulkan", target_os = "linux"))]
+
+use std::path::PathBuf;
+
+use incular_config::{Alignment, Constraints, TextDirection};
+use incular_core::{Color, Offset, Size, Transform as Affine, time::Instant};
+use incular_rendering::ImageFilter;
+use incular_text::{TextStyle, register_application_font_as};
+use incular_wgpu::WgpuRenderer;
+use incular_widgets::{
+    Align, Banner, BannerLocation, BoxDecoration, BoxShape, Center, ColoredBox, Column,
+    DecoratedBox, Directionality, Expanded, ImageFiltered, Padding, RepaintBoundary, SizedBox,
+    Text, Transform, Widget, internal::WidgetTree,
+};
+
+fn page(family: &str) -> Widget {
+    const BLUE: Color = Color::rgba(0, 0, 255, 255);
+    let style = TextStyle::new()
+        .font_family(family)
+        .font_size(14.)
+        .color(Color::WHITE);
+    let text = |message: &str| Text::new(message).style(style.clone());
+    let column = Column::new([
+        Widget::from(ColoredBox::new(
+            BLUE,
+            SizedBox::from_dimensions(
+                Some(800.),
+                Some(56.),
+                Some(Center::new(text("Matrix ImageFilter Test"))),
+            ),
+        )),
+        Widget::from(Expanded::new(Center::new(text("Hooray!")))),
+        Widget::from(Align::new(
+            Alignment::BOTTOM_RIGHT,
+            Padding::all(
+                16.,
+                SizedBox::from_dimensions(
+                    Some(56.),
+                    Some(56.),
+                    Some(
+                        DecoratedBox::new(Center::new(text("+")))
+                            .decoration(BoxDecoration::new().color(BLUE).shape(BoxShape::Circle)),
+                    ),
+                ),
+            ),
+        )),
+    ]);
+    let banner_style = TextStyle::new()
+        .font_family(family)
+        .font_size(12.)
+        .color(Color::WHITE);
+    Directionality::new(
+        TextDirection::Ltr,
+        Banner::new("DEBUG", BannerLocation::TopEnd)
+            .text_style(banner_style)
+            .child(column),
+    )
+    .into()
+}
+
+#[test]
+fn capture_original_matrix_filter_scenes_for_pixel_comparison() {
+    let Some(directory) = std::env::var_os("INCULAR_MATRIX_CAPTURE_DIR").map(PathBuf::from) else {
+        return;
+    };
+    let font = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf");
+    let family = "Pinned matrix filter Ahem";
+    register_application_font_as(family, std::fs::read(font).unwrap());
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
+
+    for rotated in [false, true] {
+        let matrix = if rotated {
+            Affine::rotation(std::f32::consts::PI / 18.)
+        } else {
+            Affine::scale(0.5)
+        };
+        let filtered: Widget = ImageFiltered::new(ImageFilter::matrix(matrix), page(family))
+            .unwrap()
+            .into();
+        let scene = if rotated {
+            Transform::new(Affine::translation(Offset::new(50., 50.)), filtered).into()
+        } else {
+            filtered
+        };
+
+        let mut tree = WidgetTree::new();
+        let boundary = tree.mount(RepaintBoundary::new(scene).into()).unwrap();
+        tree.layout(Constraints::tight(Size::new(800., 600.)))
+            .unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        let scene = tree
+            .record_repaint_boundary_for_image(boundary, 1.)
+            .unwrap();
+        let frame = renderer.capture_layer_image(&scene).unwrap();
+        assert_eq!((frame.width, frame.height), (800, 600));
+        let suffix = if rotated { "_offset" } else { "" };
+        std::fs::write(
+            directory.join(format!("incular_matrix{suffix}.rgba")),
+            &frame.rgba8,
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn rotated_affines_keep_the_transparent_reconstruction_boundary() {
+    use incular_rendering::FilterQuality;
+    use incular_widgets::{Positioned, Stack};
+
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = match io.block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for matrix filter readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let positions = [(7, 7), (8, 7), (7, 9), (7, 10), (19, 9), (7, 13), (10, 12)];
+    for (quality, expected, tolerance) in [
+        (
+            FilterQuality::Medium,
+            [24_u8, 234, 112, 152, 184, 255, 255],
+            6,
+        ),
+        (FilterQuality::Low, [24_u8, 231, 113, 157, 182, 255, 255], 2),
+    ] {
+        let color = Widget::box_(Size::new(12., 8.), Color::rgba(0, 0, 255, 255));
+        let filter =
+            ImageFilter::matrix_with_quality(Affine::rotation(std::f32::consts::PI / 18.), quality);
+        let child = ImageFiltered::new(filter, color).unwrap();
+        let positioned = Positioned::new(child)
+            .left(8.)
+            .top(7.)
+            .width(12.)
+            .height(8.);
+        let root = Directionality::new(TextDirection::Ltr, Stack::new([positioned]));
+        let mut tree = WidgetTree::new();
+        let boundary = tree.mount(RepaintBoundary::new(root).into()).unwrap();
+        tree.layout(Constraints::tight(Size::new(24., 24.)))
+            .unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        let scene = tree
+            .record_repaint_boundary_for_image(boundary, 1.)
+            .unwrap();
+        let frame = renderer.capture_layer_image(&scene).unwrap();
+        let alpha = positions.map(|(x, y)| frame.rgba8[4 * (y * 24 + x) + 3]);
+        for ((point, actual), target) in positions.into_iter().zip(alpha).zip(expected) {
+            let permitted = if target == 0 || target == 255 {
+                0
+            } else {
+                tolerance
+            };
+            assert!(
+                actual.abs_diff(target) <= permitted,
+                "{quality:?} at {point:?}: alpha {actual}, pinned {target}; all {alpha:?}"
+            );
+            if target > 0 {
+                let at = 4 * (point.1 * 24 + point.0);
+                assert_eq!(&frame.rgba8[at..at + 3], &[0, 0, 255]);
+            }
+        }
+        assert_eq!(&frame.rgba8[0..4], &[0, 0, 0, 0]);
+    }
+}
