@@ -309,7 +309,7 @@ impl WidgetTree {
     /// `remainder` for the tree's outward routing; a fully consuming
     /// drive publishes zero. Returns the shared release-velocity cell
     /// alongside the callbacks.
-    fn scroll_drag_callbacks(
+    pub(super) fn scroll_drag_callbacks(
         controller: &ScrollController,
         axis: Axis,
         reverse: bool,
@@ -515,7 +515,7 @@ impl WidgetTree {
     }
 
     /// The `dragStartBehavior` of a scrollable viewport element.
-    fn viewport_drag_start_behavior(&self, element: ElementId) -> DragStartBehavior {
+    pub(super) fn viewport_drag_start_behavior(&self, element: ElementId) -> DragStartBehavior {
         self.elements
             .get(element.0)
             .and_then(|node| self.renders.get(node.render.0))
@@ -2155,7 +2155,7 @@ impl WidgetTree {
     ///
     /// Returns the velocity the held fling had (`ScrollActivity.velocity`),
     /// which the next drag may carry forward.
-    fn hold_scroll_flings(&mut self, controller: &ScrollController) -> f32 {
+    pub(super) fn hold_scroll_flings(&mut self, controller: &ScrollController) -> f32 {
         let mut held_velocity = 0.;
         for driver in self
             .input

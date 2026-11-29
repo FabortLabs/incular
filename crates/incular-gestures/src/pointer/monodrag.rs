@@ -166,6 +166,18 @@ impl MonodragGestureRecognizer {
         self.recognizer.set_gesture_settings(settings);
     }
 
+    /// Uses the active scroll behavior's velocity tracker.
+    #[doc(hidden)]
+    pub fn set_velocity_tracker(&mut self, tracker: crate::VelocityTrackerKind) {
+        self.recognizer.set_velocity_tracker(tracker);
+    }
+
+    /// Uses the scroll position's minimum distance and velocity policy.
+    #[doc(hidden)]
+    pub fn set_fling_limits(&mut self, limits: crate::FlingLimits) {
+        self.recognizer.set_fling_limits(limits);
+    }
+
     /// Routes an absolute trackpad stream to this recognizer. A pending
     /// contender requests arbitration rather than exposing updates.
     pub fn observe(&mut self, event: PointerPanZoomEvent) -> bool {

@@ -5712,3 +5712,4 @@ packages/flutter/test/widgets/scrollbar_test.dart	3506	Scrollbar gestures enable
 packages/flutter/test/widgets/scrollbar_test.dart	3690	RawScrollbar does not assert when dynamically assigning controller with thumbVisibility true	paired-match	upstream-raw-scrollbar-live-positions.md
 packages/flutter/test/widgets/scrollbar_test.dart	1454	Simultaneous dragging and pointer scrolling does not cause a crash	paired-match	upstream-raw-scrollbar-wheel.md
 packages/flutter/test/widgets/scrollbar_test.dart	2840	The bar supports mouse wheel event	paired-match	upstream-raw-scrollbar-wheel.md
+packages/flutter/test/widgets/scrollbar_test.dart	3175	Safe to drag trackpad when maxScrollExtent is 0 (scrollbar is not painted)	paired-match	upstream-raw-scrollbar-trackpad.md

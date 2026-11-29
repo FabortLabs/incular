@@ -996,3 +996,73 @@ fn a_held_thumb_ignores_wheel_on_it_but_allows_wheel_over_content() {
     assert_eq!(thumb(&scene.frame(620)), Some(rect(0., 90.)));
     assert_eq!(scene.controller.offset(), 0.);
 }
+
+#[test]
+fn trackpad_pan_is_safe_at_zero_range_and_scrolls_when_the_range_returns() {
+    use incular_core::{PointerPanZoomEvent, PointerPanZoomPhase};
+
+    let controller = ScrollController::new();
+    let build = |height| {
+        let view = SingleChildScrollView::new(Widget::box_(
+            Size::new(100., height),
+            Color::WHITE,
+        ))
+        .controller(controller.clone());
+        RawScrollbar::new(controller.clone()).with_child(view)
+    };
+    let mut scene = Scene {
+        runtime: Runtime::new(build(100.)).unwrap(),
+        controller: controller.clone(),
+        at: Instant::now(),
+    };
+    let root = scene.runtime.tree().root().unwrap();
+    let fling = |scene: &mut Scene, id, time, sign: f32| {
+        for (index, phase) in [
+            PointerPanZoomPhase::Start,
+            PointerPanZoomPhase::Update {
+                pan: Offset::new(0., 20. * sign),
+                scale: 1.,
+                rotation: 0.,
+            },
+            PointerPanZoomPhase::Update {
+                pan: Offset::new(0., 100. * sign),
+                scale: 1.,
+                rotation: 0.,
+            },
+            PointerPanZoomPhase::End,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let stamp = scene.at + Duration::from_millis(time + index as u64 * 40);
+            let _ = scene.runtime.handle_input_at(
+                InputEvent::PointerPanZoom(PointerPanZoomEvent {
+                    pointer: id,
+                    device: 8,
+                    position: Offset::new(50., 50.),
+                    phase,
+                    time: stamp,
+                    synthesized: false,
+                }),
+                stamp,
+            );
+        }
+        scene.frame(time + 120);
+        scene.frame(time + 1500)
+    };
+    scene.frame(0);
+    assert_eq!(controller.max_offset(), 0.);
+    assert_eq!(thumb(&fling(&mut scene, 22, 10, -1.)), None);
+    assert_eq!(controller.offset(), 0.);
+    assert_eq!(thumb(&fling(&mut scene, 23, 1515, 1.)), None);
+    assert_eq!(controller.offset(), 0.);
+
+    scene.runtime.schedule_update(root, build(700.)).unwrap();
+    scene.frame(3020);
+    assert_eq!(controller.max_offset(), 100.);
+    assert_eq!(controller.offset(), 0.);
+    fling(&mut scene, 24, 3030, -1.);
+    assert_eq!(controller.offset(), 100.);
+    fling(&mut scene, 25, 4540, 1.);
+    assert_eq!(controller.offset(), 0.);
+}
