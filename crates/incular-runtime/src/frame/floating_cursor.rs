@@ -81,11 +81,21 @@ impl Runtime {
     /// subsequent updates are relative to it. The Flutter wire adapter
     /// separately normalizes keyboard Start messages to an origin of zero.
     pub fn update_floating_cursor(&mut self, point: FlutterFloatingCursorPoint) -> bool {
+        self.update_floating_cursor_at(point, self.input_now())
+    }
+
+    /// Updates the active editor using the same monotonic clock as
+    /// `run_frame_at`, so reset animation samples can use input event time.
+    pub fn update_floating_cursor_at(
+        &mut self,
+        point: FlutterFloatingCursorPoint,
+        at: Instant,
+    ) -> bool {
         self.adopt_external_focus_change();
         let Some(client) = self.active_flutter_editable_client() else {
             return false;
         };
-        self.dispatch_flutter_floating_cursor(client, point);
+        self.dispatch_floating_cursor(client, point, None, at);
         true
     }
 
@@ -118,6 +128,7 @@ impl Runtime {
                 offset: input_origin,
             },
             Some((local_position, text_offset, affinity)),
+            self.input_now(),
         );
         true
     }
@@ -127,7 +138,7 @@ impl Runtime {
         client: TextInputClientId,
         point: FlutterFloatingCursorPoint,
     ) {
-        self.dispatch_floating_cursor(client, point, None);
+        self.dispatch_floating_cursor(client, point, None, self.input_now());
     }
 
     fn dispatch_floating_cursor(
@@ -135,6 +146,7 @@ impl Runtime {
         client: TextInputClientId,
         point: FlutterFloatingCursorPoint,
         start_location: Option<(Offset, usize, TextAffinity)>,
+        at: Instant,
     ) {
         let Some(field) = self.focused else {
             return;
@@ -233,20 +245,19 @@ impl Runtime {
                 self.floating_caret = Some(run);
             }
             FloatingCursorDragState::End => {
-                let now = self.input_now();
                 let Some(run) = self.floating_caret.as_mut().filter(|run| {
                     run.field == field && run.client == client && run.settling_at.is_none()
                 }) else {
                     return;
                 };
-                run.settling_at = Some(now);
+                run.settling_at = Some(at);
             }
         }
         self.frame_requested = true;
     }
 
     pub(super) fn sample_floating_caret(&mut self, now: Instant) -> bool {
-        let Some(mut run) = self.floating_caret.take() else {
+        let Some(run) = self.floating_caret.take() else {
             return false;
         };
         if self.focused != Some(run.field)
@@ -268,7 +279,7 @@ impl Runtime {
             return false;
         };
         let elapsed = now.saturating_duration_since(started);
-        if elapsed >= RESET_DURATION {
+        if elapsed > RESET_DURATION {
             self.tree.set_floating_caret(run.field, None);
             if let Some(controller) = self.tree.text_controller(run.field)
                 && controller
@@ -296,12 +307,13 @@ impl Runtime {
             );
         let start = run.offset;
         let delta = destination - start;
-        run.offset = start + Offset::new(delta.x * amount, delta.y * amount);
+        // Interpolate from the final drag point, not the previous frame's
+        // sample. Otherwise the reset trajectory changes with refresh rate.
+        let sampled = start + Offset::new(delta.x * amount, delta.y * amount);
         self.tree.set_floating_caret(
             run.field,
-            Some(geometry.floating_rect_at(run.offset, 1. - amount)),
+            Some(geometry.floating_rect_at(sampled, 1. - amount)),
         );
-        run.offset = start;
         self.floating_caret = Some(run);
         true
     }

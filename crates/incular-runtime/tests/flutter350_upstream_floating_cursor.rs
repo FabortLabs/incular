@@ -244,3 +244,96 @@ fn a_floating_cursor_started_at_a_local_point_paints_the_exact_bounded_rrect() {
         finish(&mut runtime, &mut time);
     }
 }
+
+#[test]
+fn floating_cursor_reset_has_the_same_path_at_every_refresh_rate() {
+    const FAMILY: &str = "FlutterTest floating cursor settle";
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    register_application_font_as(FAMILY, std::fs::read(font).unwrap());
+    // Compare both regular and skipped frame samples to the same Flutter
+    // trace, so a correct animation cannot depend on the previous sample.
+    for cadence in [25, 5] {
+        let controller = TextEditingController::with_text("ABCDEFGHIJKLMNOPQRSTUVWXYZ\n1234567890");
+        controller.set_selection(TextSelection::collapsed(0));
+        let editor = EditableText::new(controller.clone())
+            .autofocus(true)
+            .text_direction(TextDirection::Ltr)
+            .style(TextStyle::new().font_family(FAMILY).font_size(14.))
+            .cursor_color(RED)
+            .max_lines(Some(2));
+        let mut runtime = Runtime::new(editor.into()).unwrap();
+        runtime.set_debug_deterministic_cursor(true);
+        let time = Instant::now();
+        runtime.run_frame_at(view(), time).unwrap();
+
+        let painted = |runtime: &mut Runtime, ms| {
+            runtime
+                .run_frame_at(view(), time + Duration::from_millis(ms))
+                .unwrap()
+                .0
+                .commands()
+                .iter()
+                .find_map(|command| match command {
+                    PaintCommand::RRect {
+                        rrect,
+                        brush: Brush::Solid(color),
+                    } if *color == Color::rgba(255, 0, 0, 191) => Some(rrect.rect),
+                    _ => None,
+                })
+        };
+        let check = |runtime: &mut Runtime, ms, expected: [f32; 4]| {
+            let rect = painted(runtime, ms).expect("floating caret during reset");
+            let actual = [
+                rect.origin.x,
+                rect.origin.y,
+                rect.size.width,
+                rect.size.height,
+            ];
+            assert!(
+                actual
+                    .into_iter()
+                    .zip(expected)
+                    .all(|(a, b)| (a - b).abs() < 1e-4),
+                "{cadence} ms cadence at {ms} ms: actual {actual:?} != expected {expected:?}"
+            );
+        };
+        for (state, offset) in [
+            (Drag::Start, Offset::ZERO),
+            (Drag::Update, Offset::new(22., 8.)),
+        ] {
+            assert!(
+                runtime
+                    .update_floating_cursor_at(FlutterFloatingCursorPoint { state, offset }, time)
+            );
+        }
+        check(&mut runtime, 0, [22.5, 9., 3., 12.]);
+        assert!(runtime.update_floating_cursor_at(
+            FlutterFloatingCursorPoint {
+                state: Drag::End,
+                offset: Offset::ZERO
+            },
+            time,
+        ));
+        for (sample, expected) in [
+            [24.48, 11.52, 2.64, 11.28],
+            [26.02, 13.48, 2.36, 10.72],
+            [27.12, 14.88, 2.16, 10.32],
+            [27.78, 15.72, 2.04, 10.08],
+            [28., 16., 2., 10.],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let ms = (sample as u64 + 1) * 25;
+            for at in ((ms - 25 + cadence)..ms).step_by(cadence as usize) {
+                assert!(painted(&mut runtime, at).is_some());
+            }
+            check(&mut runtime, ms, expected);
+            assert_eq!(controller.selection().base, 0);
+        }
+        assert!(painted(&mut runtime, 126).is_none());
+        assert_eq!(controller.selection().base, 29);
+    }
+}

@@ -186,3 +186,16 @@ The retained paint commands match the original 3×12 rounded rectangles at
 The native regression checks that a reversal still outside the edge stays
 clamped and that returning inside tracks the original local origin. All 15
 focused native tests passed with the pinned font.
+
+## Intermediate reset frames and completion boundary
+
+The pinned authored `editor_floating_caret_settle_curve_test.dart` probe
+records the actual rounded caret paint from a drag across a hard line break.
+The same native test samples every 25 ms with both sparse 25 ms frames
+and dense 5 ms frames. It checks all four rectangle coordinates while the
+cursor centers and shrinks. Both implementations still paint the floating
+prototype and retain the old selection at exactly 125 ms, then commit to
+offset 29 and restore ordinary painting after the boundary (126 ms in the
+probe). Incular previously committed one sample early at exactly 125 ms.
+All 16 focused native tests passed. This authored case does not increase
+the original upstream paired count.
