@@ -1246,6 +1246,8 @@ struct ScrollFlingDriver {
     /// Geometry captured by a coordinated ballistic; nested activities
     /// rebuild their simulation at the current velocity when it changes.
     nested_geometry: Option<(f32, f32, f32)>,
+    /// The caller's simulation may deliberately begin at different pixels.
+    sample_initial_origin: bool,
     /// Flutter BallisticScrollActivity inherits this from its predecessor;
     /// a driven animateTo always suppresses hits on viewport children.
     ignores_child_pointers: bool,

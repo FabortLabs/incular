@@ -2353,3 +2353,47 @@ fn nested_header_height_survives_body_switches_and_expands_from_a_header_fling()
     assert!(visible(&scene, 6));
     assert_eq!(height(&scene), 200.);
 }
+
+#[test]
+fn a_nested_header_uses_the_custom_ballistic_sample_even_on_a_stationary_release() {
+    use incular_scroll::{FlingSimulation, ScrollPhysics};
+
+    let outer = ScrollController::new();
+    let sample = std::rc::Rc::new(std::cell::Cell::new((0., false)));
+    let header = RecordedHeader {
+        header: Box::new(incular_widgets::SliverResizingHeader::new(
+            56., 56., Widget::box_(Size::new(800., 56.), Color::BLACK).with_key(HEADER),
+        ).scroll_behavior(incular_widgets::SliverHeaderScrollBehavior::Floating)),
+        sample: sample.clone(),
+        origin: None,
+    };
+    let physics = ScrollPhysics::clamping().with_ballistic_factory(|metrics, velocity| {
+        assert_eq!(metrics.pixels, 0.);
+        assert_eq!(metrics.max_scroll_extent, 56.);
+        assert_eq!(metrics.viewport_dimension, 600.);
+        assert_eq!(velocity, 0.);
+        let base = ScrollPhysics::clamping();
+        Some(FlingSimulation::scroll_spring(base.spring(), 1000., 1000., 1000., base.tolerance()))
+    });
+    let view = NestedScrollView::new(
+        [Box::new(header) as Box<dyn Sliver>], Widget::box_(Size::ZERO, Color::WHITE),
+    ).controller(outer.clone()).physics(physics);
+    let mut scene = BounceScene {
+        runtime: Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap(),
+        outer, inner: ScrollController::new(), start: Instant::now(),
+    };
+    scene.frame(0);
+    assert_eq!(sample.get(), (56., true));
+    let before = scene.bounds(&HEADER).unwrap();
+    scene.touch(500, PointerPhase::Down, 28.);
+    scene.touch(508, PointerPhase::Move, 48.);
+    scene.touch(516, PointerPhase::Move, 228.);
+    scene.touch(1016, PointerPhase::Up, 228.);
+    assert_eq!(scene.outer.offset(), 0., "drag alone clamps at the leading edge");
+    scene.frame(1036);
+    assert!(scene.outer.offset() > 0.);
+    assert!(sample.get().0 < 56.);
+    if let Some(after) = scene.bounds(&HEADER) {
+        assert!(after.origin.y + after.size.height / 2. < before.origin.y + before.size.height / 2.);
+    }
+}

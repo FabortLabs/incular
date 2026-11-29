@@ -646,7 +646,7 @@ impl FlingSimulation {
     }
 
     /// Flutter `ScrollSpringSimulation`.
-    pub(crate) fn scroll_spring(
+    pub fn scroll_spring(
         spring: ScrollSpring,
         start: f32,
         end: f32,

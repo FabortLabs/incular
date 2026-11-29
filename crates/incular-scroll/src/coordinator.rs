@@ -641,12 +641,20 @@ impl ScrollDriveDelegate for NestedScrollViewCoordinator {
         // boundary behavior.
         let resolve = |position: &ScrollController| {
             let mut resolved = physics;
-            resolved.boundary = physics_of(position, physics).boundary;
+            let attached = physics_of(position, physics);
+            resolved.boundary = attached.boundary;
+            resolved.inherit_ballistic_factory(attached);
             resolved
+        };
+        let metrics = crate::ScrollMetrics {
+            pixels,
+            min_scroll_extent: outer_min,
+            max_scroll_extent: combined_max,
+            ..outer.metrics()
         };
         if min_range != max_range
             && let Some(simulation) =
-                resolve(&outer).ballistic_simulation(pixels, velocity, outer_min, combined_max)
+                resolve(&outer).ballistic_for_metrics(metrics, velocity)
         {
             runs.push((
                 outer.clone(),
@@ -660,7 +668,7 @@ impl ScrollDriveDelegate for NestedScrollViewCoordinator {
             ));
         }
         if let Some(simulation) =
-            resolve(&inner).ballistic_simulation(pixels, velocity, outer_min, combined_max)
+            resolve(&inner).ballistic_for_metrics(metrics, velocity)
         {
             let allow_overscroll = simulation.may_overscroll();
             runs.push((

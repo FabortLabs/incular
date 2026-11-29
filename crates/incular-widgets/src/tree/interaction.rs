@@ -2107,6 +2107,7 @@ impl WidgetTree {
                     self.input.scroll_flings.push(ScrollFlingDriver {
                         _completion: None,
                         nested_geometry: None,
+                        sample_initial_origin: false,
                         overscroll: simulation.may_overscroll(),
                         ignores_child_pointers: false,
                         simulation,
@@ -2175,6 +2176,7 @@ impl WidgetTree {
                     _completion: None,
                     nested_geometry: controller.nested_scroll_coordinator().is_some()
                         .then(|| Self::ballistic_geometry(&controller)),
+                    sample_initial_origin: controller.attached_physics().has_ballistic_factory(),
                     overscroll: simulation.may_overscroll(),
                     ignores_child_pointers: ignores_child_pointers
                         && !controller.metrics().out_of_range(),
@@ -2202,19 +2204,14 @@ impl WidgetTree {
         // `minFlingVelocity`) and the position. A bouncing position beyond an
         // extent springs back even at zero velocity; a clamping one rests
         // when nothing is left to do.
-        let Some(simulation) = bracket.physics.release_simulation(
-            expected_offset,
-            velocity,
-            bracket.controller.min_offset(),
-            bracket.controller.max_offset(),
-            bracket.controller.viewport_extent(),
-        ) else {
+        let Some(simulation) = bracket.physics.release_for_metrics(bracket.controller.metrics(), velocity) else {
             activity.finish();
             return;
         };
         self.input.scroll_flings.push(ScrollFlingDriver {
             _completion: None,
             nested_geometry: None,
+            sample_initial_origin: bracket.physics.has_ballistic_factory(),
             ignores_child_pointers: ignores_child_pointers
                 && !bracket.controller.metrics().out_of_range(),
             controller: bracket.controller,
@@ -2311,11 +2308,11 @@ impl WidgetTree {
                 runs.into_iter()
                     .find_map(|(position, simulation)| (position == *controller).then_some(simulation))
             })
-            .or_else(|| physics.release_simulation(offset, velocity, geometry.0, geometry.1, geometry.2));
+            .or_else(|| physics.release_for_metrics(controller.metrics(), velocity));
         let Some(simulation) = simulation else { return false };
         driver.nested_geometry = Some(geometry);
         driver.overscroll = simulation.may_overscroll();
-        driver.simulated = simulation.x(0.);
+        driver.simulated = if driver.sample_initial_origin { offset } else { simulation.x(0.) };
         driver.simulation = simulation;
         driver.started = Some(now);
         driver.elapsed = 0.;
@@ -2378,11 +2375,16 @@ impl WidgetTree {
             // The simulation clock starts at the first frame after the
             // release (`AnimationController` starts its ticker there), so
             // that frame only arms it.
-            let Some(started) = driver.started else {
+            let started = if let Some(started) = driver.started {
+                started
+            } else {
                 driver.started = Some(now);
                 driver.activity.set_velocity(driver.simulation.dx(0.));
-                self.input.scroll_flings.push(driver);
-                continue;
+                if !driver.sample_initial_origin {
+                    self.input.scroll_flings.push(driver);
+                    continue;
+                }
+                now
             };
             let elapsed = now.saturating_duration_since(started).as_secs_f32();
             driver.elapsed = elapsed;
@@ -2499,6 +2501,7 @@ impl WidgetTree {
             self.input.scroll_flings.push(ScrollFlingDriver {
                 _completion: None,
                 nested_geometry: None,
+                sample_initial_origin: false,
                 overscroll: simulation.may_overscroll(),
                 ignores_child_pointers: true,
                 simulation,
@@ -2569,6 +2572,7 @@ impl WidgetTree {
                 self.input.scroll_flings.push(ScrollFlingDriver {
                     _completion: None,
                     nested_geometry: None,
+                    sample_initial_origin: false,
                     simulation,
                     overscroll: true,
                     // A programmatic jump begins this settle from idle.
@@ -2618,6 +2622,7 @@ impl WidgetTree {
         self.input.scroll_flings.push(ScrollFlingDriver {
             _completion: completion,
             nested_geometry: None,
+            sample_initial_origin: false,
             simulation: FlingSimulation::curved(
                 from,
                 request.target,

@@ -183,6 +183,18 @@ pub struct ScrollSpringStep {
     pub settled: bool,
 }
 
+/// A metrics-aware factory for a custom release simulation.
+pub type ScrollBallisticFactory = fn(crate::ScrollMetrics, f32) -> Option<FlingSimulation>;
+
+#[derive(Clone, Copy, Debug)]
+struct BallisticFactory(ScrollBallisticFactory);
+
+impl PartialEq for BallisticFactory {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.0, other.0)
+    }
+}
+
 /// Rust-native composable scroll policy. It replaces a hierarchy of widget
 /// subclasses with independent scrollability, boundary, and snap choices.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -196,6 +208,7 @@ pub struct ScrollPhysics {
     device_pixel_ratio: f32,
     page_geometry_fraction: Option<f32>,
     implicit_scrolling: Option<bool>,
+    ballistic_factory: Option<BallisticFactory>,
 }
 
 impl Default for ScrollPhysics {
@@ -225,6 +238,7 @@ impl ScrollPhysics {
             device_pixel_ratio: 1.,
             page_geometry_fraction: None,
             implicit_scrolling: None,
+            ballistic_factory: None,
         }
     }
 
@@ -689,6 +703,45 @@ impl ScrollPhysics {
             }
             _ => 0.,
         }
+    }
+
+    /// Overrides the default release simulation with a metrics-aware
+    /// factory. Returning `None` settles immediately instead of falling
+    /// back to the boundary policy's default simulation.
+    #[must_use]
+    pub const fn with_ballistic_factory(mut self, factory: ScrollBallisticFactory) -> Self {
+        self.ballistic_factory = Some(BallisticFactory(factory));
+        self
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn has_ballistic_factory(&self) -> bool {
+        self.ballistic_factory.is_some()
+    }
+
+    pub(crate) fn inherit_ballistic_factory(&mut self, from: Self) {
+        self.ballistic_factory = from.ballistic_factory;
+    }
+
+    /// Creates a ballistic from the full position snapshot, including a
+    /// caller's factory when supplied. Nested views pass combined metrics.
+    #[must_use]
+    pub fn ballistic_for_metrics(&self, metrics: crate::ScrollMetrics, velocity: f32) -> Option<FlingSimulation> {
+        if let Some(factory) = self.ballistic_factory {
+            return (factory.0)(metrics, velocity);
+        }
+        self.ballistic_simulation(metrics.pixels, velocity, metrics.min_scroll_extent, metrics.max_scroll_extent)
+    }
+
+    /// Resolves the release using real viewport dimensions and axis. When
+    /// no custom factory is present this honors the configured snap policy.
+    #[must_use]
+    pub fn release_for_metrics(&self, metrics: crate::ScrollMetrics, velocity: f32) -> Option<FlingSimulation> {
+        if let Some(factory) = self.ballistic_factory {
+            return (factory.0)(metrics, velocity);
+        }
+        self.release_simulation(metrics.pixels, velocity, metrics.min_scroll_extent, metrics.max_scroll_extent, metrics.viewport_dimension)
     }
 
     /// Flutter `ScrollPhysics.createBallisticSimulation` for a scroll at

@@ -263,3 +263,16 @@ a header-origin drag moves the outer/body rectangles from y=(0,100)
 to (-10,90) and back without changing either size. Repeated pulls
 past the leading edge stretch only the body, with friction, and a
 1 px reversal does not jump or reposition the header.
+
+## Caller-defined release physics
+
+Pinned :837 passes a custom spring whose initial and target pixels are
+both 1,000 and whose velocity is 1,000. The finger release itself is
+stationary. Before applying the simulation the native header stays at
+zero offset; its first 20 ms frame moves the header upward under the
+custom spring and normal clamping boundaries.
+
+The native value policy now accepts a metrics-aware ballistic factory
+and distinguishes a caller's absolute first sample from the ordinary
+no-motion arming tick. Returning no simulation is also an override.
+The normal built-in scroll physics remains unchanged.
