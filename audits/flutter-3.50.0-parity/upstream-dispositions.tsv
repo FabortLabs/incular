@@ -5285,3 +5285,5 @@ packages/flutter/test/widgets/navigator_test.dart	1775	remove a route whose valu
 packages/flutter/test/widgets/navigator_test.dart	1818	remove route below an other one whose value is awaited	paired-match	upstream-navigator-route-results.md#imperative-removal
 packages/flutter/test/widgets/navigator_test.dart	1870	replace route by an other whose value is awaited	paired-match	upstream-navigator-route-results.md#imperative-replacement
 packages/flutter/test/widgets/navigator_test.dart	1910	replace route by an other whose value is awaited	paired-match	upstream-navigator-route-results.md#imperative-replacement
+packages/flutter/test/widgets/navigator_test.dart	1991	push named route and remove until where routes values are awaited	paired-match	upstream-navigator-route-results.md#bulk-removal-from-named-and-direct-pushes
+packages/flutter/test/widgets/navigator_test.dart	2042	push route and remove until where routes values are awaited	paired-match	upstream-navigator-route-results.md#bulk-removal-from-named-and-direct-pushes

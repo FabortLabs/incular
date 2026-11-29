@@ -6,8 +6,8 @@ use serde_json::Value;
 use super::route_data::normalize_location;
 use super::{
     NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigationRestoreReport, Navigator, NavigatorSnapshot, Page,
-    RestorableNavigationError, RestorableRoute, RestorableRouteBuildError, RestorableRouteId,
-    RestorableRouteRegistrationError, RouteId,
+    PendingRoute, RestorableNavigationError, RestorableRoute, RestorableRouteBuildError,
+    RestorableRouteId, RestorableRouteRegistrationError, Route, RouteId,
 };
 
 /// Maps external locations to declarative [`Page`] builders without coupling
@@ -44,13 +44,38 @@ impl RouteRegistry {
     }
     #[must_use]
     pub fn resolve(&self, location: &str) -> Option<Page> {
-        self.builders
+        let builder = self
+            .builders
             .borrow()
             .get(&normalize_location(location))
-            .map(|builder| builder())
+            .cloned()?;
+        Some(builder())
     }
     pub fn navigate(&self, navigator: &Navigator, location: &str) -> Option<RouteId> {
         self.resolve(location).map(|page| navigator.push_page(page))
+    }
+
+    /// Resolves and pushes a named route with a typed result.
+    pub fn navigate_with_result<T: 'static>(
+        &self,
+        navigator: &Navigator,
+        location: &str,
+    ) -> Option<PendingRoute<T>> {
+        self.resolve(location)
+            .map(|page| navigator.push_with_result(page.into()))
+    }
+
+    /// Pushes a named route and retires the previous routes until the
+    /// predicate accepts the new predecessor. An unresolved name does not
+    /// change the navigator or any pending route result.
+    pub fn navigate_and_remove_until(
+        &self,
+        navigator: &Navigator,
+        location: &str,
+        predicate: impl Fn(&Route) -> bool,
+    ) -> Option<RouteId> {
+        self.resolve(location)
+            .map(|page| navigator.push_and_remove_until(page.into(), predicate))
     }
 
     /// Registers a route builder that may be written into a

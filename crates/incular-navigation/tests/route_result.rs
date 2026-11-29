@@ -200,3 +200,36 @@ fn immediate_replacement_below_the_top_ends_only_the_replaced_lifetime() {
     );
     assert_eq!(transitions.entering(replacement), Some(PageEntering::Add));
 }
+
+#[test]
+fn named_resolution_runs_builders_outside_the_registry_borrow() {
+    use incular_navigation::{Navigator, Page, RouteRegistry};
+    use incular_widgets::SizedBox;
+    let navigator = Navigator::new();
+    let routes = RouteRegistry::new();
+    let simple = |name| Page::new(name, SizedBox::shrink());
+    routes.register("/outer", {
+        let routes = routes.clone();
+        move || {
+            routes.register("/inner", move || simple("/inner"));
+            simple("/outer")
+        }
+    });
+    let previous = routes
+        .navigate_with_result::<String>(&navigator, "/outer")
+        .unwrap();
+    assert!(
+        routes
+            .navigate_and_remove_until(&navigator, "/missing", |_| false)
+            .is_none()
+    );
+    assert!(!previous.is_complete());
+    assert!(
+        routes
+            .navigate_and_remove_until(&navigator, "/inner", |_| false)
+            .is_some()
+    );
+    assert!(previous.is_complete());
+    assert_eq!(navigator.current().unwrap().name, "/inner");
+    routes.register("/outer", move || simple("/outer"));
+}

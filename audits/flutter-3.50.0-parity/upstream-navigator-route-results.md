@@ -35,3 +35,16 @@ replacement skips both transitions and the normal top-pop guard.
 All 93 focused core and three mounted native checks passed. Rust's
 preexisting guarded `replace` keeps its own behavior, independent of
 the Flutter-style imperative `replace_route` and `replace_route_below`.
+
+## Bulk removal from named and direct pushes
+
+Both unchanged originals :1991 and :2042 passed. Native real touches
+resolve and push the named routes /A and /B, leaving both callers
+waiting. Both a registry-resolved push of /C and a direct push of /C
+retire /B and /A while keeping the original / entry. Both futures become
+ready without a value, and the next retained frame mounts /C.
+
+The named registry runs route builders outside its borrow, including
+builders that reenter registration. Resolving a missing name does
+not change the stack or complete a pending route. All 94 native
+navigation checks and four mounted tests passed.

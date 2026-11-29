@@ -210,3 +210,80 @@ fn replacing_the_awaited_route_completes_it_with_no_value() {
     );
     let _ = navigator.remove_route(root);
 }
+
+#[test]
+fn bulk_removal_resolves_both_retired_callers_for_named_and_direct_pushes() {
+    use incular_navigation::{Page, RouteRegistry};
+    for named in [false, true] {
+        let navigator = Navigator::new();
+        let routes = RouteRegistry::new();
+        let lower = Rc::new(RefCell::new(None::<PendingRoute<String>>));
+        let upper = Rc::new(RefCell::new(None::<PendingRoute<String>>));
+
+        let make_page = |name| Page::new(name, page(name, || {}).child);
+        routes.register("/B", move || make_page("/B"));
+        routes.register("/C", move || make_page("/C"));
+        routes.register("/A", {
+            let child_routes = routes.clone();
+            let nested_navigator = navigator.clone();
+            let upper = upper.clone();
+            move || {
+                let child_routes = child_routes.clone();
+                let nested_navigator = nested_navigator.clone();
+                let upper = upper.clone();
+                Page::new(
+                    "/A",
+                    page("/A", move || {
+                        *upper.borrow_mut() =
+                            child_routes.navigate_with_result(&nested_navigator, "/B");
+                    })
+                    .child,
+                )
+            }
+        });
+        let root = navigator.push(page("/", {
+            let navigator = navigator.clone();
+            let routes = routes.clone();
+            let lower = lower.clone();
+            move || *lower.borrow_mut() = routes.navigate_with_result(&navigator, "/A")
+        }));
+
+        let mut host = Host::new(&navigator);
+        host.frame();
+        host.tap("/");
+        host.frame();
+        host.tap("/A");
+        let lower = lower.borrow_mut().take().expect("tap pushed /A");
+        let upper = upper.borrow_mut().take().expect("tap pushed /B");
+        let mut a = Box::pin(lower.wait());
+        let mut b = Box::pin(upper.wait());
+        let mut context = Context::from_waker(Waker::noop());
+        assert_eq!(a.as_mut().poll(&mut context), Poll::Pending);
+        assert_eq!(b.as_mut().poll(&mut context), Poll::Pending);
+        let at_start = |route: &Route| route.settings.name() == "/";
+        let current = if named {
+            routes
+                .navigate_and_remove_until(&navigator, "/C", at_start)
+                .unwrap()
+        } else {
+            navigator.push_and_remove_until(page("/C", || {}), at_start)
+        };
+        assert_eq!(a.as_mut().poll(&mut context), Poll::Ready(None));
+        assert_eq!(b.as_mut().poll(&mut context), Poll::Ready(None));
+        let stack = navigator.routes();
+        assert_eq!(
+            stack.iter().map(|route| route.id).collect::<Vec<_>>(),
+            [root, current]
+        );
+        host.frame();
+        assert!(
+            host.runtime
+                .tree()
+                .element_with_key(&Key::from("/C"))
+                .is_some()
+        );
+        let _ = navigator.remove_route(root);
+        // The builder itself owns a registry clone, so release the declaration.
+        routes.register("/A", move || make_page("/A"));
+    }
+}
