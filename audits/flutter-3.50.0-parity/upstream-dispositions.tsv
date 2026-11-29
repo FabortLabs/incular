@@ -5906,3 +5906,6 @@ packages/flutter/test/animation/live_binding_test.dart	80	Should show event indi
 packages/flutter/test/foundation/service_extensions_test.dart	294	Service extensions - debugDumpFocusTree	partial-match	upstream-foundation-diagnostics.md
 packages/flutter/test/foundation/service_extensions_test.dart	363	Service extensions - debugDumpSemanticsTreeInTraversalOrder	partial-match	upstream-foundation-diagnostics.md
 packages/flutter/test/foundation/service_extensions_test.dart	382	Service extensions - debugDumpSemanticsTreeInInverseHitTestOrder	partial-match	upstream-foundation-diagnostics.md
+packages/flutter/test/foundation/service_extensions_test.dart	545	Service extensions - invertOversizedImages	partial-match	upstream-foundation-diagnostics.md#rendering-and-scheduler-switches
+packages/flutter/test/foundation/service_extensions_test.dart	1214	Service extensions - debugDisableOpacityLayers	partial-match	upstream-foundation-diagnostics.md#rendering-and-scheduler-switches
+packages/flutter/test/foundation/service_extensions_test.dart	1359	Service extensions - timeDilation	partial-match	upstream-foundation-diagnostics.md#rendering-and-scheduler-switches

@@ -26,3 +26,27 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_focus_debug_trace --test flutter350_rendering_pipeline \
   --test flutter350_semantic_point_paint_order -- --test-threads=1
 ```
+
+## Rendering and scheduler switches
+
+All three selected Flutter callback tests passed with the same isolated
+runner. The nine native tests across the corresponding diagnostic targets
+also passed.
+
+| Original line | Native behavior verified | Remaining gap |
+| --- | --- | --- |
+| 545, invert oversized images | Default is ordinary paint. Turning the diagnostic on requests a frame, flips the oversized decoded image within its original paint bounds, and inverts color. Turning it off requests one frame and restores the paint. Writing the already-off state does not wake the view. | A typed per-view configuration and warning callback replace the string-valued VM service. |
+| 1214, disable opacity layers | Default retains Flutter's rounded 128/255 group opacity. The native switch requests a frame, preserves the retained boundary and position, and lets the actual paint bypass the opacity. Repeating the same value does not schedule a frame; disabling it restores the group. | The VM service callback and response are not present. |
+| 1359, time dilation | An idle mounted view stays idle on 1→100→100→1. The typed thread scheduler reports each value; adjacent mounted ticker tests verify actual advancement at 0.5× and 2×. | No VM service map or `Flutter.ServiceExtensionStateChanged` event. |
+
+These are partial matches, not paired credit.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-service-extension-reference-linux.sh \
+  'Service extensions - invertOversizedImages' \
+  'Service extensions - debugDisableOpacityLayers' \
+  'Service extensions - timeDilation'
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_image_paint_diagnostics --test flutter350_debug_opacity \
+  --test flutter350_scheduler_dilation_exact -- --test-threads=1
+```

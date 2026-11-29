@@ -153,9 +153,12 @@ fn oversized_image_warns_and_flips_vertically_only_while_debug_enabled() {
     };
     check(&mut runtime, false);
     assert!(seen.borrow().is_empty());
+    assert!(!runtime.frame_requested());
 
     runtime.set_debug_invert_oversized_images(Some(debug.clone()));
+    assert!(runtime.frame_requested());
     check(&mut runtime, true);
+    assert!(!runtime.frame_requested());
     assert_eq!(seen.borrow().len(), 1);
     let warning = seen.borrow()[0].clone();
     assert_eq!(warning.overhead_bytes, 240_000);
@@ -176,7 +179,11 @@ fn oversized_image_warns_and_flips_vertically_only_while_debug_enabled() {
     runtime.set_debug_invert_oversized_images(Some(debug));
     check(&mut runtime, true);
     runtime.set_debug_invert_oversized_images(None);
+    assert!(runtime.frame_requested());
     check(&mut runtime, false);
+    assert!(!runtime.frame_requested());
+    runtime.set_debug_invert_oversized_images(None);
+    assert!(!runtime.frame_requested());
     assert_eq!(seen.borrow().len(), 2);
 }
 

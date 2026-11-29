@@ -18,6 +18,21 @@ fn time_dilation_can_be_set_without_a_runtime_or_frames() {
     set_time_dilation(1.0);
 }
 
+#[test]
+fn changing_dilation_does_not_schedule_a_frame_in_an_idle_view() {
+    let size = Size::new(100., 100.);
+    let mut runtime = Runtime::new(Widget::box_(size, Color::WHITE)).unwrap();
+    runtime.run_frame(Constraints::tight(size)).unwrap();
+    assert_eq!(time_dilation(), 1.0);
+    assert!(!runtime.frame_requested());
+
+    for dilation in [100.0, 100.0, 1.0] {
+        set_time_dilation(dilation);
+        assert_eq!(time_dilation(), dilation);
+        assert!(!runtime.frame_requested());
+    }
+}
+
 fn verify_ticker(dilation: f64, expected_elapsed_ms: u64) {
     let size = Size::new(100., 100.);
     let bounds = Constraints::tight(size);
