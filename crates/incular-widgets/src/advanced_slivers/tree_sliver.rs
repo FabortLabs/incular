@@ -288,11 +288,11 @@ impl<T> TreeState<T> {
             .collect()
     }
 
-    fn expand_or_collapse_all(&mut self, expanded: bool) {
-        set_expanded_recursive(&mut self.roots, expanded);
-        self.animations.clear();
-        self.rebuild_active();
-        self.revision = self.revision.checked_add(1).expect("revision exhausted");
+    fn stage_bulk_toggles(&mut self, expanded: bool) -> Vec<TreeSliverNodeId> {
+        let active = self.active.iter().map(|row| row.id).collect::<HashSet<_>>();
+        let mut toggles = Vec::new();
+        collect_bulk_toggles(&mut self.roots, &active, expanded, &mut toggles);
+        toggles
     }
 }
 
@@ -368,10 +368,26 @@ fn find_node_id_by_content<T: PartialEq>(
     None
 }
 
-fn set_expanded_recursive<T>(nodes: &mut [TreeSliverNode<T>], expanded: bool) {
+fn collect_bulk_toggles<T>(
+    nodes: &mut [TreeSliverNode<T>],
+    active: &HashSet<TreeSliverNodeId>,
+    expanded: bool,
+    toggles: &mut Vec<TreeSliverNodeId>,
+) {
     for node in nodes {
-        node.expanded = expanded && !node.children.is_empty();
-        set_expanded_recursive(&mut node.children, expanded);
+        if node.children.is_empty() {
+            continue;
+        }
+        collect_bulk_toggles(&mut node.children, active, expanded, toggles);
+        if node.expanded != expanded {
+            if active.contains(&node.id) {
+                toggles.push(node.id);
+            } else {
+                // Fold hidden branches into the desired state before any
+                // active branch fires its callback or begins to animate.
+                node.expanded = expanded;
+            }
+        }
     }
 }
 
@@ -497,16 +513,27 @@ impl<T> TreeSliverController<T> {
         self.expand_all_at(Instant::now());
     }
 
-    pub fn expand_all_at(&self, _now: Instant) {
-        let _ = self.with_state_mut(|state| state.expand_or_collapse_all(true));
+    pub fn expand_all_at(&self, now: Instant) {
+        self.toggle_all_at(true, now);
     }
 
     pub fn collapse_all(&self) {
         self.collapse_all_at(Instant::now());
     }
 
-    pub fn collapse_all_at(&self, _now: Instant) {
-        let _ = self.with_state_mut(|state| state.expand_or_collapse_all(false));
+    pub fn collapse_all_at(&self, now: Instant) {
+        self.toggle_all_at(false, now);
+    }
+
+    fn toggle_all_at(&self, expanded: bool, now: Instant) {
+        let Some(toggles) = self.with_state_mut(|state| state.stage_bulk_toggles(expanded)) else {
+            return;
+        };
+        // Reverse the depth-first collection order. Reuse the individual
+        // toggle path so animation and callbacks have the same lifecycle.
+        for id in toggles.into_iter().rev() {
+            self.toggle_node_at(id, now);
+        }
     }
 
     pub fn tick(&self, now: Instant) -> bool {
