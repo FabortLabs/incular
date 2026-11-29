@@ -406,8 +406,8 @@ pub use raw_input::{
     GestureRecognizerFactoryWithHandlers, Listener, ListenerCallbacks, MetaData, MouseCursor,
     MouseRegion, MouseRegionCallbacks, PointerDeviceKind, PointerListenerDiagnostics,
     PointerPanZoomDetails, PointerSignalResolver, RawGestureDetector, RawPointerEvent,
-    SemanticsGestureDelegate, TapRegion, TapRegionCallbacks, TapRegionGroupId, TapRegionSurface,
-    TextFieldTapRegion,
+    RoutedPointerEvent, SemanticsGestureDelegate, TapRegion, TapRegionCallbacks, TapRegionGroupId,
+    TapRegionSurface, TextFieldTapRegion,
 };
 pub use raw_menu_anchor::{
     DismissIntent, DismissMenuAction, MenuCloseRequested, MenuController, MenuOpenRequested, RawMenuAnchor,

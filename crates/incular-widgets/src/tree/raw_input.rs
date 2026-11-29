@@ -6,7 +6,7 @@ use crate::gestures::HitTestBehavior;
 use incular_core::PointerPhase;
 use incular_gestures::{
     ErasedGestureRecognizerFactory, GestureDecision, MouseCursor, PointerDeviceKind,
-    RawPointerEvent,
+    RawPointerEvent, RoutedPointerEvent,
 };
 
 use crate::raw_input::{
@@ -730,11 +730,20 @@ impl WidgetTree {
         &self,
         element: ElementId,
     ) -> Option<PointerListenerDiagnostics> {
-        let RawInputKind::Listener { callbacks, behavior } = self.raw_input_kind(element)? else {
+        let RawInputKind::Listener {
+            callbacks,
+            behavior,
+            on_routed_pointer,
+        } = self.raw_input_kind(element)?
+        else {
             return None;
         };
         let render = self.renders.get(self.render_id(element)?.0)?;
-        let mut diagnostics = PointerListenerDiagnostics::for_listener(callbacks, *behavior);
+        let mut diagnostics = PointerListenerDiagnostics::for_listener(
+            callbacks,
+            *behavior,
+            on_routed_pointer.is_some(),
+        );
         diagnostics.parent_offset = render.parent.map(|_| render.offset);
         diagnostics.constraints = render.constraints;
         diagnostics.size = render.constraints.map(|_| render.size);
@@ -872,56 +881,39 @@ impl WidgetTree {
             }
             PointerPhase::Enter | PointerPhase::Exit => None,
         };
+        let pick: ListenerCallbackSelector = match event.phase {
+            PointerPhase::Down => |callbacks| &callbacks.on_pointer_down,
+            PointerPhase::Move => |callbacks| &callbacks.on_pointer_move,
+            PointerPhase::Up => |callbacks| &callbacks.on_pointer_up,
+            PointerPhase::Cancel => |callbacks| &callbacks.on_pointer_cancel,
+            PointerPhase::Enter | PointerPhase::Exit => return,
+        };
         let callbacks = route
             .into_iter()
             .flat_map(|route| &route.listeners)
             .filter_map(|entry| {
-                self.listener_callbacks(entry.element).map(|callbacks| {
-                    (
-                        callbacks,
-                        localize_with_transform(entry.world_to_local, event),
-                    )
-                })
+                Some((
+                    self.listener_delivery(entry.element, pick)?,
+                    entry.world_to_local,
+                ))
             })
             .collect::<Vec<_>>();
-        for (callback, event) in callbacks {
-            match event.phase {
-                PointerPhase::Down => {
-                    if let Some(callback) = callback.on_pointer_down {
-                        callback(event);
-                    }
-                }
-                PointerPhase::Move => {
-                    if let Some(callback) = callback.on_pointer_move {
-                        callback(event);
-                    }
-                }
-                PointerPhase::Up => {
-                    if let Some(callback) = callback.on_pointer_up {
-                        callback(event);
-                    }
-                }
-                PointerPhase::Cancel => {
-                    if let Some(callback) = callback.on_pointer_cancel {
-                        callback(event);
-                    }
-                }
-                PointerPhase::Enter | PointerPhase::Exit => {}
-            }
+        for (callback, transform) in callbacks {
+            callback.deliver(event, transform);
         }
         if hover_event {
             let hovers = self
                 .listener_ids(hit)
                 .into_iter()
                 .filter_map(|id| {
-                    self.listener_callbacks(id)
-                        .map(|callbacks| (callbacks, self.localized_event(id, event)))
+                    Some((
+                        self.listener_delivery(id, |callbacks| &callbacks.on_pointer_hover)?,
+                        self.listener_hit_transform(id),
+                    ))
                 })
                 .collect::<Vec<_>>();
-            for (callback, event) in hovers {
-                if let Some(callback) = callback.on_pointer_hover {
-                    callback(event);
-                }
+            for (callback, transform) in hovers {
+                callback.deliver(event, transform);
             }
         }
     }
@@ -933,31 +925,49 @@ impl WidgetTree {
             .listener_ids(hit.raw())
             .into_iter()
             .filter_map(|id| {
-                let callback = self.listener_callbacks(id)?.on_pointer_signal?;
-                Some((id, callback, self.localized_event(id, event)))
+                Some((
+                    id,
+                    self.listener_delivery(id, |callbacks| &callbacks.on_pointer_signal)?,
+                    self.listener_hit_transform(id),
+                ))
             })
             .collect::<Vec<_>>();
         let delivered = !listeners.is_empty();
-        for (id, callback, event) in listeners {
+        for (id, callback, transform) in listeners {
             crate::raw_input::PointerSignalResolver::set_listener(Some(id));
-            callback(event);
+            callback.deliver(event, transform);
         }
         crate::raw_input::PointerSignalResolver::set_listener(None);
         self.route_pointer(event);
         delivered
     }
 
-    /// Flutter `PointerEvent.transformed`: the event's `localPosition` and
-    /// `localDelta` in `element`'s coordinates.
-    pub(super) fn localized_event(
+    fn listener_delivery(
         &self,
         element: ElementId,
-        event: RawPointerEvent,
-    ) -> RawPointerEvent {
-        let inverse = self
-            .render_id(element)
-            .and_then(|id| self.pointer_world_to_local(id));
-        localize_with_transform(inverse, event)
+        pick: ListenerCallbackSelector,
+    ) -> Option<ListenerDelivery> {
+        let RawInputKind::Listener {
+            callbacks,
+            on_routed_pointer,
+            ..
+        } = self.raw_input_kind(element)?
+        else {
+            return None;
+        };
+        let phase = pick(callbacks).clone();
+        if phase.is_none() && on_routed_pointer.is_none() {
+            return None;
+        }
+        Some(ListenerDelivery {
+            phase,
+            routed: on_routed_pointer.clone(),
+        })
+    }
+
+    fn listener_hit_transform(&self, element: ElementId) -> Option<CoreTransform> {
+        self.render_id(element)
+            .and_then(|id| self.pointer_world_to_local(id))
     }
 
     fn mouse_transition_callback(
@@ -1651,6 +1661,25 @@ impl WidgetTree {
             for recognizer in recognizers.values_mut() {
                 recognizer.dispose();
             }
+        }
+    }
+}
+
+type ListenerCallbackSelector = fn(&ListenerCallbacks) -> &Option<Rc<dyn Fn(RawPointerEvent)>>;
+
+struct ListenerDelivery {
+    phase: Option<Rc<dyn Fn(RawPointerEvent)>>,
+    routed: Option<Rc<dyn Fn(RoutedPointerEvent)>>,
+}
+
+impl ListenerDelivery {
+    fn deliver(self, event: RawPointerEvent, transform: Option<CoreTransform>) {
+        let event = localize_with_transform(transform, event);
+        if let Some(callback) = self.phase {
+            callback(event);
+        }
+        if let Some(callback) = self.routed {
+            callback(RoutedPointerEvent { event, transform });
         }
     }
 }

@@ -766,10 +766,10 @@ packages/flutter/test/widgets/composited_transform_test.dart	401	CompositedTrans
 packages/flutter/test/painting/border_side_test.dart	14	BorderSide - merging	paired-match	upstream-border-constraints-formatters.md#border-side-repair-and-merge
 packages/flutter/test/widgets/listener_test.dart	15	Events bubble up the tree	paired-match	upstream-listener.md
 packages/flutter/test/widgets/listener_test.dart	45	Detects hover events from touch devices	paired-match	upstream-listener.md
-packages/flutter/test/widgets/listener_test.dart	70	simple offset for touch/signal	partial-match	upstream-listener.md
-packages/flutter/test/widgets/listener_test.dart	136	scaled for touch/signal	partial-match	upstream-listener.md
-packages/flutter/test/widgets/listener_test.dart	207	scaled and offset for touch/signal	partial-match	upstream-listener.md
-packages/flutter/test/widgets/listener_test.dart	280	rotated for touch/signal	partial-match	upstream-listener.md
+packages/flutter/test/widgets/listener_test.dart	70	simple offset for touch/signal	paired-match	upstream-listener.md#actual-hit-test-matrix
+packages/flutter/test/widgets/listener_test.dart	136	scaled for touch/signal	paired-match	upstream-listener.md#actual-hit-test-matrix
+packages/flutter/test/widgets/listener_test.dart	207	scaled and offset for touch/signal	paired-match	upstream-listener.md#actual-hit-test-matrix
+packages/flutter/test/widgets/listener_test.dart	280	rotated for touch/signal	paired-match	upstream-listener.md#actual-hit-test-matrix
 packages/flutter/test/widgets/listener_test.dart	353	RenderPointerListener's debugFillProperties when default	paired-match	upstream-pointer-listener-diagnostics.md
 packages/flutter/test/widgets/listener_test.dart	376	RenderPointerListener's debugFillProperties when full	paired-match	upstream-pointer-listener-diagnostics.md
 packages/flutter/test/gestures/transformed_double_tap_test.dart	12	kTouchSlop is evaluated in the global coordinate space when scaled up	paired-match	upstream-tap-recognizers.md#single-and-double-tap-on-the-same-detector

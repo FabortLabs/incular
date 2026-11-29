@@ -7,6 +7,10 @@ a version and date when publishing.
 
 ### Added
 
+- `Listener::on_routed_pointer` exposes the hit-test transform alongside
+  the existing raw coordinates. A held contact keeps its original transform;
+  a fresh hover or wheel signal uses the current layout.
+
 - `RestorationHandle::relocate_scope` moves inactive saved state and its
   nested scopes without overwriting an existing destination.
 

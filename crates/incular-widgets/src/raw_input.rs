@@ -12,7 +12,7 @@ pub use incular_core::TrackpadGesture;
 pub use incular_gestures::{
     ErasedGestureRecognizerFactory, GestureRecognizer, GestureRecognizerFactory,
     GestureRecognizerFactoryError, GestureRecognizerFactoryWithHandlers, MouseCursor,
-    PointerDeviceKind, PointerPanZoomEvent, RawPointerEvent,
+    PointerDeviceKind, PointerPanZoomEvent, RawPointerEvent, RoutedPointerEvent,
 };
 
 use crate::{Widget, WidgetKind};
@@ -129,6 +129,7 @@ impl From<u64> for TapRegionGroupId {
 pub enum RawInputKind {
     Listener {
         callbacks: ListenerCallbacks,
+        on_routed_pointer: Option<Rc<dyn Fn(RoutedPointerEvent)>>,
         behavior: HitTestBehavior,
     },
     RawGestureDetector {
@@ -323,13 +324,19 @@ impl PartialEq for RawInputKind {
             (
                 Self::Listener {
                     callbacks: left,
+                    on_routed_pointer: left_route,
                     behavior: left_behavior,
                 },
                 Self::Listener {
                     callbacks: right,
+                    on_routed_pointer: right_route,
                     behavior: right_behavior,
                 },
-            ) => left_behavior == right_behavior && listener_callbacks_eq(left, right),
+            ) => {
+                left_behavior == right_behavior
+                    && same_rc(left_route, right_route)
+                    && listener_callbacks_eq(left, right)
+            }
             (
                 Self::RawGestureDetector {
                     factories: left,
@@ -458,17 +465,45 @@ pub struct PointerListenerDiagnostics {
 }
 
 impl PointerListenerDiagnostics {
-    pub(crate) fn for_listener(callbacks: &ListenerCallbacks, behavior: HitTestBehavior) -> Self {
+    pub(crate) fn for_listener(
+        callbacks: &ListenerCallbacks,
+        behavior: HitTestBehavior,
+        has_routed_pointer: bool,
+    ) -> Self {
         let listeners = [
-            (callbacks.on_pointer_down.is_some(), "down"),
-            (callbacks.on_pointer_move.is_some(), "move"),
-            (callbacks.on_pointer_up.is_some(), "up"),
-            (callbacks.on_pointer_hover.is_some(), "hover"),
-            (callbacks.on_pointer_cancel.is_some(), "cancel"),
-            (callbacks.on_pointer_pan_zoom_start.is_some(), "panZoomStart"),
-            (callbacks.on_pointer_pan_zoom_update.is_some(), "panZoomUpdate"),
+            (
+                has_routed_pointer || callbacks.on_pointer_down.is_some(),
+                "down",
+            ),
+            (
+                has_routed_pointer || callbacks.on_pointer_move.is_some(),
+                "move",
+            ),
+            (
+                has_routed_pointer || callbacks.on_pointer_up.is_some(),
+                "up",
+            ),
+            (
+                has_routed_pointer || callbacks.on_pointer_hover.is_some(),
+                "hover",
+            ),
+            (
+                has_routed_pointer || callbacks.on_pointer_cancel.is_some(),
+                "cancel",
+            ),
+            (
+                callbacks.on_pointer_pan_zoom_start.is_some(),
+                "panZoomStart",
+            ),
+            (
+                callbacks.on_pointer_pan_zoom_update.is_some(),
+                "panZoomUpdate",
+            ),
             (callbacks.on_pointer_pan_zoom_end.is_some(), "panZoomEnd"),
-            (callbacks.on_pointer_signal.is_some(), "signal"),
+            (
+                has_routed_pointer || callbacks.on_pointer_signal.is_some(),
+                "signal",
+            ),
             (callbacks.on_trackpad_gesture.is_some(), "trackpadGesture"),
         ].into_iter().filter_map(|(set, name)| set.then_some(name)).collect();
         Self { parent_offset: None, constraints: None, size: None, behavior, listeners }
@@ -504,6 +539,7 @@ impl PointerListenerDiagnostics {
 #[derive(Clone, Default)]
 pub struct Listener {
     callbacks: ListenerCallbacks,
+    on_routed_pointer: Option<Rc<dyn Fn(RoutedPointerEvent)>>,
     behavior: HitTestBehavior,
     child: Option<Widget>,
 }
@@ -520,7 +556,11 @@ impl Listener {
     /// Configuration diagnostics before this listener enters a render tree.
     #[must_use]
     pub fn render_diagnostics(&self) -> PointerListenerDiagnostics {
-        PointerListenerDiagnostics::for_listener(&self.callbacks, self.behavior)
+        PointerListenerDiagnostics::for_listener(
+            &self.callbacks,
+            self.behavior,
+            self.on_routed_pointer.is_some(),
+        )
     }
 
     #[must_use]
@@ -537,6 +577,17 @@ impl Listener {
     #[must_use]
     pub fn behavior(mut self, behavior: HitTestBehavior) -> Self {
         self.behavior = behavior;
+        self
+    }
+
+    /// Observes pointer down, move, up, cancel, hover and scroll/scale signals
+    /// with their actual global-to-local hit test transform. Contacts keep
+    /// the transform from the original down; hover and signals hit test anew.
+    /// This runs after the corresponding event-specific callback, if any.
+    /// Trackpad pan/zoom continues to use the separate pan/zoom callbacks.
+    #[must_use]
+    pub fn on_routed_pointer(mut self, callback: impl Fn(RoutedPointerEvent) + 'static) -> Self {
+        self.on_routed_pointer = Some(Rc::new(callback));
         self
     }
 
@@ -614,6 +665,7 @@ impl From<Listener> for Widget {
         Widget::from_kind(WidgetKind::RawInput {
             kind: Box::new(RawInputKind::Listener {
                 callbacks: value.callbacks,
+                on_routed_pointer: value.on_routed_pointer,
                 behavior: value.behavior,
             }),
             child: value.child,
