@@ -11,19 +11,22 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     fmt,
     rc::Rc,
 };
 
 use incular_config::TextDirection;
-use incular_core::Rect;
-use incular_gestures::RawPointerEvent;
+use incular_core::{PointerPhase, Rect};
+use incular_gestures::{
+    GestureAction, GestureDecision, GestureRecognizer, GestureRecognizerFactoryWithHandlers,
+    PointerEvent, RawPointerEvent,
+};
 use incular_platform::{
     PlatformViewCommand, PlatformViewId, PlatformViewPointerEvent, next_platform_view_id,
 };
 
-use crate::{HitTestBehavior, Listener, MetaData, SizedBox, Widget};
+use crate::{HitTestBehavior, Listener, MetaData, RawGestureDetector, SizedBox, Widget};
 
 /// Flutter's `PlatformViewHitTestBehavior`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -44,6 +47,14 @@ struct ControllerState {
     layout_direction: Cell<TextDirection>,
     disposed: Cell<bool>,
     commands: RefCell<VecDeque<PlatformViewCommand>>,
+    gestures: RefCell<BTreeMap<u64, PlatformPointer>>,
+}
+
+#[derive(Default)]
+struct PlatformPointer {
+    buffered: Vec<PlatformViewPointerEvent>,
+    forwarded: bool,
+    finished: bool,
 }
 
 /// Flutter's `PlatformViewController`: one native view, identified by an
@@ -82,6 +93,7 @@ impl PlatformViewController {
                 layout_direction: Cell::new(layout_direction),
                 disposed: Cell::new(false),
                 commands: RefCell::new(VecDeque::from([create])),
+                gestures: RefCell::new(BTreeMap::new()),
             }),
         }
     }
@@ -152,6 +164,7 @@ impl PlatformViewController {
         if self.state.disposed.replace(true) {
             return;
         }
+        self.state.gestures.borrow_mut().clear();
         let mut commands = self.state.commands.borrow_mut();
         if matches!(commands.front(), Some(PlatformViewCommand::Create { .. })) {
             commands.clear();
@@ -195,12 +208,9 @@ pub(crate) struct PlatformViewMarker(pub(crate) PlatformViewController);
 
 /// Flutter's `PlatformViewSurface`: takes the biggest size its constraints
 /// allow (`sizedByParent`, `constraints.biggest`), paints nothing, and
-/// forwards every pointer event in its area to the controller according to
-/// `hit_test_behavior`.
-///
-/// Flutter forwards only the pointers of gestures its `gestureRecognizers`
-/// win in the arena; this surface forwards all raw pointers in its area,
-/// without arena arbitration, like a `Listener`.
+/// hit tests according to `hit_test_behavior`. The default platform contender
+/// forwards contacts only after the gesture arena accepts them. Hover does not
+/// take part in the arena.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlatformViewSurface {
     controller: PlatformViewController,
@@ -225,16 +235,120 @@ impl PlatformViewSurface {
     }
 }
 
-fn forward(controller: &PlatformViewController) -> impl Fn(RawPointerEvent) + 'static {
+fn local_sample(event: RawPointerEvent) -> PlatformViewPointerEvent {
+    PlatformViewPointerEvent {
+        pointer: event.pointer,
+        kind: event.kind,
+        phase: event.phase,
+        local_position: event.local_position,
+        buttons: event.buttons,
+    }
+}
+
+fn buffer_contact(controller: &PlatformViewController) -> impl Fn(RawPointerEvent) + 'static {
     let controller = controller.clone();
-    move |event: RawPointerEvent| {
-        controller.dispatch_pointer_event(PlatformViewPointerEvent {
-            pointer: event.pointer,
-            kind: event.kind,
-            phase: event.phase,
-            local_position: event.local_position,
-            buttons: event.buttons,
-        });
+    move |event| {
+        if controller.is_disposed() {
+            return;
+        }
+        let event = local_sample(event);
+        let mut gestures = controller.state.gestures.borrow_mut();
+        if event.phase == PointerPhase::Down {
+            gestures.entry(event.pointer).or_default();
+        }
+        let Some(contact) = gestures.get_mut(&event.pointer) else {
+            return;
+        };
+        let finishes = event.phase == PointerPhase::Cancel
+            || (event.phase == PointerPhase::Up && event.buttons == 0);
+        if contact.forwarded {
+            if finishes {
+                gestures.remove(&event.pointer);
+            }
+            drop(gestures);
+            controller.dispatch_pointer_event(event);
+        } else if event.phase == PointerPhase::Cancel {
+            gestures.remove(&event.pointer);
+        } else {
+            contact.buffered.push(event);
+            contact.finished = finishes;
+        }
+    }
+}
+
+// The listener retains the hit transform and records local samples; the
+// passive recognizer owns only whether a contact may leave that buffer.
+struct PlatformArenaRecognizer {
+    controller: PlatformViewController,
+}
+
+impl GestureRecognizer for PlatformArenaRecognizer {
+    fn observe(&mut self, _: PointerEvent) -> GestureDecision {
+        GestureDecision::Pending
+    }
+
+    fn observe_raw(&mut self, event: RawPointerEvent) -> GestureDecision {
+        if event.phase == PointerPhase::Up
+            && event.buttons == 0
+            && self
+                .controller
+                .state
+                .gestures
+                .borrow()
+                .get(&event.pointer)
+                .is_some_and(|contact| !contact.forwarded && contact.finished)
+        {
+            // Up candidates are resolved together, after recognizers that
+            // cannot win withdraw from the arena.
+            GestureDecision::Accept(GestureAction::ArenaAccepted {
+                pointer: event.pointer,
+            })
+        } else {
+            GestureDecision::Pending
+        }
+    }
+
+    fn can_win_uncontested(&self, pointer: u64) -> bool {
+        self.controller
+            .state
+            .gestures
+            .borrow()
+            .contains_key(&pointer)
+    }
+
+    fn dispatch(&mut self, action: GestureAction) {
+        let GestureAction::ArenaAccepted { pointer } = action else {
+            return;
+        };
+        let mut gestures = self.controller.state.gestures.borrow_mut();
+        let Some(contact) = gestures.get_mut(&pointer) else {
+            return;
+        };
+        contact.forwarded = true;
+        let buffered = std::mem::take(&mut contact.buffered);
+        if contact.finished {
+            gestures.remove(&pointer);
+        }
+        drop(gestures);
+        for event in buffered {
+            self.controller.dispatch_pointer_event(event);
+        }
+    }
+
+    fn reject_pointer(&mut self, pointer: u64) {
+        self.controller.state.gestures.borrow_mut().remove(&pointer);
+    }
+
+    fn cancel_pointer(&mut self, pointer: u64) {
+        self.reject_pointer(pointer);
+    }
+
+    fn dispose(&mut self) {
+        self.controller.state.gestures.borrow_mut().clear();
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
     }
 }
 
@@ -255,16 +369,38 @@ impl From<PlatformViewSurface> for Widget {
         };
         let listener = Listener::new(area)
             .behavior(behavior)
-            .on_pointer_down(forward(&controller))
-            .on_pointer_move(forward(&controller))
-            .on_pointer_hover(forward(&controller))
-            .on_pointer_up(forward(&controller))
-            .on_pointer_cancel(forward(&controller));
-        // Raw hit testing lets siblings behind a listener be hit; the
-        // marker's behavior decides whether they are.
+            .on_pointer_down(buffer_contact(&controller))
+            .on_pointer_move(buffer_contact(&controller))
+            .on_pointer_hover({
+                let controller = controller.clone();
+                move |event| controller.dispatch_pointer_event(local_sample(event))
+            })
+            .on_pointer_up(buffer_contact(&controller))
+            .on_pointer_cancel(buffer_contact(&controller));
+        let recognizer = GestureRecognizerFactoryWithHandlers::new(
+            {
+                let controller = controller.clone();
+                move || PlatformArenaRecognizer {
+                    controller: controller.clone(),
+                }
+            },
+            {
+                let controller = controller.clone();
+                move |recognizer: &mut PlatformArenaRecognizer| {
+                    if recognizer.controller != controller {
+                        recognizer.dispose();
+                        recognizer.controller = controller.clone();
+                    }
+                }
+            },
+        );
+        let surface = RawGestureDetector::new(listener)
+            .behavior(behavior)
+            .exclude_from_semantics(true)
+            .gesture(recognizer);
         MetaData::new(PlatformViewMarker(controller))
             .behavior(behavior)
-            .child(listener)
+            .child(surface)
             .into()
     }
 }

@@ -5424,3 +5424,4 @@ packages/flutter/test/widgets/platform_view_test.dart	448	Android view opaque hi
 packages/flutter/test/widgets/platform_view_test.dart	496	Android view touch events are in virtual display's coordinate system	paired-match	upstream-platform-view-layout-and-hover.md#empty-layout-defers-creation-touch-routing-uses-local-coordinates
 packages/flutter/test/services/platform_views_test.dart	377	change Android view's directionality before creation	paired-match	upstream-platform-view-layout-and-hover.md#initial-direction-travels-in-create
 packages/flutter/test/services/platform_views_test.dart	399	change Android view's directionality after creation	paired-match	upstream-platform-view-layout-and-hover.md#initial-direction-travels-in-create
+packages/flutter/test/widgets/platform_view_test.dart	632	Android view can lose gesture arenas	paired-match	upstream-platform-view-layout-and-hover.md#a-losing-platform-view-never-receives-a-contact

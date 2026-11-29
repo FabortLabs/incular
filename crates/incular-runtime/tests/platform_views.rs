@@ -274,7 +274,7 @@ fn touch(runtime: &mut Runtime, position: Offset, phase: PointerPhase) {
         pointer: 0,
         device: 0,
         kind: PointerDeviceKind::Touch,
-        buttons: u32::from(phase == PointerPhase::Down),
+        buttons: u32::from(matches!(phase, PointerPhase::Down | PointerPhase::Move)),
         button: None,
         sample: PointerSampleMetadata::default(),
         phase,
@@ -403,4 +403,86 @@ fn a_laid_out_clipped_view_creates_but_a_disposed_unlaid_view_never_does() {
     view.dispose();
     runtime.run_frame(constraints()).unwrap();
     assert!(runtime.take_platform_view_commands().is_empty());
+}
+
+#[test]
+fn parent_vertical_drag_can_win_without_leaking_a_pointer_to_the_platform_view() {
+    use incular_widgets::{GestureDetector, Positioned, Stack};
+    use std::{cell::Cell, rc::Rc};
+
+    let view = PlatformViewController::new("webview", Vec::new(), TextDirection::Ltr);
+    let started = Rc::new(Cell::new(0));
+    let parent = GestureDetector::new(PlatformViewSurface::new(view)).on_vertical_drag_start({
+        let started = started.clone();
+        move |_| started.set(started.get() + 1)
+    });
+    let child = Positioned::new(parent)
+        .left(10.)
+        .top(10.)
+        .width(200.)
+        .height(100.);
+    let root = Stack::new([Widget::from(child)]);
+    let mut runtime = Runtime::new(root.into()).unwrap();
+    runtime
+        .run_frame(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    let _ = runtime.take_platform_view_commands();
+
+    let down = Offset::new(50., 50.);
+    let after_drag = Offset::new(50., 150.);
+    touch(&mut runtime, down, PointerPhase::Down);
+    let down_commands = runtime.take_platform_view_commands();
+    touch(&mut runtime, after_drag, PointerPhase::Move);
+    touch(&mut runtime, after_drag, PointerPhase::Up);
+    let rest = runtime.take_platform_view_commands();
+    assert_eq!(started.get(), 1);
+    assert!(
+        down_commands.is_empty() && rest.is_empty(),
+        "losing platform view must never receive the stream: {down_commands:?} {rest:?}"
+    );
+}
+
+#[test]
+fn the_platform_view_waits_for_sweep_when_the_parent_also_contends_for_a_tap() {
+    use incular_config::Alignment;
+    use incular_widgets::{Align, GestureDetector};
+    use std::{cell::Cell, rc::Rc};
+
+    let view = PlatformViewController::new("webview", Vec::new(), TextDirection::Ltr);
+    let taps = Rc::new(Cell::new(0));
+    let slot = SizedBox::new()
+        .width(200.)
+        .height(100.)
+        .child(PlatformViewSurface::new(view.clone()));
+    let parent = GestureDetector::new(slot).on_tap({
+        let taps = taps.clone();
+        move || taps.set(taps.get() + 1)
+    });
+    let mut runtime = Runtime::new(Align::new(Alignment::CENTER, parent).into()).unwrap();
+    runtime
+        .run_frame(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    let _ = runtime.take_platform_view_commands();
+
+    let point = Offset::new(400., 300.);
+    touch(&mut runtime, point, PointerPhase::Down);
+    assert_eq!(taps.get(), 0);
+    assert!(runtime.take_platform_view_commands().is_empty());
+    touch(&mut runtime, point, PointerPhase::Up);
+    let events: Vec<_> = runtime
+        .take_platform_view_commands()
+        .into_iter()
+        .map(|command| match command {
+            PlatformViewCommand::Pointer { id, event } if id == view.id() => {
+                (event.phase, event.local_position)
+            }
+            unexpected => panic!("unexpected event: {unexpected:?}"),
+        })
+        .collect();
+    let local = Offset::new(100., 50.);
+    assert_eq!(taps.get(), 0);
+    assert_eq!(
+        events,
+        [(PointerPhase::Down, local), (PointerPhase::Up, local)]
+    );
 }

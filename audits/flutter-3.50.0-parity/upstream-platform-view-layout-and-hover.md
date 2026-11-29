@@ -17,7 +17,7 @@ touch hover. The existing native lifecycle control also passes.
 
 These checks use the host command boundary, not a real Android,
 UIKit, or AppKit view. Accessibility-tree grafting, native
-compositing, and gesture-arena acceptance/rejection remain separate.
+compositing, and custom gesture recognizer teams remain separate.
 
 ## Empty layout defers creation; touch routing uses local coordinates
 
@@ -50,3 +50,22 @@ pre-issuance change into its queued Create. The separate authored
 Flutter and native controls explicitly change an already created
 view: it receives one direction command and an identical repeat
 sends nothing. Five focused native controller and hit tests passed.
+
+## A losing platform view never receives a contact
+
+Pinned `widgets/platform_view_test.dart:632` passed. Starting a touch
+at (50,50) and dragging vertically to (50,150) gives the parent one
+drag start and the Android mock host no motion events. On the retained
+baseline the drag started, but the embedded host also got Down, Move
+and Up. The mounted surface now buffers view-local samples while
+ownership is unresolved, drops a losing contact, and flushes a winning
+contact in order. Later samples forward directly; hover remains
+independent of the arena.
+
+A separate authored AndroidView channel fixture and matching mounted
+native control both show that when a parent also competes for a tap,
+Down is not delivered while ownership is unresolved. At Up the first
+unresolved entry, the embedded child, receives both buffered samples
+and the parent tap does not fire. Twenty-one focused runtime, controller
+and hit-path tests passed across the two runs. Custom recognizer teams
+and native Android, UIKit or AppKit host integration are not paired here.
