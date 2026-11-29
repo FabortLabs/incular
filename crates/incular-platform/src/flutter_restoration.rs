@@ -31,8 +31,8 @@ pub enum FlutterRestorationError {
 /// restoration scopes keep their separate ownership and storage rules.
 #[derive(Debug, Default)]
 pub struct FlutterRestorationBucket {
-    values: BTreeMap<String, MessageValue>,
-    children: BTreeMap<String, FlutterRestorationBucket>,
+    pub(crate) values: BTreeMap<String, MessageValue>,
+    pub(crate) children: BTreeMap<String, FlutterRestorationBucket>,
 }
 
 impl FlutterRestorationBucket {
