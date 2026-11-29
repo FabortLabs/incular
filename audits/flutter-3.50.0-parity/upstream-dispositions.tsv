@@ -5493,4 +5493,4 @@ packages/flutter/test/rendering/editable_test.dart	1575	able to render WidgetSpa
 packages/flutter/test/rendering/editable_test.dart	1623	able to render WidgetSpans with line wrap alternating spans	paired-match	upstream-editable-literal-span-hits.md#wrapping-and-dry-intrinsic-queries-with-nested-widgetspans
 packages/flutter/test/rendering/editable_test.dart	1680	able to render WidgetSpans nested spans	paired-match	upstream-editable-literal-span-hits.md#wrapping-and-dry-intrinsic-queries-with-nested-widgetspans
 packages/flutter/test/rendering/editable_test.dart	1777	can compute IntrinsicWidth for WidgetSpans	paired-match	upstream-editable-literal-span-hits.md#wrapping-and-dry-intrinsic-queries-with-nested-widgetspans
-packages/flutter/test/rendering/editable_test.dart	2096	getWordAtOffset with a negative position	reference-ran-incular-open	upstream-editable-literal-span-hits.md#wrapping-and-dry-intrinsic-queries-with-nested-widgetspans
+packages/flutter/test/rendering/editable_test.dart	2096	getWordAtOffset with a negative position	paired-match	upstream-editable-literal-span-hits.md#signed-utf-16-word-position

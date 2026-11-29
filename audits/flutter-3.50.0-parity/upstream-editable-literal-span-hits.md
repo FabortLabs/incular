@@ -55,7 +55,18 @@ both intrinsic heights 40. The child is measured at its own minimum
 and maximum rather than scaled a second time. The same maximum
 is available after layout. Twenty-four focused editable tests passed.
 
-The pinned negative-position lookup `:2096` also ran on Flutter.
-It checks a debug assertion or a platform-specific fallback for a signed
-negative offset. Incular's existing word-boundary lookup takes unsigned
-positions; the original is not paired by the type restriction alone.
+## Signed UTF-16 word position
+
+Pinned `rendering/editable_test.dart:2096` passes with the debug assertion
+for a signed negative position. The laid-out native editor now exposes
+the same signed UTF-16 query, independent of committed selection and the
+pointer gesture path's nonnegative UTF-8 offsets.
+
+The authored pinned `editable_signed_word_position_test.dart` and native
+fixture compare negative and zero/start affinity, whitespace, both caret
+affinities inside an emoji surrogate pair, and the upstream collapsed caret
+at and past document end. They also verify that obscured text bypasses
+validation below the end and selects the whole document. The original and
+authored Flutter Linux debug cases and 27 focused native tests passed.
+The release fallback (native end versus web start) follows the pinned
+contract but was not executed in a release engine.

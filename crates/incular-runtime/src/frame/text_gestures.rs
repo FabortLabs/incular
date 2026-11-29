@@ -8,7 +8,10 @@ use crate::text_shortcuts::{TextIntent, TextShortcutPlatform};
 use incular_config::Axis;
 use incular_core::{DragStartBehavior, SECONDARY_POINTER_BUTTON};
 use incular_platform::{TextSelectionAction, TextSelectionActionRequest};
-use incular_text::{SelectionChangedCause, TextAffinity, is_layout_whitespace, word_boundary_at};
+use incular_text::{
+    FlutterTextSelection, SelectionChangedCause, TextAffinity, is_layout_whitespace,
+    word_boundary_at,
+};
 use incular_widgets::internal::{
     TextSelectionHandleEndpoint,
     gesture_constants::{LONG_PRESS_TIMEOUT, PRECISE_POINTER_HIT_SLOP, TOUCH_SLOP},
@@ -418,6 +421,73 @@ impl Runtime {
         self.frame_requested = true;
     }
 
+    /// Queries the word at a laid-out editable's signed UTF-16 position
+    /// (Flutter `RenderEditable.getWordAtOffset`), without changing selection.
+    ///
+    /// Like Flutter, a negative effective offset asserts in debug builds
+    /// unless the text is obscured. At or beyond the end, the result is an
+    /// upstream caret; in non-debug builds invalid offsets fall back to
+    /// the native end or web start with downstream affinity.
+    #[must_use]
+    pub fn editable_word_at_utf16_offset(
+        &self,
+        field: ElementId,
+        offset: i64,
+        affinity: TextAffinity,
+    ) -> Option<FlutterTextSelection> {
+        let geometry = self.tree.text_field_input_geometry(field)?;
+        let text = self.tree.text_field_plain_text(field)?;
+        let length = if text.is_ascii() {
+            text.len()
+        } else {
+            text.encode_utf16().count()
+        } as i64;
+        if offset >= length {
+            return Some(FlutterTextSelection {
+                affinity: TextAffinity::Upstream,
+                ..FlutterTextSelection::new(length, length)
+            });
+        }
+        if geometry.obscure_text {
+            return Some(FlutterTextSelection::new(0, length));
+        }
+        let effective = offset.saturating_sub(i64::from(affinity == TextAffinity::Upstream));
+        debug_assert!(effective >= 0, "negative editable word position");
+        if effective < 0 {
+            let fallback = if cfg!(target_arch = "wasm32") {
+                0
+            } else {
+                length
+            };
+            return Some(FlutterTextSelection::new(fallback, fallback));
+        }
+        let byte_at = |unit| {
+            if text.is_ascii() {
+                unit
+            } else {
+                incular_text::byte_offset_at_utf16_boundary(&text, unit)
+            }
+        };
+        let word = word_range_for_character(
+            &text,
+            byte_at(offset as usize),
+            byte_at(effective as usize),
+            geometry.read_only,
+            self.text_shortcut_platform,
+        );
+        let unit_at = |byte: usize| {
+            (if text.is_ascii() {
+                byte
+            } else {
+                text[..byte].encode_utf16().count()
+            }) as i64
+        };
+        Some(FlutterTextSelection::new(
+            unit_at(word.base),
+            unit_at(word.extent),
+        ))
+    }
+
     /// `RenderEditable.selectWord` at a view point: Flutter's
     /// `getWordAtOffset` for the target platform.
     pub(super) fn text_field_select_word_at(
@@ -813,6 +883,19 @@ pub(super) fn word_at_offset(
         return (TextSelection::new(0, text.len()), affinity);
     }
     let effective = word_character_offset(text, offset, affinity);
+    (
+        word_range_for_character(text, offset, effective, read_only, platform),
+        affinity,
+    )
+}
+
+fn word_range_for_character(
+    text: &str,
+    offset: usize,
+    effective: usize,
+    read_only: bool,
+    platform: TextShortcutPlatform,
+) -> TextSelection {
     let (start, end) = word_boundary_at(text, effective);
     let whitespace_at = |index: usize| {
         text[index..]
@@ -826,12 +909,10 @@ pub(super) fn word_at_offset(
             TextShortcutPlatform::Ios => {
                 return match previous {
                     None => match next_word(text, start) {
-                        None => (TextSelection::collapsed(offset), affinity),
-                        Some((_, next_end)) => (TextSelection::new(offset, next_end), affinity),
+                        None => TextSelection::collapsed(offset),
+                        Some((_, next_end)) => TextSelection::new(offset, next_end),
                     },
-                    Some((previous_start, _)) => {
-                        (TextSelection::new(previous_start, offset), affinity)
-                    }
+                    Some((previous_start, _)) => TextSelection::new(previous_start, offset),
                 };
             }
             TextShortcutPlatform::Android if read_only => {
@@ -841,17 +922,15 @@ pub(super) fn word_at_offset(
                             .chars()
                             .next()
                             .map_or(offset, |c| offset + c.len_utf8());
-                        (TextSelection::new(offset, next), affinity)
+                        TextSelection::new(offset, next)
                     }
-                    Some((previous_start, _)) => {
-                        (TextSelection::new(previous_start, offset), affinity)
-                    }
+                    Some((previous_start, _)) => TextSelection::new(previous_start, offset),
                 };
             }
             _ => {}
         }
     }
-    (TextSelection::new(start, end), affinity)
+    TextSelection::new(start, end)
 }
 
 /// The engine resolves an upstream caret against the preceding character,

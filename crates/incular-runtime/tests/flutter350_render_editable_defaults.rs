@@ -680,3 +680,79 @@ fn dry_layout_recomputes_width_after_force_line_changes_without_touching_live_ge
         Some(Size::new(103., 10.))
     );
 }
+
+#[test]
+fn editable_word_query_preserves_signed_utf16_affinity_and_selection() {
+    use incular_runtime::TextShortcutPlatform;
+    use incular_text::{FlutterTextSelection, TextAffinity};
+
+    let value = TextEditingController::with_text("ab 😀 cd");
+    value.set_selection(TextSelection::collapsed(1));
+    let scene = |obscure| {
+        Widget::from(
+            EditableText::new(value.clone())
+                .text_direction(TextDirection::Ltr)
+                .obscure_text(obscure),
+        )
+    };
+    let mut runtime = Runtime::new(scene(false)).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Linux);
+    frame(&mut runtime);
+    let root = runtime.tree().root().unwrap();
+    let word = |offset, affinity| {
+        runtime
+            .editable_word_at_utf16_offset(root, offset, affinity)
+            .unwrap()
+    };
+    let up = TextAffinity::Upstream;
+    let down = TextAffinity::Downstream;
+    for (position, affinity) in [(-1, up), (-1, down), (0, up), (i64::MIN, up)] {
+        if cfg!(debug_assertions) {
+            assert!(
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    word(position, affinity)
+                }))
+                .is_err()
+            );
+        } else {
+            let fallback = if cfg!(target_arch = "wasm32") { 0 } else { 8 };
+            assert_eq!(
+                word(position, affinity),
+                FlutterTextSelection::new(fallback, fallback)
+            );
+        }
+    }
+    let at_end = FlutterTextSelection {
+        affinity: up,
+        ..FlutterTextSelection::new(8, 8)
+    };
+    for (position, affinity, expected) in [
+        (0, down, FlutterTextSelection::new(0, 2)),
+        (2, down, FlutterTextSelection::new(2, 3)),
+        (2, up, FlutterTextSelection::new(0, 2)),
+        (4, down, FlutterTextSelection::new(3, 5)),
+        (4, up, FlutterTextSelection::new(3, 5)),
+        (6, down, FlutterTextSelection::new(6, 8)),
+        (8, down, at_end),
+        (99, down, at_end),
+    ] {
+        assert_eq!(
+            word(position, affinity),
+            expected,
+            "{position} {affinity:?}"
+        );
+    }
+    assert_eq!(value.selection(), TextSelection::collapsed(1));
+
+    runtime.tree_mut().update(root, scene(true)).unwrap();
+    frame(&mut runtime);
+    assert_eq!(
+        runtime.editable_word_at_utf16_offset(root, -1, down),
+        Some(FlutterTextSelection::new(0, 8))
+    );
+    assert_eq!(
+        runtime.editable_word_at_utf16_offset(root, 8, down),
+        Some(at_end)
+    );
+    assert_eq!(value.selection(), TextSelection::collapsed(1));
+}
