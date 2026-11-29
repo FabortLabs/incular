@@ -92,6 +92,8 @@ pub struct Table {
     default_vertical_alignment: TableCellVerticalAlignment,
     #[builder(default, setter(strip_option))]
     text_direction: Option<TextDirection>,
+    #[builder(default, setter(strip_option))]
+    text_baseline: Option<incular_text::TextBaseline>,
     #[builder(default, setter(transform = |border: TableBorder| Some(Rc::new(border))))]
     border: Option<Rc<TableBorder>>,
     #[builder(default, setter(skip))]
@@ -109,6 +111,13 @@ impl Table {
             children: children.into_iter().map(Into::into).collect(),
             ..Self::default()
         }
+    }
+
+    /// Selects the text baseline used by baseline-aligned cells.
+    #[must_use]
+    pub fn text_baseline(mut self, baseline: incular_text::TextBaseline) -> Self {
+        self.text_baseline = Some(baseline);
+        self
     }
 
     /// Creates a rectangular table from explicit rows.
@@ -208,6 +217,7 @@ widget_from_kind!(Table => Table {
     default_column_width,
     default_vertical_alignment,
     text_direction,
+    text_baseline,
     border,
     explicit_row_keys,
     children

@@ -874,6 +874,7 @@ pub enum RenderKind {
         border: Option<Rc<crate::TableBorder>>,
         default_vertical_alignment: incular_layout::TableCellVerticalAlignment,
         text_direction: TextDirection,
+        text_baseline: Option<incular_text::TextBaseline>,
     },
     Stack {
         stack: incular_layout::Stack,

@@ -394,6 +394,7 @@ impl std::fmt::Debug for WidgetKind {
                 default_column_width,
                 default_vertical_alignment,
                 text_direction,
+                text_baseline,
                 border,
                 explicit_row_keys,
                 children,
@@ -406,6 +407,7 @@ impl std::fmt::Debug for WidgetKind {
                 .field("default_vertical_alignment", default_vertical_alignment)
                 .field("row_spacing", row_spacing)
                 .field("text_direction", text_direction)
+                .field("text_baseline", text_baseline)
                 .field("border", border)
                 .field("explicit_row_keys", explicit_row_keys)
                 .field("children", children)
@@ -1133,6 +1135,7 @@ impl PartialEq for WidgetKind {
                     default_column_width: dcw,
                     default_vertical_alignment: dva,
                     text_direction: tda,
+                    text_baseline: tba,
                     border: ba,
                     explicit_row_keys: row_a,
                     children: d,
@@ -1145,6 +1148,7 @@ impl PartialEq for WidgetKind {
                     default_column_width: dcx,
                     default_vertical_alignment: dvb,
                     text_direction: tdb,
+                    text_baseline: tbb,
                     border: bb,
                     explicit_row_keys: row_b,
                     children: h,
@@ -1157,6 +1161,7 @@ impl PartialEq for WidgetKind {
                     && dcw == dcx
                     && dva == dvb
                     && tda == tdb
+                    && tba == tbb
                     && ba == bb
                     && row_a == row_b
                     && d == h

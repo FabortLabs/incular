@@ -3568,6 +3568,20 @@ impl WidgetTree {
                     reason: "obscured text must be a single line; set max_lines(Some(1))".into(),
                 });
             }
+            if matches!(
+                current.kind(),
+                WidgetKind::Table {
+                    default_vertical_alignment:
+                        incular_layout::TableCellVerticalAlignment::Baseline,
+                    text_baseline: None,
+                    ..
+                }
+            ) {
+                return Err(TreeError::InvalidWidgetConfiguration {
+                    widget: "Table",
+                    reason: "baseline alignment requires a text baseline".into(),
+                });
+            }
             self.check_widget_child_keys(owner, current)?;
             // A leaf has no later validation work to wait for. Complete it
             // here instead of pushing and dispatching a Finish entry; fresh

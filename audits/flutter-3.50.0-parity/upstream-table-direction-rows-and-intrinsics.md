@@ -107,3 +107,20 @@ children required for a dry query. Existing width composition, row
 direction, intrinsic heights, and border tests passed (49 widget and 10
 pure-layout checks). This authored comparison does not increase the
 original-registration count.
+
+## Baseline-aligned rows
+
+Pinned `widgets/table_test.dart:787` rejects a baseline alignment
+without an explicit text baseline. The native table now rejects the
+same invalid configuration before mounting its children. Alphabetic
+baseline layout uses actual child metrics, combining the greatest
+distance above and below the baseline to size the row.
+
+The pinned authored `table_baseline_alignment_test.dart` and native
+replay have the same two real baseline cell offsets (0, 8) and (40, 0).
+The first row ends at y=25 and the table reports baseline 20 and total
+size 120×37. Flutter places its third, baseline-aligned cell with no
+real baseline at the common baseline (80, 20), not the row top;
+Incular matches the measured result. A parent Baseline widget in the
+Flutter probe independently observes the table's exported baseline.
+Twenty-eight focused widget tests and ten pure layout tests passed.

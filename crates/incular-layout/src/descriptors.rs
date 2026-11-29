@@ -313,7 +313,7 @@ impl Default for TableColumnWidth {
 
 /// Vertical placement of a cell within its row (`TableCellVerticalAlignment`).
 ///
-/// Baseline alignment (which needs an explicit text baseline) is separate.
+/// Baseline alignment requires an explicit text baseline on the widget.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TableCellVerticalAlignment {
     /// Cells sit at the top of the row (Flutter's default).
@@ -323,6 +323,8 @@ pub enum TableCellVerticalAlignment {
     Middle,
     /// Cells sit at the bottom of the row.
     Bottom,
+    /// Aligns with the common row baseline, using zero when a cell has none.
+    Baseline,
     /// Fills the row, but does not contribute to its height.
     Fill,
     /// Contributes its natural height, then stretches to fill its row.
@@ -338,7 +340,7 @@ impl TableCellVerticalAlignment {
 
     pub(crate) const fn factor(self) -> f32 {
         match self {
-            Self::Top | Self::Fill | Self::IntrinsicHeight => 0.0,
+            Self::Top | Self::Baseline | Self::Fill | Self::IntrinsicHeight => 0.0,
             Self::Middle => 0.5,
             Self::Bottom => 1.0,
         }

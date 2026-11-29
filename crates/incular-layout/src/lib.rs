@@ -17,7 +17,7 @@ pub use algorithms::{
     layout_sized_box, layout_stack, layout_table, layout_unconstrained_box, layout_wrap,
     layout_wrap_with_overflow, place_table_columns, position_dependent_box, positioned_axis_size,
     round_intrinsic_step, stack_child_geometry, stack_size, table_column_widths,
-    table_column_widths_from_intrinsics, table_policy_intrinsic_widths,
+    table_column_widths_from_intrinsics, table_policy_intrinsic_widths, table_row_metrics,
 };
 pub use descriptors::{
     Align, AspectRatio, Baseline, BaselineType, Center, Clip, Column, ConstrainedBox, Flex,

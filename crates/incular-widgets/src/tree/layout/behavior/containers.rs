@@ -361,6 +361,7 @@ impl WidgetTree {
                 ref default_column_width,
                 default_vertical_alignment,
                 text_direction,
+                text_baseline,
                 ..
             } => {
                 let config = incular_layout::Table {
@@ -418,50 +419,61 @@ impl WidgetTree {
                     } => *alignment,
                     _ => default_vertical_alignment,
                 };
+                if text_baseline.is_none()
+                    && children
+                        .iter()
+                        .any(|&child| alignment(self, child) == CellAlignment::Baseline)
+                {
+                    return Err(TreeError::InvalidWidgetConfiguration {
+                        widget: "Table",
+                        reason: "baseline-aligned cells require a text baseline".into(),
+                    });
+                }
                 let stretch = children
                     .iter()
                     .any(|&child| alignment(self, child).stretches());
-                let mut heights = if stretch {
-                    vec![0.0_f32; children.len().div_ceil(columns_count)]
-                } else {
-                    Vec::new()
-                };
                 for (index, &child) in children.iter().enumerate() {
                     if alignment(self, child) == CellAlignment::Fill {
                         continue;
                     }
                     let width = widths[index % columns_count];
                     self.layout_render(child, Constraints::new(width, width, 0., f32::INFINITY))?;
-                    if let Some(height) = heights.get_mut(index / columns_count) {
-                        *height = height.max(
-                            self.render_live(child, "table child remains live")
-                                .size
-                                .height,
-                        );
-                    }
                 }
+                let measured_cell = |tree: &Self, child| {
+                    let node = tree.render_live(child, "table child remains live");
+                    let mut cell = incular_layout::TableChild::new(node.size)
+                        .with_vertical_alignment(alignment(tree, child));
+                    cell.baseline = node.baseline;
+                    cell
+                };
                 if stretch {
-                    for (index, &child) in children.iter().enumerate() {
-                        if alignment(self, child).stretches() {
-                            self.layout_render(
-                                child,
-                                Constraints::tight(Size::new(
-                                    widths[index % columns_count],
-                                    heights[index / columns_count],
-                                )),
-                            )?;
+                    for row in children.chunks(columns_count) {
+                        let (height, _) = incular_layout::table_row_metrics(
+                            row.iter().map(|&child| measured_cell(self, child)),
+                            default_vertical_alignment,
+                        );
+                        for (column, &child) in row.iter().enumerate() {
+                            if alignment(self, child).stretches() {
+                                self.layout_render(
+                                    child,
+                                    Constraints::tight(Size::new(widths[column], height)),
+                                )?;
+                            }
                         }
                     }
                 }
                 let cells = children
                     .iter()
-                    .map(|&child| {
-                        incular_layout::TableChild::new(
-                            self.render_live(child, "table child remains live").size,
-                        )
-                        .with_vertical_alignment(alignment(self, child))
-                    })
+                    .map(|&child| measured_cell(self, child))
                     .collect::<Vec<_>>();
+                self.render_live_mut(id, "table remains live").baseline =
+                    cells.chunks(columns_count).next().and_then(|row| {
+                        incular_layout::table_row_metrics(
+                            row.iter().copied(),
+                            default_vertical_alignment,
+                        )
+                        .1
+                    });
                 let result =
                     incular_layout::place_table_columns(constraints, &cells, &config, &widths);
                 if let crate::render_object::RenderFeatureState::TableBorder(geometry) = &mut self
@@ -495,7 +507,11 @@ impl WidgetTree {
                                 geometry.rows.push(y + vertical_spacing / 2.);
                                 y += vertical_spacing;
                             }
-                            y += cells.iter().map(|cell| cell.size.height).fold(0., f32::max);
+                            y += incular_layout::table_row_metrics(
+                                cells.iter().copied(),
+                                default_vertical_alignment,
+                            )
+                            .0;
                         }
                         geometry.size = Size::new(x, y);
                     }

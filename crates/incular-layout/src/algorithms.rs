@@ -908,6 +908,30 @@ where
     place_table_columns(constraints, children, config, &widths)
 }
 
+/// Returns a table row's height and its common baseline, when any of
+/// its baseline-aligned cells supply a real baseline.
+#[doc(hidden)]
+#[must_use]
+pub fn table_row_metrics(
+    cells: impl IntoIterator<Item = TableChild>,
+    default: TableCellVerticalAlignment,
+) -> (f32, Option<f32>) {
+    let (mut tallest, mut above, mut below) = (0.0_f32, 0.0_f32, 0.0_f32);
+    let mut aligned = false;
+    for cell in cells {
+        match (cell.vertical_alignment.unwrap_or(default), cell.baseline) {
+            (TableCellVerticalAlignment::Fill, _) => {}
+            (TableCellVerticalAlignment::Baseline, Some(baseline)) if baseline.is_finite() => {
+                above = above.max(baseline);
+                below = below.max(cell.size.height - baseline);
+                aligned = true;
+            }
+            _ => tallest = tallest.max(cell.size.height),
+        }
+    }
+    (tallest.max(above + below), aligned.then_some(above))
+}
+
 /// Places cells already measured at their resolved column widths.
 #[doc(hidden)]
 #[must_use]
@@ -922,23 +946,16 @@ pub fn place_table_columns(
     }
     let columns = config.columns.max(1);
     debug_assert_eq!(widths.len(), columns);
-    let row_count = children.len().div_ceil(columns);
-    let mut heights: Vec<f32> = vec![0.0; row_count];
-    for (index, child) in children.iter().enumerate() {
-        if child
-            .vertical_alignment
-            .unwrap_or(config.default_vertical_alignment)
-            != TableCellVerticalAlignment::Fill
-        {
-            heights[index / columns] = heights[index / columns].max(child.size.height);
-        }
-    }
+    let rows: Vec<_> = children
+        .chunks(columns)
+        .map(|row| table_row_metrics(row.iter().copied(), config.default_vertical_alignment))
+        .collect();
     let column_spacing = finite_non_negative(config.column_spacing);
     let row_spacing = finite_non_negative(config.row_spacing);
     let natural_width =
         widths.iter().sum::<f32>() + column_spacing * columns.saturating_sub(1) as f32;
-    let natural_height =
-        heights.iter().sum::<f32>() + row_spacing * row_count.saturating_sub(1) as f32;
+    let natural_height = rows.iter().map(|&(height, _)| height).sum::<f32>()
+        + row_spacing * rows.len().saturating_sub(1) as f32;
     let size = constraints.constrain(Size::new(natural_width, natural_height));
     // RTL lays out logical column zero last in physical space. Build the
     // same suffix offsets as RenderTable, rooted at the natural grid's
@@ -952,20 +969,30 @@ pub fn place_table_columns(
     });
     let mut output = Vec::with_capacity(children.len());
     let mut y = 0.0;
-    for (row, row_height) in heights.iter().enumerate() {
+    for (row, &(row_height, baseline)) in rows.iter().enumerate() {
         let mut x = 0.0;
         for (column, column_width) in widths.iter().enumerate() {
             let index = row * columns + column;
             let Some(child) = children.get(index).copied() else {
                 break;
             };
-            let slack = (*row_height - child.size.height).max(0.0);
+            let slack = (row_height - child.size.height).max(0.0);
             let alignment = child
                 .vertical_alignment
                 .unwrap_or(config.default_vertical_alignment);
-            let dy = slack * alignment.factor();
+            let dy =
+                if let (TableCellVerticalAlignment::Baseline, Some(row)) = (alignment, baseline) {
+                    // RenderTable treats a missing real baseline as zero
+                    // while placing cells in a row that has a baseline.
+                    row - child
+                        .baseline
+                        .filter(|baseline| baseline.is_finite())
+                        .unwrap_or(0.)
+                } else {
+                    slack * alignment.factor()
+                };
             let size = if alignment.stretches() {
-                Size::new(child.size.width, *row_height)
+                Size::new(child.size.width, row_height)
             } else {
                 child.size
             };
@@ -978,7 +1005,7 @@ pub fn place_table_columns(
             );
             x += *column_width + column_spacing;
         }
-        y += *row_height + row_spacing;
+        y += row_height + row_spacing;
     }
     LayoutResult::new(size, output)
 }
