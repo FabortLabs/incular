@@ -842,3 +842,54 @@ fn outer_position_listener_observes_shared_touch_and_wheel_directions() {
     assert_eq!(last_direction.get(), -1, "wheel toward the leading edge");
     assert_eq!(scene.outer.user_scroll_direction_sign(), 0);
 }
+
+#[test]
+fn adding_an_inner_wrapper_during_an_active_drag_releases_the_old_viewport() {
+    use incular_config::EdgeInsets;
+    use incular_widgets::Padding;
+    use std::{cell::Cell, rc::Rc};
+
+    let outer = ScrollController::new();
+    let inner = ScrollController::new();
+    let wrapped = Rc::new(Cell::new(0_u64));
+    let body = Widget::stateful_builder(wrapped.clone(), {
+        let (wrapped, inner) = (wrapped.clone(), inner.clone());
+        move |_| {
+            let list: Widget = ListView::new([Widget::box_(
+                Size::new(800., 1_000.),
+                Color::WHITE,
+            )])
+            .controller(inner.clone())
+            .into();
+            if wrapped.get() == 1 {
+                Padding::new(EdgeInsets::ZERO, list).into()
+            } else {
+                list
+            }
+        }
+    });
+    let mut runtime = Runtime::new(tree(&outer, body, 150., None)).unwrap();
+    let start = Instant::now();
+    let time = |ms| start + Duration::from_millis(ms);
+    let constraints = Constraints::tight(SIZE);
+    runtime.run_frame_at(constraints, time(0)).unwrap();
+    pointer(&mut runtime, time(10), PointerPhase::Down, 300.);
+    runtime.run_frame_at(constraints, time(10)).unwrap();
+    pointer(&mut runtime, time(26), PointerPhase::Move, 350.);
+    runtime.run_frame_at(constraints, time(26)).unwrap();
+    assert!(inner.is_scrolling(), "the wrapper is inserted during the drag");
+
+    wrapped.set(1);
+    runtime.run_frame_at(constraints, time(42)).unwrap();
+    assert!(inner.has_clients(), "the relocated list remains attached");
+    assert!(!inner.is_scrolling(), "the old viewport releases the drag");
+    pointer(&mut runtime, time(58), PointerPhase::Up, 350.);
+    runtime.run_frame_at(constraints, time(58)).unwrap();
+
+    pointer(&mut runtime, time(74), PointerPhase::Down, 330.);
+    pointer(&mut runtime, time(90), PointerPhase::Move, 280.);
+    runtime.run_frame_at(constraints, time(90)).unwrap();
+    assert_eq!((outer.offset(), inner.offset()), (50., 0.));
+    pointer(&mut runtime, time(590), PointerPhase::Up, 280.);
+    runtime.run_frame_at(constraints, time(590)).unwrap();
+}

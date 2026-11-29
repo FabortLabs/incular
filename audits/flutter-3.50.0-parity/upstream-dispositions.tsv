@@ -5754,3 +5754,4 @@ packages/flutter/test/widgets/nested_scroll_view_test.dart	2516	Scroll pointer s
 packages/flutter/test/widgets/nested_scroll_view_test.dart	2539	NestedScrollView basic scroll with pointer signal	paired-match	upstream-nested-scroll-wheel.md
 packages/flutter/test/widgets/nested_scroll_view_test.dart	2732	NestedScrollViewCoordinator.pointerScroll dispatches correct scroll notifications	paired-match	upstream-nested-scroll-wheel.md
 packages/flutter/test/widgets/nested_scroll_view_test.dart	2567	Holding scroll and Scroll pointer signal will update ScrollDirection.forward / ScrollDirection.reverse	paired-match	upstream-nested-scroll-wheel.md#shared-direction
+packages/flutter/test/widgets/nested_scroll_view_test.dart	2963	NestedScrollView does not crash when inner scrollable changes while scrolling	paired-match	upstream-nested-scroll-boundaries.md#replacing-the-active-inner-viewport

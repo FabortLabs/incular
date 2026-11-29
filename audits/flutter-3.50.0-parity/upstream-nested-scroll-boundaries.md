@@ -71,3 +71,12 @@ and ended it on the first sampled edge. It now follows the inner
 position's bouncing policy, letting the spring advance through the
 overscroll and settle. Outer projection and clamping policies still
 stop on their configured edges.
+
+## Replacing the active inner viewport
+
+The pinned :2963 completes layout after a neutral wrapper is inserted
+around the inner list during an active touch drag. Its mounted native
+companion verifies the list was scrolling before the change, remains
+attached after the rebuild, and does not retain the old drag. Releasing
+the old touch and starting a new one moves the outer header by exactly
+50 px without prematurely scrolling the body.
