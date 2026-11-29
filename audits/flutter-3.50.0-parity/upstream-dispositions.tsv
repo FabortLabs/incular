@@ -487,8 +487,8 @@ packages/flutter/test/widgets/layout_builder_test.dart	906	LayoutBuilder in a su
 packages/flutter/test/widgets/layout_builder_test.dart	956	LayoutBuilder in a subtree that skips layout still rebuilds	paired-match	upstream-layoutbuilder-dependencies-and-hidden-boundary.md
 packages/flutter/test/widgets/layout_builder_test.dart	109	LayoutBuilder stateful child	paired-match	upstream-layoutbuilder-stateful-sizing.md
 packages/flutter/test/widgets/layout_builder_test.dart	216	LayoutBuilder stateful parent	paired-match	upstream-layoutbuilder-stateful-sizing.md
-packages/flutter/test/widgets/layout_builder_test.dart	352	LayoutBuilder does not dirty the render tree during the idle phase	reference-ran-incular-open	upstream-layoutbuilder-stateful-sizing.md
-packages/flutter/test/widgets/layout_builder_test.dart	378	LayoutBuilder can change size without rebuild	partial-match	upstream-layoutbuilder-stateful-sizing.md
+packages/flutter/test/widgets/layout_builder_test.dart	352	LayoutBuilder does not dirty the render tree during the idle phase	paired-match	upstream-layoutbuilder-stateful-sizing.md#idle-marking-leaves-the-render-subtree-clean
+packages/flutter/test/widgets/layout_builder_test.dart	378	LayoutBuilder can change size without rebuild	paired-match	upstream-layoutbuilder-stateful-sizing.md
 packages/flutter/test/widgets/layout_builder_test.dart	813	LayoutBuilder will only invoke builder if updateShouldRebuild returns true	reference-ran-incular-open	upstream-layoutbuilder-stateful-sizing.md
 packages/flutter/test/widgets/layout_builder_test.dart	53	SliverLayoutBuilder parent geometry	partial-match	upstream-sliver-layoutbuilder-box-adapter.md
 packages/flutter/test/widgets/layout_builder_test.dart	151	SliverLayoutBuilder stateful descendants	partial-match	upstream-sliver-layoutbuilder-box-adapter.md
@@ -499,7 +499,7 @@ packages/flutter/test/widgets/layout_builder_test.dart	452	SliverLayoutBuilder a
 packages/flutter/test/widgets/layout_builder_test.dart	490	nested SliverLayoutBuilder	reference-ran-incular-open	upstream-layoutbuilder-final-boundaries.md
 packages/flutter/test/widgets/layout_builder_test.dart	698	LayoutBuilder does not call builder when layout happens but layout constraints do not change	partial-match	upstream-layoutbuilder-final-boundaries.md
 packages/flutter/test/widgets/layout_builder_test.dart	779	LayoutBuilder descendant widget can access [RenderBox.size] when rebuilding during layout	reference-ran-incular-open	upstream-layoutbuilder-final-boundaries.md
-packages/flutter/test/widgets/layout_builder_test.dart	864	LayoutBuilder in a subtree that skips layout does not throw during the initial treewalk	reference-ran-incular-open	upstream-layoutbuilder-final-boundaries.md
+packages/flutter/test/widgets/layout_builder_test.dart	864	LayoutBuilder in a subtree that skips layout does not throw during the initial treewalk	paired-match	upstream-layoutbuilder-final-boundaries.md#reassemble-a-never-laid-out-entry
 packages/flutter/test/widgets/layout_builder_test.dart	1007	LayoutBuilder does not crash when it becomes kept-alive	partial-match	upstream-layoutbuilder-final-boundaries.md
 packages/flutter/test/widgets/overflow_bar_test.dart	9	OverflowBar documented defaults	paired-match	upstream-overflow-bar.md#current-retained-implementation
 packages/flutter/test/widgets/overflow_bar_test.dart	19	Empty OverflowBar	paired-match	upstream-overflow-bar.md#current-retained-implementation

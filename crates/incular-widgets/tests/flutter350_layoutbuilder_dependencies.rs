@@ -225,16 +225,30 @@ fn a_text_style_change_resizes_the_leaf_without_rebuilding_its_builder() {
         }
     }))
     .with_key(Key::Value(1));
+    let ahem = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH");
+    let pinned = ahem.is_some();
     let scene = |font_size| {
+        let style = TextStyle::default().font_size(font_size);
+        let style = if pinned {
+            style.font_family("Ahem LayoutBuilder")
+        } else {
+            style.height(Some(1.))
+        };
         Widget::from(Center::new(Directionality::new(
             TextDirection::Ltr,
-            DefaultTextStyle::new(
-                TextStyle::default().font_size(font_size).height(Some(1.)),
-                target.clone(),
-            ),
+            DefaultTextStyle::new(style, target.clone()),
         )))
     };
-    let mut tree = mount(scene(10.));
+    let mut tree = if let Some(path) = ahem {
+        let mut engine = incular_text::TextEngine::with_system_fonts(false);
+        assert!(engine.register_font_bytes_as("Ahem LayoutBuilder", std::fs::read(path).unwrap()));
+        let mut tree = WidgetTree::with_text_engine(engine);
+        tree.mount(scene(10.)).unwrap();
+        frame(&mut tree);
+        tree
+    } else {
+        mount(scene(10.))
+    };
     let root = tree.root().unwrap();
     let first = (builds.get(), size(&tree, 1), size(&tree, 2));
     tree.update(root, scene(100.)).unwrap();
@@ -247,10 +261,17 @@ fn a_text_style_change_resizes_the_leaf_without_rebuilding_its_builder() {
     );
     assert_eq!((first.1, second.1), (first.2, second.2));
     assert_eq!((first.2.height, second.2.height), (10., 100.));
-    assert!(
-        second.2.width > first.2.width * 8.,
-        "same glyph scales with new inherited style"
-    );
+    if pinned {
+        assert_eq!(
+            (first.2, second.2),
+            (Size::new(10., 10.), Size::new(100., 100.))
+        );
+    } else {
+        assert!(
+            second.2.width > first.2.width * 8.,
+            "same glyph scales with new inherited style"
+        );
+    }
 }
 
 #[test]
@@ -284,4 +305,35 @@ fn stable_constraints_do_not_reinvoke_builder_on_ancestor_layout() {
         .unwrap();
     assert_eq!(count.get(), 3);
     assert_eq!(size(&tree, 2), Size::new(20., 20.));
+}
+
+#[test]
+fn marking_a_layout_builder_descendant_to_build_does_not_queue_idle_layout() {
+    use incular_widgets::internal::ElementId;
+
+    fn assert_no_layout(tree: &WidgetTree, root: ElementId) {
+        let render = tree.render_id(root).expect("retained render object");
+        assert_eq!(tree.render_needs_layout(render), Some(false), "{render:?}");
+        for &child in tree.children(root).unwrap() {
+            assert_no_layout(tree, child);
+        }
+    }
+
+    let child_key = Key::from("idle Placeholder");
+    let widget = LayoutBuilder::new({
+        let child_key = child_key.clone();
+        move |_, _| Widget::from(Placeholder::new()).with_key(child_key.clone())
+    });
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(widget.into()).unwrap();
+    frame(&mut tree);
+    let child = tree.element_with_key(&child_key).unwrap();
+    assert!(!tree.is_build_dirty(child));
+    assert_no_layout(&tree, root);
+
+    // This is the idle phase. Do not run a frame between marking the
+    // descendant and traversing the actual pending-layout flags.
+    tree.mark_build(child).unwrap();
+    assert!(tree.is_build_dirty(child));
+    assert_no_layout(&tree, root);
 }

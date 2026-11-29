@@ -197,3 +197,69 @@ fn reassemble_retries_failed_preview_without_replacing_its_descriptor() {
     assert!(!semantics.contains("unconstrained dimensions"));
     assert!(semantics.contains("Recovered editor"), "{semantics}");
 }
+
+#[test]
+fn two_reassemblies_leave_a_never_laid_out_overlay_builder_valid() {
+    use incular_navigation::{Overlay, OverlayEntry};
+    use incular_widgets::{
+        Directionality, LayoutBuilder, Placeholder, SizedBox, TextDirection, UnconstrainedBox,
+    };
+
+    let layout_builds = Rc::new(Cell::new(0));
+    let overlay = Overlay::new();
+    let behind = OverlayEntry::new(LayoutBuilder::new({
+        let layout_builds = layout_builds.clone();
+        move |_, _| {
+            layout_builds.set(layout_builds.get() + 1);
+            Placeholder::new().into()
+        }
+    }));
+    behind.set_maintain_state(true);
+    overlay.insert(behind.clone());
+    let cover = OverlayEntry::new(SizedBox::new());
+    cover.set_opaque(true);
+    cover.set_can_size_overlay(true);
+    overlay.insert(cover.clone());
+
+    let roots = Rc::new(Cell::new(0));
+    let mut app = Application::new({
+        let roots = roots.clone();
+        move |_| {
+            roots.set(roots.get() + 1);
+            Directionality::new(TextDirection::Ltr, UnconstrainedBox::new(overlay.host())).into()
+        }
+    })
+    .unwrap();
+    let window = app.primary_window();
+    let pump = |app: &mut Application| {
+        app.run_window_frame_at(
+            window,
+            Constraints::tight(Size::new(800., 600.)),
+            Instant::now(),
+        )
+        .unwrap();
+    };
+    pump(&mut app);
+    assert!(behind.mounted());
+    assert_eq!(layout_builds.get(), 0);
+    let before = roots.get();
+    for round in 1..=2 {
+        app.reassemble();
+        assert!(app.frame_requested(window));
+        pump(&mut app);
+        assert_eq!(roots.get(), before + round);
+        assert!(behind.mounted());
+        assert_eq!(layout_builds.get(), 0);
+    }
+
+    // Positive control: the callback was deferred, not removed from
+    // the tree. Let it size the unbounded overlay once it is visible.
+    behind.set_can_size_overlay(true);
+    cover.try_remove().unwrap();
+    cover.try_dispose().unwrap();
+    pump(&mut app);
+    assert!(behind.mounted());
+    assert_eq!(layout_builds.get(), 1);
+    behind.try_remove().unwrap();
+    behind.try_dispose().unwrap();
+}
