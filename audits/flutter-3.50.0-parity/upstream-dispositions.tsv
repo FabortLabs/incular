@@ -272,9 +272,9 @@ packages/flutter/test/widgets/scroll_physics_test.dart	234	no easing resistance 
 packages/flutter/test/widgets/scroll_physics_test.dart	252	overscroll a small list and a big list works the same way	paired-match	upstream-fit-overlays-scroll-notifications-clipboard.md
 packages/flutter/test/widgets/notification_test.dart	15	Notification basics - dispatch	paired-match	upstream-fit-overlays-scroll-notifications-clipboard.md
 packages/flutter/test/widgets/notification_test.dart	43	Notification basics - cancel	paired-match	upstream-fit-overlays-scroll-notifications-clipboard.md
-packages/flutter/test/widgets/editable_text_test.dart	2788	Paste is shown only when there is something to paste	partial-match	upstream-fit-overlays-scroll-notifications-clipboard.md
-packages/flutter/test/widgets/editable_text_test.dart	3118	cut and paste are disabled in read only mode even if explicitly set	partial-match	upstream-fit-overlays-scroll-notifications-clipboard.md
-packages/flutter/test/widgets/editable_text_test.dart	3152	cut and copy are disabled in obscured mode even if explicitly set	partial-match	upstream-fit-overlays-scroll-notifications-clipboard.md
+packages/flutter/test/widgets/editable_text_test.dart	2788	Paste is shown only when there is something to paste	paired-match	upstream-fit-overlays-scroll-notifications-clipboard.md#mounted-clipboard-and-explicit-toolbar-flags
+packages/flutter/test/widgets/editable_text_test.dart	3118	cut and paste are disabled in read only mode even if explicitly set	paired-match	upstream-fit-overlays-scroll-notifications-clipboard.md#mounted-clipboard-and-explicit-toolbar-flags
+packages/flutter/test/widgets/editable_text_test.dart	3152	cut and copy are disabled in obscured mode even if explicitly set	paired-match	upstream-fit-overlays-scroll-notifications-clipboard.md#mounted-clipboard-and-explicit-toolbar-flags
 packages/flutter/test/widgets/editable_text_test.dart	3235	select all does nothing if obscured and read-only, even if explicitly called	paired-match	upstream-fit-overlays-scroll-notifications-clipboard.md#explicit-selection
 packages/flutter/test/widgets/color_filter_test.dart	33	Color filter - sepia	partial-match	upstream-fit-overlays-scroll-notifications-clipboard.md
 packages/flutter/test/widgets/color_filter_test.dart	119	ColorFiltered does not crash at zero area	paired-match	upstream-fit-overlays-scroll-notifications-clipboard.md#childless-colorfiltered
@@ -5158,3 +5158,5 @@ packages/flutter/test/widgets/editable_text_test.dart	12276	delete doesn't cause
 packages/flutter/test/widgets/editable_text_test.dart	2592	can show toolbar when there is text and a selection	paired-match	upstream-editable-scroll-toolbar.md#explicit-toolbar-with-an-empty-or-cleared-value
 packages/flutter/test/widgets/editable_text_test.dart	2986	can show the toolbar after clearing all text	paired-match	upstream-editable-scroll-toolbar.md#explicit-toolbar-with-an-empty-or-cleared-value
 packages/flutter/test/widgets/editable_text_test.dart	2705	can hide toolbar with DismissIntent	paired-match	upstream-editable-scroll-toolbar.md#dismiss-acts-on-the-focused-open-editor-before-ancestors
+packages/flutter/test/widgets/editable_text_test.dart	3021	can dynamically disable options in toolbar	paired-match	upstream-fit-overlays-scroll-notifications-clipboard.md#mounted-clipboard-and-explicit-toolbar-flags
+packages/flutter/test/widgets/editable_text_test.dart	3084	can dynamically disable select all option in toolbar - material	paired-match	upstream-fit-overlays-scroll-notifications-clipboard.md#mounted-clipboard-and-explicit-toolbar-flags

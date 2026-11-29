@@ -32,10 +32,9 @@ Pinned Flutter 3.50.0 `ab2912035e`; Incular production `c647cb85`.
   listener consumption. Flutter subtype matching is not equivalent
   to Rust's exact-type handlers and was not counted. See
   `flutter_notification_upstream_parity`.
-- EditableText's clipboard gating matches the original neutral
-  subsets for empty clipboard, read-only and obscured states
-  (:2788, :3118, :3152), not their toolbar appearance. Read-only
-  obscured Select All (:3235) disagrees on selection. The original
+- EditableText's clipboard gating now pairs for empty clipboard, read-only
+  and obscured states; see [the mounted toolbar replay](#mounted-clipboard-and-explicit-toolbar-flags).
+  Read-only obscured Select All (:3235) initially disagreed on selection. The original
   uses programmatic selection; the independently verified
   `select_all_read_only_obscured_reference_test.dart` also compares
   the actual same Ctrl+A path with a non-obscured positive control.
@@ -238,3 +237,20 @@ through the keyboard path and preserves a Rust backend error, rather than
 a Flutter method-channel PlatformException code. A backend that completes
 an OS clipboard request asynchronously after returning is outside this
 specific reporting check.
+
+## Mounted clipboard and explicit toolbar flags
+
+Pinned `widgets/editable_text_test.dart:2788,3021,3084,3118,3152` all
+passed on Linux. The first now puts actual nonempty clipboard text
+behind the mounted Paste item, hides the overlay, clears the clipboard,
+and opens the same editor's overlay again with no Paste instruction.
+An empty list is checked in the mounted builder, not inferred from
+failure to open the menu.
+
+The native test also opens real overlays with the exact four explicit
+`ToolbarOptions` configurations. A partial selection offers Copy and
+Select All, or Copy only, as configured. Flags cannot grant Cut or
+Paste to a read-only editor, nor Cut or Copy to an obscured editor.
+Each case retains the original value and focus. The 14 focused native
+checks cover behavior and action items, not Material/Cupertino artwork,
+localized label strings or a browser-owned menu.

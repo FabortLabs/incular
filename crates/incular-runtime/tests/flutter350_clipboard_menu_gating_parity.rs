@@ -13,6 +13,7 @@ use incular_runtime::{Runtime, TextShortcutPlatform};
 use incular_text::{TextEditingController, TextSelection};
 use incular_widgets::{
     ContextMenuButtonType, EditableText, IgnorePointer, SizedBox, TextContextMenu, TextDirection,
+    ToolbarOptions, Widget, internal::Key,
 };
 
 type ShownMenu = Rc<RefCell<Option<TextContextMenu>>>;
@@ -53,6 +54,16 @@ fn mount_with_selection(
     obscured: bool,
     interactive: Option<bool>,
 ) -> (Runtime, TextEditingController, ShownMenu) {
+    mount_configured(text, read_only, obscured, interactive, None)
+}
+
+fn mount_configured(
+    text: &str,
+    read_only: bool,
+    obscured: bool,
+    interactive: Option<bool>,
+    toolbar: Option<ToolbarOptions>,
+) -> (Runtime, TextEditingController, ShownMenu) {
     let controller = TextEditingController::with_text(text);
     let shown = ShownMenu::default();
     let mut field = EditableText::new(controller.clone())
@@ -64,11 +75,14 @@ fn mount_with_selection(
             let shown = shown.clone();
             move |_, menu| {
                 *shown.borrow_mut() = Some(menu.clone());
-                IgnorePointer::new(SizedBox::shrink()).into()
+                Widget::from(IgnorePointer::new(SizedBox::shrink())).with_key("editor buttons")
             }
         });
     if let Some(interactive) = interactive {
         field = field.enable_interactive_selection(interactive);
+    }
+    if let Some(toolbar) = toolbar {
+        field = field.toolbar_options(toolbar);
     }
     let mut runtime = Runtime::new(field.into()).unwrap();
     runtime.set_text_shortcut_platform(TextShortcutPlatform::Windows);
@@ -86,29 +100,77 @@ fn actions(menu: &TextContextMenu) -> Vec<ContextMenuButtonType> {
         .collect()
 }
 
-// Upstream widgets/editable_text_test.dart:2788, neutral paste-availability
-// assertions only. Native toolbar invocation and web suppression are separate.
+// Upstream widgets/editable_text_test.dart:2788.
 #[test]
 fn paste_item_tracks_nonempty_clipboard_when_menu_is_reopened() {
-    let (mut runtime, _, shown) = mount("", false, false);
+    let (mut runtime, controller, shown) = mount("", false, false);
+    let field = runtime.focused_element().unwrap();
+    let menu = Key::from("editor buttons");
     runtime.set_clipboard_text("Clipboard data");
-    click(&mut runtime, SECONDARY_POINTER_BUTTON);
-    let initial = shown
-        .borrow_mut()
-        .take()
-        .expect("nonempty clipboard opens menu");
-    assert!(actions(&initial).contains(&ContextMenuButtonType::Paste));
-
-    initial.hide();
+    assert!(runtime.show_editable_text_toolbar(field));
     frame(&mut runtime);
-    runtime.set_clipboard_text("");
-    click(&mut runtime, SECONDARY_POINTER_BUTTON);
-    assert!(
-        shown
-            .borrow()
-            .as_ref()
-            .is_none_or(|menu| !actions(menu).contains(&ContextMenuButtonType::Paste))
+    assert!(runtime.tree().element_with_key(&menu).is_some());
+    assert_eq!(
+        actions(shown.borrow_mut().take().as_ref().unwrap()),
+        [ContextMenuButtonType::Paste]
     );
+
+    runtime.hide_editable_text_toolbar(field, true);
+    frame(&mut runtime);
+    assert!(runtime.tree().element_with_key(&menu).is_none());
+
+    runtime.set_clipboard_text("");
+    assert!(runtime.show_editable_text_toolbar(field));
+    frame(&mut runtime);
+    assert!(runtime.tree().element_with_key(&menu).is_some());
+    assert!(actions(shown.borrow().as_ref().unwrap()).is_empty());
+    assert_eq!(controller.text(), "");
+    assert_eq!(runtime.focused_element(), Some(field));
+}
+
+#[test]
+fn focused_editor_respects_explicit_flags_in_an_actually_mounted_toolbar() {
+    use ContextMenuButtonType::{Copy, Paste, SelectAll};
+    let all = ToolbarOptions {
+        copy: true,
+        cut: true,
+        paste: true,
+        select_all: true,
+    };
+    let copy_and_select = ToolbarOptions {
+        copy: true,
+        select_all: true,
+        ..ToolbarOptions::EMPTY
+    };
+    let copy_only = ToolbarOptions {
+        copy: true,
+        ..ToolbarOptions::EMPTY
+    };
+    for (options, read_only, obscured, expected) in [
+        (copy_and_select, false, false, vec![Copy, SelectAll]),
+        (copy_only, false, false, vec![Copy]),
+        (all, true, false, vec![Copy, SelectAll]),
+        (all, false, true, vec![Paste, SelectAll]),
+    ] {
+        let (mut runtime, controller, shown) =
+            mount_configured("blah blah", read_only, obscured, None, Some(options));
+        let field = runtime.focused_element().unwrap();
+        controller.set_selection(TextSelection::new(0, 4));
+        frame(&mut runtime);
+        runtime.set_clipboard_text("Clipboard data");
+        assert!(runtime.show_editable_text_toolbar(field));
+        frame(&mut runtime);
+        assert!(
+            runtime
+                .tree()
+                .element_with_key(&Key::from("editor buttons"))
+                .is_some()
+        );
+        assert_eq!(actions(shown.borrow().as_ref().unwrap()), expected);
+        assert_eq!(controller.selection(), TextSelection::new(0, 4));
+        assert_eq!(controller.text(), "blah blah");
+        assert_eq!(runtime.focused_element(), Some(field));
+    }
 }
 
 // Upstream :3118 menu policy, without the deprecated ToolbarOptions toggle.
