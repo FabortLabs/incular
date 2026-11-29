@@ -137,3 +137,28 @@ Hard-edge, rotated, gradient and stroked shapes do not take this
 path. The original editor band now has 1,007,160 of 1,008,000 exact
 pixels. The 840 glyph-edge differences remain, so no original
 registration credit was added.
+
+## Original Linux selection height at triple device scale
+
+The original :9728 Linux registration was regenerated from the unchanged
+pinned test, then replayed as a native mounted editor. The height fixture
+uses single-line defaults, 14px FlutterTest, a 3× line-height multiplier,
+a 40%-opaque purple selection, and the original 87%-black foreground.
+The centered field lies at y=279, height 42. The native display list
+contains one unmodified default highlight from (0,21) to (182,42) in
+editor coordinates; both pixel captures have purple coverage bounds
+(0,900)–(546,963), including identical (125,77,255,102) RGBA in the
+selected spaces after premultiplication and readback.
+
+In the editor band, 1,007,412 / 1,008,000 pixels match exactly.
+All 588 differences are confined to two glyph-edge rows, y=901
+and y=943, with 294 differing samples in each. The maximum channel
+difference is 135. The full image includes the Flutter test-app banner;
+this is still partial, not a byte-perfect original golden, and only
+Linux was raster-compared. The unchanged width mode was rerun and
+retains its previous measured bounds and 1,007,160 exact editor pixels.
+
+```sh
+bash audits/flutter-3.50.0-parity/replay-original-editable-selection-linux.sh height
+bash audits/flutter-3.50.0-parity/replay-original-editable-selection-linux.sh
+```
