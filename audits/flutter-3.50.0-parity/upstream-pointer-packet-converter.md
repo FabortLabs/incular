@@ -112,11 +112,14 @@ mouse mask test also exercised those invalid trackpad records; the
 mouse coverage is unchanged and the trackpad expectation now checks
 the reference boundary.
 
-The allowed types pair, but the rejection case is partial: Rust drops
-invalid engine packets, while Flutter additionally asserts on its
-individual pointer constructors. Incular's coarse already-logical
-RawPointerEvent deliberately remains usable by native adapters.
-Eleven packet-converter and twelve mounted delivery tests passed.
+The contact constructors now match Flutter's debug assertions as well:
+synthetic Down, Move, and Up each reject a trackpad device. The
+otherwise-valid Stylus release defaults to an empty button mask and
+zero pressure, permits explicit pressure and buttons, and is never down.
+The coarse `RawPointerEvent::new` remains usable by native adapters;
+the separate packet converter still rejects invalid contact packets
+in release builds. Both pinned registrations and all 30 focused
+native constructor, converter, copy and signal checks passed.
 
 ## Small pan updates after large cumulative displacement
 

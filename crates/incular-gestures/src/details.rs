@@ -168,6 +168,7 @@ impl RawPointerEvent {
         time: Instant,
         buttons: Option<u32>,
     ) -> Self {
+        Self::debug_assert_contact_device(kind);
         let buttons = match buttons {
             Some(buttons) => buttons,
             None => PRIMARY_POINTER_BUTTON,
@@ -196,6 +197,7 @@ impl RawPointerEvent {
         time: Instant,
         buttons: Option<u32>,
     ) -> Self {
+        Self::debug_assert_contact_device(kind);
         let buttons = match buttons {
             Some(buttons) => buttons,
             None => PRIMARY_POINTER_BUTTON,
@@ -214,6 +216,40 @@ impl RawPointerEvent {
                 time,
             )
         }
+    }
+
+    /// Creates a synthetic contact release. Its default button mask and
+    /// pressure are zero; hosts may supply a mask or a pressure sample.
+    #[must_use]
+    pub const fn contact_up(
+        pointer: u64,
+        device: u64,
+        kind: PointerDeviceKind,
+        position: Offset,
+        time: Instant,
+        buttons: Option<u32>,
+    ) -> Self {
+        Self::debug_assert_contact_device(kind);
+        let buttons = match buttons {
+            Some(buttons) => buttons,
+            None => 0,
+        };
+        Self::new(
+            pointer,
+            device,
+            kind,
+            buttons,
+            position,
+            PointerPhase::Up,
+            time,
+        )
+    }
+
+    const fn debug_assert_contact_device(kind: PointerDeviceKind) {
+        debug_assert!(
+            !matches!(kind, PointerDeviceKind::Trackpad),
+            "a trackpad emits hover, scroll, or pan/zoom, not a synthetic contact",
+        );
     }
 
     /// Hover follows a physical device across contact sequences. When a
