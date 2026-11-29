@@ -254,3 +254,108 @@ fn unconstrained_square_warns_only_for_the_default_and_explicit_none() {
         }
     }
 }
+
+#[test]
+fn flex_reports_and_paints_exact_overflow_for_every_clip_mode() {
+    use incular_rendering::ClipCoverage;
+
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(100., 100.));
+    for (mode, expected_clip) in [
+        (None, None),
+        (Some(Clip::None), None),
+        (Some(Clip::HardEdge), Some((ClipCoverage::HardEdge, false))),
+        (
+            Some(Clip::AntiAlias),
+            Some((ClipCoverage::AntiAlias, false)),
+        ),
+        (
+            Some(Clip::AntiAliasWithSaveLayer),
+            Some((ClipCoverage::AntiAliasWithSaveLayer, true)),
+        ),
+    ] {
+        let child = Widget::box_(Size::new(200., 200.), CHILD_COLOR);
+        let flex = Column::new([child]);
+        let mut tree = WidgetTree::new();
+        let root = tree
+            .mount(if let Some(mode) = mode {
+                flex.clip_behavior(mode).into()
+            } else {
+                flex.into()
+            })
+            .unwrap();
+        tree.layout(Constraints::at_most(100., 100.)).unwrap();
+        let list = tree.try_paint().unwrap();
+
+        assert_eq!(tree.element_bounds(root), Some(bounds));
+        assert_eq!(
+            markers(&list),
+            [(Offset::new(0., 90.), Size::new(100., 10.))]
+        );
+        let reports = tree.take_flex_overflow_diagnostics();
+        let [report] = reports.as_slice() else {
+            panic!("one report even when clipped: {mode:?}")
+        };
+        assert_eq!(report.render, tree.render_id(root).unwrap());
+        assert_eq!(
+            report.to_string(),
+            "A RenderFlex overflowed by 100 pixels on the bottom."
+        );
+        assert!(tree.take_flex_overflow_diagnostics().is_empty());
+
+        let ops = list.commands();
+        let child = ops
+            .iter()
+            .position(|op| {
+                matches!(
+                    op, PaintCommand::Rect {color, ..} if *color == CHILD_COLOR
+                )
+            })
+            .unwrap();
+        let stripe = ops
+            .iter()
+            .position(|op| {
+                matches!(
+                    op,
+                    PaintCommand::RRect {
+                        brush: Brush::LinearGradient(_),
+                        ..
+                    }
+                )
+            })
+            .unwrap();
+        assert!(child < stripe);
+        assert!(
+            ops[stripe..]
+                .iter()
+                .any(|op| matches!(op, PaintCommand::GlyphRun { .. }))
+        );
+        let clips: Vec<_> = ops
+            .iter()
+            .enumerate()
+            .filter_map(|(index, op)| match op {
+                PaintCommand::PushClip { rect } => {
+                    Some((index, *rect, (ClipCoverage::HardEdge, false)))
+                }
+                PaintCommand::PushClipRRect {
+                    rrect,
+                    coverage,
+                    isolation,
+                } => Some((index, rrect.rect, (*coverage, isolation.is_some()))),
+                _ => None,
+            })
+            .collect();
+        if let Some(expected) = expected_clip {
+            let [(before, clip_rect, coverage)] = clips.as_slice() else {
+                panic!("one child clip")
+            };
+            let after = ops
+                .iter()
+                .position(|op| matches!(op, PaintCommand::PopClip))
+                .unwrap();
+            assert_eq!((*clip_rect, *coverage), (bounds, expected));
+            assert!(*before < child && child < after && after < stripe);
+        } else {
+            assert!(clips.is_empty());
+        }
+    }
+}

@@ -22,11 +22,13 @@ the axis changes.
 
 Pinned `:62` verifies all Flex clip modes. Incular now records the
 same default/no-clip, hard-edge, antialias and isolated save-layer
-coverages at the actual 100×100 bounds. Tests inspect that the
-child painting is inside the clip rather than only querying the
-descriptor. The pinned debug warning and striped overflow
-indicator are not claimed by this test, so the registration
-remains partial.
+coverages at the actual 100×100 bounds. A fresh retained tree for
+each of the five clip settings paints the actual oversized child and
+reports one 100-pixel bottom overflow. The diagnostic's 100×10 stripe
+and text are painted after the child and outside the child clip. The
+clip still begins and ends around only the actual child paint, with
+save-layer isolation in the requested mode. The exact pinned case
+and all eight focused native overflow tests passed.
 
 An authored paired reference resizes one retained overflowing flex
 from 100px to 250px and back. The clip disappears once content fits
