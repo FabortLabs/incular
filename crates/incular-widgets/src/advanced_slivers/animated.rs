@@ -83,6 +83,7 @@ impl AnimatedEntry {
 
 struct AnimatedCollectionState {
     entries: Vec<AnimatedEntry>,
+    removed_separator_builder: Option<AnimatedItemBuilder>,
     next_id: u64,
     duration: Duration,
     revision: u64,
@@ -111,6 +112,7 @@ impl AnimatedCollectionState {
             .collect();
         Self {
             entries,
+            removed_separator_builder: None,
             next_id,
             duration,
             revision: 1,
@@ -189,7 +191,57 @@ impl AnimatedCollectionController {
     /// Returns the number of live items, excluding items animating out.
     #[must_use]
     pub fn item_count(&self) -> usize {
-        self.state.borrow().logical_count()
+        let state = self.state.borrow();
+        let slots = state.logical_count();
+        if state.removed_separator_builder.is_some() {
+            slots.div_ceil(2)
+        } else {
+            slots
+        }
+    }
+
+    fn configure_separators(&self, builder: AnimatedItemBuilder) {
+        let mut state = self.state.borrow_mut();
+        if state.removed_separator_builder.is_some() {
+            state.removed_separator_builder = Some(builder);
+            return;
+        }
+        assert!(
+            state
+                .entries
+                .iter()
+                .all(|entry| entry.phase == AnimatedItemPhase::Stable),
+            "attach an animated list's separators before starting edits",
+        );
+        state.removed_separator_builder = Some(builder);
+        let items = std::mem::take(&mut state.entries);
+        let duration = state.duration;
+        state
+            .entries
+            .reserve(items.len().saturating_mul(2).saturating_sub(1));
+        for (index, item) in items.into_iter().enumerate() {
+            if index != 0 {
+                let id = state.next_id;
+                state.next_id = id
+                    .checked_add(1)
+                    .expect("animated list separator identity exhausted");
+                let animation = AnimationController::new(duration);
+                animation.set_value(1.);
+                state.entries.push(AnimatedEntry {
+                    id,
+                    animation,
+                    phase: AnimatedItemPhase::Stable,
+                    original_index: 0,
+                    removed_builder: None,
+                });
+            }
+            state.entries.push(item);
+        }
+        state.revision = state.revision.checked_add(1).expect("revision exhausted");
+        state.structure_revision = state
+            .structure_revision
+            .checked_add(1)
+            .expect("structure revision exhausted");
     }
 
     /// Returns the number of retained slots, including outgoing items.
@@ -237,7 +289,8 @@ impl AnimatedCollectionController {
     }
 
     /// Returns snapshots in physical paint order. Outgoing snapshots remain
-    /// present until their reverse animation reaches zero.
+    /// present until their reverse animation reaches zero. A separated list
+    /// includes separator slots here; use `item_at` for logical items.
     #[must_use]
     pub fn entries(&self) -> Vec<AnimatedItem> {
         self.state.borrow().snapshots()
@@ -246,12 +299,18 @@ impl AnimatedCollectionController {
     /// Returns the live item at a logical index, or `None` when out of bounds.
     #[must_use]
     pub fn item_at(&self, index: usize) -> Option<AnimatedItem> {
-        self.state
-            .borrow()
+        let state = self.state.borrow();
+        let slot = if state.removed_separator_builder.is_some() {
+            index.checked_mul(2)?
+        } else {
+            index
+        };
+        state
             .snapshots()
             .into_iter()
             .filter(|entry| !entry.is_outgoing())
-            .nth(index)
+            .nth(slot)
+            .map(|item| AnimatedItem { index, ..item })
     }
 
     /// Returns a shared animation handle for a retained identity, including outgoing items.
@@ -289,14 +348,43 @@ impl AnimatedCollectionController {
     /// Inserts an incoming item with a custom duration and returns its stable identity.
     /// Indices beyond the live item count append to the collection.
     pub fn insert_with_duration(&self, index: usize, now: Instant, duration: Duration) -> u64 {
+        if self.state.borrow().removed_separator_builder.is_none() {
+            return self.insert_slot(index, now, duration);
+        }
+        let count = self.item_count();
+        assert!(
+            index <= count,
+            "animated list insertion index is out of bounds"
+        );
+        if count == 0 {
+            return self.insert_slot(0, now, duration);
+        }
+        let slot = index
+            .checked_mul(2)
+            .expect("animated list insertion index overflow");
+        if index == count {
+            self.insert_slot(slot - 1, now, duration);
+            self.insert_slot(slot, now, duration)
+        } else {
+            let id = self.insert_slot(slot, now, duration);
+            self.insert_slot(slot + 1, now, duration);
+            id
+        }
+    }
+
+    fn insert_slot(&self, index: usize, now: Instant, duration: Duration) -> u64 {
         let mut state = self.state.borrow_mut();
         let logical_index = index.min(state.logical_count());
         let physical_index = state
             .physical_index_for_logical(logical_index)
             .unwrap_or(state.entries.len());
-        for entry in &mut state.entries {
-            if entry.phase == AnimatedItemPhase::Outgoing && entry.original_index >= logical_index {
-                entry.original_index = entry.original_index.saturating_add(1);
+        if state.removed_separator_builder.is_none() {
+            for entry in &mut state.entries {
+                if entry.phase == AnimatedItemPhase::Outgoing
+                    && entry.original_index >= logical_index
+                {
+                    entry.original_index = entry.original_index.saturating_add(1);
+                }
             }
         }
         let id = state.next_id;
@@ -371,13 +459,63 @@ impl AnimatedCollectionController {
         duration: Duration,
         removed_builder: Option<AnimatedRemovedItemBuilder>,
     ) -> Option<u64> {
+        let separator = self.state.borrow().removed_separator_builder.clone();
+        let Some(separator) = separator else {
+            return self.remove_slot(index, now, duration, removed_builder);
+        };
+        let count = self.item_count();
+        assert!(
+            index < count,
+            "animated list removal index is out of bounds"
+        );
+        let slot = index
+            .checked_mul(2)
+            .expect("animated list removal index overflow");
+        let item_builder = removed_builder.map(|builder| {
+            Rc::new(move |item| builder(AnimatedItem { index, ..item }))
+                as AnimatedRemovedItemBuilder
+        });
+        let id = self.remove_slot(slot, now, duration, item_builder)?;
+        if count > 1 {
+            // The removed item is already excluded from live slot indices.
+            // At the tail, remove its preceding separator; otherwise remove
+            // the separator that has just shifted into the item's old slot.
+            let (separator_slot, separator_index) = if index + 1 == count {
+                (slot - 1, index - 1)
+            } else {
+                (slot, index)
+            };
+            let builder: AnimatedRemovedItemBuilder = Rc::new(move |item| {
+                separator(
+                    separator_index,
+                    AnimatedItem {
+                        index: separator_index,
+                        ..item
+                    },
+                )
+            });
+            self.remove_slot(separator_slot, now, duration, Some(builder));
+        }
+        Some(id)
+    }
+
+    fn remove_slot(
+        &self,
+        index: usize,
+        now: Instant,
+        duration: Duration,
+        removed_builder: Option<AnimatedRemovedItemBuilder>,
+    ) -> Option<u64> {
         let mut state = self.state.borrow_mut();
         let physical_index = state.physical_index_for_logical(index)?;
         let id = {
-            for existing in &mut state.entries {
-                if existing.phase == AnimatedItemPhase::Outgoing && existing.original_index >= index
-                {
-                    existing.original_index = existing.original_index.saturating_sub(1);
+            if state.removed_separator_builder.is_none() {
+                for existing in &mut state.entries {
+                    if existing.phase == AnimatedItemPhase::Outgoing
+                        && existing.original_index >= index
+                    {
+                        existing.original_index = existing.original_index.saturating_sub(1);
+                    }
                 }
             }
             let entry = state.entries.get_mut(physical_index)?;
@@ -470,8 +608,7 @@ impl AnimatedCollectionController {
         W: Into<Widget> + 'static,
         F: Fn(AnimatedItem) -> W + 'static,
     {
-        let builder: AnimatedRemovedItemBuilder =
-            Rc::new(move |item| removed_builder(item).into());
+        let builder: AnimatedRemovedItemBuilder = Rc::new(move |item| removed_builder(item).into());
         let count = self.item_count();
         (0..count)
             .rev()
@@ -1007,6 +1144,8 @@ fn grid_metrics(
 #[derive(Clone)]
 pub struct AnimatedList {
     collection: AnimatedCollectionSliver,
+    separator_builder: Option<AnimatedItemBuilder>,
+    removed_separator_builder: Option<AnimatedItemBuilder>,
     scroll_controller: Option<ScrollController>,
     padding: Option<EdgeInsetsGeometry>,
     scroll_direction: Axis,
@@ -1047,6 +1186,8 @@ impl AnimatedList {
         let builder = Rc::new(move |index, item| builder(index, item).into());
         Self {
             collection: AnimatedCollectionSliver::list(controller, builder, None),
+            separator_builder: None,
+            removed_separator_builder: None,
             scroll_controller: None,
             padding: None,
             scroll_direction: WidgetDefaults::DEFAULT.scroll_direction,
@@ -1058,8 +1199,51 @@ impl AnimatedList {
         }
     }
 
+    /// An animated list with an independently animated separator between
+    /// each pair of logical items. Controller edits count items, not separators.
+    #[must_use]
+    pub fn separated<W, S, R>(
+        item_count: usize,
+        item_builder: impl Fn(usize, AnimatedItem) -> W + 'static,
+        separator_builder: impl Fn(usize, AnimatedItem) -> S + 'static,
+        removed_separator_builder: impl Fn(usize, AnimatedItem) -> R + 'static,
+    ) -> Self
+    where
+        W: Into<Widget> + 'static,
+        S: Into<Widget> + 'static,
+        R: Into<Widget> + 'static,
+    {
+        let separator: AnimatedItemBuilder =
+            Rc::new(move |index, item| separator_builder(index, item).into());
+        let mut list = Self::with_animation_builder(item_count, item_builder);
+        list.separator_builder = Some(separator);
+        // Compose the item callback with the separator after the latter is
+        // recorded so a subsequent animation_builder() override also works.
+        let item = list.collection.builder.clone();
+        list = list.animation_builder(move |index, value| item(index, value));
+        let removed: AnimatedItemBuilder =
+            Rc::new(move |index, item| removed_separator_builder(index, item).into());
+        list.collection
+            .controller
+            .configure_separators(removed.clone());
+        list.removed_separator_builder = Some(removed);
+        list
+    }
+
     #[must_use]
     pub fn controller(mut self, controller: AnimatedListController) -> Self {
+        if let Some(builder) = self.removed_separator_builder.clone() {
+            controller.configure_separators(builder);
+        } else {
+            assert!(
+                controller
+                    .state
+                    .borrow()
+                    .removed_separator_builder
+                    .is_none(),
+                "a separated list controller cannot drive an unseparated list",
+            );
+        }
         self.collection.controller = controller;
         self
     }
@@ -1114,7 +1298,19 @@ impl AnimatedList {
         W: Into<Widget> + 'static,
         F: Fn(usize, AnimatedItem) -> W + 'static,
     {
-        self.collection.builder = Rc::new(move |index, item| builder(index, item).into());
+        self.collection.builder = if let Some(separator) = self.separator_builder.clone() {
+            Rc::new(move |slot, item| {
+                let index = slot / 2;
+                let item = AnimatedItem { index, ..item };
+                if slot % 2 == 0 {
+                    builder(index, item).into()
+                } else {
+                    separator(index, item)
+                }
+            })
+        } else {
+            Rc::new(move |index, item| builder(index, item).into())
+        };
         self
     }
 
@@ -1124,7 +1320,13 @@ impl AnimatedList {
         W: Into<Widget> + 'static,
         F: Fn(AnimatedItem) -> W + 'static,
     {
-        self.collection.removed_builder = Some(Rc::new(move |item| builder(item).into()));
+        let separated = self.separator_builder.is_some();
+        self.collection.removed_builder = Some(Rc::new(move |mut item| {
+            if separated {
+                item.index /= 2;
+            }
+            builder(item).into()
+        }));
         self
     }
 
@@ -1182,7 +1384,10 @@ impl AnimatedList {
     fn viewport(&self, controller: Option<&ScrollController>) -> Widget {
         let sliver: Box<dyn Sliver> = match self.padding {
             Some(padding) => Box::new(SliverPadding::new(padding, self.clone())),
-            None => Box::new(SliverSafeArea::media_main_axis(self.clone(), self.scroll_direction)),
+            None => Box::new(SliverSafeArea::media_main_axis(
+                self.clone(),
+                self.scroll_direction,
+            )),
         };
         let mut viewport = CustomScrollView::new([sliver])
             .scroll_direction(self.scroll_direction)
