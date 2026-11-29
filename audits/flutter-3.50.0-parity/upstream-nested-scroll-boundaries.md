@@ -147,3 +147,16 @@ moves at all. The native comparison now matches these exact displacement
 and activity checks within f32 precision. Its nested gesture no longer
 inherits the generic scroll position's startup threshold or carried
 momentum; Flutter's coordinator omits both.
+
+## Zero-velocity recovery and exact reversal
+
+The pinned iOS :2397 and :2425 cases pass with the bottom row centered
+at 585 px. In the native fixture, the bottom row is initially absent,
+appears at the same center after the first fling, remains visible
+during recovery, and finishes at 585 px both after a stationary
+release and after a tap catches and releases a moving spring.
+
+The pinned :2460 passed on iOS and macOS. Both native platform variants
+move to (outer, body) = (0, -5) on a 5 px overscroll. The next 500 px
+reversal unwinds those 5 px, consumes 200 px in the header, then passes
+exactly 295 px back to the body.

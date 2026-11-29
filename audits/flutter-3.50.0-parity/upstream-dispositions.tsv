@@ -5770,3 +5770,6 @@ packages/flutter/test/widgets/nested_scroll_view_test.dart	1553	outer: scrolled,
 packages/flutter/test/widgets/nested_scroll_view_test.dart	1585	outer: scrolled, inner: scrolled	paired-match	probe-nested-multiple-body-positions.md#original-controller-cases
 packages/flutter/test/widgets/nested_scroll_view_test.dart	2689	NestedScrollView doesn't crash due to precision error	paired-match	upstream-nested-scroll-boundaries.md#fractional-floating-header-handoff
 packages/flutter/test/widgets/nested_scroll_view_test.dart	197	NestedScrollView always scrolls outer scrollable first	paired-match	upstream-nested-scroll-boundaries.md#catching-a-deep-leading-overscroll
+packages/flutter/test/widgets/nested_scroll_view_test.dart	2397	overscroll, hold for 0 velocity, and release	paired-match	upstream-nested-scroll-boundaries.md#zero-velocity-recovery-and-exact-reversal
+packages/flutter/test/widgets/nested_scroll_view_test.dart	2425	overscroll, release, and tap	paired-match	upstream-nested-scroll-boundaries.md#zero-velocity-recovery-and-exact-reversal
+packages/flutter/test/widgets/nested_scroll_view_test.dart	2460	Inner _NestedScrollPosition.applyClampedDragUpdate correctly calculates range when in overscroll	paired-match	upstream-nested-scroll-boundaries.md#zero-velocity-recovery-and-exact-reversal

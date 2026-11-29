@@ -1560,3 +1560,109 @@ fn a_leading_overscroll_fling_recovers_without_moving_the_outer_header() {
     assert_eq!((scene.outer.offset(), scene.inner.offset()), (0., 0.));
     assert_eq!(outer_updates.get(), 0);
 }
+
+#[test]
+fn a_zero_velocity_release_or_tap_returns_the_last_nested_row_to_585_pixels() {
+    use incular_config::TargetPlatform::Ios;
+    use incular_widgets::{ScrollBehavior, ScrollConfiguration, SliverResizingHeader};
+
+    let row_key = |i| Key::Value(23_000 + i as u64);
+    let center_y = |scene: &BounceScene, i| {
+        let rect = scene.bounds(&row_key(i)).expect("row must be visible");
+        rect.origin.y + rect.size.height / 2.
+    };
+    for tap_instead_of_hold in [false, true] {
+        let outer = ScrollController::new();
+        let inner = ScrollController::new();
+        let body = ListView::builder(50, move |index| {
+            Widget::box_(Size::new(800., 30.), Color::WHITE).with_key(row_key(index))
+        })
+        .item_extent(30.)
+        .controller(inner.clone());
+        let view = NestedScrollView::new(
+            [Box::new(SliverResizingHeader::new(56., 200., Widget::box_(
+                Size::new(800., 200.), Color::BLACK,
+            ))) as Box<dyn Sliver>],
+            body,
+        )
+        .controller(outer.clone());
+        let config = ScrollConfiguration::new(view)
+            .behavior(ScrollBehavior::new().platform(Ios).scrollbars(false));
+        let mut scene = BounceScene {
+            runtime: Runtime::new(Directionality::new(TextDirection::Ltr, config).into()).unwrap(),
+            outer,
+            inner,
+            start: Instant::now(),
+        };
+        scene.frame(0);
+        assert!(scene.bounds(&row_key(49)).is_none());
+
+        let first = center_y(&scene, 3);
+        let end = scene.fling(scene.start + Duration::from_millis(10), first, -50., 10_000.);
+        for i in 0..=160 {
+            scene.frame_at(end + Duration::from_millis(i * 16));
+            if !scene.inner.is_scrolling() && !scene.outer.is_scrolling() { break; }
+        }
+        assert_eq!(center_y(&scene, 49), 585.);
+
+        let end = if tap_instead_of_hold {
+            let item = center_y(&scene, 48);
+            let end = scene.fling(scene.start + Duration::from_millis(2800), item, -50., 10_000.);
+            scene.frame_at(end);
+            assert!(scene.inner.offset() > scene.inner.max_offset());
+            let last = center_y(&scene, 49);
+            pointer(&mut scene.runtime, end + Duration::from_millis(8), PointerPhase::Down, last);
+            pointer(&mut scene.runtime, end + Duration::from_millis(9), PointerPhase::Up, last);
+            end + Duration::from_millis(9)
+        } else {
+            let last = center_y(&scene, 49);
+            scene.touch(2800, PointerPhase::Down, last);
+            scene.touch(2816, PointerPhase::Move, last - 50.);
+            scene.touch(3316, PointerPhase::Up, last - 50.);
+            scene.start + Duration::from_millis(3316)
+        };
+        scene.frame_at(end);
+        assert!((0. .. SIZE.height).contains(&center_y(&scene, 49)));
+        for i in 1..=160 {
+            scene.frame_at(end + Duration::from_millis(i * 16));
+            if !scene.inner.is_scrolling() && !scene.outer.is_scrolling() { break; }
+        }
+        assert_eq!(center_y(&scene, 49), 585.);
+    }
+}
+
+#[test]
+fn reversing_five_pixels_of_nested_overscroll_routes_the_exact_remaining_delta() {
+    use incular_config::TargetPlatform::{Ios, MacOs};
+    use incular_widgets::{ScrollBehavior, ScrollConfiguration};
+
+    for platform in [Ios, MacOs] {
+        let outer = ScrollController::new();
+        let inner = ScrollController::new();
+        let header: Box<dyn Sliver> = Box::new(SliverToBoxAdapter::new(
+            Widget::box_(Size::new(800., 200.), Color::BLACK),
+        ));
+        let body = ListView::builder(30, |_| Widget::box_(Size::new(800., 100.), Color::WHITE))
+            .item_extent(100.)
+            .controller(inner.clone());
+        let view = NestedScrollView::new([header], body).controller(outer.clone());
+        let config = ScrollConfiguration::new(view)
+            .behavior(ScrollBehavior::new().platform(platform).scrollbars(false));
+        let mut scene = BounceScene {
+            runtime: Runtime::new(Directionality::new(TextDirection::Ltr, config).into()).unwrap(),
+            outer,
+            inner,
+            start: Instant::now(),
+        };
+        scene.frame(0);
+        assert_eq!(scene.outer.max_offset(), 200.);
+        scene.touch(10, PointerPhase::Down, 350.);
+        scene.touch(18, PointerPhase::Move, 355.);
+        scene.frame(18);
+        assert_eq!((scene.outer.offset(), scene.inner.offset()), (0., -5.), "{platform:?}");
+        scene.touch(26, PointerPhase::Move, -145.);
+        scene.frame(26);
+        assert_eq!((scene.outer.offset(), scene.inner.offset()), (200., 295.), "{platform:?}");
+        scene.touch(526, PointerPhase::Up, -145.);
+    }
+}
