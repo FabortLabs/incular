@@ -522,3 +522,52 @@ fn wheel_lays_out_but_never_paints_or_taps_back_facing_rows() {
     tap(&mut runtime, 1, 33);
     assert_eq!(*taps.borrow(), [0, 1, 1]);
 }
+
+#[test]
+fn a_leftward_touch_drag_turns_the_horizontal_page_inside_a_vertical_wheel() {
+    use incular_core::{PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase};
+    use incular_widgets::{PageController, PageView, RawPointerEvent, Text};
+
+    let page = PageController::default();
+    let wheel = FixedExtentScrollController::default();
+    let pages =
+        PageView::new((0..100).map(|index| Text::new(index.to_string()))).controller(page.clone());
+    let view = ListWheelScrollView::new(
+        wheel.controller(),
+        100.,
+        WheelChildDelegate::children(vec![pages.into()]),
+    );
+    let mut runtime = Runtime::new(wrap(view)).unwrap();
+    let start = Instant::now();
+    let frame = |runtime: &mut Runtime, millis| {
+        runtime
+            .run_frame_at(
+                Constraints::tight(SIZE),
+                start + Duration::from_millis(millis),
+            )
+            .unwrap();
+    };
+    frame(&mut runtime, 0);
+    assert_eq!(page.page(), Some(0.));
+    for (millis, phase, x, buttons) in [
+        (1, PointerPhase::Down, 400., PRIMARY_POINTER_BUTTON),
+        (2, PointerPhase::Move, 380., PRIMARY_POINTER_BUTTON),
+        (3, PointerPhase::Move, -400., PRIMARY_POINTER_BUTTON),
+        (4, PointerPhase::Up, -400., 0),
+    ] {
+        let _ = runtime.handle_raw_pointer_event(RawPointerEvent::new(
+            1,
+            0,
+            PointerDeviceKind::Touch,
+            buttons,
+            Offset::new(x, 300.),
+            phase,
+            start + Duration::from_millis(millis),
+        ));
+    }
+    for millis in (16..2_000).step_by(16) {
+        frame(&mut runtime, millis);
+    }
+    assert_eq!(page.page(), Some(1.));
+    assert_eq!(wheel.controller().offset(), 0.);
+}

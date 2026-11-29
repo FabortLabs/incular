@@ -164,3 +164,11 @@ and then animates back to 700 over two seconds with an intermediate
 position. A native control checks that directional ensure-visible
 policy will not move toward the end for a keep-at-start request.
 Four focused native tests and ten ordinary viewport controls passed.
+
+## Horizontal page gestures inside the wheel
+
+Pinned :1924 passed. Mounted native replay sends the real touch
+down, the 20 px slop move and the rest of the 800 px leftward
+drag, then releases outside the viewport. The nested horizontal
+PageView settles on page 1 while the vertical wheel stays at zero.
+Twelve wheel checks and nine adjacent page-gesture checks passed.

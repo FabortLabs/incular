@@ -5854,3 +5854,4 @@ packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1955	ListWheelScr
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1704	ListWheelScrollView getOffsetToReveal	paired-match	upstream-list-wheel-defaults.md#reveal-geometry-and-show-on-screen
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1791	will not assert on getOffsetToReveal Axis	paired-match	upstream-list-wheel-defaults.md#reveal-geometry-and-show-on-screen
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1821	ListWheelScrollView showOnScreen	paired-match	upstream-list-wheel-defaults.md#reveal-geometry-and-show-on-screen
+packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1924	ListWheelScrollView allows for horizontal drags on its children	paired-match	upstream-list-wheel-defaults.md#horizontal-page-gestures-inside-the-wheel
