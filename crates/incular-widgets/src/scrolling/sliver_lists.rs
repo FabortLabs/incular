@@ -1133,7 +1133,7 @@ pub struct SliverAnimatedListController {
 impl SliverAnimatedListController {
     #[must_use]
     pub fn new(item_count: usize) -> Self {
-        Self::with_duration(item_count, Duration::from_millis(250))
+        Self::with_duration(item_count, Duration::from_millis(300))
     }
 
     #[must_use]
@@ -1373,15 +1373,16 @@ impl AnimatedExtentRenderSliver {
                     .map(|(position, entry)| (entry.id, position)),
             );
             for (position, entry) in next.iter().enumerate() {
-                let base = self
-                    .base_extents
-                    .get(&entry.id)
-                    .copied()
-                    .unwrap_or(self.estimated_extent);
-                let _ = self.index.set_measured_extent(position, base * entry.value);
+                let measured = self.base_extents.get(&entry.id).copied();
+                let extent = if self.builder.animated {
+                    measured.unwrap_or(self.estimated_extent * entry.value)
+                } else {
+                    measured.unwrap_or(self.estimated_extent) * entry.value
+                };
+                let _ = self.index.set_measured_extent(position, extent);
             }
             self.structure_revision = structure_revision;
-        } else {
+        } else if !self.builder.animated {
             for (position, (old, next)) in self.entries.iter().zip(&next).enumerate() {
                 if (old.value - next.value).abs() > f32::EPSILON {
                     let base = self
@@ -1463,7 +1464,8 @@ impl RenderSliver for AnimatedExtentRenderSliver {
                     constraints: sliver_child_constraints(
                         constraints.axis,
                         constraints.cross_axis_extent,
-                        Some(extent),
+                        (!self.builder.animated && (entry.incoming || entry.removing))
+                            .then_some(extent),
                     ),
                     extent,
                     placement: crate::scrolling::SliverChildPlacement::Flow,
@@ -1486,10 +1488,17 @@ impl RenderSliver for AnimatedExtentRenderSliver {
             return false;
         };
         let entry = self.entries[position];
-        if entry.value <= f32::EPSILON || !extent.is_finite() || extent < 0. {
+        if !extent.is_finite()
+            || extent < 0.
+            || (!self.builder.animated && entry.value <= f32::EPSILON)
+        {
             return false;
         }
-        let base = (extent / entry.value).max(0.);
+        let base = if self.builder.animated {
+            extent
+        } else {
+            (extent / entry.value).max(0.)
+        };
         self.base_extents.insert(id, base);
         self.index.set_measured_extent(position, extent)
     }
