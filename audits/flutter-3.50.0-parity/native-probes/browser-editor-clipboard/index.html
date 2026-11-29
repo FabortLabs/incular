@@ -1,0 +1,37 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Editor clipboard parity</title>
+<button id="copySeed">Copy in editor</button>
+<button id="copyExternal">Copy outside editor</button>
+<button id="paste">Press retained editor Paste</button>
+<canvas id="canvas" tabindex="0"></canvas>
+<script type="module">
+import init, { EditorClipboardProbe } from './browser_editor_clipboard.js';
+await init();
+const probe = new EditorClipboardProbe();
+const canvas = document.getElementById('canvas');
+let error;
+let copy = 'system-new';
+window.probe = {
+  get error() { return error; },
+  text: () => { probe.frame(); return probe.text(); },
+  reset: () => probe.reset(),
+  errorCode: () => { probe.frame(); return probe.error_code(); },
+  choose: value => { copy = value; },
+  async clipboard() { return navigator.clipboard.readText(); },
+};
+document.getElementById('copySeed').onclick = () => probe.copy_seed();
+document.getElementById('copyExternal').onclick = async () => {
+  try { await navigator.clipboard.writeText(copy); }
+  catch (e) { error = String(e); }
+};
+document.getElementById('paste').onclick = () => {
+  if (!probe.open_menu()) error = 'the retained editor toolbar did not mount';
+  else if (!probe.press_paste()) error = 'no Paste item in mounted editor toolbar';
+};
+canvas.addEventListener('keydown', event => {
+  if (event.key.toLowerCase() !== 'v' || !event.ctrlKey) return;
+  if (event.isTrusted) probe.hold_key(event, canvas);
+  else probe.replay_paste();
+}, true);
+</script>

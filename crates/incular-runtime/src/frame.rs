@@ -434,6 +434,8 @@ pub struct Runtime {
     /// `requestKeyboard`); the next client sync sends `Show`.
     pub(crate) text_input_show_requested: bool,
     pub(crate) clipboard: Box<dyn Clipboard>,
+    pending_editor_paste: Option<text_actions::PendingEditorPaste>,
+    next_editor_paste: u64,
     pub(crate) editing_diagnostics: EditingDiagnostics,
     /// Which platform's `DefaultTextEditingShortcuts` table applies.
     pub(crate) text_shortcut_platform: TextShortcutPlatform,
@@ -742,6 +744,8 @@ impl Runtime {
             text_input_caret_rect: None,
             text_input_show_requested: false,
             clipboard: Box::new(MemoryClipboard::default()),
+            pending_editor_paste: None,
+            next_editor_paste: 1,
             editing_diagnostics: EditingDiagnostics::default(),
             text_shortcut_platform: TextShortcutPlatform::current(),
             text_target_platform: TargetPlatform::current(),
@@ -2083,6 +2087,7 @@ impl Runtime {
     }
 
     pub fn set_clipboard(&mut self, clipboard: Box<dyn Clipboard>) {
+        self.pending_editor_paste = None;
         self.clipboard = clipboard;
     }
     /// Returns the capabilities of the clipboard backend currently installed
@@ -3800,6 +3805,7 @@ impl Runtime {
             self.hide_text_field_overlays(previous);
             self.cancel_text_handle_drag();
         }
+        self.cancel_editor_paste_after_focus_change(next);
         self.focused = next;
         if next.is_none() {
             self.selectable_taps = None;

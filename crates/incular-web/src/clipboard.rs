@@ -1,8 +1,8 @@
 //! Page clipboard for Incular windows.
 //!
-//! The Incular clipboard is synchronous; the browser's is asynchronous and
-//! only readable from a `paste` event. Clipboard contents are therefore kept
-//! in a page buffer holding plain text, HTML and an RGBA image:
+//! The synchronous transfer API uses a page buffer holding plain text,
+//! HTML and RGBA images. A direct editor-toolbar paste instead asks the
+//! browser for fresh plain text through its asynchronous clipboard API.
 //!
 //! - Writes update the buffer and are mirrored to the system clipboard with
 //!   `navigator.clipboard` (copying happens inside the key event that
@@ -18,9 +18,10 @@
 use std::cell::RefCell;
 
 use incular_platform::{
-    CapabilitySupport, Clipboard, ClipboardCapabilities, ClipboardError, ClipboardWriteReport,
-    DataTransfer, TransferData, TransferFormat, TransferFormatCapabilities, TransferImage,
-    TransferItem, TransferReadRequest, TransferRepresentation,
+    CapabilitySupport, Clipboard, ClipboardCapabilities, ClipboardError,
+    ClipboardTextReadCompletion, ClipboardWriteReport, DataTransfer, TransferData, TransferFormat,
+    TransferFormatCapabilities, TransferImage, TransferItem, TransferReadRequest,
+    TransferRepresentation,
 };
 use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
 
@@ -80,6 +81,26 @@ impl Clipboard for PageClipboard {
         }
     }
 
+    fn start_text_read(&mut self, complete: ClipboardTextReadCompletion) -> bool {
+        let Some(clipboard) = browser_clipboard() else {
+            complete(Err(paste_read_error(
+                "Clipboard is not available in the context.",
+            )));
+            return true;
+        };
+        let read = clipboard.read_text();
+        wasm_bindgen_futures::spawn_local(async move {
+            let result = wasm_bindgen_futures::JsFuture::from(read)
+                .await
+                .ok()
+                .and_then(|value| value.as_string())
+                .map(Some)
+                .ok_or_else(|| paste_read_error("Clipboard.getData failed."));
+            complete(result);
+        });
+        true
+    }
+
     fn write(&mut self, transfer: DataTransfer) -> Result<ClipboardWriteReport, ClipboardError> {
         let contents = Contents::from_transfer(&transfer)?;
         // A no-op when the contents are empty, so it runs before they move.
@@ -99,6 +120,24 @@ impl Clipboard for PageClipboard {
             .filter(|format| !written.contains(format))
             .collect();
         Ok(report)
+    }
+}
+
+fn browser_clipboard() -> Option<web_sys::Clipboard> {
+    web_sys::window().and_then(|window| {
+        js_sys::Reflect::get(&window.navigator(), &JsValue::from_str("clipboard"))
+            .ok()?
+            .dyn_into()
+            .ok()
+    })
+}
+
+fn paste_read_error(message: &str) -> ClipboardError {
+    ClipboardError::Platform {
+        code: "paste_fail".into(),
+        message: Some(message.into()),
+        details: Box::new(serde_json::Value::Null),
+        stacktrace: None,
     }
 }
 
@@ -149,13 +188,9 @@ impl Contents {
         let Some(window) = web_sys::window() else {
             return;
         };
-        let navigator = window.navigator();
-        let available = js_sys::Reflect::get(&navigator, &JsValue::from_str("clipboard"))
-            .is_ok_and(|clipboard| !clipboard.is_undefined() && !clipboard.is_null());
-        if !available {
+        let Some(clipboard) = browser_clipboard() else {
             return;
-        }
-        let clipboard = navigator.clipboard();
+        };
         let promise = if self.html.is_none() && self.image.is_none() {
             let Some(text) = &self.text else {
                 return;

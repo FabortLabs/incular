@@ -12,6 +12,13 @@ use incular_core::Modifiers;
 use incular_platform::TransferFormat;
 use incular_text::{SelectionChangedCause, TextAffinity, TextBoundaryKind};
 
+pub(super) struct PendingEditorPaste {
+    id: u64,
+    field: ElementId,
+    controller: TextEditingController,
+    was_focused: bool,
+}
+
 /// The selection operation that attempted to access the system clipboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditorClipboardOperation {
@@ -258,12 +265,99 @@ impl Runtime {
     }
 
     /// Pastes plain text into a mounted editor at its current valid selection.
-    /// A missing or failed clipboard read leaves the editor untouched.
+    /// Returns true when an asynchronous host accepts the read or when the
+    /// synchronous paste edits the field. A failed read leaves it untouched.
     #[must_use]
     pub fn paste_text_selection(&mut self, field: ElementId, cause: SelectionChangedCause) -> bool {
+        if cause == SelectionChangedCause::Toolbar && self.start_editor_toolbar_paste(field) {
+            return true;
+        }
         self.edit_selection_with_clipboard(field, cause, |runtime, field, controller| {
             runtime.paste_from_editor_clipboard(field, controller)
         })
+    }
+
+    fn start_editor_toolbar_paste(&mut self, field: ElementId) -> bool {
+        self.adopt_external_focus_change();
+        let Some(controller) = self.tree.text_controller(field) else {
+            return false;
+        };
+        if !self.tree.text_field_is_editable(field) || controller.selection_if_set().is_none() {
+            return false;
+        }
+        let id = self.next_editor_paste;
+        let dispatcher = self.dispatcher();
+        if !self.clipboard.start_text_read(Box::new(move |result| {
+            dispatcher.dispatch(move |runtime| runtime.finish_editor_toolbar_paste(id, result));
+        })) {
+            return false;
+        }
+        self.next_editor_paste = id.wrapping_add(1);
+        self.pending_editor_paste = Some(PendingEditorPaste {
+            id,
+            field,
+            controller,
+            was_focused: self.focused == Some(field),
+        });
+        true
+    }
+
+    pub(super) fn cancel_editor_paste_after_focus_change(&mut self, next: Option<ElementId>) {
+        if self
+            .pending_editor_paste
+            .as_ref()
+            .is_some_and(|request| request.was_focused && next != Some(request.field))
+        {
+            self.pending_editor_paste = None;
+        }
+    }
+
+    fn finish_editor_toolbar_paste(
+        &mut self,
+        id: u64,
+        result: Result<Option<String>, ClipboardError>,
+    ) {
+        if self
+            .pending_editor_paste
+            .as_ref()
+            .is_none_or(|pending| pending.id != id)
+        {
+            return;
+        }
+        let pending = self.pending_editor_paste.take().unwrap();
+        let field = pending.field;
+        self.adopt_external_focus_change();
+        if (pending.was_focused && self.focused != Some(field))
+            || self.tree.text_controller(field).as_ref() != Some(&pending.controller)
+            || !self.tree.text_field_is_editable(field)
+        {
+            return;
+        }
+        match result {
+            Ok(Some(text)) => {
+                self.edit_selection_with_clipboard(
+                    field,
+                    SelectionChangedCause::Toolbar,
+                    |_, _, controller| {
+                        if controller.selection_if_set().is_none() {
+                            return false;
+                        }
+                        controller.insert(&text);
+                        true
+                    },
+                );
+            }
+            Ok(None)
+            | Err(
+                ClipboardError::Unavailable
+                | ClipboardError::UnsupportedFormat(TransferFormat::PlainText),
+            ) => {}
+            Err(error) => self.report_editor_clipboard_error(EditorClipboardError {
+                field,
+                operation: EditorClipboardOperation::Paste,
+                error,
+            }),
+        }
     }
 
     fn paste_from_editor_clipboard(

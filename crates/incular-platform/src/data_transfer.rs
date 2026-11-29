@@ -624,6 +624,10 @@ pub enum ClipboardError {
     },
 }
 
+/// Completion of an explicitly requested plain-text clipboard read.
+pub type ClipboardTextReadCompletion =
+    Box<dyn FnOnce(Result<Option<String>, ClipboardError>) + Send>;
+
 /// Clipboard boundary shared by memory, desktop, and custom hosts.
 pub trait Clipboard {
     fn capabilities(&self) -> ClipboardCapabilities;
@@ -631,6 +635,14 @@ pub trait Clipboard {
     fn read(&mut self, request: TransferReadRequest) -> Result<DataTransfer, ClipboardError>;
 
     fn write(&mut self, transfer: DataTransfer) -> Result<ClipboardWriteReport, ClipboardError>;
+
+    /// Starts a fresh plain-text read for a user-initiated Paste action on
+    /// hosts whose system clipboard is asynchronous. Return false to let
+    /// the caller use the synchronous read instead. A host taking this
+    /// request completes it exactly once, including denial and no data.
+    fn start_text_read(&mut self, _complete: ClipboardTextReadCompletion) -> bool {
+        false
+    }
 
     /// Plain-text convenience layered over [`Self::read`].
     fn get_text(&mut self) -> Option<String> {

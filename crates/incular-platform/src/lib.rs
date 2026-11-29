@@ -110,11 +110,11 @@ pub use content_sensitivity::{
     ContentSensitivityOutcome, MemoryContentSensitivityBackend, NoopContentSensitivityBackend,
 };
 pub use data_transfer::{
-    Clipboard, ClipboardCapabilities, ClipboardError, ClipboardWriteReport, DataTransfer,
-    ExternalDragEvent, ExternalDragPhase, ExternalDragResponse, MediaType, MemoryClipboard,
-    TransferData, TransferDataError, TransferFormat, TransferFormatCapabilities, TransferImage,
-    TransferItem, TransferOperation, TransferOperations, TransferReadRequest,
-    TransferRepresentation,
+    Clipboard, ClipboardCapabilities, ClipboardError, ClipboardTextReadCompletion,
+    ClipboardWriteReport, DataTransfer, ExternalDragEvent, ExternalDragPhase, ExternalDragResponse,
+    MediaType, MemoryClipboard, TransferData, TransferDataError, TransferFormat,
+    TransferFormatCapabilities, TransferImage, TransferItem, TransferOperation, TransferOperations,
+    TransferReadRequest, TransferRepresentation,
 };
 pub use display::{
     DisplayId, DisplayPlacementArea, DisplaySnapshot, LogicalDisplayPosition,
