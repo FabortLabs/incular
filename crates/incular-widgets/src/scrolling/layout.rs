@@ -3361,7 +3361,7 @@ impl RenderSliver for NestedLayoutBuilderRenderSliver {
 /// Shared overlap state between an outer absorber and an inner injector.
 #[derive(Clone, Default)]
 pub struct SliverOverlapHandle {
-    extent: Rc<Cell<f32>>,
+    extent: Rc<Cell<Option<f32>>>,
 }
 
 impl SliverOverlapHandle {
@@ -3372,11 +3372,11 @@ impl SliverOverlapHandle {
 
     #[must_use]
     pub fn extent(&self) -> f32 {
-        self.extent.get()
+        self.extent.get().unwrap_or(0.)
     }
 
     pub(super) fn set_extent(&self, extent: f32) {
-        self.extent.set(extent.max(0.));
+        self.extent.set(Some(extent.max(0.)));
     }
 }
 
@@ -3469,7 +3469,9 @@ pub(super) struct OverlapInjectorRenderSliver {
 
 impl RenderSliver for OverlapInjectorRenderSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
-        let extent = self.handle.extent();
+        let extent = self.handle.extent.get().expect(
+            "SliverOverlapInjector has found no absorbed extent to inject. The SliverOverlapAbsorber must be laid out before its matching injector.",
+        );
         let remaining = constraints.remaining_paint_extent.max(0.);
         let paint = extent.min(remaining);
         let layout = (extent - constraints.scroll_offset).clamp(0., remaining);

@@ -5789,3 +5789,5 @@ packages/flutter/test/widgets/nested_scroll_view_test.dart	3144	Pinned header in
 packages/flutter/test/widgets/nested_scroll_view_test.dart	3430	With a pinned SliverAppBar	paired-match	upstream-nested-scroll-boundaries.md#positioned-headers-and-rebuilding-physics
 packages/flutter/test/widgets/nested_scroll_view_test.dart	1622	NestedScrollView with SliverOverlapAbsorber in or out of the first screen	paired-match	upstream-nested-scroll-boundaries.md#positioned-headers-and-rebuilding-physics
 packages/flutter/test/widgets/nested_scroll_view_test.dart	3460	Maintains scroll position of inactive tab	paired-match	upstream-nested-scroll-boundaries.md#inactive-body-position
+packages/flutter/test/widgets/nested_scroll_view_test.dart	2605	NestedScrollView works well when rebuilding during scheduleWarmUpFrame	paired-match	upstream-nested-scroll-boundaries.md#early-rebuilds-and-missing-overlap-producers
+packages/flutter/test/widgets/nested_scroll_view_test.dart	3103	SliverOverlapInjector asserts when there is no SliverOverlapAbsorber	paired-match	upstream-nested-scroll-boundaries.md#early-rebuilds-and-missing-overlap-producers

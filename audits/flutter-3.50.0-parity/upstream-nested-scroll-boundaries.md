@@ -235,3 +235,17 @@ scrolls that body and reverses 20 px, then selects the first again.
 The first body's captured position is restored exactly. This is
 distinct from the simultaneously mounted positions in the outer
 controller probe.
+
+## Early rebuilds and missing overlap producers
+
+Pinned :2605 confirms the initial header reports an unscrolled body
+when the focus machinery causes a warm-up rebuild. The native
+fixture replaces its view before the initial layout, requests real
+focus, and confirms the callback still reports false both before
+the viewport attaches and after the focus-driven rebuild.
+
+Pinned :3103 detects an explicit injector whose handle has never
+received an absorbed extent. Native previously accepted it as zero
+silently. The explicit handle now distinguishes missing from a
+legitimate published zero and reports the same reason. Incular's
+unpaired zero-overlap convenience constructor still works.

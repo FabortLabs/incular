@@ -2168,3 +2168,67 @@ fn each_inactive_nested_page_recovers_its_own_vertical_position() {
     assert_eq!(pager.page(), Some(0.));
     assert_eq!(position(0).offset(), first);
 }
+
+#[test]
+fn the_initial_nested_header_is_safe_to_rebuild_before_its_first_layout() {
+    use incular_widgets::{Focus, FocusNode};
+    use std::{cell::{Cell, RefCell}, rc::Rc};
+
+    let outer = ScrollController::new();
+    let focus = FocusNode::new();
+    let revision = Rc::new(Cell::new(0_u64));
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let build = |pass: u64| {
+        let (calls, outer, revision, focus) = (calls.clone(), outer.clone(), revision.clone(), focus.clone());
+        Widget::stateful_builder(revision.clone(), move |_| {
+            let calls = calls.clone();
+            let outer_for_header = outer.clone();
+            let build_revision = revision.get();
+            let nested = NestedScrollView::new(
+                [],
+                ListView::builder(10, |_| Widget::box_(Size::new(800., 20.), Color::WHITE)),
+            )
+            .controller(outer.clone())
+            .header_sliver_builder(move |_, body_scrolled| {
+                calls.borrow_mut().push((pass, build_revision, body_scrolled, outer_for_header.has_clients()));
+                vec![Box::new(SliverToBoxAdapter::new(Widget::box_(
+                    Size::new(800., 200.), Color::BLACK,
+                ))) as Box<dyn Sliver>]
+            });
+            let changed = revision.clone();
+            let scope = Focus::new(nested)
+                .node(focus.clone())
+                .on_focus_change(move |_| changed.set(changed.get() + 1));
+            Directionality::new(TextDirection::Ltr, scope).into()
+        })
+    };
+    let mut runtime = Runtime::new(build(0)).unwrap();
+    assert!(!outer.has_clients(), "the initial frame has not laid out a viewport");
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, build(1)).unwrap();
+    focus.request_focus();
+    let start = Instant::now();
+    let constraints = Constraints::tight(SIZE);
+    runtime.run_frame_at(constraints, start).unwrap();
+    runtime.run_frame_at(constraints, start + Duration::from_millis(16)).unwrap();
+    assert!(focus.has_focus());
+    assert!(revision.get() > 0, "a real focus callback ran");
+    let calls = calls.borrow();
+    assert!(calls.iter().any(|&(pass, _, _, attached)| pass == 1 && !attached));
+    assert!(calls.iter().any(|&(_, revision, _, _)| revision > 0));
+    assert!(calls.iter().all(|&(_, _, scrolled, _)| !scrolled));
+}
+
+#[test]
+#[should_panic(expected = "SliverOverlapInjector has found no absorbed extent to inject")]
+fn an_explicit_overlap_injector_diagnoses_a_handle_without_an_absorber() {
+    use incular_widgets::{CustomScrollView, SliverOverlapHandle, SliverOverlapInjector};
+
+    let body = CustomScrollView::new([
+        Box::new(SliverOverlapInjector::with_handle(SliverOverlapHandle::new())) as Box<dyn Sliver>,
+        Box::new(SliverToBoxAdapter::new(Widget::box_(Size::new(800., 850.), Color::WHITE))),
+    ]);
+    let view = NestedScrollView::new([], body);
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap();
+    let _ = runtime.run_frame_at(Constraints::tight(SIZE), Instant::now());
+}

@@ -3604,11 +3604,13 @@ impl Default for SliverOverlapInjector {
 }
 
 impl SliverOverlapInjector {
+    /// An inert zero-overlap injector. Use `with_handle` for a paired
+    /// injector that verifies its absorber has published the extent.
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            handle: SliverOverlapHandle::new(),
-        }
+        let handle = SliverOverlapHandle::new();
+        handle.set_extent(0.);
+        Self { handle }
     }
 
     /// Creates an injector backed by an absorber's shared handle.
