@@ -5920,3 +5920,11 @@ packages/flutter/test/rendering/debug_test.dart	85	debugPaintPadding from render
 packages/flutter/test/rendering/debug_test.dart	123	debugPaintPadding from render objects	partial-match	upstream-render-debug-padding.md#mounted-boxes-and-slivers
 packages/flutter/test/rendering/debug_test.dart	159	debugPaintPadding from render objects with inverted direction vertical	reference-ran-incular-open	upstream-render-debug-padding.md#mounted-boxes-and-slivers
 packages/flutter/test/rendering/debug_test.dart	181	debugPaintPadding from render objects with inverted direction horizontal	reference-ran-incular-open	upstream-render-debug-padding.md#mounted-boxes-and-slivers
+packages/flutter/test/painting/image_provider_network_image_test.dart	51	Expect thrown exception with statusCode - evicts from cache and drains	reference-ran-incular-open	upstream-network-image.md
+packages/flutter/test/painting/image_provider_network_image_test.dart	96	Expect thrown exception with statusCode - evicts from cache and drains, when using ResizeImage	reference-ran-incular-open	upstream-network-image.md
+packages/flutter/test/painting/image_provider_network_image_test.dart	145	Uses the HttpClient provided by debugNetworkImageHttpClientProvider if set	reference-ran-incular-open	upstream-network-image.md
+packages/flutter/test/painting/image_provider_network_image_test.dart	177	Propagates http client errors during resolve()	partial-match	upstream-network-image.md
+packages/flutter/test/painting/image_provider_network_image_test.dart	217	Notifies listeners of chunk events	partial-match	upstream-network-image.md
+packages/flutter/test/painting/image_provider_network_image_test.dart	257	NetworkImage is evicted from cache on SocketException	reference-ran-incular-open	upstream-network-image.md
+packages/flutter/test/painting/image_provider_network_image_test.dart	291	Network image with same arguments uses cache	reference-ran-incular-open	upstream-network-image.md
+packages/flutter/test/painting/image_provider_network_image_test.dart	336	Network image sets tag	reference-ran-incular-open	upstream-network-image.md
