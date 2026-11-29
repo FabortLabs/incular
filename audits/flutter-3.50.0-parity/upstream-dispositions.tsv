@@ -6034,3 +6034,13 @@ packages/flutter/test/widgets/editable_text_test.dart	6897	text selection toolba
 packages/flutter/test/widgets/editable_text_test.dart	13238	the toolbar is disposed when selection changes and there is no selectionControls	partial-match	upstream-editor-toolbar-controls-cleanup.md
 packages/flutter/test/widgets/editable_text_test.dart	9485	text selection handle visibility	paired-match	upstream-selection-handle-viewport.md#apple-platform-variants
 packages/flutter/test/widgets/editable_text_test.dart	9728	default text selection height style	partial-match	upstream-editable-selection-paint.md#original-linux-selection-height-at-triple-device-scale
+packages/flutter/test/services/platform_views_test.dart	52	create VD-fallback Android views	partial-match	upstream-platform-view-host-placement.md
+packages/flutter/test/services/platform_views_test.dart	83	create HC-fallback Android views	partial-match	upstream-platform-view-host-placement.md
+packages/flutter/test/services/platform_views_test.dart	116	create HC-only Android views	partial-match	upstream-platform-view-host-placement.md
+packages/flutter/test/services/platform_views_test.dart	149	default view does not use view composition by default	reference-ran-incular-open	upstream-platform-view-host-placement.md
+packages/flutter/test/services/platform_views_test.dart	160	default view does not use view composition in fallback mode	reference-ran-incular-open	upstream-platform-view-host-placement.md
+packages/flutter/test/services/platform_views_test.dart	300	resize Android view	paired-match	upstream-platform-view-host-placement.md
+packages/flutter/test/services/platform_views_test.dart	421	set Android view's offset if view is created	paired-match	upstream-platform-view-host-placement.md
+packages/flutter/test/services/platform_views_test.dart	433	doesn't set Android view's offset if view isn't created	partial-match	upstream-platform-view-host-placement.md
+packages/flutter/test/services/platform_views_test.dart	604	create iOS views	paired-match	upstream-platform-view-host-placement.md
+packages/flutter/test/services/platform_views_test.dart	642	dispose iOS view	paired-match	upstream-platform-view-host-placement.md
