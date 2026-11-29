@@ -278,7 +278,7 @@ impl WidgetTree {
     pub fn transient_surfaces(&self) -> Vec<TransientSurfaceSnapshot> {
         self.transient_surface_entries()
             .into_iter()
-            .map(|(snapshot, _)| snapshot)
+            .map(|(snapshot, _, _)| snapshot)
             .collect()
     }
 
@@ -576,7 +576,7 @@ impl WidgetTree {
         accepts: impl Fn(crate::TransientRole) -> bool,
     ) -> usize {
         let callbacks = self
-            .transient_portal_entries()
+            .ordered_transient_portal_entries()
             .into_iter()
             .rev()
             .filter_map(|(_, marker, _, _, _, _)| {
@@ -597,11 +597,11 @@ impl WidgetTree {
     /// transients are protected; unrelated sibling chains close.
     #[doc(hidden)]
     pub fn dismiss_transients_for_pointer(&self, point: Offset) -> usize {
-        let entries = self.transient_portal_entries();
+        let entries = self.ordered_transient_portal_entries();
         let snapshots = self
             .transient_surface_entries()
             .into_iter()
-            .map(|(snapshot, _)| snapshot)
+            .map(|(snapshot, _, _)| snapshot)
             .collect::<Vec<_>>();
         // A view-filling overlay built from its layout info covers only the
         // content it hits, not its whole rect.
@@ -662,11 +662,11 @@ impl WidgetTree {
     /// subtree) and all retained transient ancestors is preserved.
     #[doc(hidden)]
     pub fn dismiss_transients_for_focus(&self, focused: ElementId) -> usize {
-        let entries = self.transient_portal_entries();
+        let entries = self.ordered_transient_portal_entries();
         let snapshots = self
             .transient_surface_entries()
             .into_iter()
-            .map(|(snapshot, _)| snapshot)
+            .map(|(snapshot, _, _)| snapshot)
             .collect::<Vec<_>>();
         let mut protected = entries
             .iter()
@@ -723,18 +723,30 @@ impl WidgetTree {
         count
     }
 
-    pub(super) fn sync_transient_surface_partitions(&mut self) {
+    pub(super) fn sync_transient_surface_partitions(
+        &mut self,
+    ) -> Option<HashMap<incular_rendering::SurfacePartitionId, u64>> {
         let entries = self.transient_surface_entries();
         self.compositor.clear_surface_partitions();
-        for (snapshot, layer) in entries {
+        let mut order = None;
+        for (snapshot, layer, show_order) in entries {
+            let partition = snapshot.id.surface_partition();
             self.compositor
-                .set_surface_partition(layer, Some(snapshot.id.surface_partition()));
+                .set_surface_partition(layer, Some(partition));
+            if let Some(show_order) = show_order {
+                order.get_or_insert_with(HashMap::new).insert(partition, show_order);
+            }
         }
+        order
     }
 
     fn transient_surface_entries(
         &self,
-    ) -> Vec<(TransientSurfaceSnapshot, incular_rendering::LayerId)> {
+    ) -> Vec<(
+        TransientSurfaceSnapshot,
+        incular_rendering::LayerId,
+        Option<u64>,
+    )> {
         self.transient_portal_entries()
             .into_iter()
             .filter_map(|(id, marker, parent, _stack, anchor, popup)| {
@@ -774,7 +786,7 @@ impl WidgetTree {
                     placement_result: placement.result,
                     content_rect,
                 };
-                Some((snapshot, popup_layer))
+                Some((snapshot, popup_layer, marker.show_order))
             })
             .collect()
     }
@@ -873,6 +885,45 @@ impl WidgetTree {
                 ))
             })
             .collect()
+    }
+
+    pub(super) fn ordered_transient_portal_entries(
+        &self,
+    ) -> Vec<(
+        TransientSurfaceId,
+        TransientPortalMarker,
+        Option<TransientSurfaceId>,
+        ElementId,
+        ElementId,
+        ElementId,
+    )> {
+        let mut entries = self.transient_portal_entries();
+        if entries
+            .iter()
+            .filter(|entry| entry.1.show_order.is_some())
+            .take(2)
+            .count()
+            < 2
+        {
+            return entries;
+        }
+        let mut groups = HashMap::<_, Vec<usize>>::new();
+        for (index, entry) in entries.iter().enumerate() {
+            if entry.1.show_order.is_some() {
+                groups.entry(entry.2).or_default().push(index);
+            }
+        }
+        for slots in groups.into_values().filter(|slots| slots.len() > 1) {
+            let mut siblings = slots
+                .iter()
+                .map(|&index| entries[index].clone())
+                .collect::<Vec<_>>();
+            siblings.sort_by_key(|entry| entry.1.show_order);
+            for (index, entry) in slots.into_iter().zip(siblings) {
+                entries[index] = entry;
+            }
+        }
+        entries
     }
 
     /// Records the input or command responsible for subsequent frame work.

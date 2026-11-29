@@ -632,6 +632,8 @@ pub(crate) struct TransientPortalMarker {
     pub root_overlay: bool,
     pub tooltip_timer: Option<crate::RawTooltipController>,
     pub show: bool,
+    /// Chronological show order of controller-managed siblings.
+    pub show_order: Option<u64>,
     pub anchor_child_index: usize,
     pub popup_child_index: usize,
     /// Set for an overlay built from its layout info: it fills the overlay

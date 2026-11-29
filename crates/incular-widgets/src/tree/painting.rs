@@ -404,7 +404,7 @@ impl WidgetTree {
         }
         #[cfg(debug_assertions)]
         self.finish_image_paint_diagnostics();
-        self.sync_transient_surface_partitions();
+        let show_order = self.sync_transient_surface_partitions();
         let scene = self.compositor.flatten();
         // Open popups paint above everything after their anchors, as
         // entries of Flutter's `Overlay` do. Only a scene with a popup has
@@ -412,13 +412,17 @@ impl WidgetTree {
         let mut output = if !self.compositor.has_surface_partitions() {
             self.lifted_scene = None;
             scene
-        } else if let Some((source, lifted)) = &self.lifted_scene
+        } else if let Some((source, lifted, previous_order)) = &self.lifted_scene
             && source.shares_buffer(&scene)
+            && previous_order == &show_order
         {
             lifted.clone()
         } else {
-            let lifted = scene.clone().lift_surface_partitions();
-            self.lifted_scene = Some((scene, lifted.clone()));
+            let lifted = match show_order.as_ref() {
+                Some(order) => scene.clone().lift_surface_partitions_with_order(order),
+                None => scene.clone().lift_surface_partitions(),
+            };
+            self.lifted_scene = Some((scene, lifted.clone(), show_order));
             lifted
         };
         self.paint_semantics_debugger_overlay(&mut output);
@@ -504,7 +508,9 @@ impl WidgetTree {
         // layout bounds. Test visible transient roots first so Clip::None popup
         // content remains interactive without weakening ordinary ancestor hit
         // testing for the rest of the tree.
-        for (_, marker, _, stack, _, popup) in self.transient_portal_entries().into_iter().rev() {
+        for (_, marker, _, stack, _, popup) in
+            self.ordered_transient_portal_entries().into_iter().rev()
+        {
             let Some(bounds) = self.element_bounds(popup) else {
                 continue;
             };
@@ -559,7 +565,9 @@ impl WidgetTree {
         let mut pointer_spans = Vec::new();
         let mut target = None;
         let mut coincident_gestures = Vec::new();
-        for (_, marker, _, stack, _, popup) in self.transient_portal_entries().into_iter().rev() {
+        for (_, marker, _, stack, _, popup) in
+            self.ordered_transient_portal_entries().into_iter().rev()
+        {
             if raw.is_some() && target.is_some() {
                 break;
             }
@@ -666,7 +674,9 @@ impl WidgetTree {
     /// visual child, while ordinary retained hit testing continues to return
     /// one target for buttons and text editing.
     pub(super) fn raw_hit_elements(&self, point: Offset) -> Vec<ElementId> {
-        for (_, marker, _, stack, _, popup) in self.transient_portal_entries().into_iter().rev() {
+        for (_, marker, _, stack, _, popup) in
+            self.ordered_transient_portal_entries().into_iter().rev()
+        {
             let Some(bounds) = self.element_bounds(popup) else {
                 continue;
             };

@@ -469,17 +469,35 @@ impl DisplayList {
         {
             return self;
         }
-        Self::lift_partitions_in(self.commands())
+        Self::lift_partitions_in(self.commands(), None)
     }
 
-    fn lift_partitions_in(commands: &[PaintCommand]) -> Self {
+    /// Lifts surface partitions and applies chronological show order among
+    /// the controller-managed siblings. Unordered partitions keep their
+    /// original slots, and children stay within their own parent partition.
+    #[must_use]
+    pub fn lift_surface_partitions_with_order(
+        self,
+        show_order: &std::collections::HashMap<SurfacePartitionId, u64>,
+    ) -> Self {
+        if show_order.len() < 2 {
+            return self.lift_surface_partitions();
+        }
+        Self::lift_partitions_in(self.commands(), Some(show_order))
+    }
+
+    fn lift_partitions_in(
+        commands: &[PaintCommand],
+        show_order: Option<&std::collections::HashMap<SurfacePartitionId, u64>>,
+    ) -> Self {
         let mut base = Self::new();
         let mut lifted = Self::new();
+        let mut slots = Vec::new();
         let mut transforms = Vec::<Transform>::new();
         let mut index = 0;
         while index < commands.len() {
             match &commands[index] {
-                PaintCommand::PushSurfacePartition { .. } => {
+                PaintCommand::PushSurfacePartition { id } => {
                     // The partition runs to its matching pop.
                     let start = index;
                     let mut depth = 0usize;
@@ -505,14 +523,21 @@ impl DisplayList {
                         });
                     }
                     entry.push(commands[start].clone());
-                    entry.extend_from(&Self::lift_partitions_in(&commands[start + 1..index]));
+                    entry.extend_from(&Self::lift_partitions_in(
+                        &commands[start + 1..index],
+                        show_order,
+                    ));
                     if closed {
                         entry.push(PaintCommand::PopSurfacePartition);
                     }
                     for _ in &transforms {
                         entry.push(PaintCommand::PopTransform);
                     }
-                    lifted.commands_mut().append(entry.commands_mut());
+                    if let Some(show_order) = show_order {
+                        slots.push((show_order.get(id).copied(), entry));
+                    } else {
+                        lifted.commands_mut().append(entry.commands_mut());
+                    }
                 }
                 command => {
                     match command {
@@ -526,6 +551,20 @@ impl DisplayList {
                 }
             }
             index += 1;
+        }
+        if !slots.is_empty() {
+            let mut raised = slots
+                .iter_mut()
+                .filter_map(|(order, entry)| order.map(|order| (order, std::mem::take(entry))))
+                .collect::<Vec<_>>();
+            raised.sort_by_key(|(order, _)| *order);
+            let mut raised = raised.into_iter();
+            for (order, mut entry) in slots {
+                if order.is_some() {
+                    entry = raised.next().expect("one overlay per controlled slot").1;
+                }
+                base.commands_mut().append(entry.commands_mut());
+            }
         }
         if !lifted.is_empty() {
             base.commands_mut().append(lifted.commands_mut());

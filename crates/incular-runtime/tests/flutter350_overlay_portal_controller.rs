@@ -1,0 +1,232 @@
+use std::{cell::RefCell, rc::Rc};
+
+use incular_config::{Alignment, Constraints, TextDirection};
+use incular_core::{Color, InputEvent, Offset, PointerPhase, Size};
+use incular_rendering::{DisplayList, PaintCommand};
+use incular_runtime::Runtime;
+use incular_widgets::{
+    Align, Column, Directionality, GestureDetector, OverlayPortal, OverlayPortalController,
+    SizedBox, Table, TableRow, TransientDismissPolicy, Widget, internal::Key,
+};
+
+const FIRST: Color = Color::rgba(204, 39, 67, 255);
+const SECOND: Color = Color::rgba(28, 155, 92, 255);
+
+fn frame(runtime: &mut Runtime, size: Size) -> DisplayList {
+    runtime.run_frame(Constraints::tight(size)).unwrap().0
+}
+
+fn order(list: &DisplayList) -> Vec<Color> {
+    list.commands()
+        .iter()
+        .filter_map(|command| match command {
+            PaintCommand::Rect { color, .. } if *color == FIRST || *color == SECOND => Some(*color),
+            _ => None,
+        })
+        .collect()
+}
+
+fn pointer(runtime: &mut Runtime, point: Offset) {
+    for phase in [PointerPhase::Down, PointerPhase::Up] {
+        let _ = runtime.handle_input(InputEvent::PointerWithId {
+            pointer: 1,
+            phase,
+            position: point,
+        });
+    }
+}
+
+#[test]
+fn showing_an_open_overlay_reorders_paint_and_pointer_hits_without_remounting_it() {
+    let first = OverlayPortalController::new();
+    let second = OverlayPortalController::new();
+    second.show();
+    let taps = Rc::new(RefCell::new(Vec::new()));
+    let portal = |name: &'static str, controller, color| {
+        OverlayPortal::new(SizedBox::square(10.))
+            .controller(controller)
+            .anchor_point(Offset::new(25., 25.))
+            .dismiss_policy(TransientDismissPolicy::tooltip())
+            .overlay_child_builder({
+                let taps = taps.clone();
+                move |_| {
+                    let taps = taps.clone();
+                    Widget::from(
+                        GestureDetector::new(Widget::box_(Size::new(40., 30.), color))
+                            .on_tap(move || taps.borrow_mut().push(name)),
+                    )
+                    .with_key(name)
+                }
+            })
+    };
+    let mut runtime = Runtime::new(
+        Column::new([
+            portal("first", first.clone(), FIRST),
+            portal("second", second.clone(), SECOND),
+        ])
+        .into(),
+    )
+    .unwrap();
+    let bounds = Size::new(200., 200.);
+    assert_eq!(order(&frame(&mut runtime, bounds)), [SECOND]);
+    let first_id = Key::from("first");
+    let second_id = Key::from("second");
+    let existing_second = runtime.tree().element_with_key(&second_id).unwrap();
+    assert!(runtime.tree().element_with_key(&first_id).is_none());
+
+    first.show();
+    assert_eq!(order(&frame(&mut runtime, bounds)), [SECOND, FIRST]);
+    let existing_first = runtime.tree().element_with_key(&first_id).unwrap();
+    let point = runtime
+        .tree()
+        .element_bounds(existing_first)
+        .unwrap()
+        .origin
+        + Offset::new(8., 8.);
+    pointer(&mut runtime, point);
+    assert_eq!(&*taps.borrow(), &["first"]);
+
+    second.show();
+    assert_eq!(order(&frame(&mut runtime, bounds)), [FIRST, SECOND]);
+    assert_eq!(
+        runtime.tree().element_with_key(&first_id),
+        Some(existing_first)
+    );
+    assert_eq!(
+        runtime.tree().element_with_key(&second_id),
+        Some(existing_second)
+    );
+    pointer(&mut runtime, point);
+    assert_eq!(&*taps.borrow(), &["first", "second"]);
+
+    second.hide();
+    first.hide();
+    assert!(order(&frame(&mut runtime, bounds)).is_empty());
+    assert!(runtime.transient_surfaces().is_empty());
+    assert!(runtime.tree().element_with_key(&first_id).is_none());
+    assert!(runtime.tree().element_with_key(&second_id).is_none());
+}
+
+#[test]
+fn hiding_an_overlay_and_removing_its_whole_declaration_in_one_frame_is_safe() {
+    let controller = OverlayPortalController::new();
+    controller.show();
+    let portal = OverlayPortal::new(SizedBox::square(10.))
+        .controller(controller.clone())
+        .overlay_child(Widget::box_(Size::new(20., 20.), FIRST));
+    let make = |visible| {
+        Directionality::new(
+            TextDirection::Ltr,
+            if visible {
+                Widget::from(Column::new([portal.clone()]))
+            } else {
+                Column::new([SizedBox::square(1.)]).into()
+            },
+        )
+        .into()
+    };
+    let mut runtime = Runtime::new(make(true)).unwrap();
+    let bounds = Size::new(200., 200.);
+    assert_eq!(order(&frame(&mut runtime, bounds)), [FIRST]);
+    controller.hide();
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), make(false))
+        .unwrap();
+    assert!(order(&frame(&mut runtime, bounds)).is_empty());
+    assert!(runtime.transient_surfaces().is_empty());
+}
+
+#[test]
+fn a_premounted_show_inside_a_deferred_table_cell_gets_actual_layout() {
+    let controller = OverlayPortalController::new();
+    controller.show();
+    let portal = OverlayPortal::new(SizedBox::square(10.))
+        .controller(controller)
+        .overlay_child_layout_builder(|_, _| {
+            Align::new(
+                Alignment::TOP_LEFT,
+                Widget::from(SizedBox::square(10.)).with_key("overlay child"),
+            )
+            .into()
+        });
+    let table = Table::from_rows([TableRow::new([portal])]).unwrap();
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, table).into()).unwrap();
+    frame(&mut runtime, Size::new(800., 600.));
+    let overlay = runtime
+        .tree()
+        .element_with_key(&Key::from("overlay child"))
+        .unwrap();
+    assert_eq!(
+        runtime.tree().element_bounds(overlay).unwrap().size,
+        Size::new(10., 10.)
+    );
+}
+
+#[test]
+fn showing_on_a_zero_area_view_does_not_crash_or_paint_ink() {
+    let controller = OverlayPortalController::new();
+    let portal = OverlayPortal::new(SizedBox::shrink())
+        .controller(controller.clone())
+        .overlay_child(SizedBox::shrink());
+    let mut runtime = Runtime::new(Align::new(Alignment::CENTER, portal).into()).unwrap();
+    frame(&mut runtime, Size::ZERO);
+    controller.show();
+    assert!(controller.is_showing());
+    assert!(order(&frame(&mut runtime, Size::ZERO)).is_empty());
+    assert_eq!(runtime.tree().root_layout_size(), Some(Size::ZERO));
+}
+
+#[test]
+fn controller_order_and_popup_survive_a_live_global_key_reparent() {
+    use incular_widgets::GlobalKey;
+
+    let first = OverlayPortalController::new();
+    let second = OverlayPortalController::new();
+    first.show();
+    second.show();
+    let identity = GlobalKey::new();
+    let first_portal = Widget::from(
+        OverlayPortal::new(Widget::from(SizedBox::square(10.)).with_key("anchor A"))
+            .controller(first.clone())
+            .anchor_point(Offset::new(30., 20.))
+            .overlay_child_builder(|_| {
+                Widget::box_(Size::new(40., 30.), FIRST).with_key("popup A")
+            }),
+    )
+    .with_key(identity);
+    let second_portal = Widget::from(
+        OverlayPortal::new(SizedBox::square(10.))
+            .controller(second)
+            .anchor_point(Offset::new(30., 20.))
+            .overlay_child_builder(|_| Widget::box_(Size::new(40., 30.), SECOND)),
+    );
+    let scene = |nested| {
+        Widget::from(Column::new([
+            if nested {
+                SizedBox::new().child(first_portal.clone()).into()
+            } else {
+                first_portal.clone()
+            },
+            second_portal.clone(),
+        ]))
+    };
+    let mut runtime = Runtime::new(scene(false)).unwrap();
+    let bounds = Size::new(200., 200.);
+    assert_eq!(order(&frame(&mut runtime, bounds)), [FIRST, SECOND]);
+    let anchor = Key::from("anchor A");
+    let popup = Key::from("popup A");
+    let anchor_id = runtime.tree().element_with_key(&anchor).unwrap();
+    let popup_id = runtime.tree().element_with_key(&popup).unwrap();
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene(true)).unwrap();
+    assert_eq!(order(&frame(&mut runtime, bounds)), [FIRST, SECOND]);
+    assert_eq!(runtime.tree().element_with_key(&anchor), Some(anchor_id));
+    assert_eq!(runtime.tree().element_with_key(&popup), Some(popup_id));
+
+    first.hide();
+    runtime.schedule_update(root, scene(false)).unwrap();
+    assert_eq!(order(&frame(&mut runtime, bounds)), [SECOND]);
+    assert_eq!(runtime.tree().element_with_key(&anchor), Some(anchor_id));
+    assert!(runtime.tree().element_with_key(&popup).is_none());
+    assert_eq!(runtime.transient_surfaces().len(), 1);
+}

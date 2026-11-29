@@ -5,7 +5,57 @@ use crate::{
     TransientPresentation, TransientRole, Widget,
     transient::{TransientPlacementOverride, TransientPortalMarker},
 };
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
+
+thread_local! {
+    static NEXT_PORTAL_SHOW: Cell<u64> = const { Cell::new(1) };
+}
+
+#[derive(Default)]
+struct OverlayPortalVisibility {
+    revision: Rc<Cell<u64>>,
+    order: Cell<Option<u64>>,
+}
+
+/// Opens or hides one retained OverlayPortal without rebuilding its parent.
+/// A show can be queued before mounting; showing again raises the existing
+/// overlay among controller-managed siblings without replacing its child.
+#[derive(Clone, Default)]
+pub struct OverlayPortalController(Rc<OverlayPortalVisibility>);
+
+impl OverlayPortalController {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn show(&self) {
+        let order = NEXT_PORTAL_SHOW.with(|next| {
+            let order = next.get();
+            next.set(order.wrapping_add(1));
+            order
+        });
+        self.0.order.set(Some(order));
+        self.invalidate();
+    }
+
+    pub fn hide(&self) {
+        if self.0.order.replace(None).is_some() {
+            self.invalidate();
+        }
+    }
+
+    #[must_use]
+    pub fn is_showing(&self) -> bool {
+        self.0.order.get().is_some()
+    }
+
+    fn invalidate(&self) {
+        let revision = &self.0.revision;
+        revision.set(revision.get().wrapping_add(1));
+        incular_animation::scheduler::schedule_frame();
+    }
+}
 
 /// A semantic portal for transient content.
 ///
@@ -16,6 +66,7 @@ use std::rc::Rc;
 #[derive(Clone)]
 pub struct OverlayPortal {
     show_overlay: bool,
+    controller: Option<OverlayPortalController>,
     overlay_child: Option<Widget>,
     barrier_child: Option<Widget>,
     presentation: TransientPresentation,
@@ -35,6 +86,7 @@ impl OverlayPortal {
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             show_overlay: false,
+            controller: None,
             overlay_child: None,
             barrier_child: None,
             presentation: TransientPresentation::Auto,
@@ -48,6 +100,24 @@ impl OverlayPortal {
             layout_slot: None,
             child: child.into(),
         }
+    }
+
+    /// Uses this controller for visibility and show ordering instead of the
+    /// declarative `show` flag. Use one controller per mounted portal.
+    #[must_use]
+    pub fn controller(mut self, controller: OverlayPortalController) -> Self {
+        self.controller = Some(controller);
+        self
+    }
+
+    /// Builds overlay content only while visible, in the declaration's
+    /// inherited context.
+    #[must_use]
+    pub fn overlay_child_builder(
+        self,
+        builder: impl for<'a> Fn(&crate::BuildContext<'a>) -> Widget + 'static,
+    ) -> Self {
+        self.overlay_child(crate::Builder::new(builder))
     }
 
     /// Flutter's `OverlayPortal.overlayChildLayoutBuilder`: the overlay is
@@ -181,7 +251,21 @@ fn anchor_wrapper(child: Widget) -> Widget {
 }
 
 impl From<OverlayPortal> for Widget {
-    fn from(value: OverlayPortal) -> Self {
+    fn from(mut value: OverlayPortal) -> Self {
+        let Some(controller) = value.controller.take() else {
+            return OverlayPortal::build(value, None);
+        };
+        Widget::stateful_builder(controller.0.revision.clone(), move |_| {
+            let order = controller.0.order.get();
+            let mut value = value.clone();
+            value.show_overlay = order.is_some();
+            OverlayPortal::build(value, order)
+        })
+    }
+}
+
+impl OverlayPortal {
+    fn build(value: Self, show_order: Option<u64>) -> Widget {
         let popup = value
             .overlay_child
             .clone()
@@ -230,6 +314,7 @@ impl From<OverlayPortal> for Widget {
                 root_overlay: value.root_overlay,
                 tooltip_timer: value.tooltip_timer,
                 show: true,
+                show_order,
                 anchor_child_index,
                 popup_child_index,
                 layout_slot: value.layout_slot,
@@ -260,6 +345,7 @@ impl From<OverlayPortal> for Widget {
                 root_overlay: value.root_overlay,
                 tooltip_timer: value.tooltip_timer,
                 show: false,
+                show_order: None,
                 anchor_child_index: 0,
                 popup_child_index: 0,
                 layout_slot: None,

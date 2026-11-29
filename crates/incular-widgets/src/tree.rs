@@ -1819,7 +1819,11 @@ pub struct WidgetTree {
     )>,
     /// The last flattened scene that held popups, and the same scene with
     /// them lifted above everything else. Empty while no popup is open.
-    lifted_scene: Option<(DisplayList, DisplayList)>,
+    lifted_scene: Option<(
+        DisplayList,
+        DisplayList,
+        Option<std::collections::HashMap<incular_rendering::SurfacePartitionId, u64>>,
+    )>,
     static_selections: FastHashMap<ElementId, StaticSelection>,
     keyboard_selection_carets: FastHashMap<ElementId, KeyboardSelectionCarets>,
     /// Last command order for paint; it avoids sorting every selected leaf.
