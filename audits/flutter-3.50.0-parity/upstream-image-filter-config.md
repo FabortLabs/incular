@@ -22,8 +22,8 @@ the pinned engine's Gaussian shader. A production-shader readback
 checks exclusion of opaque neighbouring colour, a translucent source,
 an empty pixel, and blur reaching beyond the source bounds. This does
 not establish exact Flutter kernel, transformed-sigma, large-sigma
-resampling, or platform pixel equality. Sampled blur applied to an
-isolated child remains unsupported; neither readback adds upstream credit.
+resampling, or platform pixel equality. Sampled blur on an isolated child was not part of these backdrop
+readbacks; neither readback adds upstream credit.
 
 ## A color filter must preserve its blurred child's visual extent
 
@@ -158,3 +158,22 @@ samples match pinned Flutter exactly at zero and full red; the
 intermediate red samples differ by at most nine levels. That checks
 the orientation but not pixel-identical rotated backdrop edges.
 Neither authored probe adds original case credit.
+
+### Explicit edge modes on an isolated child
+
+`ImageFilter::blur_with_tile_mode` now lowers an unbounded sampled
+blur into the retained wgpu subtree stage. The pinned
+`subtree_blur_tile_mode_test.dart` probe paints a two-color 8×6 strip
+and checks 17 straight-RGBA samples through the halo and both source
+edges for clamp, repeat, mirror, and decal. In the transposed scene,
+the same samples exercise the vertical pass. All 136 values match the
+mounted Vulkan counterparts exactly at sigma 1. The horizontal pass
+retains the original source rows when it precedes a full-resolution
+tiled vertical pass; repeating the already expanded halo instead
+would change the tile period.
+
+Changing the edge mode invalidates downstream isolation while
+retaining the generation of the unfiltered source. This is authored
+coverage; no additional original registration is counted. Bounded
+subtree blur and exact behavior on the large-sigma downsampling path
+are still open.

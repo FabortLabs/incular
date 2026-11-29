@@ -216,6 +216,7 @@ impl WgpuRenderer {
         &mut self,
         group: LayerGroup<'_>,
         blur: GaussianBlur,
+        tile_mode: incular_painting::TileMode,
     ) -> Result<Option<DrawBatch>, RendererError> {
         let LayerGroup {
             scale,
@@ -236,6 +237,7 @@ impl WgpuRenderer {
             GaussianBlur::new(blur.sigma_x, blur.sigma_y),
             source,
             false,
+            tile_mode,
         )?
         else {
             return Ok(None);
@@ -470,8 +472,16 @@ impl WgpuRenderer {
                 ),
             }
         } else {
-            let Some(effect) =
-                self.render_blur_from_source(scale, layer, generation, bounds, blur, source, true)?
+            let Some(effect) = self.render_blur_from_source(
+                scale,
+                layer,
+                generation,
+                bounds,
+                blur,
+                source,
+                true,
+                incular_painting::TileMode::Decal,
+            )?
             else {
                 return Ok(Vec::new());
             };
@@ -516,6 +526,7 @@ impl WgpuRenderer {
         blur: GaussianBlur,
         source: CachedSource,
         for_shadow: bool,
+        tile_mode: incular_painting::TileMode,
     ) -> Result<Option<CachedEffect>, RendererError> {
         self.render_blur(
             scale,
@@ -525,6 +536,7 @@ impl WgpuRenderer {
             blur,
             source,
             for_shadow,
+            tile_mode,
         )
     }
 
@@ -582,6 +594,7 @@ impl WgpuRenderer {
         blur: GaussianBlur,
         source: CachedSource,
         for_shadow: bool,
+        tile_mode: incular_painting::TileMode,
     ) -> Result<Option<CachedEffect>, RendererError> {
         let Some(CachedEffect {
             origin: effect_origin,
@@ -604,6 +617,7 @@ impl WgpuRenderer {
             && entry.sigma_x_bits == sigma_x_physical.to_bits()
             && entry.sigma_y_bits == sigma_y_physical.to_bits()
             && entry.downsample_factor == downsample_factor
+            && entry.stage_bits[0] == tile_mode as u32
             && entry.target.format == self.window_gpu.config.format
             && entry.device_generation == self.device_generation
         {
@@ -626,21 +640,32 @@ impl WgpuRenderer {
             .target
             .color_view
             .clone();
-        // The effect's own pixels are the common frame: the blur reads and
-        // writes all of them, and the source lies inside, offset by the
-        // margin.
+        // The effect's own pixels are the common frame. For a
+        // full-resolution tiled blur the horizontal pass must keep only
+        // the source rows: the vertical pass extends those rows with
+        // the original period, not the period of the expanded halo.
         let effect = PixelRect::full(width, height);
+        let source_origin = [
+            (source.origin.x - effect_origin.x) * scale,
+            (source.origin.y - effect_origin.y) * scale,
+        ];
+        let input = if downsample_factor == 1 && tile_mode != incular_painting::TileMode::Decal {
+            PixelRect {
+                y: source_origin[1].round().max(0.) as u32,
+                height: source.height,
+                ..effect
+            }
+        } else {
+            effect
+        };
         let job = BlurJob {
             source: &source_view,
-            source_origin: [
-                (source.origin.x - effect_origin.x) * scale,
-                (source.origin.y - effect_origin.y) * scale,
-            ],
+            source_origin,
             source_size: [source.width as f32, source.height as f32],
-            input: effect,
+            input,
             output: effect,
             sigma: [sigma_x_physical, sigma_y_physical],
-            tile_mode: incular_painting::TileMode::Decal,
+            tile_mode,
             opaque_normalization: false,
             downsample_factor,
         };
@@ -661,6 +686,10 @@ impl WgpuRenderer {
             [sigma_x_physical, sigma_y_physical],
             downsample_factor,
         );
+        self.effect_cache
+            .get_mut(&layer)
+            .expect("stored blur")
+            .stage_bits[0] = tile_mode as u32;
         Ok(Some(CachedEffect {
             origin: effect_origin,
             width,

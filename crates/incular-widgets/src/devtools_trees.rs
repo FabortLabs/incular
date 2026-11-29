@@ -132,7 +132,7 @@ fn layer_summary(kind: &LayerKind, world: Transform) -> (&'static str, String, O
             path.tight_bounds().and_then(world_rect),
         ),
         LayerKind::Opacity { alpha } => ("Opacity", format!("alpha {alpha:.2}"), None),
-        LayerKind::Blur { blur } => (
+        LayerKind::Blur { blur, .. } => (
             "Blur",
             format!("sigma ({:.1}, {:.1})", blur.sigma_x, blur.sigma_y),
             None,

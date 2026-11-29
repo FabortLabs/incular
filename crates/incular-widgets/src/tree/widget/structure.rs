@@ -649,6 +649,7 @@ impl std::fmt::Debug for WidgetKind {
                 sigma_x,
                 sigma_y,
                 controller,
+                tile_mode,
                 enabled,
                 ..
             } => f
@@ -656,6 +657,7 @@ impl std::fmt::Debug for WidgetKind {
                 .field("sigma_x", sigma_x)
                 .field("sigma_y", sigma_y)
                 .field("controller", controller)
+                .field("tile_mode", tile_mode)
                 .field("enabled", enabled)
                 .finish(),
             Self::Morphology {
@@ -1703,6 +1705,7 @@ impl PartialEq for WidgetKind {
                     sigma_x: a,
                     sigma_y: b,
                     controller: c,
+                    tile_mode: t,
                     enabled: active,
                     child: d,
                 },
@@ -1710,10 +1713,11 @@ impl PartialEq for WidgetKind {
                     sigma_x: e,
                     sigma_y: f,
                     controller: g,
+                    tile_mode: next_t,
                     enabled: next_active,
                     child: h,
                 },
-            ) => a == e && b == f && c == g && active == next_active && d == h,
+            ) => a == e && b == f && c == g && t == next_t && active == next_active && d == h,
             (
                 Self::Morphology {
                     filter,

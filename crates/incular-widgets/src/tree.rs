@@ -1078,6 +1078,7 @@ pub enum RenderKind {
     Blur {
         sigma_x: f32,
         sigma_y: f32,
+        tile_mode: incular_rendering::TileMode,
         controller: Option<BlurController>,
     },
     Morphology {

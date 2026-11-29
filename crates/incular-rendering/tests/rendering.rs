@@ -2245,3 +2245,41 @@ fn offset_layer_image_recording_keeps_its_local_bounds_and_nested_effects() {
             .is_none()
     );
 }
+
+#[test]
+fn blur_tile_mode_invalidates_downstream_pixels_without_repainting_the_source() {
+
+    let mut tree = LayerTree::new();
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(8., 6.));
+    let child = tree.create_picture(DisplayList::new(), bounds);
+    let blur = tree.create_blur(GaussianBlur::new(1., 0.));
+    let outer = tree.create_color_filter(ColorFilter::identity());
+    tree.set_children(blur, vec![child]);
+    tree.set_children(outer, vec![blur]);
+    tree.set_root(outer);
+    let state = |tree: &mut LayerTree| {
+        let list = tree.flatten();
+        let mut pixels = None;
+        let mut edge = None;
+        for op in list.commands() {
+            match op {
+                PaintCommand::PushColorFilter { generation, .. } => pixels = Some(*generation),
+                PaintCommand::PushBlur {
+                    generation,
+                    tile_mode,
+                    ..
+                } => edge = Some((*generation, *tile_mode)),
+                _ => {}
+            }
+        }
+        (pixels.unwrap(), edge.unwrap())
+    };
+    let (old_effect, (old_source, old_mode)) = state(&mut tree);
+    assert_eq!(old_mode, TileMode::Decal);
+    assert!(tree.update_blur_tile_mode(blur, TileMode::Repeated));
+    assert!(!tree.update_blur_tile_mode(blur, TileMode::Repeated));
+    let (effect, (source, mode)) = state(&mut tree);
+    assert_eq!(mode, TileMode::Repeated);
+    assert_eq!(source, old_source);
+    assert_ne!(effect, old_effect);
+}

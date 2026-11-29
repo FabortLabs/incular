@@ -334,7 +334,7 @@ fn filter_poses_reach_compositor_layers() {
     assert!(
         kinds
             .iter()
-            .any(|k| matches!(k, LayerKind::Blur { blur } if (blur.sigma_x - 4.).abs() < 1e-3)),
+            .any(|k| matches!(k, LayerKind::Blur { blur, .. } if (blur.sigma_x - 4.).abs() < 1e-3)),
         "blur layer at sigma 4"
     );
     assert!(

@@ -225,3 +225,108 @@ fn capture_transformed_morphology(
     assert_eq!((frame.width, frame.height), (40, 40));
     frame.rgba8
 }
+
+#[test]
+fn subtree_blur_reads_the_requested_tile_mode_at_a_two_color_edge() {
+    use incular_rendering::TileMode;
+
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
+    let samples = [
+        (
+            TileMode::Clamp,
+            [
+                0x00000000, 0xff0000ff, 0xff0000ff, 0xff0000ff, 0xff0000ff, 0xfe0001ff, 0xf0000fff,
+                0xb2004dff, 0x4d00b2ff, 0x0f00f0ff, 0x0100feff, 0x0000ffff, 0x0000ffff, 0x0000ffff,
+                0x0000ffff, 0x00000000, 0x00000000,
+            ],
+        ),
+        (
+            TileMode::Repeated,
+            [
+                0x00000000, 0x1000efff, 0x1000efff, 0x4d00b2ff, 0xb2004dff, 0xef0010ff, 0xef0010ff,
+                0xb2004dff, 0x4d00b2ff, 0x1000efff, 0x1000efff, 0x4d00b2ff, 0xb2004dff, 0xef0010ff,
+                0xef0010ff, 0x00000000, 0x00000000,
+            ],
+        ),
+        (
+            TileMode::Mirror,
+            [
+                0x00000000, 0xf0000fff, 0xfe0001ff, 0xff0000ff, 0xff0000ff, 0xfe0001ff, 0xf0000fff,
+                0xb2004dff, 0x4d00b2ff, 0x0f00f0ff, 0x0100feff, 0x0000ffff, 0x0000ffff, 0x0100feff,
+                0x0f00f0ff, 0x00000000, 0x00000000,
+            ],
+        ),
+        (
+            TileMode::Decal,
+            [
+                0x00000000, 0xff000001, 0xff00000f, 0xff00004d, 0xff0000b2, 0xfe0001f0, 0xf0000ffe,
+                0xb2004dff, 0x4d00b2ff, 0x0f00f0fe, 0x0100fef0, 0x0000ffb2, 0x0000ff4d, 0x0000ff0f,
+                0x0000ff01, 0x00000000, 0x00000000,
+            ],
+        ),
+    ];
+    for vertical in [false, true] {
+        for (mode, expected) in samples {
+            let axes = |x, y| if vertical { (y, x) } else { (x, y) };
+            let (w, h) = axes(4., 6.);
+            let (inner_w, inner_h) = axes(8., 6.);
+            let (blue_x, blue_y) = axes(4., 0.);
+            let (sigma_x, sigma_y) = axes(1., 0.);
+            let child = Stack::new([
+                Positioned::new(Widget::box_(
+                    Size::new(w, h),
+                    Color::from_argb32(0xffff0000),
+                ))
+                .left(0.)
+                .top(0.)
+                .width(w)
+                .height(h),
+                Positioned::new(Widget::box_(
+                    Size::new(w, h),
+                    Color::from_argb32(0xff0000ff),
+                ))
+                .left(blue_x)
+                .top(blue_y)
+                .width(w)
+                .height(h),
+            ]);
+            let filtered = ImageFiltered::new(
+                ImageFilter::blur_with_tile_mode(sigma_x, sigma_y, mode),
+                child,
+            )
+            .unwrap();
+            let root = Directionality::new(
+                TextDirection::Ltr,
+                Stack::new([Positioned::new(filtered)
+                    .left(8.)
+                    .top(8.)
+                    .width(inner_w)
+                    .height(inner_h)]),
+            );
+            let mut tree = WidgetTree::new();
+            let boundary = tree.mount(RepaintBoundary::new(root).into()).unwrap();
+            tree.layout(Constraints::tight(Size::new(24., 24.)))
+                .unwrap();
+            tree.update_compositor(Instant::now()).unwrap();
+            let _ = tree.paint();
+            let capture = tree
+                .record_repaint_boundary_for_image(boundary, 1.)
+                .unwrap();
+            let frame = renderer.capture_layer_image(&capture).unwrap();
+            assert_eq!((frame.width, frame.height), (24, 24));
+            let pixels = std::array::from_fn(|index| {
+                let (x, y) = if vertical {
+                    (11, index + 4)
+                } else {
+                    (index + 4, 11)
+                };
+                let i = (y * 24 + x) * 4;
+                u32::from_be_bytes(frame.rgba8[i..i + 4].try_into().unwrap())
+            });
+            assert_eq!(pixels, expected, "{mode:?}, vertical={vertical}");
+        }
+    }
+}

@@ -4428,6 +4428,7 @@ impl WidgetTree {
                     sigma_x,
                     sigma_y,
                     ref controller,
+                    ..
                 } => {
                     let mut sigma_x = sigma_x;
                     let mut sigma_y = sigma_y;

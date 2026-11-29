@@ -1020,6 +1020,16 @@ impl ImageFilter {
     pub fn blur(sigma_x: f32, sigma_y: f32) -> Self {
         Self::Blur(GaussianBlur::new(sigma_x, sigma_y))
     }
+    /// Flutter `ImageFilter.blur` with explicit sampling outside its source.
+    #[must_use]
+    pub fn blur_with_tile_mode(sigma_x: f32, sigma_y: f32, tile_mode: crate::TileMode) -> Self {
+        Self::SampledBlur(crate::SampledBlur {
+            blur: GaussianBlur::new(sigma_x, sigma_y),
+            tile_mode,
+            bounds: None,
+        })
+    }
+
     #[must_use]
     pub fn matrix(transform: incular_core::Transform) -> Self {
         Self::Matrix(transform)

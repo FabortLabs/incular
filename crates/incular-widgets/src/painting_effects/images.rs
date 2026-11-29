@@ -379,17 +379,15 @@ pub struct ImageFiltered {
 }
 
 impl ImageFiltered {
-    /// Flutter `ImageFiltered(imageFilter: filter)`. Sampled blur stages
-    /// that require explicit tile behavior remain unsupported here.
+    /// Flutter `ImageFiltered(imageFilter: filter)`. Blur stages with
+    /// explicit source bounds remain unsupported on isolated subtrees.
     pub fn new(
         filter: ImageFilter,
         child: impl Into<Widget>,
     ) -> Result<Self, UnsupportedImageFilter> {
-        if let Some(stage) = filter
-            .stages()
-            .into_iter()
-            .find(|stage| matches!(stage, ImageFilter::SampledBlur(_)))
-        {
+        if let Some(stage) = filter.stages().into_iter().find(
+            |stage| matches!(stage, ImageFilter::SampledBlur(sampled) if sampled.bounds.is_some()),
+        ) {
             return Err(UnsupportedImageFilter {
                 filter: stage,
                 target: ImageFilterTarget::Subtree,
@@ -443,6 +441,7 @@ impl From<ImageFiltered> for Widget {
                     matches!(
                         stage,
                         ImageFilter::Blur(_)
+                            | ImageFilter::SampledBlur(_)
                             | ImageFilter::Dilate { .. }
                             | ImageFilter::Erode { .. }
                     )
@@ -453,9 +452,22 @@ impl From<ImageFiltered> for Widget {
             return stages
                 .into_iter()
                 .fold(value.child, |child, stage| match stage {
-                    ImageFilter::Blur(blur) => {
-                        Widget::blur_stage(blur.sigma_x, blur.sigma_y, None, value.enabled, child)
-                    }
+                    ImageFilter::Blur(blur) => Widget::blur_stage(
+                        blur.sigma_x,
+                        blur.sigma_y,
+                        None,
+                        incular_rendering::TileMode::Decal,
+                        value.enabled,
+                        child,
+                    ),
+                    ImageFilter::SampledBlur(sampled) => Widget::blur_stage(
+                        sampled.blur.sigma_x,
+                        sampled.blur.sigma_y,
+                        None,
+                        sampled.tile_mode,
+                        value.enabled,
+                        child,
+                    ),
                     ref stage @ (ImageFilter::Dilate { radius_x, radius_y }
                     | ImageFilter::Erode { radius_x, radius_y }) => {
                         let op = if matches!(stage, ImageFilter::Dilate { .. }) {
@@ -486,13 +498,20 @@ impl From<ImageFiltered> for Widget {
                         })
                     }
                     // `new` refuses these and flattens compositions.
-                    ImageFilter::SampledBlur(_) | ImageFilter::Compose { .. } => child,
+                    ImageFilter::Compose { .. } => child,
                 });
         }
         let sigma = value
             .controller
             .as_ref()
             .map_or(value.sigma, BlurController::sigma);
-        Widget::blur_stage(sigma, sigma, value.controller, value.enabled, value.child)
+        Widget::blur_stage(
+            sigma,
+            sigma,
+            value.controller,
+            incular_rendering::TileMode::Decal,
+            value.enabled,
+            value.child,
+        )
     }
 }

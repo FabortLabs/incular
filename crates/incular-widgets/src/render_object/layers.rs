@@ -490,10 +490,12 @@ impl RenderLayers {
             WidgetKind::Blur {
                 sigma_x,
                 sigma_y,
+                tile_mode,
                 enabled: true,
                 ..
             } => {
                 let layer = compositor.create_blur(GaussianBlur::new(*sigma_x, *sigma_y));
+                compositor.update_blur_tile_mode(layer, *tile_mode);
                 compositor.set_children(root, vec![layer]);
                 LayerAttachment::Blur { layer }
             }
@@ -1069,10 +1071,14 @@ impl RenderLayers {
             (
                 LayerAttachment::Blur { layer },
                 RenderKind::Blur {
-                    sigma_x, sigma_y, ..
+                    sigma_x,
+                    sigma_y,
+                    tile_mode,
+                    ..
                 },
             ) => {
                 compositor.update_blur(*layer, GaussianBlur::new(*sigma_x, *sigma_y));
+                compositor.update_blur_tile_mode(*layer, *tile_mode);
             }
             (LayerAttachment::Morphology { layer }, RenderKind::Morphology { filter }) => {
                 compositor.update_morphology(*layer, *filter);

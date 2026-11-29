@@ -90,11 +90,13 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             sigma_x,
             sigma_y,
             controller,
+            tile_mode,
             ..
         } => RenderKind::Blur {
             sigma_x: *sigma_x,
             sigma_y: *sigma_y,
             controller: controller.clone(),
+            tile_mode: *tile_mode,
         },
         WidgetKind::Morphology { filter, .. } => RenderKind::Morphology { filter: *filter },
         WidgetKind::DropShadow {

@@ -497,6 +497,7 @@ pub enum LayerKind {
     },
     Blur {
         blur: GaussianBlur,
+        tile_mode: crate::TileMode,
     },
     Morphology {
         filter: Morphology,
@@ -1008,6 +1009,7 @@ impl LayerTree {
     pub fn create_blur(&mut self, blur: GaussianBlur) -> LayerId {
         self.insert(LayerKind::Blur {
             blur: GaussianBlur::new(blur.sigma_x, blur.sigma_y),
+            tile_mode: crate::TileMode::Decal,
         })
     }
     /// Creates an isolated dilation or erosion group.
@@ -1763,7 +1765,7 @@ impl LayerTree {
         let Some(layer) = self.layers.get_mut(id.0) else {
             return false;
         };
-        let LayerKind::Blur { blur: current } = &mut layer.kind else {
+        let LayerKind::Blur { blur: current, .. } = &mut layer.kind else {
             return false;
         };
         let blur = GaussianBlur::new(blur.sigma_x, blur.sigma_y);
@@ -1771,6 +1773,24 @@ impl LayerTree {
             return false;
         }
         *current = blur;
+        self.scene_dirty = true;
+        true
+    }
+    /// Changes the blur edge sampling policy without invalidating its source.
+    pub fn update_blur_tile_mode(&mut self, id: LayerId, tile_mode: crate::TileMode) -> bool {
+        let Some(layer) = self.layers.get_mut(id.0) else {
+            return false;
+        };
+        let LayerKind::Blur {
+            tile_mode: current, ..
+        } = &mut layer.kind
+        else {
+            return false;
+        };
+        if *current == tile_mode {
+            return false;
+        }
+        *current = tile_mode;
         self.scene_dirty = true;
         true
     }
@@ -2714,13 +2734,14 @@ impl LayerTree {
                 }
                 out.push(PaintCommand::PopOpacity);
             }
-            LayerKind::Blur { blur } => {
+            LayerKind::Blur { blur, tile_mode } => {
                 let bounds = self
-                    .subtree_bounds(id, world_transform)
+                    .effect_source_bounds(id, world_transform)
                     .unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, Size::ZERO));
                 out.push(PaintCommand::PushBlur {
                     layer: id,
                     blur,
+                    tile_mode,
                     generation: self.subtree_generation(id),
                     bounds,
                 });
@@ -3222,10 +3243,11 @@ impl LayerTree {
             }
             if let Some(child_layer) = self.layers.get(child.0) {
                 match &child_layer.kind {
-                    LayerKind::Blur { blur } => {
+                    LayerKind::Blur { blur, tile_mode } => {
                         value = value.rotate_left(13)
                             ^ u64::from(blur.sigma_x.to_bits())
-                            ^ u64::from(blur.sigma_y.to_bits()).rotate_left(17);
+                            ^ u64::from(blur.sigma_y.to_bits()).rotate_left(17)
+                            ^ (*tile_mode as u64).rotate_left(41);
                     }
                     LayerKind::Morphology { filter } => {
                         value = value.rotate_left(13)
@@ -3416,7 +3438,7 @@ impl LayerTree {
             LayerKind::Leader { offset, .. } => {
                 child_bounds(self, leader_world_transform(world_transform, *offset))
             }
-            LayerKind::Blur { blur } => child_bounds(self, world_transform)
+            LayerKind::Blur { blur, .. } => child_bounds(self, world_transform)
                 .map(|bounds| blur_bounds(bounds, blur.sigma_x, blur.sigma_y)),
             LayerKind::Morphology { filter } => child_bounds(self, world_transform)
                 .map(|bounds| filter.visual_bounds(bounds, world_transform)),
@@ -3502,7 +3524,7 @@ impl LayerTree {
                     .flatten(),
                 self.subtree_generation(id)
             ),
-            LayerKind::Blur { blur } => format!(
+            LayerKind::Blur { blur, .. } => format!(
                 "Blur(sigma=({:.3},{:.3}), bounds={:?}, generation={})",
                 blur.sigma_x,
                 blur.sigma_y,

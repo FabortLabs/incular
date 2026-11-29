@@ -1961,22 +1961,44 @@ impl Widget {
     }
     #[must_use]
     pub(crate) fn blur(sigma: f32, child: Self) -> Self {
-        Self::blur_stage(sigma, sigma, None, true, child)
+        Self::blur_stage(
+            sigma,
+            sigma,
+            None,
+            incular_rendering::TileMode::Decal,
+            true,
+            child,
+        )
     }
     #[must_use]
     pub fn asymmetric_blur(sigma_x: f32, sigma_y: f32, child: Self) -> Self {
-        Self::blur_stage(sigma_x, sigma_y, None, true, child)
+        Self::blur_stage(
+            sigma_x,
+            sigma_y,
+            None,
+            incular_rendering::TileMode::Decal,
+            true,
+            child,
+        )
     }
     #[must_use]
     pub fn controlled_blur(controller: BlurController, child: Self) -> Self {
         let sigma = controller.sigma();
-        Self::blur_stage(sigma, sigma, Some(controller), true, child)
+        Self::blur_stage(
+            sigma,
+            sigma,
+            Some(controller),
+            incular_rendering::TileMode::Decal,
+            true,
+            child,
+        )
     }
 
     pub(crate) fn blur_stage(
         sigma_x: f32,
         sigma_y: f32,
         controller: Option<BlurController>,
+        tile_mode: incular_rendering::TileMode,
         enabled: bool,
         child: Self,
     ) -> Self {
@@ -1986,6 +2008,7 @@ impl Widget {
                 sigma_x: normalize_sigma(sigma_x),
                 sigma_y: normalize_sigma(sigma_y),
                 controller,
+                tile_mode,
                 enabled,
                 child,
             },

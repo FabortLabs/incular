@@ -183,6 +183,7 @@ pub enum PaintCommand {
     PushBlur {
         layer: LayerId,
         blur: GaussianBlur,
+        tile_mode: crate::TileMode,
         generation: u64,
         bounds: Rect,
     },

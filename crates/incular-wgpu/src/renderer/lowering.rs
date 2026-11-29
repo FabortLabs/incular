@@ -524,6 +524,7 @@ impl WgpuRenderer {
                 PaintCommand::PushBlur {
                     layer,
                     blur,
+                    tile_mode,
                     generation,
                     bounds,
                 } => {
@@ -551,6 +552,7 @@ impl WgpuRenderer {
                             translation,
                         },
                         blur,
+                        *tile_mode,
                     )? {
                         batches.push(batch);
                     }
