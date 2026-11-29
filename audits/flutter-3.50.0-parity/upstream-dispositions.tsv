@@ -5856,7 +5856,7 @@ packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1791	will not ass
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1821	ListWheelScrollView showOnScreen	paired-match	upstream-list-wheel-defaults.md#reveal-geometry-and-show-on-screen
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1924	ListWheelScrollView allows for horizontal drags on its children	paired-match	upstream-list-wheel-defaults.md#horizontal-page-gestures-inside-the-wheel
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1878	ListWheelScrollView allows taps for on its children	paired-match	upstream-list-wheel-defaults.md#mounted-projected-row-painting-and-taps
-packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	2022	ListWheelScrollView creates only one opacity layer for all children	reference-ran-incular-open	upstream-list-wheel-defaults.md#open-retained-perspective-and-grouped-opacity
+packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	2022	ListWheelScrollView creates only one opacity layer for all children	paired-match	upstream-list-wheel-defaults.md#magnifier-bands-and-grouped-opacity
 packages/flutter/test/rendering/table_test.dart	63	Table test: combinations	partial-match	upstream-table-direction-rows-and-intrinsics.md#default-text-cells-nested-render-depth-and-sparse-sizing
 packages/flutter/test/widgets/table_test.dart	51	Table widget - control test	paired-match	upstream-table-direction-rows-and-intrinsics.md#default-text-cells-nested-render-depth-and-sparse-sizing
 packages/flutter/test/widgets/table_test.dart	79	Table widget calculate depth	paired-match	upstream-table-direction-rows-and-intrinsics.md#default-text-cells-nested-render-depth-and-sparse-sizing

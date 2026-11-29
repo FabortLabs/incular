@@ -12,6 +12,60 @@ use super::rendering::{
 };
 use super::text::with_text_field_display;
 
+fn wheel_band_pieces(
+    band: &crate::advanced_scrolling::WheelBandPaint,
+    viewport: Size,
+    flat: incular_core::Rect,
+    source_y: f32,
+    angle: f32,
+) -> (
+    incular_core::Matrix4,
+    crate::WheelMatrix,
+    Option<incular_rendering::ProjectivePieces>,
+) {
+    use incular_core::{Matrix4, Rect};
+    let cylinder = band
+        .projection
+        .transform_for(viewport, angle, false, 1., false);
+    let flat_to_paint = cylinder.multiply(crate::WheelMatrix::translation(
+        0.,
+        source_y - flat.origin.y,
+        0.,
+    ));
+    let scaled_extent = flat.size.height * band.magnification;
+    let top = (viewport.height - scaled_extent) * 0.5;
+    let bottom = top + scaled_extent;
+    let pieces = (flat.origin.y >= top - scaled_extent && flat.origin.y <= bottom).then(|| {
+        let rect = |y, height: f32| {
+            Rect::from_origin_size(
+                Offset::new(0., y),
+                Size::new(viewport.width, height.max(0.)),
+            )
+        };
+        let primary_clip = if flat.origin.y <= top {
+            rect(0., top)
+        } else {
+            rect(bottom, top)
+        };
+        let magnify = band
+            .projection
+            .transform_for(viewport, 0., true, band.magnification, true);
+        let band_matrix = Matrix4::from_columns(magnify.values.map(f64::from)).multiply(
+            Matrix4::translation(0., f64::from(flat.origin.y - source_y), 0.),
+        );
+        incular_rendering::ProjectivePieces {
+            primary_clip,
+            band: rect(top, scaled_extent),
+            band_matrix,
+        }
+    });
+    (
+        Matrix4::from_columns(cylinder.values.map(f64::from)),
+        flat_to_paint,
+        pieces,
+    )
+}
+
 /// Width negotiation shared by dry and live RenderEditable layout.
 struct EditableWidthPlan {
     available: f32,
@@ -820,10 +874,11 @@ impl WidgetTree {
         self.sync_projected_wheel_rows(
             id,
             element_id,
-            layout.children.iter().map(|c| {
-                (c.faces_viewer(), c.transform, c.untransformed_rect)
-            }),
-            layout.size.height,
+            layout
+                .children
+                .iter()
+                .map(|c| (c.faces_viewer(), c.angle, c.transform, c.untransformed_rect)),
+            layout.size,
         );
         self.wheel_state_live_mut(id).layout = Some(layout);
         if let Some(element) = self.elements.get_mut(element_id.0) {
@@ -870,10 +925,11 @@ impl WidgetTree {
         self.sync_projected_wheel_rows(
             id,
             element_id,
-            layout.children.iter().map(|c| {
-                (c.faces_viewer(), c.transform, c.untransformed_rect)
-            }),
-            layout.size.height,
+            layout
+                .children
+                .iter()
+                .map(|c| (c.faces_viewer(), c.angle, c.transform, c.untransformed_rect)),
+            layout.size,
         );
         let state = self.wheel_state_live_mut(id);
         state.layout = None;
@@ -888,11 +944,36 @@ impl WidgetTree {
         &mut self,
         id: RenderObjectId,
         element_id: ElementId,
-        geometry: impl Iterator<Item = (bool, crate::WheelMatrix, incular_core::Rect)>,
-        viewport_height: f32,
+        geometry: impl Iterator<Item = (bool, f32, crate::WheelMatrix, incular_core::Rect)>,
+        viewport: Size,
     ) {
         use crate::render_object::RetainedWheelRow;
         use incular_core::Matrix4;
+        let state = self.wheel_state_live(id);
+        let previous_group = state.band_group;
+        let band = state
+            .viewport
+            .as_ref()
+            .and_then(|viewport| viewport.band_paint());
+        let next_group = if let Some(band) = &band
+            && band.opacity < 1.
+        {
+            let alpha = (band.opacity * 255.).round() / 255.;
+            let bounds = incular_core::Rect::from_origin_size(Offset::ZERO, viewport);
+            if let Some(group) = previous_group {
+                self.compositor
+                    .update_projective_band_group(group, alpha, bounds);
+                Some(group)
+            } else {
+                Some(self.compositor.create_projective_band_group(alpha, bounds))
+            }
+        } else {
+            if let Some(group) = previous_group {
+                self.compositor.remove(group);
+            }
+            None
+        };
+
         // Retain the child pictures in a stable centered source plane.
         // Scrolling changes the projection, not the source texels.
         let desired: Vec<_> = self.render_live(id, "live wheel")
@@ -900,12 +981,24 @@ impl WidgetTree {
         let mut previous = std::mem::take(&mut self.wheel_state_live_mut(id).projected_rows);
         let mut projected = Vec::with_capacity(desired.len());
         let mut facing = Vec::with_capacity(desired.len());
-        for (render, (front, flat_to_paint, flat)) in desired {
-            let source_y = (viewport_height - flat.size.height) * 0.5;
+        for (render, (front, angle, flat_to_paint, flat)) in desired {
+            let source_y = (viewport.height - flat.size.height) * 0.5;
             let source_to_flat = Matrix4::translation(0., f64::from(flat.origin.y - source_y), 0.);
-            let paint = Matrix4::from_columns(flat_to_paint.values.map(f64::from))
-                .multiply(source_to_flat);
-            let child_layer = self.render_live(render, "live wheel row").object.layers.root;
+            let (paint, flat_to_paint, pieces) = if let Some(band) = &band {
+                wheel_band_pieces(band, viewport, flat, source_y, angle)
+            } else {
+                (
+                    Matrix4::from_columns(flat_to_paint.values.map(f64::from))
+                        .multiply(source_to_flat),
+                    flat_to_paint,
+                    None,
+                )
+            };
+            let child_layer = self
+                .render_live(render, "live wheel row")
+                .object
+                .layers
+                .root;
             let layer = if let Some(index) = previous.iter().position(|row| row.render == render) {
                 let prior = previous.swap_remove(index);
                 self.compositor.update_projective_transform(prior.layer, paint);
@@ -918,7 +1011,13 @@ impl WidgetTree {
                 self.compositor.set_children(layer, vec![child_layer]);
                 layer
             };
-            projected.push(RetainedWheelRow { render, layer, source_y, flat_to_paint });
+            self.compositor.update_projective_pieces(layer, pieces);
+            projected.push(RetainedWheelRow {
+                render,
+                layer,
+                source_y,
+                flat_to_paint,
+            });
             if front {
                 facing.push(render);
             }
@@ -928,7 +1027,9 @@ impl WidgetTree {
             self.compositor.remove(row.layer);
         }
         let wheel = self.wheel_state_live_mut(id);
-        let topology_changed = wheel.front_facing_children != facing;
+        let topology_changed =
+            wheel.front_facing_children != facing || previous_group != next_group;
+        wheel.band_group = next_group;
         wheel.projected_rows = projected;
         wheel.front_facing_children = facing;
         if topology_changed {

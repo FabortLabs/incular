@@ -315,6 +315,7 @@ pub(crate) struct RenderWheelState {
     pub(crate) signed_layout: Option<SignedWheelLayout<Widget>>,
     pub(crate) front_facing_children: Vec<RenderObjectId>,
     pub(crate) projected_rows: Vec<RetainedWheelRow>,
+    pub(crate) band_group: Option<incular_rendering::LayerId>,
     pub(crate) selection: crate::advanced_scrolling::WheelSelectionReporter,
 }
 

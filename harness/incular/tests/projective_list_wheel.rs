@@ -139,7 +139,6 @@ fn flutter_projected_centers_are_the_same_rows_in_pixels_and_touch() {
 }
 
 #[test]
-#[ignore = "requires a shared dimmed pass and the clipped magnifier pieces for neighboring rows"]
 fn partially_overlapping_rows_split_at_the_magnifier_band() {
     let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
         Ok(renderer) => renderer,
@@ -150,6 +149,7 @@ fn partially_overlapping_rows_split_at_the_magnifier_band() {
         Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
     };
     let controller = incular_scroll::ScrollController::new().with_initial_scroll_offset(106.);
+    let taps = Rc::new(RefCell::new(Vec::new()));
     let rows = [
         Color::rgba(255, 0, 0, 255),
         Color::rgba(0, 255, 0, 255),
@@ -158,18 +158,28 @@ fn partially_overlapping_rows_split_at_the_magnifier_band() {
         Color::rgba(255, 0, 255, 255),
         Color::rgba(0, 255, 255, 255),
     ]
-    .map(|color| Widget::from(ColoredBox::new(color, SizedBox::new().width(100.))));
+    .into_iter()
+    .enumerate()
+    .map(|(index, color)| {
+        let taps = taps.clone();
+        GestureDetector::new(ColoredBox::new(color, SizedBox::new().width(100.)))
+            .on_tap(move || taps.borrow_mut().push(index))
+            .into()
+    })
+    .collect();
     let mut wheel =
-        ListWheelScrollView::new(controller, 60., WheelChildDelegate::children(rows.into()));
+        ListWheelScrollView::new(controller.clone(), 60., WheelChildDelegate::children(rows));
     wheel.viewport_mut().set_magnifier(true, 1.5);
     wheel.viewport_mut().set_over_under_center_opacity(0.5);
     let scene = RepaintBoundary::new(Directionality::new(TextDirection::Ltr, wheel));
     let mut runtime = Runtime::new(Widget::from(scene)).unwrap();
+    let start = Instant::now();
     let frame = runtime
-        .run_frame_at(Constraints::tight(Size::new(400., 400.)), Instant::now())
+        .run_frame_at(Constraints::tight(Size::new(400., 400.)), start)
         .unwrap()
         .0;
     let root = runtime.tree().root().unwrap();
+    let source_hits = renderer.counters().effect_source_cache_hits;
     let image = renderer
         .capture_layer_image(
             &runtime
@@ -178,6 +188,10 @@ fn partially_overlapping_rows_split_at_the_magnifier_band() {
                 .unwrap(),
         )
         .unwrap();
+    assert!(
+        renderer.counters().effect_source_cache_hits > source_hits,
+        "a split neighboring row must share its isolated source across the two pieces",
+    );
     let pixel = |x: u32, y: u32| {
         let first = (4 * (y * image.width + x)) as usize;
         <[u8; 4]>::try_from(&image.rgba8[first..first + 4]).unwrap()
@@ -186,6 +200,8 @@ fn partially_overlapping_rows_split_at_the_magnifier_band() {
     let mut expected = Vec::new();
     for (x, y, color) in [
         (200, 150, [0, 255, 0, 128]),
+        (200, 154, [0, 255, 0, 128]),
+        (200, 155, [0, 255, 0, 255]),
         (200, 158, [0, 255, 0, 255]),
         (127, 158, [0, 255, 0, 255]),
         (200, 185, [0, 0, 255, 255]),
@@ -206,4 +222,30 @@ fn partially_overlapping_rows_split_at_the_magnifier_band() {
         })
         .collect();
     assert_eq!((actual, opacity), (expected, vec![128. / 255.]));
+
+    let mut tap = |x, y, ms: u64| {
+        for (i, phase, buttons) in [
+            (0, PointerPhase::Down, PRIMARY_POINTER_BUTTON),
+            (1, PointerPhase::Up, 0),
+        ] {
+            let _ = runtime.handle_raw_pointer_event(RawPointerEvent::new(
+                1,
+                0,
+                PointerDeviceKind::Touch,
+                buttons,
+                Offset::new(x, y),
+                phase,
+                start + Duration::from_millis(ms + i),
+            ));
+        }
+    };
+    // Flutter paints the magnified wings but retains the cylindrical
+    // touch plane, so the opaque edge samples are not hit targets.
+    tap(127., 158., 10);
+    tap(127., 185., 20);
+    assert!(taps.borrow().is_empty());
+    tap(200., 158., 30);
+    tap(200., 185., 40);
+    assert_eq!(*taps.borrow(), [1, 2]);
+    assert_eq!(controller.offset(), 106.);
 }

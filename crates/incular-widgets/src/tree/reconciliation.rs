@@ -3647,6 +3647,9 @@ impl WidgetTree {
                     self.render_measurements.get_mut().remove(&render_id);
                     if let Some(render) = self.renders.remove(render_id.0) {
                         if let Some(wheel) = render.wheel_state() {
+                            if let Some(group) = wheel.band_group {
+                                self.compositor.remove(group);
+                            }
                             for row in &wheel.projected_rows {
                                 self.compositor.remove(row.layer);
                             }
@@ -4055,6 +4058,15 @@ impl WidgetTree {
                 .filter_map(layer_for_child)
                 .collect()
         };
+        if let Some(group) = self
+            .renders
+            .get(render.0)
+            .and_then(RenderNode::wheel_state)
+            .and_then(|wheel| wheel.band_group)
+        {
+            self.compositor.set_children(group, child_layers);
+            child_layers = vec![group];
+        }
         let scoped = self.sliver_layer_scopes_present(id);
         if !measuring_sliver && scoped {
             child_layers = self.arrange_sliver_layer_scopes(id, &render_children, child_layers);

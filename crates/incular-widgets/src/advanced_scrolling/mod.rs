@@ -38,3 +38,5 @@ pub use wheel::{
 };
 
 pub(crate) use raw_scrollbar::ScrollbarCursor;
+
+pub(crate) use wheel::WheelBandPaint;

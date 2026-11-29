@@ -830,3 +830,42 @@ fn mounted_middle_row_emits_the_full_default_flutter_paint_transform() {
     );
     assert_eq!(projected, bounds);
 }
+
+#[test]
+fn dimmed_wheel_retains_one_opacity_pass_even_for_empty_rows() {
+    let fixed = FixedExtentScrollController::default();
+    let scene = |alpha| {
+        let mut wheel = ListWheelScrollView::new(
+            fixed.controller(),
+            20.,
+            WheelChildDelegate::children((0..20).map(|_| SizedBox::expand().into()).collect()),
+        );
+        wheel.viewport_mut().set_over_under_center_opacity(alpha);
+        wrap(wheel)
+    };
+    let mut runtime = Runtime::new(scene(0.5)).unwrap();
+    let t = Instant::now();
+    let passes = |runtime: &mut Runtime, millis| {
+        let frame = runtime
+            .run_frame_at(Constraints::tight(SIZE), t + Duration::from_millis(millis))
+            .unwrap()
+            .0;
+        frame
+            .commands()
+            .iter()
+            .filter_map(|command| match command {
+                PaintCommand::PushOpacity { layer, alpha, .. } => Some((*layer, *alpha)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let original = passes(&mut runtime, 0);
+    assert_eq!(original.len(), 1);
+    let group = original[0].0;
+    assert_eq!(original[0].1, 128. / 255.);
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene(0.75)).unwrap();
+    assert_eq!(passes(&mut runtime, 16), [(group, 191. / 255.)]);
+    runtime.schedule_update(root, scene(1.)).unwrap();
+    assert!(passes(&mut runtime, 32).is_empty());
+}

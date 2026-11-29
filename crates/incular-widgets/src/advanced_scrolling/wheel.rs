@@ -592,6 +592,12 @@ impl WheelProjection {
     }
 }
 
+pub(crate) struct WheelBandPaint {
+    pub(crate) projection: WheelProjection,
+    pub(crate) magnification: f32,
+    pub(crate) opacity: f32,
+}
+
 /// A laid-out and transformed wheel child.
 pub struct WheelChildLayout<T, I = usize> {
     /// Logical child index.
@@ -990,6 +996,14 @@ impl<T> ListWheelViewport<T> {
     pub fn set_over_under_center_opacity(&mut self, opacity: f32) {
         self.try_set_over_under_center_opacity(opacity)
             .expect("opacity must be within 0..=1; use try_set_over_under_center_opacity");
+    }
+
+    pub(crate) fn band_paint(&self) -> Option<WheelBandPaint> {
+        (self.use_magnifier || self.over_under_center_opacity < 1.).then_some(WheelBandPaint {
+            projection: self.projection,
+            magnification: self.magnification,
+            opacity: self.over_under_center_opacity,
+        })
     }
 
     /// Sets opacity for non-center children, or reports an invalid opacity.
@@ -1445,6 +1459,12 @@ impl<T> ListWheelScrollView<T> {
         delegate: WheelChildDelegate<T>,
     ) -> Self {
         let mut viewport = ListWheelViewport::new(controller, item_extent, delegate);
+        // An ordinary Flutter ScrollController leaves intermediate pixels
+        // idle unless explicit snapping physics are supplied. Starting a
+        // ballistic here would both move the wheel and block its child hits.
+        if viewport.controller.signed_fixed_initial_item().is_none() {
+            viewport.physics = ScrollPhysics::clamping();
+        }
         // Flutter's ListWheelScrollView defaults to Clip.hardEdge, while the
         // RenderListWheelViewport it wraps defaults to Clip.none.
         viewport.clip_behavior = Clip::HardEdge;

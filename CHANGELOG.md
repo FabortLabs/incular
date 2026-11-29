@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Mounted wheel rows paint and hit test through their cylindrical
+  projection. The magnifier clips partial rows; outer dimming shares
+  one retained opacity pass.
 - The low-level display list and wgpu renderer can composite an isolated
   subtree with a perspective-correct projection. Exhaustive custom paint
   command consumers can handle the new `PushProjectiveTransform` scope

@@ -209,14 +209,37 @@ remain covered. Routed event local coordinates and global semantic
 geometry are separate from target selection; their projective parity
 is still open.
 
-## Open retained perspective and grouped opacity
+## Magnifier bands and grouped opacity
 
-Pinned :2022 passed: Flutter clips the center band and groups all
-cylindrical portions under one opacity layer. Grouping whole native
-rows alone would not match when the center band intersects neighboring
-rows. The mounted wheel now has projective drawing and tap targets
-but does not yet split intersecting rows or group their cylindrical
-portions. That original remains open.
+Pinned :2022 passed unchanged with 20 empty rows, 20 px item extent,
+and 0.5 outer opacity. Native records exactly one outer opacity pass,
+even with empty row pictures. Updating the same wheel from 0.5 to 0.75
+keeps that layer and uses alpha 191/255; changing to 1 removes it.
+The renderer can skip empty raster work without losing the retained
+layer structure.
+
+The authored 400×400 magnifier fixture uses 60 px rows, offset 106,
+1.5× magnification and 0.5 outer opacity. Pinned Flutter and actual
+native WGPU readback now agree at all ten samples. The green
+neighbor is dimmed to alpha 128 at y=154 and fully opaque at y=155,
+the exact first centered pixel. Its magnified piece reaches x=127
+at y=158. The selected blue stays opaque through y=244 and the
+yellow outer pixel at y=248 has alpha 128. Both pieces of the green
+row reuse its cached source, verified by the renderer's cache hits.
+The original red run showed opaque outer pixels and a missing green
+wing.
+
+Both runtimes paint the magnified wings without extending the
+cylindrical hit box: (127, 158) and (127, 185) miss; changing X
+to 200 hits green and blue, respectively. The ordinary native
+ScrollController had also started an unsolicited fixed-extent
+settle at the fractional offset, temporarily suppressing all row
+hits. Its default no longer starts that snap; the offset remains
+106 through all four taps. Explicit physics and existing native
+fixed-extent controllers remain available. This authored
+pixel-and-touch test does not add another original registration.
+Thirty focused native tests passed, including two mandatory WGPU
+readbacks and the signed-wheel regressions.
 
 ## Signed fixed-extent bounds
 
@@ -358,14 +381,3 @@ horizon, and source invalidation on an actual picture update. The
 normal affine layer and annotation suites passed. True projective
 layer-link and annotation placement is not verified; the affine-only
 metadata readers avoid reporting a misleading flat hit for it.
-
-The paired authored 400×400 magnifier fixture uses 60 px rows,
-offset 106, 1.5× magnification and 0.5 outer opacity. Pinned Flutter
-splits the green neighboring row at y=155: alpha 128 at (200, 150),
-alpha 255 inside the band at (200, 158), and the green shape reaches
-x=127 only on the magnified side. The blue selected row stays opaque
-through y=244 and the yellow lower portion at y=248 has alpha 128.
-Flutter records one opacity layer. The opt-in native WGPU test is
-verified red: the outer pixels are opaque, the green neighboring
-row does not reach x=127, and no opacity pass is present. This added
-evidence does not count as a verified original or fix.

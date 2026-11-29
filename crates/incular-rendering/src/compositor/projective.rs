@@ -1,5 +1,14 @@
 use incular_core::{Matrix4, Offset, Point64, Rect, Size, Transform};
 
+/// Splits one retained source between its primary projection and an
+/// alternate projection clipped to a band. Both passes share source pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectivePieces {
+    pub primary_clip: Rect,
+    pub band: Rect,
+    pub band_matrix: Matrix4,
+}
+
 /// The recorded subtree is already flattened through the affine ancestor.
 /// Conjugate the local projection into that coordinate system rather than
 /// moving its source, so texture rasterization and composition agree.

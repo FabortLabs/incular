@@ -14,6 +14,7 @@ void main() {
     );
     addTearDown(controller.dispose);
     final GlobalKey boundary = GlobalKey();
+    final List<int> taps = <int>[];
     const List<Color> colors = <Color>[
       Color(0xFFFF0000),
       Color(0xFF00FF00),
@@ -37,8 +38,14 @@ void main() {
                 magnification: 1.5,
                 overAndUnderCenterOpacity: 0.5,
                 children: <Widget>[
-                  for (final Color color in colors)
-                    SizedBox(width: 100, child: ColoredBox(color: color)),
+                  for (int i = 0; i < colors.length; i++)
+                    GestureDetector(
+                      onTap: () => taps.add(i),
+                      child: SizedBox(
+                        width: 100,
+                        child: ColoredBox(color: colors[i]),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -69,6 +76,8 @@ void main() {
     }
 
     expect(pixel(200, 150), <int>[0, 255, 0, 128]);
+    expect(pixel(200, 154), <int>[0, 255, 0, 128]);
+    expect(pixel(200, 155), <int>[0, 255, 0, 255]);
     expect(pixel(200, 158), <int>[0, 255, 0, 255]);
     expect(pixel(127, 158), <int>[0, 255, 0, 255]);
     expect(pixel(200, 185), <int>[0, 0, 255, 255]);
@@ -76,5 +85,12 @@ void main() {
     expect(pixel(200, 248), <int>[255, 255, 0, 128]);
     expect(pixel(127, 185), <int>[0, 0, 255, 255]);
     expect(pixel(124, 185), <int>[0, 0, 0, 0]);
+
+    await tester.tapAt(render.localToGlobal(const Offset(127, 158)));
+    await tester.tapAt(render.localToGlobal(const Offset(127, 185)));
+    expect(taps, isEmpty);
+    await tester.tapAt(render.localToGlobal(const Offset(200, 158)));
+    await tester.tapAt(render.localToGlobal(const Offset(200, 185)));
+    expect(taps, <int>[1, 2]);
   });
 }

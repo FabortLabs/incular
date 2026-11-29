@@ -27,6 +27,7 @@ use std::{
 mod annotation_scene;
 mod projective;
 use annotation_scene::AnnotationScene;
+pub use projective::ProjectivePieces;
 
 /// Opaque retained compositor identity. It uses the core generational arena so
 /// an ID for a removed layer can never select a later, unrelated layer.
@@ -481,6 +482,13 @@ pub enum LayerKind {
     /// Isolated perspective transform of the subtree's local z=0 plane.
     ProjectiveTransform {
         matrix: Arc<Matrix4>,
+        pieces: Option<Arc<ProjectivePieces>>,
+    },
+    /// Groups the primary pieces of projective child layers under a single
+    /// opacity pass, then composites their center bands at full alpha.
+    ProjectiveBandGroup {
+        alpha: f32,
+        viewport: Rect,
     },
     ClipRect {
         rect: Rect,
@@ -990,7 +998,10 @@ impl LayerTree {
     /// perspective. A projection that crosses the camera horizon needs
     /// an enclosing finite clip; otherwise it has no finite layer bounds.
     pub fn create_projective_transform(&mut self, matrix: Matrix4) -> LayerId {
-        self.insert(LayerKind::ProjectiveTransform { matrix: Arc::new(matrix) })
+        self.insert(LayerKind::ProjectiveTransform {
+            matrix: Arc::new(matrix),
+            pieces: None,
+        })
     }
 
     /// Changes the destination projection without invalidating its
@@ -999,7 +1010,10 @@ impl LayerTree {
         let Some(layer) = self.layers.get_mut(id.0) else {
             return false;
         };
-        let LayerKind::ProjectiveTransform { matrix: current } = &mut layer.kind else {
+        let LayerKind::ProjectiveTransform {
+            matrix: current, ..
+        } = &mut layer.kind
+        else {
             return false;
         };
         if **current == matrix {
@@ -1009,6 +1023,68 @@ impl LayerTree {
         layer.generation = next_generation(&mut self.next_generation);
         self.scene_dirty = true;
         self.diagnostics.transform_updates += 1;
+        self.reset_cull_bounds(id);
+        true
+    }
+
+    /// Configures a clipped alternate placement of the same source.
+    pub fn update_projective_pieces(
+        &mut self,
+        id: LayerId,
+        pieces: Option<ProjectivePieces>,
+    ) -> bool {
+        let Some(layer) = self.layers.get_mut(id.0) else {
+            return false;
+        };
+        let LayerKind::ProjectiveTransform {
+            pieces: current, ..
+        } = &mut layer.kind
+        else {
+            return false;
+        };
+        if current.as_deref() == pieces.as_ref() {
+            return false;
+        }
+        *current = pieces.map(Arc::new);
+        layer.generation = next_generation(&mut self.next_generation);
+        self.scene_dirty = true;
+        self.reset_cull_bounds(id);
+        true
+    }
+
+    /// Isolates one opacity pass for the primary projections of its
+    /// direct projective children. Their alternate bands are painted last.
+    pub fn create_projective_band_group(&mut self, alpha: f32, viewport: Rect) -> LayerId {
+        self.insert(LayerKind::ProjectiveBandGroup {
+            alpha: normalize_opacity(alpha),
+            viewport,
+        })
+    }
+
+    pub fn update_projective_band_group(
+        &mut self,
+        id: LayerId,
+        alpha: f32,
+        viewport: Rect,
+    ) -> bool {
+        let Some(layer) = self.layers.get_mut(id.0) else {
+            return false;
+        };
+        let LayerKind::ProjectiveBandGroup {
+            alpha: current,
+            viewport: extent,
+        } = &mut layer.kind
+        else {
+            return false;
+        };
+        let alpha = normalize_opacity(alpha);
+        if *current == alpha && *extent == viewport {
+            return false;
+        }
+        *current = alpha;
+        *extent = viewport;
+        layer.generation = next_generation(&mut self.next_generation);
+        self.scene_dirty = true;
         self.reset_cull_bounds(id);
         true
     }
@@ -2318,7 +2394,9 @@ impl LayerTree {
         for ancestor in ancestors.into_iter().rev() {
             world = match ancestor {
                 LayerKind::Transform { transform, .. } => world.then(*transform),
-                LayerKind::ProjectiveTransform { matrix } => world.then(projective::visible_affine(**matrix)?),
+                LayerKind::ProjectiveTransform { matrix, .. } => {
+                    world.then(projective::visible_affine(**matrix)?)
+                }
                 LayerKind::Leader { offset, .. } => leader_world_transform(world, *offset),
                 LayerKind::Follower(follower) => self.follower_transform(world, follower)?,
                 _ => world,
@@ -2643,6 +2721,7 @@ impl LayerTree {
                 layer.kind,
                 LayerKind::Follower(_)
                     | LayerKind::ProjectiveTransform { .. }
+                    | LayerKind::ProjectiveBandGroup { .. }
                     | LayerKind::BackdropFilter { .. }
                     | LayerKind::Morphology { .. }
                     | LayerKind::Blur { .. }
@@ -2810,6 +2889,87 @@ impl LayerTree {
         self.flattened_pictures.truncate(write);
     }
 
+    fn flatten_projective_pass(
+        &mut self,
+        id: LayerId,
+        matrix: Matrix4,
+        world: Transform,
+        clip: Option<Rect>,
+        piece_clip: Option<Rect>,
+        out: &mut DisplayList,
+    ) {
+        let local_clip = piece_clip.map(|rect| LayerKind::ClipRect {
+            rect,
+            coverage: ClipCoverage::HardEdge,
+        });
+        let effective_clip = if let Some(kind) = &local_clip {
+            let Some(world_clip) = clip_world_bounds(kind, world) else {
+                return;
+            };
+            let Some(effective) =
+                clip.map_or(Some(world_clip), |clip| clip.intersection(world_clip))
+            else {
+                return;
+            };
+            Some(effective)
+        } else {
+            clip
+        };
+        let Some(scene_matrix) = projective::in_scene_coordinates(world, matrix) else {
+            return;
+        };
+        let Some(bounds) = self.effect_source_bounds(id, world) else {
+            return;
+        };
+        let Some(projected_bounds) =
+            projective::projected_bounds(scene_matrix, bounds, effective_clip)
+        else {
+            return;
+        };
+        if let Some(kind) = &local_clip {
+            out.push(self.clip_command(id, kind, world));
+        }
+        out.push(PaintCommand::PushProjectiveTransform {
+            layer: id,
+            matrix: Arc::new(scene_matrix),
+            generation: self.children_generation(id, transform_generation(world)),
+            bounds,
+            projected_bounds,
+        });
+        // Both passes reuse the same unclipped source in the centered plane.
+        let picture_start = self.flattened_pictures.len();
+        self.visit_children(id, false, |tree, child| {
+            tree.flatten_layer(child, world, None, out)
+        });
+        self.project_picture_placements(picture_start, scene_matrix, effective_clip);
+        out.push(PaintCommand::PopEffect);
+        if local_clip.is_some() {
+            out.push(PaintCommand::PopClip);
+        }
+    }
+
+    fn projective_pieces_bounds(
+        matrix: Matrix4,
+        pieces: Option<&ProjectivePieces>,
+        world: Transform,
+        source: Rect,
+    ) -> Option<Rect> {
+        let pass = |matrix, clip| {
+            let matrix = projective::in_scene_coordinates(world, matrix)?;
+            projective::projected_bounds(matrix, source, clip)
+        };
+        let primary_clip =
+            pieces.and_then(|piece| world.try_transform_rect_bbox(piece.primary_clip));
+        let primary = pass(matrix, primary_clip);
+        let band = pieces.and_then(|piece| {
+            pass(
+                piece.band_matrix,
+                Some(world.try_transform_rect_bbox(piece.band)?),
+            )
+        });
+        join_bounds(primary.into_iter().chain(band))
+    }
+
     fn flatten_layer_contents(
         &mut self,
         id: LayerId,
@@ -2911,31 +3071,86 @@ impl LayerTree {
                     tree.flatten_layer(child, next, clip, out)
                 });
             }
-            LayerKind::ProjectiveTransform { matrix } => {
-                let Some(scene_matrix) = projective::in_scene_coordinates(world_transform, *matrix) else {
-                    return;
-                };
-                let Some(bounds) = self.effect_source_bounds(id, world_transform) else {
-                    return;
-                };
-                let Some(projected_bounds) = projective::projected_bounds(scene_matrix, bounds, clip) else {
-                    return;
-                };
-                out.push(PaintCommand::PushProjectiveTransform {
-                    layer: id,
-                    matrix: Arc::new(scene_matrix),
-                    generation: self.children_generation(id, transform_generation(world_transform)),
-                    bounds,
-                    projected_bounds,
-                });
-                // Ancestor clips are applied after projecting. The flattened
-                // source must not be clipped in the destination coordinates.
-                let picture_start = self.flattened_pictures.len();
+            LayerKind::ProjectiveTransform { matrix, pieces } => {
+                if let Some(pieces) = pieces.as_deref() {
+                    self.flatten_projective_pass(
+                        id,
+                        pieces.band_matrix,
+                        world_transform,
+                        clip,
+                        Some(pieces.band),
+                        out,
+                    );
+                }
+                self.flatten_projective_pass(
+                    id,
+                    *matrix,
+                    world_transform,
+                    clip,
+                    pieces.as_deref().map(|p| p.primary_clip),
+                    out,
+                );
+            }
+            LayerKind::ProjectiveBandGroup { alpha, viewport } => {
+                let bounds = self
+                    .effect_source_bounds(id, world_transform)
+                    .or_else(|| world_transform.try_transform_rect_bbox(viewport))
+                    .unwrap_or_default();
+                let isolated =
+                    !self.debug_disable_opacity_layers() || opacity_is_transparent(alpha);
+                if isolated {
+                    out.push(PaintCommand::PushOpacity {
+                        layer: id,
+                        alpha,
+                        generation: self
+                            .children_generation(id, transform_generation(world_transform)),
+                        bounds,
+                    });
+                }
+                if !opacity_is_transparent(alpha) {
+                    self.visit_children(id, false, |tree, child| {
+                        let Some((LayerKind::ProjectiveTransform { matrix, pieces }, _)) =
+                            tree.layer(child)
+                        else {
+                            tree.flatten_layer(child, world_transform, clip, out);
+                            return;
+                        };
+                        let (matrix, piece_clip) =
+                            (**matrix, pieces.as_deref().map(|p| p.primary_clip));
+                        tree.flatten_projective_pass(
+                            child,
+                            matrix,
+                            world_transform,
+                            clip,
+                            piece_clip,
+                            out,
+                        );
+                    });
+                }
+                if isolated {
+                    out.push(PaintCommand::PopOpacity);
+                }
                 self.visit_children(id, false, |tree, child| {
-                    tree.flatten_layer(child, world_transform, None, out)
+                    let Some((
+                        LayerKind::ProjectiveTransform {
+                            pieces: Some(pieces),
+                            ..
+                        },
+                        _,
+                    )) = tree.layer(child)
+                    else {
+                        return;
+                    };
+                    let (matrix, piece_clip) = (pieces.band_matrix, pieces.band);
+                    tree.flatten_projective_pass(
+                        child,
+                        matrix,
+                        world_transform,
+                        clip,
+                        Some(piece_clip),
+                        out,
+                    );
                 });
-                self.project_picture_placements(picture_start, scene_matrix, clip);
-                out.push(PaintCommand::PopEffect);
             }
             LayerKind::ClipRect { .. }
             | LayerKind::ClipRRect { .. }
@@ -3453,7 +3668,7 @@ impl LayerTree {
                         return None;
                     }
                 }
-                LayerKind::ProjectiveTransform { matrix } => {
+                LayerKind::ProjectiveTransform { matrix, .. } => {
                     // Links still carry affine scene placement; a projection
                     // must not publish a bogus flat anchor.
                     world = world.then(projective::visible_affine(**matrix)?);
@@ -3558,7 +3773,8 @@ impl LayerTree {
             // the outer group's cached texture without invalidating the
             // inner group's own content target.
             if let Some(child_layer) = self.layers.get(child.0)
-                && let LayerKind::Opacity { alpha } = &child_layer.kind
+                && let LayerKind::Opacity { alpha } | LayerKind::ProjectiveBandGroup { alpha, .. } =
+                    &child_layer.kind
             {
                 // An enclosing effect must not reuse its old source after
                 // the diagnostic switch changes the child's blend.
@@ -3717,10 +3933,11 @@ impl LayerTree {
                 }
                 children_at(world)
             }
-            LayerKind::ProjectiveTransform { matrix } => projective::projected_bounds(
-                projective::in_scene_coordinates(world_transform, **matrix)?,
+            LayerKind::ProjectiveTransform { matrix, pieces } => Self::projective_pieces_bounds(
+                **matrix,
+                pieces.as_deref(),
+                world_transform,
                 children_at(world_transform)?,
-                None,
             ),
             LayerKind::ClipRect { .. }
             | LayerKind::ClipRRect { .. }
@@ -3737,6 +3954,7 @@ impl LayerTree {
                 children_at(self.follower_transform(world_transform, follower)?)
             }
             LayerKind::Opacity { .. }
+            | LayerKind::ProjectiveBandGroup { .. }
             | LayerKind::Blur { .. }
             | LayerKind::Morphology { .. }
             | LayerKind::DropShadow { .. }
@@ -3773,10 +3991,11 @@ impl LayerTree {
                 }
                 child_bounds(self, world)
             }
-            LayerKind::ProjectiveTransform { matrix } => projective::projected_bounds(
-                projective::in_scene_coordinates(world_transform, **matrix)?,
+            LayerKind::ProjectiveTransform { matrix, pieces } => Self::projective_pieces_bounds(
+                **matrix,
+                pieces.as_deref(),
+                world_transform,
                 child_bounds(self, world_transform)?,
-                None,
             ),
             LayerKind::ClipRect { rect, .. } => {
                 let world = world_transform.try_transform_rect_bbox(*rect)?;
@@ -3790,6 +4009,7 @@ impl LayerTree {
             }
             LayerKind::Opacity { alpha } if opacity_is_transparent(*alpha) => None,
             LayerKind::Opacity { .. }
+            | LayerKind::ProjectiveBandGroup { .. }
             | LayerKind::ColorFilter { .. }
             | LayerKind::Blend { .. }
             | LayerKind::ShaderMask { .. }
@@ -3860,7 +4080,12 @@ impl LayerTree {
                     world_transform.then(*transform)
                 )
             }
-            LayerKind::ProjectiveTransform { matrix } => format!("ProjectiveTransform({matrix:?})"),
+            LayerKind::ProjectiveTransform { matrix, .. } => {
+                format!("ProjectiveTransform({matrix:?})")
+            }
+            LayerKind::ProjectiveBandGroup { alpha, viewport } => {
+                format!("ProjectiveBandGroup(alpha={alpha}, viewport={viewport:?})")
+            }
             LayerKind::ClipRect { rect, .. } => format!(
                 "ClipRect(local={rect:?}, world={:?})",
                 world_transform.try_transform_rect_bbox(*rect).unwrap_or_default()
@@ -4007,7 +4232,9 @@ impl LayerTree {
                 });
                 (world_transform, narrowed.or(clip))
             }
-            LayerKind::Opacity { .. } => (world_transform, clip),
+            LayerKind::Opacity { .. } | LayerKind::ProjectiveBandGroup { .. } => {
+                (world_transform, clip)
+            }
             LayerKind::Blur { .. }
             | LayerKind::Morphology { .. }
             | LayerKind::DropShadow { .. } => (world_transform, clip),

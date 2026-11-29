@@ -25,6 +25,7 @@ pub use composition_callbacks::{
     CompositionCallbackAlreadyRemoved, CompositionCallbackSubscription,
     FlutterCompositionCallbackRemover,
 };
+pub use compositor::ProjectivePieces;
 pub use compositor::{
     Annotation, AnnotationEntry, AnnotationSearchOptions, CompositorDiagnostics,
     FlattenedAnnotation, FlattenedPicture, FollowerLayer, LayerAnchor, LayerId, LayerImageScene,
