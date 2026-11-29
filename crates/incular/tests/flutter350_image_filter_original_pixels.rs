@@ -2,12 +2,13 @@
 
 use std::path::PathBuf;
 
-use incular_config::Constraints;
-use incular_core::{Offset, Size, Transform as Affine, time::Instant};
+use incular_config::{Constraints, TextDirection};
+use incular_core::{Color, Offset, Size, Transform as Affine, time::Instant};
 use incular_rendering::ImageFilter;
 use incular_wgpu::WgpuRenderer;
 use incular_widgets::{
-    ImageFiltered, Placeholder, RepaintBoundary, Transform, Widget, internal::WidgetTree,
+    Directionality, ImageFiltered, Placeholder, Positioned, RepaintBoundary, Stack, Transform,
+    Widget, internal::WidgetTree,
 };
 
 #[test]
@@ -55,10 +56,6 @@ fn capture_original_blur_and_morphology_scenes() {
 
 #[test]
 fn mounted_morphology_matches_the_pinned_rectangular_device_footprint() {
-    use incular_config::TextDirection;
-    use incular_core::Color;
-    use incular_widgets::{Directionality, Positioned, Stack};
-
     let io = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
@@ -141,4 +138,90 @@ fn mounted_morphology_matches_the_pinned_rectangular_device_footprint() {
             }
         }
     }
+}
+
+#[test]
+fn rotated_anisotropic_dilation_expands_along_the_filter_axis_not_the_axes_of_the_target() {
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
+    for enabled in [false, true] {
+        let rgba = capture_transformed_morphology(
+            &mut renderer,
+            Affine::rotation(std::f32::consts::FRAC_PI_4),
+            ImageFilter::dilate(5., 0.24),
+            enabled,
+        );
+        let alpha = |x: usize, y: usize| rgba[(y * 40 + x) * 4 + 3];
+        assert_eq!(alpha(20, 20), 255);
+        for (x, y) in [(25, 25), (26, 26), (13, 13)] {
+            assert_eq!(
+                alpha(x, y),
+                if enabled { 255 } else { 0 },
+                "axis at ({x},{y})"
+            );
+        }
+        for (x, y) in [(27, 27), (25, 15), (20, 26), (26, 20)] {
+            assert_eq!(alpha(x, y), 0, "outside oriented footprint at ({x},{y})");
+        }
+    }
+}
+
+#[test]
+fn axis_scale_applies_before_resolving_physical_morphology_radii() {
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
+    for (filter, reach) in [
+        (ImageFilter::dilate(1.26, 0.24), 3),
+        (ImageFilter::erode(1.26, 0.24), -3),
+    ] {
+        let rgba = capture_transformed_morphology(&mut renderer, Affine::scale(2.), filter, true);
+        for y in 0..40 {
+            for x in 0..40 {
+                let expected = if (10 - reach..30 + reach).contains(&x) && (14..26).contains(&y) {
+                    [0x50, 0x80, 0x50, 0xff]
+                } else {
+                    [0; 4]
+                };
+                let i = ((y * 40 + x) * 4) as usize;
+                assert_eq!(rgba[i..i + 4], expected, "({x},{y}) reach={reach}");
+            }
+        }
+    }
+}
+
+fn capture_transformed_morphology(
+    renderer: &mut WgpuRenderer,
+    local: Affine,
+    filter: ImageFilter,
+    enabled: bool,
+) -> Vec<u8> {
+    let rect = Widget::box_(Size::new(10., 6.), Color::from_argb32(0xff508050));
+    let filtered = ImageFiltered::new(filter, rect).unwrap().enabled(enabled);
+    let rotate = Affine::translation(Offset::new(20., 20.))
+        .then(local)
+        .then(Affine::translation(Offset::new(-5., -3.)));
+    let root = Directionality::new(
+        TextDirection::Ltr,
+        Stack::new([Positioned::new(Transform::new(rotate, filtered))
+            .left(0.)
+            .top(0.)
+            .width(10.)
+            .height(6.)]),
+    );
+    let mut tree = WidgetTree::new();
+    let boundary = tree.mount(RepaintBoundary::new(root).into()).unwrap();
+    tree.layout(Constraints::tight(Size::new(40., 40.)))
+        .unwrap();
+    tree.update_compositor(Instant::now()).unwrap();
+    let _ = tree.paint();
+    let capture = tree
+        .record_repaint_boundary_for_image(boundary, 1.)
+        .unwrap();
+    let frame = renderer.capture_layer_image(&capture).unwrap();
+    assert_eq!((frame.width, frame.height), (40, 40));
+    frame.rgba8
 }

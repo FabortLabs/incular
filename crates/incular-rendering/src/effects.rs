@@ -63,6 +63,26 @@ impl Morphology {
             && self.radius_y > NEARLY_ZERO
     }
 
+    /// Chooses a raster coordinate system which preserves each local
+    /// axis's device density. An already axis-aligned footprint needs no
+    /// intermediate projection.
+    #[must_use]
+    pub(crate) fn raster_space(
+        self,
+        stage: incular_core::Transform,
+    ) -> (incular_core::Transform, Option<incular_core::Transform>) {
+        use incular_core::Transform;
+        let [a, b, c, d, _, _] = stage.coefficients();
+        if !self.is_active() || (b == 0. && c == 0.) || (a == 0. && d == 0.) {
+            return (stage, None);
+        }
+        let raster = Transform::from_coefficients([a.hypot(b), 0., 0., c.hypot(d), 0., 0.]);
+        match raster.inverse() {
+            Some(inverse) => (raster, Some(stage.then(inverse))),
+            None => (stage, None),
+        }
+    }
+
     /// Axis-aligned support of the mapped filter footprint.
     #[must_use]
     pub fn mapped_radii(self, stage: incular_core::Transform) -> Offset {

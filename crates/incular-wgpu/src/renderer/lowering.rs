@@ -560,6 +560,7 @@ impl WgpuRenderer {
                     layer,
                     filter,
                     stage,
+                    projection,
                     generation,
                     bounds,
                 } => {
@@ -571,7 +572,7 @@ impl WgpuRenderer {
                         (radii.x * scale).round() as u32,
                         (radii.y * scale).round() as u32,
                     ];
-                    if radii == [0, 0] {
+                    if radii == [0, 0] && projection.is_none() {
                         self.lower_commands_into(
                             &commands[start..end],
                             scale,
@@ -591,6 +592,7 @@ impl WgpuRenderer {
                         },
                         filter.op,
                         radii,
+                        projection.as_deref().copied(),
                     )? {
                         batches.push(batch);
                     }

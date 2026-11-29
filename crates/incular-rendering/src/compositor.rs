@@ -683,6 +683,9 @@ pub struct LayerTree {
     /// flattened with, reused so an unchanged transform does not allocate.
     /// Only those rare layers have an entry; removal drops it.
     matrix_stages: HashMap<LayerId, Arc<Transform>>,
+    /// Inside a rotated filter, recording uses its raster axes. Published
+    /// leader links stay in world space, independently of that paint pass.
+    raster_to_world: Option<Transform>,
     recent_pictures: [Option<LayerId>; 4],
 }
 impl Default for LayerTree {
@@ -718,6 +721,7 @@ impl LayerTree {
             flatten_published: DisplayList::new(),
             flatten_len_hint: 0,
             matrix_stages: HashMap::new(),
+            raster_to_world: None,
             recent_pictures: [None; 4],
         }
     }
@@ -2598,8 +2602,15 @@ impl LayerTree {
                 self.flattened_pictures.push(FlattenedPicture {
                     layer: id,
                     local_bounds: bounds,
-                    world_bounds: world,
-                    active_clip: clip,
+                    world_bounds: self
+                        .raster_to_world
+                        .and_then(|projection| projection.try_transform_rect_bbox(world))
+                        .unwrap_or(world),
+                    active_clip: clip.map(|clip| {
+                        self.raster_to_world
+                            .and_then(|projection| projection.try_transform_rect_bbox(clip))
+                            .unwrap_or(clip)
+                    }),
                 });
                 out.push(PaintCommand::PushTransform {
                     transform: world_transform,
@@ -2719,21 +2730,44 @@ impl LayerTree {
                 out.push(PaintCommand::PopEffect);
             }
             LayerKind::Morphology { filter } => {
-                if let Some(bounds) = self.effect_source_bounds(id, world_transform) {
+                if !filter.is_active() {
+                    self.visit_children(id, false, |tree, child| {
+                        tree.flatten_layer(child, world_transform, clip, out)
+                    });
+                    return;
+                }
+                let (stage, projection) = filter.raster_space(world_transform);
+                let saved_projection = self.raster_to_world;
+                if let Some(projection) = projection {
+                    self.raster_to_world = Some(
+                        saved_projection
+                            .unwrap_or(Transform::IDENTITY)
+                            .then(projection),
+                    );
+                }
+                if let Some(bounds) = self.effect_source_bounds(id, stage) {
+                    let projection = projection.map(|p| self.matrix_stage(id, p));
+                    let mut generation = self.subtree_generation(id);
+                    if projection.is_some() {
+                        let [x, _, _, y, _, _] = stage.coefficients();
+                        generation ^= x.to_bits().rotate_left(11) ^ y.to_bits().rotate_left(31);
+                    }
                     out.push(PaintCommand::PushMorphology {
                         layer: id,
                         filter,
-                        stage: world_transform,
-                        generation: self.subtree_generation(id),
+                        stage,
+                        projection,
+                        generation,
                         bounds,
                     });
                     // The parent clip applies to the filtered result. Source
                     // pixels outside it can still dilate into the clip.
                     self.visit_children(id, false, |tree, child| {
-                        tree.flatten_layer(child, world_transform, None, out)
+                        tree.flatten_layer(child, stage, None, out)
                     });
                     out.push(PaintCommand::PopEffect);
                 }
+                self.raster_to_world = saved_projection;
             }
             LayerKind::DropShadow { shadow } => {
                 let bounds = (shadow.color.alpha != 0)
@@ -3146,14 +3180,19 @@ impl LayerTree {
         // Flutter cannot resolve the link through a degenerate follower
         // path. Once that path is invertible it cancels out in world space.
         world_transform.inverse()?;
-        Some(resolve_linked_follower_world_transform(
+        let world = resolve_linked_follower_world_transform(
             leader_transform,
             leader_size,
             *target_anchor,
             *size,
             *follower_anchor,
             *offset,
-        ))
+        );
+        if let Some(projection) = self.raster_to_world {
+            Some(projection.inverse()?.then(world))
+        } else {
+            Some(world)
+        }
     }
     fn subtree_generation(&self, id: LayerId) -> u64 {
         let Some(layer) = self.layers.get(id.0) else {

@@ -311,9 +311,17 @@ pub(crate) fn display_list_composition_bounds(
             PaintCommand::PushMorphology {
                 filter,
                 stage,
+                projection,
                 bounds: rect,
                 ..
-            } => add_composition_bounds(&mut bounds, filter.visual_bounds(*rect, *stage)),
+            } => {
+                let bounds_in_grid = filter.visual_bounds(*rect, *stage);
+                let candidate = projection
+                    .as_ref()
+                    .and_then(|p| p.try_transform_rect_bbox(bounds_in_grid))
+                    .unwrap_or(bounds_in_grid);
+                add_composition_bounds(&mut bounds, candidate);
+            }
             PaintCommand::PushDropShadow {
                 bounds: rect,
                 shadow,

@@ -118,3 +118,23 @@ stroke boundary changed these complete original comparisons:
 The severe edge discrepancies dropped, but the count over one level
 increased for the offset blur and slightly for erosion. None of these
 four originals earns full match credit yet.
+
+### Transform the footprint, not its bounding rectangle
+
+The pinned transformed morphology probe first rotates a 10×6
+rectangle by 45° and dilates by 5 along its long axis. It verifies
+opaque extensions at (25,25), (26,26), and (13,13), and transparent
+pixels at (25,15), (20,26), and (26,20). An axis-aligned screen-space
+bounding kernel bleeds into those last locations. A second control
+scales the source by 2 and checks every output pixel for dilation and
+erosion: local radii (1.26, 0.24) resolve to (3, 0) after scaling,
+rather than rounding before the transform.
+
+Incular records the child's pixels in the filter's oriented raster
+grid when the transform mixes axes. It applies the extrema in that
+grid, then reprojects the result through the original placement.
+An axis-aligned transform still needs no reprojection. The mounted
+Vulkan fixtures check the opaque extensions, excluded corners, and
+the two exact axis-scaled rectangles. The 45° control does not claim
+pixel equality on every antialiased edge or arbitrary skew. These are
+authored probes, not extra original case credit.

@@ -190,7 +190,10 @@ pub enum PaintCommand {
     PushMorphology {
         layer: LayerId,
         filter: Morphology,
+        /// Maps filter-local units into the isolated source's raster grid.
         stage: Transform,
+        /// None when the raster grid already shares the parent orientation.
+        projection: Option<Arc<Transform>>,
         generation: u64,
         bounds: Rect,
     },
