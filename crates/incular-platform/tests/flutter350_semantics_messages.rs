@@ -190,6 +190,15 @@ fn announcements_use_view_id_and_flutter_direction_and_priority_ordinals() {
 }
 
 #[test]
+fn a_nodeless_focus_event_is_exactly_the_type_and_empty_data_map() {
+    let bytes = SemanticsEvent::Focus.encode(None).unwrap();
+    assert_eq!(
+        StandardMessageCodec::decode_message(Some(&bytes)).unwrap(),
+        keyed([("type", Msg::String("focus".into())), ("data", keyed([])),]),
+    );
+}
+
+#[test]
 fn node_ids_are_optional_and_detached_nodes_do_not_send_events() {
     let calls = Rc::new(RefCell::new(Vec::new()));
     let mut service = SemanticsService::new(Capture(calls.clone()));
