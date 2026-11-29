@@ -97,6 +97,7 @@ pub(crate) struct ExtentPublication {
     pub(crate) old_viewport: f32,
     pub(crate) old_offset: f32,
     notify_offset_change: bool,
+    explicit_bounds_changed: bool,
 }
 
 /// The default clamping policy used by native desktop/mobile views.
@@ -1069,12 +1070,30 @@ impl ScrollController {
         &self,
         update: ViewportMetricsUpdate,
     ) -> Result<(), MetricWriteError> {
+        self.publish_unattached_extents(update, None)
+    }
+
+    /// Publishes explicit logical endpoints from a headless viewport.
+    #[doc(hidden)]
+    pub fn try_publish_viewport_metrics_with_bounds(
+        &self,
+        update: ViewportMetricsUpdate,
+        bounds: crate::ScrollBounds,
+    ) -> Result<(), MetricWriteError> {
+        self.publish_unattached_extents(update, Some(bounds))
+    }
+
+    fn publish_unattached_extents(
+        &self,
+        update: ViewportMetricsUpdate,
+        bounds: Option<crate::ScrollBounds>,
+    ) -> Result<(), MetricWriteError> {
         let publication = {
             let mut state = self.state.borrow_mut();
             if let Some(live) = state.metric_attachment {
                 return Err(MetricWriteError::attached(live.tree));
             }
-            Self::commit_extent_state(&mut state, update)
+            Self::commit_extent_state_with_bounds(&mut state, update, bounds)
         };
         self.finish_extent_publication(publication);
         Ok(())
@@ -1088,6 +1107,14 @@ impl ScrollController {
     pub(crate) fn commit_extent_state(
         state: &mut ScrollState,
         update: ViewportMetricsUpdate,
+    ) -> ExtentPublication {
+        Self::commit_extent_state_with_bounds(state, update, None)
+    }
+
+    pub(crate) fn commit_extent_state_with_bounds(
+        state: &mut ScrollState,
+        update: ViewportMetricsUpdate,
+        bounds: Option<crate::ScrollBounds>,
     ) -> ExtentPublication {
         state.externally_published_metrics = state.metric_attachment.is_none();
         let old_offset = state.offset;
@@ -1104,11 +1131,19 @@ impl ScrollController {
         } else {
             0.
         };
-        state.content_extent = update.content.max(0.);
         state.viewport_extent = update.viewport.max(0.);
-        state.min_offset = -leading;
-        state.max_offset = (state.content_extent - leading - state.viewport_extent).max(0.);
+        if let Some(bounds) = bounds {
+            state.min_offset = bounds.min;
+            state.max_offset = bounds.max;
+            state.content_extent = bounds.max - bounds.min + state.viewport_extent;
+        } else {
+            state.content_extent = update.content.max(0.);
+            state.min_offset = -leading;
+            state.max_offset = (state.content_extent - leading - state.viewport_extent).max(0.);
+        }
         let (min, max) = (state.min_offset, state.max_offset);
+        let explicit_bounds_changed =
+            bounds.is_some() && (min != old_min_offset || max != old_max_offset);
         let previous_physics = state.last_physics.replace(update.physics);
         if let Some((axis, reverse)) = update.context {
             state.notification_context = Some((axis, reverse));
@@ -1294,12 +1329,13 @@ impl ScrollController {
         }
         ExtentPublication {
             persistence,
-            content: update.content,
+            content: state.content_extent,
             viewport: update.viewport,
             old_content,
             old_viewport,
             old_offset,
             notify_offset_change,
+            explicit_bounds_changed,
         }
     }
 
@@ -1312,7 +1348,8 @@ impl ScrollController {
             persist_scroll_offset(restoration, offset);
         }
         let next_offset = self.offset();
-        if (publication.content.max(0.) - publication.old_content).abs() > f32::EPSILON
+        if publication.explicit_bounds_changed
+            || (publication.content.max(0.) - publication.old_content).abs() > f32::EPSILON
             || (publication.viewport.max(0.) - publication.old_viewport).abs() > f32::EPSILON
         {
             self.dispatch_notification(ScrollNotificationType::Metrics, 0., 0.);

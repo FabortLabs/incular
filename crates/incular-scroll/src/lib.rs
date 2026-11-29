@@ -22,7 +22,7 @@ pub use activity::{
 };
 pub use animation_completion::{ScrollAnimationCompletion, ScrollAnimationSignal};
 pub use attachment::{
-    AttachmentConflict, MetricAttachment, MetricOwner, MetricWriteError, ViewportMetricsUpdate,
+    AttachmentConflict, MetricAttachment, MetricOwner, MetricWriteError, ScrollBounds, ViewportMetricsUpdate,
     ViewportPositionHandoff,
 };
 pub use ballistic::{

@@ -209,3 +209,22 @@ under one opacity layer. Grouping whole native rows alone would not
 match when the center band intersects neighboring rows. The retained
 renderer still needs those projective paint and grouping paths before
 this original can be credited.
+
+## Signed fixed-extent bounds
+
+The pinned infinite builder at :279 centers -1000 and +1000 after
+jumps to -100,000 and +100,000 px. At :316 the pinned builder starts
+at -10, paints rows -13 through -7, then flings to -15 and -5.
+Both originals passed. The current mounted native wheel still uses
+unsigned delegate and retained row indices, so both remain open.
+
+The shared position now supports explicit logical endpoints, even
+an entirely negative interval or two open ends. Native attachment
+tests start item -10 at -1,000 px using the mounted 100 px row
+extent rather than a constructor hint, clamp actual input at
+-1,500 and -500, and publish a metrics change when an equal-sized
+range shifts. Reattachment correctly restarts at -10; a stale
+lease cannot overwrite it. The unattached position also permits
+both ±100,000 px jumps in a genuinely open range. Twenty-six
+focused native checks passed. These are scroll-position tests,
+not a claim that the mounted wheel materializes signed rows yet.

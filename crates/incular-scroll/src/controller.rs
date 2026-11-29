@@ -150,7 +150,7 @@ impl Default for ScrollController {
 
 #[derive(Clone)]
 pub(crate) struct FixedExtentStart {
-    item: usize,
+    item: i128,
     fallback_extent: Option<f32>,
     mounted_extent: Option<(u64, f32)>,
     /// The outer option is unset until the first publication. The inner
@@ -365,6 +365,17 @@ impl ScrollController {
     #[doc(hidden)]
     #[must_use]
     pub fn with_fixed_initial_item(self, item: usize, fallback_extent: Option<f32>) -> Self {
+        self.with_fixed_initial_item_value(item as i128, fallback_extent)
+    }
+
+    /// Configures a signed initial item without changing the unsigned wheel API.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_signed_fixed_initial_item(self, item: i64, fallback_extent: Option<f32>) -> Self {
+        self.with_fixed_initial_item_value(i128::from(item), fallback_extent)
+    }
+
+    fn with_fixed_initial_item_value(self, item: i128, fallback_extent: Option<f32>) -> Self {
         self.state.borrow_mut().fixed_extent_start = Some(Box::new(FixedExtentStart {
             item,
             fallback_extent: fallback_extent.filter(|extent| extent.is_finite() && *extent > 0.),
@@ -374,15 +385,22 @@ impl ScrollController {
         self
     }
 
-    /// Initial fixed item used by a wheel's selection notification policy.
+    /// Initial fixed item used by an unsigned wheel's selection policy.
     #[doc(hidden)]
     #[must_use]
     pub fn fixed_initial_item(&self) -> Option<usize> {
-        self.state
-            .borrow()
-            .fixed_extent_start
-            .as_ref()
-            .map(|start| start.item)
+        usize::try_from(self.fixed_initial_item_value()?).ok()
+    }
+
+    /// Initial fixed item used by a signed wheel's selection policy.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn signed_fixed_initial_item(&self) -> Option<i64> {
+        i64::try_from(self.fixed_initial_item_value()?).ok()
+    }
+
+    fn fixed_initial_item_value(&self) -> Option<i128> {
+        self.state.borrow().fixed_extent_start.as_ref().map(|start| start.item)
     }
 
     /// The item extent published by the current fixed-extent attachment.

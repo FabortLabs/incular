@@ -231,12 +231,31 @@ impl MetricAttachment {
     /// their tree holds.
     #[doc(hidden)]
     pub fn update_extents(&self, update: ViewportMetricsUpdate) -> Result<(), MetricWriteError> {
+        self.publish_extents(update, None)
+    }
+
+    /// Publishes exact logical endpoints for a viewport whose items may
+    /// occupy only negative indices or extend indefinitely in both directions.
+    #[doc(hidden)]
+    pub fn update_extents_with_bounds(
+        &self,
+        update: ViewportMetricsUpdate,
+        bounds: ScrollBounds,
+    ) -> Result<(), MetricWriteError> {
+        self.publish_extents(update, Some(bounds))
+    }
+
+    fn publish_extents(
+        &self,
+        update: ViewportMetricsUpdate,
+        bounds: Option<ScrollBounds>,
+    ) -> Result<(), MetricWriteError> {
         let publication = {
             let mut state = self.controller.state.borrow_mut();
             match state.metric_attachment.as_mut() {
                 Some(live) if live.id == self.id => {
                     live.viewport_published = true;
-                    ScrollController::commit_extent_state(&mut state, update)
+                    ScrollController::commit_extent_state_with_bounds(&mut state, update, bounds)
                 }
                 _ => return Err(MetricWriteError::StaleAttachment),
             }
@@ -413,6 +432,23 @@ pub struct ViewportMetricsUpdate {
     pub fixed_item_extent: Option<f32>,
     /// Existing position of a retained viewport that is changing controller.
     pub position_handoff: Option<ViewportPositionHandoff>,
+}
+
+/// Checked logical scroll endpoints, including ranges that do not contain
+/// zero. Infinity is allowed at either open end, not as the only position.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollBounds {
+    pub(crate) min: f32,
+    pub(crate) max: f32,
+}
+
+impl ScrollBounds {
+    #[must_use]
+    pub fn new(min: f32, max: f32) -> Option<Self> {
+        (min <= max && min != f32::INFINITY && max != f32::NEG_INFINITY)
+            .then_some(Self { min, max })
+    }
 }
 
 impl ViewportMetricsUpdate {
