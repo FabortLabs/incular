@@ -177,8 +177,19 @@ fn cached_rows_keep_accessibility_geometry_without_a_paint_layer() {
     tree.layout(Constraints::tight(Size::new(800., 600.)))
         .unwrap();
     let gamma = tree.element_with_key(&Key::from("gamma")).unwrap();
-    let gamma_render = tree.render_id(gamma).unwrap();
-    assert!(!tree.paints_child(tree.render_id(owner).unwrap(), gamma_render));
+    let direct_row = |name| {
+        let mut row = tree.element_with_key(&Key::from(name)).unwrap();
+        while let Some(parent) = tree.parent(row) {
+            if parent == owner {
+                return tree.render_id(row).unwrap();
+            }
+            row = parent;
+        }
+        panic!("row must be a viewport descendant")
+    };
+    let viewport = tree.render_id(owner).unwrap();
+    assert!(tree.paints_child(viewport, direct_row("First")));
+    assert!(!tree.paints_child(viewport, direct_row("gamma")));
     tree.update_semantics();
     let id = tree
         .semantic_node_for_element(gamma)

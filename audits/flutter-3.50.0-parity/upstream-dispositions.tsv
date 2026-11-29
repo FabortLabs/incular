@@ -5550,3 +5550,6 @@ packages/flutter/test/widgets/sliver_tree_test.dart	233	Can toggleNode, to colla
 packages/flutter/test/widgets/sliver_tree_test.dart	266	Can expandNode, then collapseAll	paired-match	upstream-widget-tree-sliver-controller.md
 packages/flutter/test/widgets/sliver_tree_test.dart	300	Can collapseNode, then expandAll	paired-match	upstream-widget-tree-sliver-controller.md
 packages/flutter/test/widgets/sliver_tree_test.dart	338	TreeSliverIndentationType values are properly reflected	paired-match	upstream-widget-tree-sliver-controller.md
+packages/flutter/test/widgets/sliver_tree_test.dart	134	Can set controller on TreeSliver	paired-match	upstream-widget-tree-sliver-controller.md#controller-lookup-and-custom-toggle-targets
+packages/flutter/test/widgets/sliver_tree_test.dart	162	Can get default controller on TreeSliver	paired-match	upstream-widget-tree-sliver-controller.md#controller-lookup-and-custom-toggle-targets
+packages/flutter/test/widgets/sliver_tree_test.dart	349	.toggleNodeWith, onNodeToggle	paired-match	upstream-widget-tree-sliver-controller.md#controller-lookup-and-custom-toggle-targets

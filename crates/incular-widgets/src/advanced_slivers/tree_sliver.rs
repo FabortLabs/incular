@@ -408,6 +408,26 @@ impl<T> Clone for TreeSliverController<T> {
     }
 }
 
+impl<T: 'static> TreeSliverController<T> {
+    /// Finds the nearest TreeSliver controller from within a mounted row.
+    #[must_use]
+    pub fn maybe_of(context: &crate::BuildContext<'_>) -> Option<Self> {
+        context.depend_on::<Self>()
+    }
+
+    /// Like Flutter's TreeSliverController.of, requires a containing tree.
+    #[must_use]
+    pub fn of(context: &crate::BuildContext<'_>) -> Self {
+        Self::maybe_of(context).expect("no TreeSliverController above this context")
+    }
+
+    /// Whether this is another handle to the same controller.
+    #[must_use]
+    pub fn same_controller(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.core, &other.core)
+    }
+}
+
 impl<T> TreeSliverController<T> {
     #[must_use]
     pub fn new() -> Self {
@@ -627,6 +647,33 @@ impl<T: 'static> TreeSliver<T> {
         self
     }
 
+    /// Replaces the row presentation without replacing the tree model.
+    #[must_use]
+    pub fn with_row_builder<W, F>(mut self, builder: F) -> Self
+    where
+        W: Into<Widget> + 'static,
+        F: Fn(&TreeSliverNode<T>, TreeRowAnimation) -> W + 'static,
+    {
+        self.builder = Rc::new(move |node, animation| builder(node, animation).into());
+        self
+    }
+
+    /// Makes a custom row or part of it toggle a branch using the nearest
+    /// TreeSliver, just as the default leading disclosure icon does.
+    #[must_use]
+    pub fn wrap_child_to_toggle_node(node: TreeSliverNodeId, child: impl Into<Widget>) -> Widget {
+        let child = child.into();
+        crate::Builder::new(move |context| {
+            let controller = TreeSliverController::<T>::of(context);
+            crate::GestureDetector::new(child.clone())
+                .on_tap(move || {
+                    controller.toggle_node(node);
+                })
+                .into()
+        })
+        .into()
+    }
+
     #[must_use]
     pub fn row_extent_builder<F>(mut self, builder: F) -> Self
     where
@@ -694,6 +741,7 @@ impl<T: 'static> TreeSliver<T> {
     fn render(&self) -> TreeRenderSliver<T> {
         TreeRenderSliver {
             state: self.state.clone(),
+            controller_scope: Rc::new(self.controller.clone()),
             builder: self.builder.clone(),
             row_extent_builder: self.row_extent_builder.clone(),
             fixed_extent: self.fixed_extent,
@@ -734,13 +782,10 @@ impl<T: std::fmt::Display + 'static> TreeSliver<T> {
                         duration,
                         crate::ExcludeSemantics::new(symbol),
                     );
-                    let id = node.id();
-                    let trigger = controller.clone();
-                    leading = leading.child(crate::Center::new(
-                        crate::GestureDetector::new(arrow).on_tap(move || {
-                            trigger.toggle_node(id);
-                        }),
-                    ));
+                    leading = leading.child(crate::Center::new(Self::wrap_child_to_toggle_node(
+                        node.id(),
+                        arrow,
+                    )));
                 }
                 let label = crate::Text::new(node.content().to_string());
                 let row = crate::Row::new([
@@ -775,6 +820,7 @@ impl<T: 'static> Sliver for TreeSliver<T> {
 
 struct TreeRenderSliver<T> {
     state: Rc<RefCell<TreeState<T>>>,
+    controller_scope: Rc<TreeSliverController<T>>,
     builder: TreeRowBuilder<T>,
     row_extent_builder: Option<TreeRowExtentBuilder<T>>,
     fixed_extent: f32,
@@ -1002,7 +1048,9 @@ impl<T: 'static> RenderSliver for TreeRenderSliver<T> {
                 Some(logical_index)
             };
             let cross_offset = row.depth as f32 * self.indentation;
-            let mut widget = (self.builder)(node, animation);
+            let row_widget = (self.builder)(node, animation);
+            let mut widget =
+                Widget::shared_environment_scope(self.controller_scope.clone(), row_widget);
             while clips
                 .peek()
                 .is_some_and(|(range, _, _)| *range.end() < position)

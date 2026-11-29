@@ -249,3 +249,137 @@ fn only_the_stock_branch_arrow_toggles_expansion() {
     tap(&mut runtime, 23., 60., 36);
     assert!(!controller.is_expanded(second));
 }
+
+#[test]
+fn supplied_and_default_tree_controllers_are_inherited_by_row_builders() {
+    use incular_widgets::{Builder, Directionality, SizedBox, TextDirection, TreeSliverController};
+    use std::{cell::RefCell, rc::Rc};
+
+    for supplied in [false, true] {
+        let found = Rc::new(RefCell::new(None));
+        let sliver = TreeSliver::new(stock_roots(), {
+            let found = found.clone();
+            move |_, _| {
+                let found = found.clone();
+                Builder::new(move |context| {
+                    let controller = if supplied {
+                        TreeSliverController::<&str>::of(context)
+                    } else {
+                        TreeSliverController::<&str>::maybe_of(context).expect("default controller")
+                    };
+                    found.borrow_mut().get_or_insert(controller);
+                    SizedBox::new().into()
+                })
+            }
+        });
+        let expected = if supplied {
+            TreeSliverController::new()
+        } else {
+            sliver.controller()
+        };
+        let sliver = if supplied {
+            sliver.with_controller(expected.clone())
+        } else {
+            sliver
+        };
+        let view = CustomScrollView::new([Box::new(sliver) as Box<dyn Sliver>]);
+        let mut runtime =
+            Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap();
+        runtime
+            .run_frame_at(Constraints::tight(Size::new(800., 600.)), Instant::now())
+            .unwrap();
+        assert!(found.borrow().as_ref().unwrap().same_controller(&expected));
+    }
+}
+
+#[test]
+fn switching_from_disclosure_to_whole_row_toggles_keeps_the_same_state_and_callback() {
+    use incular_core::{Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase};
+    use incular_widgets::{
+        Align, Alignment, Directionality, RawPointerEvent, SizedBox, Text, TextDirection,
+        TreeSliverController,
+    };
+    use std::{cell::RefCell, rc::Rc};
+
+    let roots = vec![
+        TreeSliverNode::new("Root 0"),
+        TreeSliverNode::new("Root 1")
+            .with_children([
+                TreeSliverNode::new("Child 1:0"),
+                TreeSliverNode::new("Child 1:1"),
+            ])
+            .expanded(true),
+        TreeSliverNode::new("Root 2").with_children([
+            TreeSliverNode::new("Child 2:0"),
+            TreeSliverNode::new("Child 2:1"),
+        ]),
+        TreeSliverNode::new("Root 3"),
+    ];
+    let expected = roots[1].id();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let controller = TreeSliverController::new();
+    let sliver = TreeSliver::from_nodes(roots)
+        .with_controller(controller.clone())
+        .on_node_toggle({
+            let events = events.clone();
+            move |id| events.borrow_mut().push(id)
+        });
+    let view = |sliver: TreeSliver<&'static str>| -> Widget {
+        Directionality::new(
+            TextDirection::Ltr,
+            CustomScrollView::new([Box::new(sliver) as Box<dyn Sliver>]),
+        )
+        .into()
+    };
+    let mut runtime = Runtime::new(view(sliver.clone())).unwrap();
+    let constraints = Constraints::tight(Size::new(800., 600.));
+    let now = Instant::now();
+    runtime.run_frame_at(constraints, now).unwrap();
+    assert!(controller.is_expanded(expected));
+    let tap = |rt: &mut Runtime, x, y, ms: u64| {
+        for (delta, phase, buttons) in [
+            (0, PointerPhase::Down, PRIMARY_POINTER_BUTTON),
+            (1, PointerPhase::Up, 0),
+        ] {
+            let event = RawPointerEvent::new(
+                1,
+                91,
+                PointerDeviceKind::Mouse,
+                buttons,
+                Offset::new(x, y),
+                phase,
+                now + Duration::from_millis(ms + delta),
+            )
+            .with_button(Some(PRIMARY_POINTER_BUTTON));
+            let _ = rt.handle_raw_pointer_event(event);
+        }
+    };
+
+    tap(&mut runtime, 23., 60., 10);
+    assert!(!controller.is_expanded(expected));
+    assert_eq!(&*events.borrow(), &[expected]);
+    runtime
+        .run_frame_at(constraints, now + Duration::from_millis(180))
+        .unwrap();
+    assert!(!controller.is_expanded(expected));
+
+    events.borrow_mut().clear();
+    let root = runtime.tree().root().unwrap();
+    let custom = sliver.with_row_builder(|node, _| {
+        TreeSliver::<&str>::wrap_child_to_toggle_node(
+            node.id(),
+            SizedBox::new().width(180.).child(Align::new(
+                Alignment::CENTER_LEFT,
+                Text::new(*node.content()),
+            )),
+        )
+    });
+    runtime.schedule_update(root, view(custom)).unwrap();
+    runtime
+        .run_frame_at(constraints, now + Duration::from_millis(200))
+        .unwrap();
+    assert!(!controller.is_expanded(expected));
+    tap(&mut runtime, 16., 60., 210);
+    assert!(controller.is_expanded(expected));
+    assert_eq!(&*events.borrow(), &[expected]);
+}
