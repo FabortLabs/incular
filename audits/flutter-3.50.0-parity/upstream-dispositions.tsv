@@ -5889,3 +5889,4 @@ packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	930	Scrolling, di
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1085	offAxisFraction, magnification changes matrix	partial-match	upstream-list-wheel-defaults.md#numerical-paint-matrices
 packages/flutter/test/rendering/layers_test.dart	526	ContainerLayer.toImage can render interior layer	paired-match	upstream-repaint-boundary-capture.md#interior-layer-capture
 packages/flutter/test/rendering/layers_test.dart	544	ContainerLayer.toImageSync can render interior layer	paired-match	upstream-repaint-boundary-capture.md#interior-layer-capture
+packages/flutter/test/rendering/layers_test.dart	374	BackdropFilterLayer prints filter and blendMode in debug info	paired-match	upstream-retained-layer-mutations.md#backdrop-diagnostics

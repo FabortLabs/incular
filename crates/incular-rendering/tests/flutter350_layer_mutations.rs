@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use incular_core::{Color, Offset, Rect, Size, Transform};
 use incular_rendering::{
-    BlendMode, ClipCoverage, DisplayList, FillRule, GaussianBlur, LayerId, LayerTree, PaintCommand,
-    Path, RRect,
+    BlendMode, ClipCoverage, DisplayList, FillRule, GaussianBlur, ImageFilter, LayerId, LayerTree,
+    PaintCommand, Path, RRect, TileMode,
 };
 
 fn unit() -> Rect {
@@ -300,5 +300,48 @@ fn superellipse_clip_shape_and_coverage_each_reissue_the_scene() {
     assert!(changed.commands().iter().any(|op| matches!(op,
         PaintCommand::PushClipPath { path, fill_rule: FillRule::NonZero, coverage: ClipCoverage::AntiAliasWithSaveLayer, isolation: Some(pass) }
             if pass.layer == scene.layer && path.id() == rounded.id() && !path.contains(Offset::ZERO, FillRule::NonZero)
+    )));
+}
+
+#[test]
+fn backdrop_diagnostics_report_the_active_sampled_filter_and_actual_blend_mode() {
+    let mut scene = Scene::new(|tree| {
+        tree.create_backdrop_filter(GaussianBlur::new(7., 8.), BlendMode::Clear, true)
+    });
+    let debug = scene.tree.debug_tree();
+    assert!(debug.contains("sigma=(7.000,8.000)"), "{debug}");
+    let repeated = ImageFilter::blur_with_tile_mode(1., 1., TileMode::Repeated);
+    assert!(
+        scene
+            .tree
+            .update_backdrop_image_filter(scene.layer, Some(repeated.clone()))
+    );
+    let debug = scene.tree.debug_tree();
+    let stage = debug
+        .lines()
+        .find(|s| s.contains("BackdropFilter("))
+        .unwrap();
+    for expected in [
+        "filter=SampledBlur(",
+        "sigma_x: 1.0",
+        "sigma_y: 1.0",
+        "tile_mode: Repeated",
+        "blend_mode=Clear",
+    ] {
+        assert!(
+            stage.contains(expected),
+            "{stage} did not report {expected}"
+        );
+    }
+    assert!(!stage.contains("sigma=(7.000,8.000)"), "{stage}");
+    let output = scene.tree.flatten();
+    assert!(output.commands().iter().any(|command| matches!(
+        command,
+        PaintCommand::PushBackdropFilter {
+            layer,
+            blend_mode: BlendMode::Clear,
+            image_filter: Some(filter),
+            ..
+        } if *layer == scene.layer && **filter == repeated
     )));
 }
