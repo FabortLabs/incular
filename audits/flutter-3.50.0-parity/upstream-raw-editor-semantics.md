@@ -61,3 +61,18 @@ including callbacks when a selection is collapsed. The neutral Rust
 control matches the supported state-gated actions and clipboard transfer,
 not that subclass interface or its callback counters. These original
 cases remain partial.
+
+## Browser toolbar does not preflight clipboard permission
+
+Pinned `widgets/editable_text_test.dart:18110` passed in Chromium:
+mounting the editor and showing its toolbar do not call `Clipboard.hasStrings`.
+The Incular Chromium probe runs the production WebAssembly runtime,
+textarea adapter, and page clipboard. It instruments the isolated
+browser `navigator.clipboard.readText` entry point with fixture data.
+Previously opening a custom editor toolbar invoked that entry point
+before the user chose Paste. The browser toolbar and semantic owner now
+both offer Paste optimistically and neither reads on presentation.
+The explicit semantic action invokes one asynchronous browser read
+and replaces the selected range. A read-only editor does not advertise
+Paste. Twenty neighboring native toolbar tests passed, including a
+nonbrowser asynchronous host's deferred availability response.

@@ -1,18 +1,36 @@
 // Runs the same production DOM adapter with a real textarea, using Runtime
 // to settle frames without creating a GPU surface in headless Chromium.
-use std::cell::RefCell;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use incular_config::{Constraints, TextDirection};
 use incular_core::{InputEvent, Offset, PointerPhase, Size};
 use incular_runtime::{Runtime, Signal};
+use incular_semantics::{SemanticAction, SemanticActionKind};
 use incular_text::{TextEditingController, TextSelection};
-use incular_widgets::{Builder, EditableText, FocusNode, Widget};
+use incular_widgets::{Builder, ContextMenuButtonType, EditableText, FocusNode, SizedBox, Widget};
 use wasm_bindgen::prelude::*;
 use winit::window::WindowId;
 
 #[allow(dead_code)] // No Winit surface/event loop in this fixture.
 #[path = "../../../../crates/incular-web/src/text_input.rs"]
 mod text_input;
+
+#[allow(dead_code)] // Only the production clipboard backend is needed here.
+#[path = "../../../../crates/incular-web/src/clipboard.rs"]
+mod clipboard;
+
+struct CustomMenuEnabled;
+
+impl incular_platform::BrowserSelection for CustomMenuEnabled {
+    fn menu_enabled(&self) -> bool {
+        false
+    }
+    fn select_text(&mut self, _: &str, _: Offset) {}
+    fn clear(&mut self) {}
+}
 
 fn wake_host() {} // The test pumps the UI turn after each real DOM event.
 mod page_events {
@@ -37,6 +55,7 @@ struct Fixture {
     focus: FocusNode,
     read_only: Signal<bool>,
     obscure: Signal<bool>,
+    menu_has_paste: Rc<Cell<bool>>,
 }
 
 thread_local! {
@@ -49,6 +68,7 @@ pub fn mount() -> Result<(), JsValue> {
     let focus = FocusNode::new();
     let read_only = Signal::new(true);
     let obscure = Signal::new(false);
+    let menu_has_paste = Rc::new(Cell::new(false));
     let root = Builder::new({
         let (text, focus, read_only, obscure) = (
             text.clone(),
@@ -56,19 +76,30 @@ pub fn mount() -> Result<(), JsValue> {
             read_only.clone(),
             obscure.clone(),
         );
+        let menu_has_paste = menu_has_paste.clone();
         move |_| {
+            let menu_has_paste = menu_has_paste.clone();
             Widget::from(
                 EditableText::new(text.clone())
                     .focus_node(focus.clone())
                     .text_direction(TextDirection::Ltr)
                     .size(Size::new(320., 40.))
+                    .context_menu_builder(move |_, menu| {
+                        menu_has_paste.set(
+                            menu.button_items
+                                .iter()
+                                .any(|item| item.button_type() == ContextMenuButtonType::Paste),
+                        );
+                        SizedBox::shrink().into()
+                    })
                     .read_only(read_only.get())
                     .obscure_text(obscure.get()),
             )
         }
     });
-    let runtime =
+    let mut runtime =
         Runtime::new(root.into()).map_err(|error| JsValue::from_str(&error.to_string()))?;
+    runtime.set_clipboard(Box::new(clipboard::PageClipboard));
     let canvas = web_sys::window()
         .unwrap()
         .document()
@@ -83,6 +114,7 @@ pub fn mount() -> Result<(), JsValue> {
         focus,
         read_only,
         obscure,
+        menu_has_paste,
     }));
     pump()
 }
@@ -156,4 +188,43 @@ pub fn obscure_read_only() {
         current.read_only.set(true);
         current.obscure.set(true);
     });
+}
+
+#[wasm_bindgen]
+pub fn offers_semantic_paste() -> bool {
+    FIXTURE.with_borrow(|current| {
+        let runtime = &current.as_ref().unwrap().runtime;
+        runtime
+            .focused_element()
+            .and_then(|field| runtime.tree().semantic_node_for_element(field))
+            .and_then(|node| runtime.tree().semantics().node(node))
+            .is_some_and(|node| node.actions.contains(&SemanticActionKind::Paste))
+    })
+}
+
+#[wasm_bindgen]
+pub fn show_custom_toolbar() -> bool {
+    FIXTURE.with_borrow_mut(|current| {
+        let runtime = &mut current.as_mut().unwrap().runtime;
+        runtime.set_browser_selection(Box::new(CustomMenuEnabled));
+        runtime
+            .focused_element()
+            .is_some_and(|field| runtime.show_editable_text_toolbar(field))
+    })
+}
+
+#[wasm_bindgen]
+pub fn toolbar_has_paste() -> bool {
+    FIXTURE.with_borrow(|current| current.as_ref().unwrap().menu_has_paste.get())
+}
+
+#[wasm_bindgen]
+pub fn semantic_paste() -> bool {
+    FIXTURE.with_borrow_mut(|current| {
+        let runtime = &mut current.as_mut().unwrap().runtime;
+        runtime
+            .focused_element()
+            .and_then(|field| runtime.tree().semantic_node_for_element(field))
+            .is_some_and(|node| runtime.dispatch_semantic_action(node, SemanticAction::Paste))
+    })
 }

@@ -145,6 +145,24 @@ try {
   await waitFor(observe, state => state.focused && state.readonly && state.value === " " && state.app === original + "|0:3|true",
     "obscured read-only field never mirrors its value into a plain textarea");
   console.log("PASS: actual Incular textarea kept focus, synchronized selection, rejected text/composition and toggled readOnly in place.");
+  if (await evaluate("window.offers_semantic_paste() || window.clipboardReads !== 0")) {
+    throw Error("read-only browser editor must not offer or read Paste");
+  }
+  await evaluate("window.set_read_only(false)");
+  await waitFor(async () => {
+    await observe();
+    return evaluate("window.offers_semantic_paste()");
+  }, Boolean, "writable password editor offers semantic Paste");
+  if (!await evaluate("window.show_custom_toolbar()")) throw Error("toolbar did not open");
+  await observe();
+  await delay(120);
+  if (await evaluate("window.clipboardReads") !== 0) throw Error("opening the toolbar read the clipboard");
+  if (!await evaluate("window.toolbar_has_paste()")) throw Error("toolbar omitted Paste");
+  if (!await evaluate("window.semantic_paste()")) throw Error("semantic Paste was rejected");
+  await waitFor(observe, state => state.app === "PASTEem ipsum dolor sit amet|5:5|true", "one explicit semantic clipboard read");
+  if (await evaluate("window.clipboardReads") !== 1) throw Error("explicit Paste must read exactly once");
+  console.log("PASS: browser semantics and toolbar offered Paste without a preflight read; explicit Paste read once.");
+
 } catch (error) {
   console.error(error.stack);
   console.error(consoleLog.join("\n"));

@@ -19,7 +19,8 @@ from pathlib import Path
 
 needed = {
     "incular_config", "incular_core", "incular_platform", "incular_runtime",
-    "incular_text", "incular_widgets", "wasm_bindgen", "web_sys", "winit",
+    "incular_semantics", "incular_text", "incular_widgets", "js_sys", "serde_json", "wasm_bindgen",
+    "wasm_bindgen_futures", "web_sys", "winit",
 }
 libraries = {}
 paths = set()

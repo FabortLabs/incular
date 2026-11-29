@@ -2555,8 +2555,14 @@ impl Runtime {
         if self.semantic_clipboard_editor == Some(field) {
             self.invalidate_semantic_clipboard();
         }
-        let asynchronous = self.clipboard.uses_async_text_presence();
-        let query = asynchronous
+        // The browser advertises Paste optimistically: checking text at
+        // menu opening would prompt for permission before Paste is chosen.
+        // Other asynchronous hosts may still refresh a deferred menu item.
+        let clipboard_presence = self
+            .clipboard
+            .uses_async_text_presence()
+            .then(|| self.clipboard.can_offer_semantic_paste());
+        let query = clipboard_presence == Some(false)
             && self.tree.text_field_is_editable(field)
             && self
                 .tree
@@ -2568,7 +2574,7 @@ impl Runtime {
                 });
         let shown = menu.show_editable(
             anchors,
-            self.text_field_context_menu_items(field, asynchronous.then_some(false)),
+            self.text_field_context_menu_items(field, clipboard_presence),
         );
         self.frame_requested |= shown;
         if query && let Some(presentation) = menu.editable_presentation() {
