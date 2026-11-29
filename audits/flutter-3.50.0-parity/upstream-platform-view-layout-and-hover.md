@@ -181,3 +181,26 @@ observes the old native texture size and a temporary clipping layer
 before the asynchronous resize finishes. A host Place command alone
 does not verify this behavior. Native texture composition and actual
 Android IME plumbing remain outside these protocol results.
+
+## PlatformViewLink holds its placeholder, surface and controller correctly
+
+Pinned `widgets/platform_view_test.dart:3599,3649,3854,3879,3955,3993,4039,4058,4120`
+all passed. A new link reserves layout without calling its surface
+factory, allowing native hits, or requesting creation for an empty
+size. Acknowledgement mounts its surface once; a custom non-platform
+widget is also accepted. The same keyed link retains its controller
+and factory result across rebuilds, while a different type gets a
+fresh ID and disposes the old controller. Pending and ready links
+send one disposal, and late notifications after removal do nothing.
+
+The authored Flutter probe and native pair also cover delayed type
+replacement. After the first view presents, Flutter retains that
+readiness flag: a different type builds its new surface before the
+second acknowledgement. Incular now does the same. That later
+acknowledgement still wakes the semantic update without rebuilding
+the cached surface factory. Native focus and reverse traversal
+select the exact view's text input client. On framework focus loss,
+the link clears native focus and then selects that view ID again,
+matching Flutter's link (unlike AndroidView). Forty-one focused
+native platform-view and hit-path cases passed. No physical native
+layer compositing is credited for these cases.

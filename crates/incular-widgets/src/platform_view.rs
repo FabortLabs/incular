@@ -14,11 +14,11 @@ use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, HashSet, VecDeque},
     fmt,
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
 use incular_config::TextDirection;
-use incular_core::{PointerPhase, Rect, time::Instant};
+use incular_core::{PointerPhase, Rect, reactivity::DependencySource, time::Instant};
 use incular_gestures::{
     ErasedGestureRecognizerFactory, FocusNode, GestureAction, GestureDecision, GestureRecognizer,
     GestureRecognizerFactoryWithHandlers, PointerEvent, RawPointerEvent,
@@ -28,8 +28,8 @@ use incular_platform::{
 };
 
 use crate::{
-    Directionality, Focus, HitTestBehavior, Listener, MetaData, RawGestureDetector, SizedBox,
-    Widget,
+    BuildContext, Directionality, Focus, HitTestBehavior, Listener, MetaData, RawGestureDetector,
+    SizedBox, Widget,
 };
 
 /// Flutter's `PlatformViewHitTestBehavior`.
@@ -86,8 +86,20 @@ impl PlatformViewController {
         creation_params: Vec<u8>,
         layout_direction: TextDirection,
     ) -> Self {
-        let id = next_platform_view_id();
-        let view_type = view_type.into();
+        Self::with_id(
+            next_platform_view_id(),
+            view_type.into(),
+            creation_params,
+            layout_direction,
+        )
+    }
+
+    fn with_id(
+        id: PlatformViewId,
+        view_type: String,
+        creation_params: Vec<u8>,
+        layout_direction: TextDirection,
+    ) -> Self {
         let create = PlatformViewCommand::Create {
             id,
             view_type: view_type.clone(),
@@ -130,6 +142,17 @@ impl PlatformViewController {
     #[must_use]
     pub fn is_disposed(&self) -> bool {
         self.state.disposed.get()
+    }
+
+    /// Whether the view still needs its first nonempty layout to issue Create.
+    #[must_use]
+    pub fn awaiting_creation(&self) -> bool {
+        !self.is_disposed()
+            && !self.is_created()
+            && matches!(
+                self.state.commands.borrow().front(),
+                Some(PlatformViewCommand::Create { .. })
+            )
     }
 
     /// Whether the host has acknowledged creation and the view is live.
@@ -246,6 +269,7 @@ impl fmt::Debug for PlatformViewController {
 pub(crate) struct PlatformViewMarker {
     pub(crate) controller: PlatformViewController,
     pub(crate) focus_node: Option<FocusNode>,
+    pub(crate) presentation: bool,
 }
 
 pub(crate) fn platform_view_marker(kind: &crate::WidgetKind) -> Option<&PlatformViewMarker> {
@@ -577,6 +601,7 @@ impl From<PlatformViewSurface> for Widget {
         let marker = PlatformViewMarker {
             controller: controller.clone(),
             focus_node: focus_node.clone(),
+            presentation: true,
         };
         let wrap_surface = |child: Widget| {
             // Keep this exact boundary stable when the native host later
@@ -761,6 +786,230 @@ impl From<AndroidView> for Widget {
                     .focus_node(mounted.focus.clone())
                     .hit_test_behavior(value.hit_test_behavior)
                     .gesture_recognizers(value.gesture_recognizers.iter().cloned())
+                    .into()
+            },
+        )
+    }
+}
+
+/// The reserved identity and lifecycle callbacks supplied to a
+/// [`PlatformViewLink`] controller factory.
+#[derive(Clone)]
+pub struct PlatformViewCreationParams {
+    /// Stable host ID for this controller.
+    pub id: PlatformViewId,
+    /// Host registration key for the requested view.
+    pub view_type: String,
+    connection: Rc<PlatformViewLinkConnection>,
+}
+
+impl PlatformViewCreationParams {
+    /// Creates a controller with the ID reserved by the link. By default
+    /// its Create command waits for a nonempty layout.
+    #[must_use]
+    pub fn create_controller(
+        &self,
+        creation_params: impl Into<Vec<u8>>,
+        layout_direction: TextDirection,
+    ) -> PlatformViewController {
+        PlatformViewController::with_id(
+            self.id,
+            self.view_type.clone(),
+            creation_params.into(),
+            layout_direction,
+        )
+    }
+
+    /// Confirms creation when the factory manages acknowledgements itself.
+    /// Normally the host sends a `PlatformViewHostEvent::Created` instead.
+    pub fn on_platform_view_created(&self, id: PlatformViewId) {
+        if self.id == id && self.connection.live.get() {
+            if let Some(state) = self.connection.controller.borrow().upgrade() {
+                PlatformViewController { state }.acknowledge_creation();
+            } else {
+                // A factory can confirm synchronously before returning its
+                // controller. The link will attach that controller below.
+                self.connection.mark_ready();
+            }
+        }
+    }
+
+    /// Transfers native focus into the framework. A native notification
+    /// that focus was lost does not override the next framework target.
+    pub fn on_focus_changed(&self, focused: bool) {
+        if focused && self.connection.live.get() {
+            self.connection.focus.request_focus();
+        }
+    }
+}
+
+type CreateLinkedView = dyn Fn(PlatformViewCreationParams) -> PlatformViewController;
+type BuildLinkedSurface = dyn for<'a> Fn(&BuildContext<'a>, PlatformViewController) -> Widget;
+
+/// Connects a retained framework surface to one host view. While creation
+/// is pending it reserves layout without exposing pointer handling.
+/// Like Flutter, it retains the first readiness transition: later type
+/// replacements rebuild the surface without waiting for another one.
+#[derive(Clone)]
+pub struct PlatformViewLink {
+    view_type: String,
+    create: Rc<CreateLinkedView>,
+    surface: Rc<BuildLinkedSurface>,
+}
+
+impl PlatformViewLink {
+    #[must_use]
+    pub fn new(
+        view_type: impl Into<String>,
+        on_create_platform_view: impl Fn(PlatformViewCreationParams) -> PlatformViewController + 'static,
+        surface_factory: impl for<'a> Fn(&BuildContext<'a>, PlatformViewController) -> Widget + 'static,
+    ) -> Self {
+        Self {
+            view_type: view_type.into(),
+            create: Rc::new(on_create_platform_view),
+            surface: Rc::new(surface_factory),
+        }
+    }
+}
+
+struct PlatformViewLinkConnection {
+    live: Cell<bool>,
+    ready: Cell<bool>,
+    controller: RefCell<Weak<ControllerState>>,
+    focus: FocusNode,
+    changed: DependencySource,
+}
+
+impl PlatformViewLinkConnection {
+    fn mark_ready(&self) {
+        if self.live.get() && !self.ready.replace(true) {
+            self.changed.notify();
+        }
+    }
+}
+
+struct LinkedPlatformView {
+    view_type: String,
+    controller: PlatformViewController,
+    connection: Rc<PlatformViewLinkConnection>,
+    surface: Option<Widget>,
+}
+
+impl Drop for LinkedPlatformView {
+    fn drop(&mut self) {
+        self.connection.live.set(false);
+        self.controller.dispose();
+    }
+}
+
+struct PlatformViewLinkMount {
+    focus: FocusNode,
+    first_view_created: Cell<bool>,
+    active: RefCell<Option<LinkedPlatformView>>,
+}
+
+impl crate::tree::RetainedState for PlatformViewLinkMount {
+    const DISPOSE_ON_UNMOUNT: bool = true;
+
+    fn dispose(&self) {
+        self.active.borrow_mut().take();
+    }
+
+    fn rebind_revision(&self, _: Rc<Cell<u64>>) {}
+}
+
+impl From<PlatformViewLink> for Widget {
+    fn from(link: PlatformViewLink) -> Self {
+        Widget::mount_scoped_builder(
+            |_| PlatformViewLinkMount {
+                focus: FocusNode::new(),
+                first_view_created: Cell::new(false),
+                active: RefCell::new(None),
+            },
+            move |mount, context| {
+                let mut active = mount.active.borrow_mut();
+                if active
+                    .as_ref()
+                    .is_some_and(|view| view.view_type != link.view_type)
+                {
+                    active.take();
+                }
+                let view = active.get_or_insert_with(|| {
+                    let id = next_platform_view_id();
+                    let connection = Rc::new(PlatformViewLinkConnection {
+                        live: Cell::new(true),
+                        ready: Cell::new(false),
+                        controller: RefCell::new(Weak::new()),
+                        focus: mount.focus.clone(),
+                        changed: DependencySource::default(),
+                    });
+                    let params = PlatformViewCreationParams {
+                        id,
+                        view_type: link.view_type.clone(),
+                        connection: connection.clone(),
+                    };
+                    let controller = (link.create)(params);
+                    assert_eq!(
+                        controller.id(),
+                        id,
+                        "PlatformViewLink controller must use its reserved ID"
+                    );
+                    *connection.controller.borrow_mut() = Rc::downgrade(&controller.state);
+                    if connection.ready.get() {
+                        controller.acknowledge_creation();
+                    } else {
+                        let weak = Rc::downgrade(&connection);
+                        *controller.state.on_created.borrow_mut() = Some(Rc::new(move |_| {
+                            if let Some(connection) = weak.upgrade() {
+                                connection.mark_ready();
+                            }
+                        }));
+                    }
+                    LinkedPlatformView {
+                        view_type: link.view_type.clone(),
+                        controller,
+                        connection,
+                        surface: None,
+                    }
+                });
+                view.connection.changed.track();
+                if view.connection.ready.get() {
+                    mount.first_view_created.set(true);
+                }
+                if !mount.first_view_created.get() {
+                    // The placeholder sizes the creation request, but does
+                    // not participate in native semantic or pointer routing.
+                    return MetaData::new(PlatformViewMarker {
+                        controller: view.controller.clone(),
+                        focus_node: None,
+                        presentation: false,
+                    })
+                    .child(SizedBox::expand())
+                    .into();
+                }
+                let surface = view
+                    .surface
+                    .get_or_insert_with(|| (link.surface)(context, view.controller.clone()))
+                    .clone();
+                let controller = view.controller.clone();
+                let marker = MetaData::new(PlatformViewMarker {
+                    controller: controller.clone(),
+                    focus_node: Some(mount.focus.clone()),
+                    presentation: false,
+                })
+                .child(surface);
+                Focus::new(marker)
+                    .node(mount.focus.clone())
+                    .on_focus_change(move |focused| {
+                        if !focused {
+                            controller.clear_focus();
+                        }
+                        // PlatformViewLink keeps the native client selected
+                        // even when it asks that client to clear focus.
+                        controller.queue(PlatformViewCommand::SetTextInputClient {
+                            id: controller.id(),
+                        });
+                    })
                     .into()
             },
         )

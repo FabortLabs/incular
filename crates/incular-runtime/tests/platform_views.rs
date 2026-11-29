@@ -1385,3 +1385,320 @@ fn android_view_updates_resolved_direction_without_recreating_the_id() {
         );
     }
 }
+
+#[test]
+fn platform_view_link_replaces_a_noninteractive_placeholder_only_after_creation() {
+    use incular_config::Alignment;
+    use incular_platform::PlatformViewHostEvent;
+    use incular_widgets::{Align, PlatformViewLink};
+    use std::{cell::Cell, rc::Rc};
+
+    let factories = Rc::new(Cell::new(0));
+    let link = PlatformViewLink::new(
+        "webview",
+        |params| params.create_controller(Vec::new(), TextDirection::Ltr),
+        {
+            let factories = factories.clone();
+            move |_, controller| {
+                factories.set(factories.get() + 1);
+                PlatformViewSurface::new(controller).into()
+            }
+        },
+    );
+    let scene = |height: f32| -> Widget {
+        Align::new(
+            Alignment::CENTER,
+            SizedBox::new()
+                .width(200.)
+                .height(height)
+                .child(link.clone()),
+        )
+        .into()
+    };
+    let mut runtime = Runtime::new(scene(0.)).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert!(runtime.take_platform_view_commands().is_empty());
+    assert_eq!(factories.get(), 0);
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene(100.)).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    let commands = runtime.take_platform_view_commands();
+    let (id, _, _, _, bounds) = host_creation(&commands);
+    assert_eq!(bounds, rect(300., 250., 200., 100.));
+    let point = Offset::new(350., 275.);
+    assert!(!runtime.tree().hit_test_contains_platform_view(point));
+    touch(&mut runtime, point, PointerPhase::Down);
+    touch(&mut runtime, point, PointerPhase::Up);
+    assert!(runtime.take_platform_view_commands().is_empty());
+    assert_eq!(factories.get(), 0);
+
+    send_view_event(&mut runtime, PlatformViewHostEvent::Created(id));
+    assert_eq!(factories.get(), 1);
+    assert!(runtime.tree().hit_test_contains_platform_view(point));
+    assert!(runtime.take_platform_view_commands().is_empty());
+    runtime.schedule_update(root, scene(100.)).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert_eq!(factories.get(), 1);
+    assert!(runtime.take_platform_view_commands().is_empty());
+
+    runtime
+        .schedule_update(
+            root,
+            Align::new(Alignment::CENTER, SizedBox::shrink()).into(),
+        )
+        .unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert_eq!(
+        runtime.take_platform_view_commands(),
+        [PlatformViewCommand::Dispose { id }]
+    );
+}
+
+#[test]
+fn pending_platform_view_link_disposes_once_and_ignores_late_callbacks() {
+    use incular_config::Alignment;
+    use incular_platform::PlatformViewHostEvent;
+    use incular_widgets::{Align, PlatformViewCreationParams, PlatformViewLink};
+    use std::{cell::RefCell, rc::Rc};
+
+    let params = Rc::new(RefCell::new(None::<PlatformViewCreationParams>));
+    let link = PlatformViewLink::new(
+        "webview",
+        {
+            let pending = params.clone();
+            move |params| {
+                let controller = params.create_controller(Vec::new(), TextDirection::Ltr);
+                assert!(controller.awaiting_creation());
+                *pending.borrow_mut() = Some(params);
+                controller
+            }
+        },
+        |_, _| panic!("a removed link must not build its late surface"),
+    );
+    let mut runtime = Runtime::new(Align::new(Alignment::CENTER, link).into()).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    let id = host_creation(&runtime.take_platform_view_commands()).0;
+    let root = runtime.tree().root().unwrap();
+    runtime
+        .schedule_update(
+            root,
+            Align::new(Alignment::CENTER, SizedBox::shrink()).into(),
+        )
+        .unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert_eq!(
+        runtime.take_platform_view_commands(),
+        [PlatformViewCommand::Dispose { id }]
+    );
+
+    let saved = params.borrow().as_ref().unwrap().clone();
+    saved.on_platform_view_created(id);
+    saved.on_focus_changed(true);
+    send_view_event(&mut runtime, PlatformViewHostEvent::Created(id));
+    assert!(runtime.take_platform_view_commands().is_empty());
+}
+
+#[test]
+fn platform_view_link_keeps_same_type_across_rebuild_and_replaces_type_with_custom_surface() {
+    use incular_config::Alignment;
+    use incular_widgets::{Align, GlobalKey, PlatformViewLink, Semantics};
+    use std::{cell::RefCell, rc::Rc};
+
+    let key = GlobalKey::new();
+    let ids = Rc::new(RefCell::new(Vec::new()));
+    let surfaces = Rc::new(RefCell::new(Vec::new()));
+    let scene = |kind: &str| -> Widget {
+        let link = PlatformViewLink::new(
+            kind,
+            {
+                let ids = ids.clone();
+                move |params| {
+                    ids.borrow_mut().push((params.id, params.view_type.clone()));
+                    let controller = params.create_controller(Vec::new(), TextDirection::Ltr);
+                    params.on_platform_view_created(params.id);
+                    controller
+                }
+            },
+            {
+                let surfaces = surfaces.clone();
+                move |_, controller| {
+                    surfaces.borrow_mut().push(controller.id());
+                    Semantics::new(SizedBox::expand())
+                        .label("custom presentation")
+                        .into()
+                }
+            },
+        );
+        Align::new(
+            Alignment::CENTER,
+            SizedBox::new()
+                .width(200.)
+                .height(100.)
+                .child(Widget::from(link).with_key(key)),
+        )
+        .into()
+    };
+    let mut runtime = Runtime::new(scene("webview")).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    let first = host_creation(&runtime.take_platform_view_commands()).0;
+    let point = Offset::new(400., 300.);
+    assert!(!runtime.tree().hit_test_contains_platform_view(point));
+    assert!(
+        runtime
+            .tree()
+            .semantics()
+            .iter()
+            .any(|(_, node)| { node.label.as_deref() == Some("custom presentation") })
+    );
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene("webview")).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert!(runtime.take_platform_view_commands().is_empty());
+    assert_eq!(surfaces.borrow().as_slice(), [first]);
+
+    runtime.schedule_update(root, scene("maps")).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    let updated = runtime.take_platform_view_commands();
+    let Some((PlatformViewCommand::Dispose { id: old }, created)) = updated.split_last() else {
+        panic!("old controller was not disposed: {updated:?}");
+    };
+    let second = host_creation(created).0;
+    assert_eq!(*old, first);
+    assert_ne!(first, second);
+    assert_eq!(
+        ids.borrow().as_slice(),
+        [(first, "webview".into()), (second, "maps".into())]
+    );
+    assert_eq!(surfaces.borrow().as_slice(), [first, second]);
+    assert!(!runtime.tree().hit_test_contains_platform_view(point));
+}
+
+#[test]
+fn platform_view_link_focus_binds_the_host_client_then_clears_it_on_framework_loss() {
+    use incular_platform::PlatformViewHostEvent;
+    use incular_widgets::{
+        Column, Focus, FocusNode, PlatformViewCreationParams, PlatformViewLink, SequentialFocusHost,
+    };
+    use std::{cell::RefCell, rc::Rc};
+
+    let pending = Rc::new(RefCell::new(None::<PlatformViewCreationParams>));
+    let link = PlatformViewLink::new(
+        "webview",
+        {
+            let pending = pending.clone();
+            move |params| {
+                let controller = params.create_controller(Vec::new(), TextDirection::Ltr);
+                *pending.borrow_mut() = Some(params);
+                controller
+            }
+        },
+        |_, controller| PlatformViewSurface::new(controller).into(),
+    );
+    let surface: Widget = SizedBox::new().width(300.).height(300.).child(link).into();
+    let sibling = FocusNode::new();
+    let neighbor: Widget = Focus::new(SizedBox::new().width(20.).height(20.))
+        .node(sibling.clone())
+        .into();
+    let mut runtime = Runtime::new(Column::new([surface, neighbor]).into()).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    let id = host_creation(&runtime.take_platform_view_commands()).0;
+    send_view_event(&mut runtime, PlatformViewHostEvent::Created(id));
+    sibling.request_focus();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert!(sibling.has_primary_focus());
+    assert!(runtime.take_platform_view_commands().is_empty());
+
+    let params = pending.borrow().as_ref().unwrap().clone();
+    params.on_focus_changed(true);
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert!(!sibling.has_focus());
+    assert_eq!(
+        runtime.take_platform_view_commands(),
+        [PlatformViewCommand::SetTextInputClient { id }]
+    );
+    sibling.request_focus();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert!(sibling.has_primary_focus());
+    assert_eq!(
+        runtime.take_platform_view_commands(),
+        [
+            PlatformViewCommand::ClearFocus { id },
+            PlatformViewCommand::SetTextInputClient { id },
+        ]
+    );
+
+    assert!(runtime.traverse_sequential_focus(true));
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert!(!sibling.has_focus());
+    assert_eq!(
+        runtime.take_platform_view_commands(),
+        [PlatformViewCommand::SetTextInputClient { id }]
+    );
+}
+
+#[test]
+fn a_link_which_has_presented_its_first_view_builds_replacements_before_the_next_ack() {
+    use incular_config::Alignment;
+    use incular_platform::PlatformViewHostEvent;
+    use incular_widgets::{Align, PlatformViewCreationParams, PlatformViewLink};
+    use std::{cell::RefCell, rc::Rc};
+
+    let built = Rc::new(RefCell::new(Vec::new()));
+    let callbacks = Rc::new(RefCell::new(Vec::<PlatformViewCreationParams>::new()));
+    let scene = |kind: &str| -> Widget {
+        let built = built.clone();
+        let link = PlatformViewLink::new(
+            kind,
+            {
+                let callbacks = callbacks.clone();
+                move |params| {
+                    let controller = params.create_controller(Vec::new(), TextDirection::Ltr);
+                    callbacks.borrow_mut().push(params);
+                    controller
+                }
+            },
+            move |_, controller| {
+                built.borrow_mut().push(controller.id());
+                PlatformViewSurface::new(controller).into()
+            },
+        );
+        Align::new(
+            Alignment::CENTER,
+            SizedBox::new().width(200.).height(100.).child(link),
+        )
+        .into()
+    };
+    let mut runtime = Runtime::new(scene("webview")).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    let first = host_creation(&runtime.take_platform_view_commands()).0;
+    assert!(built.borrow().is_empty());
+    send_view_event(&mut runtime, PlatformViewHostEvent::Created(first));
+    assert_eq!(built.borrow().as_slice(), [first]);
+
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene("maps")).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    let commands = runtime.take_platform_view_commands();
+    let Some((PlatformViewCommand::Dispose { id }, created)) = commands.split_last() else {
+        panic!("expected replacement and disposal: {commands:?}");
+    };
+    let second = host_creation(created).0;
+    assert_eq!(*id, first);
+    assert_eq!(built.borrow().as_slice(), [first, second]);
+    let replacement = callbacks.borrow().last().unwrap().clone();
+    replacement.on_platform_view_created(second);
+    assert!(
+        runtime.frame_requested(),
+        "the explicit acknowledgement wakes the retained frame"
+    );
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert_eq!(built.borrow().as_slice(), [first, second]);
+    assert!(
+        runtime
+            .tree()
+            .semantics()
+            .iter()
+            .any(|(_, node)| { node.state.platform_view_id == Some(second.0) })
+    );
+    assert!(runtime.take_platform_view_commands().is_empty());
+}

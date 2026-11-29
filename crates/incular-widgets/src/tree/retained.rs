@@ -1566,40 +1566,75 @@ impl WidgetTree {
     /// view to its ancestors; a clipped view still has a valid layout size.
     #[must_use]
     pub fn platform_view_placements(&self) -> Vec<crate::PlatformViewPlacement> {
-        self.tracked
-            .platform_views
-            .iter()
-            .filter_map(|&id| {
-                let element = self.elements.get(id.0)?;
-                let marker = crate::platform_view::platform_view_marker(element.widget.kind())?;
-                // Creation waits for the box's local layout, not its
-                // transformed/visible screen area. A clipped view may have
-                // a real size before becoming visible.
-                let measured = self.element_layout_size(id)?;
-                if !(measured.width > 0. && measured.height > 0.) {
-                    return None;
+        let mut placements: Vec<crate::PlatformViewPlacement> =
+            Vec::with_capacity(self.tracked.platform_views.len());
+        // A PlatformViewLink can surround an actual PlatformViewSurface
+        // using the same controller. The surface owns geometry; the link
+        // supplies the focus boundary and fills in for custom surfaces.
+        let mut indices = (self.tracked.platform_views.len() > 1).then(
+            std::collections::HashMap::<incular_platform::PlatformViewId, (usize, bool)>::new,
+        );
+        for &id in &self.tracked.platform_views {
+            let Some(element) = self.elements.get(id.0) else {
+                continue;
+            };
+            let Some(marker) = crate::platform_view::platform_view_marker(element.widget.kind())
+            else {
+                continue;
+            };
+            // Creation waits for the box's local layout, not its
+            // transformed/visible screen area. A clipped view may have
+            // a real size before becoming visible.
+            let Some(measured) = self.element_layout_size(id) else {
+                continue;
+            };
+            if !(measured.width > 0. && measured.height > 0.) {
+                continue;
+            }
+            let Some(bounds) = self.element_bounds(id) else {
+                continue;
+            };
+            let mut visible = Some(bounds);
+            let mut ancestor = element.parent;
+            while let (Some(parent), Some(rect)) = (ancestor, visible) {
+                if let Some(parent_bounds) = self.element_bounds(parent) {
+                    visible = rect.intersection(parent_bounds);
                 }
-                let bounds = self.element_bounds(id)?;
-                let mut visible = Some(bounds);
-                let mut ancestor = element.parent;
-                while let (Some(parent), Some(rect)) = (ancestor, visible) {
-                    if let Some(parent_bounds) = self.element_bounds(parent) {
-                        visible = rect.intersection(parent_bounds);
+                ancestor = self
+                    .elements
+                    .get(parent.0)
+                    .and_then(|element| element.parent);
+            }
+            let mut placement = crate::PlatformViewPlacement {
+                controller: marker.controller.clone(),
+                focus_node: marker.focus_node.clone(),
+                bounds,
+                visible_bounds: visible
+                    .filter(|rect| rect.size.width > 0. && rect.size.height > 0.),
+            };
+            if let Some(indices) = &mut indices {
+                use std::collections::hash_map::Entry;
+                match indices.entry(marker.controller.id()) {
+                    Entry::Occupied(mut existing) => {
+                        let (index, has_presentation) = *existing.get();
+                        let prior = &mut placements[index];
+                        if marker.presentation && !has_presentation {
+                            placement.focus_node = prior.focus_node.take().or(placement.focus_node);
+                            *prior = placement;
+                            existing.get_mut().1 = true;
+                        } else if !marker.presentation || prior.focus_node.is_none() {
+                            prior.focus_node = placement.focus_node.or(prior.focus_node.take());
+                        }
+                        continue;
                     }
-                    ancestor = self
-                        .elements
-                        .get(parent.0)
-                        .and_then(|element| element.parent);
+                    Entry::Vacant(new) => {
+                        new.insert((placements.len(), marker.presentation));
+                    }
                 }
-                Some(crate::PlatformViewPlacement {
-                    controller: marker.controller.clone(),
-                    focus_node: marker.focus_node.clone(),
-                    bounds,
-                    visible_bounds: visible
-                        .filter(|rect| rect.size.width > 0. && rect.size.height > 0.),
-                })
-            })
-            .collect()
+            }
+            placements.push(placement);
+        }
+        placements
     }
     /// The full world transform and laid-out size of a mounted element's
     /// render object, including scroll offsets and paint-only transforms

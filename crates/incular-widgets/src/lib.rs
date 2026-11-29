@@ -388,7 +388,8 @@ pub use painting_effects::{
     lerp_shape_border,
 };
 pub use platform_view::{
-    AndroidView, PlatformViewController, PlatformViewHitTestBehavior, PlatformViewPlacement, PlatformViewSurface,
+    AndroidView, PlatformViewController, PlatformViewCreationParams, PlatformViewHitTestBehavior,
+    PlatformViewLink, PlatformViewPlacement, PlatformViewSurface,
 };
 pub use platform_widgets::{
     MenuDispatchResult, MenuItemId, MenuOwnerId, NoopPlatformMenuDelegate, PlatformMenu,
