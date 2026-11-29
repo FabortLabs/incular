@@ -807,9 +807,12 @@ impl WgpuRenderer {
             self.counters.blur_vertical_passes += 1;
             return Ok((final_target, vec![horizontal]));
         }
-        let scale = factor as f32;
-        let low_width = input.width.div_ceil(factor).max(1);
-        let low_height = input.height.div_ceil(factor).max(1);
+        // Each kernel chooses its own source resolution. A wide vertical
+        // kernel is not permission to average away horizontal texels.
+        let factors = sigma.map(|sigma| choose_blur_downsample_factor(sigma).min(factor));
+        let scales = factors.map(|factor| factor as f32);
+        let low_width = input.width.div_ceil(factors[0]).max(1);
+        let low_height = input.height.div_ceil(factors[1]).max(1);
         let low_size = [low_width as f32, low_height as f32];
         let downsample = self.take_effect_temp(low_width, low_height);
         let horizontal = self.take_effect_temp(low_width, low_height);
@@ -825,15 +828,15 @@ impl WgpuRenderer {
                 ],
                 source_size,
                 low_size,
-                [scale, scale],
+                scales,
                 3,
                 sampling_mode,
             ),
             false,
         )?;
         self.counters.blur_downsample_passes += 1;
-        let kernel_x = self.blur_kernel(sigma[0] / scale, factor);
-        let kernel_y = self.blur_kernel(sigma[1] / scale, factor);
+        let kernel_x = self.blur_kernel(sigma[0] / scales[0], factors[0]);
+        let kernel_y = self.blur_kernel(sigma[1] / scales[1], factors[1]);
         self.record_effect_pass(
             passes,
             &downsample.color_view,
@@ -872,12 +875,12 @@ impl WgpuRenderer {
             &final_target.color_view,
             &resample_params(
                 [
-                    (input.x as f32 - output.x as f32) / scale,
-                    (input.y as f32 - output.y as f32) / scale,
+                    (input.x as f32 - output.x as f32) / scales[0],
+                    (input.y as f32 - output.y as f32) / scales[1],
                 ],
                 low_size,
                 [output.width as f32, output.height as f32],
-                [1. / scale, 1. / scale],
+                scales.map(|scale| 1. / scale),
                 1,
                 sampling_mode,
             ),

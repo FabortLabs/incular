@@ -7,6 +7,7 @@ unset SWARMING_TASK_ID
 root="$PWD"
 ref="$root/.tmp/flutter"
 [[ $(git -C "$ref" rev-parse HEAD) == ab2912035e160d9cad6306df307576da6128ebdb ]]
+mkdir -p "$root/.tmp/flutter350-full-audit"
 scratch=$(mktemp -d "$root/.tmp/flutter350-full-audit/linux-local-wide-shadows-XXXXXXXX")
 mkdir "$scratch/test"
 cp audits/flutter-3.50.0-parity/reference-probes/pubspec.yaml "$scratch/pubspec.yaml"

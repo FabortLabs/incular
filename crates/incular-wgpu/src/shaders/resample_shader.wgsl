@@ -24,7 +24,13 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> 
 // coordinate and how many of the two texels lie inside `size`. Both inside
 // samples the boundary between them (a 50/50 bilinear mix); one inside
 // samples that texel's centre, so the transparent outside never blends in.
-fn box_axis(start: f32, size: f32) -> vec2<f32> {
+fn box_axis(start: f32, size: f32, factor: f32) -> vec2<f32> {
+  if (factor == 1.) {
+    // This axis keeps its texel grid; a neighbouring texel may not
+    // contribute, even when the other dimension is downsampled.
+    let covered = params.sampling_mode != 0u || (start >= 0. && start < size);
+    return vec2<f32>(start + 0.5, select(0., 1., covered));
+  }
   if (params.sampling_mode != 0u) {
     return vec2<f32>(start + 1., 2.);
   }
@@ -217,12 +223,12 @@ fn morphology(centre: vec2<f32>, axis: u32, dilate: bool) -> vec4<f32> {
     let texel = 1. / params.source_size;
     var sum = vec4<f32>(0.);
     for (var y: i32 = 0; y < taps.y; y = y + 1) {
-      let row = box_axis(start.y + 2. * f32(y), params.source_size.y);
+      let row = box_axis(start.y + 2. * f32(y), params.source_size.y, factor.y);
       if (row.y == 0.) {
         continue;
       }
       for (var x: i32 = 0; x < taps.x; x = x + 1) {
-        let column = box_axis(start.x + 2. * f32(x), params.source_size.x);
+        let column = box_axis(start.x + 2. * f32(x), params.source_size.x, factor.x);
         if (column.y == 0.) {
           continue;
         }
@@ -230,7 +236,7 @@ fn morphology(centre: vec2<f32>, axis: u32, dilate: bool) -> vec4<f32> {
         sum += textureSampleLevel(source, source_sampler, uv, 0.) * (column.y * row.y);
       }
     }
-    return sum / (f32(taps.x) * f32(taps.y) * 4.);
+    return sum / (factor.x * factor.y);
   }
   if (params.mode == 7u) {
     // Resize into the next mip level by pixel area. On odd dimensions the

@@ -193,3 +193,19 @@ unfiltered pictures miss the ancestor clip. It records the source
 without that clip for a nonzero filter; the renderer still applies
 the clip to the filtered composite. Both alpha rows match Flutter
 exactly on mounted Vulkan. The six focused filter tests passed.
+
+### Large blur keeps detail on the other axis
+
+At sigma 16, a vertical blur previously collapsed alternating
+one-pixel red and blue columns into opaque purple because both
+dimensions were downsampled. The pinned Flutter capture keeps the
+columns exact. The new wgpu downsample and reconstruction choose a
+resolution per axis; a unit-scale axis loads only its own texels.
+There is still downsampling along the active axis.
+
+The mounted test checks both image orientations, clamp and decal,
+and the zero, 1, and 16 sigma controls. All 384 stripe pixels and
+24 adjacent transparent pixels match pinned Flutter exactly, and
+the native counter confirms that the sigma-16 path was exercised.
+Both focused production-shader downsampling tests also passed.
+This does not evaluate large kernels' entire active-axis response.
