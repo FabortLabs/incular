@@ -500,7 +500,7 @@ packages/flutter/test/widgets/layout_builder_test.dart	490	nested SliverLayoutBu
 packages/flutter/test/widgets/layout_builder_test.dart	698	LayoutBuilder does not call builder when layout happens but layout constraints do not change	partial-match	upstream-layoutbuilder-final-boundaries.md
 packages/flutter/test/widgets/layout_builder_test.dart	779	LayoutBuilder descendant widget can access [RenderBox.size] when rebuilding during layout	reference-ran-incular-open	upstream-layoutbuilder-final-boundaries.md
 packages/flutter/test/widgets/layout_builder_test.dart	864	LayoutBuilder in a subtree that skips layout does not throw during the initial treewalk	paired-match	upstream-layoutbuilder-final-boundaries.md#reassemble-a-never-laid-out-entry
-packages/flutter/test/widgets/layout_builder_test.dart	1007	LayoutBuilder does not crash when it becomes kept-alive	partial-match	upstream-layoutbuilder-final-boundaries.md
+packages/flutter/test/widgets/layout_builder_test.dart	1007	LayoutBuilder does not crash when it becomes kept-alive	paired-match	upstream-layoutbuilder-final-boundaries.md
 packages/flutter/test/widgets/overflow_bar_test.dart	9	OverflowBar documented defaults	paired-match	upstream-overflow-bar.md#current-retained-implementation
 packages/flutter/test/widgets/overflow_bar_test.dart	19	Empty OverflowBar	paired-match	upstream-overflow-bar.md#current-retained-implementation
 packages/flutter/test/widgets/overflow_bar_test.dart	46	OverflowBar horizontal layout	paired-match	upstream-overflow-bar.md#current-retained-implementation

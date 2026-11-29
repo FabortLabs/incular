@@ -9,7 +9,7 @@ All six named originals below passed with the pinned Flutter 3.50.0 snapshot via
 | :698 | Partial match. Resizing the host ancestor from 800x600 to 700x500 with identical inner 10x10 constraints does not rerun the builder. Replacing the descriptor reruns it even with identical constraints, and a later 20x20 size updates the measured geometry. This does not reproduce manually marking the Flutter render box or count the low-level child layout/resize hooks. |
 | :779 | Reference only. The Flutter build callback inspects the previously laid-out child RenderBox size; the Rust public build context does not expose equivalent access. |
 | :864 | Paired. The same unbounded Overlay retains a never-laid-out LayoutBuilder entry behind an opaque sizing entry, while two successive runtime hot reassemblies and frames complete without error. |
-| :1007 | Partial match. A host pointer tap first gives a real keyed EditableText focus; repumping its preceding sliver item from 60 to 6000 logical pixels moves the editor offscreen without crashing. The controller text remains intact. This does not assert Flutter GlobalKey semantics or the mechanism of AutomaticKeepAlive. |
+| :1007 | Paired. The globally keyed parent and its focused editor survive the same frame that changes the preceding item from 60 to 6000 pixels. Removing focus allows eviction. |
 
 Focused Incular targets: incular-widgets / flutter350_layoutbuilder_dependencies (9 passed); incular-runtime / flutter350_sliver_layoutbuilder_parity (6 passed). No framework changes.
 
@@ -48,3 +48,15 @@ case switches from empty padding to a real box sliver when the scroll
 offset changes and checks the resulting child and sibling placement. It
 does not re-invoke the callback under unchanged constraints. All 12
 focused native tests passed.
+
+### Keep a focused, globally keyed builder alive
+
+The unchanged pinned :1007 passed. The native viewport first lays out
+the globally keyed SizedBox and its LayoutBuilder after a 60-pixel
+item. It requests focus on the mounted EditableText and replaces the
+list with a 6000-pixel predecessor in the same frame, as upstream does.
+The scroll offset remains zero and the editor is beyond the cache
+window. Both element identities and primary focus are retained. On
+return to 60 pixels, the same editor is visible and focused. Repeating
+the offscreen move after explicitly releasing focus evicts the editor
+and its globally keyed parent. All 12 focused native tests passed.

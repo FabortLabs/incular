@@ -401,23 +401,30 @@ fn hits_reach_box_adapter_before_after_scroll_and_not_outside_viewport() {
 }
 
 #[test]
-fn moving_a_focused_layoutbuilder_offscreen_does_not_crash() {
+fn globally_keyed_layoutbuilder_becoming_kept_alive_retains_the_focused_editor() {
     use incular_text::TextEditingController;
-    use incular_widgets::{EditableText, LayoutBuilder, SliverChildListDelegate, SliverList};
+    use incular_widgets::{
+        EditableText, FocusNode, GlobalKey, LayoutBuilder, SliverChildListDelegate, SliverList,
+    };
 
-    let ctl = TextEditingController::with_text("X");
-    let target = Widget::from(LayoutBuilder::new({
-        let ctl = ctl.clone();
+    let controller = TextEditingController::with_text("X");
+    let focus = FocusNode::new();
+    let parent_key = Key::from(GlobalKey::new());
+    let editor_key = Key::Value(72);
+    let target = Widget::from(SizedBox::new().child(LayoutBuilder::new({
+        let (controller, focus, editor_key) =
+            (controller.clone(), focus.clone(), editor_key.clone());
         move |_, _| {
             Widget::from(
-                EditableText::new(ctl.clone())
+                EditableText::new(controller.clone())
+                    .focus_node(focus.clone())
                     .text_direction(TextDirection::Ltr)
                     .size(Size::new(200., 40.)),
             )
-            .with_key(Key::Value(72))
+            .with_key(editor_key.clone())
         }
-    }))
-    .with_key(Key::Value(73));
+    })))
+    .with_key(parent_key.clone());
     let scroll = ScrollController::new();
     let scene = |lead| {
         let children = SliverChildListDelegate::new([fixed(70, lead), target.clone()])
@@ -427,22 +434,43 @@ fn moving_a_focused_layoutbuilder_offscreen_does_not_crash() {
         viewport(&scroll, [items], false)
     };
     let mut host = Host::new(scene(60.));
-    let before = host.bounds(72);
-    assert!(before.origin.y < VIEW.height);
-    let editor = host
-        .runtime
-        .tree()
-        .element_with_key(&Key::Value(72))
-        .unwrap();
-    host.tap(1, before.origin + Offset::new(10., 10.));
-    assert_eq!(
-        host.runtime.focused_element(),
-        Some(editor),
-        "actual focused visible editor control"
-    );
+    let ids = |host: &Host| {
+        let tree = host.runtime.tree();
+        (
+            tree.element_with_key(&parent_key),
+            tree.element_with_key(&editor_key),
+        )
+    };
+    let initial = ids(&host);
+    assert!(initial.0.is_some() && initial.1.is_some());
+    assert_eq!(host.bounds(72).origin.y, 60.);
+    assert!(!focus.has_focus());
+
+    // The source requests focus and immediately pumps the replacement
+    // viewport; it does not lay out another frame at the old size first.
+    focus.request_focus();
     host.change(scene(6000.));
+    let window = host.runtime.tree().sliver_viewport_diagnostics().unwrap();
+    assert_eq!(window.scroll_offset, 0.);
+    assert!(window.viewport_extent + window.cache_extent < 6000.);
+    assert!(scroll.max_offset() >= 5400.);
+    assert_eq!(ids(&host), initial);
+    assert_eq!(host.runtime.focused_element(), initial.1);
+    assert_eq!(controller.text(), "X");
+
+    // Return the parked item to the active part of the viewport. It
+    // must be the very same rendered editor and still have input focus.
+    host.change(scene(60.));
+    assert_eq!(ids(&host), initial);
+    assert!(focus.has_primary_focus());
+    assert_eq!(host.bounds(72).origin.y, 60.);
+
+    // Without a focused editor, the same offscreen item can be evicted.
+    focus.unfocus();
     host.frame();
-    assert_eq!(ctl.text(), "X");
+    assert!(!focus.has_focus());
+    host.change(scene(6000.));
+    assert_eq!(ids(&host), (None, None));
 }
 
 fn measurable_prefixes(
