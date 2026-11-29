@@ -124,6 +124,24 @@ fn republication_keeps_a_position_that_is_springing_back() {
     assert_eq!(controller.offset(), 5000.);
 }
 
+#[test]
+fn short_content_changes_preserve_a_spring_against_the_same_scroll_range() {
+    let controller = ScrollController::new();
+    let attachment = attached_tree(&controller, 8);
+    publish(&attachment, 300., 600.);
+    assert!(controller.jump_to(-20.));
+    let (kinds, _subscription) = record(&controller);
+
+    publish(&attachment, 320., 600.);
+
+    assert_eq!(controller.min_offset(), 0.);
+    assert_eq!(controller.max_offset(), 0.);
+    assert_eq!(controller.offset(), -20.);
+    assert_eq!(*kinds.borrow(), [ScrollNotificationType::Metrics]);
+    let simulation = controller.take_pending_settle().unwrap();
+    assert!(simulation.final_x().abs() < 1e-3);
+}
+
 /// Inside an open activity bracket a jump reports a bare Update and leaves the
 /// bracket to its owner, so gesture and fling takeover keep their ordering.
 #[test]

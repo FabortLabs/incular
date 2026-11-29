@@ -1307,15 +1307,17 @@ impl ScrollController {
                 } else {
                     old_offset
                 }
-            } else if old_content == state.content_extent
+            } else if min == old_min_offset
+                && max == old_max_offset
                 && old_viewport == state.viewport_extent
                 && (matches!(update.physics.boundary, BoundaryPhysics::Bouncing { .. })
                     || state.springing_back)
             {
-                // Retained layout republishes unchanged metrics during a
-                // drag. Preserve its visual overscroll until settlement; a
-                // jump beyond an extent is sprung back by the viewport, not
-                // clamped by the republication.
+                // The published content extent can change without moving the
+                // scroll boundaries (for example, when anchoring a sliver
+                // shorter than the viewport). Preserve visual overscroll
+                // until the existing drag or spring settles against those
+                // boundaries; layout must not snap it back in that frame.
                 old_offset
             } else {
                 old_offset.clamp(min, max)

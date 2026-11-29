@@ -5909,3 +5909,4 @@ packages/flutter/test/foundation/service_extensions_test.dart	382	Service extens
 packages/flutter/test/foundation/service_extensions_test.dart	545	Service extensions - invertOversizedImages	partial-match	upstream-foundation-diagnostics.md#rendering-and-scheduler-switches
 packages/flutter/test/foundation/service_extensions_test.dart	1214	Service extensions - debugDisableOpacityLayers	partial-match	upstream-foundation-diagnostics.md#rendering-and-scheduler-switches
 packages/flutter/test/foundation/service_extensions_test.dart	1359	Service extensions - timeDilation	partial-match	upstream-foundation-diagnostics.md#rendering-and-scheduler-switches
+packages/flutter/test/rendering/slivers_layout_test.dart	24	RenderViewport basic test - impact of layout	partial-match	upstream-viewport-relayout-boundary.md
