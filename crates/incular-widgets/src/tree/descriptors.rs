@@ -1677,7 +1677,7 @@ impl EditableText {
         let plain = span.plain_text();
         self.literal_spans = if span.placeholders().is_empty() {
             paragraph_hit_spans(span)
-                .map(|hits| Arc::new(super::EditableLiteralSpans { plain, hits }))
+                .map(|hits| Arc::new(super::EditableLiteralSpans::new(plain, hits)))
         } else {
             None
         };
@@ -1722,7 +1722,7 @@ impl EditableText {
                 ranges: Vec::new(),
             })
         });
-        self.literal_spans = Some(Arc::new(super::EditableLiteralSpans { plain, hits }));
+        self.literal_spans = Some(Arc::new(super::EditableLiteralSpans::new(plain, hits)));
         self
     }
 

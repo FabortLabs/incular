@@ -1576,9 +1576,19 @@ struct DeferredSingleTap {
 pub(crate) struct EditableLiteralSpans {
     plain: String,
     hits: Arc<ParagraphMouseSpans>,
+    semantics: semantics::paragraph::EditableSpanSemantics,
 }
 
 impl EditableLiteralSpans {
+    fn new(plain: String, hits: Arc<ParagraphMouseSpans>) -> Self {
+        let semantics = semantics::paragraph::EditableSpanSemantics::new(&hits.root, &plain);
+        Self {
+            plain,
+            hits,
+            semantics,
+        }
+    }
+
     fn is_current(&self, controller: &TextEditingController) -> bool {
         controller.preedit().is_none()
             && controller.with_value(|value| value.text == self.plain)

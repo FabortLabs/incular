@@ -1041,10 +1041,19 @@ impl WidgetTree {
                 }
             }
 
-            if matches!(
-                self.element_live(element, "semantic element remains live").widget.kind(),
-                WidgetKind::Text { .. }
-            ) {
+            let has_text_fragments = match self
+                .element_live(element, "semantic element remains live")
+                .widget
+                .kind()
+            {
+                WidgetKind::Text { .. } => true,
+                WidgetKind::TextField(spec) => {
+                    spec.literal_spans.is_some()
+                        || self.paragraph_semantic_nodes.contains_key(&element)
+                }
+                _ => false,
+            };
+            if has_text_fragments {
                 self.assemble_paragraph_semantics(
                     element, id, &edges[start..cursor], child_ids, synthetic_changes,
                 );
@@ -1418,7 +1427,8 @@ impl WidgetTree {
             }
             let regroups = self.regroups_sliver_semantics(entry);
             let table = matches!(entry.widget.kind(), WidgetKind::Table { .. });
-            let paragraph_parts = entry.widget.semantic_properties().paragraph_parts.is_some();
+            let paragraph_parts = entry.widget.semantic_properties().paragraph_parts.is_some()
+                || self.editable_has_semantic_fragments(render_id);
             let reorder = scope.descendant_bounds
                 && self.semantic_reading_direction(element).is_some()
                 && self
@@ -1619,8 +1629,23 @@ impl WidgetTree {
                 SemanticState::default(),
                 vec![],
             ),
+            WidgetKind::TextField(spec)
+                if spec.literal_spans.is_some()
+                    && self.editable_has_semantic_fragments(render_id) =>
+            {
+                (
+                    Some(SemanticRole::GenericContainer),
+                    None,
+                    None,
+                    SemanticState::default(),
+                    Vec::new(),
+                )
+            }
             WidgetKind::TextField(spec) => {
                 let value = spec.controller.value();
+                let spoken = self
+                    .editable_span_semantics(render_id)
+                    .and_then(|semantics| semantics.spoken.as_ref());
                 let focused = self.text_field_state_live(render_id).focused;
                 let selection = (spec.enabled && spec.keyboard_selection_enabled)
                     .then(|| spec.controller.selection_if_set())
@@ -1674,10 +1699,18 @@ impl WidgetTree {
                             str::to_owned,
                         )
                     } else {
-                        value.text
+                        spoken.map_or(value.text, |spoken| spoken.as_str().to_owned())
                     }),
                     SemanticState {
                         enabled: spec.enabled,
+                        text_attributes: spoken
+                            .filter(|spoken| !spoken.attributes().is_empty())
+                            .map(|spoken| {
+                                Arc::new(incular_semantics::SemanticTextAttributes {
+                                    value: spoken.attributes().to_vec(),
+                                    ..Default::default()
+                                })
+                            }),
                         focused,
                         focusable: spec.enabled,
                         editable: spec.enabled && !spec.read_only,

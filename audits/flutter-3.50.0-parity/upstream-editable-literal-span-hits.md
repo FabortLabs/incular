@@ -70,3 +70,25 @@ validation below the end and selects the whole document. The original and
 authored Flutter Linux debug cases and 27 focused native tests passed.
 The release fallback (native end versus web start) follows the pinned
 contract but was not executed in a release engine.
+
+## Read-only literal-span accessibility
+
+The authored pinned `editable_literal_span_semantics_test.dart` exercises
+Linux and macOS semantics branches on the pinned Linux engine. A read-only
+unobscured editor containing AB announces separate A and “Open help” nodes
+on Linux. The latter is a link; dispatching its tap action by semantic node
+ID calls that span's own callback once, without changing the controller.
+Replacing only the spoken label keeps both fragment IDs. Bounds follow
+the actual B glyph's rounded selection box plus a four-pixel margin, not
+the label's longer width. The reference and native fixtures each compare
+against their own glyph metrics. Flutter's subpixel glyph edge can round
+one pixel differently; this does not assert byte-identical text rasterization.
+
+On the macOS target the same native tree drops the link and emits one
+attributed editable value. The spell-out range is shifted by the first
+span's UTF-16 length; a stale activation no longer fires. A native control
+obscures the text and confirms that only bullets are announced, never
+the unmasked label. Both authored Flutter cases and 18 focused native
+editable-span and paragraph-gesture tests pass. This is authored coverage
+and adds no upstream registration. Scroll-specific fragment geometry
+and a native screen reader session were not tested.

@@ -155,9 +155,29 @@ impl WidgetTree {
 
     #[doc(hidden)]
     pub fn set_editable_target_platform(&mut self, target: incular_config::TargetPlatform) -> bool {
-        let changed = self.editable_target_platform.is_apple() != target.is_apple();
+        use incular_config::TargetPlatform;
+        let caret_changed = self.editable_target_platform.is_apple() != target.is_apple();
+        let fragment_mode_changed = (self.editable_target_platform == TargetPlatform::MacOs)
+            != (target == TargetPlatform::MacOs);
         self.editable_target_platform = target;
-        changed && self.repaint_editable_carets()
+        let mut changed = caret_changed && self.repaint_editable_carets();
+        if fragment_mode_changed {
+            let rich_fields: Vec<_> = self
+                .renders
+                .iter()
+                .filter_map(|(id, node)| {
+                    matches!(node.object.kind(), RenderKind::TextField(field)
+                    if field.read_only && field.literal_spans.as_ref().is_some_and(
+                        |spans| spans.semantics.fragments.is_some()))
+                    .then_some(RenderObjectId(id))
+                })
+                .collect();
+            changed |= !rich_fields.is_empty();
+            for id in rich_fields {
+                self.mark_render_semantics(id, SemanticsDirty::Subtree);
+            }
+        }
+        changed
     }
 
     pub(super) fn repaint_editable_carets(&mut self) -> bool {

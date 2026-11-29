@@ -476,3 +476,129 @@ fn editable_intrinsics_measure_inline_words_before_layout_without_scaling_the_ch
         Some(179.)
     );
 }
+
+#[test]
+fn read_only_literal_span_accessibility_uses_its_label_bounds_and_own_callback() {
+    use incular_config::TargetPlatform;
+    use incular_core::{Rect, Size};
+    use incular_semantics::{SemanticAction, SemanticActionKind, SemanticRole, StringAttribute};
+    use incular_text::{TextRange, TextSpanGesture, TextSpanGestureKind};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+    };
+
+    let controller = TextEditingController::with_text("AB");
+    let taps = Arc::new(AtomicUsize::new(0));
+    let recognizer = TextSpanGesture::new(TextSpanGestureKind::Tap, {
+        let taps = taps.clone();
+        move || {
+            taps.fetch_add(1, Relaxed);
+        }
+    });
+    let scene = |alias: &str, obscure: bool| {
+        let spans = TextSpan::new("A").child(
+            TextSpan::new("B")
+                .semantics_label(alias)
+                .spell_out(true)
+                .recognizer(recognizer.clone()),
+        );
+        EditableText::new(controller.clone())
+            .text_direction(TextDirection::Ltr)
+            .read_only(true)
+            .obscure_text(obscure)
+            .style(ahem())
+            .literal_text_spans(spans)
+            .into()
+    };
+    let view = Constraints::new(100., 100., 0., 100.);
+    let mut runtime = Runtime::new(scene("Open help", false)).unwrap();
+    runtime.set_platform_semantics_enabled(true);
+    runtime.set_text_target_platform(TargetPlatform::Linux);
+    runtime.run_frame(view).unwrap();
+    let editor = runtime.tree().root().unwrap();
+    let parent = runtime.tree().semantic_node_for_element(editor).unwrap();
+    let graph = runtime.tree().semantics();
+    let parent_node = graph.node(parent).unwrap();
+    assert_eq!(parent_node.value, None);
+    let [plain, action] = parent_node.children.as_slice() else {
+        panic!("expected the separately announced A and B fragments");
+    };
+    let (plain, action) = (*plain, *action);
+    assert_eq!(graph.node(plain).unwrap().label.as_deref(), Some("A"));
+    let node = graph.node(action).unwrap();
+    assert_eq!(node.label.as_deref(), Some("Open help"));
+    assert_eq!(node.role, SemanticRole::Link);
+    assert_eq!(node.actions, [SemanticActionKind::Activate]);
+    assert_eq!(
+        node.state.text_attributes.as_ref().unwrap().label,
+        [StringAttribute::spell_out(0..9)]
+    );
+    let render = runtime.tree().render_id(editor).unwrap();
+    let layout = runtime.tree().text_layout(render).unwrap();
+    let [box_] = layout
+        .tight_selection_boxes(TextRange::new(1, 2))
+        .try_into()
+        .unwrap();
+    let rect = box_.rect;
+    let left = rect.origin.x.floor() - 4.;
+    let top = rect.origin.y.floor() - 4.;
+    let right = (rect.origin.x + rect.size.width).ceil() + 4.;
+    let bottom = (rect.origin.y + rect.size.height).ceil() + 4.;
+    assert_eq!(
+        node.bounds,
+        Rect::from_origin_size(
+            Offset::new(left, top),
+            Size::new(right - left, bottom - top)
+        ),
+    );
+    assert!(!runtime.dispatch_semantic_action(plain, SemanticAction::Activate));
+    assert!(runtime.dispatch_semantic_action(action, SemanticAction::Activate));
+    assert_eq!(taps.load(Relaxed), 1);
+    assert_eq!(controller.text(), "AB");
+
+    runtime
+        .tree_mut()
+        .update(editor, scene("Help page", false))
+        .unwrap();
+    runtime.run_frame(view).unwrap();
+    let graph = runtime.tree().semantics();
+    assert_eq!(graph.node(parent).unwrap().children, [plain, action]);
+    assert_eq!(
+        graph.node(action).unwrap().label.as_deref(),
+        Some("Help page")
+    );
+
+    // macOS cannot expose selectable text across multiple accessibility
+    // nodes. The same editor then exposes one attributed value instead.
+    runtime.set_text_target_platform(TargetPlatform::MacOs);
+    runtime.run_frame(view).unwrap();
+    let graph = runtime.tree().semantics();
+    let node = graph.node(parent).unwrap();
+    assert_eq!(node.role, SemanticRole::TextField);
+    assert_eq!(node.value.as_deref(), Some("AHelp page"));
+    assert!(node.children.is_empty());
+    assert_eq!(
+        node.state.text_attributes.as_ref().unwrap().value,
+        [StringAttribute::spell_out(1..10)]
+    );
+    assert!(graph.node(action).is_none());
+    assert!(!runtime.dispatch_semantic_action(action, SemanticAction::Activate));
+    assert_eq!(taps.load(Relaxed), 1);
+
+    // An obscuring update must publish only the mask, even with the old
+    // committed spans still present and matching the controller.
+    runtime.set_text_target_platform(TargetPlatform::Linux);
+    runtime
+        .tree_mut()
+        .update(editor, scene("Help page", true))
+        .unwrap();
+    runtime.run_frame(view).unwrap();
+    let graph = runtime.tree().semantics();
+    let node = graph.node(parent).unwrap();
+    assert_eq!(node.role, SemanticRole::TextField);
+    assert_eq!(node.value.as_deref(), Some("••"));
+    assert!(node.children.is_empty());
+    assert!(node.state.text_attributes.is_none());
+    assert_eq!(controller.text(), "AB");
+}

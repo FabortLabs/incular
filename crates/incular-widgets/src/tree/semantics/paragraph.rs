@@ -75,7 +75,72 @@ impl ParagraphSemanticPart {
     }
 }
 
+/// Semantics derived from committed editable spans, not from their paint
+/// runs. Only opt-in rich editors allocate these fragment tables.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::tree) struct EditableSpanSemantics {
+    pub(in crate::tree) fragments: Option<Arc<[ParagraphSemanticPart]>>,
+    pub(in crate::tree) spoken: Option<incular_semantics::AttributedString>,
+}
+
+impl EditableSpanSemantics {
+    pub(in crate::tree) fn new(root: &TextSpan, plain: &str) -> Self {
+        let spans = root.semantics_information();
+        let fragments = spans
+            .iter()
+            .any(|span| span.gesture.is_some())
+            .then(|| ParagraphSemanticPart::for_spans(root, false).map(|(parts, _)| parts))
+            .flatten();
+        let mut spoken = None;
+        if spans
+            .iter()
+            .any(|span| span.semantics_label.is_some() || span.spell_out || span.locale.is_some())
+        {
+            let mut text = String::with_capacity(plain.len());
+            let mut attributes = Vec::new();
+            let mut offset = 0;
+            for span in spans {
+                let label = span.semantics_label.unwrap_or(span.text);
+                attributes.extend(span.string_attributes().map(|attribute| {
+                    let attribute =
+                        super::super::descriptors::paragraph_string_attribute(attribute);
+                    let range = attribute.range();
+                    attribute.with_range((range.start + offset)..(range.end + offset))
+                }));
+                text.push_str(label);
+                offset += label.encode_utf16().count();
+            }
+            spoken =
+                incular_semantics::AttributedString::try_with_attributes(text, attributes).ok();
+        }
+        Self { fragments, spoken }
+    }
+}
+
 impl WidgetTree {
+    pub(super) fn editable_span_semantics(
+        &self,
+        render: RenderObjectId,
+    ) -> Option<&EditableSpanSemantics> {
+        let node = self.renders.get(render.0)?;
+        let RenderKind::TextField(field) = node.object.kind() else {
+            return None;
+        };
+        let spans = field.literal_spans.as_ref()?;
+        (!field.obscure_text && spans.is_current(&field.controller)).then_some(&spans.semantics)
+    }
+
+    pub(super) fn editable_has_semantic_fragments(&self, render: RenderObjectId) -> bool {
+        let Some(node) = self.renders.get(render.0) else {
+            return false;
+        };
+        self.editable_target_platform != incular_config::TargetPlatform::MacOs
+            && matches!(node.object.kind(), RenderKind::TextField(field) if field.read_only)
+            && self
+                .editable_span_semantics(render)
+                .is_some_and(|spans| spans.fragments.is_some())
+    }
+
     /// A semantic activation on one span uses that same recognizer's
     /// callback, not the containing paragraph's activation or focus.
     #[doc(hidden)]
@@ -218,27 +283,44 @@ impl WidgetTree {
     ) {
         let entry = self.element_live(paragraph, "semantic paragraph remains live");
         let properties = entry.widget.semantic_properties();
-        let Some(parts) = properties
-            .paragraph_parts
-            .clone()
-            .filter(|_| !properties.merge_inline_paragraph)
-        else {
+        let render = self.render_live(entry.render, "semantic paragraph render remains live");
+        let kind = render.object.shared_kind();
+        let parts = match kind.as_ref() {
+            RenderKind::Text {
+                text,
+                text_direction,
+                inline,
+                ..
+            } => properties
+                .paragraph_parts
+                .as_ref()
+                .filter(|_| !properties.merge_inline_paragraph)
+                .map(|parts| {
+                    (
+                        parts.clone(),
+                        text.as_ref(),
+                        *text_direction,
+                        inline.as_deref(),
+                    )
+                }),
+            RenderKind::TextField(field) if self.editable_has_semantic_fragments(entry.render) => {
+                field.literal_spans.as_ref().and_then(|spans| {
+                    Some((
+                        spans.semantics.fragments.as_ref()?.clone(),
+                        spans.plain.as_str(),
+                        field.text_direction,
+                        field.inline.as_ref(),
+                    ))
+                })
+            }
+            _ => None,
+        };
+        let Some((parts, text, direction, inline)) = parts else {
             // Old IDs are disposed by the detached-child sweep.
             let _ = self.take_paragraph_semantic_parts(paragraph);
             return;
         };
-        let render = self.render_live(entry.render, "semantic paragraph render remains live");
-        let kind = render.object.shared_kind();
-        let RenderKind::Text {
-            text,
-            text_direction: direction,
-            inline,
-            ..
-        } = kind.as_ref()
-        else {
-            return;
-        };
-        let direction = *direction;
+        let editable = matches!(kind.as_ref(), RenderKind::TextField(_));
         let Some(layout) = render.text_layout().cloned() else {
             return;
         };
@@ -349,7 +431,9 @@ impl WidgetTree {
                 state: SemanticState {
                     hidden,
                     implicit_show_on_screen,
-                    identifier: identifier.clone(),
+                    // RenderEditable doesn't attach a span identifier to
+                    // its generated nodes; RenderParagraph does.
+                    identifier: (!editable).then(|| identifier.clone()).flatten(),
                     text_attributes: attributes.clone(),
                     text_direction: Some(fragment_direction),
                     blocked_user_actions,
