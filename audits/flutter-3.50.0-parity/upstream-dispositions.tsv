@@ -5586,3 +5586,5 @@ packages/flutter/test/widgets/transformed_scrollable_test.dart	148	Perspective t
 packages/flutter/test/widgets/semantics_blocked_geometry_test.dart	72	Regression test: semantics geometry is updated for a node that moved while its branch was blocked from the semantics tree	paired-match	upstream-blocked-semantics-geometry.md
 packages/flutter/test/widgets/semantics_blocked_geometry_test.dart	99	Regression test: semantics geometry is updated after the keyboard is dismissed while a modal route is up	paired-match	upstream-blocked-semantics-geometry.md
 packages/flutter/test/widgets/semantics_blocked_geometry_test.dart	168	blocked branch with pending geometry update can be removed	paired-match	upstream-blocked-semantics-geometry.md
+packages/flutter/test/widgets/binding_deferred_first_frame_test.dart	15	deferFirstFrame/allowFirstFrame stops sending frames to engine	paired-match	upstream-first-frame-deferral.md
+packages/flutter/test/widgets/binding_deferred_first_frame_test.dart	53	Two widgets can defer frames	paired-match	upstream-first-frame-deferral.md

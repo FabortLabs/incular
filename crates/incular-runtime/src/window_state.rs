@@ -449,8 +449,12 @@ impl WindowManager {
         let build = Rc::new(RefCell::new(build));
         let reactive = ReactiveQueue::new();
         let initial_dependencies = Rc::new(RefCell::new(InitialBuildDependencies::default()));
+        let first_frame = crate::FirstFrameController::new(
+            self.scheduler.borrow().visual_update_notifier(),
+        );
         let mut build_context = BuildContext::new(
             spawner.clone(),
+            first_frame.clone(),
             root_scope.clone(),
             environment.clone(),
             environment_dependencies.clone(),
@@ -475,6 +479,7 @@ impl WindowManager {
             window_scope.clone(),
             Some(self.clone()),
             reactive,
+            first_frame.clone(),
         )?;
         runtime.environment = environment;
         runtime.environment_dependencies = environment_dependencies;
@@ -490,6 +495,7 @@ impl WindowManager {
         runtime.register_builder_without_rebuild(root, move || {
             let mut context = BuildContext::new(
                 builder_spawner.clone(),
+                first_frame.clone(),
                 builder_scope.clone(),
                 builder_environment.clone(),
                 builder_dependencies.clone(),

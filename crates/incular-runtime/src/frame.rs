@@ -454,6 +454,8 @@ pub struct Runtime {
     text_history_keeps_composing_edits: bool,
     pub(crate) frame_requested: bool,
     warm_up_frame: Option<incular_animation::scheduler::WarmUpFrame>,
+    pub(crate) first_frame: crate::FirstFrameController,
+    pub(crate) submit_window_frame: bool,
     pub(crate) scheduler: Rc<RefCell<tasks::TaskScheduler>>,
     #[cfg(not(target_arch = "wasm32"))]
     file_image_worker: incular_image::FileImageWorker,
@@ -582,6 +584,8 @@ impl Runtime {
         window_scope: TaskScope,
         window_manager: Option<WindowManager>,
     ) -> Result<Self, TreeError> {
+        let first_frame =
+            crate::FirstFrameController::new(scheduler.borrow().visual_update_notifier());
         Self::with_window_and_reactive(
             root,
             scheduler,
@@ -589,6 +593,7 @@ impl Runtime {
             window_scope,
             window_manager,
             ReactiveQueue::new(),
+            first_frame,
         )
     }
     pub(crate) fn with_window_and_reactive(
@@ -598,6 +603,7 @@ impl Runtime {
         window_scope: TaskScope,
         window_manager: Option<WindowManager>,
         reactive: Rc<RefCell<ReactiveQueue>>,
+        first_frame: crate::FirstFrameController,
     ) -> Result<Self, TreeError> {
         let lifecycle = window_manager
             .as_ref()
@@ -771,6 +777,8 @@ impl Runtime {
             semantics_activation: None,
             semantic_owners_retired: 0,
             warm_up_frame: None,
+            first_frame,
+            submit_window_frame: false,
             scheduler,
             #[cfg(not(target_arch = "wasm32"))]
             file_image_worker,
@@ -2352,6 +2360,7 @@ impl Runtime {
             return false;
         }
         self.frame_requested
+            || self.first_frame.has_warm_up_request()
             || self.semantics_enabled() != self.tree.semantics_enabled()
             || self.reactive.borrow().has_work()
             || self.tree.has_dirty_dependencies()
@@ -6525,6 +6534,12 @@ impl Runtime {
             || self.reactive.borrow().has_work()
             || crate::environment::has_deferred_invalidations()
             || animations_active;
+        // The engine submission decision belongs to this completed scene.
+        // Deferrals installed by a post-frame callback affect later scenes,
+        // not the one whose paint just finished.
+        if self.window_id.is_some() {
+            self.submit_window_frame = self.first_frame.prepare_submission();
+        }
         // Flutter `addPostFrameCallback`: after layout and paint.
         incular_animation::scheduler::end_frame(now);
         let after = self.tree.diagnostics();

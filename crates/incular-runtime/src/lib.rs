@@ -18,6 +18,7 @@ mod flutter_key_transit;
 mod flutter_restoration_binding;
 mod flutter_text_input;
 mod focus_keys;
+mod first_frame;
 mod frame;
 mod global_shortcuts;
 mod image_playback;
@@ -81,6 +82,7 @@ pub use flutter_text_input::{
 };
 pub use semantics_activation::{GlobalSemanticsHandle, SemanticsEnabledSubscription, SemanticsHandle};
 pub use focus_keys::FocusKeySubscription;
+pub use first_frame::FirstFrameController;
 pub use frame::{
     EditingDiagnostics, EditorClipboardError, EditorClipboardOperation, EventTarget, FocusDiagnostics, FrameStats, HardwareKeyHandlerError,
     KeyMessage, KeyMessageHandlerError, MouseCursorUpdate, PointerPacketCancellation,

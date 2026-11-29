@@ -1875,6 +1875,7 @@ impl Application {
     ) -> Result<Option<(DisplayList, FrameStats)>, TreeError> {
         let mut sensitivity_update = None;
         let mut content_size_request = None;
+        let mut ran_frame = false;
         let outcome = self
             .with_window_mut(window_id, |record| {
                 record.frame_scheduled = false;
@@ -1886,6 +1887,7 @@ impl Application {
                     if record.runtime.defer_native_frame_during_warm_up() {
                         return Ok(None);
                     }
+                    record.warm_up_requested |= record.runtime.first_frame.take_warm_up_request();
                     if record.warm_up_requested {
                         record.warm_up_requested = !record.runtime.schedule_warm_up_frame();
                     }
@@ -1895,6 +1897,7 @@ impl Application {
                         .runtime
                         .run_frame_at(frame_constraints, now)
                         .map(|(list, mut stats)| {
+                            ran_frame = true;
                             if !record.warm_up_requested
                                 && !record.warm_up_pointer_events.is_empty()
                             {
@@ -1938,7 +1941,7 @@ impl Application {
                                 },
                                 over_budget: false,
                             };
-                            Some((list, stats))
+                            record.runtime.submit_window_frame.then_some((list, stats))
                         })
                 }
             })
@@ -1962,13 +1965,14 @@ impl Application {
         if matches!(outcome, Ok(None)) && self.contains_window(window_id) {
             self.scheduler_counters.frames_skipped =
                 self.scheduler_counters.frames_skipped.wrapping_add(1);
-            self.settle_restoration_frames(None);
         }
-        if matches!(outcome, Ok(Some(_))) {
+        if ran_frame {
             scheduler_counters::FRAMES_STARTED.fetch_add(1, Ordering::Relaxed);
             self.scheduler_counters.frames_started =
                 self.scheduler_counters.frames_started.wrapping_add(1);
             self.settle_restoration_frames(Some(window_id));
+        } else if matches!(outcome, Ok(None)) && self.contains_window(window_id) {
+            self.settle_restoration_frames(None);
         }
         outcome
     }
@@ -1985,6 +1989,9 @@ impl Application {
     ) -> Option<NativeAccessibilityUpdate> {
         let update = self
             .with_window_mut(window_id, |record| {
+                if !record.runtime.first_frame.can_publish_semantics() {
+                    return None;
+                }
                 projection.sync(
                     record.runtime.tree().semantics(),
                     record.metrics.scale_factor,
@@ -2008,6 +2015,9 @@ impl Application {
     ) -> Option<MobileAccessibilityUpdate> {
         let update = self
             .with_window_mut(window_id, |record| {
+                if !record.runtime.first_frame.can_publish_semantics() {
+                    return None;
+                }
                 projection.sync(record.runtime.tree().semantics())
             })
             .flatten();
