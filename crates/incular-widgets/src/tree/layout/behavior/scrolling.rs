@@ -63,6 +63,11 @@ impl WidgetTree {
                 } else {
                     (constraints.constrain(Size::ZERO), ChildOffsets::default())
                 };
+                let platform = self.element_for_render(id)
+                    .and_then(|element| self.elements.get(element.0))
+                    .and_then(|entry| crate::BuildContext::new(&entry.build_context).find::<crate::ScrollBehavior>())
+                    .unwrap_or_default()
+                    .get_platform();
                 let state = self.raw_scrollbar_state_live_mut(id);
                 let replace = match state.scrollbar.as_ref() {
                     Some(scrollbar) => scrollbar.controller() != *controller,
@@ -79,6 +84,7 @@ impl WidgetTree {
                         scrollbar.set_style(style);
                     }
                     scrollbar.set_text_direction(text_direction);
+                    scrollbar.set_target_platform(platform);
                 }
                 (size, offsets)
             }

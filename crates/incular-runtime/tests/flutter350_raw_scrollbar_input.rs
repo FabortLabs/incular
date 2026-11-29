@@ -402,3 +402,100 @@ fn dragging_a_reversed_thumb_up_increases_the_logical_offset() {
     assert!(scene.controller.offset() > 20.);
     assert_eq!(thumb(&scene.frame(400)), Some(rect(500., 90.)));
 }
+
+fn with_thumb_drag_platform(
+    platform: incular_config::TargetPlatform,
+    physics: incular_scroll::ScrollPhysics,
+) -> Scene {
+    let controller = ScrollController::new();
+    let scroll_view =
+        SingleChildScrollView::new(Widget::box_(Size::new(4000., 4000.), Color::WHITE))
+            .controller(controller.clone());
+    let bar = RawScrollbar::new(controller.clone()).thumb_visibility(true);
+    let configuration = ScrollConfiguration::new(bar.with_child(scroll_view)).behavior(
+        ScrollBehavior::new()
+            .platform(platform)
+            .physics(physics)
+            .scrollbars(false),
+    );
+    let mut scene = Scene {
+        runtime: Runtime::new(Directionality::new(TextDirection::Ltr, configuration).into())
+            .unwrap(),
+        controller,
+        at: Instant::now(),
+    };
+    scene.frame(0);
+    scene
+}
+
+fn try_negative_thumb_offset(scene: &mut Scene) -> DisplayList {
+    assert_eq!(scene.controller.offset(), 0.);
+    assert_eq!(thumb(&scene.frame(300)), Some(rect(0., 90.)));
+    scene.touch(310, PointerPhase::Down, 45.);
+    scene.frame(580);
+    scene.touch(600, PointerPhase::Move, 35.);
+    scene.frame(620)
+}
+
+#[test]
+fn the_scrollbars_mobile_policy_cannot_override_clamping_scroll_physics() {
+    use incular_config::TargetPlatform;
+    use incular_scroll::ScrollPhysics;
+
+    for platform in [TargetPlatform::Linux, TargetPlatform::Ios] {
+        let mut scene = with_thumb_drag_platform(platform, ScrollPhysics::clamping());
+        let pixels = try_negative_thumb_offset(&mut scene);
+        assert_eq!(scene.controller.offset(), 0.);
+        assert_eq!(thumb(&pixels), Some(rect(0., 90.)));
+        scene.touch(660, PointerPhase::Up, 35.);
+    }
+}
+
+#[test]
+fn desktop_and_fuchsia_thumb_drags_clamp_even_when_viewport_physics_can_bounce() {
+    use incular_config::TargetPlatform;
+    use incular_scroll::ScrollPhysics;
+
+    for platform in [
+        TargetPlatform::Linux,
+        TargetPlatform::MacOs,
+        TargetPlatform::Windows,
+        TargetPlatform::Fuchsia,
+    ] {
+        let mut scene =
+            with_thumb_drag_platform(platform, ScrollPhysics::BOUNCING.always_scrollable());
+        let pixels = try_negative_thumb_offset(&mut scene);
+        assert_eq!(scene.controller.offset(), 0.);
+        assert_eq!(thumb(&pixels), Some(rect(0., 90.)));
+        scene.touch(660, PointerPhase::Up, 35.);
+    }
+}
+
+#[test]
+fn android_and_ios_thumb_drags_can_bounce_and_shrink_the_thumb_until_release() {
+    use incular_config::TargetPlatform;
+    use incular_scroll::ScrollPhysics;
+
+    for platform in [TargetPlatform::Android, TargetPlatform::Ios] {
+        let mut scene =
+            with_thumb_drag_platform(platform, ScrollPhysics::BOUNCING.always_scrollable());
+        let pixels = try_negative_thumb_offset(&mut scene);
+        assert!(
+            scene.controller.offset() < -66.,
+            "{platform:?}: {}",
+            scene.controller.offset()
+        );
+        let ink = thumb(&pixels).expect("the overscrolled thumb remains visible");
+        assert_eq!(ink.origin, Offset::new(794., 0.));
+        assert_eq!(ink.size.width, 6.);
+        assert!((ink.size.height - 80.).abs() < 0.0001, "{platform:?}: {ink:?}");
+        scene.touch(660, PointerPhase::Up, 35.);
+        for ms in [660, 700, 760, 840, 960, 1120, 1340, 1680] {
+            scene.frame(ms);
+        }
+        assert!(
+            scene.controller.offset().abs() < 0.1,
+            "release returns from overscroll"
+        );
+    }
+}

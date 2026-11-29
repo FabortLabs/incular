@@ -9,10 +9,10 @@ use incular_core::time::Instant;
 use std::{fmt, rc::Rc, time::Duration};
 
 use incular_animation::Curve;
-use incular_config::{Axis, EdgeInsets, EdgeInsetsGeometry, TextDirection};
+use incular_config::{Axis, EdgeInsets, EdgeInsetsGeometry, TargetPlatform, TextDirection};
 use incular_core::{Color, Offset, Rect, Size};
 use incular_core::{finite_non_negative, finite_or_zero};
-use incular_scroll::{ActivityOrigin, OwnedActivity, ScrollController};
+use incular_scroll::{ActivityOrigin, BoundaryPhysics, OwnedActivity, ScrollController};
 use smart_default::SmartDefault;
 
 use crate::gestures::PointerDeviceKind;
@@ -453,6 +453,7 @@ pub struct RawScrollbar {
     shape: Option<ScrollbarThumbShape>,
     style: RawScrollbarStyle,
     text_direction: TextDirection,
+    target_platform: TargetPlatform,
     drag: Option<ThumbDrag>,
     fade: ScrollbarFade,
     /// `_hoverIsActive`.
@@ -473,6 +474,7 @@ impl Clone for RawScrollbar {
             shape: self.shape.clone(),
             style: self.style,
             text_direction: self.text_direction,
+            target_platform: self.target_platform,
             drag: None,
             fade,
             hover_active: false,
@@ -492,6 +494,7 @@ impl RawScrollbar {
             shape: None,
             style: RawScrollbarStyle::default(),
             text_direction: TextDirection::Ltr,
+            target_platform: TargetPlatform::current(),
             drag: None,
             fade: ScrollbarFade::default(),
             hover_active: false,
@@ -751,7 +754,14 @@ impl RawScrollbar {
     /// stay silent. Shared with release, cancellation, and style drops.
     fn end_drag_activity(&mut self) {
         if let Some(drag) = self.drag.take() {
+            let position = self.controller.metrics();
+            let was_overscrolled = drag.activity.is_current()
+                && (position.pixels < position.min_scroll_extent
+                    || position.pixels > position.max_scroll_extent);
             drag.activity.finish();
+            if was_overscrolled {
+                self.controller.request_ballistic(0., self.controller.attached_physics());
+            }
             // handleThumbPressEnd: the fade-out timer restarts.
             self.fade.queue(ScrollbarFadeCommand::StartTimer);
         }
@@ -786,6 +796,10 @@ impl RawScrollbar {
 
     pub(crate) fn set_text_direction(&mut self, direction: TextDirection) {
         self.text_direction = direction;
+    }
+
+    pub(crate) fn set_target_platform(&mut self, platform: TargetPlatform) {
+        self.target_platform = platform;
     }
 
     fn resolved_axis(&self) -> Axis {
@@ -1028,13 +1042,22 @@ impl RawScrollbar {
         let axis = self.resolved_axis();
         let track_start = axis.main_extent_of(geometry.track.origin) + self.style.main_axis_margin;
         let point_main = axis.main_extent_of(point);
-        let desired_thumb =
-            (point_main - drag.grab_offset - track_start).clamp(0.0, geometry.thumb_travel);
+        let physics = self.controller.attached_physics();
+        let allows_overscroll = matches!(self.target_platform, TargetPlatform::Android | TargetPlatform::Ios)
+            && matches!(physics.boundary, BoundaryPhysics::Bouncing { .. });
+        let desired_thumb = point_main - drag.grab_offset - track_start;
         let mut fraction = desired_thumb / geometry.thumb_travel;
+        if !allows_overscroll {
+            fraction = fraction.clamp(0., 1.);
+        }
         if self.controller.metrics().axis_direction.is_reversed() {
             fraction = 1.0 - fraction;
         }
-        self.controller.jump_to(geometry.offset_at(fraction))
+        let previous = self.controller.offset();
+        let target = geometry.offset_at(fraction);
+        // Keep the press-time activity in control. A jump to an out-of-range
+        // value would start the spring before the user's thumb was released.
+        self.controller.apply_physics(physics, target - previous).position != previous
     }
 
     /// Ends the active thumb drag, closing its activity with `End`. A

@@ -5697,3 +5697,6 @@ packages/flutter/test/widgets/ticker_mode_test.dart	423	TickerMode.getValuesNoti
 packages/flutter/test/widgets/ticker_mode_test.dart	464	TickerModeData equality works correctly	paired-match	upstream-ticker-mode-notifiers.md
 packages/flutter/test/widgets/ticker_mode_test.dart	477	Deprecated TickerMode.of still works	paired-match	upstream-ticker-mode-notifiers.md
 packages/flutter/test/widgets/ticker_mode_test.dart	497	Deprecated TickerMode.getNotifier still works	paired-match	upstream-ticker-mode-notifiers.md
+packages/flutter/test/widgets/scrollbar_test.dart	906	Scrollbar thumb cannot be dragged into overscroll if the physics do not allow	paired-match	upstream-scrollbar-thumb-boundaries.md
+packages/flutter/test/widgets/scrollbar_test.dart	953	Scrollbar thumb cannot be dragged into overscroll if the platform does not allow it	paired-match	upstream-scrollbar-thumb-boundaries.md
+packages/flutter/test/widgets/scrollbar_test.dart	1026	Scrollbar thumb can be dragged into overscroll if the platform allows it	paired-match	upstream-scrollbar-thumb-boundaries.md

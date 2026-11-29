@@ -6370,6 +6370,10 @@ impl Runtime {
         // Scroll tickers are transient callbacks too. Complete the last
         // tick against the live position before a same-frame rebuild can
         // detach its viewport, and let listeners invalidate this build.
+        // A held scrollbar track can start a page animation exactly at its
+        // press deadline. Admit it before stepping scroll drivers so this
+        // frame, not the next refresh, supplies its first timestamp.
+        let scrollbar_press_live = self.tree.pump_explicit_scrollbar_track_press(now);
         let reduced_motion = self.environment.borrow().reduced_motion;
         let fling_live = self.tree.pump_scroll_flings(now, reduced_motion);
         // Deadline callbacks can invalidate widgets. Deliver them before
@@ -6435,7 +6439,6 @@ impl Runtime {
         self.prune_handlers();
         let build = build_span.elapsed_us();
         drop(build_guard);
-        let scrollbar_press_live = self.tree.pump_explicit_scrollbar_track_press(now);
         let text_long_press_live = self.pump_text_long_press(now);
         let _layout_guard = tracing::info_span!("incular.layout").entered();
         let layout_span = profiling::PhaseSpan::start();

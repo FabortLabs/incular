@@ -460,6 +460,13 @@ impl ScrollController {
         self.state.borrow().viewport_extent
     }
 
+    /// The boundary policy last published by the attached scroll position.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn attached_physics(&self) -> ScrollPhysics {
+        self.state.borrow().last_physics.unwrap_or_default()
+    }
+
     /// Reads the actual mounted page geometry. A detached PageView has no
     /// position, even though its generic ScrollController keeps raw metrics.
     /// Headless metric publications still use the caller's configured
