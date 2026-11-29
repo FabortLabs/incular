@@ -26,3 +26,30 @@ All six focused native tests passed:
 cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_scrollable_selection_mouse -- --test-threads=1
 ```
+
+## Verified failures at viewport edges and after eviction
+
+Five more pinned originals (:438, :557, :619, :681, :742) passed.
+The four real native edge drags have the same scroll extents (4200
+vertical, 2080 horizontal) and both relevant directions. All leave
+the scroll position unchanged when held just inside the viewport.
+Once held past the viewport, Flutter advances on successive frames;
+Incular remains at 0, 4000, or 2080 instead. Because the first
+movement check fails, later endpoint ranges are not yet observed.
+The fifth probe selects byte range 2–4 in row 50 and then makes that
+row leave the viewport. Returning to it yields no retained selection
+instead of the prior range.
+
+The five probes are retained, explicitly ignored on normal runs
+while implementation is pending, and not counted as paired. With
+them enabled the focused run fails all five at those points; the six
+in-viewport comparisons still pass.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/scrollable_selection_test.dart \
+  'select to scroll forward' 'select to scroll backward' \
+  'select to scroll forward - horizontal' 'select to scroll backward - horizontal' \
+  'preserve selection when out of view.'
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_scrollable_selection_mouse -- --test-threads=1 --ignored
+```

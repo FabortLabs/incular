@@ -29,13 +29,17 @@ struct ListSelection {
 
 impl ListSelection {
     fn mount(axis: Axis) -> Self {
+        Self::mount_with(axis, 100, if axis == Axis::Horizontal { 90. } else { 28. })
+    }
+
+    fn mount_with(axis: Axis, count: usize, extent: f32) -> Self {
         let scroll = ScrollController::new();
         let selection = SelectionAreaController::new();
-        let list = ListView::builder(100, |index| {
+        let list = ListView::builder(count, |index| {
             Widget::from(Text::new(format!("Item {index}")).style(TextStyle::new().font_size(20.)))
                 .with_key(index as u64)
         })
-        .item_extent(if axis == Axis::Horizontal { 90. } else { 28. })
+        .item_extent(extent)
         .scroll_direction(axis)
         .controller(scroll.clone());
         let region = SelectableRegion::new(list).controller(selection.clone());
@@ -56,7 +60,11 @@ impl ListSelection {
     }
 
     fn frame(&mut self) {
-        self.now += Duration::from_millis(8);
+        self.advance(8);
+    }
+
+    fn advance(&mut self, millis: u64) {
+        self.now += Duration::from_millis(millis);
         self.runtime
             .run_frame_at(Constraints::tight(SIZE), self.now)
             .unwrap();
@@ -234,4 +242,146 @@ fn three_click_drag_selects_horizontal_items_even_below_their_text_line() {
         }
     }
     scene.finish(2, 5, 50.);
+}
+
+fn verify_drag_past_list_edge(axis: Axis, forward: bool) {
+    // Match the pinned fixture's logical list length without depending on
+    // Flutter's Ahem glyph metrics for sizing the native scroll extent.
+    let (count, extent, max) = if axis == Axis::Vertical {
+        (100, 48., 4200.)
+    } else {
+        (10, 288., 2080.)
+    };
+    let mut scene = ListSelection::mount_with(axis, count, extent);
+    let starting = if forward {
+        scene.press(1);
+        0.
+    } else {
+        let offset = if axis == Axis::Vertical { 4000. } else { max };
+        assert!(scene.scroll.jump_to(offset));
+        scene.frame();
+        scene.pointer_at(PointerPhase::Down, Offset::new(400., 300.));
+        scene.frame();
+        offset
+    };
+    assert_eq!(scene.scroll.offset(), starting);
+    let inside = match (axis, forward) {
+        (Axis::Vertical, true) => Offset::new(400., 599.),
+        (Axis::Vertical, false) => Offset::new(400., 1.),
+        (Axis::Horizontal, true) => Offset::new(799., 300.),
+        (Axis::Horizontal, false) => Offset::new(1., 300.),
+    };
+    scene.pointer_at(PointerPhase::Move, inside);
+    scene.frame();
+    scene.advance(1000);
+    assert_eq!(
+        scene.scroll.offset(),
+        starting,
+        "inside is not a drag past the edge"
+    );
+    let outside = match (axis, forward) {
+        (Axis::Vertical, true) => Offset::new(800., 620.),
+        (Axis::Vertical, false) => Offset::new(0., -20.),
+        (Axis::Horizontal, true) => Offset::new(820., 600.),
+        (Axis::Horizontal, false) => Offset::new(-10., 0.),
+    };
+    scene.pointer_at(PointerPhase::Move, outside);
+    scene.frame();
+    let mut previous = scene.scroll.offset();
+    for _ in 0..2 {
+        scene.advance(1000);
+        let offset = scene.scroll.offset();
+        assert!(
+            if forward {
+                offset > previous
+            } else {
+                offset < previous
+            },
+            "{axis:?} forward={forward}: a stationary drag past the viewport must continue scrolling; {previous} -> {offset}",
+        );
+        previous = offset;
+        scene.frame();
+    }
+    let expected_endpoint = if forward { max } else { 0. };
+    for _ in 0..250 {
+        if scene.scroll.offset() == expected_endpoint {
+            break;
+        }
+        scene.advance(1000);
+    }
+    assert_eq!(scene.scroll.offset(), expected_endpoint);
+    if forward {
+        let final_visible_checks = if axis == Axis::Vertical { 4 } else { 3 };
+        for index in count - final_visible_checks..count {
+            scene.expect(index as u64, Some((0, format!("Item {index}").len())));
+        }
+    } else {
+        let first_visible_checks = if axis == Axis::Vertical { 4 } else { 3 };
+        for index in 0..first_visible_checks {
+            scene.expect(index, Some((6, 0)));
+        }
+    }
+    scene.pointer_at(PointerPhase::Up, outside);
+    scene.frame();
+    scene.advance(1000);
+    assert_eq!(
+        scene.scroll.offset(),
+        expected_endpoint,
+        "release stops edge motion"
+    );
+}
+
+#[test]
+#[ignore = "Flutter 3.50.0 gap: no selection-driven viewport auto-scroll yet"]
+fn vertical_selection_reaches_the_end_when_held_below_the_viewport() {
+    verify_drag_past_list_edge(Axis::Vertical, true);
+}
+
+#[test]
+#[ignore = "Flutter 3.50.0 gap: no selection-driven viewport auto-scroll yet"]
+fn vertical_selection_reaches_the_beginning_when_held_above_the_viewport() {
+    verify_drag_past_list_edge(Axis::Vertical, false);
+}
+
+#[test]
+#[ignore = "Flutter 3.50.0 gap: no selection-driven viewport auto-scroll yet"]
+fn horizontal_selection_reaches_the_end_when_held_right_of_the_viewport() {
+    verify_drag_past_list_edge(Axis::Horizontal, true);
+}
+
+#[test]
+#[ignore = "Flutter 3.50.0 gap: no selection-driven viewport auto-scroll yet"]
+fn horizontal_selection_reaches_the_beginning_when_held_left_of_the_viewport() {
+    verify_drag_past_list_edge(Axis::Horizontal, false);
+}
+
+#[test]
+#[ignore = "Flutter 3.50.0 gap: selection endpoints lost when the lazy row is evicted"]
+fn a_selected_lazy_row_restores_its_range_after_leaving_the_viewport_in_both_directions() {
+    let mut scene = ListSelection::mount_with(Axis::Vertical, 100, 48.);
+    assert!(scene.scroll.jump_to(2000.));
+    scene.frame();
+    scene.pointer_at(PointerPhase::Down, scene.caret(50, 2, 0.));
+    scene.frame();
+    scene.drag(50, 4, 0.);
+    scene.pointer_at(PointerPhase::Up, scene.caret(50, 4, 0.));
+    scene.frame();
+    scene.expect(50, Some((2, 4)));
+
+    for offset in [0., 4000.] {
+        assert!(scene.scroll.jump_to(offset));
+        scene.frame();
+        if let Some(item) = scene.runtime.tree().element_with_key(&50_u64.into()) {
+            let bounds = scene.runtime.tree().element_bounds(item);
+            assert!(
+                bounds
+                    .is_none_or(|rect| rect.origin.y + rect.size.height <= 0.
+                        || rect.origin.y >= SIZE.height),
+                "item 50 should be outside the viewport"
+            );
+        }
+        assert!(scene.scroll.jump_to(2000.));
+        scene.frame();
+        scene.expect(50, Some((2, 4)));
+    }
 }
