@@ -5784,3 +5784,6 @@ packages/flutter/test/widgets/nested_scroll_view_test.dart	2317	float pinned exp
 packages/flutter/test/widgets/nested_scroll_view_test.dart	1834	snap with pointer signal	paired-match	upstream-nested-scroll-boundaries.md#directional-snap-on-a-wheel-signal
 packages/flutter/test/widgets/nested_scroll_view_test.dart	1926	only snap	paired-match	upstream-nested-scroll-boundaries.md#touch-release
 packages/flutter/test/widgets/nested_scroll_view_test.dart	2050	only snap expanded	paired-match	upstream-nested-scroll-boundaries.md#touch-release
+packages/flutter/test/widgets/nested_scroll_view_test.dart	2643	ScrollPosition can be accessed during `_updatePosition()`	paired-match	upstream-nested-scroll-boundaries.md#positioned-headers-and-rebuilding-physics
+packages/flutter/test/widgets/nested_scroll_view_test.dart	3144	Pinned header in body of NestedScrollView	paired-match	upstream-nested-scroll-boundaries.md#positioned-headers-and-rebuilding-physics
+packages/flutter/test/widgets/nested_scroll_view_test.dart	3430	With a pinned SliverAppBar	paired-match	upstream-nested-scroll-boundaries.md#positioned-headers-and-rebuilding-physics

@@ -3470,7 +3470,22 @@ pub(super) struct OverlapInjectorRenderSliver {
 impl RenderSliver for OverlapInjectorRenderSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         let extent = self.handle.extent();
-        SliverLayout::empty(SliverGeometry::from_scroll_extent(constraints, extent))
+        let remaining = constraints.remaining_paint_extent.max(0.);
+        let paint = extent.min(remaining);
+        let layout = (extent - constraints.scroll_offset).clamp(0., remaining);
+        // An injector occupies no layout space once scrolled past, but
+        // still reports the outer pinned strip as painted. Later inner
+        // pinned headers see that overlap and remain below the strip.
+        SliverLayout::empty(SliverGeometry {
+            scroll_extent: extent,
+            paint_extent: paint,
+            layout_extent: layout,
+            max_paint_extent: extent,
+            hit_test_extent: paint,
+            cache_extent: layout,
+            visible: paint > 0.,
+            ..SliverGeometry::ZERO
+        })
     }
 }
 

@@ -202,3 +202,20 @@ The body-owned drag now also opens and carries the outer activity,
 without delivering a second drag delta. The outer header receives
 the same direction before the release, and an existing outer token
 transfers to the fling when needed.
+
+## Positioned headers and rebuilding physics
+
+Pinned :3144 passes. An inner pinned header paints at origin zero
+initially, at origin 56 px when scrolled beneath a pinned outer strip,
+and back at zero after reversing, with 56 px of paint throughout.
+The native injector had incorrectly lost its paint overlap when its
+layout extent reached zero, making the two headers paint on top of
+each other. It now retains its paint budget independently of layout.
+
+Pinned :3430 and the native short/long body fixtures agree that the
+81 px stationary pinned strip must not make a short list draggable;
+a longer list still responds to the same 20 px touch.
+
+Pinned :2643 also passed. The native header callback can read the
+outer position at zero during the first build and again when replacing
+its physics; the attached controller remains available after layout.

@@ -1667,12 +1667,13 @@ fn reversing_five_pixels_of_nested_overscroll_routes_the_exact_remaining_delta()
     }
 }
 
-struct RecordedFloatingHeader {
-    header: incular_widgets::SliverResizingHeader,
-    sample: std::rc::Rc<std::cell::Cell<(f32, bool)>>,
+struct RecordedHeader {
+    header: Box<dyn Sliver>,
+    sample: FloatingHeaderSample,
+    origin: Option<std::rc::Rc<std::cell::Cell<f32>>>,
 }
 
-impl Sliver for RecordedFloatingHeader {
+impl Sliver for RecordedHeader {
     fn build(&self, controller: &ScrollController) -> Widget {
         self.header.build(controller)
     }
@@ -1683,30 +1684,43 @@ impl Sliver for RecordedFloatingHeader {
         axis: incular_config::Axis,
         reverse: bool,
     ) -> Box<dyn incular_widgets::internal::RenderSliver> {
-        Box::new(RecordFloatingHeaderLayout {
+        Box::new(RecordHeaderLayout {
             sliver: self.header.create_render_sliver(controller, axis, reverse),
             sample: self.sample.clone(),
+            origin: self.origin.clone(),
         })
     }
 }
 
-struct RecordFloatingHeaderLayout {
+struct RecordHeaderLayout {
     sliver: Box<dyn incular_widgets::internal::RenderSliver>,
-    sample: std::rc::Rc<std::cell::Cell<(f32, bool)>>,
+    sample: FloatingHeaderSample,
+    origin: Option<std::rc::Rc<std::cell::Cell<f32>>>,
 }
 
-impl incular_widgets::internal::RenderSliver for RecordFloatingHeaderLayout {
+impl incular_widgets::internal::RenderSliver for RecordHeaderLayout {
     fn perform_layout(
         &mut self,
         constraints: incular_widgets::SliverConstraints,
     ) -> incular_widgets::internal::SliverLayout {
         let layout = self.sliver.perform_layout(constraints);
         self.sample.set((layout.geometry.paint_extent, layout.geometry.visible));
+        if let Some(origin) = &self.origin {
+            origin.set(layout.geometry.paint_origin);
+        }
         layout
     }
 
     fn scroll_layout_dependency(&self) -> incular_widgets::internal::SliverScrollDependency {
         self.sliver.scroll_layout_dependency()
+    }
+
+    fn set_child_extent(&mut self, id: incular_widgets::internal::SliverChildId, extent: f32) -> bool {
+        self.sliver.set_child_extent(id, extent)
+    }
+
+    fn revision(&self) -> u64 {
+        self.sliver.revision()
     }
 
     fn tick(&mut self, now: Instant) -> bool {
@@ -1739,8 +1753,8 @@ fn recorded_nested_header_scene(
     let outer = ScrollController::new();
     let inner = ScrollController::new();
     let sample = Rc::new(Cell::new((0., false)));
-    let header = RecordedFloatingHeader {
-        header: SliverResizingHeader::new(
+    let header = RecordedHeader {
+        header: Box::new(SliverResizingHeader::new(
             56.,
             expanded,
             Widget::box_(Size::new(800., expanded), Color::BLACK).with_key(HEADER),
@@ -1752,8 +1766,9 @@ fn recorded_nested_header_scene(
         })
         .snap(snap)
         .snap_duration(Duration::from_millis(200))
-        .snap_curve(incular_animation::Curve::EaseOut),
+        .snap_curve(incular_animation::Curve::EaseOut)),
         sample: sample.clone(),
+        origin: None,
     };
     let header = SliverOverlapAbsorber::new(header);
     let overlap = header.handle();
@@ -1898,5 +1913,126 @@ fn nested_touch_snap_moves_presentation_but_keeps_the_outer_controller_still() {
         scene.frame(2616);
         assert_eq!(sample.get(), (0., false));
         assert_eq!(scene.outer.offset(), extent);
+    }
+}
+
+#[test]
+fn nested_header_can_read_controller_position_while_the_physics_is_rebuilt() {
+    use incular_scroll::ScrollPhysics;
+    use std::{cell::{Cell, RefCell}, rc::Rc};
+
+    let revision = Rc::new(Cell::new(0_u64));
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let outer = ScrollController::new();
+    let widget = Widget::stateful_builder(revision.clone(), {
+        let (revision, seen, outer) = (revision.clone(), seen.clone(), outer.clone());
+        move |_| {
+            let selected = revision.get();
+            let (seen, outer_inside_builder) = (seen.clone(), outer.clone());
+            NestedScrollView::new([], Widget::box_(Size::ZERO, Color::WHITE))
+                .controller(outer.clone())
+                .physics(if selected == 0 { ScrollPhysics::clamping() } else { ScrollPhysics::clamping().bouncing() })
+                .header_sliver_builder(move |_, _| {
+                    seen.borrow_mut().push((selected, outer_inside_builder.offset()));
+                    vec![Box::new(SliverToBoxAdapter::new(Widget::box_(
+                        Size::new(800., 56.), Color::BLACK,
+                    ))) as Box<dyn Sliver>]
+                })
+                .into()
+        }
+    });
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, widget).into()).unwrap();
+    let start = Instant::now();
+    let constraints = Constraints::tight(SIZE);
+    runtime.run_frame_at(constraints, start).unwrap();
+    assert!(seen.borrow().contains(&(0, 0.)));
+    assert!(outer.has_clients());
+    revision.set(1);
+    runtime.run_frame_at(constraints, start + Duration::from_millis(16)).unwrap();
+    assert!(seen.borrow().contains(&(1, 0.)));
+    assert!(outer.has_clients());
+    assert_eq!(outer.offset(), 0.);
+}
+
+#[test]
+fn a_pinned_header_inside_the_nested_body_is_painted_below_the_outer_obstruction() {
+    use incular_widgets::{
+        CustomScrollView, PinnedHeaderSliver, SliverFixedExtentList, SliverOverlapAbsorber,
+        SliverOverlapInjector, SliverResizingHeader,
+    };
+    use std::{cell::Cell, rc::Rc};
+
+    let outer = ScrollController::new();
+    let inner = ScrollController::new();
+    let header = SliverOverlapAbsorber::new(SliverResizingHeader::new(
+        56., 56., Widget::box_(Size::new(800., 56.), Color::BLACK),
+    ));
+    let sample = Rc::new(Cell::new((0., false)));
+    let origin = Rc::new(Cell::new(f32::NAN));
+    let inner_header = RecordedHeader {
+        header: Box::new(PinnedHeaderSliver::new(
+            Widget::box_(Size::new(800., 56.), Color::BLACK).with_key(HEADER),
+        )),
+        sample: sample.clone(),
+        origin: Some(origin.clone()),
+    };
+    let body = CustomScrollView::new([
+        Box::new(SliverOverlapInjector::with_handle(header.handle())) as Box<dyn Sliver>,
+        Box::new(inner_header),
+        Box::new(SliverFixedExtentList::new(30, 50., |index| {
+            Widget::box_(Size::new(800., 50.), Color::WHITE).with_key(Key::Value(25_000 + index as u64))
+        })),
+    ])
+    .controller(inner.clone());
+    let view = NestedScrollView::new([Box::new(header) as Box<dyn Sliver>], body)
+        .controller(outer.clone());
+    let mut scene = BounceScene {
+        runtime: Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap(),
+        outer, inner, start: Instant::now(),
+    };
+    scene.frame(0);
+    assert_eq!(origin.get(), 0.);
+    let row = scene.bounds(&Key::Value(25_005)).unwrap();
+    let y = row.origin.y + row.size.height / 2.;
+    for (ms, delta, expected_origin) in [(10, -400., 56.), (600, 400., 0.)] {
+        scene.touch(ms, PointerPhase::Down, y);
+        scene.touch(ms + 16, PointerPhase::Move, y + delta);
+        scene.touch(ms + 516, PointerPhase::Up, y + delta);
+        scene.frame(ms + 516);
+        assert_eq!(sample.get(), (56., true));
+        assert_eq!(origin.get(), expected_origin);
+        assert!(scene.bounds(&HEADER).is_some());
+    }
+}
+
+#[test]
+fn a_fixed_pinned_header_does_not_make_a_short_nested_body_draggable() {
+    use incular_widgets::{CustomScrollView, SliverFixedExtentList, SliverOverlapAbsorber, SliverResizingHeader};
+
+    for (rows, scrolls) in [(10, false), (100, true)] {
+        let outer = ScrollController::new();
+        let inner = ScrollController::new();
+        let header = SliverOverlapAbsorber::new(SliverResizingHeader::new(
+            81., 81., Widget::box_(Size::new(800., 81.), Color::BLACK),
+        ));
+        let body = CustomScrollView::new([
+            Box::new(SliverFixedExtentList::new(rows, 20., |_| Widget::box_(
+                Size::new(800., 20.), Color::WHITE,
+            ))) as Box<dyn Sliver>,
+        ]).controller(inner.clone());
+        let view = NestedScrollView::new([Box::new(header) as Box<dyn Sliver>], body)
+            .controller(outer.clone());
+        let mut scene = BounceScene {
+            runtime: Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap(),
+            outer, inner, start: Instant::now(),
+        };
+        scene.frame(0);
+        scene.touch(10, PointerPhase::Down, 300.);
+        scene.touch(26, PointerPhase::Move, 280.);
+        scene.touch(526, PointerPhase::Up, 280.);
+        scene.frame(526);
+        scene.frame(1_526);
+        assert_eq!(scene.outer.offset(), 0.);
+        assert_eq!(scene.inner.offset() > 0., scrolls);
     }
 }
