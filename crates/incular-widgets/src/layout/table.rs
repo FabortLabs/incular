@@ -14,7 +14,8 @@ use crate::{TableBorder, TextDirection, Widget, WidgetKind, macros::widget_from_
 /// Explicit cell grouping for a rectangular [Table].
 ///
 /// With [Table::from_rows], every row must contain the same number of
-/// cells. The flat [Table::new] constructor also supports a ragged tail.
+/// cells, and each explicit row must contain at least one cell. The flat
+/// [Table::new] constructor also supports a ragged tail.
 #[derive(Clone, Debug, Default, PartialEq, TypedBuilder)]
 pub struct TableRow {
     #[builder(default, setter(strip_option, into))]
@@ -56,12 +57,12 @@ impl TableRow {
     }
 }
 
-/// A row in an explicitly rectangular table had a different cell count.
+/// An explicitly rectangular table contained irregular or empty rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TableRowLengthError {
-    /// Zero-based index of the first irregular row.
+    /// Zero-based index of the first irregular row, or zero for all-empty rows.
     pub row: usize,
-    /// Number of cells in the first row.
+    /// Number of cells in the first row, or the minimum of one for all-empty rows.
     pub expected: usize,
     /// Number of cells supplied in this row.
     pub actual: usize,
@@ -69,6 +70,12 @@ pub struct TableRowLengthError {
 
 impl std::fmt::Display for TableRowLengthError {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.row == 0 && self.expected == 1 && self.actual == 0 {
+            return out.write_str(concat!(
+                "One or more TableRow have no children.\n",
+                "Every TableRow in a Table must have at least one child, so there is no empty row.",
+            ));
+        }
         write!(
             out,
             "Table contains irregular row lengths. Row {} has {} cells; expected {}.",
@@ -137,8 +144,9 @@ impl Table {
     /// # Errors
     ///
     /// Returns [TableRowLengthError] for the first row that does not
-    /// have the same number of cells as the first row. An empty list or
-    /// a list containing only empty rows lays out as an empty table.
+    /// have the same number of cells as the first row, or if all explicit
+    /// rows contain no cells. An empty list lays out as an empty table;
+    /// do not supply an empty row to represent one.
     pub fn from_rows(
         rows: impl IntoIterator<Item = TableRow>,
     ) -> Result<Self, TableRowLengthError> {
@@ -176,7 +184,11 @@ impl Table {
             children.extend(row);
         }
         if columns == 0 {
-            return Ok(Self::default());
+            return Err(TableRowLengthError {
+                row: 0,
+                expected: 1,
+                actual: 0,
+            });
         }
         let row_decoration_slots = if row_decorations.is_empty() {
             None

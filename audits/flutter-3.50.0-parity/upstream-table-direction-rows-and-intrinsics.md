@@ -124,3 +124,13 @@ real baseline at the common baseline (80, 20), not the row top;
 Incular matches the measured result. A parent Baseline widget in the
 Flutter probe independently observes the table's exported baseline.
 Twenty-eight focused widget tests and ten pure layout tests passed.
+
+## Empty explicit rows
+
+Pinned :882 and the mounted Incular test both accept a row with one text
+cell and reject a table made from a row with no children. The native
+error names the missing cell and its message matches the original. An
+all-empty explicit list also fails. A list with zero rows remains valid,
+and mixed lengths still use the irregular-row error before the empty-row
+check. The flat ragged-tail extension is unchanged. The pinned original
+and all eight focused native table tests passed.

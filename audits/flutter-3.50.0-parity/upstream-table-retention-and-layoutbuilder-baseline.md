@@ -8,8 +8,8 @@ with different labels (:357) match. Changing 3×3 to 4×2
 (:274) preserves the first render identity on both. Rust's
 flat slot 6 wrongly reuses the old third-row render for a new
 second-row cell. Flutter treats the old row as removed.
-An explicitly empty TableRow (:882) cannot be represented
-with the flat Rust API; reference-only.
+The old flat constructor could not represent a TableRow with no children.
+The newer explicit-row API now [pairs :882](upstream-table-direction-rows-and-intrinsics.md#empty-explicit-rows).
 
 In the original structural accessibility case (:967), Flutter
 groups the two named leaves as Table → Row → Cell. Incular's

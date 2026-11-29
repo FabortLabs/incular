@@ -545,6 +545,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- `Table::from_rows` rejects explicitly empty rows, as Flutter does.
+  Use an empty list, not a list of empty rows, to create an empty table.
+
 - Ordinary widget hit boxes include the top and left edges but exclude
   the right and bottom edges. Zero-width or zero-height boxes cannot
   intercept a pointer.

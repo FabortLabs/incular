@@ -102,6 +102,42 @@ fn explicit_table_rejects_an_empty_row_after_a_nonempty_row() {
 }
 
 #[test]
+fn empty_explicit_rows_report_the_missing_cell_but_a_text_cell_mounts() {
+    let table = Table::from_rows([TableRow::new([Text::new("A")])]).unwrap();
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(Directionality::new(TextDirection::Ltr, table).into())
+        .unwrap();
+    tree.layout(Constraints::tight(HOST)).unwrap();
+    let table = tree.children(root).unwrap()[0];
+    let cells = tree.children(table).unwrap();
+    assert_eq!(cells.len(), 1);
+    assert!(tree.element_bounds(cells[0]).unwrap().size.height > 0.);
+
+    for rows in [
+        vec![TableRow::default()],
+        vec![TableRow::default(), TableRow::default()],
+    ] {
+        let error = Table::from_rows(rows).unwrap_err();
+        assert_eq!(
+            error,
+            TableRowLengthError {
+                row: 0,
+                expected: 1,
+                actual: 0
+            }
+        );
+        assert_eq!(
+            error.to_string(),
+            concat!(
+                "One or more TableRow have no children.\n",
+                "Every TableRow in a Table must have at least one child, so there is no empty row.",
+            )
+        );
+    }
+}
+
+#[test]
 fn explicit_rows_keep_cell_order_and_empty_tables_are_valid() {
     let left = TableRow::new([SizedBox::square(20.), SizedBox::square(20.)]);
     let right = TableRow::builder()
@@ -116,10 +152,6 @@ fn explicit_rows_keep_cell_order_and_empty_tables_are_valid() {
     // whereas flat tables retain their whole-list identity policy.
     assert_ne!(explicit, flat);
     assert_eq!(Table::from_rows([]).unwrap(), Table::default());
-    assert_eq!(
-        Table::from_rows([TableRow::default(), TableRow::default()]).unwrap(),
-        Table::default()
-    );
     for table in [explicit, flat] {
         let mut tree = WidgetTree::new();
         let root = tree
