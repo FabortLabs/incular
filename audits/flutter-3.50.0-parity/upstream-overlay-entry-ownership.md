@@ -53,3 +53,17 @@ that reads the overlay sees the already-committed order. Two focused
 mounted tests and four native ownership cases passed. As with batch
 insertion, the originals' forced builder traversal is not an asserted
 native contract, so these three registrations remain partial.
+
+## Mounted lookup and default clip
+
+Pinned :916 and :1381 now pair. The public host displays the actual
+entry children and exposes its state to their build contexts. Looking
+up the nearest overlay from a hosted entry finds its owner; the same
+Builder outside that host finds none. A positioned visible 20×20 child
+inside the 800×600 host paints between the default full-viewport
+rectangle clip and the restoration of the clip stack, even without
+layout overflow. Each mounted entry owns a local wrapper key so an
+entry child's own key is not overwritten. All three focused native
+host/order checks and both pinned originals passed. The host does not
+yet implement Flutter's opaque-entry layout skipping or disposed-host
+diagnostics.

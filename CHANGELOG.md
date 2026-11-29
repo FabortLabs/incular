@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- `Overlay::host` mounts a bounded clipping overlay and exposes its
+  state to entry builders through `Overlay::maybe_of`.
+
 - `Overlay::try_insert_all` inserts an ordered group at the top or
   beside an existing entry without partially applying an invalid group.
   `Overlay::try_rearrange` can also move mounted entries without replacing

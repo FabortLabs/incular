@@ -886,6 +886,56 @@ impl Overlay {
     pub fn new() -> Self {
         Self::default()
     }
+    /// Mounts this overlay's entries within the available bounds. Entry
+    /// identity remains stable as groups are inserted or rearranged.
+    #[must_use]
+    pub fn host(&self) -> Widget {
+        use incular_widgets::{Alignment, Builder, Clip, ClipRect, Stack, StackFit};
+
+        let overlay = self.clone();
+        let content = Builder::new(move |_| {
+            let entries = overlay.entries().into_iter().map(|entry| {
+                let id = entry.id();
+                let children = if let Some(barrier) = entry.barrier {
+                    let owner = overlay.clone();
+                    let mut veil = incular_widgets::ModalBarrier::new()
+                        .color(barrier.color)
+                        .dismissible(barrier.dismissible)
+                        .on_dismiss(move || {
+                            let _ = owner.remove(id);
+                        });
+                    if let Some(label) = barrier.label {
+                        veil = veil.semantics_label(label);
+                    }
+                    vec![Widget::from(veil), entry.child]
+                } else {
+                    vec![entry.child]
+                };
+                let entry: Widget = Stack::new(children)
+                    .alignment(Alignment::TOP_LEFT)
+                    .fit(StackFit::Expand)
+                    .clip_behavior(Clip::None)
+                    .into();
+                entry.with_key(id.0)
+            });
+            ClipRect::new(
+                Stack::new(entries)
+                    .alignment(Alignment::TOP_LEFT)
+                    .fit(StackFit::Expand)
+                    .clip_behavior(Clip::None),
+            )
+            .into()
+        });
+        Widget::environment_scope(self.clone(), content.into())
+    }
+
+    /// Returns the nearest manual overlay host, if one encloses this
+    /// build. The lookup itself does not subscribe to entry mutations.
+    #[must_use]
+    pub fn maybe_of(context: &incular_widgets::BuildContext<'_>) -> Option<Self> {
+        context.find::<Self>()
+    }
+
     /// Appends `entry` on top and returns its identity.
     ///
     /// Panics when the entry is already owned. Use [Self::try_insert] to

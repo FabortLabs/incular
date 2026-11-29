@@ -5209,3 +5209,5 @@ packages/flutter/test/widgets/overlay_test.dart	497	insertAll above	partial-matc
 packages/flutter/test/widgets/overlay_test.dart	568	rearrange	partial-match	upstream-overlay-entry-ownership.md#rearranging-mounted-entries
 packages/flutter/test/widgets/overlay_test.dart	641	rearrange above	partial-match	upstream-overlay-entry-ownership.md#rearranging-mounted-entries
 packages/flutter/test/widgets/overlay_test.dart	715	rearrange below	partial-match	upstream-overlay-entry-ownership.md#rearranging-mounted-entries
+packages/flutter/test/widgets/overlay_test.dart	916	OverlayState.maybeOf() works when an Overlay does and doesn't exist	paired-match	upstream-overlay-entry-ownership.md#mounted-lookup-and-default-clip
+packages/flutter/test/widgets/overlay_test.dart	1381	Overlay always applies clip	paired-match	upstream-overlay-entry-ownership.md#mounted-lookup-and-default-clip

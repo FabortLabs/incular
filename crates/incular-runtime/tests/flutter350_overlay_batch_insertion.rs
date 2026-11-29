@@ -180,3 +180,76 @@ fn rearranging_retains_existing_paint_and_inserts_the_untouched_group_as_a_unit(
         assert_eq!(frame(&mut runtime), expected);
     }
 }
+
+#[test]
+fn a_mounted_overlay_is_discoverable_inside_and_default_clips_even_without_overflow() {
+    use incular_core::Rect;
+    use incular_widgets::Positioned;
+    use std::cell::Cell;
+
+    let overlay = Overlay::new();
+    let seen = Rc::new(Cell::new(None));
+    let observer = Builder::new({
+        let seen = seen.clone();
+        move |context| {
+            seen.set(
+                Overlay::maybe_of(context)
+                    .and_then(|owner| owner.entries().first().map(OverlayEntry::id)),
+            );
+            Widget::box_(Size::new(20., 20.), BASE).with_key("visible entry")
+        }
+    });
+    let entry = overlay.insert(OverlayEntry::new(
+        Positioned::new(observer.clone())
+            .left(10.)
+            .top(0.)
+            .width(20.)
+            .height(20.),
+    ));
+    let scene = |mounted| {
+        let overlay = overlay.clone();
+        let observer = observer.clone();
+        Builder::new(move |_| {
+            if mounted {
+                overlay.host()
+            } else {
+                observer.clone().into()
+            }
+        })
+        .into()
+    };
+    let mut runtime = Runtime::new(scene(true)).unwrap();
+    let constraints = Constraints::tight(Size::new(800., 600.));
+    let list = runtime.run_frame(constraints).unwrap().0;
+    assert_eq!(seen.get(), Some(entry));
+    let child = runtime
+        .tree()
+        .element_with_key(&Key::from("visible entry"))
+        .unwrap();
+    assert_eq!(
+        runtime.tree().element_bounds(child).unwrap(),
+        Rect::from_origin_size(Offset::new(10., 0.), Size::new(20., 20.)),
+    );
+    let viewport = Rect::from_origin_size(Offset::ZERO, Size::new(800., 600.));
+    let commands = list.commands();
+    let clip = commands
+        .iter()
+        .position(|cmd| matches!(cmd, PaintCommand::PushClip { rect } if *rect == viewport))
+        .unwrap();
+    let fill = commands
+        .iter()
+        .position(|cmd| matches!(cmd, PaintCommand::Rect { color, .. } if *color == BASE))
+        .unwrap();
+    assert!(clip < fill);
+    assert!(
+        commands[fill + 1..]
+            .iter()
+            .any(|cmd| matches!(cmd, PaintCommand::PopClip))
+    );
+
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), scene(false))
+        .unwrap();
+    runtime.run_frame(constraints).unwrap();
+    assert_eq!(seen.get(), None);
+}
