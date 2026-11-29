@@ -5528,3 +5528,8 @@ packages/flutter/test/widgets/center_test.dart	18	Center does not crash at zero 
 packages/flutter/test/widgets/drag_boundary_test.dart	9	test DragBoundary with useGlobalPosition	paired-match	upstream-drag-boundary.md
 packages/flutter/test/widgets/drag_boundary_test.dart	32	test DragBoundary without useGlobalPosition	paired-match	upstream-drag-boundary.md
 packages/flutter/test/widgets/drag_boundary_test.dart	58	forRectOf should return a free boundary when no ancestor has a DragBoundary	paired-match	upstream-drag-boundary.md
+packages/flutter/test/rendering/slivers_block_test.dart	115	RenderSliverList basic test - down	paired-match	upstream-sliver-list-blocks.md
+packages/flutter/test/rendering/slivers_block_test.dart	188	RenderSliverList basic test - up	paired-match	upstream-sliver-list-blocks.md
+packages/flutter/test/rendering/slivers_block_test.dart	262	SliverList - no zero scroll offset correction	reference-ran-incular-open	upstream-sliver-list-blocks.md
+packages/flutter/test/rendering/slivers_block_test.dart	293	SliverList - no correction when tiny double precision error	reference-ran-incular-open	upstream-sliver-list-blocks.md
+packages/flutter/test/rendering/slivers_block_test.dart	327	SliverMultiBoxAdaptorParentData.toString	reference-ran-incular-open	upstream-sliver-list-blocks.md
