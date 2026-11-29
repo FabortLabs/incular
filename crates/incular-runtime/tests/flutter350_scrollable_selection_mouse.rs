@@ -858,7 +858,6 @@ fn holding_in_empty_scroll_padding_then_dragging_to_text_does_not_crash() {
 }
 
 #[test]
-#[ignore = "Flutter 3.50.0 gap: touch edge selection starting inside padding"]
 fn a_long_press_in_padding_can_first_move_past_the_scroll_edge() {
     let scroll = ScrollController::new();
     let content =
@@ -877,13 +876,34 @@ fn a_long_press_in_padding_can_first_move_past_the_scroll_edge() {
         .set_text_target_platform(TargetPlatform::Android);
     assert_eq!(scene.scroll.offset(), 0.);
     let past = Offset::new(50., 300.);
-    press_from_padding(&mut scene, PointerPhase::Down, Offset::new(50., 20.));
+    let down = Offset::new(50., 20.);
+    // A short tap on blank padding must not focus/select a paragraph,
+    // even after waiting past the former contact's long-press deadline.
+    press_from_padding(&mut scene, PointerPhase::Down, down);
+    scene.advance(100);
+    press_from_padding(&mut scene, PointerPhase::Up, down);
     scene.advance(500);
+    assert!(scene.selection.selected_text().is_empty());
+    assert!(scene.runtime.focused_element().is_none());
+    assert_eq!(scene.scroll.offset(), 0.);
+
+    press_from_padding(&mut scene, PointerPhase::Down, down);
+    scene.advance(500);
+    assert!(
+        !scene.selection.selected_text().is_empty(),
+        "long press inside padding resolves to an actual selectable word"
+    );
     press_from_padding(&mut scene, PointerPhase::Move, past);
     scene.frame();
     for _ in 0..3 {
         scene.advance(50);
     }
-    assert!(scene.scroll.offset() > 0.);
+    let before_release = scene.scroll.offset();
+    assert!(before_release > 0. && before_release < scene.scroll.max_offset());
     press_from_padding(&mut scene, PointerPhase::Up, past);
+    scene.advance(100);
+    let settled = scene.scroll.offset();
+    assert!((0. ..=20.).contains(&(settled - before_release)));
+    scene.advance(1000);
+    assert_eq!(scene.scroll.offset(), settled);
 }

@@ -3266,6 +3266,12 @@ impl Runtime {
 
         if legacy_pointer && matches!(phase, PointerPhase::Up | PointerPhase::Cancel) {
             self.stop_selection_edge_scroll();
+            if self.text_long_press.is_some_and(|press| press.word_probe.is_some() && !press.started) {
+                // The scroll arena may consume this release before ordinary
+                // text routing. A closed contact cannot later long-press.
+                self.text_long_press = None;
+                self.captured_selectable_text = None;
+            }
         }
         if legacy_pointer
             && let Some(element) = self.route_selectable_region_handle(phase, kind, position)
@@ -3498,6 +3504,20 @@ impl Runtime {
                         });
                     }
                 }
+                if kind == PointerDeviceKind::Touch
+                    && selectable_target.is_none() && text_target.is_none() && target.is_none()
+                    && let Some((label, probe)) = self.tree.selectable_padding_long_press(&hit, position)
+                {
+                    self.captured_selectable_text = Some(label);
+                    self.text_long_press_begin(
+                        text_gestures::LongPressTarget::Label(label), position, true, false,
+                    );
+                    if let Some(press) = self.text_long_press.as_mut() {
+                        press.word_probe = Some(probe);
+                    }
+                    self.frame_requested = true;
+                    return Some(EventTarget { element: label, action: None });
+                }
                 if selectable_target.is_none()
                     && text_target.is_none()
                     && target.is_none()
@@ -3677,7 +3697,8 @@ impl Runtime {
                 self.text_handle_drag_end(position);
                 let was_long_press = self.text_long_press.as_ref().is_some_and(|press| press.started);
                 let pending_label_tap = self.text_long_press.is_some_and(|press| {
-                    !press.started && matches!(press.target, text_gestures::LongPressTarget::Label(_))
+                    !press.started && press.word_probe.is_none()
+                        && matches!(press.target, text_gestures::LongPressTarget::Label(_))
                 });
                 self.text_long_press_end(position);
                 if self.captured_text_field.take().is_some() {

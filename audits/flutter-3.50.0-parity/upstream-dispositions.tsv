@@ -5991,7 +5991,7 @@ packages/flutter/test/widgets/scrollable_selection_test.dart	1271	keyboard selec
 packages/flutter/test/widgets/scrollable_selection_test.dart	1334	keyboard selection should auto scroll - horizontal reversed	paired-match	upstream-scrollable-selection-keyboard.md
 packages/flutter/test/widgets/scrollable_selection_test.dart	503	select to scroll works for small scrollable	paired-match	upstream-scrollable-selection-boundaries.md
 packages/flutter/test/widgets/scrollable_selection_test.dart	1413	Starting selection in empty padding of scrollable should not crash	paired-match	upstream-scrollable-selection-boundaries.md
-packages/flutter/test/widgets/scrollable_selection_test.dart	1449	Fast drag starting in padding correctly triggers auto-scroll	partial-mismatch	upstream-scrollable-selection-boundaries.md
+packages/flutter/test/widgets/scrollable_selection_test.dart	1449	Fast drag starting in padding correctly triggers auto-scroll	paired-match	upstream-scrollable-selection-boundaries.md
 packages/flutter/test/widgets/scrollable_selection_test.dart	1674	selection starts outside of the scrollable	paired-match	upstream-scrollable-selection-boundaries.md
 packages/flutter/test/widgets/scrollable_selection_test.dart	1822	can copy off screen selection - Apple	paired-match	upstream-scrollable-selection-boundaries.md
 packages/flutter/test/widgets/scrollable_selection_test.dart	1890	can copy off screen selection - non-Apple	paired-match	upstream-scrollable-selection-boundaries.md

@@ -1505,6 +1505,10 @@ impl Runtime {
             self.stop_selection_edge_scroll();
             return;
         };
+        self.arm_selection_edge_scroll(run.anchor, run.down, position, now);
+    }
+
+    fn arm_selection_edge_scroll(&mut self, label: ElementId, down: Offset, position: Offset, now: Instant) {
         if let Some(scroll) = self.selection_edge_scroll.as_mut() {
             if scroll.activity.is_current()
                 && self.tree.selection_edge_scroll_geometry(
@@ -1516,7 +1520,7 @@ impl Runtime {
             self.stop_selection_edge_scroll();
             return;
         }
-        let Some((owner, controller)) = self.tree.selection_edge_scroll_owner(run.anchor, run.down)
+        let Some((owner, controller)) = self.tree.selection_edge_scroll_owner(label, down)
         else { return; };
         let Some(attachment) = controller.attachment_id() else { return; };
         if self.tree.selection_edge_scroll_geometry(owner, &controller, position).is_none() {
@@ -1577,10 +1581,20 @@ impl Runtime {
     /// range is computed from the real pointer beyond that edge.
     pub(super) fn refresh_scrolled_selection(&mut self, sample: Offset, actual: Offset) {
         let Some(current) = self.captured_selectable_text else { return; };
-        let target = self.tree.selectable_text_at(sample);
-        if let Some(target) = self.selectable_text_primary_drag(
-            current, target, actual, PointerDeviceKind::Mouse,
-        ) {
+        let hit = self.tree.selectable_text_at(sample);
+        let target = if let Some(press) = self.text_long_press
+            && press.started
+            && let (LongPressTarget::Label(anchor), Some(word)) = (press.target, press.anchor_word)
+        {
+            let target = self.tree.selectable_text_extend_word_drag(anchor, word, hit, actual);
+            if let Some(target) = target {
+                self.mark_selectable_gesture_changing(target);
+            }
+            target
+        } else {
+            self.selectable_text_primary_drag(current, hit, actual, PointerDeviceKind::Mouse)
+        };
+        if let Some(target) = target {
             self.captured_selectable_text = Some(target);
             self.set_focus(Some(target));
         }
@@ -2338,6 +2352,9 @@ pub(crate) struct TextLongPress {
     /// (`_longPressStartedWithoutFocus`).
     pub(crate) without_focus: bool,
     pub(crate) started: bool,
+    /// A long press in scroll padding hits the nearest visible paragraph.
+    /// The actual down position still decides its scroll owner.
+    pub(crate) word_probe: Option<Offset>,
     /// The word a selectable-text long press selected; the drag extends it.
     pub(crate) anchor_word: Option<TextSelection>,
 }
@@ -2407,6 +2424,7 @@ impl Runtime {
             touch,
             without_focus,
             started: false,
+            word_probe: None,
             anchor_word: None,
         });
     }
@@ -2484,8 +2502,13 @@ impl Runtime {
                     return false;
                 }
                 self.tree.emit_haptic_feedback(incular_platform::HapticFeedbackType::SelectionClick);
-                press.anchor_word = self.tree.selectable_text_select_word_at(label, press.down_position);
+                press.anchor_word = self.tree.selectable_text_select_word_at(
+                    label, press.word_probe.unwrap_or(press.down_position),
+                );
                 if press.anchor_word.is_some() {
+                    if press.word_probe.is_some() && let Some((device, pointer)) = self.legacy_pointer {
+                        self.tree.accept_selectable_padding_long_press(self.gesture_window(), device, pointer);
+                    }
                     self.mark_selectable_gesture_changing(label);
                 }
                 self.set_focus(Some(label));
@@ -2562,6 +2585,9 @@ impl Runtime {
                 {
                     self.mark_selectable_gesture_changing(target);
                     self.set_focus(Some(target));
+                }
+                if press.anchor_word.is_some() {
+                    self.arm_selection_edge_scroll(label, press.down_position, position, now);
                 }
             }
         }

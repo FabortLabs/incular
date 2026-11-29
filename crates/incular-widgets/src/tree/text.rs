@@ -2056,6 +2056,46 @@ impl WidgetTree {
             .and_then(|render| self.element_for_render(render))?;
         self.selectable_text_ancestor(hit)
     }
+    /// An empty part of a scrollable can start a long-press selection.
+    /// Resolve to the closest visible member of that same viewport/region,
+    /// but keep the actual down position for scroll ownership.
+    #[doc(hidden)]
+    pub fn selectable_padding_long_press(
+        &self,
+        hit: &PointerHitTest,
+        point: Offset,
+    ) -> Option<(ElementId, Offset)> {
+        let hit = self.element_for_render(hit.target()?)?;
+        let (viewport, _, _, _, _) = self.scrollable_viewport_chain(hit).into_iter().next()?;
+        let (boundary, policy) = std::iter::successors(Some(viewport), |&id| self.parent(id))
+            .find_map(|id| self.selection_boundary_policy(id).map(|policy| (id, policy)))?;
+        if !policy.accepts_children() {
+            return None;
+        }
+        let area = self.selection_command_owner(boundary);
+        let viewport_bounds = self.element_bounds(viewport)?;
+        if !viewport_bounds.contains(point) {
+            return None;
+        }
+        self.selectable_texts_in_area(area).into_iter().filter_map(|member| {
+            if !self.is_ancestor(viewport, member.element) {
+                return None;
+            }
+            let bounds = self.element_bounds(member.element)?.intersection(viewport_bounds)?;
+            if bounds.size.width <= 0. || bounds.size.height <= 0. {
+                return None;
+            }
+            let dx = (bounds.size.width * 0.5).min(0.5);
+            let dy = (bounds.size.height * 0.5).min(0.5);
+            let probe = Offset::new(
+                point.x.clamp(bounds.origin.x + dx, bounds.origin.x + bounds.size.width - dx),
+                point.y.clamp(bounds.origin.y + dy, bounds.origin.y + bounds.size.height - dy),
+            );
+            let distance = (probe.x - point.x).hypot(probe.y - point.y);
+            Some((member.element, probe, distance))
+        }).min_by(|a, b| a.2.total_cmp(&b.2)).map(|(label, probe, _)| (label, probe))
+    }
+
     #[must_use]
     pub fn is_selectable_text(&self, id: ElementId) -> bool {
         self.is_selection_label(id)

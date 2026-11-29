@@ -3756,6 +3756,13 @@ impl WidgetTree {
         self.remove_scale_recognizers_when_idle();
     }
 
+    /// A recognized selectable-padding long press wins its own contact
+    /// against an ordinary scroll drag, without synthesizing a raw event.
+    #[doc(hidden)]
+    pub fn accept_selectable_padding_long_press(&mut self, window: u64, device: u64, pointer: u64) {
+        self.cancel_gesture_stream(GestureArenaKey::pointer_device(window, device, pointer), true);
+    }
+
     /// Cancels all gesture and pointer state for window teardown. Notifies
     /// recognizers so no `on_cancel` owner strands across close/dispose.
     pub fn cancel_all_gesture_streams(&mut self) {
