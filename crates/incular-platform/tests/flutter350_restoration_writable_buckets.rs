@@ -536,3 +536,54 @@ fn invalid_adoptions_are_atomic_and_keep_unclaimed_data_and_owner_identity() {
         Some(&V::Int(3))
     );
 }
+
+#[test]
+fn scalar_write_equality_matches_the_flutter_vm_without_deep_comparing_compounds() {
+    let session = FlutterRestorationSession::new(None, None);
+    let root = session.root();
+    assert!(root.write("number", V::Int(1)).unwrap());
+    flush(&session);
+    assert!(!root.write("number", V::Float(1.0)).unwrap());
+    assert!(!session.is_dirty());
+    assert_eq!(root.read("number").unwrap(), Some(V::Int(1)));
+
+    let int = 9_007_199_254_740_993;
+    let rounded = 9_007_199_254_740_992.0;
+    root.write("number", V::Int(int)).unwrap();
+    flush(&session);
+    assert!(!root.write("number", V::Float(rounded)).unwrap());
+    assert_eq!(root.read("number").unwrap(), Some(V::Int(int)));
+    assert!(!session.is_dirty());
+
+    root.remove("number").unwrap();
+    root.write("number", V::Float(rounded)).unwrap();
+    flush(&session);
+    assert!(!root.write("number", V::Int(int)).unwrap());
+    assert_eq!(root.read("number").unwrap(), Some(V::Float(rounded)));
+
+    root.write("number", V::Float(-0.0)).unwrap();
+    flush(&session);
+    assert!(!root.write("number", V::Int(0)).unwrap());
+    assert!(!session.is_dirty());
+    assert!(matches!(root.read("number").unwrap(), Some(V::Float(v)) if v.is_sign_negative()));
+
+    for _ in 0..2 {
+        assert!(root.write("number", V::Float(f64::NAN)).unwrap());
+        assert!(matches!(value(&flush(&session), "number"), Some(V::Float(v)) if v.is_nan()));
+    }
+
+    for compound in [
+        V::List(vec![V::Int(1)]),
+        map([("a", V::Int(1))]),
+        V::Bytes(vec![22]),
+        V::Int32List(vec![22]),
+        V::Int64List(vec![22]),
+        V::Float32List(vec![22.0]),
+        V::Float64List(vec![22.0]),
+    ] {
+        for _ in 0..2 {
+            assert!(root.write("collection", compound.clone()).unwrap());
+            assert_eq!(value(&flush(&session), "collection"), Some(&compound));
+        }
+    }
+}

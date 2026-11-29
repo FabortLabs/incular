@@ -296,7 +296,11 @@ impl FlutterRestorationBucketHandle {
         let key = key.into();
         let mut node = self.node.borrow_mut();
         node.check()?;
-        if node.values.get(&key) == Some(&value) {
+        if node
+            .values
+            .get(&key)
+            .is_some_and(|stored| flutter_write_equal(stored, &value))
+        {
             return Ok(false);
         }
         node.values.insert(key, value);
@@ -452,6 +456,25 @@ impl FlutterRestorationBucketHandle {
         {
             on_dirty();
         }
+    }
+}
+
+// Dart suppresses writes to the same scalar, including equal int/double
+// pairs. Lists, maps and typed buffers use identity instead of deep equality.
+// MessageValue owns its collection, so a new owned write is a distinct object.
+fn flutter_write_equal(stored: &MessageValue, incoming: &MessageValue) -> bool {
+    use MessageValue::{
+        Bool, Bytes, Float, Float32List, Float64List, Int, Int32List, Int64List, List, Map, Null,
+        String,
+    };
+    match (stored, incoming) {
+        (Int(int), Float(float)) | (Float(float), Int(int)) => *int as f64 == *float,
+        (
+            Bytes(_) | Int32List(_) | Int64List(_) | Float32List(_) | Float64List(_) | List(_)
+            | Map(_),
+            _,
+        ) => false,
+        (Null | Bool(_) | Int(_) | Float(_) | String(_), _) => stored == incoming,
     }
 }
 

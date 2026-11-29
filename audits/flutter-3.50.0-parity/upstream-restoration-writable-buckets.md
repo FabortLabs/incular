@@ -27,3 +27,18 @@ The standalone session can be seeded from an engine snapshot.
 The optional [channel](upstream-restoration-root-channel.md) owns its
 root generations, and the [runtime binding](upstream-restoration-frame-boundary.md)
 also produces outbound engine `put` calls.
+
+## Authored value-equality comparison
+
+A supplemental pinned Flutter VM probe exercises the actual outbound
+`put` call. Equal int/double writes do not change the saved value's
+type or schedule another save. The VM compares the integer as a double
+even at an adjacent-integer rounding boundary above 2^53. Signed zero
+is retained when overwritten with an equal zero; repeated NaN writes
+do schedule saves. Dart suppresses writes of the same list object,
+but saves distinct lists, maps and typed buffers even when their
+contents agree. Incular's wire values are owned; writing a newly
+constructed or cloned compound value corresponds to writing a distinct
+object, not aliasing a live Dart collection. The 20 focused Rust
+bucket checks and ten channel checks passed. This authored probe does
+not increment the upstream registration count.
