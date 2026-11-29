@@ -141,3 +141,21 @@ Forty focused mounted view, hit-path and semantics-activation cases
 passed. The projection payload is verified; attaching a real Android,
 UIKit or AppKit accessibility subtree is still not implemented by the
 stock host.
+
+## Common surface gesture parity and factory lifetime
+
+Pinned `widgets/platform_view_test.dart:976,3358,3391,3429,3463,3502,3540,3566`
+all passed. The common surface uses a fake controller directly, without
+an Android motion codec; the mounted native fixtures similarly observe
+the raw host command stream. They verify parent drag rejection,
+child drag acceptance and all three samples, buffered release after
+the competing hold withdraws, continuity of an accepted stream across
+rebuild, and eager dispatch before the first Move.
+
+A normal rebuild with the same recognizer types keeps one factory
+construction; removing and remounting the common surface constructs
+a new recognizer with the same controller. The Android-style
+replacement also disposes the old view once, creates a fresh ID, and
+accepts a fresh pointer stream with the same recognizer type. All 27
+focused native view tests passed. These cases do not claim equivalent
+platform-view layer compositing.

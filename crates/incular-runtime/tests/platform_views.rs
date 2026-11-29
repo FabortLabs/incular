@@ -1095,3 +1095,104 @@ fn embedded_semantics_reserves_a_stable_leaf_before_creation() {
     runtime.run_frame(desktop_constraints()).unwrap();
     assert_eq!(matching_leaf(&runtime, None), before);
 }
+
+#[test]
+fn same_platform_recognizer_is_retained_on_rebuild_but_recreated_after_unmount() {
+    use incular_config::Alignment;
+    use incular_widgets::{Align, EagerGestureRecognizer, GestureRecognizerFactoryWithHandlers};
+    use std::{cell::Cell, rc::Rc};
+
+    let view = native_view();
+    let constructions = Rc::new(Cell::new(0));
+    let surface = || -> Widget {
+        let count = constructions.clone();
+        let factory = GestureRecognizerFactoryWithHandlers::new(
+            move || {
+                count.set(count.get() + 1);
+                EagerGestureRecognizer::new()
+            },
+            |_| {},
+        );
+        platform_team_slot(&view, factory).into()
+    };
+    let scene = |child: Widget| -> Widget { Align::new(Alignment::TOP_LEFT, child).into() };
+    let mut runtime = Runtime::new(scene(surface())).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    let _ = runtime.take_platform_view_commands();
+    let root = runtime.tree().root().unwrap();
+    assert_eq!(constructions.get(), 1);
+
+    runtime.schedule_update(root, scene(surface())).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert_eq!(constructions.get(), 1);
+    assert!(runtime.take_platform_view_commands().is_empty());
+
+    runtime
+        .schedule_update(root, scene(SizedBox::shrink().into()))
+        .unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert_eq!(constructions.get(), 1);
+    assert_eq!(
+        runtime.take_platform_view_commands(),
+        [place(&view, rect(0., 0., 200., 100.), false)]
+    );
+
+    runtime.schedule_update(root, scene(surface())).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert_eq!(constructions.get(), 2);
+    assert_eq!(
+        runtime.take_platform_view_commands(),
+        [place(&view, rect(0., 0., 200., 100.), true)]
+    );
+    let point = Offset::new(50., 50.);
+    touch(&mut runtime, point, PointerPhase::Down);
+    touch(&mut runtime, point, PointerPhase::Up);
+    assert_eq!(
+        touch_events(&mut runtime, &view),
+        [(PointerPhase::Down, point), (PointerPhase::Up, point)]
+    );
+}
+
+#[test]
+fn a_recreated_native_view_accepts_the_same_factory_type_with_a_fresh_id() {
+    use incular_config::Alignment;
+    use incular_widgets::{Align, EagerGestureRecognizer, GestureRecognizerFactoryWithHandlers};
+
+    let first = native_view();
+    let second = native_view();
+    let surface = |controller: &PlatformViewController| -> Widget {
+        let factory =
+            GestureRecognizerFactoryWithHandlers::new(EagerGestureRecognizer::new, |_| {});
+        platform_team_slot(controller, factory).into()
+    };
+    let scene = |child: Widget| -> Widget { Align::new(Alignment::TOP_LEFT, child).into() };
+    let mut runtime = Runtime::new(scene(surface(&first))).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    let _ = runtime.take_platform_view_commands();
+    let root = runtime.tree().root().unwrap();
+    first.dispose();
+    runtime
+        .schedule_update(root, scene(SizedBox::shrink().into()))
+        .unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert_eq!(
+        runtime.take_platform_view_commands(),
+        [PlatformViewCommand::Dispose { id: first.id() }]
+    );
+    runtime
+        .schedule_update(root, scene(surface(&second)))
+        .unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert!(matches!(
+        runtime.take_platform_view_commands().as_slice(),
+        [PlatformViewCommand::Create { id, .. }, PlatformViewCommand::Place { .. }] if *id == second.id()
+    ));
+    assert_ne!(first.id(), second.id());
+    let point = Offset::new(50., 50.);
+    touch(&mut runtime, point, PointerPhase::Down);
+    touch(&mut runtime, point, PointerPhase::Up);
+    assert_eq!(
+        touch_events(&mut runtime, &second),
+        [(PointerPhase::Down, point), (PointerPhase::Up, point)]
+    );
+}
