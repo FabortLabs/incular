@@ -997,6 +997,78 @@ impl Overlay {
         Ok(())
     }
 
+    /// Reorders the requested entries (including detached additions).
+    /// Existing entries not listed stay together in their previous order;
+    /// `untouched_position` controls where that group lands. A relative
+    /// anchor must already be attached and appear in the requested order.
+    ///
+    /// Invalid requests leave the overlay unchanged. Returns whether its
+    /// ordered entries changed and notified dependents.
+    pub fn try_rearrange(
+        &self,
+        requested: impl IntoIterator<Item = OverlayEntry>,
+        untouched_position: OverlayInsertPosition,
+    ) -> Result<bool, OverlayInsertError> {
+        use std::collections::HashMap;
+
+        let mut requested: Vec<_> = requested.into_iter().collect();
+        let mut existing = self.entries.borrow_mut();
+        if let OverlayInsertPosition::Above(anchor) | OverlayInsertPosition::Below(anchor) =
+            untouched_position
+            && !existing.iter().any(|entry| entry.id() == anchor)
+        {
+            return Err(OverlayInsertError::MissingAnchor);
+        }
+        let index = untouched_position
+            .index(&requested)
+            .ok_or(OverlayInsertError::MissingAnchor)?;
+        if requested.is_empty() {
+            return Ok(false);
+        }
+        let mut requested_positions = HashMap::with_capacity(requested.len());
+        for (position, entry) in requested.iter().enumerate() {
+            if requested_positions.insert(entry.id(), position).is_some() {
+                return Err(OverlayInsertError::DuplicateInBatch);
+            }
+            match entry.identity.validate_owner(&self.entries) {
+                Ok(()) | Err(OverlayInsertError::AlreadyInTarget) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        let survives = |entry: &&OverlayEntry| !requested_positions.contains_key(&entry.id());
+        let unchanged = existing.iter().map(OverlayEntry::id).eq(requested[..index]
+            .iter()
+            .chain(existing.iter().filter(survives))
+            .chain(&requested[index..])
+            .map(OverlayEntry::id));
+        if unchanged {
+            return Ok(false);
+        }
+
+        // Keep the mounted descriptor for a known identity. Clones used
+        // to list the order do not replace existing entry content.
+        let mut untouched = Vec::new();
+        let mut redundant = Vec::new();
+        for entry in existing.drain(..) {
+            if let Some(&position) = requested_positions.get(&entry.id()) {
+                redundant.push(std::mem::replace(&mut requested[position], entry));
+            } else {
+                untouched.push(entry);
+            }
+        }
+        for entry in &requested {
+            entry.identity.attach(&self.entries);
+        }
+        requested.splice(index..index, untouched);
+        *existing = requested;
+        drop(existing);
+        self.changes.notify();
+        // Discarded declarations can contain user-owned callbacks with
+        // a destructor that reads or mutates this overlay.
+        drop(redundant);
+        Ok(true)
+    }
+
     /// Flutter `OverlayEntry.remove`: removes the entry with `id`, wherever
     /// it sits, and leaves the others in place. Returns the removed entry.
     pub fn remove(&self, id: OverlayEntryId) -> Option<OverlayEntry> {

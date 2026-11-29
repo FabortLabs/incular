@@ -130,3 +130,45 @@ fn invalid_batch_never_claims_the_detached_entry() {
         Ok(())
     );
 }
+
+#[test]
+fn rearranging_drops_redundant_declarations_after_releasing_the_store() {
+    struct ReadOnDrop {
+        overlay: Overlay,
+        lengths: Rc<std::cell::RefCell<Vec<usize>>>,
+    }
+    impl Drop for ReadOnDrop {
+        fn drop(&mut self) {
+            self.lengths.borrow_mut().push(self.overlay.entries().len());
+        }
+    }
+    use incular_navigation::OverlayInsertPosition;
+
+    let overlay = Overlay::new();
+    let lengths = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let base = OverlayEntry::new(page());
+    overlay.insert(base.clone());
+    let mut alternate = base.clone();
+    alternate.child = Widget::environment_scope(
+        ReadOnDrop {
+            overlay: overlay.clone(),
+            lengths: lengths.clone(),
+        },
+        page(),
+    );
+    let addition = OverlayEntry::new(page());
+    let expected = [addition.id(), base.id()];
+    assert_eq!(
+        overlay.try_rearrange([addition, alternate], OverlayInsertPosition::Top),
+        Ok(true)
+    );
+    assert_eq!(&*lengths.borrow(), &[2]);
+    assert_eq!(
+        overlay
+            .entries()
+            .iter()
+            .map(OverlayEntry::id)
+            .collect::<Vec<_>>(),
+        expected
+    );
+}

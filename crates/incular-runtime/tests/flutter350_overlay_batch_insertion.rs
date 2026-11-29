@@ -13,6 +13,7 @@ const BASE: Color = Color::rgba(20, 40, 60, 255);
 const NEW1: Color = Color::rgba(70, 90, 110, 255);
 const NEW2: Color = Color::rgba(120, 140, 160, 255);
 const TOP: Color = Color::rgba(170, 190, 210, 255);
+const INSERTED: Color = Color::rgba(220, 230, 240, 255);
 
 fn entry(name: &'static str, color: Color, taps: &Rc<RefCell<Vec<&'static str>>>) -> OverlayEntry {
     let taps = taps.clone();
@@ -29,7 +30,9 @@ fn frame(runtime: &mut Runtime) -> Vec<Color> {
     list.commands()
         .iter()
         .filter_map(|command| match command {
-            PaintCommand::Rect { color, .. } if [BASE, NEW1, NEW2, TOP].contains(color) => {
+            PaintCommand::Rect { color, .. }
+                if [BASE, NEW1, NEW2, TOP, INSERTED].contains(color) =>
+            {
                 Some(*color)
             }
             _ => None,
@@ -112,5 +115,68 @@ fn mounted_batch_order_and_hits_follow_top_above_and_below() {
             Overlay::new().try_insert(candidate.clone()),
             Ok(candidate.id())
         );
+    }
+}
+
+#[test]
+fn rearranging_retains_existing_paint_and_inserts_the_untouched_group_as_a_unit() {
+    for (mode, expected, top_name) in [
+        ("top", [TOP, INSERTED, NEW2, BASE, NEW1], "one"),
+        ("above", [TOP, INSERTED, NEW2, NEW1, BASE], "zero"),
+        ("below", [TOP, INSERTED, NEW1, NEW2, BASE], "zero"),
+    ] {
+        let overlay = Overlay::new();
+        let taps = Rc::new(RefCell::new(Vec::new()));
+        let entries = [
+            entry("zero", BASE, &taps),
+            entry("one", NEW1, &taps),
+            entry("two", NEW2, &taps),
+            entry("three", TOP, &taps),
+        ];
+        overlay
+            .try_insert_all(OverlayInsertPosition::Top, entries.clone())
+            .unwrap();
+        let host = Builder::new({
+            let overlay = overlay.clone();
+            move |_| Stack::new(overlay.entries().into_iter().map(|entry| entry.child)).into()
+        });
+        let mut runtime = Runtime::new(host.into()).unwrap();
+        assert_eq!(frame(&mut runtime), [BASE, NEW1, NEW2, TOP]);
+        let names = ["zero", "one", "two", "three"].map(Key::from);
+        let original = names
+            .each_ref()
+            .map(|key| runtime.tree().element_with_key(key).unwrap());
+        let requested = [
+            entries[3].clone(),
+            entry("four", INSERTED, &taps),
+            entries[2].clone(),
+            entries[0].clone(),
+        ];
+        let position = match mode {
+            "top" => OverlayInsertPosition::Top,
+            "above" => OverlayInsertPosition::Above(entries[2].id()),
+            "below" => OverlayInsertPosition::Below(entries[2].id()),
+            _ => unreachable!(),
+        };
+        assert_eq!(overlay.try_rearrange(requested.clone(), position), Ok(true));
+        assert_eq!(frame(&mut runtime), expected);
+        assert_eq!(
+            names
+                .each_ref()
+                .map(|key| runtime.tree().element_with_key(key).unwrap()),
+            original,
+        );
+        let point =
+            runtime.tree().element_bounds(original[0]).unwrap().origin + Offset::new(5., 5.);
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let _ = runtime.handle_input(InputEvent::PointerWithId {
+                pointer: 1,
+                phase,
+                position: point,
+            });
+        }
+        assert_eq!(&*taps.borrow(), &[top_name]);
+        assert_eq!(overlay.try_rearrange(requested, position), Ok(false));
+        assert_eq!(frame(&mut runtime), expected);
     }
 }

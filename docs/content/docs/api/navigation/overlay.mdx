@@ -90,6 +90,9 @@ an already-owned entry without panicking. A rejected insertion does
 not alter either overlay. Use `try_insert_all` with an
 `OverlayInsertPosition` to insert a group in one update. Any ownership,
 duplicate-entry, or anchor error leaves all ownership and ordering unchanged.
+Use `try_rearrange` to move existing entries and optionally insert new ones.
+Its position applies to the unlisted entries as a group, not the supplied
+entries. A relative anchor must already exist and be in the supplied list.
 
 Related: [`Navigator`](/docs/api/navigation/navigator),
 [`Stack`](/docs/api/layout-widgets/stack).

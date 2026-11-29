@@ -9,6 +9,8 @@ a version and date when publishing.
 
 - `Overlay::try_insert_all` inserts an ordered group at the top or
   beside an existing entry without partially applying an invalid group.
+  `Overlay::try_rearrange` can also move mounted entries without replacing
+  their content, placing unlisted entries together at the chosen position.
 
 - A Builder can follow its enclosing focus node with `Focus::is_at` or
   look up the node using `Focus::maybe_of_context`.

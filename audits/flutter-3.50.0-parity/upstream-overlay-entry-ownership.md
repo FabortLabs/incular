@@ -36,3 +36,20 @@ three placements and three native ownership tests passed.
 The originals remain partial: their precise forced builder visitation
 order is not the retained Rust host's contract. Rust can preserve an
 unchanged entry without running its builder again.
+
+## Rearranging mounted entries
+
+Pinned :568, :641 and :715 passed. The native host uses the exact
+initial and requested orders, including the newly attached fifth
+entry. Unmentioned entries stay together in their original order and
+can go above or below a requested anchor, or at the top. The physical
+paint order, all four existing element identities, and pointer result
+survive each reordering. Reapplying the same ordering is a no-op.
+
+The three authored pinned cases confirm the top hit and original
+element identities. The native store releases extra declarations only
+after installing the new list and releasing its borrow; a destructor
+that reads the overlay sees the already-committed order. Two focused
+mounted tests and four native ownership cases passed. As with batch
+insertion, the originals' forced builder traversal is not an asserted
+native contract, so these three registrations remain partial.

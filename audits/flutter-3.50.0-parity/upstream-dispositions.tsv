@@ -5206,3 +5206,6 @@ packages/flutter/test/widgets/overlay_test.dart	1412	OverlayEntry throws if inse
 packages/flutter/test/widgets/overlay_test.dart	379	insertAll top	partial-match	upstream-overlay-entry-ownership.md#atomic-batch-insertion
 packages/flutter/test/widgets/overlay_test.dart	438	insertAll below	partial-match	upstream-overlay-entry-ownership.md#atomic-batch-insertion
 packages/flutter/test/widgets/overlay_test.dart	497	insertAll above	partial-match	upstream-overlay-entry-ownership.md#atomic-batch-insertion
+packages/flutter/test/widgets/overlay_test.dart	568	rearrange	partial-match	upstream-overlay-entry-ownership.md#rearranging-mounted-entries
+packages/flutter/test/widgets/overlay_test.dart	641	rearrange above	partial-match	upstream-overlay-entry-ownership.md#rearranging-mounted-entries
+packages/flutter/test/widgets/overlay_test.dart	715	rearrange below	partial-match	upstream-overlay-entry-ownership.md#rearranging-mounted-entries
