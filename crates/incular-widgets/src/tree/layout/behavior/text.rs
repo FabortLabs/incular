@@ -405,7 +405,13 @@ impl WidgetTree {
                                 .element_for_render(id)
                                 .is_some_and(|element| self.flutter_handwriting_eligible(element))
                     });
-                let paragraphs = paragraph_layout && multiline && max_lines.is_none();
+                let literal_spans = field
+                    .literal_spans
+                    .as_ref()
+                    .filter(|spans| !obscure_text && spans.is_current(controller));
+                let literal_runs = literal_spans.map(|spans| spans.hits.root.flatten(style));
+                let paragraphs =
+                    paragraph_layout && multiline && max_lines.is_none() && literal_runs.is_none();
                 // Flutter `buildTextSpan`: an obscured field shows bullets, so
                 // spell check styling never reaches it.
                 let (spell_revision, spell_runs) = match misspelled_text_style {
@@ -454,6 +460,14 @@ impl WidgetTree {
                                 .layout_with_transient_placeholders(
                                     display, style, options, at, sizes,
                                 );
+                            (layout.metrics, Some(layout), None)
+                        } else if let Some(runs) = literal_runs.as_deref()
+                            && literal_spans.is_some_and(|spans| spans.plain == display)
+                        {
+                            let layout = tree
+                                .text_engine
+                                .get_mut()
+                                .layout_runs_with_options(display, runs, options);
                             (layout.metrics, Some(layout), None)
                         } else if paragraphs {
                             let document = tree

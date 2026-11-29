@@ -1333,6 +1333,23 @@ impl WidgetTree {
         true
     }
 
+    /// Literal display text of a retained editable (Flutter RenderEditable
+    /// plainText). This does not substitute a span's accessibility label.
+    #[must_use]
+    pub fn text_field_plain_text(&self, id: ElementId) -> Option<String> {
+        let node = self.renders.get(self.render_id(id)?.0)?;
+        let RenderKind::TextField(field) = node.object.kind() else {
+            return None;
+        };
+        let obscuring = field.obscure_text.then_some(field.obscuring_character);
+        Some(with_text_field_display(
+            &field.controller,
+            &field.placeholder,
+            obscuring,
+            str::to_owned,
+        ))
+    }
+
     /// The text position under the view point `point` in a field (Flutter's
     /// `RenderEditable.getPositionForPoint`), clamped to the text.
     #[must_use]

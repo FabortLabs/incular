@@ -273,6 +273,35 @@ pub(super) struct RawHitResult {
     blocks_siblings: bool,
 }
 
+fn editable_pointer_annotation<'a>(
+    node: &RenderNode,
+    field: &'a TextFieldRender,
+    local: Offset,
+) -> Option<(&'a Arc<ParagraphMouseSpans>, usize)> {
+    let spans = field.literal_spans.as_ref()?;
+    if !half_open_hit(node.size, local)
+        || field.obscure_text
+        || !spans.is_current(&field.controller)
+    {
+        return None;
+    }
+    let state = node.text_field_state()?;
+    let layout = node.text_layout()?;
+    let scroll = field.scroll_offset(state.scroll_x, state.scroll_y);
+    let top = text_field_content_top(
+        field.multiline,
+        node.size.height,
+        layout.metrics.line_height,
+        field.content_padding,
+    );
+    let content = Offset::new(
+        local.x + scroll.x - field.content_padding.left,
+        local.y + scroll.y - top,
+    );
+    let index = paragraph_pointer_annotation(node, &spans.hits.ranges, content)?;
+    Some((&spans.hits, index))
+}
+
 fn paragraph_pointer_annotation(
     node: &RenderNode,
     ranges: &[ParagraphMouseRange],
@@ -845,11 +874,21 @@ impl WidgetTree {
             precise,
             &mut result,
         );
-        if !result.accepts_hit
-            && let (Some(element), Some(WidgetKind::Text { pointer_spans: Some(ranges), .. })) =
-                (element, kind)
-            && let Some(index) = paragraph_pointer_annotation(node, &ranges.ranges, point - current)
+        let local = point - current;
+        let span_hit = if result.accepts_hit {
+            None
+        } else if let Some(WidgetKind::Text {
+            pointer_spans: Some(ranges),
+            ..
+        }) = kind
         {
+            paragraph_pointer_annotation(node, &ranges.ranges, local).map(|index| (ranges, index))
+        } else if let RenderKind::TextField(field) = node.object.kind() {
+            editable_pointer_annotation(node, field, local)
+        } else {
+            None
+        };
+        if let (Some(element), Some((ranges, index))) = (element, span_hit) {
             result.pointer_spans.push(SpanPointerHit {
                 element,
                 span: MouseSpanTarget { paragraph: ranges.clone(), index },

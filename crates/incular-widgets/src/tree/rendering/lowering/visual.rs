@@ -308,6 +308,7 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
             };
             RenderKind::TextField(Box::new(TextFieldRender {
                 controller: spec.controller.clone(),
+                literal_spans: spec.literal_spans.clone(),
                 desired: spec.size,
                 style,
                 input_font_size,

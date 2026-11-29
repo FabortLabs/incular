@@ -673,6 +673,7 @@ pub(crate) struct HiddenVisibility {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextFieldRender {
     pub(crate) controller: TextEditingController,
+    pub(crate) literal_spans: Option<Arc<EditableLiteralSpans>>,
     pub(crate) desired: Size,
     pub(crate) style: TextStyle,
     pub(crate) input_font_size: Option<f32>,
@@ -1560,6 +1561,21 @@ struct DeferredSingleTap {
     live_tap_buttons: Option<u32>,
     double_tap_owner: ElementId,
     deadline: Instant,
+}
+
+/// Cached source map for a custom editable's literal span tree. Ordinary
+/// fields pay no mapping or run-shaping cost.
+#[derive(Debug, PartialEq)]
+pub(crate) struct EditableLiteralSpans {
+    plain: String,
+    hits: Arc<ParagraphMouseSpans>,
+}
+
+impl EditableLiteralSpans {
+    fn is_current(&self, controller: &TextEditingController) -> bool {
+        controller.preedit().is_none()
+            && controller.with_value(|value| value.text == self.plain)
+    }
 }
 
 #[derive(Debug, PartialEq)]

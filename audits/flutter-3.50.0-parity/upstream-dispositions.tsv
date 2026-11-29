@@ -5478,3 +5478,9 @@ packages/flutter/test/services/platform_views_test.dart	226	dispose Android view
 packages/flutter/test/services/platform_views_test.dart	264	dispose Android view twice	paired-match	upstream-platform-view-layout-and-hover.md#controller-creation-and-focus-listeners-retire-with-the-view
 packages/flutter/test/services/platform_views_test.dart	276	dispose clears focusCallbacks	paired-match	upstream-platform-view-layout-and-hover.md#controller-creation-and-focus-listeners-retire-with-the-view
 packages/flutter/test/services/platform_views_test.dart	335	OnPlatformViewCreated callback	paired-match	upstream-platform-view-layout-and-hover.md#controller-creation-and-focus-listeners-retire-with-the-view
+packages/flutter/test/rendering/editable_test.dart	357	Can read plain text	paired-match	upstream-editable-literal-span-hits.md
+packages/flutter/test/rendering/editable_test.dart	1167	Basic TextSpan Hit testing	paired-match	upstream-editable-literal-span-hits.md
+packages/flutter/test/rendering/editable_test.dart	1294	TextSpan Hit testing with text justification	paired-match	upstream-editable-literal-span-hits.md
+packages/flutter/test/rendering/editable_test.dart	1366	hits correct TextSpan when not scrolled	paired-match	upstream-editable-literal-span-hits.md
+packages/flutter/test/rendering/editable_test.dart	1405	hits correct TextSpan when scrolled vertically	paired-match	upstream-editable-literal-span-hits.md
+packages/flutter/test/rendering/editable_test.dart	1454	hits correct TextSpan when scrolled horizontally	paired-match	upstream-editable-literal-span-hits.md

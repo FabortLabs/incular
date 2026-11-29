@@ -1358,6 +1358,7 @@ impl ToolbarOptions {
 /// re-clamping.
 pub struct EditableText {
     controller: TextEditingController,
+    literal_spans: Option<Arc<super::EditableLiteralSpans>>,
     group_id: crate::TapRegionGroupId,
     focus_node: Option<crate::FocusNode>,
     autofocus: bool,
@@ -1459,6 +1460,7 @@ impl EditableText {
     pub fn new(controller: TextEditingController) -> Self {
         Self {
             controller,
+            literal_spans: None,
             group_id: crate::TapRegionGroupId::text_field(),
             focus_node: None,
             autofocus: false,
@@ -1660,6 +1662,22 @@ impl EditableText {
     #[must_use]
     pub fn drag_start_behavior(mut self, behavior: incular_core::DragStartBehavior) -> Self {
         self.drag_start_behavior = behavior;
+        self
+    }
+
+    /// Styles and hit tests literal text spans over the same committed
+    /// text as this controller. A text edit, preedit, or obscured value
+    /// uses the ordinary editable display rather than stale span ranges.
+    /// Inline widget placeholders are not accepted by this literal API.
+    #[must_use]
+    pub fn literal_text_spans(mut self, span: incular_text::TextSpan) -> Self {
+        let plain = span.plain_text();
+        self.literal_spans = if span.placeholders().is_empty() {
+            paragraph_hit_spans(span)
+                .map(|hits| Arc::new(super::EditableLiteralSpans { plain, hits }))
+        } else {
+            None
+        };
         self
     }
 
@@ -2585,6 +2603,7 @@ impl From<EditableText> for Widget {
             stylus_handwriting_enabled: value.stylus_handwriting_enabled,
             spell_check_suppressed,
             controller: value.controller,
+            literal_spans: value.literal_spans,
             group_id: value.group_id,
             focus_node: value.focus_node,
             autofocus: value.autofocus,
