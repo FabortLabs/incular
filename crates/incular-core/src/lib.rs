@@ -8,6 +8,7 @@ mod change_notifier;
 mod color_swatch;
 pub mod collections;
 pub mod debug_double;
+mod debug_transform;
 pub mod debug_instrumentation;
 pub mod matrix4;
 pub mod debug_print;
@@ -56,6 +57,7 @@ pub use caching_iterable::{CachingCursor, CachingIndexError, CachingIterable};
 pub use change_notifier::{ChangeNotifier, ChangeNotifierSubscription};
 pub use color_swatch::ColorSwatch;
 pub use debug_double::{debug_double_precision, debug_format_double, set_debug_double_precision};
+pub use debug_transform::{TransformProperty, debug_describe_transform};
 pub use debug_instrumentation::{
     debug_instrument_action, debug_instrumentation_enabled, set_debug_instrumentation_enabled,
 };

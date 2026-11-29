@@ -254,6 +254,22 @@ impl DiagnosticValue for f64 {
     }
 }
 
+impl DiagnosticValue for crate::Matrix4 {
+    const TYPE_NAME: &'static str = "Matrix4";
+
+    fn diagnostic_text(&self) -> String {
+        crate::debug_describe_transform(Some(self)).join("\n")
+    }
+
+    fn to_diagnostic_json(&self) -> Value {
+        Value::Null
+    }
+
+    fn has_json_value(&self) -> bool {
+        false
+    }
+}
+
 impl DiagnosticValue for crate::Rect {
     const TYPE_NAME: &'static str = "Rect";
 
@@ -405,6 +421,9 @@ enum Presentation<T> {
     Flag,
     ObjectFlag,
     Message,
+    Transform {
+        format_compact: fn(&T) -> String,
+    },
     Color {
         channels: fn(&T) -> [u8; 4],
     },
@@ -457,6 +476,12 @@ pub struct DiagnosticsProperty<T> {
 }
 
 impl<T: DiagnosticValue> DiagnosticsProperty<T> {
+    /// The label retained independently of presentation.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
     /// Constructs an ordinary scalar property.
     #[must_use]
     pub fn new(name: impl Into<String>, value: Option<T>) -> Self {
@@ -686,6 +711,9 @@ impl<T: DiagnosticValue> DiagnosticsProperty<T> {
             return None;
         }
         match self.presentation {
+            Presentation::Transform { .. } if self.value().is_some() => {
+                Some(self.description_for_layout(true))
+            }
             Presentation::Iterable { is_empty, .. }
                 if self.value().is_some_and(|v| !is_empty(v)) =>
             {
@@ -742,6 +770,9 @@ impl<T: DiagnosticValue> DiagnosticsProperty<T> {
                     values.join("\n")
                 };
             }
+            if compact && let Presentation::Transform { format_compact } = self.presentation {
+                return format_compact(value);
+            }
             let mut text = value.diagnostic_text();
             if compact && matches!(self.presentation, Presentation::String { .. }) {
                 text = text.replace('\n', "\\n");
@@ -797,6 +828,7 @@ impl<T: DiagnosticValue> DiagnosticsProperty<T> {
             Presentation::String { .. } => "StringProperty",
             Presentation::Flag => "FlagProperty",
             Presentation::Message => "MessageProperty",
+            Presentation::Transform { .. } => "TransformProperty",
             Presentation::Color { .. } => "ColorProperty",
             Presentation::Iterable { member_type, .. } => {
                 generated_type = format!("IterableProperty<{member_type}>");
@@ -909,6 +941,7 @@ impl<T: DiagnosticValue> DiagnosticsProperty<T> {
             Presentation::Plain
             | Presentation::ObjectFlag
             | Presentation::Message
+            | Presentation::Transform { .. }
             | Presentation::Enum { .. } => {}
         }
         output
@@ -1111,12 +1144,25 @@ impl DiagnosticsProperty<f64> {
     }
 }
 
+impl DiagnosticsProperty<crate::Matrix4> {
+    /// A transform property that adapts to its parent diagnostic tree layout.
+    #[must_use]
+    pub fn transform(name: impl Into<String>, value: Option<crate::Matrix4>) -> Self {
+        let mut property = Self::new(name, value);
+        property.presentation = Presentation::Transform {
+            format_compact: crate::debug_transform::describe_compact,
+        };
+        property
+    }
+}
+
 impl<T: DiagnosticValue> fmt::Display for DiagnosticsProperty<T> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let description = self.to_description();
+        let transform = matches!(self.presentation, Presentation::Transform { .. });
+        let description = self.description_for_layout(transform && formatter.alternate());
+        let multiline = description.contains('\n')
+            && (transform || matches!(self.presentation, Presentation::Iterable { .. }));
         if self.shows_name() {
-            let multiline = matches!(self.presentation, Presentation::Iterable { .. })
-                && description.contains('\n');
             let separator = match (self.show_separator, multiline) {
                 (true, true) => ":\n",
                 (true, false) => ": ",
@@ -1125,6 +1171,16 @@ impl<T: DiagnosticValue> fmt::Display for DiagnosticsProperty<T> {
             };
             write!(formatter, "{}{separator}", self.name)?;
         }
-        formatter.write_str(&description)
+        if transform && multiline && self.shows_name() {
+            for (i, line) in description.lines().enumerate() {
+                if i != 0 {
+                    formatter.write_str("\n")?;
+                }
+                write!(formatter, "  {line}")?;
+            }
+            Ok(())
+        } else {
+            formatter.write_str(&description)
+        }
     }
 }

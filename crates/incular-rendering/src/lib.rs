@@ -58,4 +58,6 @@ pub use rsuperellipse::rounded_superellipse_contains;
 pub use selection::{SelectionResult, SelectionUtils};
 
 // Double-precision geometry utilities; retained rendering still uses affine transforms.
-pub use incular_core::{CylindricalOrientation, Matrix4, Point64, Rect64};
+pub use incular_core::{
+    CylindricalOrientation, Matrix4, Point64, Rect64, TransformProperty, debug_describe_transform,
+};

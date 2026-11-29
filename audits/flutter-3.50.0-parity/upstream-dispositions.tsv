@@ -5801,3 +5801,5 @@ packages/flutter/test/widgets/nested_scroll_view_test.dart	906	NestedScrollView 
 packages/flutter/test/widgets/nested_scroll_view_test.dart	2790	SliverAppBar.medium collapses in NestedScrollView	scope-excluded	upstream-nested-scope-exclusions.md
 packages/flutter/test/widgets/nested_scroll_view_test.dart	2875	SliverAppBar.large collapses in NestedScrollView	scope-excluded	upstream-nested-scope-exclusions.md
 dev/integration_tests/widget_preview_scaffold/test/dtd_services_test.dart	122	'can set and retreive values from $PersistentPreferences'	partial-match	upstream-preview-preferences.md
+packages/flutter/test/rendering/debug_test.dart	15	Describe transform control test	paired-match	upstream-render-transform-diagnostics.md
+packages/flutter/test/rendering/debug_test.dart	26	transform property test	paired-match	upstream-render-transform-diagnostics.md
