@@ -4784,6 +4784,11 @@ impl WidgetTree {
         let signal = crate::raw_input::PointerSignalResolver::begin();
         let signaled = self.dispatch_pointer_signal(event);
         let claim = signal.finish();
+        if matches!(routing, WheelRouting::Signal(_))
+            && self.dragging_explicit_scrollbar_covers_wheel(point)
+        {
+            return (true, signaled);
+        }
         let delta = if matches!(routing, WheelRouting::Distance { flip_axes: true }) {
             Offset::new(delta.y, delta.x)
         } else {

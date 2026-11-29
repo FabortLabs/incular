@@ -91,6 +91,25 @@ impl WidgetTree {
         found
     }
 
+    /// During a native thumb drag the foreground painter still covers
+    /// the track, but declines wheel input there. The covered viewport
+    /// cannot claim that signal. Elsewhere it remains wheel-scrollable.
+    pub(super) fn dragging_explicit_scrollbar_covers_wheel(&self, point: Offset) -> bool {
+        if cfg!(target_arch = "wasm32") {
+            return false;
+        }
+        let Some(ExplicitScrollbarPress::Thumb(render)) = self.input.explicit_scrollbar_press
+        else {
+            return false;
+        };
+        let hit = self.pointer_hit_test(point);
+        self.explicit_scrollbar_on_path(point, &hit, |bar, size, local| {
+            (bar.style().interactive && bar.geometry(size).track_contains(local))
+                .then(|| bar.has_current_thumb_drag())
+        })
+        .is_some_and(|(id, _, dragging)| id == render && dragging)
+    }
+
     /// Resolves an overlay cursor for a physical mouse. The runtime
     /// supplies whether this mouse owns the existing primary thumb press.
     #[doc(hidden)]

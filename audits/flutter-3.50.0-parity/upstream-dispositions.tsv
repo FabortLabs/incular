@@ -5710,3 +5710,5 @@ packages/flutter/test/widgets/scrollbar_test.dart	2134	Do not crash when resize 
 packages/flutter/test/widgets/scrollbar_test.dart	3467	Scrollbar gestures disabled when maxScrollExtent == minScrollExtent	paired-match	upstream-raw-scrollbar-live-positions.md
 packages/flutter/test/widgets/scrollbar_test.dart	3506	Scrollbar gestures enabled when maxScrollExtent > minScrollExtent by any amount	paired-match	upstream-raw-scrollbar-live-positions.md
 packages/flutter/test/widgets/scrollbar_test.dart	3690	RawScrollbar does not assert when dynamically assigning controller with thumbVisibility true	paired-match	upstream-raw-scrollbar-live-positions.md
+packages/flutter/test/widgets/scrollbar_test.dart	1454	Simultaneous dragging and pointer scrolling does not cause a crash	paired-match	upstream-raw-scrollbar-wheel.md
+packages/flutter/test/widgets/scrollbar_test.dart	2840	The bar supports mouse wheel event	paired-match	upstream-raw-scrollbar-wheel.md

@@ -1079,6 +1079,10 @@ impl RawScrollbar {
         self.drag.is_some()
     }
 
+    pub(crate) fn has_current_thumb_drag(&self) -> bool {
+        self.drag.as_ref().is_some_and(|drag| drag.activity.is_current())
+    }
+
     /// Maps a track coordinate directly into a logical offset.
     ///
     /// One-shot programmatic move like a track click: unbracketed by

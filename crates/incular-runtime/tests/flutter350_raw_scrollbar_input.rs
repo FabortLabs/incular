@@ -84,6 +84,16 @@ impl Scene {
     fn touch(&mut self, ms: u64, phase: PointerPhase, y: f32) {
         self.pointer(ms, phase, PointerDeviceKind::Touch, 797., y);
     }
+
+    fn wheel(&mut self, ms: u64, x: f32, y: f32, dy: f32) {
+        let _ = self.runtime.handle_input_at(
+            InputEvent::ScrollAt {
+                position: Offset::new(x, y),
+                delta: Offset::new(0., dy),
+            },
+            self.at + Duration::from_millis(ms),
+        );
+    }
 }
 
 fn thumb(list: &DisplayList) -> Option<Rect> {
@@ -935,4 +945,54 @@ fn even_a_subpixel_scroll_range_remains_interactive() {
     assert_eq!(scene.controller.offset(), 0.125);
     scene.touch(330, PointerPhase::Up, 150.25);
     assert!(scene.controller.current_activity_id().is_none());
+}
+
+#[test]
+fn the_mouse_wheel_scrolls_over_both_the_idle_scrollbar_and_the_content() {
+    use incular_config::TargetPlatform;
+
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Ios,
+        TargetPlatform::Linux,
+        TargetPlatform::MacOs,
+        TargetPlatform::Windows,
+    ] {
+        let controller = ScrollController::new();
+        let widget =
+            SingleChildScrollView::new(Widget::box_(Size::new(800., 1200.), Color::WHITE))
+                .controller(controller.clone());
+        let mut scene = scroll_position_scene(controller.clone(), widget, platform);
+        assert_eq!(thumb(&scene.frame(300)), Some(rect(0., 300.)));
+        scene.wheel(310, 798., 15., 30.);
+        assert_eq!(controller.offset(), 30., "{platform:?}");
+        assert_eq!(thumb(&scene.frame(310)), Some(rect(15., 300.)));
+        scene.wheel(320, 198., 15., 70.);
+        assert_eq!(controller.offset(), 100., "{platform:?}");
+        assert_eq!(thumb(&scene.frame(320)), Some(rect(50., 300.)));
+    }
+}
+
+#[test]
+fn a_held_thumb_ignores_wheel_on_it_but_allows_wheel_over_content() {
+    let mut scene = Scene::new(4000., true);
+    assert_eq!(thumb(&scene.frame(300)), Some(rect(0., 90.)));
+    scene.touch(310, PointerPhase::Down, 45.);
+    scene.frame(570);
+    scene.touch(580, PointerPhase::Move, 55.);
+    assert_eq!(thumb(&scene.frame(580)), Some(rect(10., 90.)));
+    let held = scene.controller.offset();
+    assert!(held > 10.);
+
+    scene.wheel(590, 798., 15., 20.);
+    assert_eq!(scene.controller.offset(), held, "the native held thumb owns the edge");
+    assert_eq!(thumb(&scene.frame(590)), Some(rect(10., 90.)));
+
+    scene.wheel(600, 400., 300., -90.);
+    assert_eq!(scene.controller.offset(), 0., "wheel over the content is independent");
+    assert_eq!(thumb(&scene.frame(600)), Some(rect(0., 90.)));
+    scene.touch(610, PointerPhase::Up, 55.);
+    assert_eq!(thumb(&scene.frame(620)), Some(rect(0., 90.)));
+    assert_eq!(scene.controller.offset(), 0.);
 }
