@@ -5174,3 +5174,6 @@ packages/flutter/test/widgets/overlay_portal_test.dart	1197	OverlayPortal child 
 packages/flutter/test/widgets/overlay_portal_test.dart	2914	show bringsToTop	paired-match	upstream-overlay-portal-controller.md
 packages/flutter/test/widgets/overlay_portal_test.dart	2973	Paint order does not change after global key reparenting	paired-match	upstream-overlay-portal-controller.md
 packages/flutter/test/widgets/overlay_portal_test.dart	3476	OverlayPortal does not crash at zero area	paired-match	upstream-overlay-portal-controller.md
+packages/flutter/test/widgets/overlay_portal_test.dart	581	Throws when the same controller is attached to multiple OverlayPortal	paired-match	upstream-overlay-portal-controller.md
+packages/flutter/test/widgets/overlay_portal_test.dart	1899	Reactivation maintains portal state	paired-match	upstream-overlay-portal-controller.md
+packages/flutter/test/widgets/overlay_portal_test.dart	1955	attachTarget is restored after reparenting	partial-match	upstream-overlay-portal-controller.md

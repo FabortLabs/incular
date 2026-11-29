@@ -634,6 +634,8 @@ pub(crate) struct TransientPortalMarker {
     pub show: bool,
     /// Chronological show order of controller-managed siblings.
     pub show_order: Option<u64>,
+    /// Identity of the controller retained by the surrounding builder.
+    pub controller_identity: Option<usize>,
     pub anchor_child_index: usize,
     pub popup_child_index: usize,
     /// Set for an overlay built from its layout info: it fills the overlay

@@ -312,10 +312,36 @@ impl WidgetTree {
         true
     }
 
+    fn validate_overlay_portal_controllers(&self) -> Result<(), TreeError> {
+        let mut owners = None;
+        for &id in &self.tracked.transient_portals {
+            let controller = self.elements.get(id.0).and_then(|element| {
+                element
+                    .environment_override
+                    .as_ref()?
+                    .value
+                    .downcast_ref::<TransientPortalMarker>()?
+                    .controller_identity
+            });
+            if let Some(controller) = controller
+                && let Some(owner) = owners
+                    .get_or_insert_with(HashMap::new)
+                    .insert(controller, id)
+            {
+                return Err(TreeError::DuplicateOverlayPortalController {
+                    owner,
+                    attempted: id,
+                });
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn resolve_transient_placements(
         &mut self,
         constraints: Constraints,
     ) -> Result<(), TreeError> {
+        self.validate_overlay_portal_controllers()?;
         let entries = self.transient_portal_entries();
         let active = entries.iter().map(|entry| entry.0).collect::<HashSet<_>>();
         self.transient_placements

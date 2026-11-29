@@ -285,6 +285,14 @@ pub enum TreeError {
     /// reports the same as a duplicate `GlobalKey` in the widget tree.
     #[error("duplicate global key {key:?} in one build")]
     DuplicateGlobalKey { key: Key },
+    /// One controller cannot drive two mounted overlay portals in a view.
+    #[error(
+        "Failed to attach OverlayPortalController at {attempted:?}. It is already attached to {owner:?}."
+    )]
+    DuplicateOverlayPortalController {
+        owner: ElementId,
+        attempted: ElementId,
+    },
     /// A second live viewport attempted to attach a scroll controller
     /// that already drives another viewport. One offset/extent record
     /// cannot silently stand for unrelated viewports: the owner keeps its

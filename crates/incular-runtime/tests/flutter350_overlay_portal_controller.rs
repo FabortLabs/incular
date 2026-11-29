@@ -230,3 +230,68 @@ fn controller_order_and_popup_survive_a_live_global_key_reparent() {
     assert!(runtime.tree().element_with_key(&popup).is_none());
     assert_eq!(runtime.transient_surfaces().len(), 1);
 }
+
+#[test]
+fn duplicate_live_controller_owners_are_rejected_even_while_hidden() {
+    use incular_widgets::internal::TreeError;
+
+    let controller = OverlayPortalController::new();
+    let portal = || {
+        OverlayPortal::new(SizedBox::square(10.))
+            .controller(controller.clone())
+            .overlay_child(SizedBox::square(20.))
+    };
+    let mut runtime = Runtime::new(Column::new([portal(), portal()]).into()).unwrap();
+    let bounds = Constraints::tight(Size::new(200., 100.));
+    let error = runtime
+        .run_frame(bounds)
+        .err()
+        .expect("duplicate live controllers are invalid");
+    let message = error.to_string();
+    assert!(matches!(error,
+        TreeError::DuplicateOverlayPortalController { owner, attempted } if owner != attempted
+    ));
+    let (attach, owned) = (
+        message.find("Failed to attach").unwrap(),
+        message.find("It is already attached to").unwrap(),
+    );
+    assert!(attach < owned);
+}
+
+#[test]
+fn show_pending_before_global_reparent_remains_attached_to_the_new_location() {
+    use incular_widgets::GlobalKey;
+
+    let controller = OverlayPortalController::new();
+    let portal = Widget::from(
+        OverlayPortal::new(Widget::from(SizedBox::square(12.)).with_key("shifted anchor"))
+            .controller(controller.clone())
+            .overlay_child(Widget::box_(Size::new(40., 30.), FIRST).with_key("shifted popup")),
+    )
+    .with_key(GlobalKey::new());
+    let scene = |moved| {
+        Widget::from(Column::new([if moved {
+            SizedBox::new().child(portal.clone()).into()
+        } else {
+            portal.clone()
+        }]))
+    };
+    let mut runtime = Runtime::new(scene(false)).unwrap();
+    let bounds = Size::new(200., 200.);
+    assert!(order(&frame(&mut runtime, bounds)).is_empty());
+    let root = runtime.tree().root().unwrap();
+    let anchor = Key::from("shifted anchor");
+    let old_anchor = runtime.tree().element_with_key(&anchor).unwrap();
+    controller.show();
+    runtime.schedule_update(root, scene(true)).unwrap();
+    assert_eq!(order(&frame(&mut runtime, bounds)), [FIRST]);
+    assert!(controller.is_showing());
+    assert_eq!(runtime.tree().element_with_key(&anchor), Some(old_anchor));
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&Key::from("shifted popup"))
+            .is_some()
+    );
+    assert_eq!(runtime.transient_surfaces().len(), 1);
+}

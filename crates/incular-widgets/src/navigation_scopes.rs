@@ -253,19 +253,19 @@ fn anchor_wrapper(child: Widget) -> Widget {
 impl From<OverlayPortal> for Widget {
     fn from(mut value: OverlayPortal) -> Self {
         let Some(controller) = value.controller.take() else {
-            return OverlayPortal::build(value, None);
+            return OverlayPortal::build(value, None, None);
         };
         Widget::stateful_builder(controller.0.revision.clone(), move |_| {
             let order = controller.0.order.get();
             let mut value = value.clone();
             value.show_overlay = order.is_some();
-            OverlayPortal::build(value, order)
+            OverlayPortal::build(value, order, Some(Rc::as_ptr(&controller.0).addr()))
         })
     }
 }
 
 impl OverlayPortal {
-    fn build(value: Self, show_order: Option<u64>) -> Widget {
+    fn build(value: Self, show_order: Option<u64>, controller_identity: Option<usize>) -> Widget {
         let popup = value
             .overlay_child
             .clone()
@@ -315,6 +315,7 @@ impl OverlayPortal {
                 tooltip_timer: value.tooltip_timer,
                 show: true,
                 show_order,
+                controller_identity,
                 anchor_child_index,
                 popup_child_index,
                 layout_slot: value.layout_slot,
@@ -346,6 +347,7 @@ impl OverlayPortal {
                 tooltip_timer: value.tooltip_timer,
                 show: false,
                 show_order: None,
+                controller_identity,
                 anchor_child_index: 0,
                 popup_child_index: 0,
                 layout_slot: None,

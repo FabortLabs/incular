@@ -30,3 +30,19 @@ new runtime tests and the partition/overlay-layout controls passed.
 The older tooltip lifecycle suite reports 19 passes and the same
 three baseline failures at `a0c101a` (builder call count, placement,
 and hover-entry timing); those assertions were not changed.
+
+## Exclusive controller ownership
+
+Pinned :581 checks that attaching a controller to a second portal
+reports both the failed attachment and the existing owner. Incular
+now rejects two retained declarations for one controller in the same
+view even when neither has shown its popup. The mount error identifies
+the original and attempted portal anchors.
+
+Pinned :1899 queues show before a global-key relocation. The matching
+mounted regression confirms the old anchor survives the relocation,
+the controller remains showing, and exactly one popup is painted.
+All seven focused native tests passed. The three pinned originals
+(:581, :1899, :1955) passed. :1955 remains partial: Incular verifies
+reparenting and the resulting active popup within one view, not
+attachment transfer between two distinct overlay hosts.
