@@ -142,6 +142,7 @@ impl std::error::Error for FlutterError {}
 pub struct FlutterErrorDetails {
     message: String,
     is_assertion: bool,
+    silent: bool,
     stack: Option<String>,
     library: Option<String>,
     context: Option<ErrorDescription>,
@@ -154,6 +155,7 @@ impl FlutterErrorDetails {
         Self {
             message: message.into(),
             is_assertion: false,
+            silent: false,
             stack: None,
             library: None,
             context: None,
@@ -166,7 +168,7 @@ impl FlutterErrorDetails {
     pub fn assertion(message: impl fmt::Display) -> Self {
         Self {
             is_assertion: true,
-            ..Self::new(format!("Assertion failed: {message}"))
+            ..Self::new(format!("Assertion failed: \"{message}\""))
         }
     }
 
@@ -176,6 +178,25 @@ impl FlutterErrorDetails {
     pub fn stack(mut self, stack: impl Into<String>) -> Self {
         self.stack = Some(stack.into());
         self
+    }
+
+    /// Suppresses ordinary console reports outside debug builds.
+    #[must_use]
+    pub fn silent(mut self, silent: bool) -> Self {
+        self.silent = silent;
+        self
+    }
+
+    /// The first line used when a full report has already been printed.
+    #[must_use]
+    pub fn summary(&self) -> ErrorDiagnostic {
+        let first = self
+            .message
+            .split('\n')
+            .next()
+            .unwrap_or_default()
+            .trim_start();
+        ErrorDiagnostic::new(first, DiagnosticLevel::Summary)
     }
 
     #[must_use]
@@ -247,7 +268,7 @@ impl FlutterErrorDetails {
             let trace = DiagnosticStack::default().format_diagnostic_block(
                 "When the exception was thrown, this was the stack",
                 Some(stack),
-                true,
+                !stack.trim().is_empty(),
             );
             properties.push(
                 DiagnosticsNode::new(trace.trim_end(), "DiagnosticsStackTrace")
@@ -296,5 +317,62 @@ impl fmt::Display for FlutterErrorDetails {
         } else {
             formatter.write_str(&self.message)
         }
+    }
+}
+
+/// Stateful console policy: report the first failure in full and summarize
+/// subsequent failures. Hosts can keep this with their diagnostic sink.
+#[derive(Debug, Default)]
+pub struct FlutterErrorConsole {
+    error_count: u64,
+}
+
+impl FlutterErrorConsole {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self { error_count: 0 }
+    }
+
+    pub fn reset_error_count(&mut self) {
+        self.error_count = 0;
+    }
+
+    /// Emits one report to the supplied sink. Returns false when a silent
+    /// error was suppressed. A forced report always takes the full path.
+    pub fn dump_error(
+        &mut self,
+        details: &FlutterErrorDetails,
+        force_report: bool,
+        mut emit: impl FnMut(&str),
+    ) -> bool {
+        if details.silent && !cfg!(debug_assertions) && !force_report {
+            return false;
+        }
+        if self.error_count == 0 || force_report {
+            if cfg!(debug_assertions) {
+                let report = details.to_diagnostics_node().to_string_deep_with_widths(
+                    DiagnosticLevel::Info,
+                    100,
+                    100,
+                );
+                emit(report.trim_end());
+            } else if let Some(stack) = &details.stack {
+                DiagnosticStack::default().debug_print_stack(
+                    stack,
+                    Some(&details.message),
+                    Some(100),
+                    &mut emit,
+                );
+            } else {
+                emit(&details.message);
+            }
+        } else {
+            emit(&format!(
+                "Another exception was thrown: {}",
+                details.summary()
+            ));
+        }
+        self.error_count = self.error_count.saturating_add(1);
+        true
     }
 }

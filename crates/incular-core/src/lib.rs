@@ -72,7 +72,9 @@ pub use diagnostic_tree::{
 pub use debug_timeline::{AggregatedTimedBlock, AggregatedTimings, DebugTimeline, DebugTimelineError, TimedBlock};
 pub use context::{BuildContext, ConsumerId, ContextGuard, DependencySnapshot};
 pub use float_color::{ColorSpace, FloatColor};
-pub use framework_errors::{ErrorDescription, ErrorDiagnostic, FlutterError, FlutterErrorDetails};
+pub use framework_errors::{
+    ErrorDescription, ErrorDiagnostic, FlutterError, FlutterErrorConsole, FlutterErrorDetails,
+};
 pub use geometry::{
     ChangeImpact, Color, DirtyFlags, HslColor, HsvColor, Invalidation, Lerp, Offset, Rect, Size,
     Transform, finite_non_negative, finite_or_zero,

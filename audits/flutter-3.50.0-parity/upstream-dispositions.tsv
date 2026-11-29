@@ -5563,3 +5563,7 @@ packages/flutter/test/foundation/assertions_test.dart	109	FlutterErrorDetails.to
 packages/flutter/test/foundation/assertions_test.dart	123	FlutterError default constructor	paired-match	upstream-foundation-error-details.md
 packages/flutter/test/foundation/assertions_test.dart	341	Identifies user fault	paired-match	upstream-foundation-error-details.md#assertion-stack-attribution
 packages/flutter/test/foundation/assertions_test.dart	372	Identifies our fault	partial-match	upstream-foundation-error-details.md#assertion-stack-attribution
+packages/flutter/test/foundation/error_reporting_test.dart	178	Error reporting - NoSuchMethodError	reference-ran-incular-open	upstream-foundation-error-details.md#console-reports
+packages/flutter/test/foundation/error_reporting_test.dart	205	Error reporting - NoSuchMethodError	paired-match	upstream-foundation-error-details.md#console-reports
+packages/flutter/test/foundation/error_reporting_test.dart	225	Error reporting - empty stack	paired-match	upstream-foundation-error-details.md#console-reports
+packages/flutter/test/foundation/error_reporting_test.dart	245	Stack traces are not truncated	paired-match	upstream-foundation-error-details.md#console-reports

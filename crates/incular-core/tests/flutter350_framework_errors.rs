@@ -129,8 +129,9 @@ fn an_application_frame_after_one_framework_frame_does_not_add_a_framework_hint(
     assert_eq!(items[3].to_json(Default::default(), &())["value"], stack);
     let formatted = details.to_string();
     assert!(
-        formatted
-            .contains("\nThe following assertion was thrown:\nAssertion failed: Test assertion\n")
+        formatted.contains(
+            "\nThe following assertion was thrown:\nAssertion failed: \"Test assertion\"\n"
+        )
     );
     assert!(formatted.contains("When the exception was thrown, this was the stack:\n"));
     assert!(formatted.contains("_MyHomePageState.build"));
