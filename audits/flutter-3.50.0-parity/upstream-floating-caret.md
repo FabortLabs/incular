@@ -213,3 +213,21 @@ separate native regression changes view scale from 3× to 2× and back
 without changing the editor's size or focus; both paint and reported
 geometry follow. This change does not assert equivalence for the
 uncompared cursor goldens or non-Apple fractional pixel snapping.
+
+## Focus handoff during a reset: observed behavior difference
+
+The authored `editor_floating_caret_focus_handoff_test.dart` probe keeps
+both editors mounted. At 60 ms, editor B has primary focus and owns the
+platform editing connection. At 126 ms, Flutter's reset on editor A
+changes its collapsed selection from offset 0 to 4, sends a force-press
+callback, takes primary focus back, and replaces and shows the platform
+keyboard for A. If A instead has an extended range, its range and B's
+focus and client are preserved.
+
+The matching native timeline verifies that Incular's existing cancellation
+keeps the new editor focused in both cases, with the old selection
+untouched and no late callback, floating paint, client replacement, or
+keyboard show. This difference is preserved to avoid a stale animation
+stealing input from a newly focused editor. The two pinned authored
+variants and the native regression pass; this is not counted as parity
+for an original registration.
