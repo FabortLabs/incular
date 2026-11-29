@@ -5759,3 +5759,4 @@ packages/flutter/test/widgets/nested_scroll_view_test.dart	3002	NestedScrollView
 packages/flutter/test/widgets/nested_scroll_view_test.dart	3577	NestedScrollView does not crash at zero area	paired-match	upstream-nested-scroll-boundaries.md#zero-size-viewport
 packages/flutter/test/widgets/nested_scroll_view_test.dart	3260	when headerSliverBuilder is empty	paired-match	upstream-nested-scroll-boundaries.md#empty-and-zero-height-headers
 packages/flutter/test/widgets/nested_scroll_view_test.dart	3276	when headerSliverBuilder extent is 0	paired-match	upstream-nested-scroll-boundaries.md#empty-and-zero-height-headers
+packages/flutter/test/widgets/nested_scroll_view_test.dart	92	ScrollDirection test	paired-match	upstream-nested-scroll-wheel.md#shared-direction

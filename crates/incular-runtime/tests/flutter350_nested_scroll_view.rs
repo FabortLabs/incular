@@ -1067,3 +1067,69 @@ fn empty_and_zero_extent_headers_let_only_a_long_body_drag() {
         }
     }
 }
+
+#[test]
+fn nested_user_direction_bubbles_from_the_body_until_a_fling_or_drag_stops() {
+    use incular_config::EdgeInsets;
+    use incular_scroll::ScrollNotificationType::UserScroll;
+    use incular_widgets::NotificationListener;
+    use std::{cell::RefCell, rc::Rc};
+
+    let outer = ScrollController::new();
+    let inner = ScrollController::new();
+    let directions = Rc::new(RefCell::new(Vec::new()));
+    let row_key = |i| Key::Value(20_000 + i as u64);
+    let body = ListView::builder(30, move |i| {
+        Widget::box_(Size::new(780., 50.), Color::BLACK).with_key(row_key(i))
+    })
+    .padding(EdgeInsets::all(8.))
+    .item_extent(50.)
+    .controller(inner.clone());
+    let listener = NotificationListener::new(tree(&outer, body.into(), 250., None))
+        .on_notification({
+            let directions = directions.clone();
+            move |notification| {
+                if notification.kind != UserScroll {
+                    return false;
+                }
+                if notification.depth == 1 {
+                    directions.borrow_mut().push(if notification.delta == 0. {
+                        0
+                    } else if notification.delta > 0. {
+                        1
+                    } else {
+                        -1
+                    });
+                }
+                true
+            }
+        });
+    let mut scene = BounceScene {
+        runtime: Runtime::new(listener.into()).unwrap(),
+        outer,
+        inner,
+        start: Instant::now(),
+    };
+    scene.frame(0);
+    let first = scene.bounds(&row_key(3)).unwrap();
+    let first_y = first.origin.y + first.size.height / 2.;
+    let released = scene.fling(scene.start + Duration::from_millis(10), first_y, -250., 10_000.);
+    assert_eq!(*directions.borrow(), [1]);
+    for frame in 0..=180 {
+        scene.frame_at(released + Duration::from_millis(frame * 16));
+        if !scene.inner.is_scrolling() && !scene.outer.is_scrolling() {
+            break;
+        }
+    }
+    assert_eq!(*directions.borrow(), [1, 0]);
+
+    directions.borrow_mut().clear();
+    let last = scene.bounds(&row_key(29)).unwrap();
+    let last_y = last.origin.y + last.size.height / 2.;
+    assert!((0. .. SIZE.height).contains(&last_y));
+    scene.touch(3_000, PointerPhase::Down, last_y);
+    scene.touch(3_016, PointerPhase::Move, last_y + 20.);
+    scene.touch(3_516, PointerPhase::Up, last_y + 20.);
+    scene.frame(3_516);
+    assert_eq!(*directions.borrow(), [-1, 0]);
+}

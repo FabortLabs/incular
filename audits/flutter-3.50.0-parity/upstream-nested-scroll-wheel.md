@@ -28,3 +28,9 @@ drag and only the shared coordinator moves the outer position.
 The mounted regression samples direction inside the position callback
 and verifies the outer controller reports idle after the final wheel
 sample. The native test failed on the first drag before the fix.
+
+The original depth-filtered :92 also passed. A real high-velocity
+gesture from item 3 sends reverse once and idle after settling at
+the bottom. A subsequent 20 px drag from item 29 sends forward once
+and idle when released. Only notifications from the inner viewport
+at depth one are recorded; the outer source does not duplicate them.
