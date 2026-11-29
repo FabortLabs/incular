@@ -72,16 +72,79 @@ fn cubic_matrix(px: vec2<f32>) -> vec4<f32> {
 // A decal filter samples transparent texels beyond the captured source.
 // The hardware sampler clamps those taps to the edge texel instead. Near
 // the edge, scale its contribution by the bilinear in-image tap weight.
-fn matrix_decal_bilinear(px: vec2<f32>) -> vec4<f32> {
+fn matrix_decal_at_level(
+  uv: vec2<f32>,
+  level: f32,
+  size: vec2<f32>,
+  filtered_axes: vec2<bool>,
+) -> vec4<f32> {
+  let px = uv * size;
   let left = clamp(px + vec2<f32>(0.5), vec2<f32>(0.), vec2<f32>(1.));
-  let right = clamp(params.source_size + vec2<f32>(0.5) - px, vec2<f32>(0.), vec2<f32>(1.));
-  let coverage = left.x * left.y * right.x * right.y;
-  if (coverage == 0.) {
+  let right = clamp(size + vec2<f32>(0.5) - px, vec2<f32>(0.), vec2<f32>(1.));
+  let inside = uv >= vec2<f32>(0.) & uv < vec2<f32>(1.);
+  var decal = left * right;
+  if (level > 0.) {
+    // A coarse mip footprint can extend coverage outward, but it must
+    // not erase opaque source pixels whose base taps are fully inside.
+    let base = uv * params.source_size;
+    let base_left = clamp(base + vec2<f32>(0.5), vec2<f32>(0.), vec2<f32>(1.));
+    let base_right = clamp(params.source_size + vec2<f32>(0.5) - base, vec2<f32>(0.), vec2<f32>(1.));
+    decal = max(decal, base_left * base_right);
+  }
+  // On an unscaled axis the mip footprint must not fade the retained
+  // first or last source row. Its original capture extent still clips.
+  let coverage = select(select(vec2<f32>(0.), vec2<f32>(1.), inside), decal, filtered_axes);
+  if (coverage.x * coverage.y == 0.) {
     return vec4<f32>(0.);
   }
-  return textureSampleLevel(source, source_sampler, px / params.source_size, 0.) * coverage;
+  return textureSampleLevel(source, source_sampler, uv, level) * (coverage.x * coverage.y);
 }
 
+fn matrix_decal_bilinear(px: vec2<f32>) -> vec4<f32> {
+  return matrix_decal_at_level(px / params.source_size, 0., params.source_size, vec2<bool>(true));
+}
+
+fn matrix_decal_mipmap(px: vec2<f32>, level: f32) -> vec4<f32> {
+  if (level == 0.) {
+    return matrix_decal_bilinear(px);
+  }
+  let uv = px / params.source_size;
+  let high = ceil(level);
+  let high_size = vec2<f32>(textureDimensions(source, u32(high)));
+  let jacobian = params.weights[0];
+  let filtered_axes = vec2<f32>(
+    length(jacobian.xz),
+    length(jacobian.yw),
+  ) > vec2<f32>(1.00001);
+  let tap = uv * high_size;
+  let half_texel = vec2<f32>(0.5);
+  if (all(tap >= half_texel) && all(tap <= high_size - half_texel)) {
+    // Neither level has an out-of-image tap: one hardware trilinear read.
+    return textureSampleLevel(source, source_sampler, uv, level);
+  }
+  let high_color = matrix_decal_at_level(uv, high, high_size, filtered_axes);
+  if (level == high) {
+    return high_color;
+  }
+  let low = floor(level);
+  let low_size = vec2<f32>(textureDimensions(source, u32(low)));
+  let low_color = matrix_decal_at_level(
+    uv, low, low_size, select(filtered_axes, vec2<bool>(true), low == 0.),
+  );
+  return mix(low_color, high_color, level - low);
+}
+
+// One-dimensional kernel for a level that has an odd dimension. The
+// neighboring output centers retain their original two-texel stride.
+fn matrix_mip_tap(extent: u32, index: u32) -> f32 {
+  if (extent <= 1u) {
+    return select(0., 1., index == 0u);
+  }
+  if (extent % 2u == 0u) {
+    return select(0., 0.5, index < 2u);
+  }
+  return select(0.25, 0.5, index == 1u);
+}
 @fragment fn fs_main(input: Out) -> @location(0) vec4<f32> {
   if (params.mode == 5u) {
     // A bounded blur masks the pre-filter copy of the backdrop, not the
@@ -149,6 +212,25 @@ fn matrix_decal_bilinear(px: vec2<f32>) -> vec4<f32> {
     }
     return sum / ((end.x - start.x) * (end.y - start.y));
   }
+  if (params.mode == 9u) {
+    let size = vec2<u32>(params.source_size);
+    let start = vec2<u32>(floor(input.uv * params.output_size)) * 2u;
+    var sum = vec4<f32>(0.);
+    for (var y = 0u; y < 3u; y += 1u) {
+      let wy = matrix_mip_tap(size.y, y);
+      if (wy == 0.) {
+        continue;
+      }
+      for (var x = 0u; x < 3u; x += 1u) {
+        let wx = matrix_mip_tap(size.x, x);
+        if (wx > 0.) {
+          let p = vec2<i32>(start + vec2<u32>(x, y));
+          sum += textureLoad(source, p, 0) * wx * wy;
+        }
+      }
+    }
+    return sum;
+  }
   // UV already addresses output pixel centers. Keep source coordinates in
   // that convention so upsampling retains coverage at the first texel.
   var px = input.uv * params.output_size * params.direction - params.source_origin;
@@ -168,10 +250,10 @@ fn matrix_decal_bilinear(px: vec2<f32>) -> vec4<f32> {
     }
   }
   let level = select(0., params.weights[1].z, params.mode == 6u);
-  // Minifying mip filters retain their existing finite surface policy.
-  // Apply decal reconstruction to ordinary bilinear samples, including
-  // Medium when it does not activate the mip chain.
-  if (params.sampling_mode == 0u && level == 0. && (params.mode == 2u || params.mode == 6u)) {
+  if (params.sampling_mode == 0u && params.mode == 6u) {
+    return matrix_decal_mipmap(px, level);
+  }
+  if (params.sampling_mode == 0u && params.mode == 2u) {
     return matrix_decal_bilinear(px);
   }
   if (params.sampling_mode == 0u &&

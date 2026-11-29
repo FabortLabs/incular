@@ -239,3 +239,97 @@ fn medium_minification_keeps_axis_aligned_solid_edges_opaque() {
         }
     }
 }
+
+#[test]
+fn half_scale_odd_capture_preserves_the_pinned_origin_and_edge_footprint() {
+    use incular_core::Rect;
+    use incular_rendering::{DisplayList, PaintCommand};
+    use incular_widgets::{Clip, CustomPaint, Positioned, Stack};
+
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = match io.block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for matrix crop readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let rect = |x, y, w, h| Rect::from_origin_size(Offset::new(x, y), Size::new(w, h));
+    for (extension, expected) in [
+        (
+            None,
+            [
+                [255, 255, 255, 255, 0, 0, 0],
+                [255, 255, 255, 255, 0, 0, 0],
+                [0; 7],
+            ],
+        ),
+        (
+            Some(rect(31., -3., 2., 1.)),
+            [
+                [235, 255, 255, 255, 0, 0, 0],
+                [221, 238, 238, 238, 0, 0, 0],
+                [41, 48, 48, 48, 0, 0, 0],
+            ],
+        ),
+        (
+            Some(rect(31., 9., 2., 1.)),
+            [
+                [255, 255, 255, 255, 0, 0, 0],
+                [238, 238, 238, 238, 57, 0, 0],
+                [48, 48, 48, 48, 56, 0, 0],
+            ],
+        ),
+        (
+            Some(rect(-3., 0., 1., 1.)),
+            [
+                [255, 255, 255, 255, 0, 0, 0],
+                [255, 255, 255, 255, 0, 0, 0],
+                [0; 7],
+            ],
+        ),
+    ] {
+        let mut list = DisplayList::new();
+        list.push(PaintCommand::Rect {
+            rect: rect(0., 0., 32., 8.),
+            color: Color::rgba(0, 0, 255, 255),
+        });
+        if let Some(extra) = extension {
+            list.push(PaintCommand::Rect {
+                rect: extra,
+                color: Color::rgba(255, 0, 0, 255),
+            });
+        }
+        let source = CustomPaint::new(Size::new(32., 8.), list);
+        let filtered = ImageFiltered::new(ImageFilter::matrix(Affine::scale(0.5)), source).unwrap();
+        let root = Stack::new([Positioned::new(filtered)
+            .left(0.)
+            .top(0.)
+            .width(32.)
+            .height(8.)])
+        .clip_behavior(Clip::None);
+        let mut tree = WidgetTree::new();
+        let boundary = tree.mount(RepaintBoundary::new(root).into()).unwrap();
+        tree.layout(Constraints::tight(Size::new(24., 12.)))
+            .unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        let scene = tree
+            .record_repaint_boundary_for_image(boundary, 1.)
+            .unwrap();
+        let frame = renderer.capture_layer_image(&scene).unwrap();
+        for (x, target_column) in [2, 15, 16].into_iter().zip(expected) {
+            for (y, target) in target_column.into_iter().enumerate() {
+                let alpha = frame.rgba8[(y * 24 + x) * 4 + 3];
+                let tolerance = if target == 0 || target == 255 { 0 } else { 3 };
+                assert!(
+                    alpha.abs_diff(target) <= tolerance,
+                    "{extension:?} at ({x},{y}): alpha {alpha}, pinned {target}"
+                );
+            }
+        }
+    }
+}

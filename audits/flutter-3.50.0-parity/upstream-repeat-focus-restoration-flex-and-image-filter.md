@@ -285,3 +285,28 @@ scaled extent are transparent. This positive control explains
 why the rotated/base-level decal change is not applied to the
 existing minifying mip footprint. It does not claim the full
 half-scale scene's source border or font samples match.
+
+### Cropped-origin minification
+
+A plain scale test did not expose the remaining seam. The paired
+authored probe puts a tiny extra rectangle just outside the blue
+band to make the captured source odd-sized and shift its origin.
+Before the fix the outer column's pinned alpha 48 was clipped to
+zero in Incular, and an upper blue sample was 192 instead of 235.
+
+The wgpu matrix mip pipeline now selects its level with the reference's
+half-level sharpening bias, uses a triangular footprint on odd source
+axes, and reconstructs transparent taps per level without dimming the
+interior of an unscaled axis. The bias agrees with the independently
+published [Skia level computation](https://skia.googlesource.com/skia/+/main/src/core/SkMipmap.cpp#198);
+the edge and crop behavior was measured against the pinned Flutter build.
+The mounted Vulkan test checks all four crops, preserving exact zero
+and full-alpha samples. The positive right-edge sample is now 48; the
+upper sample is within the pinned renderer's rounding range. The ordinary
+even/odd area tap and the new triangular tap have separate GPU controls.
+
+In the full original :104 replay the number of visible samples differing
+by more than one decreased from 2,857 to 1,497 out of 480,000.
+The rotation count is unchanged at 2,300. Both originals are still
+partial. The authored reference, four mounted Vulkan tests, and four
+focused effect shader controls passed.

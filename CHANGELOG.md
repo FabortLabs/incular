@@ -560,7 +560,8 @@ a version and date when publishing.
 ### Fixed
 
 - Rotated bilinear matrix image filters blend transparent samples at the
-  capture boundary instead of leaving a hard, opaque line.
+  capture boundary instead of leaving a hard, opaque line. Medium
+  minification also preserves fractional coverage on odd-sized captures.
 
 - Manual overlay entries cannot be inserted into two overlays or duplicated
   in one. Use `try_insert`, `try_insert_above`, or `try_insert_below` to

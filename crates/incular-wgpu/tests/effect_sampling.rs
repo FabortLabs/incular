@@ -967,26 +967,26 @@ fn matrix_minification_reads_mip_levels_and_blends_between_them() {
         )
     };
     let low = run(2, 0.);
-    assert_eq!(&low[..4], &[255, 0, 0, 255]);
+    assert_eq!(&low[4..8], &[255, 0, 0, 255]);
     let medium = run(6, 2.);
-    for (&actual, expected) in medium[..4].iter().zip([191u8, 0, 63, 255]) {
+    for (&actual, expected) in medium[4..8].iter().zip([191u8, 0, 63, 255]) {
         assert!(
             actual.abs_diff(expected) <= 1,
             "medium = {:?}",
-            &medium[..4]
+            &medium[4..8]
         );
     }
     assert_eq!(
-        &medium[8..12],
+        &medium[12..16],
         &[0; 4],
         "mips cannot clamp finite filter coverage to infinity"
     );
     let fractional = run(6, 1.5);
-    for (&actual, expected) in fractional[..4].iter().zip([223u8, 0, 32, 255]) {
+    for (&actual, expected) in fractional[4..8].iter().zip([223u8, 0, 32, 255]) {
         assert!(
             actual.abs_diff(expected) <= 1,
             "fractional = {:?}",
-            &fractional[..4]
+            &fractional[4..8]
         );
     }
 
@@ -1056,6 +1056,18 @@ fn matrix_mip_reduction_preserves_even_and_odd_source_area() {
         &striped,
     );
     assert_eq!(&frame[..4], &[170, 0, 85, 255]);
+    // The parity mode uses a triangular [1, 2, 1] footprint on odd
+    // source axes; it still includes the third column.
+    params[9] = 9;
+    let triangular = identity_pass(
+        &device,
+        &queue,
+        shader,
+        bytemuck::cast_slice(&params),
+        &striped,
+    );
+    assert_eq!(&triangular[..4], &[191, 0, 64, 255]);
+    params[9] = 7;
     // For an even source, each pair contributes equally.
     params[2..8].copy_from_slice(&[4f32, 4., 2., 2., 1., 1.].map(f32::to_bits));
     let frame = identity_pass(

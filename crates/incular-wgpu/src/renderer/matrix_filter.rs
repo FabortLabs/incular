@@ -276,13 +276,21 @@ impl WgpuRenderer {
             let next = level_view(level);
             let width = |shift: u32| (source.width >> shift).max(1);
             let height = |shift: u32| (source.height >> shift).max(1);
+            let (parent_width, parent_height) = (width(level - 1), height(level - 1));
+            let odd_axis = |extent: u32| extent > 1 && extent % 2 != 0;
             let params = GpuBlurParams {
                 source_origin: [0.; 2],
-                source_size: [width(level - 1) as f32, height(level - 1) as f32],
+                source_size: [parent_width as f32, parent_height as f32],
                 output_size: [width(level) as f32, height(level) as f32],
                 direction: [1.; 2],
                 radius: 0,
-                mode: 7,
+                // Raster filters use a triangular rather than a uniform
+                // area tap for an odd dimension at this level.
+                mode: if odd_axis(parent_width) || odd_axis(parent_height) {
+                    9
+                } else {
+                    7
+                },
                 sampling_mode: 0,
                 _padding: 0,
                 weights: [0.; BLUR_WEIGHT_SLOTS],
@@ -316,7 +324,8 @@ fn matrix_mip_level([a, b, c, d, ..]: [f32; 6], width: u32, height: u32) -> f32 
     if !major.is_finite() {
         return 0.;
     }
-    major.max(1.).log2().min(width.max(height).ilog2() as f32)
+    // The reference raster mip selection sharpens by half a level.
+    (major.max(1.).log2() - 0.5).clamp(0., width.max(height).ilog2() as f32)
 }
 
 /// One matrix-filter resample: the layer whose retained source it reads,
