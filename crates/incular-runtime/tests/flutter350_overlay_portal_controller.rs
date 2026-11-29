@@ -452,3 +452,100 @@ fn controller_replacement_preserves_visible_popup_and_uses_the_latest_show_order
     assert_eq!(order(&frame(&mut runtime, bounds)), [SECOND]);
     assert!(runtime.tree().element_with_key(&popup).is_none());
 }
+
+#[test]
+fn positioned_popup_keeps_its_origin_while_its_explicit_size_changes() {
+    use incular_widgets::{Positioned, Stack};
+
+    let controller = OverlayPortalController::new();
+    controller.show();
+    let scene = |dimensions| {
+        OverlayPortal::new(SizedBox::shrink())
+            .controller(controller.clone())
+            .overlay_child_layout_builder(move |_, _| {
+                Stack::new([Positioned::new(
+                    Widget::box_(Size::ZERO, FIRST).with_key("positioned popup contents"),
+                )
+                .width(dimensions)
+                .height(dimensions)])
+                .into()
+            })
+            .into()
+    };
+    let mut runtime = Runtime::new(scene(30.)).unwrap();
+    let bounds = Size::new(800., 600.);
+    let popup = Key::from("positioned popup contents");
+    frame(&mut runtime, bounds);
+    let retained = runtime.tree().element_with_key(&popup).unwrap();
+    let geometry = runtime.tree().element_bounds(retained).unwrap();
+    assert_eq!(geometry.origin, Offset::ZERO);
+    assert_eq!(geometry.size, Size::new(30., 30.));
+
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), scene(50.))
+        .unwrap();
+    frame(&mut runtime, bounds);
+    assert_eq!(runtime.tree().element_with_key(&popup), Some(retained));
+    let geometry = runtime.tree().element_bounds(retained).unwrap();
+    assert_eq!(geometry.origin, Offset::ZERO);
+    assert_eq!(geometry.size, Size::new(50., 50.));
+}
+
+#[test]
+fn moving_positioned_one_pixel_popup_updates_hits_without_leaving_a_stale_region() {
+    use incular_widgets::{Positioned, Stack};
+    use std::cell::Cell;
+
+    let controller = OverlayPortalController::new();
+    controller.show();
+    let hits = Rc::new(Cell::new(0));
+    let scene = |offset| {
+        let hits = hits.clone();
+        OverlayPortal::new(SizedBox::shrink())
+            .controller(controller.clone())
+            .dismiss_policy(TransientDismissPolicy::tooltip())
+            .overlay_child_layout_builder(move |_, _| {
+                let hits = hits.clone();
+                Stack::new([Positioned::new(
+                    GestureDetector::new(
+                        Widget::box_(Size::new(1., 1.), FIRST).with_key("one pixel popup"),
+                    )
+                    .on_tap(move || hits.set(hits.get() + 1)),
+                )
+                .left(offset)
+                .top(offset)
+                .width(1.)
+                .height(1.)])
+                .into()
+            })
+            .into()
+    };
+    let mut runtime = Runtime::new(scene(0.)).unwrap();
+    let bounds = Size::new(800., 600.);
+    frame(&mut runtime, bounds);
+    let contents = Key::from("one pixel popup");
+    let element = runtime.tree().element_with_key(&contents).unwrap();
+    pointer(&mut runtime, Offset::new(0.5, 0.5));
+    assert_eq!(hits.get(), 1);
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), scene(50.))
+        .unwrap();
+    frame(&mut runtime, bounds);
+    assert_eq!(runtime.tree().element_with_key(&contents), Some(element));
+    let geometry = runtime.tree().element_bounds(element).unwrap();
+    assert_eq!(geometry.origin, Offset::new(50., 50.));
+    assert_eq!(geometry.size, Size::new(1., 1.));
+    for outside in [
+        Offset::new(0.5, 0.5),
+        Offset::new(49.999, 50.5),
+        Offset::new(51., 50.5),
+        Offset::new(50.5, 51.),
+    ] {
+        pointer(&mut runtime, outside);
+        assert_eq!(hits.get(), 1, "outside {outside:?}");
+    }
+    pointer(&mut runtime, Offset::new(50.5, 50.5));
+    assert_eq!(hits.get(), 2);
+    pointer(&mut runtime, Offset::new(50., 50.));
+    assert_eq!(hits.get(), 3);
+}

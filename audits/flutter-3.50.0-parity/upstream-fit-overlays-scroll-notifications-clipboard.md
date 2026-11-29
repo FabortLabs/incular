@@ -19,9 +19,9 @@ Pinned Flutter 3.50.0 `ab2912035e`; Incular production `c647cb85`.
 - OverlayPortal show/hide (:765) and inherited declaration-local
   directionality (:104) match. First builder evaluation and the
   pointer hit in moved overlay (:810, :893) match with an explicit
-  Rust Builder and zero-margin anchored mount; these are partial.
-  Different controller, root-overlay, and listener-order APIs
-  are not implied. See `flutter_overlay_portal_upstream_parity`.
+  Rust Builder and zero-margin anchored mount. The later controller
+  audit pairs both cases using the retained controller and overlay-local
+  positioned content. See [OverlayPortal](upstream-overlay-portal-controller.md).
 - All five exact scrolling physics behaviors match: unchanged
   initial release velocity, increasing resistance, easier easing,
   fast physics's zero easing resistance, and independence from

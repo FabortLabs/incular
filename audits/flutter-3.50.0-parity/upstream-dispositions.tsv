@@ -264,7 +264,7 @@ packages/flutter/test/widgets/overflow_box_test.dart	10	OverflowBox control test
 packages/flutter/test/widgets/overlay_portal_test.dart	104	The overlay child sees the right inherited widgets	paired-match	upstream-fit-overlays-scroll-notifications-clipboard.md
 packages/flutter/test/widgets/overlay_portal_test.dart	765	show/hide works	paired-match	upstream-fit-overlays-scroll-notifications-clipboard.md
 packages/flutter/test/widgets/overlay_portal_test.dart	810	overlayChildBuilder is not evaluated until show is called	paired-match	upstream-overlay-portal-controller.md
-packages/flutter/test/widgets/overlay_portal_test.dart	893	overlay child can be hit tested	partial-match	upstream-fit-overlays-scroll-notifications-clipboard.md
+packages/flutter/test/widgets/overlay_portal_test.dart	893	overlay child can be hit tested	paired-match	upstream-overlay-portal-controller.md#positioned-content-and-pointer-edges
 packages/flutter/test/widgets/scroll_physics_test.dart	112	ScrollPhysics scrolling subclasses - Creating the simulation doesn't alter the velocity for time 0	paired-match	upstream-fit-overlays-scroll-notifications-clipboard.md
 packages/flutter/test/widgets/scroll_physics_test.dart	140	overscroll is progressively harder	paired-match	upstream-fit-overlays-scroll-notifications-clipboard.md
 packages/flutter/test/widgets/scroll_physics_test.dart	212	easing an overscroll meets less resistance than tensioning	paired-match	upstream-fit-overlays-scroll-notifications-clipboard.md
@@ -5201,3 +5201,4 @@ packages/flutter/test/services/restoration_bucket_test.dart	357	rename is no-op 
 packages/flutter/test/services/restoration_bucket_test.dart	372	rename to unused id	partial-match	upstream-restoration-scope-ownership.md#moving-saved-scope-state
 packages/flutter/test/services/restoration_bucket_test.dart	466	adopt is no-op if same parent	paired-match	upstream-restoration-scope-ownership.md#moving-saved-scope-state
 packages/flutter/test/services/restoration_bucket_test.dart	505	adopt child that already had a parent	partial-match	upstream-restoration-scope-ownership.md#moving-saved-scope-state
+packages/flutter/test/widgets/overlay_portal_test.dart	842	overlay child can use Positioned	paired-match	upstream-overlay-portal-controller.md#positioned-content-and-pointer-edges

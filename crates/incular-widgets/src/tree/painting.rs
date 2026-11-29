@@ -231,27 +231,6 @@ fn half_open_hit(size: Size, local: Offset) -> bool {
     local.x >= 0.0 && local.y >= 0.0 && local.x < size.width && local.y < size.height
 }
 
-fn hit_box_contains(
-    kind: &RenderKind,
-    widget: Option<&WidgetKind>,
-    size: Size,
-    origin: Offset,
-    point: Offset,
-) -> bool {
-    if matches!(
-        kind,
-        RenderKind::Colored { .. } | RenderKind::CustomPaint { .. } | RenderKind::Image { .. }
-    ) || matches!(widget, Some(WidgetKind::Draggable { .. } | WidgetKind::DragTarget { .. }))
-        || matches!(widget, Some(WidgetKind::RawInput { kind, .. }) if kind.mouse_region_opaque().is_some())
-    {
-        // Flutter's RenderBox covers its half-open layout box, even if
-        // its fill is transparent or the image has no decoded source.
-        half_open_hit(size, point - origin)
-    } else {
-        Rect::from_origin_size(origin, size).contains(point)
-    }
-}
-
 /// Whether a node whose bounds hold the point is hit itself once its
 /// children declined it: only when its hit-test behavior claims its bounds
 /// or it paints its own surface. A childless layout (an empty `Column`,
@@ -852,9 +831,6 @@ impl WidgetTree {
             return (result, target);
         }
         let current = self.hit_origin(id, node, origin);
-        if !hit_box_contains(node.object.kind(), kind, node.size, current, point) {
-            return (RawHitResult::default(), None);
-        }
         let child_origin = hit_child_origin(node.object.kind(), current);
         let hit_children = self.hit_children(id, node);
         let mut result = RawHitResult {
@@ -1891,9 +1867,6 @@ impl WidgetTree {
             return None;
         }
         let current = self.hit_origin(id, node, origin);
-        if !hit_box_contains(node.object.kind(), kind, node.size, current, point) {
-            return None;
-        }
         if matches!(
             node.object.kind(),
             RenderKind::Visibility {
@@ -1916,8 +1889,8 @@ impl WidgetTree {
     /// Whether `point` lies outside `node`'s box and that alone rules out a
     /// hit anywhere in its subtree. Most children of a long list are rejected
     /// here, before any widget lookup. Nodes that hit-test through a
-    /// transform can place their content elsewhere. Gesture nodes defer
-    /// their bounds check to the actual widget's hit behavior.
+    /// transform can place their content elsewhere. A normal RenderBox
+    /// includes its top and left edges but not its right or bottom edges.
     fn misses_outside_bounds(
         &self,
         id: RenderObjectId,
@@ -1934,19 +1907,18 @@ impl WidgetTree {
                 return true;
             }
         }
-        if matches!(
-            node.object.kind(),
-            RenderKind::Gesture | RenderKind::Positioned { .. }
-        ) || delegates_transformed_hits(node.object.kind())
+        if matches!(node.object.kind(), RenderKind::Positioned { .. })
+            || delegates_transformed_hits(node.object.kind())
         {
             return false;
         }
-        let current = self.hit_origin(id, node, origin);
-        !Rect::from_origin_size(current, node.size).contains(point)
-            || !node
-                .object
-                .layers
-                .accepts_clip_hit(node.object.kind(), node.size, point - current)
+        let local = point - self.hit_origin(id, node, origin);
+        !half_open_hit(node.size, local)
+            || (!matches!(node.object.kind(), RenderKind::Gesture)
+                && !node
+                    .object
+                    .layers
+                    .accepts_clip_hit(node.object.kind(), node.size, local))
     }
 
     fn transformed_hit_position(

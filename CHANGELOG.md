@@ -541,6 +541,10 @@ a version and date when publishing.
 
 ### Fixed
 
+- Ordinary widget hit boxes include the top and left edges but exclude
+  the right and bottom edges. Zero-width or zero-height boxes cannot
+  intercept a pointer.
+
 - Replacing a mounted overlay portal's controller keeps its popup state and
   stacking order. A newer show queued on the replacement raises the popup
   without remounting it.

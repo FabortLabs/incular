@@ -80,3 +80,21 @@ On a swap with a newer pending show, pinned Flutter 3.50.0 instead throws
 `cachedLocation._zOrderIndex == zOrderIndex`. Incular intentionally keeps
 the popup mounted and raises it in that case. The probe is not an original
 test registration and does not change the paired total.
+
+## Positioned content and pointer edges
+
+Pinned :842 and :893 match using the real controller and a view-space
+layout builder with a Stack and Positioned child. A 30×30 popup keeps its
+origin while resizing to 50×50. Moving a 1×1 detector from (0,0) to (50,50)
+keeps its element, clears the old hit region, and accepts the new center.
+
+The additional pinned probe checks all four edges. The native baseline
+incorrectly accepted a tap exactly on the right edge. Both retained and
+raw pointer traversals now use Flutter's half-open RenderBox check once,
+before ordinary hit processing, and leave special transform and Positioned
+forwarding rules in place. The top/left corner hits; right, bottom, and the
+pixel just outside do not. The sibling absorber regression now uses the
+original childless detector: a zero-width shrink child had been masking the
+bug. All three original overlay checks, the authored boundary probe, the
+original absorber case, and the focused native runtime and widget controls
+passed.
