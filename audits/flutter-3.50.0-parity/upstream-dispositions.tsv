@@ -5817,3 +5817,5 @@ packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	602	Min and m
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	632	Changes to widget parameters are propagated	paired-match	upstream-draggable-sheet.md#reconfiguring-an-attached-sheet
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1836	DraggableScrollableSheet respects shouldCloseOnMinExtent	paired-match	upstream-draggable-sheet.md#extent-notifications-from-the-mounted-list
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1872	DraggableScrollableSheet snaps exactly to minChildSize	paired-match	upstream-draggable-sheet.md#extent-notifications-from-the-mounted-list
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	155	Invalid snap targets throw assertion errors.	paired-match	upstream-draggable-sheet.md#snap-list-validation-and-reset
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	466	'Does not snap away from initial child on ${useActuator ? 'actuator' : 'controller'}.reset()'	paired-match	upstream-draggable-sheet.md#snap-list-validation-and-reset

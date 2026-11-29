@@ -666,3 +666,40 @@ fn a_sheet_preserves_the_disabled_close_flag_in_notifications_after_rebuild() {
     swipe(&mut runtime, t + ms(2_190));
     assert!(!trace.borrow().last().unwrap().should_close_on_min_extent);
 }
+
+#[test]
+fn controller_and_actuator_resets_do_not_snap_away_from_the_initial_fraction() {
+    use incular_widgets::DraggableScrollableActuator;
+
+    for reset_through_actuator in [false, true] {
+        let actuator = DraggableScrollableActuator::new();
+        let sheet = sheet(0.25, 1., 0.5, false, None)
+            .try_snap([], Duration::ZERO)
+            .unwrap();
+        let controller = sheet.controller();
+        let mut runtime = Runtime::new(with_direction(actuator.clone().with_child(sheet))).unwrap();
+        let t = Instant::now();
+        let ms = Duration::from_millis;
+        frame(&mut runtime, t);
+        let row = bounds(&runtime, Key::Value(FIRST_ROW + 1));
+        drag(
+            &mut runtime,
+            t + ms(10),
+            Offset::new(20., row.origin.y + 12.5),
+            -240.,
+        );
+        assert_eq!(bounds(&runtime, LIST), expected(0., 600.));
+
+        let changed = if reset_through_actuator {
+            actuator.reset()
+        } else {
+            controller.reset()
+        };
+        assert!(changed);
+        for time in [1_030, 1_046, 1_400, 2_000, 3_000] {
+            frame(&mut runtime, t + ms(time));
+            assert_eq!(controller.size(), Some(0.5));
+            assert_eq!(bounds(&runtime, LIST), expected(300., 300.));
+        }
+    }
+}

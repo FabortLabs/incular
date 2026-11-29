@@ -17,7 +17,7 @@ pub use draggable::{
     DraggableAnimationStep, DraggableControllerInUse, DraggableExtentError, DraggableNotificationSubscription,
     DraggableScrollableActuator, DraggableScrollableController, DraggableScrollableNotification,
     DraggableScrollableSheet, DraggableScrollableState, DraggableSheetDelta, DraggableSheetExtent,
-    DraggableSizeAnimation, DraggableSnap, DraggableSnapTarget,
+    DraggableSizeAnimation, DraggableSnap, DraggableSnapError, DraggableSnapTarget,
 };
 pub use raw_scrollbar::{
     RawScrollbar, RawScrollbarGeometry, RawScrollbarOrientation, RawScrollbarStyle, ScrollbarCursorState,

@@ -98,3 +98,18 @@ replacing the list in a retained sheet. The close-on-minimum flag remains
 false in both sets of extent notifications; the second is collected after
 the controller moves back to the starting size and the old trace is
 cleared. Thirteen focused runtime and 43 widget controls passed.
+
+## Snap list validation and reset
+
+Pinned :155 rejects a target above the maximum, one below the minimum,
+and a repeated target. The strict native builder rejects all three
+before a viewport is mounted, reports the offending index, additionally
+rejects descending and non-finite values, and revalidates the list if its
+bounds change. The existing permissive native `snap` convenience still
+normalizes inputs; callers who want Flutter's validation use `try_snap`.
+
+Both expansions of the original :466 passed. Native real touch input
+snaps the sheet from 0.50 to 1.00, then either the public controller or
+the mounted actuator resets it to 0.50. It stays at 300 px over later
+frames rather than snapping again. Fourteen focused runtime and 44
+widget checks passed.

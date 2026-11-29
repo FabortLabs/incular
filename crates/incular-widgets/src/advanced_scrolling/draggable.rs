@@ -143,6 +143,8 @@ pub enum DraggableExtentError {
     InvalidBounds,
     /// The initial extent lies outside `min..=max`.
     InitialOutOfRange,
+    /// The new bounds would invalidate a configured strict snap target.
+    InvalidSnap(DraggableSnapError),
 }
 
 impl fmt::Display for DraggableExtentError {
@@ -151,11 +153,42 @@ impl fmt::Display for DraggableExtentError {
             Self::NotFinite => "draggable sheet extents must be finite",
             Self::InvalidBounds => "draggable sheet extents must satisfy 0 <= min <= max <= 1",
             Self::InitialOutOfRange => "draggable sheet initial extent must lie within min..=max",
+            Self::InvalidSnap(error) => return fmt::Display::fmt(error, f),
         })
     }
 }
 
-impl std::error::Error for DraggableExtentError {}
+impl std::error::Error for DraggableExtentError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::InvalidSnap(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+/// An invalid entry in a strict draggable-sheet snap list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum DraggableSnapError {
+    /// This target is non-finite or outside the configured sheet extent.
+    #[error("snap size at index {index} must be between minChildSize and maxChildSize")]
+    OutOfRange { index: usize },
+    /// A target repeats or precedes the previous target.
+    #[error("snap size at index {index} must be greater than the preceding size")]
+    NotAscending { index: usize },
+}
+
+fn validate_snap_sizes(sizes: &[f32], min: f32, max: f32) -> Result<(), DraggableSnapError> {
+    for (index, size) in sizes.iter().copied().enumerate() {
+        if !(min..=max).contains(&size) {
+            return Err(DraggableSnapError::OutOfRange { index });
+        }
+        if index > 0 && size <= sizes[index - 1] {
+            return Err(DraggableSnapError::NotAscending { index });
+        }
+    }
+    Ok(())
+}
 
 impl DraggableSheetExtent {
     /// Creates a validated extent model.
@@ -640,6 +673,7 @@ pub struct DraggableScrollableSheet<T> {
     expand: bool,
     should_close_on_min_extent: bool,
     snap: DraggableSnap,
+    strict_snap: bool,
     controller: DraggableScrollableController,
     builder: Rc<dyn Fn(&ScrollController) -> T>,
 }
@@ -700,6 +734,7 @@ impl<T> DraggableScrollableSheet<T> {
             expand: true,
             should_close_on_min_extent: true,
             snap: DraggableSnap::default(),
+            strict_snap: false,
             controller: DraggableScrollableController::new(),
             builder: Rc::new(builder),
         }
@@ -735,6 +770,10 @@ impl<T> DraggableScrollableSheet<T> {
         initial: f32,
     ) -> Result<Self, DraggableExtentError> {
         DraggableSheetExtent::try_new(min, max, initial, self.should_close_on_min_extent)?;
+        if self.strict_snap {
+            validate_snap_sizes(&self.snap.sizes, min, max)
+                .map_err(DraggableExtentError::InvalidSnap)?;
+        }
         self.min_child_size = min;
         self.max_child_size = max;
         self.initial_child_size = initial;
@@ -755,8 +794,9 @@ impl<T> DraggableScrollableSheet<T> {
         self
     }
 
-    /// Configures snap sizes and animation duration. A zero duration selects
-    /// the default velocity-based snap time.
+    /// Configures native snap sizes, normalizing order, removing duplicates,
+    /// and dropping out-of-range targets. Use [Self::try_snap] for strict
+    /// Flutter validation. A zero duration uses the velocity-based snap time.
     #[must_use]
     pub fn snap(mut self, sizes: impl IntoIterator<Item = f32>, duration: Duration) -> Self {
         let mut sizes = sizes.into_iter().collect::<Vec<_>>();
@@ -765,12 +805,32 @@ impl<T> DraggableScrollableSheet<T> {
         });
         sizes.sort_by(f32::total_cmp);
         sizes.dedup_by(|left, right| (*left - *right).abs() <= 1.0e-6);
+        self.strict_snap = false;
         self.snap = DraggableSnap {
             enabled: true,
             sizes,
             animation_duration: duration,
         };
         self
+    }
+
+    /// Enables snapping with Flutter's strictly increasing, in-range sizes.
+    /// Missing endpoints (or an empty list) imply the current minimum and
+    /// maximum. Changing the extent bounds later revalidates this list.
+    pub fn try_snap(
+        mut self,
+        sizes: impl IntoIterator<Item = f32>,
+        duration: Duration,
+    ) -> Result<Self, DraggableSnapError> {
+        let sizes = sizes.into_iter().collect::<Vec<_>>();
+        validate_snap_sizes(&sizes, self.min_child_size, self.max_child_size)?;
+        self.strict_snap = true;
+        self.snap = DraggableSnap {
+            enabled: true,
+            sizes,
+            animation_duration: duration,
+        };
+        Ok(self)
     }
 
     /// Supplies the controller to attach when this sheet is mounted.

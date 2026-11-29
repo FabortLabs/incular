@@ -1344,3 +1344,49 @@ fn draggable_sheet_expansion_policy_controls_retained_height() {
     assert!(fitted_height < expanded_height);
     assert!(approx(fitted_height, 200.0));
 }
+
+#[test]
+fn strict_snap_configuration_rejects_flutter_bounds_and_order_errors() {
+    use incular_widgets::{DraggableExtentError, DraggableSnapError};
+
+    let duration = Duration::ZERO;
+    for (maximum, sizes, expected) in [
+        (0.8, vec![0.9], DraggableSnapError::OutOfRange { index: 0 }),
+        (1., vec![0.1], DraggableSnapError::OutOfRange { index: 0 }),
+        (
+            1.,
+            vec![0.6, 0.6, 0.9],
+            DraggableSnapError::NotAscending { index: 1 },
+        ),
+        (
+            1.,
+            vec![0.7, 0.6],
+            DraggableSnapError::NotAscending { index: 1 },
+        ),
+        (
+            1.,
+            vec![0.6, f32::NAN],
+            DraggableSnapError::OutOfRange { index: 1 },
+        ),
+    ] {
+        let sheet = text_sheet("strict").extents(0.25, maximum, 0.5);
+        let controller = sheet.controller();
+        assert_eq!(sheet.try_snap(sizes, duration).err(), Some(expected));
+        assert!(!controller.is_attached());
+    }
+
+    let strict = text_sheet("strict")
+        .try_snap([0.25, 0.6, 1.], duration)
+        .unwrap();
+    assert_eq!(
+        strict.try_extents(0.25, 0.8, 0.5).err(),
+        Some(DraggableExtentError::InvalidSnap(
+            DraggableSnapError::OutOfRange { index: 2 }
+        )),
+    );
+    let (state, _) = text_sheet("strict")
+        .try_snap([0.25, 0.6, 1.], duration)
+        .unwrap()
+        .mount();
+    assert_eq!(state.snap_target(1.).unwrap().size, 0.6);
+}
