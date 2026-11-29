@@ -1146,6 +1146,24 @@ impl ErasedShortcutScope {
         })
     }
 
+    /// Combines static bindings with different command types in one scope.
+    /// A matching primary binding takes precedence over the fallback set.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_shortcut_sets<A: CommandId, B: CommandId>(
+        primary: Shortcuts<A>,
+        fallback: Shortcuts<B>,
+    ) -> Rc<Self> {
+        Rc::new(Self {
+            finder: Rc::new(move |event, keyboard| {
+                primary
+                    .find_match(event, keyboard)
+                    .or_else(|| fallback.find_match(event, keyboard))
+            }),
+            modal: None,
+        })
+    }
+
     #[must_use]
     pub fn find(&self, event: KeyboardEvent) -> Option<ShortcutMatch> {
         self.find_with_keyboard(&event, None)

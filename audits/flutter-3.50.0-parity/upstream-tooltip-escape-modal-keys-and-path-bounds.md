@@ -56,8 +56,19 @@ One Escape closes a hovered tooltip without mouse exit or closes both
 programmatically opened tooltips. When an ancestor has an Escape dismissal
 shortcut, the first press closes the tooltip without invoking that shortcut;
 the next press invokes it. The early stage only dismisses tooltip portals;
-other transient roles keep their ordinary key routing. The shortcut case is
-still partial because Incular's named action is not Flutter's typed intent.
+other transient roles keep their ordinary key routing. The old named shortcut
+was only a partial comparison; it remains as a custom-binding control.
+
+The :3223 and :3290 originals both passed. A mounted focused sibling
+now proves it receives no initial Escape while a tooltip is shown, then
+receives the second Escape without losing primary focus. The :3290 native
+case reproduced a missing default WidgetsApp Escape binding. The default
+now dispatches the typed DismissIntent through the existing shortcut
+scope, with the same unmodified-key requirement as Flutter. The first
+press closes the tooltip, the next invokes the ancestor action, and
+Control+Escape does neither once the popup is gone. All five Escape
+checks plus 19 app activation, app focus, and editor toolbar controls
+passed.
 
 ### Modal barrier contact and release
 

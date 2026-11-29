@@ -775,7 +775,7 @@ pub struct WidgetsAppData {
     pub revision: u64,
 }
 
-fn default_activation_shortcuts() -> Rc<incular_gestures::ErasedShortcutScope> {
+fn default_app_shortcuts() -> Rc<incular_gestures::ErasedShortcutScope> {
     let mut bindings = crate::Shortcuts::<crate::ActivateIntent>::typed();
     let mut bind = |key| {
         bindings.bind_activator(
@@ -789,7 +789,12 @@ fn default_activation_shortcuts() -> Rc<incular_gestures::ErasedShortcutScope> {
         bind(KeyboardKey::Named(NamedKey::Enter));
         bind(KeyboardKey::Named(NamedKey::Select));
     }
-    Rc::new(bindings).erased_scope()
+    let mut dismiss = crate::Shortcuts::<crate::DismissIntent>::typed();
+    dismiss.bind_activator(
+        crate::SingleActivator::new(KeyboardKey::Named(NamedKey::Escape), Modifiers::empty()),
+        crate::DismissIntent,
+    );
+    incular_gestures::ErasedShortcutScope::from_shortcut_sets(bindings, dismiss)
 }
 
 fn default_noop_action_scopes(child: Widget) -> Widget {
@@ -864,7 +869,7 @@ impl WidgetsApp {
             catalog: None,
             builder: None,
             router_root: None,
-            shortcuts: default_activation_shortcuts(),
+            shortcuts: default_app_shortcuts(),
             actions: None,
             show_checked_mode_banner: true,
             restoration_scope_id: None,

@@ -530,6 +530,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- `WidgetsApp` maps unmodified Escape to the typed `DismissIntent` by
+  default. An open tooltip still gets the first Escape without moving focus.
+
 - A disabled `RawTooltip` no longer leaves a hidden controller active or
   shortens another tooltip's hover wait.
 
