@@ -5966,3 +5966,4 @@ packages/flutter/test/widgets/mouse_region_test.dart	767	needsCompositing set wh
 packages/flutter/test/widgets/mouse_region_test.dart	855	needsCompositing is always false	partial-match	upstream-mouse-region-local-motion.md#compositing-and-diagnostics
 packages/flutter/test/widgets/mouse_region_test.dart	1915	RenderMouseRegion's debugFillProperties when default	paired-match	upstream-mouse-region-local-motion.md#compositing-and-diagnostics
 packages/flutter/test/widgets/mouse_region_test.dart	1937	RenderMouseRegion's debugFillProperties when full	partial-match	upstream-mouse-region-local-motion.md#compositing-and-diagnostics
+packages/flutter/test/painting/image_provider_test.dart	184	ImageProvider toStrings	paired-match	upstream-image-provider-display.md

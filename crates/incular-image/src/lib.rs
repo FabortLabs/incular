@@ -76,6 +76,35 @@ fn next_image_id() -> ImageId {
     ImageId(NEXT_IMAGE_ID.next())
 }
 
+fn fmt_provider_scale(scale: f64, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    let magnitude = scale.abs();
+    // A binary64 number can lie exactly on a half-tenth at .25 or .75.
+    // Rust rounds ties to even; Dart rounds them away from zero. At .75
+    // both choose .8, so only fix .25 without double-rounding neighboring values.
+    if magnitude.fract() == 0.25 {
+        let sign = if scale.is_sign_negative() { "-" } else { "" };
+        write!(f, "{sign}{:.0}.3", magnitude.trunc())
+    } else if magnitude >= 1e21 && magnitude.is_finite() {
+        let scientific = format!("{scale:e}");
+        let (mantissa, exponent) = scientific.split_once('e').expect("scientific notation");
+        write!(f, "{mantissa}e+{exponent}")
+    } else if scale.is_finite() {
+        write!(f, "{:.1}", if scale == 0.0 { 0.0 } else { scale })
+    } else {
+        f.write_str(if scale.is_nan() { "NaN" } else if scale.is_sign_negative() {
+            "-Infinity"
+        } else { "Infinity" })
+    }
+}
+
+struct ProviderScale(f64);
+
+impl fmt::Display for ProviderScale {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt_provider_scale(self.0, f)
+    }
+}
+
 fn finite_positive_or_one(value: f64) -> f64 {
     if value.is_finite() && value > 0. {
         value
@@ -279,6 +308,17 @@ pub struct MemoryImage {
     scale_bits: u64,
 }
 
+impl fmt::Display for MemoryImage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "MemoryImage(Uint8List#{:05x}, scale: {})",
+            self.byte_identity_label(),
+            ProviderScale(self.image_scale()),
+        )
+    }
+}
+
 impl MemoryImage {
     #[must_use]
     pub fn new(bytes: impl Into<Arc<[u8]>>) -> Self {
@@ -318,10 +358,13 @@ impl MemoryImage {
     }
 
     fn source_label(&self) -> String {
+        format!("MemoryImage(Uint8List#{:05x})", self.byte_identity_label())
+    }
+
+    fn byte_identity_label(&self) -> u64 {
         use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
-        let hash = BuildHasherDefault::<DefaultHasher>::default()
-            .hash_one(Arc::as_ptr(&self.bytes).cast::<u8>());
-        format!("MemoryImage(Uint8List#{:05x})", hash & 0xfffff)
+        BuildHasherDefault::<DefaultHasher>::default()
+            .hash_one(Arc::as_ptr(&self.bytes).cast::<u8>()) & 0xfffff
     }
 
     /// Drops this image from the current UI thread's shared provider cache.

@@ -303,6 +303,24 @@ impl NetworkImage {
     }
 }
 
+impl fmt::Display for NetworkImage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Do not print arbitrary user-supplied header names or values: both
+        // may contain credentials, cookies or personal data.
+        let headers = match self.request.headers() {
+            None => "null",
+            Some(headers) if headers.is_empty() => "{}",
+            Some(_) => "<redacted>",
+        };
+        write!(
+            f,
+            "NetworkImage(\"{}\", scale: {}, webHtmlElementStrategy: never, headers: {headers})",
+            self.request.uri(),
+            crate::ProviderScale(self.request.scale()),
+        )
+    }
+}
+
 impl fmt::Debug for NetworkImage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("NetworkImage")

@@ -463,6 +463,18 @@ pub struct ExactAssetImage {
     scale: f64,
 }
 
+impl fmt::Display for ExactAssetImage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ExactAssetImage(name: \"{}\", scale: {}, bundle: ",
+            self.key_name(), crate::ProviderScale(self.scale))?;
+        if let Some(bundle) = &self.bundle {
+            write!(f, "{bundle:?})")
+        } else {
+            f.write_str("null)")
+        }
+    }
+}
+
 impl ExactAssetImage {
     #[must_use]
     pub fn new(asset: impl Into<String>) -> Self {

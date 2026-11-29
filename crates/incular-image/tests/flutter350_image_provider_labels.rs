@@ -99,3 +99,57 @@ fn deferred_stream_listeners_see_labels_after_follow_and_mapping() {
     assert!(publisher.complete(ImageHandle::from_bytes(IMAGE).unwrap()));
     assert_eq!(seen.borrow().as_deref(), Some("deferred"));
 }
+
+#[test]
+fn image_provider_strings_use_one_decimal_digit_and_typed_identity_only() {
+    let asset = ExactAssetImage::new("test").scale(1.21);
+    assert_eq!(
+        asset.to_string(),
+        "ExactAssetImage(name: \"test\", scale: 1.2, bundle: null)"
+    );
+    assert_eq!(
+        asset.package("icons").scale(1.25).to_string(),
+        "ExactAssetImage(name: \"packages/icons/test\", scale: 1.3, bundle: null)",
+    );
+    let memory = MemoryImage::new(Arc::<[u8]>::from([])).scale(1.21);
+    let display = memory.to_string();
+    let identity = display
+        .strip_prefix("MemoryImage(Uint8List#")
+        .unwrap()
+        .strip_suffix(", scale: 1.2)")
+        .unwrap();
+    assert_eq!(identity.len(), 5);
+    assert!(identity.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    assert_eq!(memory.clone().to_string(), display);
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn native_network_image_diagnostics_match_the_default_and_hide_supplied_headers() {
+    use incular_image::{
+        ImageError, NetworkImageHttpClient, NetworkImageLoader, NetworkImageRequest,
+        NetworkImageResponse,
+    };
+    struct NoHttp;
+    impl NetworkImageHttpClient for NoHttp {
+        fn get(&self, _: &NetworkImageRequest) -> Result<NetworkImageResponse, ImageError> {
+            panic!("formatting must not request an image")
+        }
+    }
+
+    let loader = NetworkImageLoader::new(Arc::new(NoHttp), |_| panic!("should not submit work"));
+    let request = NetworkImageRequest::new("test").with_scale(1.21);
+    let image = loader.image(request.clone());
+    assert_eq!(
+        image.to_string(),
+        "NetworkImage(\"test\", scale: 1.2, webHtmlElementStrategy: never, headers: null)",
+    );
+    let empty = loader.image(request.clone().with_headers(Default::default()));
+    assert!(empty.to_string().ends_with("headers: {})"));
+    let protected = loader.image(
+        request
+            .with_headers([("Authorization".to_owned(), "private demo value".to_owned())].into()),
+    );
+    assert!(protected.to_string().ends_with("headers: <redacted>)"));
+    assert!(!format!("{protected:?} {protected}").contains("private demo value"));
+}
