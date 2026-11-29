@@ -144,3 +144,15 @@ Lookup uses retained ancestry rather than whichever route currently
 has focus.
 
 All 12 mounted Navigator and 107 route-outlet regression checks passed.
+
+## Navigator overlay clip policy
+
+Both unchanged duplicate-title originals :259 and :289 passed. A
+native navigator defaults to a hard-edge clip and can turn it off
+without replacing the mounted route. The authored pinned raster probe
+adds an overflowing red overlay. At interior samples (24,45) and
+(33,45), hard edge paints white then red; no clip paints red at both.
+The native runtime emits retained paint with the same rectangle,
+translation, and clip coverage at these positions. This check
+inspects the native draw commands, not a wgpu framebuffer capture.
+All 13 focused mounted tests passed.

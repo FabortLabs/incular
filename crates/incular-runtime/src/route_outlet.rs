@@ -1067,7 +1067,11 @@ impl RouteOutlet {
         // route tags live on the per-route wrappers inside. A stable scope
         // wraps the stack even when empty, so the nearest
         // nested outlet owns the default dismissal of barriers within it.
-        let root = self.barrier_dismiss_scope.wrap(Stack::new(children).into());
+        let root = self.barrier_dismiss_scope.wrap(
+            Stack::new(children)
+                .clip_behavior(self.navigator.clip_behavior())
+                .into(),
+        );
         let root = incular_widgets::internal::shared_environment_scope(
             self.navigator_context.clone(),
             root,
@@ -1165,7 +1169,11 @@ impl RouteOutlet {
             }
             layers.push(entry.child.clone());
         }
-        route.present(Stack::new(layers).into())
+        route.present(
+            Stack::new(layers)
+                .clip_behavior(self.navigator.clip_behavior())
+                .into(),
+        )
     }
 
     /// A popped or replaced route still animating: its content under its

@@ -30,7 +30,7 @@ pub(super) fn resume_isolated(pending: Option<Box<dyn Any + Send>>) {
 use incular_widgets::internal::RouteHeroes;
 use serde_json::Value;
 
-use incular_widgets::Widget;
+use incular_widgets::{Clip, Widget};
 
 use super::{
     LocalHistoryEntry, NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigatorSnapshot, Page, PageKey,
@@ -468,6 +468,7 @@ struct NavigatorState {
     route_scope_cleanup: Option<RouteScopeCleanup>,
     pop_guard: Option<PopGuard>,
     request_focus: Option<bool>,
+    clip_behavior: Option<Clip>,
     observers: Vec<std::rc::Weak<NavigatorObserverEntry>>,
     /// Flutter `Navigator.transitionDelegate`; `None` uses
     /// [`crate::DefaultTransitionDelegate`].
@@ -680,6 +681,22 @@ impl Navigator {
         context.find_outermost::<Self>().expect(
             "Navigator operation requested with a context that does not include a Navigator.",
         )
+    }
+
+    /// How the navigator's overlay clips overflowing children.
+    /// Flutter's default is a hard-edge clip.
+    #[must_use]
+    pub fn clip_behavior(&self) -> Clip {
+        self.state.borrow().clip_behavior.unwrap_or(Clip::HardEdge)
+    }
+
+    /// Updates the retained outlet clip without changing route identity.
+    pub fn set_clip_behavior(&self, clip: Clip) {
+        let mut state = self.state.borrow_mut();
+        if state.clip_behavior.unwrap_or(Clip::HardEdge) != clip {
+            state.clip_behavior = Some(clip);
+            state.revision = state.revision.checked_add(1).expect("revision exhausted");
+        }
     }
 
     /// Whether new routes normally take focus. Route-level settings win.

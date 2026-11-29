@@ -827,3 +827,98 @@ fn nearest_and_root_navigator_lookups_target_different_mounted_outlets() {
         let _ = outer.remove_route(route.id);
     }
 }
+
+#[test]
+fn navigator_clip_policy_repaints_overflow_without_replacing_routes() {
+    use incular_config::Clip;
+    use incular_core::{Color, Transform};
+    use incular_navigation::OverlayEntry;
+    use incular_rendering::{DisplayList, PaintCommand};
+    use incular_widgets::{Positioned, Stack};
+
+    // This scene contains two opaque fills, translations, and rectangular
+    // clips. Inspect the actual retained paint at interior sample points.
+    fn sample(display: &DisplayList, at: Offset) -> Option<Color> {
+        let mut result = None;
+        let mut transforms = vec![Transform::IDENTITY];
+        let mut clips = Vec::new();
+        for command in display.commands() {
+            let current = *transforms.last().unwrap();
+            match command {
+                PaintCommand::PushTransform { transform } => {
+                    transforms.push(current.then(*transform))
+                }
+                PaintCommand::PopTransform => {
+                    transforms.pop();
+                }
+                PaintCommand::PushClip { rect } => clips.push(current.transform_rect_bbox(*rect)),
+                PaintCommand::PopClip => {
+                    clips.pop().unwrap();
+                }
+                PaintCommand::Rect { rect, color } | PaintCommand::HardEdgeRect { rect, color } => {
+                    if current.transform_rect_bbox(*rect).contains(at)
+                        && clips.iter().all(|clip| clip.contains(at))
+                    {
+                        result = Some(*color);
+                    }
+                }
+                PaintCommand::PushSurfacePartition { .. } | PaintCommand::PopSurfacePartition => {}
+                other => panic!("unexpected retained command in the clip-only scene: {other:?}"),
+            }
+        }
+        result
+    }
+
+    let red = Color::rgba(255, 0, 0, 255);
+    let navigator = Navigator::new();
+    let route = navigator.push(
+        Route::new("/overlay", SizedBox::shrink()).overlay([OverlayEntry::new(
+            Positioned::new(Widget::box_(Size::new(20., 10.), red))
+                .left(-8.)
+                .top(12.)
+                .width(20.)
+                .height(10.),
+        )]),
+    );
+    let area = Size::new(100., 100.);
+    let mut runtime = Runtime::new(TapRegionSurface::new(SizedBox::shrink()).into()).unwrap();
+    let outlet = Rc::new(RefCell::new(RouteOutlet::new(
+        &navigator,
+        &runtime.spawner().scope(),
+    )));
+    let root = runtime.tree().root().unwrap();
+    runtime
+        .register_builder(root, {
+            let outlet = outlet.clone();
+            move || {
+                TapRegionSurface::new(Stack::new([
+                    Widget::box_(area, Color::WHITE),
+                    Widget::from(
+                        Positioned::new(outlet.borrow().widget())
+                            .left(30.)
+                            .top(30.)
+                            .width(40.)
+                            .height(40.),
+                    ),
+                ]))
+                .into()
+            }
+        })
+        .unwrap();
+    runtime.run_frame(Constraints::tight(area)).unwrap();
+    RouteOutlet::attach(&outlet, &mut runtime).unwrap();
+    assert_eq!(navigator.clip_behavior(), Clip::HardEdge);
+    let colors =
+        |display: &DisplayList| [24., 33.].map(|x| sample(display, Offset::new(x + 0.5, 45.5)));
+    let first = RouteOutlet::present_frame(&outlet, &mut runtime, Constraints::tight(area))
+        .unwrap()
+        .0;
+    assert_eq!(colors(&first), [Some(Color::WHITE), Some(red)]);
+
+    navigator.set_clip_behavior(Clip::None);
+    let second = RouteOutlet::present_frame(&outlet, &mut runtime, Constraints::tight(area))
+        .unwrap()
+        .0;
+    assert_eq!(colors(&second), [Some(red), Some(red)]);
+    assert_eq!(navigator.current().unwrap().id, route);
+}
