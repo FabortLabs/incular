@@ -1933,6 +1933,9 @@ pub struct WidgetTree {
     /// application's own rebuild replaces an element's descriptor.
     #[cfg(feature = "devtools")]
     dev_overrides: HashMap<DevWidgetId, Vec<(String, DebugValue)>>,
+    /// Dropped after the actual arena, layers and rendering resources.
+    #[cfg(debug_assertions)]
+    _allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
 }
 
 impl WidgetTree {

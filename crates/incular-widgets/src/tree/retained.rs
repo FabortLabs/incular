@@ -134,6 +134,13 @@ impl WidgetTree {
             deep_trace: None,
             #[cfg(feature = "devtools")]
             dev_overrides: HashMap::new(),
+            #[cfg(debug_assertions)]
+            _allocation: {
+                use incular_core::memory::allocations::{MemoryAllocations, ObjectLifetime};
+                MemoryAllocations::current()
+                    .has_listeners()
+                    .then(|| ObjectLifetime::new("rendering", "WidgetTree"))
+            },
         }
     }
 
