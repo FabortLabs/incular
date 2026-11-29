@@ -6015,3 +6015,4 @@ packages/flutter/test/widgets/ticker_provider_test.dart	258	TickerProviderStateM
 packages/flutter/test/foundation/service_extensions_test.dart	403	Service extensions - debugPaint	partial-match	upstream-render-debug-baselines.md
 packages/flutter/test/foundation/service_extensions_test.dart	482	Service extensions - debugPaintBaselinesEnabled	partial-match	upstream-render-debug-baselines.md
 packages/flutter/test/foundation/service_extensions_test.dart	1088	Service extensions - debugDisableClipLayers	partial-match	upstream-render-debug-clip-bypass.md
+packages/flutter/test/foundation/service_extensions_test.dart	1151	Service extensions - debugDisablePhysicalShapeLayers	partial-match	upstream-render-debug-physical-shape-flag.md

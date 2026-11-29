@@ -456,6 +456,8 @@ pub struct Runtime {
     browser_selection_region: Option<ElementId>,
     text_history_keeps_composing_edits: bool,
     pub(crate) frame_requested: bool,
+    #[cfg(debug_assertions)]
+    debug_disable_physical_shape_layers: bool,
     warm_up_frame: Option<incular_animation::scheduler::WarmUpFrame>,
     pub(crate) first_frame: crate::FirstFrameController,
     pub(crate) submit_window_frame: bool,
@@ -779,6 +781,8 @@ impl Runtime {
             browser_selection_region: None,
             text_history_keeps_composing_edits: TargetPlatform::current() == TargetPlatform::Android,
             frame_requested: true,
+            #[cfg(debug_assertions)]
+            debug_disable_physical_shape_layers: false,
             semantics_activation: None,
             semantic_owners_retired: 0,
             warm_up_frame: None,
@@ -973,6 +977,28 @@ impl Runtime {
     /// their children. Inline canvas clips remain in the recorded pictures.
     pub fn set_debug_disable_clip_layers(&mut self, disabled: bool) {
         self.frame_requested |= self.tree.set_debug_disable_clip_layers(disabled);
+    }
+
+    /// Whether the legacy Flutter physical-shape diagnostic flag is set.
+    #[must_use]
+    pub fn debug_disable_physical_shape_layers(&self) -> bool {
+        #[cfg(debug_assertions)]
+        return self.debug_disable_physical_shape_layers;
+        #[cfg(not(debug_assertions))]
+        false
+    }
+
+    /// Changes the legacy diagnostic flag and requests one debug frame.
+    /// As in Flutter 3.50.0, the flag does not suppress physical shadows or
+    /// clips. Those operations do not use a dedicated physical shape layer.
+    pub fn set_debug_disable_physical_shape_layers(&mut self, disabled: bool) {
+        #[cfg(debug_assertions)]
+        if self.debug_disable_physical_shape_layers != disabled {
+            self.debug_disable_physical_shape_layers = disabled;
+            self.frame_requested = true;
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = disabled;
     }
 
     /// Whether the debug compositor is bypassing translucent opacity.
