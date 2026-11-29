@@ -21,7 +21,7 @@ pub(super) fn forwards_intrinsic_child(kind: &RenderKind) -> bool {
             | RenderKind::SizeObserver { .. }
             | RenderKind::AnimationTicker { .. }
             | RenderKind::ProxyLayout {
-                mode: ChildLayoutMode::SemanticAnnotation,
+                mode: ChildLayoutMode::SemanticAnnotation | ChildLayoutMode::TableCell(_),
             }
             | RenderKind::ClipRect { .. }
             | RenderKind::Gesture
@@ -136,9 +136,27 @@ impl WidgetTree {
             RenderKind::Flex { flex, .. } => {
                 self.dry_flex_intrinsic_extent(&node.children, flex, axis, kind, cross)
             }
-            // Empty tables have no columns or rows to measure, even
-            // after the live render box expands to tight constraints.
-            RenderKind::Table { .. } if node.children.is_empty() => Some(0.),
+            RenderKind::Table {
+                columns,
+                column_spacing,
+                row_spacing,
+                column_widths,
+                default_column_width,
+                default_vertical_alignment,
+                text_direction,
+                ..
+            } => {
+                let config = incular_layout::Table {
+                    columns: *columns,
+                    column_spacing: *column_spacing,
+                    row_spacing: *row_spacing,
+                    column_widths: column_widths.clone(),
+                    default_column_width: default_column_width.clone(),
+                    default_vertical_alignment: *default_vertical_alignment,
+                    text_direction: *text_direction,
+                };
+                self.dry_table_intrinsic_extent(&node.children, &config, axis, kind, cross)
+            }
             RenderKind::Text { .. } => match axis {
                 Axis::Horizontal => self.dry_paragraph_intrinsic_width(node, kind),
                 Axis::Vertical => self
@@ -366,6 +384,72 @@ impl WidgetTree {
             kind if forwards_intrinsic_child(kind) => child(constraints),
             _ => None,
         }
+    }
+
+    pub(super) fn measure_table_cell_widths(&self, child: RenderObjectId) -> Option<[f32; 2]> {
+        with_recursive_tree_stack(|| {
+            Some([
+                self.min_intrinsic_width(child, f32::INFINITY)?,
+                self.max_intrinsic_width(child, f32::INFINITY)?,
+            ])
+        })
+    }
+
+    fn dry_table_intrinsic_extent(
+        &self,
+        children: &[RenderObjectId],
+        table: &incular_layout::Table,
+        axis: Axis,
+        kind: IntrinsicKind,
+        cross: f32,
+    ) -> Option<f32> {
+        if children.is_empty() {
+            return Some(0.);
+        }
+        let columns = table.columns.max(1);
+        let mut intrinsic = vec![[0.0_f32; 2]; columns];
+        for (index, &child) in children.iter().enumerate() {
+            let column = index % columns;
+            if table.column_width(column).requires_intrinsic_measurement() {
+                let [min, max] = self.measure_table_cell_widths(child)?;
+                intrinsic[column][0] = intrinsic[column][0].max(min);
+                intrinsic[column][1] = intrinsic[column][1].max(max);
+            }
+        }
+        if axis.is_horizontal() {
+            let index = usize::from(matches!(kind, IntrinsicKind::Max));
+            let width = intrinsic
+                .into_iter()
+                .enumerate()
+                .map(|(column, natural)| {
+                    incular_layout::table_policy_intrinsic_widths(
+                        &table.column_width(column),
+                        natural,
+                        f32::INFINITY,
+                    )[index]
+                })
+                .sum::<f32>();
+            return Some(width + table.column_spacing.max(0.) * (columns - 1) as f32);
+        }
+        let constraints = Constraints::new(
+            if cross.is_finite() { cross } else { 0. },
+            cross,
+            0.,
+            f32::INFINITY,
+        );
+        let widths =
+            incular_layout::table_column_widths_from_intrinsics(constraints, &intrinsic, table);
+        let mut height = 0.;
+        for row in children.chunks(columns) {
+            let mut row_height = 0.0_f32;
+            for (column, &child) in row.iter().enumerate() {
+                let child_height =
+                    with_recursive_tree_stack(|| self.max_intrinsic_height(child, widths[column]))?;
+                row_height = row_height.max(child_height);
+            }
+            height += row_height;
+        }
+        Some(height + table.row_spacing.max(0.) * (children.len().div_ceil(columns) - 1) as f32)
     }
 
     fn dry_paragraph_intrinsic_width(&self, node: &RenderNode, kind: IntrinsicKind) -> Option<f32> {

@@ -88,3 +88,22 @@ same two keyed cells and produces no visible border without an explicit
 border. Ten pure-layout and 31 retained layout, intrinsic, direction
 and border tests passed. Independent cell min/max measurement for text
 is the next comparison; these fixtures use fixed or empty cells.
+
+## Independent minimum and maximum content sizing
+
+The pinned authored `table_intrinsic_column_shrink_test.dart` mounts a
+letter-wrapped cell and a 40 px fixed column. Both actual tables report
+minimum and maximum intrinsic widths of 96 and 166. At a tight width
+of 120, the text cell shrinks from its 126 px ideal to 80 px and lays out
+two 14 px lines. At width 80, it stops at its 56 px intrinsic floor, so
+the second cell begins at 56 and naturally extends beyond the 80 px
+table. At width 180, the two columns grow equally to 133 and 47.
+Both height queries and live geometry agree at all four widths.
+
+The retained solver now uses both dry bounds when the cell supports
+them, and keeps its earlier live sizing fallback for layout-only
+builders. It exposes real table min/max queries, with no layout of the
+children required for a dry query. Existing width composition, row
+direction, intrinsic heights, and border tests passed (49 widget and 10
+pure-layout checks). This authored comparison does not increase the
+original-registration count.

@@ -376,21 +376,37 @@ impl WidgetTree {
                 let column_needs_content =
                     |column| config.column_width(column).requires_intrinsic_measurement();
                 let measured = if (0..columns_count).any(column_needs_content) {
-                    let mut measured = Vec::with_capacity(children.len());
-                    for (index, child) in children.iter().enumerate() {
-                        let size = if column_needs_content(index % columns_count) {
-                            self.layout_render(*child, constraints.loosen())?;
-                            self.render_live(child, "table child must remain live").size
-                        } else {
-                            Size::ZERO
+                    let mut measured = vec![[0.0_f32; 2]; columns_count];
+                    for (index, &child) in children.iter().enumerate() {
+                        let column = index % columns_count;
+                        if !column_needs_content(column) {
+                            continue;
+                        }
+                        let [min, max] = match self.measure_table_cell_widths(child) {
+                            Some(widths) => widths,
+                            None => {
+                                // A layout-time builder cannot be asked for
+                                // dry geometry. Preserve its live fallback.
+                                self.layout_render(child, constraints.loosen())?;
+                                let width = self
+                                    .render_live(child, "table child must remain live")
+                                    .size
+                                    .width;
+                                [width, width]
+                            }
                         };
-                        measured.push(incular_layout::TableChild::new(size));
+                        measured[column][0] = measured[column][0].max(min);
+                        measured[column][1] = measured[column][1].max(max);
                     }
                     measured
                 } else {
                     Vec::new()
                 };
-                let widths = incular_layout::table_column_widths(constraints, &measured, &config);
+                let widths = incular_layout::table_column_widths_from_intrinsics(
+                    constraints,
+                    &measured,
+                    &config,
+                );
                 use incular_layout::TableCellVerticalAlignment as CellAlignment;
                 let alignment = |tree: &Self, child: RenderObjectId| match tree
                     .render_live(child, "table child remains live")

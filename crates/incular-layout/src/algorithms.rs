@@ -993,12 +993,32 @@ pub fn table_column_widths(
     config: &Table,
 ) -> Vec<f32> {
     let columns = config.columns.max(1);
-    let mut intrinsic = vec![0.0_f32; columns];
+    let mut intrinsic = if children.is_empty() {
+        Vec::new()
+    } else {
+        vec![[0.0_f32; 2]; columns]
+    };
     for (index, child) in children.iter().enumerate() {
         let column = index % columns;
-        intrinsic[column] = intrinsic[column].max(child.size.width);
+        let width = intrinsic[column][1].max(child.size.width);
+        // The older pure API accepts one measured size, not two intrinsic
+        // probes. Treat that width as both bounds for its callers.
+        intrinsic[column] = [width, width];
     }
+    table_column_widths_from_intrinsics(constraints, &intrinsic, config)
+}
 
+/// Resolves columns from each column's measured `[minimum, maximum]`
+/// content widths. The caller need not measure fixed, fractional or
+/// positive flex columns. Omitted columns have zero content width.
+#[doc(hidden)]
+#[must_use]
+pub fn table_column_widths_from_intrinsics(
+    constraints: Constraints,
+    intrinsic: &[[f32; 2]],
+    config: &Table,
+) -> Vec<f32> {
+    let columns = config.columns.max(1);
     let max_width = constraints.max_width();
     let spacing = finite_non_negative(config.column_spacing) * (columns - 1) as f32;
     let minimum = f64::from((constraints.min_width() - spacing).max(0.));
@@ -1008,14 +1028,16 @@ pub fn table_column_widths(
     } else {
         minimum
     };
-    let mut resolved = intrinsic
-        .into_iter()
-        .enumerate()
-        .map(|(column, intrinsic)| {
+    let mut resolved = (0..columns)
+        .map(|column| {
             let policy = config.column_width_ref(column);
-            let width = f64::from(table_intrinsic_basis(policy, intrinsic, max_width));
+            let [floor, width] = table_policy_intrinsic_widths(
+                policy,
+                intrinsic.get(column).copied().unwrap_or_default(),
+                max_width,
+            );
             let flex = policy.flex_factor().map(f64::from).unwrap_or(0.);
-            (width, width, flex)
+            (f64::from(width), f64::from(floor), flex)
         })
         .collect::<Vec<_>>();
     let widths_sum = resolved.iter().map(|&(width, _, _)| width).sum::<f64>();
@@ -1092,21 +1114,34 @@ pub fn table_column_widths(
         .collect()
 }
 
-fn table_intrinsic_basis(policy: &TableColumnWidth, natural: f32, max_width: f32) -> f32 {
+/// Evaluates the minimum and maximum policies against one column's
+/// measured content and the available table width.
+#[doc(hidden)]
+#[must_use]
+pub fn table_policy_intrinsic_widths(
+    policy: &TableColumnWidth,
+    natural: [f32; 2],
+    max_width: f32,
+) -> [f32; 2] {
     use TableColumnWidth::*;
     match policy {
-        Fixed(value) => finite_non_negative(*value),
-        Fraction(fraction) if max_width.is_finite() => finite_non_negative(*fraction * max_width),
-        Fraction(_) => 0.,
-        Flex(_) if !policy.requires_intrinsic_measurement() => 0.,
-        Flex(_) | Intrinsic => natural,
+        Fixed(value) => [finite_non_negative(*value); 2],
+        Fraction(fraction) if max_width.is_finite() => {
+            [finite_non_negative(*fraction * max_width); 2]
+        }
+        Fraction(_) => [0.; 2],
+        Flex(_) if policy.flex_factor().is_some() => [0.; 2],
+        Flex(_) | Intrinsic => {
+            let max = finite_non_negative(natural[1]);
+            [finite_non_negative(natural[0]).min(max), max]
+        }
         Min(pair) | Max(pair) => {
-            let a = table_intrinsic_basis(&pair[0], natural, max_width);
-            let b = table_intrinsic_basis(&pair[1], natural, max_width);
+            let a = table_policy_intrinsic_widths(&pair[0], natural, max_width);
+            let b = table_policy_intrinsic_widths(&pair[1], natural, max_width);
             if matches!(policy, Min(_)) {
-                a.min(b)
+                [a[0].min(b[0]), a[1].min(b[1])]
             } else {
-                a.max(b)
+                [a[0].max(b[0]), a[1].max(b[1])]
             }
         }
     }
