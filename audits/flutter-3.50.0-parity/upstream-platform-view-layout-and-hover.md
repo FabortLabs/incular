@@ -242,3 +242,16 @@ a layer merely by changing the clip mode at the same size, and only
 clips the old texture when it exceeds the new slot during a pending
 resize. Incular's current host placement API does not implement that
 asynchronous native texture composition.
+
+## Controller creation and focus listeners retire with the view
+
+Pinned Android service originals `services/platform_views_test.dart:226,264,276,335`
+passed. Mounted controllers issue independent host requests, and
+creation listeners receive only the exact IDs and acknowledgement
+order. Registration does not replay creation, cancellation before
+delivery suppresses the removed callback, and duplicate acknowledgement
+does not notify again. A view disposed while creation is in flight
+issues one Dispose even when disposed twice, never runs its pending
+creation listener, and cannot regain focus through a late host message.
+Other live views retain their state and focus. All 43 focused native
+view cases passed at the command boundary.

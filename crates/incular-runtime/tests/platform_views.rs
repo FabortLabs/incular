@@ -2062,3 +2062,78 @@ fn platform_view_link_reports_a_failed_client_selection_in_link_context() {
         }]
     );
 }
+
+#[test]
+fn platform_controller_callbacks_are_ordered_cancellable_and_removed_on_dispose() {
+    use incular_platform::PlatformViewHostEvent;
+    use incular_widgets::{Column, FocusNode};
+    use std::{cell::RefCell, rc::Rc};
+
+    let views = [native_view(), native_view(), native_view()];
+    let nodes = [FocusNode::new(), FocusNode::new(), FocusNode::new()];
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    for view in &views {
+        let seen = observed.clone();
+        assert!(
+            view.add_on_platform_view_created_listener(move |id| {
+                seen.borrow_mut().push(id);
+            })
+            .is_some()
+        );
+    }
+    let removed = views[0]
+        .add_on_platform_view_created_listener(|_| {
+            panic!("removed listener cannot observe creation");
+        })
+        .unwrap();
+    assert!(views[0].remove_on_platform_view_created_listener(removed));
+    assert!(!views[0].remove_on_platform_view_created_listener(removed));
+
+    let scene = Column::new(views.iter().zip(&nodes).map(|(view, node)| {
+        SizedBox::new()
+            .width(200.)
+            .height(100.)
+            .child(PlatformViewSurface::new(view.clone()).focus_node(node.clone()))
+    }));
+    let mut runtime = Runtime::new(scene.into()).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert_eq!(
+        runtime
+            .take_platform_view_commands()
+            .iter()
+            .filter(|cmd| matches!(cmd, PlatformViewCommand::Create { .. }))
+            .count(),
+        3
+    );
+    assert!(observed.borrow().is_empty());
+    for idx in [0, 1, 0] {
+        send_view_event(
+            &mut runtime,
+            PlatformViewHostEvent::Created(views[idx].id()),
+        );
+    }
+    assert_eq!(observed.borrow().as_slice(), [views[0].id(), views[1].id()]);
+    assert!(
+        views[0]
+            .add_on_platform_view_created_listener(|_| panic!("ack does not replay"))
+            .is_none()
+    );
+
+    send_view_event(&mut runtime, PlatformViewHostEvent::Focused(views[0].id()));
+    assert!(nodes[0].has_primary_focus());
+    let _ = runtime.take_platform_view_commands();
+    views[2].dispose();
+    views[2].dispose();
+    assert_eq!(
+        runtime.take_platform_view_commands(),
+        [PlatformViewCommand::Dispose { id: views[2].id() }],
+    );
+    send_view_event(&mut runtime, PlatformViewHostEvent::Created(views[2].id()));
+    send_view_event(&mut runtime, PlatformViewHostEvent::Focused(views[2].id()));
+    assert!(views[0].is_created() && views[1].is_created());
+    assert!(views[2].is_disposed() && !views[2].is_created());
+    assert!(nodes[0].has_primary_focus());
+    assert!(!nodes[2].has_focus());
+    assert_eq!(observed.borrow().as_slice(), [views[0].id(), views[1].id()]);
+    assert!(runtime.take_platform_view_commands().is_empty());
+}

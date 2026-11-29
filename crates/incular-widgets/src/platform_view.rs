@@ -57,6 +57,8 @@ struct ControllerState {
     create_without_layout: Cell<bool>,
     link_focus_protocol: Cell<bool>,
     on_created: RefCell<Option<PlatformViewCreatedCallback>>,
+    created_listeners: RefCell<BTreeMap<u64, PlatformViewCreatedCallback>>,
+    next_created_listener: Cell<u64>,
     commands: RefCell<VecDeque<PlatformViewCommand>>,
     gestures: RefCell<BTreeMap<u64, PlatformPointer>>,
 }
@@ -120,6 +122,8 @@ impl PlatformViewController {
                 create_without_layout: Cell::new(false),
                 link_focus_protocol: Cell::new(false),
                 on_created: RefCell::new(None),
+                created_listeners: RefCell::new(BTreeMap::new()),
+                next_created_listener: Cell::new(0),
                 commands: RefCell::new(VecDeque::from([create])),
                 gestures: RefCell::new(BTreeMap::new()),
             }),
@@ -194,6 +198,33 @@ impl PlatformViewController {
         !self.is_disposed() && self.state.created.get()
     }
 
+    /// Registers a one-shot creation listener. A completed or disposed
+    /// view cannot emit another acknowledgement. The returned ID can be
+    /// used to remove a listener before delivery.
+    pub fn add_on_platform_view_created_listener(
+        &self,
+        listener: impl Fn(PlatformViewId) + 'static,
+    ) -> Option<u64> {
+        if self.is_disposed() || self.is_created() {
+            return None;
+        }
+        let id = self.state.next_created_listener.get();
+        self.state.next_created_listener.set(id.checked_add(1)?);
+        self.state
+            .created_listeners
+            .borrow_mut()
+            .insert(id, Rc::new(listener));
+        Some(id)
+    }
+
+    pub fn remove_on_platform_view_created_listener(&self, listener: u64) -> bool {
+        self.state
+            .created_listeners
+            .borrow_mut()
+            .remove(&listener)
+            .is_some()
+    }
+
     #[doc(hidden)]
     pub fn acknowledge_creation(&self) {
         if self.is_disposed() || self.state.created.replace(true) {
@@ -201,6 +232,11 @@ impl PlatformViewController {
         }
         let on_created = self.state.on_created.borrow_mut().take();
         if let Some(callback) = on_created {
+            callback(self.id());
+        }
+        loop {
+            let listener = self.state.created_listeners.borrow_mut().pop_first();
+            let Some((_, callback)) = listener else { break };
             callback(self.id());
         }
     }
@@ -282,6 +318,7 @@ impl PlatformViewController {
         }
         self.state.gestures.borrow_mut().clear();
         self.state.on_created.borrow_mut().take();
+        self.state.created_listeners.borrow_mut().clear();
         let mut commands = self.state.commands.borrow_mut();
         if matches!(commands.front(), Some(PlatformViewCommand::Create { .. })) {
             commands.clear();

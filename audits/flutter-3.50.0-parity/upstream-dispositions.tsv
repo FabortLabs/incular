@@ -5474,3 +5474,7 @@ packages/flutter/test/widgets/platform_view_test.dart	1387	_onFocusChange report
 packages/flutter/test/widgets/platform_view_test.dart	4170	PlatformViewLink focus change reports error when channel fails	paired-match	upstream-platform-view-layout-and-hover.md#focus-failure-reports-preserve-the-host-error-and-operation-context
 packages/flutter/test/services/platform_views_test.dart	444	motion event converter does not duplicate move events	paired-match	upstream-android-view-motion-packets.md
 packages/flutter/test/services/platform_views_test.dart	501	motion event converter orders pointers by Android pointer id	paired-match	upstream-android-view-motion-packets.md
+packages/flutter/test/services/platform_views_test.dart	226	dispose Android view	paired-match	upstream-platform-view-layout-and-hover.md#controller-creation-and-focus-listeners-retire-with-the-view
+packages/flutter/test/services/platform_views_test.dart	264	dispose Android view twice	paired-match	upstream-platform-view-layout-and-hover.md#controller-creation-and-focus-listeners-retire-with-the-view
+packages/flutter/test/services/platform_views_test.dart	276	dispose clears focusCallbacks	paired-match	upstream-platform-view-layout-and-hover.md#controller-creation-and-focus-listeners-retire-with-the-view
+packages/flutter/test/services/platform_views_test.dart	335	OnPlatformViewCreated callback	paired-match	upstream-platform-view-layout-and-hover.md#controller-creation-and-focus-listeners-retire-with-the-view
