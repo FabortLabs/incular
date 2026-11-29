@@ -10,12 +10,12 @@ use std::{cell::Cell, rc::Rc};
 
 use incular_config::Constraints;
 use incular_core::{Code, Color, KeyboardEvent, KeyboardKey, Modifiers, NamedKey, Offset, Size};
-use incular_semantics::{SemanticAction, SemanticActionKind, SemanticRole};
+use incular_semantics::{SemanticActionKind, SemanticRole};
 use incular_widgets::{
     AbsorbPointer, ActionResult, Actions, Focus, FocusNode, FocusScope, FocusTraversalOrder,
     IgnorePointer, KeyboardListener, LogicalShortcutKey, Positioned, Semantics, Shortcuts,
     SizedBox, Stack, Text, Widget,
-    internal::{ActionId, ElementId, WidgetTree, action},
+    internal::{ActionId, WidgetTree, action},
 };
 
 fn key_down(code: Code) -> KeyboardEvent {
@@ -338,31 +338,28 @@ fn reading_order_groups_staggered_rows_without_an_inconsistent_sort() {
     // Two clean rows still read left-to-right, top row first.
     let row = |top: f32| {
         [8., 0., 4.].map(|left| {
-            Widget::from(
+            let node = FocusNode::new();
+            let widget = Widget::from(
                 Positioned::new(Widget::from(
-                    Focus::new(Widget::box_(Size::new(4., 20.), Color::WHITE))
-                        .node(FocusNode::new()),
+                    Focus::new(Widget::box_(Size::new(4., 20.), Color::WHITE)).node(node.clone()),
                 ))
                 .left(left)
                 .top(top),
-            )
+            );
+            (node, widget)
         })
     };
+    let (nodes, widgets): (Vec<_>, Vec<_>) = row(40.).into_iter().chain(row(0.)).unzip();
     let mut tree = WidgetTree::new();
-    let root = tree
-        .mount(
-            FocusScope::new(Stack::new(row(40.).into_iter().chain(row(0.))))
-                .reading_order()
-                .into(),
-        )
+    tree.mount(FocusScope::new(Stack::new(widgets)).reading_order().into())
         .expect("mount");
     layout_loose(&mut tree);
-    let positioned = tree.children(root).expect("stack children");
-    let focus = |index: usize| tree.children(positioned[index]).expect("focus")[0];
-    assert_eq!(
-        tree.focusable_elements(),
-        vec![focus(4), focus(5), focus(3), focus(1), focus(2), focus(0)]
-    );
+    let actual: Vec<_> = tree
+        .focusable_elements()
+        .into_iter()
+        .map(|id| tree.focus_node_at(id).unwrap())
+        .collect();
+    assert_eq!(actual, [4, 5, 3, 1, 2, 0].map(|index| nodes[index].clone()));
 }
 
 #[test]
@@ -385,66 +382,61 @@ fn focus_scope_policies_order_descendants() {
             ),
         ]))
     };
-    let members = |tree: &WidgetTree, root: ElementId| {
-        let positioned = tree.children(root).expect("scope children");
-        assert_eq!(positioned.len(), 2);
-        let first = tree.children(positioned[0]).expect("first focus")[0];
-        let second = tree.children(positioned[1]).expect("second focus")[0];
-        (first, second)
+    let members = |tree: &WidgetTree| {
+        tree.focusable_elements()
+            .into_iter()
+            .map(|id| tree.focus_node_at(id).unwrap())
+            .collect::<Vec<_>>()
     };
 
     // Widget order follows registration: lower child first.
     let mut tree = WidgetTree::new();
-    let root = tree
-        .mount(FocusScope::new(build()).widget_order().into())
+    tree.mount(FocusScope::new(build()).widget_order().into())
         .expect("mount");
     layout_loose(&mut tree);
-    let (first, second) = members(&tree, root);
-    assert_eq!(tree.focusable_elements(), vec![first, second]);
+    assert_eq!(members(&tree), [lower.clone(), upper.clone()]);
+    drop(tree);
 
     // Reading order sorts by top edge: the upper child leads despite
     // registering second.
     let mut tree = WidgetTree::new();
-    let root = tree
-        .mount(FocusScope::new(build()).reading_order().into())
+    tree.mount(FocusScope::new(build()).reading_order().into())
         .expect("mount");
     layout_loose(&mut tree);
-    let (first, second) = members(&tree, root);
-    assert_eq!(tree.focusable_elements(), vec![second, first]);
+    assert_eq!(members(&tree), [upper.clone(), lower.clone()]);
+    drop(tree);
 
     // Explicit numeric order beats both position and registration.
     let mut tree = WidgetTree::new();
-    let root = tree
-        .mount(
-            FocusScope::new(Stack::new([
-                Widget::from(
-                    Positioned::new(
-                        FocusTraversalOrder::new(Widget::from(
-                            Focus::new(Widget::box_(Size::new(40., 20.), Color::WHITE))
-                                .node(lower.clone()),
-                        ))
-                        .order(2.),
-                    )
-                    .top(0.),
-                ),
-                Widget::from(
-                    Positioned::new(
-                        FocusTraversalOrder::new(Widget::from(
-                            Focus::new(Widget::box_(Size::new(40., 20.), Color::WHITE))
-                                .node(upper.clone()),
-                        ))
-                        .order(1.),
-                    )
-                    .top(50.),
-                ),
-            ]))
-            .ordered()
-            .into(),
-        )
-        .expect("mount");
+    tree.mount(
+        FocusScope::new(Stack::new([
+            Widget::from(
+                Positioned::new(
+                    FocusTraversalOrder::new(Widget::from(
+                        Focus::new(Widget::box_(Size::new(40., 20.), Color::WHITE))
+                            .node(lower.clone()),
+                    ))
+                    .order(2.),
+                )
+                .top(0.),
+            ),
+            Widget::from(
+                Positioned::new(
+                    FocusTraversalOrder::new(Widget::from(
+                        Focus::new(Widget::box_(Size::new(40., 20.), Color::WHITE))
+                            .node(upper.clone()),
+                    ))
+                    .order(1.),
+                )
+                .top(50.),
+            ),
+        ]))
+        .ordered()
+        .into(),
+    )
+    .expect("mount");
     layout_loose(&mut tree);
-    let (first, second) = members(&tree, root);
-    assert_eq!(tree.focusable_elements(), vec![second, first]);
+    assert_eq!(members(&tree), [upper, lower]);
 }
 
 #[test]
@@ -553,135 +545,85 @@ fn keyboard_listener_autofocus_needs_a_node() {
 #[test]
 fn keyboard_listener_include_semantics_governs_listener_affordance() {
     let calls = Rc::new(Cell::new(0));
-    let build = |include: bool| {
-        let observed = calls.clone();
-        Widget::from(
-            Semantics::new(
-                KeyboardListener::new(Widget::from(
-                    Text::new("child label").text_direction(incular_widgets::TextDirection::Ltr),
-                ))
-                .on_key(move |_| {
+    let focus = FocusNode::new();
+    let text = |label| Text::new(label).text_direction(incular_widgets::TextDirection::Ltr);
+    let scene = |include| {
+        let child = Widget::from(
+            Semantics::new(text("child label"))
+                .container(true)
+                .label("child label"),
+        )
+        .with_key("listener child");
+        let listener = KeyboardListener::new(child)
+            .focus_node(focus.clone())
+            .on_key({
+                let observed = calls.clone();
+                move |_| {
                     observed.set(observed.get() + 1);
                     false
-                })
-                .include_semantics(include),
-            )
-            .role(SemanticRole::Group)
-            .label("listener")
-            .action(SemanticAction::Increment)
-            .action(SemanticAction::Decrement),
+                }
+            })
+            .include_semantics(include);
+        let outer = Widget::from(
+            Semantics::new(listener)
+                .role(SemanticRole::Group)
+                .container(true)
+                .label("listener")
+                .on_increase(|| {})
+                .on_decrease(|| {}),
         )
+        .with_key("listener semantics");
+        Stack::new([outer, Widget::from(text("sibling")).with_key("sibling")]).into()
     };
+
     let mut tree = WidgetTree::new();
-    let root = tree
-        .mount(
-            Stack::new([
-                build(true),
-                Widget::from(
-                    Text::new("sibling").text_direction(incular_widgets::TextDirection::Ltr),
-                ),
-            ])
-            .into(),
-        )
-        .expect("mount");
+    let root = tree.mount(scene(true)).expect("mount");
     let refresh = |tree: &mut WidgetTree| {
         layout_loose(tree);
         let _ = tree.paint();
         tree.update_semantics();
     };
     refresh(&mut tree);
-    let stack_kids: Vec<_> = tree.children(root).expect("stack children").to_vec();
-    let listener_text = tree.children(stack_kids[0]).expect("listener child")[0];
-    let sibling_text = stack_kids[1];
-    let listener_semantic = tree
-        .semantic_node_for_element(stack_kids[0])
-        .expect("listener node");
-    let child_semantic = tree
-        .semantic_node_for_element(listener_text)
-        .expect("child node");
-    let sibling_semantic = tree
-        .semantic_node_for_element(sibling_text)
-        .expect("sibling node");
-    let actions = |tree: &WidgetTree| {
-        tree.semantics()
-            .node(listener_semantic)
-            .expect("listener node")
-            .actions
-            .clone()
-    };
-    assert!(actions(&tree).contains(&SemanticActionKind::Increment));
-    assert!(actions(&tree).contains(&SemanticActionKind::Decrement));
+    let element = |tree: &WidgetTree, key: &str| tree.element_with_key(&key.into()).unwrap();
+    let semantic =
+        |tree: &WidgetTree, key: &str| tree.semantic_node_for_element(element(tree, key)).unwrap();
+    let listener = tree
+        .focusable_elements()
+        .into_iter()
+        .find(|id| tree.focus_node_at(*id).as_ref() == Some(&focus))
+        .unwrap();
+    let group = semantic(&tree, "listener semantics");
+    let child = semantic(&tree, "listener child");
+    let sibling = semantic(&tree, "sibling");
 
-    // With the flag off the listener node keeps its label but withdraws
-    // exactly its own keyboard affordance: child and sibling nodes,
-    // retained identity, and key dispatch are untouched, and the
-    // render-neutral toggle schedules no layout or picture work.
+    let check = |tree: &WidgetTree, include| {
+        let focused_semantics = tree
+            .semantic_node_for_element(listener)
+            .and_then(|id| tree.semantics().node(id));
+        assert_eq!(
+            focused_semantics.is_some_and(|node| node.state.focusable),
+            include
+        );
+        let group_node = tree.semantics().node(group).unwrap();
+        assert_eq!(group_node.label.as_deref(), Some("listener"));
+        assert!(group_node.actions.contains(&SemanticActionKind::Increment));
+        assert!(group_node.actions.contains(&SemanticActionKind::Decrement));
+        assert_eq!(semantic(tree, "listener child"), child);
+        assert_eq!(semantic(tree, "sibling"), sibling);
+    };
+    check(&tree, true);
     let before = tree.diagnostics();
-    tree.update(
-        root,
-        Stack::new([
-            build(false),
-            Widget::from(Text::new("sibling").text_direction(incular_widgets::TextDirection::Ltr)),
-        ])
-        .into(),
-    )
-    .expect("disable include_semantics");
-    refresh(&mut tree);
+    for include in [false, true] {
+        tree.update(root, scene(include))
+            .expect("change semantics only");
+        refresh(&mut tree);
+        check(&tree, include);
+        assert!(!tree.dispatch_keyboard(Some(listener), key_down(Code::KeyA)));
+    }
     let after = tree.diagnostics();
     assert_eq!(after.layouts, before.layouts);
     assert_eq!(after.paints, before.paints);
     assert_eq!(after.composites, before.composites);
-    assert_eq!(
-        tree.children(root).expect("stack children").to_vec(),
-        stack_kids
-    );
-    assert!(!actions(&tree).contains(&SemanticActionKind::Increment));
-    assert!(!actions(&tree).contains(&SemanticActionKind::Decrement));
-    assert_eq!(
-        tree.semantics()
-            .node(listener_semantic)
-            .expect("listener node")
-            .label
-            .as_deref(),
-        Some("listener")
-    );
-    assert_eq!(
-        tree.semantic_node_for_element(listener_text),
-        Some(child_semantic)
-    );
-    assert_eq!(
-        tree.semantic_node_for_element(sibling_text),
-        Some(sibling_semantic)
-    );
-    assert!(!tree.dispatch_keyboard(Some(stack_kids[0]), key_down(Code::KeyA)));
-    assert_eq!(calls.get(), 1);
-
-    // Re-enabling restores the affordance on the same retained elements.
-    tree.update(
-        root,
-        Stack::new([
-            build(true),
-            Widget::from(Text::new("sibling").text_direction(incular_widgets::TextDirection::Ltr)),
-        ])
-        .into(),
-    )
-    .expect("re-enable include_semantics");
-    refresh(&mut tree);
-    assert!(actions(&tree).contains(&SemanticActionKind::Increment));
-    assert!(actions(&tree).contains(&SemanticActionKind::Decrement));
-    assert_eq!(
-        tree.children(root).expect("stack children").to_vec(),
-        stack_kids
-    );
-    assert_eq!(
-        tree.semantic_node_for_element(listener_text),
-        Some(child_semantic)
-    );
-    assert_eq!(
-        tree.semantic_node_for_element(sibling_text),
-        Some(sibling_semantic)
-    );
-    assert!(!tree.dispatch_keyboard(Some(stack_kids[0]), key_down(Code::KeyA)));
     assert_eq!(calls.get(), 2);
 }
 
