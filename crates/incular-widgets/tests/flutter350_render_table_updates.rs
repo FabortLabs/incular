@@ -210,3 +210,28 @@ fn a_rounded_table_border_keeps_both_dividers_without_an_extra_outer_line_at_zer
         assert!(!outer_ring.contains(Offset::new(300., y), FillRule::EvenOdd));
     }
 }
+
+#[test]
+fn an_empty_table_has_zero_intrinsics_at_finite_and_infinite_dimensions() {
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(Table::new(0, std::iter::empty::<Widget>()).into())
+        .unwrap();
+    let render = tree.render_id(root).unwrap();
+    assert!(tree.children(root).unwrap().is_empty());
+    for size in [100., f32::INFINITY] {
+        assert_eq!(tree.min_intrinsic_width(render, size), Some(0.));
+        assert_eq!(tree.max_intrinsic_width(render, size), Some(0.));
+        assert_eq!(tree.min_intrinsic_height(render, size), Some(0.));
+        assert_eq!(tree.max_intrinsic_height(render, size), Some(0.));
+    }
+    tree.layout(Constraints::tight(HOST)).unwrap();
+    assert_eq!(tree.element_bounds(root).unwrap().size, HOST);
+    assert!(tree.paint().commands().is_empty());
+    for size in [100., f32::INFINITY] {
+        assert_eq!(tree.min_intrinsic_width(render, size), Some(0.));
+        assert_eq!(tree.max_intrinsic_width(render, size), Some(0.));
+        assert_eq!(tree.min_intrinsic_height(render, size), Some(0.));
+        assert_eq!(tree.max_intrinsic_height(render, size), Some(0.));
+    }
+}

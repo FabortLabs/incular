@@ -5135,3 +5135,5 @@ packages/flutter/test/widgets/editable_text_cursor_test.dart	1405	Floating curso
 packages/flutter/test/widgets/editable_text_cursor_test.dart	890	Floating cursor is painted	paired-match	upstream-floating-caret.md#apple-floating-and-background-caret-paint
 packages/flutter/test/widgets/editable_text_scribble_test.dart	327	single line Scribble fields can show a horizontal placeholder	paired-match	upstream-scribble-selection-geometry.md#mounted-handwriting-placeholders
 packages/flutter/test/widgets/editable_text_scribble_test.dart	410	multiline Scribble fields can show a vertical placeholder	paired-match	upstream-scribble-selection-geometry.md#mounted-handwriting-placeholders
+packages/flutter/test/rendering/table_test.dart	405	Empty table intrinsic dimensions should not crash	paired-match	upstream-table-retention-and-layoutbuilder-baseline.md#empty-table-intrinsic-dimensions
+packages/flutter/test/rendering/table_test.dart	17	Table control test; tight	partial-match	upstream-table-retention-and-layoutbuilder-baseline.md#empty-table-intrinsic-dimensions

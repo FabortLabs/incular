@@ -94,3 +94,18 @@ two-row, three-column geometry. The tight 800×600 RTL fixture also uses
 the original seven flex weights: 1 and six copies of 0.123. The measured
 cells remain finite, retain their 100-pixel height, and meet edge to edge
 without losing width. All five focused checks passed.
+
+## Empty-table intrinsic dimensions
+
+Pinned `rendering/table_test.dart:405` passes. The retained Incular
+table has no cells and now reports zero for all four min/max intrinsic
+width and height queries at both 100 px and infinity, before live
+layout and after filling a tight 800×600 viewport. It still paints no
+unsolicited border or cell. These queries previously returned no
+intrinsic result for the empty table. All eight focused native table
+tests passed.
+
+The pinned :17 tight table also passes and the native size is exactly
+800×600, but the original additionally asserts its detailed Flutter
+render-tree diagnostic string. That case is partial; it is not counted
+as a complete layout-and-diagnostics match.

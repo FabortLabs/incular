@@ -136,6 +136,9 @@ impl WidgetTree {
             RenderKind::Flex { flex, .. } => {
                 self.dry_flex_intrinsic_extent(&node.children, flex, axis, kind, cross)
             }
+            // Empty tables have no columns or rows to measure, even
+            // after the live render box expands to tight constraints.
+            RenderKind::Table { .. } if node.children.is_empty() => Some(0.),
             RenderKind::Text { .. } => match axis {
                 Axis::Horizontal => self.dry_paragraph_intrinsic_width(node, kind),
                 Axis::Vertical => self
