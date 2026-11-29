@@ -91,3 +91,8 @@ Changing the preference does not itself move focus.
 Use `push_with_result_or_else` when a route should supply its current
 value on dismissal without an explicit result. The fallback runs once
 on retirement, not on push or a local-history-only Back.
+
+Within a mounted outlet, `Navigator::of(context)` and
+`Navigator::root_of(context)` select the nearest and outermost
+Navigator respectively. `Navigator::maybe_of(context)` is the
+non-panicking nearest lookup.

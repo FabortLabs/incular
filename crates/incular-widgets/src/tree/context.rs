@@ -581,6 +581,18 @@ impl<'a> BuildContext<'a> {
         self.inner.read::<T>()
     }
 
+    /// Reads the outermost inherited value of this type without
+    /// registering a dependency. Explicit environment isolation still applies.
+    #[must_use]
+    pub fn find_outermost<T: Any + Clone>(&self) -> Option<T> {
+        let mut result = None;
+        self.inner.visit_inherited::<T>(|value, _| {
+            result = Some(value.clone());
+            true
+        });
+        result
+    }
+
     /// Shared-ownership form of [`BuildContext::depend_on`].
     #[must_use]
     pub fn depend_on_shared<T: Any>(&self) -> Option<Rc<T>> {

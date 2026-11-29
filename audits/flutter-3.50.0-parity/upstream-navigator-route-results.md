@@ -130,3 +130,17 @@ actual mounted tap that changes the value before local Back and final
 removal. A native panic-isolation control confirms a faulty fallback
 cannot strand its caller or postpone route retirement. All 102 core
 navigation and ten mounted checks passed.
+
+## Nearest and root context lookup
+
+Both unchanged originals :222 and :475 passed. A real touch in a
+mounted widget with no Navigator produces the missing-navigator
+diagnostic during the requested rebuild. A second fixture mounts
+two real nested outlets. Its first touch uses the nearest navigator:
+the original root stays at y=0 and the pushed inner content stays
+below y=300. The next touch looks up the root navigator, pushes a
+full-window route at y=0, and leaves the inner stack unchanged.
+Lookup uses retained ancestry rather than whichever route currently
+has focus.
+
+All 12 mounted Navigator and 107 route-outlet regression checks passed.

@@ -653,6 +653,35 @@ impl Navigator {
             .then(|| NavigationEvent::ActiveRouteChanged { previous, current })
     }
 
+    /// Finds the nearest mounted navigator without subscribing to it.
+    #[must_use]
+    pub fn maybe_of(context: &incular_widgets::BuildContext<'_>) -> Option<Self> {
+        context.find::<Self>()
+    }
+
+    /// Finds the nearest mounted navigator.
+    ///
+    /// # Panics
+    /// Panics with a diagnostic when the context has no navigator.
+    #[must_use]
+    pub fn of(context: &incular_widgets::BuildContext<'_>) -> Self {
+        Self::maybe_of(context).expect(
+            "Navigator operation requested with a context that does not include a Navigator.",
+        )
+    }
+
+    /// Finds the outermost mounted navigator, as with Flutter's
+    /// `Navigator.of(context, rootNavigator: true)`.
+    ///
+    /// # Panics
+    /// Panics with a diagnostic when the context has no navigator.
+    #[must_use]
+    pub fn root_of(context: &incular_widgets::BuildContext<'_>) -> Self {
+        context.find_outermost::<Self>().expect(
+            "Navigator operation requested with a context that does not include a Navigator.",
+        )
+    }
+
     /// Whether new routes normally take focus. Route-level settings win.
     #[must_use]
     pub fn request_focus(&self) -> bool {

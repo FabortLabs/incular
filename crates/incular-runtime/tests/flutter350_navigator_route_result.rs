@@ -68,28 +68,28 @@ impl Host {
     }
 
     fn tap(&mut self, name: &'static str) {
-        let id = self
-            .runtime
-            .tree()
-            .element_with_key(&Key::from(name))
-            .unwrap();
-        let rect = self.runtime.tree().element_bounds(id).unwrap();
-        let position = rect.origin + Offset::new(rect.size.width / 2., rect.size.height / 2.);
-        for (phase, buttons) in [
-            (PointerPhase::Down, PRIMARY_POINTER_BUTTON),
-            (PointerPhase::Up, 0),
-        ] {
-            let _ = self.runtime.handle_input(InputEvent::PointerWithMetadata {
-                pointer: 1,
-                device: 1,
-                kind: PointerDeviceKind::Touch,
-                buttons,
-                button: Some(PRIMARY_POINTER_BUTTON),
-                sample: PointerSampleMetadata::EMPTY,
-                phase,
-                position,
-            });
-        }
+        tap_mounted(&mut self.runtime, name);
+    }
+}
+
+fn tap_mounted(runtime: &mut Runtime, name: &'static str) {
+    let id = runtime.tree().element_with_key(&Key::from(name)).unwrap();
+    let rect = runtime.tree().element_bounds(id).unwrap();
+    let position = rect.origin + Offset::new(rect.size.width / 2., rect.size.height / 2.);
+    for (phase, buttons) in [
+        (PointerPhase::Down, PRIMARY_POINTER_BUTTON),
+        (PointerPhase::Up, 0),
+    ] {
+        let _ = runtime.handle_input(InputEvent::PointerWithMetadata {
+            pointer: 1,
+            device: 1,
+            kind: PointerDeviceKind::Touch,
+            buttons,
+            button: Some(PRIMARY_POINTER_BUTTON),
+            sample: PointerSampleMetadata::EMPTY,
+            phase,
+            position,
+        });
     }
 }
 
@@ -711,4 +711,119 @@ fn a_mounted_route_can_supply_a_result_after_local_back() {
     );
     assert_eq!(calls.get(), 1);
     assert_eq!(navigator.current().unwrap().id, root);
+}
+
+#[test]
+fn a_lookup_triggered_outside_navigation_reports_the_missing_ancestor() {
+    use std::cell::Cell;
+    let revision = Rc::new(Cell::new(0));
+    let message = Rc::new(RefCell::new(None));
+    let root = Widget::stateful_builder(revision.clone(), {
+        let message = message.clone();
+        move |context| {
+            if revision.get() != 0 {
+                assert!(Navigator::maybe_of(context).is_none());
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    Navigator::of(context)
+                }));
+                let diagnostic = match result {
+                    Ok(_) => panic!("a navigator was found without an outlet"),
+                    Err(error) => error
+                        .downcast_ref::<String>()
+                        .cloned()
+                        .or_else(|| {
+                            error
+                                .downcast_ref::<&'static str>()
+                                .map(|msg| (*msg).to_owned())
+                        })
+                        .unwrap(),
+                };
+                *message.borrow_mut() = Some(diagnostic);
+            }
+            let revision = revision.clone();
+            page("outside", move || revision.set(1)).child
+        }
+    });
+    let mut runtime = Runtime::new(root).unwrap();
+    runtime.run_frame(Constraints::tight(VIEW)).unwrap();
+    assert!(message.borrow().is_none());
+    tap_mounted(&mut runtime, "outside");
+    runtime.run_frame(Constraints::tight(VIEW)).unwrap();
+    assert!(message.borrow().as_deref().unwrap().starts_with(
+        "Navigator operation requested with a context that does not include a Navigator."
+    ));
+}
+
+#[test]
+fn nearest_and_root_navigator_lookups_target_different_mounted_outlets() {
+    use incular_widgets::{Builder, Column};
+    let outer = Navigator::new();
+    let inner = Navigator::new();
+    let mut host = Host::new(&outer);
+    let inner_outlet = Rc::new(RefCell::new(RouteOutlet::new(
+        &inner,
+        &host.runtime.spawner().scope(),
+    )));
+    inner.push(Route::new(
+        "start",
+        Builder::new(|context| {
+            let nearest = Navigator::of(context);
+            page("Next", move || {
+                nearest.push(Route::new(
+                    "inside",
+                    Builder::new(|context| {
+                        let root = Navigator::root_of(context);
+                        page("Inner page", move || {
+                            root.push(Route::new(
+                                "dialog",
+                                Widget::from(SizedBox::square(80.)).with_key(Key::from("Dialog")),
+                            ));
+                        })
+                        .child
+                    }),
+                ));
+            })
+            .child
+        }),
+    ));
+
+    let home = outer.push(Route::new(
+        "/",
+        Column::new([
+            Widget::from(SizedBox::new().height(300.)).with_key(Key::from("Root page")),
+            Widget::from(
+                SizedBox::new()
+                    .height(300.)
+                    .child(RouteOutlet::nested_widget(&inner_outlet)),
+            ),
+        ]),
+    ));
+    host.frame();
+    RouteOutlet::attach_nested(&host.outlet, &inner_outlet).unwrap();
+    host.frame();
+
+    host.tap("Next");
+    host.frame();
+    assert_eq!(outer.current().unwrap().id, home);
+    let inside = inner.current().unwrap().id;
+    let y = |host: &Host, key: &'static str| {
+        let tree = host.runtime.tree();
+        let id = tree.element_with_key(&Key::from(key)).unwrap();
+        tree.element_bounds(id).unwrap().origin.y
+    };
+    assert_eq!(y(&host, "Root page"), 0.);
+    assert!(y(&host, "Inner page") > 300.);
+
+    host.tap("Inner page");
+    host.frame();
+    assert_eq!(outer.current().unwrap().name, "dialog");
+    assert_eq!(inner.current().unwrap().id, inside);
+    assert_eq!(y(&host, "Dialog"), 0.);
+
+    for route in inner.routes() {
+        let _ = inner.remove_route(route.id);
+    }
+    for route in outer.routes() {
+        let _ = outer.remove_route(route.id);
+    }
 }

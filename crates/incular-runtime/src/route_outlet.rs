@@ -369,6 +369,7 @@ struct MountedRouteFocusScope {
 /// `mount` (attached element — cleared when it vanishes).
 pub struct RouteOutlet {
     navigator: Navigator,
+    navigator_context: Rc<Navigator>,
     barrier_dismiss_scope: Rc<ModalBarrierDismissScope>,
     focus: RouteFocusState,
     bindings: HashMap<RouteId, RouteTaskBinding>,
@@ -510,6 +511,7 @@ impl RouteOutlet {
         let namespace = OUTLET_SEQUENCE.next();
         Self {
             navigator: navigator.clone(),
+            navigator_context: Rc::new(navigator.clone()),
             barrier_dismiss_scope: ModalBarrierDismissScope::new({
                 let navigator = navigator.clone();
                 move || {
@@ -1066,6 +1068,10 @@ impl RouteOutlet {
         // wraps the stack even when empty, so the nearest
         // nested outlet owns the default dismissal of barriers within it.
         let root = self.barrier_dismiss_scope.wrap(Stack::new(children).into());
+        let root = incular_widgets::internal::shared_environment_scope(
+            self.navigator_context.clone(),
+            root,
+        );
         (root.with_key(self.root_key.clone()), attempt)
     }
 
