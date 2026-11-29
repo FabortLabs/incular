@@ -45,9 +45,14 @@ fn compact_corners(index: usize) -> Option<BorderRadius> {
     compact.get(index).copied()
 }
 
-fn fixture(index: usize) -> Widget {
+fn fixture(index: usize, capture_full_view: bool) -> Widget {
     if let Some(corners) = compact_corners(index) {
-        return RepaintBoundary::new(shape(120., 300., 4., corners)).into();
+        let shape = shape(120., 300., 4., corners);
+        return if capture_full_view {
+            RepaintBoundary::new(Center::new(shape)).into()
+        } else {
+            RepaintBoundary::new(shape).into()
+        };
     }
     let wide = shape(
         1e5,
@@ -86,6 +91,39 @@ fn sampled_alpha(path: &Path, x: usize, y: usize) -> u8 {
 
 #[test]
 fn rounded_superellipse_border_raster_preserves_fills_and_stroke_placement() {
+    compare_raster(
+        include_bytes!(
+            "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/superellipse-border-rgba.zlib"
+        ),
+        1.,
+        0..7,
+    );
+}
+
+#[test]
+fn original_compact_superellipse_goldens_match_the_full_3x_view() {
+    compare_raster(
+        include_bytes!(
+            "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/superellipse-border-original-dpr3-rgba.zlib"
+        ),
+        3.,
+        0..6,
+    );
+}
+
+#[test]
+fn wide_clipped_outline_and_fill_keep_the_true_superellipse_path_at_3x() {
+    compare_raster(
+        include_bytes!(
+            "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/superellipse-wide-path-dpr3-rgba.zlib"
+        ),
+        3.,
+        6..7,
+    );
+}
+
+fn compare_raster(mut archive: &[u8], pixel_ratio: f32, cases: std::ops::Range<usize>) {
+    let capture_full_view = pixel_ratio == 3.;
     let io = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
@@ -97,13 +135,10 @@ fn rounded_superellipse_border_raster_preserves_fills_and_stroke_placement() {
         }
         Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
     };
-    let mut archive = include_bytes!(
-        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/superellipse-border-rgba.zlib"
-    ).as_slice();
     let mut tree = WidgetTree::new();
-    let boundary = tree.mount(fixture(0)).unwrap();
+    let boundary = tree.mount(fixture(0, capture_full_view)).unwrap();
     let mut failures = Vec::new();
-    for (index, name) in [
+    let names = [
         "zero",
         "circular",
         "elliptical",
@@ -111,22 +146,26 @@ fn rounded_superellipse_border_raster_preserves_fills_and_stroke_placement() {
         "asymmetric clamp",
         "sharp pair",
         "wide clip",
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    ];
+    let original_compact_goldens = cases.end == 6;
+    for index in cases {
+        let name = names[index];
         let uint = |i| u32::from_le_bytes(archive[i..i + 4].try_into().unwrap());
         let (width, height, length) = (uint(0), uint(4), uint(8) as usize);
         let (frames, rest) = archive[12..].split_at(length);
         archive = rest;
         let expected = miniz_oxide::inflate::decompress_to_vec_zlib(frames).unwrap();
-        tree.update(boundary, fixture(index)).unwrap();
-        tree.layout(Constraints::tight(Size::new(width as f32, height as f32)))
+        let size = Size::new(width as f32 / pixel_ratio, height as f32 / pixel_ratio);
+        if capture_full_view {
+            assert_eq!(size, Size::new(800., 600.), "{name}");
+        }
+        tree.update(boundary, fixture(index, capture_full_view))
             .unwrap();
+        tree.layout(Constraints::tight(size)).unwrap();
         tree.update_compositor(Instant::now()).unwrap();
         let _ = tree.paint();
         let scene = tree
-            .record_repaint_boundary_for_image(boundary, 1.)
+            .record_repaint_boundary_for_image(boundary, f64::from(pixel_ratio))
             .unwrap();
         let actual = renderer.capture_layer_image(&scene).unwrap();
         assert_eq!((actual.width, actual.height), (width, height));
@@ -140,6 +179,7 @@ fn rounded_superellipse_border_raster_preserves_fills_and_stroke_placement() {
         let height = height as usize;
         let pixel = |x: usize, y: usize| &expected[(y * width + x) * 4..(y * width + x) * 4 + 4];
         let mut stable = 0;
+        let mut covered = 0;
         let mut wrong = 0;
         let mut alpha_delta = 0usize;
         let mut first = None;
@@ -147,6 +187,11 @@ fn rounded_superellipse_border_raster_preserves_fills_and_stroke_placement() {
             let (x, y) = (i % width, i / width);
             let wanted = pixel(x, y);
             alpha_delta += usize::from(wanted[3].abs_diff(got[3]));
+            covered += usize::from(wanted[3] >= 128);
+            if got == wanted {
+                stable += 1;
+                continue;
+            }
             if matches!(
                 wanted,
                 [0, 0, 0, 0] | [120, 120, 120, 255] | [255, 0, 0, 255]
@@ -160,7 +205,7 @@ fn rounded_superellipse_border_raster_preserves_fills_and_stroke_placement() {
                     // choose different alphas for the same red shape. Only
                     // accept the difference if it still covers the sampled
                     // outer path area and preserves the stroke color.
-                    let area = (surface && wanted == [255, 0, 0, 255])
+                    let area = (!capture_full_view && surface && wanted == [255, 0, 0, 255])
                         .then(|| analytic.as_ref().map(|path| sampled_alpha(path, x, y)))
                         .flatten();
                     let alpha_agrees = area.is_some_and(|alpha| alpha.abs_diff(got[3]) <= 30);
@@ -177,12 +222,30 @@ fn rounded_superellipse_border_raster_preserves_fills_and_stroke_placement() {
         }
         assert!(
             stable > width * height / 2,
-            "{name}: only {stable} stable pixels"
+            "{name}: only {stable} exact or stable pixels"
         );
-        if wrong != 0 || alpha_delta > width * height / 2 {
-            failures.push((name, wrong, first, alpha_delta));
+        // Whole-view captures include large empty margins. Normalize
+        // their aggregate error to actual ink, not the larger surface.
+        let alpha_budget = if capture_full_view {
+            covered / 2
+        } else {
+            width * height / 2
+        };
+        assert!(covered > 0, "{name}: the reference must paint ink");
+        if wrong != 0 || alpha_delta > alpha_budget {
+            failures.push((name, wrong, first, alpha_delta, alpha_budget));
         }
     }
-    assert!(archive.is_empty());
+    if original_compact_goldens {
+        // The final original uses Skia's rounded-rectangle fill fallback,
+        // not a true superellipse. Keep its PNG data for comparison but
+        // compare the wide wgpu scene against the authored Dart Path case.
+        assert_eq!(u32::from_le_bytes(archive[..4].try_into().unwrap()), 2400);
+        assert_eq!(u32::from_le_bytes(archive[4..8].try_into().unwrap()), 1800);
+        let len = u32::from_le_bytes(archive[8..12].try_into().unwrap()) as usize;
+        assert_eq!(archive.len(), 12 + len);
+    } else {
+        assert!(archive.is_empty());
+    }
     assert!(failures.is_empty(), "{failures:#?}");
 }
