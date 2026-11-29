@@ -5915,3 +5915,4 @@ packages/flutter/test/rendering/debug_test.dart	224	debugAssertAllRenderVarsUnse
 packages/flutter/test/rendering/debug_test.dart	230	debugAssertAllRenderVarsUnset warns when debugDisableClipLayers set	reference-ran-incular-open	upstream-render-debug-switches.md
 packages/flutter/test/rendering/debug_test.dart	236	debugAssertAllRenderVarsUnset warns when debugDisablePhysicalShapeLayers set	reference-ran-incular-open	upstream-render-debug-switches.md
 packages/flutter/test/rendering/debug_test.dart	242	debugAssertAllRenderVarsUnset warns when debugDisableOpacityLayers set	partial-match	upstream-render-debug-switches.md
+packages/flutter/test/rendering/debug_test.dart	56	debugPaintPadding	paired-match	upstream-render-debug-padding.md

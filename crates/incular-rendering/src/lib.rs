@@ -4,6 +4,7 @@ mod backdrop;
 mod color_space;
 mod composition_callbacks;
 mod compositor;
+mod debug_paint;
 mod display_list;
 mod effects;
 mod geometry;
@@ -33,6 +34,7 @@ pub use compositor::{
     normalize_opacity, opacity_is_transparent, resolve_follower_target,
     resolve_linked_follower_world_transform,
 };
+pub use debug_paint::debug_paint_padding;
 pub use display_list::{
     BackdropKey, BlurSampleBounds, Canvas, ClipCoverage, ClipIsolation, DisplayList, ImageSampling,
     PaintCommand, SurfacePartitionId, UnbalancedCanvas,
