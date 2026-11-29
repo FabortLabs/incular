@@ -3095,8 +3095,15 @@ impl WidgetTree {
         self.selection_command_members(area, false, true).0
     }
 
-    /// Orders only direct selectable members. A nested container is one
-    /// member here; its descendants are ordered in their own coordinate group.
+    fn selection_viewport_group(&self, element: &Element) -> bool {
+        self.renders.get(element.render.0).is_some_and(|render| {
+            matches!(render.object.kind(), RenderKind::Scroll { .. }
+                | RenderKind::SliverViewport { .. } | RenderKind::ListWheelScrollView { .. })
+        })
+    }
+
+    /// Orders only direct selectable members. A nested container or viewport
+    /// is one spatial group; its descendants are ordered within that group.
     fn selection_command_children(
         &self,
         area: ElementId,
@@ -3133,6 +3140,7 @@ impl WidgetTree {
                     }
                 }
                 WidgetKind::SelectionArea { .. } | WidgetKind::SelectionListener { .. } => {}
+                _ if self.selection_viewport_group(element) => direct.push(id),
                 _ => work.extend(element.children.iter().rev().copied()),
             }
         }
@@ -3236,6 +3244,13 @@ impl WidgetTree {
                     if project_to_proxies {
                         work.push(Work::Finish(id, entries.len()));
                     }
+                    work.extend(self.selection_command_children(id, visual_order)
+                        .into_iter().rev().map(Work::Enter));
+                }
+                _ if self.selection_viewport_group(element) => {
+                    // A cached row can have a world position before a sibling
+                    // above the viewport. Do not let it escape the viewport's
+                    // ordered selection group, even though it still registers.
                     work.extend(self.selection_command_children(id, visual_order)
                         .into_iter().rev().map(Work::Enter));
                 }

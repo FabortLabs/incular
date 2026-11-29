@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use incular_config::{Axis, Constraints, TargetPlatform, TextDirection};
+use incular_config::{Alignment, Axis, Constraints, EdgeInsets, TargetPlatform, TextDirection};
 use incular_core::{
     Code, InputEvent, KeyboardEvent, KeyboardKey, Modifiers, NamedKey, Offset,
     PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, Size, time::Instant,
@@ -11,8 +11,9 @@ use incular_runtime::Runtime;
 use incular_scroll::{ScrollController, ScrollPhysics};
 use incular_text::{TextSelection, TextStyle};
 use incular_widgets::{
-    Center, Directionality, ListView, PageController, PageView, SelectableRegion,
-    SelectionAreaController, Text, Widget, internal::ElementId,
+    Align, Center, Column, Directionality, FocusNode, ListView, PageController, PageView,
+    SelectableRegion, SelectionAreaController, SingleChildScrollView, SizedBox, Text, Widget,
+    internal::ElementId,
 };
 
 const SIZE: Size = Size {
@@ -63,6 +64,14 @@ impl ListSelection {
     fn mount_scene(child: impl Into<Widget>, scroll: ScrollController) -> Self {
         let selection = SelectionAreaController::new();
         let region = SelectableRegion::new(child).controller(selection.clone());
+        Self::mount_region(region, scroll, selection)
+    }
+
+    fn mount_region(
+        region: SelectableRegion,
+        scroll: ScrollController,
+        selection: SelectionAreaController,
+    ) -> Self {
         let mut runtime =
             Runtime::new(Directionality::new(TextDirection::Ltr, region).into()).unwrap();
         runtime.set_text_target_platform(TargetPlatform::Linux);
@@ -670,4 +679,211 @@ fn keyboard_selection_reveals_horizontal_items_at_the_exact_flutter_offsets() {
 #[test]
 fn keyboard_selection_reveals_reversed_horizontal_items_at_the_exact_flutter_offsets() {
     check_keyboard_selection_platforms(Axis::Horizontal, true);
+}
+
+fn copy_offscreen_rows(platform: TargetPlatform) {
+    use incular_platform::{MemoryClipboard, TransferFormat, TransferReadRequest};
+
+    let scroll = ScrollController::new();
+    let focus = FocusNode::new();
+    let selection = SelectionAreaController::new();
+    let region = SelectableRegion::new(list(Axis::Vertical, 100, 48., scroll.clone(), false))
+        .focus_node(focus.clone())
+        .controller(selection.clone());
+    let mut scene = ListSelection::mount_region(region, scroll, selection);
+    scene.runtime.set_text_target_platform(platform);
+    scene
+        .runtime
+        .set_clipboard(Box::<MemoryClipboard>::default());
+    focus.request_focus();
+    scene.frame();
+    assert!(focus.has_focus());
+
+    scene.press(1);
+    scene.drag(1, 2, 5.);
+    scene.finish(1, 2, 5.);
+    scene.expect(0, Some((2, 6)));
+    scene.expect(1, Some((0, 2)));
+
+    assert!(scene.scroll.jump_to(1000.));
+    scene.frame();
+    for item in [0, 1] {
+        if let Some(id) = scene.runtime.tree().element_with_key(&(item as u64).into()) {
+            assert!(scene.runtime.tree().element_bounds(id).is_none_or(|rect| {
+                rect.origin.y + rect.size.height <= 0. || rect.origin.y >= SIZE.height
+            }));
+        }
+    }
+
+    let mut event = KeyboardEvent::key_down(KeyboardKey::Named(NamedKey::Unidentified), Code::KeyC);
+    event.modifiers = if matches!(platform, TargetPlatform::Ios | TargetPlatform::MacOs) {
+        Modifiers::META
+    } else {
+        Modifiers::CONTROL
+    };
+    let _ = scene
+        .runtime
+        .handle_input_at(InputEvent::Key(event), scene.now);
+    let clipboard = scene
+        .runtime
+        .read_clipboard(TransferReadRequest::format(TransferFormat::PlainText))
+        .unwrap();
+    assert_eq!(
+        clipboard.plain_text_value().unwrap().as_deref(),
+        Some("em 0It"),
+        "{platform:?}"
+    );
+}
+
+#[test]
+fn apple_shortcuts_copy_exact_text_while_both_selected_rows_are_offscreen() {
+    for platform in [TargetPlatform::Ios, TargetPlatform::MacOs] {
+        copy_offscreen_rows(platform);
+    }
+}
+
+#[test]
+fn other_platform_shortcuts_copy_exact_text_while_both_selected_rows_are_offscreen() {
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Windows,
+        TargetPlatform::Linux,
+        TargetPlatform::Fuchsia,
+    ] {
+        copy_offscreen_rows(platform);
+    }
+}
+
+#[test]
+fn a_ten_pixel_viewport_still_scrolls_during_mouse_selection() {
+    let scroll = ScrollController::new();
+    let viewport =
+        SizedBox::new()
+            .height(10.)
+            .child(list(Axis::Vertical, 100, 48., scroll.clone(), false));
+    let mut scene = ListSelection::mount_scene(Align::new(Alignment::TOP_LEFT, viewport), scroll);
+    scene.press(1);
+    assert_eq!(scene.scroll.offset(), 0.);
+    let past = Offset::new(800., 30.);
+    scene.pointer_at(PointerPhase::Move, past);
+    scene.frame();
+    let previous = scene.scroll.offset();
+    scene.advance(100);
+    assert!(scene.scroll.offset() > previous);
+    let previous = scene.scroll.offset();
+    scene.advance(100);
+    assert!(scene.scroll.offset() > previous);
+    scene.pointer_at(PointerPhase::Up, past);
+    scene.advance(1000);
+    let stopped = scene.scroll.offset();
+    scene.advance(1000);
+    assert_eq!(scene.scroll.offset(), stopped);
+}
+
+#[test]
+fn a_drag_across_a_list_started_outside_selects_visible_rows_but_never_scrolls_it() {
+    let scroll = ScrollController::new();
+    let inner = ListView::builder(100, |index| {
+        Widget::from(
+            Text::new(format!("Inner item {index}")).style(TextStyle::new().font_size(20.)),
+        )
+        .with_key((index + 2) as u64)
+    })
+    .item_extent(48.)
+    .controller(scroll.clone());
+    let outer_label = |index: u64| {
+        Widget::from(Text::new(format!("Item {index}")).style(TextStyle::new().font_size(20.)))
+            .with_key(index)
+    };
+    let body = Column::new([
+        outer_label(0),
+        Widget::from(SizedBox::new().height(400.).child(inner)),
+        outer_label(1),
+    ]);
+    let mut scene = ListSelection::mount_scene(body, scroll);
+    assert!(scene.scroll.jump_to(1000.));
+    scene.frame();
+    scene.press(1);
+    scene.drag(1, 2, 5.);
+    scene.advance(1000);
+    scene.pointer_at(PointerPhase::Up, scene.caret(1, 2, 5.));
+    scene.frame();
+    scene.expect(0, Some((2, 6)));
+    scene.expect(1, Some((0, 2)));
+    scene.expect(22, Some((0, 13)));
+    assert_eq!(scene.scroll.offset(), 1000.);
+}
+
+fn press_from_padding(scene: &mut ListSelection, phase: PointerPhase, position: Offset) {
+    let _ = scene.runtime.handle_input_at(
+        InputEvent::PointerWithMetadata {
+            pointer: 1,
+            device: 1,
+            kind: PointerDeviceKind::Touch,
+            buttons: if phase == PointerPhase::Up {
+                0
+            } else {
+                PRIMARY_POINTER_BUTTON
+            },
+            button: (phase != PointerPhase::Move).then_some(PRIMARY_POINTER_BUTTON),
+            phase,
+            position,
+            sample: Default::default(),
+        },
+        scene.now,
+    );
+}
+
+#[test]
+fn holding_in_empty_scroll_padding_then_dragging_to_text_does_not_crash() {
+    let scroll = ScrollController::new();
+    let label = Widget::from(Text::new("Some selectable text children")).with_key(0_u64);
+    let view = SingleChildScrollView::new(label)
+        .padding(EdgeInsets::all(50.))
+        .controller(scroll.clone());
+    let mut scene = ListSelection::mount_scene(view, scroll);
+    scene
+        .runtime
+        .set_text_target_platform(TargetPlatform::Android);
+    let padding = Offset::new(20., 20.);
+    let text = scene.runtime.tree().element_bounds(scene.item(0)).unwrap();
+    let target = text.origin + Offset::new(text.size.width / 2., text.size.height / 2.);
+    press_from_padding(&mut scene, PointerPhase::Down, padding);
+    scene.advance(500);
+    press_from_padding(&mut scene, PointerPhase::Move, target);
+    scene.frame();
+    press_from_padding(&mut scene, PointerPhase::Up, target);
+    scene.advance(1000);
+    assert!(scene.runtime.tree().element_exists(scene.item(0)));
+}
+
+#[test]
+#[ignore = "Flutter 3.50.0 gap: touch edge selection starting inside padding"]
+fn a_long_press_in_padding_can_first_move_past_the_scroll_edge() {
+    let scroll = ScrollController::new();
+    let content =
+        "Some selectable text children that is long enough to make it scrollable \n".repeat(20);
+    let view =
+        SingleChildScrollView::new(Text::new(content).style(TextStyle::new().font_size(20.)))
+            .padding(EdgeInsets::only(0., 50., 0., 0.))
+            .controller(scroll.clone());
+    let viewport = Align::new(
+        Alignment::TOP_LEFT,
+        SizedBox::new().height(200.).child(view),
+    );
+    let mut scene = ListSelection::mount_scene(viewport, scroll);
+    scene
+        .runtime
+        .set_text_target_platform(TargetPlatform::Android);
+    assert_eq!(scene.scroll.offset(), 0.);
+    let past = Offset::new(50., 300.);
+    press_from_padding(&mut scene, PointerPhase::Down, Offset::new(50., 20.));
+    scene.advance(500);
+    press_from_padding(&mut scene, PointerPhase::Move, past);
+    scene.frame();
+    for _ in 0..3 {
+        scene.advance(50);
+    }
+    assert!(scene.scroll.offset() > 0.);
+    press_from_padding(&mut scene, PointerPhase::Up, past);
 }
