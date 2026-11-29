@@ -657,3 +657,36 @@ fn sliver_fill_jump_compares_the_same_geometry_that_controls_flutter_onstage_loo
         }
     }
 }
+
+#[test]
+fn fixed_and_prototype_extent_lists_clip_at_the_exact_viewport_edge() {
+    use incular_core::{Offset, Rect};
+    use incular_rendering::PaintCommand;
+    use incular_widgets::SliverPrototypeExtentList;
+
+    let view = Size::new(800., 600.);
+    let viewport = Rect::from_origin_size(Offset::ZERO, view);
+    for prototype in [false, true] {
+        for (count, should_clip) in [(0, false), (3, false), (4, true), (5, true)] {
+            let row = |_| Widget::box_(Size::new(800., 150.), Color::WHITE);
+            let sliver: Box<dyn Sliver> = if prototype {
+                Box::new(SliverPrototypeExtentList::new(
+                    count,
+                    Widget::box_(Size::new(800., 150.), Color::WHITE),
+                    row,
+                ))
+            } else {
+                Box::new(SliverFixedExtentList::new(count, 150., row))
+            };
+            let mut runtime = mount(vec![sliver], &ScrollController::new());
+            let (list, _) = runtime.run_frame(Constraints::tight(view)).unwrap();
+            assert_eq!(
+                list.commands().iter().any(|command| matches!(
+                    command, PaintCommand::PushClip { rect } if *rect == viewport
+                )),
+                should_clip,
+                "prototype={prototype}, children={count}",
+            );
+        }
+    }
+}
