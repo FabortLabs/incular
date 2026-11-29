@@ -104,10 +104,33 @@ both an active Focus and its owning FocusScope clears primary focus,
 the retained parent and descendant links, and the scope's remembered
 child.
 
-These cases remain partial. Incular's scope-level autofocus by design
-finds the first traversal stop, so the test requests the shell scope
-itself rather than relying on that convenience. The second scope is
-selected after mounting it, not via Flutter's early FocusAttachment.
-The native runtime's host focus tree also does not use the same two
-synthetic root descendants or diagnostic text as Flutter. All ten
-focused ancestry and removal checks passed.
+These cases remain partial. The second scope is selected after mounting
+it, not via Flutter's early FocusAttachment. The native runtime's host
+focus tree also does not use the same two synthetic root descendants or
+diagnostic text as Flutter. All ten earlier focused ancestry and removal
+checks passed.
+
+## Scope-level autofocus target
+
+The retained :128 fixture now uses scope autofocus itself, rather than
+requesting the scope directly to work around the old first-child policy.
+Pinned authored controls independently establish that the scope takes
+primary focus when no child opts in, an explicit second child can take
+primary focus, and blocking descendant focus does not block the scope.
+The first and third cases failed in the native baseline and pass after
+the repair, including with focus semantics disabled.
+
+The old traversal-first convenience remains opt-in. Its direct consumer
+was migrated without changing ListTile's behavior, and its neutral
+tests still select the first eligible control by the scope's traversal
+policy. The authored probes do not increase the upstream count.
+
+All three authored Flutter checks and the exact :128 original passed.
+Thirty-four focused runtime tests and six action-focus checks passed.
+The existing pointer wrapper target passes 17 cases and repeats its
+three failures at the unchanged parent (scope wrapper lookup, row
+order fixture ancestry, and keyboard-listener semantic node lookup).
+The existing ListTile native control reaches the same selected action
+and activates it once on Enter; its later Tab assertion reproduces
+at the unchanged parent with the same element IDs. No design-system
+comparison or claim was added.

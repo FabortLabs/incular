@@ -284,19 +284,18 @@ fn removing_focused_child_clears_keyboard_resolution() {
 fn focus_scope_autofocus_selects_first_descendant() {
     let node = FocusNode::new();
     let mut tree = WidgetTree::new();
-    let root = tree
-        .mount(
-            FocusScope::new(
-                Focus::new(Widget::box_(Size::new(40., 40.), Color::WHITE)).node(node.clone()),
-            )
-            .autofocus(true)
-            .into(),
+    tree.mount(
+        FocusScope::new(
+            Focus::new(Widget::box_(Size::new(40., 40.), Color::WHITE)).node(node.clone()),
         )
-        .expect("mount");
+        .autofocus_first_descendant(true)
+        .into(),
+    )
+    .expect("mount");
     layout_loose(&mut tree);
-    // The tree advertises the descendant; only the runtime mirrors focus
-    // onto the node, so the flag stays clear at tree level.
-    assert_eq!(tree.autofocus_element(), Some(root));
+    // The tree advertises the nominated leaf without granting focus itself.
+    let candidate = tree.autofocus_element().expect("first descendant");
+    assert_eq!(tree.focus_node_at(candidate), Some(node.clone()));
     assert!(!node.has_focus());
 }
 

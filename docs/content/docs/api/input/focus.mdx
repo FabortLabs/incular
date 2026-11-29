@@ -72,6 +72,11 @@ touch highlights. `FocusHighlightManager` can force either mode.
 `reading_order()`, `widget_order()`, `ordered()` — exercised in the runnable
 program above.
 
+`FocusScope::autofocus(true)` requests focus for the scope node itself.
+Set `Focus::autofocus(true)` on a specific child to nominate that control,
+or use `FocusScope::autofocus_first_descendant(true)` to select the first
+eligible child in traversal order.
+
 Use `.skip_traversal(true)` to omit the scope node without omitting its
 descendants. Use `.descendants_are_traversable(false)` to skip the scope's
 descendants during keyboard traversal while still allowing explicit focus

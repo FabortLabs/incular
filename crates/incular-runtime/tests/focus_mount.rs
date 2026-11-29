@@ -149,7 +149,7 @@ fn focus_scope_autofocus_mount_focuses_descendant() {
         FocusScope::new(
             Focus::new(Widget::box_(Size::new(40., 40.), Color::WHITE)).node(node.clone()),
         )
-        .autofocus(true)
+        .autofocus_first_descendant(true)
         .into(),
     )
     .expect("mount");

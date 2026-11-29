@@ -349,7 +349,7 @@ fn focus_scope_orders_descendants_and_selects_scope_autofocus_candidate() {
                 .text_direction(incular_widgets::TextDirection::Ltr),
         )
         .ordered()
-        .autofocus(true)
+        .autofocus_first_descendant(true)
         .into(),
     )
     .expect("mount focus scope");

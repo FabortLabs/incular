@@ -24,6 +24,11 @@ a version and date when publishing.
 
 ### Changed
 
+- **Breaking (`incular-widgets`):** `FocusScope::autofocus(true)` focuses the
+  scope itself rather than an arbitrary child. Use
+  `autofocus_first_descendant(true)` to retain the previous traversal-first
+  behavior, or explicitly request autofocus on a specific child.
+
 - A raw obscured editor must be single-line. Mounting or updating an
   obscured multiline field now returns a configuration error.
 

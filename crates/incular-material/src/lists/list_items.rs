@@ -413,7 +413,7 @@ impl ListTile {
         }
         let raw: Widget = surface.into();
         let raw = if self.autofocus && self.enabled {
-            FocusScope::new(raw).autofocus(true).into()
+            FocusScope::new(raw).autofocus_first_descendant(true).into()
         } else {
             raw
         };

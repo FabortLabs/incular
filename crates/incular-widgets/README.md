@@ -16,6 +16,11 @@ node, `descendants_are_traversable` omits descendants from traversal only,
 and `descendants_are_focusable` prevents descendant focus requests.
 `with_external_focus_node` leaves these settings under the node's control.
 
+Scope `autofocus(true)` starts at the scope node, not an arbitrary control.
+An explicitly autofocusing child can take focus within the scope.
+`autofocus_first_descendant(true)` opts into Incular's traversal-first
+convenience instead.
+
 `Placeholder` fills bounded axes without a child and uses its fallback
 width and height only on unbounded axes. With `.child(...)`, it paints
 behind that child without intercepting pointer input.

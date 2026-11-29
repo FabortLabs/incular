@@ -452,8 +452,13 @@ impl Widget {
 
     /// Marks this retained subtree as the initial focus scope.
     #[doc(hidden)]
-    pub(crate) fn with_focus_scope_autofocus(mut self, autofocus: bool) -> Self {
-        if autofocus || self.node().semantics.is_some() {
+    pub(crate) fn with_focus_scope_autofocus(
+        mut self,
+        autofocus: crate::focus_keyboard::ScopeAutofocus,
+    ) -> Self {
+        if autofocus != crate::focus_keyboard::ScopeAutofocus::Off
+            || self.node().semantics.is_some()
+        {
             self.semantic_properties_mut().focus_scope_autofocus = autofocus;
         }
         self

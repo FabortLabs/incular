@@ -123,17 +123,16 @@ fn a_global_key_moves_a_focus_node_into_and_out_of_an_inactive_branch() {
             2 => vec![in_scope(moving)],
             _ => unreachable!(),
         };
-        Widget::from(FocusScope::new(Column::new(children)).node(parent.clone()))
+        Widget::from(
+            FocusScope::new(Column::new(children))
+                .node(parent.clone())
+                .autofocus(true),
+        )
     };
     let mut runtime = Runtime::new(branch(0)).unwrap();
     frame(&mut runtime);
     let root = runtime.tree().root().unwrap();
     let retained_leaf = runtime.tree().element_with_key(&key.into()).unwrap();
-    // The Incular convenience on a widget's scope autofocus finds an
-    // eligible descendant. Request the scope itself to match the
-    // pinned fixture's starting focus before moving its leaf.
-    parent.request_scope_focus();
-    frame(&mut runtime);
     assert!(parent.has_primary_focus());
     assert!(!node.has_focus());
     assert!(parent.request_focus(&node));
@@ -202,4 +201,67 @@ fn removing_all_widget_focuses_clears_primary_focus_and_retained_host_links() {
     assert_eq!(node.parent(), None);
     assert!(base.descendants().is_empty());
     assert_eq!(scope.focused_child(), None);
+}
+
+#[test]
+fn scope_autofocus_selects_the_scope_itself_when_no_leaf_explicitly_requests_it() {
+    for semantics in [false, true] {
+        let scope = FocusScopeNode::new();
+        let leaf = FocusNode::new();
+        let subtree = FocusScope::new(Focus::new(SizedBox::square(20.)).node(leaf.clone()))
+            .node(scope.clone())
+            .autofocus(true)
+            .include_semantics(semantics);
+        let mut runtime = Runtime::new(subtree.into()).unwrap();
+        frame(&mut runtime);
+        assert!(scope.has_primary_focus());
+        assert_eq!(scope.focused_child(), None);
+        assert!(!leaf.has_focus());
+
+        leaf.request_focus();
+        frame(&mut runtime);
+        assert!(!scope.has_primary_focus());
+        assert!(scope.has_focus());
+        assert!(leaf.has_primary_focus());
+        assert_eq!(scope.focused_child(), Some(leaf));
+    }
+}
+
+#[test]
+fn an_explicit_leaf_autofocus_wins_inside_an_autofocusing_scope() {
+    let scope = FocusScopeNode::new();
+    let first = FocusNode::new();
+    let explicit = FocusNode::new();
+    let subtree = FocusScope::new(Column::new([
+        Focus::new(SizedBox::square(20.)).node(first.clone()),
+        Focus::new(SizedBox::square(20.))
+            .node(explicit.clone())
+            .autofocus(true),
+    ]))
+    .node(scope.clone())
+    .autofocus(true);
+    let mut runtime = Runtime::new(subtree.into()).unwrap();
+    frame(&mut runtime);
+    assert!(!first.has_focus());
+    assert!(explicit.has_primary_focus());
+    assert_eq!(scope.focused_child(), Some(explicit));
+}
+
+#[test]
+fn scope_autofocus_does_not_require_that_its_children_can_focus() {
+    let scope = FocusScopeNode::new();
+    let leaf = FocusNode::new();
+    let subtree = FocusScope::new(
+        Focus::new(SizedBox::square(20.))
+            .node(leaf.clone())
+            .autofocus(true),
+    )
+    .node(scope.clone())
+    .descendants_are_focusable(false)
+    .autofocus(true);
+    let mut runtime = Runtime::new(subtree.into()).unwrap();
+    frame(&mut runtime);
+    assert!(scope.has_primary_focus());
+    assert_eq!(scope.focused_child(), None);
+    assert!(!leaf.has_focus());
 }

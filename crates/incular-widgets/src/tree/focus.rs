@@ -5,6 +5,7 @@ use std::{cell::RefCell, collections::BTreeSet};
 use incular_gestures::KeyEventResult;
 
 use super::*;
+use crate::focus_keyboard::ScopeAutofocus;
 
 mod diagnostics;
 pub(super) use diagnostics::FocusDebug;
@@ -264,14 +265,20 @@ impl WidgetTree {
         })
     }
 
-    /// The app builder receives the navigation scope's semantic wrapper.
-    /// Its autofocus marker is on that public widget, but requests must
-    /// target the retained scope node below the annotation.
     fn navigation_scope_anchor_at(&self, id: ElementId) -> Option<ElementId> {
         let element = self.elements.get(id.0)?;
-        if !element.widget.semantic_properties().navigation_scope_autofocus {
-            return None;
-        }
+        element
+            .widget
+            .semantic_properties()
+            .navigation_scope_autofocus
+            .then(|| self.focus_scope_anchor_at(id))
+            .flatten()
+    }
+
+    /// Autofocus markers may be on the public scope's semantic wrapper.
+    /// Requests target the retained scope node below that annotation.
+    fn focus_scope_anchor_at(&self, id: ElementId) -> Option<ElementId> {
+        let element = self.elements.get(id.0)?;
         let anchor = match element.widget.kind() {
             WidgetKind::ProxyLayout { mode: ChildLayoutMode::SemanticAnnotation, .. } => {
                 *element.children.first()?
@@ -280,6 +287,25 @@ impl WidgetTree {
         };
         self.focus_boundary_at(anchor)?.scope_owner()?;
         Some(anchor)
+    }
+
+    fn configured_scope_autofocus(
+        &self,
+        id: ElementId,
+        policy: ScopeAutofocus,
+        mut includes: impl FnMut(ElementId) -> bool,
+    ) -> Option<ElementId> {
+        match policy {
+            ScopeAutofocus::Off => None,
+            ScopeAutofocus::Scope => self
+                .focus_scope_anchor_at(id)
+                .filter(|anchor| includes(*anchor) && self.can_request_focus(*anchor)),
+            ScopeAutofocus::FirstDescendant => {
+                self.focusable_elements().into_iter().find(|candidate| {
+                    self.is_focus_descendant_or_self(*candidate, id) && includes(*candidate)
+                })
+            }
+        }
     }
 
     pub(crate) fn focus_boundary_at(&self, id: ElementId) -> Option<&incular_gestures::FocusNode> {
@@ -2565,7 +2591,7 @@ impl WidgetTree {
         // Autofocus is a direct request, not a Tab traversal. Walk declarations
         // in mounting order, including nodes excluded from traversal.
         let mut pending: Vec<_> = self.root.into_iter().collect();
-        let mut autofocusing_scopes = Vec::new();
+        let mut scope_anchor = None;
         let mut navigation_anchor = None;
         while let Some(id) = pending.pop() {
             let Some(element) = self.elements.get(id.0) else {
@@ -2579,8 +2605,14 @@ impl WidgetTree {
             if requested && includes(id) && self.can_request_focus(id) {
                 return Some(id);
             }
-            if element.widget.semantic_properties().focus_scope_autofocus && includes(id) {
-                autofocusing_scopes.push(id);
+            if scope_anchor.is_none()
+                && let Some(anchor) = self.configured_scope_autofocus(
+                    id,
+                    element.widget.semantic_properties().focus_scope_autofocus,
+                    &mut includes,
+                )
+            {
+                scope_anchor = Some(anchor);
             }
             if navigation_anchor.is_none()
                 && let Some(anchor) = self.navigation_scope_anchor_at(id)
@@ -2591,26 +2623,12 @@ impl WidgetTree {
             }
             pending.extend(element.children.iter().rev().copied());
         }
-        if autofocusing_scopes.is_empty() {
-            return navigation_anchor;
-        }
-        // Scope-level autofocus without a designated node is an Incular
-        // convenience: choose the first available traversal stop.
-        let focusable = self.focusable_elements();
-        autofocusing_scopes
-            .into_iter()
-            .find_map(|scope| {
-                focusable
-                    .iter()
-                    .copied()
-                    .find(|candidate| self.is_focus_descendant_or_self(*candidate, scope) && includes(*candidate))
-            })
-            .or(navigation_anchor)
+        scope_anchor.or(navigation_anchor)
     }
 
     pub(super) fn note_mounted_autofocus(&mut self, id: ElementId, widget: &Widget) {
         if self.hosted_focus_nodes.is_some()
-            && (widget.semantic_properties().focus_scope_autofocus
+            && (widget.semantic_properties().focus_scope_autofocus != ScopeAutofocus::Off
                 || widget.semantic_properties().navigation_scope_autofocus
                 || match widget.kind() {
                     WidgetKind::Gesture { callbacks, .. } => callbacks.autofocus,
@@ -2757,6 +2775,7 @@ impl WidgetTree {
             return None;
         }
         let requests = std::mem::take(&mut self.mounted_autofocus);
+        let mut scope_anchor = None;
         let mut navigation_anchor = None;
         let explicit = requests.into_iter().find_map(|id| {
             let element = self.elements.get(id.0)?;
@@ -2777,18 +2796,18 @@ impl WidgetTree {
             {
                 return Some(id);
             }
-            element
-                .widget
-                .semantic_properties()
-                .focus_scope_autofocus
-                .then(|| {
-                    self.focusable_elements()
-                        .into_iter()
-                        .find(|candidate| self.is_focus_descendant_or_self(*candidate, id))
-                })
-                .flatten()
+            if scope_anchor.is_none()
+                && let Some(anchor) = self.configured_scope_autofocus(
+                    id,
+                    element.widget.semantic_properties().focus_scope_autofocus,
+                    |_| true,
+                )
+            {
+                scope_anchor = Some(anchor);
+            }
+            None
         });
-        explicit.or(navigation_anchor)
+        explicit.or(scope_anchor).or(navigation_anchor)
     }
 
     /// Notifies focus-within callbacks and mirrors standalone tree focus

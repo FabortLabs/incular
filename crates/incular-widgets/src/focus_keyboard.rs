@@ -501,6 +501,14 @@ impl From<Focus> for Widget {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ScopeAutofocus {
+    #[default]
+    Off,
+    Scope,
+    FirstDescendant,
+}
+
 /// A widget that establishes a scoped focus tree traversal domain.
 ///
 /// Inherits the surrounding traversal policy, falling back to reading
@@ -516,7 +524,7 @@ pub struct FocusScope {
     descendants_are_focusable: Option<bool>,
     descendants_are_traversable: Option<bool>,
     use_external_properties: bool,
-    autofocus: bool,
+    autofocus: ScopeAutofocus,
     policy: Option<FocusTraversalPolicyKind>,
     on_focus_change: Option<Rc<dyn Fn(bool)>>,
     child: Option<Widget>,
@@ -532,7 +540,7 @@ impl Default for FocusScope {
             descendants_are_focusable: None,
             descendants_are_traversable: None,
             use_external_properties: false,
-            autofocus: false,
+            autofocus: ScopeAutofocus::Off,
             include_semantics: true,
             debug_label: None,
             policy: None,
@@ -704,10 +712,28 @@ impl FocusScope {
         self
     }
 
-    /// Automatically requests focus for its primary descendant on mount.
+    /// Requests primary focus on this scope when mounted. A descendant
+    /// with its own autofocus request can take focus within the scope.
     #[must_use]
     pub fn autofocus(mut self, autofocus: bool) -> Self {
-        self.autofocus = autofocus;
+        self.autofocus = if autofocus {
+            ScopeAutofocus::Scope
+        } else {
+            ScopeAutofocus::Off
+        };
+        self
+    }
+
+    /// Opts into Incular's first-descendant focus policy instead of
+    /// the Flutter scope-node autofocus. The active order is this
+    /// scope's traversal policy.
+    #[must_use]
+    pub fn autofocus_first_descendant(mut self, autofocus: bool) -> Self {
+        self.autofocus = if autofocus {
+            ScopeAutofocus::FirstDescendant
+        } else {
+            ScopeAutofocus::Off
+        };
         self
     }
 
