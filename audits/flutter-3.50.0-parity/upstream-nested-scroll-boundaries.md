@@ -91,4 +91,11 @@ starts over the expanded header before any prior input binds the body.
 Both releases leave live scroll activities, and the outer position is
 within its new extent after the 500 ms settling step in either direction.
 The same native fixture failed to start a live fling before the nested
-body attached through the header's scope.
+body attached through its own inherited scope.
+
+## Zero-size viewport
+
+The pinned :3577 and native fixture both mount a centered, exactly
+zero-size nested viewport with a nonempty dynamically built header and
+plain body. Layout completes, the mounted viewport measures exactly
+zero on both axes, and the initial position does not move.

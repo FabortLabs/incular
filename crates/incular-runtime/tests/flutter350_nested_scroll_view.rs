@@ -976,3 +976,31 @@ fn a_nested_header_that_resizes_mid_fling_keeps_the_outer_position_in_range() {
         }
     }
 }
+
+#[test]
+fn a_nested_viewport_layout_at_zero_area_keeps_exactly_zero_size() {
+    use incular_widgets::{Center, SizedBox};
+
+    let outer = ScrollController::new();
+    let header = Widget::box_(Size::new(20., 20.), Color::BLACK);
+    let body = Widget::box_(Size::new(20., 20.), Color::WHITE);
+    let view = NestedScrollView::new([], body)
+        .header_sliver_builder(move |_, _| {
+            vec![Box::new(SliverToBoxAdapter::new(header.clone())) as Box<dyn Sliver>]
+        })
+        .controller(outer.clone());
+    let fixed = SizedBox::new()
+        .width(0.)
+        .height(0.)
+        .child(Widget::from(view).with_key(VIEW));
+    let widget = Directionality::new(TextDirection::Ltr, Center::new(fixed));
+    let mut runtime = Runtime::new(widget.into()).unwrap();
+    runtime
+        .run_frame_at(Constraints::tight(SIZE), Instant::now())
+        .unwrap();
+    let tree = runtime.tree();
+    let element = tree.element_with_key(&VIEW).expect("nested view is mounted");
+    let bounds = tree.element_bounds(element).expect("nested view is laid out");
+    assert_eq!(bounds.size, Size::ZERO);
+    assert_eq!(outer.offset(), 0.);
+}
