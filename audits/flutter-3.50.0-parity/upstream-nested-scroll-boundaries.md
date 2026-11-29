@@ -219,3 +219,9 @@ a longer list still responds to the same 20 px touch.
 Pinned :2643 also passed. The native header callback can read the
 outer position at zero during the first build and again when replacing
 its physics; the attached controller remains available after layout.
+
+The original :1622 and native regression both rebuild the same view
+from one preceding padded sliver to ten, moving the sticky absorber
+out of the first visible screen. The native outer range changes
+from 240 to 2,400 px without an offset jump or invalid layout, and
+the shared obstruction stays at 56 px.

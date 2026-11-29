@@ -2036,3 +2036,50 @@ fn a_fixed_pinned_header_does_not_make_a_short_nested_body_draggable() {
         assert_eq!(scene.inner.offset() > 0., scrolls);
     }
 }
+
+#[test]
+fn the_overlap_absorber_remains_valid_when_its_header_moves_outside_the_first_screen() {
+    use incular_widgets::{Padding, SliverOverlapAbsorber, SliverOverlapHandle, SliverResizingHeader};
+    use incular_config::EdgeInsets;
+    use std::{cell::Cell, rc::Rc};
+
+    let count = Rc::new(Cell::new(1_u64));
+    let outer = ScrollController::new();
+    let handle = SliverOverlapHandle::new();
+    let widget = Widget::stateful_builder(count.clone(), {
+        let (count, outer, handle) = (count.clone(), outer.clone(), handle.clone());
+        move |_| {
+            let body = Padding::new(
+                EdgeInsets::only(0., 50., 0., 0.),
+                ListView::new((0..3).map(|_| Padding::new(
+                    EdgeInsets::all(20.),
+                    Widget::box_(Size::new(760., 200.), Color::WHITE),
+                ))),
+            );
+            let mut headers: Vec<Box<dyn Sliver>> = (0..count.get())
+                .map(|_| Box::new(SliverToBoxAdapter::new(Padding::new(
+                    EdgeInsets::all(20.),
+                    Widget::box_(Size::new(760., 200.), Color::WHITE),
+                ))) as Box<dyn Sliver>)
+                .collect();
+            let absorber = SliverOverlapAbsorber::new(SliverResizingHeader::new(
+                56., 56., Widget::box_(Size::new(800., 56.), Color::BLACK).with_key(HEADER),
+            )).with_handle(handle.clone());
+            headers.push(Box::new(absorber));
+            NestedScrollView::new(headers, body).controller(outer.clone()).into()
+        }
+    });
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, widget).into()).unwrap();
+    let start = Instant::now();
+    let constraints = Constraints::tight(SIZE);
+    runtime.run_frame_at(constraints, start).unwrap();
+    assert!(runtime.tree().element_with_key(&HEADER).is_some());
+    assert_eq!(handle.extent(), 56.);
+    assert_eq!(outer.max_offset(), 240.);
+
+    count.set(10);
+    runtime.run_frame_at(constraints, start + Duration::from_millis(16)).unwrap();
+    assert_eq!(handle.extent(), 56.);
+    assert_eq!(outer.max_offset(), 2400.);
+    assert_eq!(outer.offset(), 0.);
+}
