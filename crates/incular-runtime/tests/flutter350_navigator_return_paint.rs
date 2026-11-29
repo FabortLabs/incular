@@ -155,3 +155,100 @@ fn returning_to_a_covered_route_paints_the_latest_child_once() {
 fn flushing_a_hidden_rebuild_does_not_paint_or_consume_its_reveal() {
     verify_return_paint(true);
 }
+
+fn verify_back_during_replacement(previous_opaque: bool, home_retained: bool) {
+    use incular_animation::LinearTween;
+    use incular_widgets::SlideTransition;
+    let size = Size::new(200., 150.);
+    let constraints = Constraints::tight(size);
+    let start = Instant::now();
+    let [home, previous, replacement] = [
+        Color::rgba(140, 11, 20, 255),
+        Color::rgba(13, 141, 20, 255),
+        Color::rgba(13, 11, 145, 255),
+    ];
+    let page = |name, color, opaque, maintain_state| {
+        PageRouteBuilder::new(name, Widget::box_(size, color))
+            .opaque(opaque)
+            .maintain_state(maintain_state)
+            .transitions_builder(|animation, _, child| {
+                SlideTransition::from_animation(
+                    animation.clone().drive(LinearTween {
+                        begin: Offset::new(0., 0.25),
+                        end: Offset::ZERO,
+                    }),
+                    child,
+                )
+            })
+            .build()
+    };
+    let navigator = Navigator::new();
+    let home_route = navigator.push(page("/", home, true, home_retained));
+    let mut runtime = Runtime::new(Stack::new(Vec::<Widget>::new()).into()).unwrap();
+    let outlet = Rc::new(RefCell::new(RouteOutlet::new(
+        &navigator,
+        &runtime.spawner().scope(),
+    )));
+    runtime
+        .register_builder(runtime.tree().root().unwrap(), {
+            let outlet = outlet.clone();
+            move || Stack::new([outlet.borrow().widget()]).into()
+        })
+        .unwrap();
+    runtime.run_frame_at(constraints, start).unwrap();
+    RouteOutlet::attach(&outlet, &mut runtime).unwrap();
+    let present = |runtime: &mut Runtime, ms| {
+        RouteOutlet::present_frame_at(
+            &outlet,
+            runtime,
+            constraints,
+            start + Duration::from_millis(ms),
+        )
+        .unwrap()
+        .0
+    };
+    present(&mut runtime, 1);
+    let old = navigator.push(page("/a", previous, previous_opaque, true));
+    present(&mut runtime, 16);
+    let a_only = present(&mut runtime, 350);
+    assert_eq!(
+        [home, previous, replacement].map(|color| paints(&a_only, color)),
+        [!previous_opaque, true, false]
+    );
+    assert_eq!(
+        navigator
+            .replace(page("/b", replacement, true, true))
+            .unwrap()
+            .id,
+        old
+    );
+    present(&mut runtime, 366);
+    let halfway = present(&mut runtime, 376);
+    assert_eq!(
+        [home, previous, replacement].map(|color| paints(&halfway, color)),
+        [!previous_opaque, true, true]
+    );
+    navigator.pop().unwrap();
+    present(&mut runtime, 392);
+    let returned = present(&mut runtime, 750);
+    assert_eq!(
+        [home, previous, replacement].map(|color| paints(&returned, color)),
+        [true, false, false]
+    );
+    assert_eq!(navigator.current().unwrap().id, home_route);
+}
+
+#[test]
+fn pressing_back_during_replacement_does_not_reveal_the_route_that_was_replaced() {
+    verify_back_during_replacement(true, true);
+}
+
+#[test]
+fn an_exit_keeps_its_stack_slot_while_the_lower_route_is_unmounted() {
+    verify_back_during_replacement(true, false);
+}
+
+#[test]
+fn a_translucent_retiring_route_does_not_cover_older_pages() {
+    verify_back_during_replacement(false, true);
+}

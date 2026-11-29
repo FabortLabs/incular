@@ -996,9 +996,27 @@ impl RouteOutlet {
             .map(|saved| saved.owner);
         // Top-down visibility: everything paints until (and including) the
         // first opaque page.
+        let exiting = self.animated.borrow().exiting.clone();
+        // A replaced opaque route can still sit between its incoming
+        // replacement and older pages. Until that outgoing route is
+        // removed, it continues to cover the pages below it.
+        let covered_by_replaced: HashSet<_> = exiting
+            .iter()
+            .filter_map(|leaving| match leaving.placement {
+                ExitPlacement::Above(under)
+                    if leaving.until.is_some()
+                        && leaving.route.presentation.is_opaque()
+                        && transition_settled(&leaving.route.transition) =>
+                {
+                    Some(under)
+                }
+                _ => None,
+            })
+            .collect();
         let mut visible = vec![false; routes.len()];
         let mut occluded = false;
         for (index, route) in routes.iter().enumerate().rev() {
+            occluded |= covered_by_replaced.contains(&route.id);
             visible[index] = !occluded;
             // Flutter `TransitionRoute`: a page is opaque only once its
             // animation completes, so the route below shows while it
@@ -1007,7 +1025,6 @@ impl RouteOutlet {
                 occluded = true;
             }
         }
-        let exiting = self.animated.borrow().exiting.clone();
         let mut children = Vec::with_capacity(routes.len() + exiting.len() * 2);
         // A replaced only route stays under its replacement.
         for leaving in exiting
@@ -1028,25 +1045,24 @@ impl RouteOutlet {
                 OutletPlacement::ExternalOverlay if self.host_overlay_routes => (visible, None),
                 OutletPlacement::ExternalOverlay => continue,
             };
-            if !visible && !route.presentation.maintains_state() {
-                continue;
+            if visible || route.presentation.maintains_state() {
+                // Veil before content: semantic blocking hides preceding
+                // siblings only, so the veil must precede its route's content
+                // (paint and hit order still resolve top-down correctly, since
+                // the veil sits above every earlier route). Veils follow
+                // visibility: a covered retained route keeps its content but
+                // not an active veil — the veil would dim and intercept input
+                // for content the user can no longer see.
+                if visible && let Some(barrier) = barrier {
+                    children.push(self.veil_widget(route.id, &barrier));
+                }
+                children.push(self.content_widget(
+                    route,
+                    visible,
+                    attempt.active == Some(route.id),
+                    retained_focus_owner == Some(route.id) || staged_focus_owner == Some(route.id),
+                ));
             }
-            // Veil before content: semantic blocking hides preceding
-            // siblings only, so the veil must precede its route's content
-            // (paint and hit order still resolve top-down correctly, since
-            // the veil sits above every earlier route). Veils follow
-            // visibility: a covered retained route keeps its content but
-            // not an active veil — the veil would dim and intercept input
-            // for content the user can no longer see.
-            if visible && let Some(barrier) = barrier {
-                children.push(self.veil_widget(route.id, &barrier));
-            }
-            children.push(self.content_widget(
-                route,
-                visible,
-                attempt.active == Some(route.id),
-                retained_focus_owner == Some(route.id) || staged_focus_owner == Some(route.id),
-            ));
             // Routes leaving above this one: replaced routes stay under
             // their replacement until it settles.
             for leaving in exiting
