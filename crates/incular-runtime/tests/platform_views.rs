@@ -486,3 +486,116 @@ fn the_platform_view_waits_for_sweep_when_the_parent_also_contends_for_a_tap() {
         [(PointerPhase::Down, local), (PointerPhase::Up, local)]
     );
 }
+
+fn touch_events(
+    runtime: &mut Runtime,
+    view: &PlatformViewController,
+) -> Vec<(PointerPhase, Offset)> {
+    runtime
+        .take_platform_view_commands()
+        .into_iter()
+        .map(|command| match command {
+            PlatformViewCommand::Pointer { id, event } if id == view.id() => {
+                (event.phase, event.local_position)
+            }
+            unexpected => panic!("unexpected host command: {unexpected:?}"),
+        })
+        .collect()
+}
+
+fn top_left_platform(view: &PlatformViewController) -> SizedBox {
+    SizedBox::new()
+        .width(200.)
+        .height(100.)
+        .child(PlatformViewSurface::new(view.clone()))
+}
+
+fn desktop_constraints() -> Constraints {
+    Constraints::tight(Size::new(800., 600.))
+}
+
+#[test]
+fn sole_view_receives_down_and_up_at_its_local_point() {
+    use incular_config::Alignment;
+    use incular_widgets::Align;
+
+    let view = native_view();
+    let scene = Align::new(Alignment::TOP_LEFT, top_left_platform(&view));
+    let mut runtime = Runtime::new(scene.into()).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    let _ = runtime.take_platform_view_commands();
+    let point = Offset::new(50., 50.);
+    touch(&mut runtime, point, PointerPhase::Down);
+    assert_eq!(
+        touch_events(&mut runtime, &view),
+        [(PointerPhase::Down, point)]
+    );
+    touch(&mut runtime, point, PointerPhase::Up);
+    assert_eq!(
+        touch_events(&mut runtime, &view),
+        [(PointerPhase::Up, point)]
+    );
+}
+
+#[test]
+fn the_platform_view_claims_on_up_when_parent_drag_and_long_press_withdraw() {
+    use incular_config::Alignment;
+    use incular_widgets::{Align, GestureDetector};
+    use std::{cell::Cell, rc::Rc};
+
+    let view = native_view();
+    let parent_dragged = Rc::new(Cell::new(false));
+    let parent_held = Rc::new(Cell::new(false));
+    let parent = GestureDetector::new(top_left_platform(&view))
+        .on_vertical_drag_start({
+            let parent_dragged = parent_dragged.clone();
+            move |_| parent_dragged.set(true)
+        })
+        .on_long_press({
+            let parent_held = parent_held.clone();
+            move || parent_held.set(true)
+        });
+    let mut runtime = Runtime::new(Align::new(Alignment::TOP_LEFT, parent).into()).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    let _ = runtime.take_platform_view_commands();
+    let point = Offset::new(50., 50.);
+    touch(&mut runtime, point, PointerPhase::Down);
+    assert!(runtime.take_platform_view_commands().is_empty());
+    touch(&mut runtime, point, PointerPhase::Up);
+    assert!(!parent_dragged.get());
+    assert!(!parent_held.get());
+    assert_eq!(
+        touch_events(&mut runtime, &view),
+        [(PointerPhase::Down, point), (PointerPhase::Up, point)]
+    );
+}
+
+#[test]
+fn rebuilding_a_view_does_not_drop_its_forwarded_gesture() {
+    use incular_config::Alignment;
+    use incular_widgets::Align;
+
+    let view = native_view();
+    let scene = || -> Widget { Align::new(Alignment::TOP_LEFT, top_left_platform(&view)).into() };
+    let mut runtime = Runtime::new(scene()).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    let _ = runtime.take_platform_view_commands();
+    let start = Offset::new(50., 50.);
+    let outside = Offset::new(50., 150.);
+    touch(&mut runtime, start, PointerPhase::Down);
+    touch(&mut runtime, outside, PointerPhase::Move);
+
+    assert_eq!(
+        touch_events(&mut runtime, &view),
+        [(PointerPhase::Down, start), (PointerPhase::Move, outside)]
+    );
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene()).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert!(runtime.take_platform_view_commands().is_empty());
+    touch(&mut runtime, outside, PointerPhase::Up);
+    assert_eq!(
+        touch_events(&mut runtime, &view),
+        [(PointerPhase::Up, outside)]
+    );
+}

@@ -69,3 +69,15 @@ unresolved entry, the embedded child, receives both buffered samples
 and the parent tap does not fire. Twenty-one focused runtime, controller
 and hit-path tests passed across the two runs. Custom recognizer teams
 and native Android, UIKit or AppKit host integration are not paired here.
+
+## A winning stream reaches the host through release and rebuild
+
+Pinned `widgets/platform_view_test.dart:318,824,871` and 14 focused
+mounted-runtime cases passed. An uncontested platform view receives
+Down and Up at local (50,50). If a parent starts with both vertical
+drag and long press but lifts without moving or holding, the view
+receives neither sample until release, then gets Down and Up in order
+and neither parent gesture starts. Rebuilding the same mounted view
+after a Down and an out-of-bounds Move keeps the accepted stream
+alive: Up goes to the same view at the same out-of-bounds local
+position, and rebuilding itself sends no spurious host command.
