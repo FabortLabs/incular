@@ -144,6 +144,7 @@ pub struct FlutterErrorDetails {
     is_assertion: bool,
     silent: bool,
     stack: Option<String>,
+    native_stack: bool,
     library: Option<String>,
     context: Option<ErrorDescription>,
     information: Option<Rc<dyn Fn() -> Vec<ErrorDiagnostic>>>,
@@ -157,6 +158,7 @@ impl FlutterErrorDetails {
             is_assertion: false,
             silent: false,
             stack: None,
+            native_stack: false,
             library: None,
             context: None,
             information: None,
@@ -208,6 +210,16 @@ impl FlutterErrorDetails {
     #[must_use]
     pub fn stack(mut self, stack: impl Into<String>) -> Self {
         self.stack = Some(stack.into());
+        self.native_stack = false;
+        self
+    }
+
+    /// Attaches an actual Rust backtrace captured at this call site.
+    #[must_use]
+    #[inline(never)]
+    pub fn capture_native_stack(mut self) -> Self {
+        self.stack = Some(std::backtrace::Backtrace::force_capture().to_string());
+        self.native_stack = true;
         self
     }
 
@@ -282,7 +294,7 @@ impl FlutterErrorDetails {
         let spacer =
             || DiagnosticsNode::new("", "ErrorSpacer").style(DiagnosticsTreeStyle::SingleLine);
         if let Some(stack) = &self.stack {
-            if self.is_assertion && framework_origin(stack) {
+            if self.is_assertion && !self.native_stack && framework_origin(stack) {
                 properties.push(spacer());
                 properties.push(DiagnosticsNode::new(
                     concat!(
@@ -296,11 +308,16 @@ impl FlutterErrorDetails {
                 ).style(DiagnosticsTreeStyle::SingleLine));
             }
             properties.push(spacer());
-            let trace = DiagnosticStack::default().format_diagnostic_block(
-                "When the exception was thrown, this was the stack",
-                Some(stack),
-                !stack.trim().is_empty(),
-            );
+            let caption = "When the exception was thrown, this was the stack";
+            let trace = if self.native_stack {
+                format!("{caption}:\n{}", stack.trim_end())
+            } else {
+                DiagnosticStack::default().format_diagnostic_block(
+                    caption,
+                    Some(stack),
+                    !stack.trim().is_empty(),
+                )
+            };
             properties.push(
                 DiagnosticsNode::new(trace.trim_end(), "DiagnosticsStackTrace")
                     .style(DiagnosticsTreeStyle::SingleLine)
@@ -388,12 +405,20 @@ impl FlutterErrorConsole {
                 );
                 emit(report.trim_end());
             } else if let Some(stack) = &details.stack {
-                DiagnosticStack::default().debug_print_stack(
-                    stack,
-                    Some(&details.message),
-                    Some(100),
-                    &mut emit,
-                );
+                if details.native_stack {
+                    emit(&details.message);
+                    emit(crate::stack_diagnostics::limit_native_stack(
+                        stack,
+                        Some(100),
+                    ));
+                } else {
+                    DiagnosticStack::default().debug_print_stack(
+                        stack,
+                        Some(&details.message),
+                        Some(100),
+                        &mut emit,
+                    );
+                }
             } else {
                 emit(&details.message);
             }

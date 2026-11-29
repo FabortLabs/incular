@@ -19,3 +19,9 @@ The four selected Flutter console registrations passed. The second registration 
 ## Assertion source coordinates and message ordering
 
 The three exact located assertion registrations compare a short message, a 100-word message, and an assertion without a message. The native console receives structured source coordinates and a failed condition. Full reports place a supplied message before the source, wrap the long message into five lines, and retain filtered stack and supporting diagnostics. The next console report keeps only the unwrapped first message line, or the source and condition when there was no message. The Rust entry point can also capture the real caller's file, line and column. The pinned originals and all 14 focused native console/details tests passed; a language-specific assertion object is not required by the Rust API.
+
+## Live stack capture
+
+Both original `debugPrintStack` registrations passed on the pinned reference. The first native fixture captures a real Rust stack, writes its label first and caps it at seven frames without cutting a frame's source lines. The second captures a live caller during report construction, emits it through the actual throttled console sink, and checks the uppercase library header, context, exception, caller and separately collected information in order. Rust uses native symbols instead of pretending to have Dart stack frames.
+
+All 16 focused native core tests passed. A separate neutral Foundation façade test passed with no default features, so applications can use these reporting APIs without a design-system dependency.

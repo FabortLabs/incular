@@ -5570,3 +5570,5 @@ packages/flutter/test/foundation/error_reporting_test.dart	245	Stack traces are 
 packages/flutter/test/foundation/error_reporting_test.dart	59	Error reporting - assert with message	paired-match	upstream-foundation-error-details.md#assertion-source-coordinates-and-message-ordering
 packages/flutter/test/foundation/error_reporting_test.dart	96	Error reporting - assert with long message	paired-match	upstream-foundation-error-details.md#assertion-source-coordinates-and-message-ordering
 packages/flutter/test/foundation/error_reporting_test.dart	133	Error reporting - assert with no message	paired-match	upstream-foundation-error-details.md#assertion-source-coordinates-and-message-ordering
+packages/flutter/test/foundation/assertions_test.dart	11	debugPrintStack	paired-match	upstream-foundation-error-details.md#live-stack-capture
+packages/flutter/test/foundation/assertions_test.dart	27	debugPrintStack	paired-match	upstream-foundation-error-details.md#live-stack-capture

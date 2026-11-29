@@ -10,9 +10,12 @@ pub use incular_core as core;
 pub use incular_core::licenses;
 /// Clocks that work on every target; identical to `std::time` natively.
 pub use incular_core::time;
-/// Foundation values for expressing documentation metadata.
+/// Framework diagnostics and documentation metadata.
 pub mod foundation {
-    pub use incular_core::{Category, DocumentationIcon, Summary};
+    pub use incular_core::{
+        Category, DebugPrintBuffer, DocumentationIcon, ErrorDescription, ErrorDiagnostic,
+        FlutterError, FlutterErrorConsole, FlutterErrorDetails, Summary, debug_print_current_stack,
+    };
 }
 pub use incular_gestures as gestures;
 pub use incular_image as image;

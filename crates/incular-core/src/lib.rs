@@ -101,6 +101,7 @@ pub use observer_list::{HashedObserverList, ObserverList};
 pub use persistent_hash_map::PersistentHashMap;
 pub use restoration::{RestorationBackend, RestorationKey, RestorationKeyError, RestorationScope};
 pub use stack_diagnostics::{
+    debug_print_current_stack,
     DiagnosticStack, RepetitiveStackFrameFilter, StackFilter, StackFrameOrigin, StackFramePattern,
     StackPackagePattern,
 };
