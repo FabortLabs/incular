@@ -334,3 +334,76 @@ fn the_nearest_overlay_supplies_all_three_insets_and_updates_an_open_portal() {
     host.frame();
     check(120.);
 }
+
+#[test]
+fn toggling_one_portal_twice_keeps_the_siblings_semantics_attached() {
+    use incular_widgets::internal::Key;
+    use incular_widgets::{
+        Column, ExcludeSemantics, GlobalKey, OverlayHost, OverlayPortalController, Semantics, Text,
+    };
+    use std::collections::HashSet;
+
+    let controller = OverlayPortalController::new();
+    let sibling_controller = OverlayPortalController::new();
+    let popup_key = GlobalKey::new();
+    let sibling = portal(Semantics::new(Text::new("sibling")).explicit_child_nodes(true))
+        .controller(sibling_controller)
+        .overlay_child_layout_builder(|_, _| SizedBox::shrink().into());
+    let changing = portal(Semantics::new(Text::new("anchor")).explicit_child_nodes(true))
+        .controller(controller.clone())
+        .overlay_child_layout_builder(move |_, _| {
+            Widget::from(Text::new("overlay child")).with_key(popup_key)
+        });
+    let nested = SizedBox::new()
+        .width(200.)
+        .height(100.)
+        .child(OverlayHost::new(ExcludeSemantics::new(changing)));
+    let root = Directionality::new(
+        TextDirection::Ltr,
+        OverlayHost::new(
+            Semantics::new(Column::new([Widget::from(sibling), nested.into()])).container(true),
+        ),
+    );
+    let mut host = Host::mount(root.into());
+    host.runtime.set_platform_semantics_enabled(true);
+    host.frame();
+
+    let check = |host: &Host, popup: bool| {
+        let tree = host.runtime.tree();
+        assert_eq!(
+            tree.element_with_key(&Key::Global(popup_key)).is_some(),
+            popup
+        );
+        let semantics = tree.semantics();
+        assert_eq!(
+            semantics.roots().len(),
+            1,
+            "the explicit semantics container is the root"
+        );
+        let mut reached = HashSet::new();
+        let mut work = vec![semantics.root().unwrap()];
+        while let Some(id) = work.pop() {
+            assert!(reached.insert(id), "a live node cannot be attached twice");
+            work.extend(&semantics.node(id).expect("live semantic node").children);
+        }
+        assert_eq!(
+            reached.len(),
+            semantics.len(),
+            "no unattached semantic node"
+        );
+        assert!(
+            semantics
+                .iter()
+                .any(|(_, node)| node.label.as_deref() == Some("sibling"))
+        );
+    };
+    check(&host, false);
+    for _ in 0..2 {
+        controller.show();
+        host.frame();
+        check(&host, true);
+        controller.hide();
+        host.frame();
+        check(&host, false);
+    }
+}

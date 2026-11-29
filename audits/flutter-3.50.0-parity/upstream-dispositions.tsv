@@ -5670,3 +5670,4 @@ packages/flutter/test/widgets/editable_text_test.dart	13858	Autofill can be disa
 packages/flutter/test/widgets/editable_text_test.dart	5632	password briefly shows last character when entered on mobile	reference-ran-incular-open	upstream-editable-autofill-opt-out.md#separate-open-password-rendering-case
 packages/flutter/test/widgets/overlay_portal_test.dart	157	OverlayPortal overlayChild located in root Overlay receives MediaQuery properties from root Overlay context	paired-match	upstream-overlay-media-insets.md
 packages/flutter/test/widgets/overlay_portal_test.dart	218	OverlayPortal overlayChild receives MediaQuery properties from Overlay context	paired-match	upstream-overlay-media-insets.md
+packages/flutter/test/widgets/overlay_portal_test.dart	3348	toggling an overlay child does not leave a parentless attached semantics node	paired-match	upstream-overlay-semantics-toggling.md
