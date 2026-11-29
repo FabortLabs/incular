@@ -395,6 +395,7 @@ impl std::fmt::Debug for WidgetKind {
                 default_vertical_alignment,
                 text_direction,
                 border,
+                explicit_row_keys,
                 children,
             } => f
                 .debug_struct("Table")
@@ -406,6 +407,7 @@ impl std::fmt::Debug for WidgetKind {
                 .field("row_spacing", row_spacing)
                 .field("text_direction", text_direction)
                 .field("border", border)
+                .field("explicit_row_keys", explicit_row_keys)
                 .field("children", children)
                 .finish(),
             Self::CustomLayout { delegate, children } => f
@@ -1132,6 +1134,7 @@ impl PartialEq for WidgetKind {
                     default_vertical_alignment: dva,
                     text_direction: tda,
                     border: ba,
+                    explicit_row_keys: row_a,
                     children: d,
                 },
                 Self::Table {
@@ -1143,10 +1146,20 @@ impl PartialEq for WidgetKind {
                     default_vertical_alignment: dvb,
                     text_direction: tdb,
                     border: bb,
+                    explicit_row_keys: row_b,
                     children: h,
                 },
             ) => {
-                a == e && b == f && c == g && cw == cx && dcw == dcx && dva == dvb && tda == tdb && ba == bb && d == h
+                a == e
+                    && b == f
+                    && c == g
+                    && cw == cx
+                    && dcw == dcx
+                    && dva == dvb
+                    && tda == tdb
+                    && ba == bb
+                    && row_a == row_b
+                    && d == h
             }
             (
                 Self::Colored {

@@ -5142,3 +5142,6 @@ packages/flutter/test/rendering/table_test.dart	362	MinColumnWidth.flex returns 
 packages/flutter/test/widgets/table_test.dart	753	Does not crash if a child RenderObject is replaced by another RenderObject of a different type	paired-match	upstream-table-retention-and-layoutbuilder-baseline.md#render-object-replacement-before-and-after-layout
 packages/flutter/test/widgets/table_test.dart	824	Can replace child with a different RenderObject type	paired-match	upstream-table-retention-and-layoutbuilder-baseline.md#render-object-replacement-before-and-after-layout
 packages/flutter/test/widgets/table_test.dart	854	Do not crash if a child that has not been laid out in a previous build is removed	paired-match	upstream-table-retention-and-layoutbuilder-baseline.md#render-object-replacement-before-and-after-layout
+packages/flutter/test/widgets/table_test.dart	490	Table widget - moving test	paired-match	upstream-table-retention-and-layoutbuilder-baseline.md#keyed-row-moves-and-cell-ownership
+packages/flutter/test/widgets/table_test.dart	538	Table widget - keyed rows	paired-match	upstream-table-retention-and-layoutbuilder-baseline.md#keyed-row-moves-and-cell-ownership
+packages/flutter/test/widgets/table_test.dart	596	Table widget - global key reparenting	paired-match	upstream-table-retention-and-layoutbuilder-baseline.md#keyed-row-moves-and-cell-ownership

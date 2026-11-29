@@ -859,13 +859,15 @@ impl WidgetTree {
         if let Some(scope) = &implicit_keep_alive {
             build_context = scope.inherit(&build_context);
         }
-        let auxiliary_state = (indexed_visibility.is_some() || implicit_keep_alive.is_some())
-            .then(|| Box::new(ElementAuxiliaryState {
-                indexed_visibility,
-                implicit_keep_alive,
-                ..Default::default()
-            }));
-        self.check_keys_borrowed(None, widget.children_refs())?;
+        let auxiliary_state =
+            (indexed_visibility.is_some() || implicit_keep_alive.is_some()).then(|| {
+                Box::new(ElementAuxiliaryState {
+                    indexed_visibility,
+                    implicit_keep_alive,
+                    ..Default::default()
+                })
+            });
+        self.check_widget_child_keys(None, &widget)?;
         let layers = RenderLayers::create(&mut self.compositor, widget.kind());
         let (kind, insets) =
             render_context.build(|context| render_configuration(&widget, context));
@@ -1304,7 +1306,7 @@ impl WidgetTree {
             // A still pointer also needs a new cursor for config-only updates.
             self.input.hover_hit_revision = self.input.hover_hit_revision.wrapping_add(1);
         }
-        self.check_keys_borrowed(Some(id), widget.children_refs())?;
+        self.check_widget_child_keys(Some(id), widget)?;
         let render = self
             .element_live(id, "retained element must remain live")
             .render;
@@ -1561,15 +1563,36 @@ impl WidgetTree {
         let reconciled = match (old.kind(), widget.kind()) {
             (
                 WidgetKind::Table {
-                    columns: before, ..
+                    columns: before,
+                    explicit_row_keys: old_keys,
+                    ..
                 },
-                WidgetKind::Table { columns: after, .. },
-            ) if before != after => {
-                self.reconcile_resized_table_rows(id, &previous, *before, &desired, *after)?
-            }
+                WidgetKind::Table {
+                    columns: after,
+                    explicit_row_keys: new_keys,
+                    ..
+                },
+            ) if before != after || old_keys.is_some() || new_keys.is_some() => self
+                .reconcile_table_rows(
+                    id,
+                    &previous,
+                    (*before, old_keys.as_deref().map(Vec::as_slice)),
+                    &desired,
+                    (*after, new_keys.as_deref().map(Vec::as_slice)),
+                )?,
             _ => self.reconcile_children(id, &previous, &desired, true)?,
         };
-        if reconciled != previous {
+        let missing_table_graft = matches!(
+            widget.kind(),
+            WidgetKind::Table {
+                explicit_row_keys: Some(_),
+                ..
+            }
+        ) && reconciled
+            != self
+                .element_live(id, "retained table remains live")
+                .children;
+        if reconciled != previous || missing_table_graft {
             self.element_live_mut(id, "retained element must remain live")
                 .children = reconciled;
             self.refresh_indexed_visibility(id);
@@ -1664,29 +1687,70 @@ impl WidgetTree {
             None => false,
         }
     }
-    /// A column-count change updates corresponding rows independently.
-    /// A removed row must not donate cells to a newly wider prior row.
-    fn reconcile_resized_table_rows(
+    /// Match keyed explicit rows first, and give unkeyed rows only the
+    /// remaining unkeyed rows in their relative order. A removed row does
+    /// not donate local cells to an unrelated row.
+    fn reconcile_table_rows(
         &mut self,
         parent: ElementId,
         previous: &[ElementId],
-        old_columns: usize,
+        (old_columns, old_keys): (usize, Option<&[Option<incular_core::KeyHandle>]>),
         desired: &[&Widget],
-        new_columns: usize,
+        (new_columns, new_keys): (usize, Option<&[Option<incular_core::KeyHandle>]>),
     ) -> Result<Vec<ElementId>, TreeError> {
-        let mut old_rows = previous.chunks(old_columns.max(1));
+        let mut old_rows: Vec<_> = previous.chunks(old_columns.max(1)).map(Some).collect();
+        let prior_key = |index| {
+            old_keys
+                .and_then(|keys| keys.get(index))
+                .and_then(Option::as_ref)
+        };
+        let keyed: HashMap<_, _> = (0..old_rows.len())
+            .filter_map(|index| prior_key(index).map(|key| (key, index)))
+            .collect();
+        let mut unkeyed = (0..old_rows.len()).filter(|&index| prior_key(index).is_none());
         let mut retained = Vec::with_capacity(desired.len());
-        for row in desired.chunks(new_columns.max(1)) {
-            // The new grid cannot keep an exiting child in a removed slot:
-            // that would shift all subsequent cells into the wrong columns.
-            retained.extend(self.reconcile_children(
-                parent, old_rows.next().unwrap_or_default(), row, false,
-            )?);
+        let mut moved_globals = HashSet::new();
+        for (index, row) in desired.chunks(new_columns.max(1)).enumerate() {
+            let matching = match new_keys
+                .and_then(|keys| keys.get(index))
+                .and_then(Option::as_ref)
+            {
+                Some(key) => keyed.get(key).copied(),
+                None => unkeyed.next(),
+            };
+            let old = matching
+                .and_then(|index| old_rows[index].take())
+                .unwrap_or_default();
+            let filtered;
+            let old =
+                if !moved_globals.is_empty() && old.iter().any(|id| moved_globals.contains(id)) {
+                    filtered = old
+                        .iter()
+                        .copied()
+                        .filter(|id| !moved_globals.contains(id))
+                        .collect::<Vec<_>>();
+                    &filtered
+                } else {
+                    old
+                };
+            // Departures would occupy a slot and offset later rows.
+            let reconciled = self.reconcile_children(parent, old, row, false)?;
+            // The cell's arena parent is the table itself, not its virtual
+            // row. An earlier row may have already taken a GlobalKey out
+            // of this table. Do not retire or reuse its stale old slot.
+            for (&id, widget) in reconciled.iter().zip(row) {
+                if matches!(widget.key(), Some(Key::Global(_))) {
+                    moved_globals.insert(id);
+                }
+            }
+            retained.extend(reconciled);
         }
-        for row in old_rows {
+        for row in old_rows.into_iter().flatten() {
             for &stale in row {
-                self.retire_element(stale, parent);
-                self.diagnostics.elements_removed += 1;
+                if !moved_globals.contains(&stale) {
+                    self.retire_element(stale, parent);
+                    self.diagnostics.elements_removed += 1;
+                }
             }
         }
         Ok(retained)
@@ -3332,6 +3396,38 @@ impl WidgetTree {
             attachment.detach();
         }
     }
+    fn check_widget_child_keys(
+        &self,
+        parent: Option<ElementId>,
+        widget: &Widget,
+    ) -> Result<(), TreeError> {
+        if let WidgetKind::Table {
+            columns,
+            explicit_row_keys: Some(keys),
+            children,
+            ..
+        } = widget.kind()
+        {
+            let mut seen = HashSet::new();
+            for key in keys.iter().flatten() {
+                if !seen.insert(key) {
+                    return Err(TreeError::InvalidWidgetConfiguration {
+                        widget: "Table",
+                        reason: format!("duplicate TableRow key {key:?}"),
+                    });
+                }
+            }
+            // Local cell keys are siblings only within a row. Global keys
+            // still go through the tree-wide validation and graft registry.
+            for row in children.chunks((*columns).max(1)) {
+                self.check_keys_borrowed(parent, row.iter())?;
+            }
+            Ok(())
+        } else {
+            self.check_keys_borrowed(parent, widget.children_refs())
+        }
+    }
+
     pub(super) fn check_keys_borrowed<'a>(
         &self,
         parent: Option<ElementId>,
@@ -3472,7 +3568,7 @@ impl WidgetTree {
                     reason: "obscured text must be a single line; set max_lines(Some(1))".into(),
                 });
             }
-            self.check_keys_borrowed(owner, current.children_refs())?;
+            self.check_widget_child_keys(owner, current)?;
             // A leaf has no later validation work to wait for. Complete it
             // here instead of pushing and dispatching a Finish entry; fresh
             // wide trees should not pay a second work-loop visit per leaf.

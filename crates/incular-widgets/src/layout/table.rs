@@ -7,6 +7,8 @@ pub use incular_layout::{TableCellVerticalAlignment, TableColumnWidth};
 
 use std::rc::Rc;
 
+use incular_core::{KeyHandle, LocalKey};
+
 use crate::{TableBorder, TextDirection, Widget, WidgetKind, macros::widget_from_kind};
 
 /// Explicit cell grouping for a rectangular [Table].
@@ -15,6 +17,8 @@ use crate::{TableBorder, TextDirection, Widget, WidgetKind, macros::widget_from_
 /// cells. The flat [Table::new] constructor also supports a ragged tail.
 #[derive(Clone, Debug, Default, PartialEq, TypedBuilder)]
 pub struct TableRow {
+    #[builder(default, setter(strip_option, into))]
+    key: Option<KeyHandle>,
     #[builder(default, setter(into))]
     children: Vec<Widget>,
 }
@@ -23,8 +27,17 @@ impl TableRow {
     #[must_use]
     pub fn new(children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
         Self {
+            key: None,
             children: children.into_iter().map(Into::into).collect(),
         }
+    }
+
+    /// Gives this row an identity local to its table. Cells of a moved row
+    /// retain their own state even if they have no keys of their own.
+    #[must_use]
+    pub fn with_key(mut self, key: impl LocalKey) -> Self {
+        self.key = Some(KeyHandle::new(key));
+        self
     }
 
     #[must_use]
@@ -81,6 +94,8 @@ pub struct Table {
     text_direction: Option<TextDirection>,
     #[builder(default, setter(transform = |border: TableBorder| Some(Rc::new(border))))]
     border: Option<Rc<TableBorder>>,
+    #[builder(default, setter(skip))]
+    explicit_row_keys: Option<Rc<Vec<Option<KeyHandle>>>>,
     #[builder(default, setter(into))]
     children: Vec<Widget>,
 }
@@ -107,11 +122,12 @@ impl Table {
         rows: impl IntoIterator<Item = TableRow>,
     ) -> Result<Self, TableRowLengthError> {
         let mut rows = rows.into_iter();
-        let Some(TableRow { mut children }) = rows.next() else {
+        let Some(TableRow { key, mut children }) = rows.next() else {
             return Ok(Self::default());
         };
         let columns = children.len();
-        for (index, TableRow { children: row }) in rows.enumerate() {
+        let mut row_keys = vec![key];
+        for (index, TableRow { key, children: row }) in rows.enumerate() {
             if row.len() != columns {
                 return Err(TableRowLengthError {
                     row: index + 1,
@@ -119,10 +135,15 @@ impl Table {
                     actual: row.len(),
                 });
             }
+            row_keys.push(key);
             children.extend(row);
         }
+        if columns == 0 {
+            return Ok(Self::default());
+        }
         Ok(Self {
-            columns: columns.max(1),
+            columns,
+            explicit_row_keys: Some(Rc::new(row_keys)),
             children,
             ..Self::default()
         })
@@ -188,5 +209,6 @@ widget_from_kind!(Table => Table {
     default_vertical_alignment,
     text_direction,
     border,
+    explicit_row_keys,
     children
 });

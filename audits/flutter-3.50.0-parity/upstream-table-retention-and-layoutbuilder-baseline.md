@@ -120,3 +120,21 @@ The live render kind and identity change for that last leaf only; its
 five neighbors are retained. Another case replaces a mounted table
 cell before its first layout, retires the old key, and paints exactly
 one live replacement. Three focused runtime tests passed.
+
+## Keyed row moves and cell ownership
+
+Pinned `widgets/table_test.dart:490,538,596` passed. Explicit rows
+now accept a table-local key. A moved row retains its unkeyed
+stateful child and its original state setter, and removing the
+first keyed row disposes just its own two cells. The other row
+retains both live identities. A global-key cell moving from a
+three-cell table to a separate subtree retains the same render
+object while the original table keeps exactly two cells.
+
+Native controls also move a global key into an earlier row of
+the same table, allow equal local cell keys in distinct rows, and
+reject duplicates within a row or among row keys. Explicit rows
+have their own reconciliation scopes; otherwise their measured
+geometry is unchanged relative to the flat constructor. The
+flat constructor still supports a ragged tail. Nine runtime and
+30 adjacent retained table, semantics and global-key cases passed.

@@ -112,16 +112,37 @@ fn explicit_rows_keep_cell_order_and_empty_tables_are_valid() {
         .build();
     let explicit = Table::from_rows([left.clone(), right.clone()]).unwrap();
     let flat = Table::new(2, left.children().iter().chain(right.children()).cloned());
-    assert_eq!(explicit, flat);
+    // Geometry agrees, but explicit rows own reconciliation scopes,
+    // whereas flat tables retain their whole-list identity policy.
+    assert_ne!(explicit, flat);
     assert_eq!(Table::from_rows([]).unwrap(), Table::default());
     assert_eq!(
         Table::from_rows([TableRow::default(), TableRow::default()]).unwrap(),
         Table::default()
     );
-    let mut tree = WidgetTree::new();
-    tree.mount(Directionality::new(TextDirection::Ltr, explicit).into())
-        .unwrap();
-    tree.layout(Constraints::tight(HOST)).unwrap();
+    for table in [explicit, flat] {
+        let mut tree = WidgetTree::new();
+        let root = tree
+            .mount(Directionality::new(TextDirection::Ltr, table).into())
+            .unwrap();
+        tree.layout(Constraints::tight(HOST)).unwrap();
+        let table = tree.children(root).unwrap()[0];
+        let sizes: Vec<_> = tree
+            .children(table)
+            .unwrap()
+            .iter()
+            .map(|&cell| tree.element_bounds(cell).unwrap().size)
+            .collect();
+        assert_eq!(
+            sizes,
+            [
+                Size::new(400., 20.),
+                Size::new(400., 20.),
+                Size::new(400., 30.),
+                Size::new(400., 30.),
+            ]
+        );
+    }
 }
 
 #[test]
