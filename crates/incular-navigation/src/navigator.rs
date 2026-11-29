@@ -477,6 +477,14 @@ type PopGuard = Rc<dyn Fn(&Route) -> PopDecision>;
 
 /// The scope cleanup owed when `entry` is permanently removed, as a pop
 /// would owe it. Only restorable routes that remove their scope on pop qualify.
+fn uncommitted_result<T: 'static>(result: &mut Option<Box<dyn Any>>) -> T {
+    *result
+        .take()
+        .expect("uncommitted route result")
+        .downcast::<T>()
+        .unwrap_or_else(|_| unreachable!("uncommitted result retains its type"))
+}
+
 fn route_index(state: &NavigatorState, id: RouteId) -> Option<usize> {
     state.routes.iter().position(|entry| entry.route.id == id)
 }
@@ -1107,16 +1115,37 @@ impl Navigator {
     /// empty navigator from a blocked operation. If a guard mutates the stack,
     /// its changes remain and this outer operation returns `Blocked`.
     pub fn maybe_pop(&self) -> PopResult {
+        self.pop_current(None, &mut None)
+    }
+
+    /// Pops the current route with a result. A guard, an empty stack or a
+    /// type mismatch leaves the result with the caller.
+    pub fn pop_with_result<T: 'static>(&self, value: T) -> Result<Route, T> {
+        let mut result: Option<Box<dyn Any>> = Some(Box::new(value));
+        match self.pop_current(None, &mut result) {
+            PopResult::Popped(route) => Ok(*route),
+            PopResult::Blocked | PopResult::Empty => Err(uncommitted_result(&mut result)),
+        }
+    }
+
+    fn pop_current(
+        &self,
+        expected: Option<(RouteId, u64)>,
+        result: &mut Option<Box<dyn Any>>,
+    ) -> PopResult {
         let (candidate, guard, revision) = {
             let state = self.state.borrow();
-            (
-                state.routes.last().map(|entry| entry.route.clone()),
-                state.pop_guard.clone(),
-                state.revision,
-            )
-        };
-        let Some(candidate) = candidate else {
-            return PopResult::Empty;
+            let Some(top) = state.routes.last() else {
+                return PopResult::Empty;
+            };
+            if expected.is_some_and(|expected| expected != (top.route.id, state.revision))
+                || result
+                    .as_deref()
+                    .is_some_and(|value| !top.lifetime.accepts_result(value.type_id()))
+            {
+                return PopResult::Blocked;
+            }
+            (top.route.clone(), state.pop_guard.clone(), state.revision)
         };
         if guard.is_some_and(|guard| guard(&candidate) == PopDecision::Deny) {
             return PopResult::Blocked;
@@ -1144,7 +1173,10 @@ impl Navigator {
         let current = self.current();
         let mut effects = CommitEffects::default();
         effects.cleanups.extend(cleanup);
-        effects.lifetimes.push(lifetime.into());
+        effects.lifetimes.push(RouteRetirement {
+            lifetime,
+            result: result.take(),
+        });
         effects.events.push(NavigationEvent::Popped {
             route: route.clone(),
         });
@@ -1303,13 +1335,8 @@ impl Navigator {
         value: T,
     ) -> Result<Route, T> {
         let mut result: Option<Box<dyn Any>> = Some(Box::new(value));
-        self.remove_at(select, &mut result).ok_or_else(|| {
-            *result
-                .take()
-                .expect("uncommitted result")
-                .downcast::<T>()
-                .unwrap_or_else(|_| unreachable!("uncommitted result retains its type"))
-        })
+        self.remove_at(select, &mut result)
+            .ok_or_else(|| uncommitted_result(&mut result))
     }
 
     /// Removes the entry in one commit, without a pop or reverse transition.
@@ -1377,6 +1404,54 @@ impl Navigator {
             }
             if !matches!(self.maybe_pop(), PopResult::Popped(_)) {
                 return false;
+            }
+        }
+    }
+
+    /// Pops until the predicate accepts the current route. Only the route
+    /// immediately preceding that destination gets the result. Earlier
+    /// pops complete without a value.
+    ///
+    /// Returns the unused result when no route receives it (including when
+    /// the destination was already current, navigation was blocked or the
+    /// recipient expected another type). Already committed pops are retained.
+    pub fn pop_until_with_result<T: 'static>(
+        &self,
+        predicate: impl Fn(&Route) -> bool,
+        value: T,
+    ) -> Option<T> {
+        loop {
+            let (current, next, revision) = {
+                let state = self.state.borrow();
+                let Some(current) = state.routes.last() else {
+                    return Some(value);
+                };
+                let next = state
+                    .routes
+                    .len()
+                    .checked_sub(2)
+                    .map(|index| state.routes[index].route.clone());
+                (current.route.clone(), next, state.revision)
+            };
+            if predicate(&current) {
+                return Some(value);
+            }
+            let expected = Some((current.id, revision));
+            if next.as_ref().is_some_and(&predicate) {
+                let mut result: Option<Box<dyn Any>> = Some(Box::new(value));
+                return match self.pop_current(expected, &mut result) {
+                    PopResult::Popped(_) => {
+                        // An observer may have navigated during delivery.
+                        // Continue checking the live stack, but never
+                        // deliver the consumed result to a second route.
+                        self.pop_until(predicate);
+                        None
+                    }
+                    PopResult::Blocked | PopResult::Empty => Some(uncommitted_result(&mut result)),
+                };
+            }
+            if !matches!(self.pop_current(expected, &mut None), PopResult::Popped(_)) {
+                return Some(value);
             }
         }
     }

@@ -287,3 +287,53 @@ fn bulk_removal_resolves_both_retired_callers_for_named_and_direct_pushes() {
         routes.register("/A", move || make_page("/A"));
     }
 }
+
+#[test]
+fn pop_until_sends_the_supplied_value_only_to_the_last_popped_route() {
+    let navigator = Navigator::new();
+    let lower = Rc::new(RefCell::new(None::<PendingRoute<bool>>));
+    let upper = Rc::new(RefCell::new(None::<PendingRoute<bool>>));
+    let root = navigator.push(page("/", {
+        let navigator = navigator.clone();
+        let lower = lower.clone();
+        let upper = upper.clone();
+        move || {
+            let navigator_for_a = navigator.clone();
+            let upper = upper.clone();
+            *lower.borrow_mut() = Some(navigator.push_with_result(page("/A", move || {
+                let navigator_for_b = navigator_for_a.clone();
+                *upper.borrow_mut() =
+                    Some(navigator_for_a.push_with_result(page("/B", move || {
+                        assert_eq!(
+                            navigator_for_b.pop_until_with_result(|route| route.name == "/", true),
+                            None
+                        );
+                    })));
+            })));
+        }
+    }));
+    let mut host = Host::new(&navigator);
+    host.frame();
+    host.tap("/");
+    host.frame();
+    host.tap("/A");
+    host.frame();
+    let lower = lower.borrow_mut().take().unwrap();
+    let upper = upper.borrow_mut().take().unwrap();
+    let (mut a, mut b) = (Box::pin(lower.wait()), Box::pin(upper.wait()));
+    let mut context = Context::from_waker(Waker::noop());
+    assert_eq!(a.as_mut().poll(&mut context), Poll::Pending);
+    assert_eq!(b.as_mut().poll(&mut context), Poll::Pending);
+    host.tap("/B");
+    assert_eq!(a.as_mut().poll(&mut context), Poll::Ready(Some(true)));
+    assert_eq!(b.as_mut().poll(&mut context), Poll::Ready(None));
+    assert_eq!(navigator.current().unwrap().id, root);
+    host.frame();
+    assert!(
+        host.runtime
+            .tree()
+            .element_with_key(&Key::from("/"))
+            .is_some()
+    );
+    let _ = navigator.remove_route(root);
+}

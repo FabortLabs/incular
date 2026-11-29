@@ -48,3 +48,16 @@ The named registry runs route builders outside its borrow, including
 builders that reenter registration. Resolving a missing name does
 not change the stack or complete a pending route. All 94 native
 navigation checks and four mounted tests passed.
+
+## Pop until with a value
+
+The unchanged original :1378 passed. Touching /B after two real pushes
+returns the supplied true only to the caller of /A, the last route
+popped before the original / becomes active. /B completes without a
+value. A retained frame confirms that / is mounted again.
+
+Adjacent native tests check that a typed pop preserves both the
+result and route if the type is wrong or a pop guard denies it. If
+the predicate itself navigates, the guarded operation cannot pop
+the new top accidentally. All 96 focused core and five mounted
+checks passed. The destination-local-history variant is separate.

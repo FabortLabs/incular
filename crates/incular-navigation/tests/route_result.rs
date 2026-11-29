@@ -233,3 +233,50 @@ fn named_resolution_runs_builders_outside_the_registry_borrow() {
     assert_eq!(navigator.current().unwrap().name, "/inner");
     routes.register("/outer", move || simple("/outer"));
 }
+
+#[test]
+fn a_typed_pop_only_retires_the_original_candidate_with_a_valid_result() {
+    use incular_navigation::{Navigator, PopDecision, Route};
+    use incular_widgets::SizedBox;
+    let navigator = Navigator::new();
+    let make = |name| Route::new(name, SizedBox::shrink());
+    let _root = navigator.push(make("/"));
+    let awaited = navigator.push_with_result::<bool>(make("/A"));
+    assert!(matches!(navigator.pop_with_result(42_u32), Err(42)));
+    navigator.set_pop_guard(|_| PopDecision::Deny);
+    assert!(matches!(navigator.pop_with_result(true), Err(true)));
+    assert_eq!(navigator.current().unwrap().id, awaited.id());
+    assert!(!awaited.is_complete());
+
+    navigator.clear_pop_guard();
+    assert!(navigator.pop_with_result(true).is_ok());
+    let mut future = Box::pin(awaited.wait());
+    assert_eq!(
+        future
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop())),
+        Poll::Ready(Some(true))
+    );
+}
+
+#[test]
+fn a_predicate_that_changes_the_top_does_not_pop_the_new_route() {
+    use incular_navigation::{Navigator, Route};
+    use incular_widgets::SizedBox;
+    let navigator = Navigator::new();
+    let make = |name| Route::new(name, SizedBox::shrink());
+    let _root = navigator.push(make("/"));
+    let awaited = navigator.push_with_result::<bool>(make("/A"));
+    let result = navigator.pop_until_with_result(
+        |route| {
+            if route.name == "/A" {
+                navigator.push(make("/new"));
+            }
+            route.name == "/"
+        },
+        true,
+    );
+    assert_eq!(result, Some(true));
+    assert_eq!(navigator.current().unwrap().name, "/new");
+    assert!(!awaited.is_complete());
+}
