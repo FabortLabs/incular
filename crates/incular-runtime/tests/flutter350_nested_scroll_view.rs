@@ -2083,3 +2083,88 @@ fn the_overlap_absorber_remains_valid_when_its_header_moves_outside_the_first_sc
     assert_eq!(outer.max_offset(), 2400.);
     assert_eq!(outer.offset(), 0.);
 }
+
+#[test]
+fn each_inactive_nested_page_recovers_its_own_vertical_position() {
+    use incular_config::EdgeInsets;
+    use incular_widgets::{
+        CustomScrollView, EnsureVisible, PageController, PageStorage, PageStorageBucket,
+        PageStorageKey, PageView, Scrollable, SliverFixedExtentList, SliverHeaderScrollBehavior,
+        SliverOverlapAbsorber, SliverOverlapInjector, SliverPadding, SliverResizingHeader,
+    };
+    use std::{cell::RefCell, rc::Rc};
+
+    let outer = ScrollController::new();
+    let pager = PageController::new();
+    let bucket = PageStorageBucket::default();
+    let positions: Rc<[RefCell<Option<ScrollController>>; 3]> = Rc::new(Default::default());
+    let header = SliverOverlapAbsorber::new(
+        SliverResizingHeader::new(104., 104., Widget::box_(Size::new(800., 104.), Color::BLACK))
+            .scroll_behavior(SliverHeaderScrollBehavior::FloatingPinned)
+            .snap(true),
+    );
+    let overlap = header.handle();
+    let row14 = |page| Key::Value(26_000 + page as u64 * 100 + 14);
+    let view = PageView::builder(3, {
+        let positions = positions.clone();
+        move |page| {
+            let controller = ScrollController::new();
+            positions[page].replace(Some(controller.clone()));
+            let rows = SliverFixedExtentList::new(30, 56., move |index| {
+                Widget::box_(Size::new(784., 56.), Color::WHITE)
+                    .with_key(Key::Value(26_000 + page as u64 * 100 + index as u64))
+            });
+            let contents: Vec<Box<dyn Sliver>> = vec![
+                Box::new(SliverOverlapInjector::with_handle(overlap.clone())),
+                Box::new(SliverPadding::new(EdgeInsets::all(8.), rows)),
+            ];
+            CustomScrollView::new(contents)
+                .controller(controller)
+                .page_storage_key(PageStorageKey::new(["Featured", "Popular", "Latest"][page]))
+        }
+    })
+    .controller(pager.clone());
+    let nested = NestedScrollView::new([Box::new(header) as Box<dyn Sliver>], view)
+        .controller(outer.clone());
+    let widget = Directionality::new(TextDirection::Ltr, PageStorage::with_bucket(bucket, nested));
+    let mut runtime = Runtime::new(widget.into()).unwrap();
+    let start = Instant::now();
+    let time = |ms| start + Duration::from_millis(ms);
+    let constraints = Constraints::tight(SIZE);
+    runtime.run_frame_at(constraints, time(0)).unwrap();
+    let position = |page: usize| positions[page].borrow().as_ref().unwrap().clone();
+    assert_eq!(position(0).offset(), 0.);
+
+    let ensure_row = |runtime: &mut Runtime, page: usize, begin: u64| {
+        let key = row14(page);
+        for i in 0..30 {
+            if let Some(element) = runtime.tree().element_with_key(&key) {
+                Scrollable::ensure_visible(runtime.tree(), element, EnsureVisible::new());
+                runtime.run_frame_at(constraints, time(begin + i * 16)).unwrap();
+                return;
+            }
+            wheel(runtime, time(begin + i * 16), 400., 50.);
+            runtime.run_frame_at(constraints, time(begin + i * 16)).unwrap();
+        }
+        panic!("item 14 did not come into view on page {page}");
+    };
+
+    ensure_row(&mut runtime, 0, 16);
+    let first = position(0).offset();
+    assert!(first > 0.);
+    assert!(pager.jump_to_page(1));
+    runtime.run_frame_at(constraints, time(600)).unwrap();
+    assert_eq!(pager.page(), Some(1.));
+    assert_eq!(position(1).offset(), 0.);
+    ensure_row(&mut runtime, 1, 616);
+    let second = position(1).offset();
+    assert!(second > 0.);
+    wheel(&mut runtime, time(1120), 400., -20.);
+    runtime.run_frame_at(constraints, time(1120)).unwrap();
+    assert!(position(1).offset() < second);
+
+    assert!(pager.jump_to_page(0));
+    runtime.run_frame_at(constraints, time(1200)).unwrap();
+    assert_eq!(pager.page(), Some(0.));
+    assert_eq!(position(0).offset(), first);
+}

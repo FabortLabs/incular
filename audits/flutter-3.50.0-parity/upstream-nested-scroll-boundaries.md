@@ -225,3 +225,13 @@ from one preceding padded sliver to ten, moving the sticky absorber
 out of the first visible screen. The native outer range changes
 from 240 to 2,400 px without an offset jump or invalid layout, and
 the shared obstruction stays at 56 px.
+
+## Inactive body position
+
+Pinned :3460 passes. The native neutral pager uses three individually
+keyed sliver bodies under the same pinned header. It brings the indexed
+row into view in the first body, selects the second, independently
+scrolls that body and reverses 20 px, then selects the first again.
+The first body's captured position is restored exactly. This is
+distinct from the simultaneously mounted positions in the outer
+controller probe.
