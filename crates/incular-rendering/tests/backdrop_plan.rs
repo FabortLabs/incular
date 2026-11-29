@@ -185,12 +185,11 @@ fn the_flattened_list_keeps_only_active_stages() {
 }
 
 #[test]
-fn general_backdrop_filters_flatten_and_refuse_morphology() {
+fn general_backdrop_filters_include_composed_morphology() {
     // paint-001: a composed or colour backdrop filter reaches the paint
-    // command whole and is active at sigma 0; dilation has no backdrop stage.
+    // command whole and is active at sigma 0, including morphology.
     use incular_rendering::{
-        ColorFilter, ImageFilter, ImageFilterTarget, backdrop_image_filter_executable,
-        backdrop_stage_is_active,
+        ColorFilter, ImageFilter, backdrop_image_filter_executable, backdrop_stage_is_active,
     };
     let composed = ImageFilter::compose(
         ImageFilter::color(ColorFilter::matrix([
@@ -200,13 +199,13 @@ fn general_backdrop_filters_flatten_and_refuse_morphology() {
         ImageFilter::blur(3., 3.),
     );
     assert!(backdrop_image_filter_executable(&composed).is_ok());
-    let refused = backdrop_image_filter_executable(&ImageFilter::compose(
-        ImageFilter::dilate(2., 2.),
-        ImageFilter::blur(1., 1.),
-    ))
-    .expect_err("dilation has no backdrop stage");
-    assert_eq!(refused.filter, ImageFilter::dilate(2., 2.));
-    assert_eq!(refused.target, ImageFilterTarget::Backdrop);
+    assert!(
+        backdrop_image_filter_executable(&ImageFilter::compose(
+            ImageFilter::dilate(2., 2.),
+            ImageFilter::blur(1., 1.),
+        ))
+        .is_ok()
+    );
     let none = GaussianBlur::uniform(0.);
     assert!(backdrop_stage_is_active(none, true, None, Some(&composed)));
     assert!(!backdrop_stage_is_active(

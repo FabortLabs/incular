@@ -174,46 +174,13 @@ impl WgpuRenderer {
                 self.offscreen_target_pool.recycle(previous.target);
             }
             let source_target = self.offscreen_cache[&layer].target.clone();
-            let filtered = self.take_effect_temp(filter_width, filter_height);
-            let mut passes = self.begin_effect_passes("incular morphology passes");
-            let mut intermediate = None;
-            let [dx, dy] = relative.map(|v| -(v as f32));
-            let result = if radii[0] != 0 && radii[1] != 0 {
-                let first = self.take_effect_temp(filter_width, source.height);
-                let result = self
-                    .record_effect_pass(
-                        &mut passes,
-                        &source_target.color_view,
-                        &first.color_view,
-                        &morphology_params(&source_target, [dx, 0.], 0, radii[0], mode),
-                        false,
-                    )
-                    .and_then(|()| {
-                        self.record_effect_pass(
-                            &mut passes,
-                            &first.color_view,
-                            &filtered.color_view,
-                            &morphology_params(&first, [0., dy], 1, radii[1], mode),
-                            false,
-                        )
-                    });
-                intermediate = Some(first);
-                result
-            } else {
-                let axis = usize::from(radii[0] == 0);
-                self.record_effect_pass(
-                    &mut passes,
-                    &source_target.color_view,
-                    &filtered.color_view,
-                    &morphology_params(&source_target, [dx, dy], axis, radii[axis], mode),
-                    false,
-                )
-            };
-            self.submit_effect_passes(passes);
-            if let Some(first) = intermediate {
-                self.recycle_effect_temp(first);
-            }
-            result?;
+            let filtered = self.render_morphology_texture(
+                &source_target,
+                (filter_width, filter_height),
+                relative.map(|v| -(v as f32)),
+                radii,
+                op,
+            )?;
             let target = if let Some(sampling) = sampling {
                 let target = self.take_effect_temp(width, height);
                 let sampled = self.sample_matrix_target(
@@ -267,6 +234,130 @@ impl WgpuRenderer {
                 1.,
             ),
         }))
+    }
+    pub(super) fn render_backdrop_morphology(
+        &mut self,
+        source: &OffscreenTarget,
+        extent: (u32, u32),
+        source_origin: [f32; 2],
+        filter: incular_painting::Morphology,
+        device_from_local: Transform,
+    ) -> Result<OffscreenTarget, RendererError> {
+        let (stage, projection) = filter.raster_space(device_from_local);
+        let reach = filter.mapped_radii(stage);
+        let radii = [reach.x.round() as u32, reach.y.round() as u32];
+        let Some((projection, inverse)) = projection.and_then(|p| Some((p, p.inverse()?))) else {
+            return self.render_morphology_texture(source, extent, source_origin, radii, filter.op);
+        };
+        if radii == [0; 2] {
+            return self.render_morphology_texture(source, extent, source_origin, radii, filter.op);
+        }
+        // Unlike a subtree, earlier backdrop pixels have already been
+        // rendered in target space. Map them to the axis-aligned filter
+        // grid before running the extrema, then return to the target grid.
+        let bounds =
+            Rect::from_origin_size(Offset::ZERO, Size::new(extent.0 as f32, extent.1 as f32));
+        let Some(grid_bounds) = inverse.try_transform_rect_bbox(bounds) else {
+            return Err(RendererError::UnsupportedBackdropFilter);
+        };
+        let (start, end) = pixel_bounds(grid_bounds, Offset::ZERO, 1.);
+        let origin = pixel_offset(start.map(|v| v.saturating_sub(1)), 1.);
+        let [width, height] = std::array::from_fn(|i| {
+            u32::try_from(end[i].saturating_sub(start[i]).saturating_add(2)).unwrap_or(u32::MAX)
+        });
+        let limit = self.device.limits().max_texture_dimension_2d;
+        if width > limit || height > limit {
+            return Err(RendererError::OffscreenTargetTooLarge {
+                width,
+                height,
+                limit,
+            });
+        }
+        let input_mapping =
+            Transform::translation(Offset::new(-source_origin[0], -source_origin[1]))
+                .then(projection)
+                .then(Transform::translation(origin));
+        let quality = incular_painting::ImageSampling::Linear;
+        let input = self.take_effect_temp(width, height);
+        let sampled = self.sample_matrix_target(source, &input, input_mapping, quality);
+        if let Err(error) = sampled {
+            self.recycle_effect_temp(input);
+            return Err(error);
+        }
+        let filtered =
+            self.render_morphology_texture(&input, (width, height), [0.; 2], radii, filter.op);
+        self.recycle_effect_temp(input);
+        let filtered = filtered?;
+        let output = self.take_effect_temp(extent.0, extent.1);
+        let output_mapping = Transform::translation(Offset::ZERO - origin).then(inverse);
+        let sampled = self.sample_matrix_target(&filtered, &output, output_mapping, quality);
+        self.recycle_effect_temp(filtered);
+        if let Err(error) = sampled {
+            self.recycle_effect_temp(output);
+            return Err(error);
+        }
+        Ok(output)
+    }
+
+    /// Filters a positioned premultiplied source into a device-aligned
+    /// destination grid. Both backdrop and subtree effects use these passes.
+    pub(super) fn render_morphology_texture(
+        &mut self,
+        source_target: &OffscreenTarget,
+        extent: (u32, u32),
+        source_origin: [f32; 2],
+        radii: [u32; 2],
+        op: MorphologyOp,
+    ) -> Result<OffscreenTarget, RendererError> {
+        let (filter_width, filter_height) = extent;
+        let mode = match op {
+            MorphologyOp::Dilate => DILATE,
+            MorphologyOp::Erode => ERODE,
+        };
+        let filtered = self.take_effect_temp(filter_width, filter_height);
+        let mut passes = self.begin_effect_passes("incular morphology passes");
+        let mut intermediate = None;
+        let [dx, dy] = source_origin;
+        let result = if radii[0] != 0 && radii[1] != 0 {
+            let first = self.take_effect_temp(filter_width, source_target.height);
+            let result = self
+                .record_effect_pass(
+                    &mut passes,
+                    &source_target.color_view,
+                    &first.color_view,
+                    &morphology_params(source_target, [dx, 0.], 0, radii[0], mode),
+                    false,
+                )
+                .and_then(|()| {
+                    self.record_effect_pass(
+                        &mut passes,
+                        &first.color_view,
+                        &filtered.color_view,
+                        &morphology_params(&first, [0., dy], 1, radii[1], mode),
+                        false,
+                    )
+                });
+            intermediate = Some(first);
+            result
+        } else {
+            let axis = usize::from(radii[0] == 0);
+            self.record_effect_pass(
+                &mut passes,
+                &source_target.color_view,
+                &filtered.color_view,
+                &morphology_params(source_target, [dx, dy], axis, radii[axis], mode),
+                false,
+            )
+        };
+        self.submit_effect_passes(passes);
+        if let Some(first) = intermediate {
+            self.recycle_effect_temp(first);
+        }
+        if let Err(error) = result {
+            self.recycle_effect_temp(filtered);
+            return Err(error);
+        }
+        Ok(filtered)
     }
 }
 

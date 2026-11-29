@@ -416,14 +416,10 @@ pub fn unsupported_effect(command: &PaintCommand) -> Option<RendererError> {
             let active = incular_painting::backdrop_stage_is_active(
                 *blur,
                 *enabled,
-                *matrix,
+                matrix.as_deref().copied(),
                 image_filter.as_deref(),
             );
-            // Dilation and erosion have no backdrop pass.
-            let unexecutable = image_filter.as_deref().is_some_and(|filter| {
-                incular_painting::backdrop_image_filter_executable(filter).is_err()
-            });
-            (active && (*blend_mode != BlendMode::SrcOver || unexecutable))
+            (active && *blend_mode != BlendMode::SrcOver)
                 .then_some(RendererError::UnsupportedBackdropFilter)
         }
         _ => None,

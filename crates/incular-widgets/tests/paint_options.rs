@@ -9,9 +9,7 @@
 use incular_config::{Constraints, TextDirection};
 use incular_core::{Color, Offset, Rect, Size, Transform};
 use incular_image::ImageHandle;
-use incular_rendering::{
-    BlendMode, Canvas, ColorFilter, ImageFilter, ImageFilterTarget, ImageSampling, PaintCommand,
-};
+use incular_rendering::{BlendMode, Canvas, ColorFilter, ImageFilter, ImageSampling, PaintCommand};
 use incular_widgets::internal::WidgetTree;
 use incular_widgets::{
     BlurStyle, BorderRadius, BorderSide, BoxDecoration, BoxFit, BoxShadow, Container,
@@ -401,12 +399,9 @@ fn image_filtered_executes_composed_filters_in_application_order() {
     );
 }
 
-/// `BackdropFilter` executes blur, matrix, colour and composed filters and
-/// refuses morphology.
+/// `BackdropFilter` executes blur, matrix, colour, and morphology stages.
 #[test]
-fn backdrop_filter_accepts_only_executable_filters() {
-    // paint-001 (blockers-render-input): blur, matrix, colour and composed
-    // backdrop filters execute; only dilation and erosion are refused.
+fn backdrop_filter_accepts_executable_filters() {
     use incular_widgets::BackdropFilter;
     assert!(BackdropFilter::image_filter(ImageFilter::blur(2., 2.), SizedBox::new()).is_ok());
     assert!(
@@ -417,13 +412,13 @@ fn backdrop_filter_accepts_only_executable_filters() {
         BackdropFilter::image_filter(ImageFilter::color(ColorFilter::invert(1.)), SizedBox::new())
             .is_ok()
     );
-    let refused = BackdropFilter::image_filter(
-        ImageFilter::compose(ImageFilter::dilate(1., 1.), ImageFilter::blur(2., 2.)),
-        SizedBox::new(),
-    )
-    .expect_err("no backdrop morphology stage");
-    assert_eq!(refused.target, ImageFilterTarget::Backdrop);
-    assert_eq!(refused.filter, ImageFilter::dilate(1., 1.));
+    assert!(
+        BackdropFilter::image_filter(
+            ImageFilter::compose(ImageFilter::dilate(1., 1.), ImageFilter::blur(2., 2.)),
+            SizedBox::new(),
+        )
+        .is_ok()
+    );
 
     // A composition reaches the backdrop stage whole.
     let composed = ImageFilter::compose(

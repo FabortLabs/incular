@@ -523,7 +523,7 @@ pub enum LayerKind {
         enabled: bool,
         /// Flutter's `ImageFilter.matrix`: when set, the backdrop is
         /// transformed by it instead of blurred.
-        matrix: Option<Transform>,
+        matrix: Option<Arc<Transform>>,
         /// A general filter (Flutter `ImageFilter`); when set it is the whole
         /// filter and `blur` and `matrix` are ignored.
         image_filter: Option<Arc<ImageFilter>>,
@@ -1087,10 +1087,10 @@ impl LayerTree {
         else {
             return false;
         };
-        if *current == matrix {
+        if current.as_deref().copied() == matrix {
             return false;
         }
-        *current = matrix;
+        *current = matrix.map(Arc::new);
         layer.generation = next_generation(&mut self.next_generation);
         self.scene_dirty = true;
         true
@@ -2862,8 +2862,12 @@ impl LayerTree {
                 image_filter,
                 backdrop_key,
             } => {
-                if !crate::backdrop_stage_is_active(blur, enabled, matrix, image_filter.as_deref())
-                {
+                if !crate::backdrop_stage_is_active(
+                    blur,
+                    enabled,
+                    matrix.as_deref().copied(),
+                    image_filter.as_deref(),
+                ) {
                     self.visit_children(id, false, |tree, child| {
                         tree.flatten_layer(child, world_transform, clip, out)
                     });
@@ -2872,11 +2876,15 @@ impl LayerTree {
                 let bounds = self
                     .subtree_bounds(id, world_transform)
                     .unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, Size::ZERO));
+                let stage = (world_transform != Transform::IDENTITY
+                    && (matrix.is_some() || image_filter.is_some()))
+                .then(|| self.matrix_stage(id, world_transform));
                 out.push(PaintCommand::PushBackdropFilter {
                     layer: id,
                     blur,
                     blend_mode,
                     enabled,
+                    stage,
                     matrix,
                     image_filter,
                     backdrop_key,
@@ -3277,7 +3285,7 @@ impl LayerTree {
                             ^ u64::from(blend_mode.code())
                             ^ u64::from(*enabled as u8);
                         if let Some(matrix) = matrix {
-                            value ^= transform_generation(*matrix).rotate_left(21);
+                            value ^= transform_generation(**matrix).rotate_left(21);
                         }
                         if let Some(filter) = image_filter {
                             value ^= image_filter_generation(filter).rotate_left(27);

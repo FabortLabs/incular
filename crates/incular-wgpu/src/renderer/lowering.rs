@@ -751,6 +751,7 @@ impl WgpuRenderer {
                     layer,
                     blur,
                     enabled,
+                    stage,
                     matrix,
                     image_filter,
                     backdrop_key,
@@ -771,16 +772,18 @@ impl WgpuRenderer {
                     if incular_painting::backdrop_stage_is_active(
                         *blur,
                         *enabled,
-                        *matrix,
+                        matrix.as_deref().copied(),
                         image_filter.as_deref(),
                     ) {
                         let stage = self.lower_backdrop(
                             *layer,
                             *blur,
-                            *matrix,
+                            matrix.as_deref().copied(),
                             image_filter.as_deref(),
                             *backdrop_key,
-                            transform,
+                            stage
+                                .as_deref()
+                                .map_or(transform, |stage| transform.then(*stage)),
                             scale,
                             parent_clip,
                         )?;

@@ -203,6 +203,10 @@ pub(crate) enum BackdropStage {
     /// position.
     Matrix(Transform, ImageSampling),
     Color(incular_painting::ColorFilter),
+    Morphology {
+        filter: incular_painting::Morphology,
+        device_from_local: Transform,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]

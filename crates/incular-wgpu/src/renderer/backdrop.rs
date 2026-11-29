@@ -118,8 +118,25 @@ impl WgpuRenderer {
                             BackdropStage::Matrix(sampling, quality.matrix_sampling())
                         }
                         incular_painting::ImageFilter::Color(color) => BackdropStage::Color(color),
-                        // Refused before lowering (`unsupported_effect`).
-                        _ => return Err(RendererError::UnsupportedBackdropFilter),
+                        ref stage @ (incular_painting::ImageFilter::Dilate {
+                            radius_x,
+                            radius_y,
+                        }
+                        | incular_painting::ImageFilter::Erode { radius_x, radius_y }) => {
+                            let op =
+                                if matches!(stage, incular_painting::ImageFilter::Dilate { .. }) {
+                                    incular_painting::MorphologyOp::Dilate
+                                } else {
+                                    incular_painting::MorphologyOp::Erode
+                                };
+                            BackdropStage::Morphology {
+                                filter: incular_painting::Morphology::new(op, radius_x, radius_y),
+                                device_from_local: Transform::scale(scale).then(transform),
+                            }
+                        }
+                        incular_painting::ImageFilter::Compose { .. } => {
+                            unreachable!("stages() flattens compositions")
+                        }
                     });
                 }
                 (
@@ -416,6 +433,16 @@ impl WgpuRenderer {
                             self.sample_matrix_target(input, &target, shifted, quality)?;
                             target
                         }
+                        BackdropStage::Morphology {
+                            filter,
+                            device_from_local,
+                        } => self.render_backdrop_morphology(
+                            input,
+                            (width, height),
+                            origin,
+                            filter,
+                            device_from_local,
+                        )?,
                         BackdropStage::Color(filter) => {
                             let target = self.take_effect_temp(width, height);
                             self.run_color_matrix_pass(

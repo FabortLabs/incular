@@ -53,7 +53,8 @@ fn backdrop_with(
         blur,
         blend_mode,
         enabled,
-        matrix,
+        stage: None,
+        matrix: matrix.map(std::sync::Arc::new),
         image_filter: None,
         backdrop_key: None,
         generation: 1,
@@ -166,10 +167,9 @@ fn ordinary_commands_have_no_unsupported_outcome() {
 }
 
 #[test]
-fn composed_backdrop_filters_execute_and_morphology_reports_unsupported() {
-    // paint-001: a colour or composed backdrop filter runs as a chain of
-    // blur, matrix and colour passes; dilation and erosion have no backdrop
-    // pass and fail the frame instead of drawing as another filter.
+fn composed_backdrop_filters_accept_morphology_stages() {
+    // A composed backdrop filter may mix color, blur, matrix and real
+    // morphology passes, without falling back to a different filter.
     use incular_rendering::{ColorFilter, ImageFilter};
     let with_filter = |filter: ImageFilter| {
         let PaintCommand::PushBackdropFilter {
@@ -191,6 +191,7 @@ fn composed_backdrop_filters_execute_and_morphology_reports_unsupported() {
             blur,
             blend_mode,
             enabled,
+            stage: None,
             matrix,
             image_filter: Some(filter.into()),
             backdrop_key,
@@ -209,13 +210,13 @@ fn composed_backdrop_filters_execute_and_morphology_reports_unsupported() {
     assert!(
         unsupported_effect(&with_filter(ImageFilter::color(ColorFilter::identity()))).is_none()
     );
-    assert!(matches!(
+    assert!(
         unsupported_effect(&with_filter(ImageFilter::compose(
             ImageFilter::erode(1., 1.),
             ImageFilter::blur(1., 1.),
-        ))),
-        Some(RendererError::UnsupportedBackdropFilter)
-    ));
+        )))
+        .is_none()
+    );
 }
 
 #[test]

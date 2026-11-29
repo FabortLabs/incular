@@ -67,7 +67,8 @@ impl Morphology {
     /// axis's device density. An already axis-aligned footprint needs no
     /// intermediate projection.
     #[must_use]
-    pub(crate) fn raster_space(
+    #[doc(hidden)]
+    pub fn raster_space(
         self,
         stage: incular_core::Transform,
     ) -> (incular_core::Transform, Option<incular_core::Transform>) {

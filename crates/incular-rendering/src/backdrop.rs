@@ -7,9 +7,7 @@ use std::collections::HashMap;
 
 use incular_core::Transform;
 
-use crate::{
-    BackdropKey, GaussianBlur, ImageFilter, ImageFilterTarget, LayerId, UnsupportedImageFilter,
-};
+use crate::{BackdropKey, GaussianBlur, ImageFilter, LayerId, UnsupportedImageFilter};
 
 /// Whether a backdrop-filter stage changes anything: it is enabled and has
 /// a matrix or a blur with a nonzero sigma. An inactive stage paints its
@@ -38,23 +36,11 @@ pub fn backdrop_stage_is_active(
     backdrop_filter_is_active(blur, enabled, matrix)
 }
 
-/// Whether a backend can execute every filter stage over a backdrop.
-/// Morphology does not have a backdrop pass.
+/// All current image filter stages have a backdrop implementation.
 pub fn backdrop_image_filter_executable(
-    filter: &ImageFilter,
+    _filter: &ImageFilter,
 ) -> Result<(), UnsupportedImageFilter> {
-    match filter.stages().into_iter().find(|stage| {
-        matches!(
-            stage,
-            ImageFilter::Dilate { .. } | ImageFilter::Erode { .. }
-        )
-    }) {
-        Some(stage) => Err(UnsupportedImageFilter {
-            filter: stage,
-            target: ImageFilterTarget::Backdrop,
-        }),
-        None => Ok(()),
-    }
+    Ok(())
 }
 
 /// Where a backdrop-filter stage gets the backdrop it filters.

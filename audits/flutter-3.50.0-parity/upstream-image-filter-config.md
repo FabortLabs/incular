@@ -94,8 +94,8 @@ zero and single-axis radii, a kernel larger than the source, and
 disabled pass-through. The parent clip applies to the result, not to
 the captured source; source pixels just outside the clip can still
 contribute. These rectangular controls do not establish rotated or
-skewed morphology parity. Backdrop morphology still reports
-unsupported.
+skewed morphology parity. Backdrop morphology was not part of those
+subtree checks.
 
 All four originals are partial. Their extents match, but differences
 remain, especially along the antialiased Placeholder diagonals.
@@ -138,3 +138,23 @@ Vulkan fixtures check the opaque extensions, excluded corners, and
 the two exact axis-scaled rectangles. The 45° control does not claim
 pixel equality on every antialiased edge or arbitrary skew. These are
 authored probes, not extra original case credit.
+
+### Morphology on an existing backdrop
+
+The authored `backdrop_morphology_pixels_test.dart` scene paints an
+opaque black background and red 8×6 rectangle, then applies dilation
+or erosion in a 7×10 clipped panel. The pinned engine reads pixels
+outside the panel when forming the filter footprint, but only writes
+the filtered color inside it. Both operations now match all 224
+pixels of the corresponding Vulkan widget frame. The native fixture
+previously failed before painting because BackdropFilter rejected
+dilation. The backdrop chain now uses the same channel-extrema passes
+as an isolated subtree; mapped backdrops are sampled in a filter grid.
+In the 45° backdrop control the original Incular pass lost the
+filter's stage transform, incorrectly painting one excluded pixel
+fully red and leaving a point on the extended axis black. The retained
+stage now passes its transform into the renderer. The new Vulkan
+samples match pinned Flutter exactly at zero and full red; the
+intermediate red samples differ by at most nine levels. That checks
+the orientation but not pixel-identical rotated backdrop edges.
+Neither authored probe adds original case credit.

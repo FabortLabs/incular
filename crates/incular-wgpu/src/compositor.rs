@@ -130,7 +130,7 @@ pub(crate) fn commands_have_destination_blend(commands: &[PaintCommand]) -> bool
         } => incular_painting::backdrop_stage_is_active(
             *blur,
             *enabled,
-            *matrix,
+            matrix.as_deref().copied(),
             image_filter.as_deref(),
         ),
         _ => false,

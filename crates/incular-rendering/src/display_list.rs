@@ -239,9 +239,12 @@ pub enum PaintCommand {
         blur: GaussianBlur,
         blend_mode: BlendMode,
         enabled: bool,
+        /// Filter-local to scene transform, if the compositor already
+        /// flattened its ancestors into absolute child coordinates.
+        stage: Option<Arc<Transform>>,
         /// Flutter's `ImageFilter.matrix`: when set, the backdrop is
         /// transformed by it, in the stage's coordinates, instead of blurred.
-        matrix: Option<Transform>,
+        matrix: Option<Arc<Transform>>,
         /// A general filter (Flutter's `ImageFilter`, such as a colour
         /// filter or a composition). When set, it is the whole filter and
         /// `blur` and `matrix` are ignored.
