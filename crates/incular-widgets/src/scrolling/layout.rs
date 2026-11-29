@@ -3404,8 +3404,15 @@ impl RenderSliver for OverlapAbsorberRenderSliver {
     }
 
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
-        let layout = self.inner.borrow_mut().perform_layout(constraints);
-        self.handle.set_extent(layout.absorbed_overlap);
+        let mut layout = self.inner.borrow_mut().perform_layout(constraints);
+        // The handle owns the permanently pinned obstruction, not a
+        // per-frame difference that grows as the header scrolls away.
+        let geometry = &mut layout.geometry;
+        let obstruction = geometry.max_scroll_obstruction_extent;
+        self.handle.set_extent(obstruction);
+        geometry.scroll_extent = (geometry.scroll_extent - obstruction).max(0.);
+        geometry.layout_extent = (geometry.paint_extent - obstruction).max(0.);
+        layout.absorbed_overlap = geometry.paint_extent - geometry.layout_extent;
         layout
     }
 

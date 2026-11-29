@@ -5773,3 +5773,11 @@ packages/flutter/test/widgets/nested_scroll_view_test.dart	197	NestedScrollView 
 packages/flutter/test/widgets/nested_scroll_view_test.dart	2397	overscroll, hold for 0 velocity, and release	paired-match	upstream-nested-scroll-boundaries.md#zero-velocity-recovery-and-exact-reversal
 packages/flutter/test/widgets/nested_scroll_view_test.dart	2425	overscroll, release, and tap	paired-match	upstream-nested-scroll-boundaries.md#zero-velocity-recovery-and-exact-reversal
 packages/flutter/test/widgets/nested_scroll_view_test.dart	2460	Inner _NestedScrollPosition.applyClampedDragUpdate correctly calculates range when in overscroll	paired-match	upstream-nested-scroll-boundaries.md#zero-velocity-recovery-and-exact-reversal
+packages/flutter/test/widgets/nested_scroll_view_test.dart	1704	float	paired-match	upstream-nested-scroll-boundaries.md#floating-header-paint-and-pinned-obstruction
+packages/flutter/test/widgets/nested_scroll_view_test.dart	1745	float expanded	paired-match	upstream-nested-scroll-boundaries.md#floating-header-paint-and-pinned-obstruction
+packages/flutter/test/widgets/nested_scroll_view_test.dart	1788	float with pointer signal	paired-match	upstream-nested-scroll-boundaries.md#floating-header-paint-and-pinned-obstruction
+packages/flutter/test/widgets/nested_scroll_view_test.dart	1878	float expanded with pointer signal	paired-match	upstream-nested-scroll-boundaries.md#floating-header-paint-and-pinned-obstruction
+packages/flutter/test/widgets/nested_scroll_view_test.dart	2180	float pinned	paired-match	upstream-nested-scroll-boundaries.md#floating-header-paint-and-pinned-obstruction
+packages/flutter/test/widgets/nested_scroll_view_test.dart	2220	float pinned expanded	paired-match	upstream-nested-scroll-boundaries.md#floating-header-paint-and-pinned-obstruction
+packages/flutter/test/widgets/nested_scroll_view_test.dart	2272	float pinned with pointer signal	paired-match	upstream-nested-scroll-boundaries.md#floating-header-paint-and-pinned-obstruction
+packages/flutter/test/widgets/nested_scroll_view_test.dart	2317	float pinned expanded with pointer signal	paired-match	upstream-nested-scroll-boundaries.md#floating-header-paint-and-pinned-obstruction

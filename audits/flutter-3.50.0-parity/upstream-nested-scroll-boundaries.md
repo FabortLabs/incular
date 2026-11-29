@@ -160,3 +160,20 @@ The pinned :2460 passed on iOS and macOS. Both native platform variants
 move to (outer, body) = (0, -5) on a 5 px overscroll. The next 500 px
 reversal unwinds those 5 px, consumes 200 px in the header, then passes
 exactly 295 px back to the body.
+
+## Floating header paint and pinned obstruction
+
+All eight pinned float cases (:1704, :1745, :1788, :1878, :2180,
+:2220, :2272, :2317) pass. Their neutral mounted native matrix reads
+actual `RenderSliver` paint extent and child geometry after touch
+and wheel input. Unpinned headers reveal 50 px of a 56 px child
+before expanding; a pinned 200 px header paints exactly 56, 106,
+and 200 px through collapse and reverse. The body receives only the
+remaining delta, and a fixed 56 px pinned header never scrolls away.
+
+The overlap absorber previously left the 56 px pinned obstruction
+in the outer scroll range. A reverse gesture then spent those 56 px
+on an already fully visible header instead of returning them to the
+body. The absorber now removes the permanent obstruction from its
+documented layout and scroll extents and publishes a stable 56 px
+to the matching injector, while preserving the child's real paint.
