@@ -427,3 +427,32 @@ fn moving_a_single_ticker_owner_to_a_new_scope_keeps_the_owner_and_updates_mutin
 fn moving_a_multiple_ticker_owner_to_a_new_scope_keeps_the_owner_and_updates_muting() {
     assert_muting_retains_ticking_widgets(2, true);
 }
+
+#[test]
+fn ticker_mode_data_equality_and_hash_include_both_policy_fields() {
+    use incular_widgets::TickerModeData;
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    let fallback = TickerModeData::FALLBACK;
+    assert_eq!(fallback, TickerModeData::default());
+    assert_ne!(
+        fallback,
+        TickerModeData {
+            enabled: false,
+            force_frames: false
+        }
+    );
+    assert_ne!(
+        fallback,
+        TickerModeData {
+            enabled: true,
+            force_frames: true
+        }
+    );
+    let digest = |mode: TickerModeData| {
+        let mut hasher = DefaultHasher::new();
+        mode.hash(&mut hasher);
+        hasher.finish()
+    };
+    assert_eq!(digest(fallback), digest(TickerModeData::default()));
+}

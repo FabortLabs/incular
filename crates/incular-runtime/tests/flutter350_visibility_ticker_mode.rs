@@ -64,3 +64,87 @@ fn hidden_visibility_publishes_the_muted_ticker_mode_to_its_child() {
 fn maintain_animation_still_inherits_the_outer_ticker_mode() {
     check_visibility_ticker_mode(true);
 }
+
+#[test]
+fn retained_ticker_values_notifier_reports_a_force_change_once_without_a_build_subscription() {
+    use incular_widgets::{SizedBox, TickerModeData};
+
+    let reference = Rc::new(RefCell::new(None));
+    let lookup_builds = Rc::new(std::cell::Cell::new(0));
+    let lookup = Widget::from(Builder::new({
+        let reference = reference.clone();
+        let lookup_builds = lookup_builds.clone();
+        move |context| {
+            lookup_builds.set(lookup_builds.get() + 1);
+            reference.replace(Some(TickerMode::get_values_notifier(context)));
+            SizedBox::square(1.).into()
+        }
+    }));
+    let child: Widget = TickerMode::merge(lookup).into();
+    let scene = |force| {
+        TickerMode::new(true, child.clone())
+            .force_frames(force)
+            .into()
+    };
+    let mut runtime = Runtime::new(scene(false)).unwrap();
+    let bounds = Constraints::tight(Size::new(200., 120.));
+    runtime.run_frame(bounds).unwrap();
+    let notifier = reference.borrow().as_ref().unwrap().clone();
+    assert_eq!(notifier.value(), TickerModeData::FALLBACK);
+    assert_eq!(lookup_builds.get(), 1);
+
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let _subscription = notifier.add_listener({
+        let notifier = notifier.clone();
+        let seen = seen.clone();
+        move || seen.borrow_mut().push(notifier.value())
+    });
+    let root = runtime.tree().root().unwrap();
+    for force in [true, true] {
+        runtime.schedule_update(root, scene(force)).unwrap();
+        runtime.run_frame(bounds).unwrap();
+    }
+    let forced = TickerModeData {
+        enabled: true,
+        force_frames: true,
+    };
+    assert_eq!(notifier.value(), forced);
+    assert_eq!(*seen.borrow(), [forced]);
+    assert_eq!(lookup_builds.get(), 1);
+}
+
+#[test]
+fn legacy_ticker_notifier_only_reports_enabled_changes() {
+    use incular_widgets::SizedBox;
+
+    let reference = Rc::new(RefCell::new(None));
+    let child = Widget::from(Builder::new({
+        let reference = reference.clone();
+        move |context| {
+            assert!(!TickerMode::of(context));
+            reference.replace(Some(TickerMode::get_notifier(context)));
+            SizedBox::square(1.).into()
+        }
+    }));
+    let mut runtime =
+        Runtime::new(TickerMode::new(false, child).force_frames(true).into()).unwrap();
+    let bounds = Constraints::tight(Size::new(200., 120.));
+    runtime.run_frame(bounds).unwrap();
+    let notifier = reference.borrow().as_ref().unwrap().clone();
+    assert!(!notifier.value());
+
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let _subscription = notifier.add_listener({
+        let notifier = notifier.clone();
+        let seen = seen.clone();
+        move || seen.borrow_mut().push(notifier.value())
+    });
+    let root = runtime.tree().root().unwrap();
+    for (enabled, forced) in [(false, false), (true, false), (true, true)] {
+        let scene = TickerMode::new(enabled, SizedBox::square(1.)).force_frames(forced);
+        runtime.schedule_update(root, scene.into()).unwrap();
+        runtime.run_frame(bounds).unwrap();
+    }
+    assert!(notifier.value());
+    assert_eq!(*seen.borrow(), [true]);
+}

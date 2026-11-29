@@ -5693,3 +5693,7 @@ packages/flutter/test/widgets/ticker_mode_test.dart	105	Changing TickerMode does
 packages/flutter/test/widgets/ticker_mode_test.dart	128	Moving widgets with SingleTickerProviderStateMixin to a new TickerMode ancestor works	paired-match	upstream-ticker-mode-retention.md
 packages/flutter/test/widgets/ticker_mode_test.dart	155	Moving widgets with TickerProviderStateMixin to a new TickerMode ancestor works	paired-match	upstream-ticker-mode-retention.md
 packages/flutter/test/widgets/ticker_mode_test.dart	184	Ticking widgets in old route do not rebuild when new route is pushed	paired-match	upstream-ticker-mode-retention.md
+packages/flutter/test/widgets/ticker_mode_test.dart	423	TickerMode.getValuesNotifier notifies listeners	paired-match	upstream-ticker-mode-notifiers.md
+packages/flutter/test/widgets/ticker_mode_test.dart	464	TickerModeData equality works correctly	paired-match	upstream-ticker-mode-notifiers.md
+packages/flutter/test/widgets/ticker_mode_test.dart	477	Deprecated TickerMode.of still works	paired-match	upstream-ticker-mode-notifiers.md
+packages/flutter/test/widgets/ticker_mode_test.dart	497	Deprecated TickerMode.getNotifier still works	paired-match	upstream-ticker-mode-notifiers.md

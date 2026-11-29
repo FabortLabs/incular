@@ -217,6 +217,7 @@ pub use environment::{
     Directionality, IconTheme, InheritedProvider, Localizations, LookupBoundary, MediaQuery,
     MediaQueryData, MediaQueryEdges, Orientation, OrientationBuilder, PrimaryScrollController,
     ScrollConfiguration, SensitiveContent, SensitiveContentHost, TickerMode, TickerModeData,
+    TickerModeEnabledNotifier, TickerModeValuesNotifier,
 };
 pub use editable_paint::{EditableTextPaintContext, EditableTextPainter, EditableTextPainterDelegate};
 pub use explicit_animations::{

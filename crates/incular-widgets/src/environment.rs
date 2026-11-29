@@ -9,7 +9,11 @@ use incular_scroll::{ScrollController, ScrollPhysics};
 use incular_text::{
     TextAlign, TextHeightBehavior, TextOverflow, TextScaler, TextStyle, TextWidthBasis,
 };
-use std::{any::Any, rc::Rc};
+use std::{
+    any::Any,
+    cell::{Cell, OnceCell},
+    rc::Rc,
+};
 use typed_builder::TypedBuilder;
 
 use crate::{BuildContext, Builder, LayoutBuilder, Widget};
@@ -933,7 +937,7 @@ impl From<PrimaryScrollController> for Widget {
 }
 
 /// Effective scheduling policy of a widget subtree.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TickerModeData {
     pub enabled: bool,
     pub force_frames: bool,
@@ -948,6 +952,104 @@ impl Default for TickerModeData {
     fn default() -> Self {
         Self::FALLBACK
     }
+}
+
+/// A read-only notification handle for both retained ticker policy values.
+#[derive(Clone)]
+pub struct TickerModeValuesNotifier(Rc<TickerModeNotifications>);
+
+impl TickerModeValuesNotifier {
+    #[must_use]
+    pub fn value(&self) -> TickerModeData {
+        self.0.current.get()
+    }
+
+    /// Calls the listener after a frame that changed the effective policy.
+    pub fn add_listener(
+        &self,
+        listener: impl Fn() + 'static,
+    ) -> incular_core::reactivity::Subscription {
+        self.0.values.get_or_init(Default::default).subscribe((), listener)
+    }
+}
+
+/// The enabled-only form of a retained ticker policy notification handle.
+#[derive(Clone)]
+pub struct TickerModeEnabledNotifier(Rc<TickerModeNotifications>);
+
+impl TickerModeEnabledNotifier {
+    #[must_use]
+    pub fn value(&self) -> bool {
+        self.0.current.get().enabled
+    }
+
+    /// Observes enabled changes; a force-frames-only change is not reported.
+    pub fn add_listener(
+        &self,
+        listener: impl Fn() + 'static,
+    ) -> incular_core::reactivity::Subscription {
+        self.0.enabled.get_or_init(Default::default).subscribe((), listener)
+    }
+}
+
+#[derive(Default)]
+struct TickerModeNotifications {
+    current: Cell<TickerModeData>,
+    delivered: Cell<TickerModeData>,
+    initialised: Cell<bool>,
+    detached: Cell<bool>,
+    pending: Cell<bool>,
+    values: OnceCell<incular_core::reactivity::DependencySource>,
+    enabled: OnceCell<incular_core::reactivity::DependencySource>,
+}
+
+impl TickerModeNotifications {
+    fn update(self: &Rc<Self>, current: TickerModeData) {
+        let previous = self.current.replace(current);
+        if !self.initialised.replace(true)
+            || (self.values.get().is_none() && self.enabled.get().is_none())
+        {
+            self.delivered.set(current);
+            return;
+        }
+        if previous == current || self.pending.replace(true) {
+            return;
+        }
+        // Values must be available during layout, but application callbacks
+        // must not mutate the retained tree in the middle of reconciliation.
+        let weak = Rc::downgrade(self);
+        incular_animation::scheduler::add_post_frame_callback(move |_| {
+            let Some(state) = weak.upgrade() else { return };
+            state.pending.set(false);
+            if state.detached.get() {
+                return;
+            }
+            let current = state.current.get();
+            let previous = state.delivered.replace(current);
+            if previous != current && let Some(values) = state.values.get() {
+                values.notify();
+            }
+            if previous.enabled != current.enabled && let Some(enabled) = state.enabled.get() {
+                enabled.notify();
+            }
+        });
+    }
+}
+
+struct MountedTickerMode(Rc<TickerModeNotifications>);
+
+impl crate::tree::RetainedState for MountedTickerMode {
+    fn rebind_revision(&self, _: Rc<Cell<u64>>) {}
+}
+
+impl Drop for MountedTickerMode {
+    fn drop(&mut self) {
+        self.0.detached.set(true);
+    }
+}
+
+thread_local! {
+    static FALLBACK_TICKER_NOTIFICATIONS: Rc<TickerModeNotifications> = Rc::default();
 }
 
 /// Flutter's `TickerMode`: controls the scheduling of tickers in its
@@ -1008,6 +1110,24 @@ impl TickerMode {
             force_frames: context.ticker_mode_force_frames(),
         }
     }
+
+    fn notifications(context: &BuildContext<'_>) -> Rc<TickerModeNotifications> {
+        context.find::<Rc<TickerModeNotifications>>().unwrap_or_else(|| {
+            FALLBACK_TICKER_NOTIFICATIONS.with(Rc::clone)
+        })
+    }
+
+    /// Gets the nearest mounted policy without subscribing this build.
+    #[must_use]
+    pub fn get_values_notifier(context: &BuildContext<'_>) -> TickerModeValuesNotifier {
+        TickerModeValuesNotifier(Self::notifications(context))
+    }
+
+    /// Gets the enabled-only notification handle without subscribing the build.
+    #[must_use]
+    pub fn get_notifier(context: &BuildContext<'_>) -> TickerModeEnabledNotifier {
+        TickerModeEnabledNotifier(Self::notifications(context))
+    }
 }
 
 /// A local gate, inherited through explicit TickerMode or Visibility.
@@ -1025,9 +1145,20 @@ impl TickerModeScope {
 
 impl From<TickerMode> for Widget {
     fn from(value: TickerMode) -> Self {
-        Widget::environment_scope(
-            TickerModeScope { enabled: value.enabled, force_frames: value.force_frames },
-            value.child,
+        let local = TickerModeScope { enabled: value.enabled, force_frames: value.force_frames };
+        Widget::mount_scoped_builder(
+            |_| MountedTickerMode(Rc::default()),
+            move |mounted, context| {
+                let upstream = TickerMode::values_of(context);
+                mounted.0.update(TickerModeData {
+                    enabled: local.enabled && upstream.enabled,
+                    force_frames: local.force_frames || upstream.force_frames,
+                });
+                Widget::environment_scope(
+                    local,
+                    Widget::environment_scope(mounted.0.clone(), value.child.clone()),
+                )
+            },
         )
     }
 }
