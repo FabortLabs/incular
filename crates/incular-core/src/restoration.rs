@@ -136,6 +136,10 @@ pub trait RestorationBackend {
 pub struct RestorationScope {
     backend: Rc<dyn RestorationBackend>,
     path: Vec<RestorationKey>,
+    // One diagnostic identity per constructed bucket. Cloning a handle
+    // keeps the same bucket alive and must not publish a second creation.
+    #[cfg(debug_assertions)]
+    _allocation: Option<Rc<crate::memory::allocations::ObjectLifetime>>,
 }
 
 impl fmt::Debug for RestorationScope {
@@ -151,10 +155,7 @@ impl RestorationScope {
     /// Creates the application-root restoration scope for a backend.
     #[must_use]
     pub fn root(backend: Rc<dyn RestorationBackend>) -> Self {
-        Self {
-            backend,
-            path: Vec::new(),
-        }
+        Self::from_parts(backend, Vec::new())
     }
 
     /// Creates a scope at an already-validated, fully-qualified path.
@@ -163,9 +164,22 @@ impl RestorationScope {
         backend: Rc<dyn RestorationBackend>,
         path: impl IntoIterator<Item = RestorationKey>,
     ) -> Self {
+        Self::from_parts(backend, path.into_iter().collect())
+    }
+
+    fn from_parts(backend: Rc<dyn RestorationBackend>, path: Vec<RestorationKey>) -> Self {
+        #[cfg(debug_assertions)]
+        let allocation = {
+            use crate::memory::allocations::{MemoryAllocations, ObjectLifetime};
+            MemoryAllocations::current()
+                .has_listeners()
+                .then(|| Rc::new(ObjectLifetime::new("services", "RestorationBucket")))
+        };
         Self {
             backend,
-            path: path.into_iter().collect(),
+            path,
+            #[cfg(debug_assertions)]
+            _allocation: allocation,
         }
     }
 
@@ -179,10 +193,7 @@ impl RestorationScope {
         let mut path = Vec::with_capacity(self.path.len() + 1);
         path.extend_from_slice(&self.path);
         path.push(key);
-        Self {
-            backend: self.backend.clone(),
-            path,
-        }
+        Self::from_parts(self.backend.clone(), path)
     }
 
     /// Extends this scope with one stable child segment.

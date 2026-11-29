@@ -89,3 +89,16 @@ address, same-named parent values, and reopening the state from disk.
 Unlike Flutter, Incular does not retarget existing scope handles or
 move active claims. Rejected moves do not save or change stored data.
 Ten focused native bucket tests passed and the public facade compiled.
+
+## Bucket allocation and disposal events
+
+Pinned `services/restoration_bucket_test.dart:636` passed. The native
+counterpart exercises three real scope constructors over a storage
+backend: an empty detached path, a root, and an existing child bucket.
+Each observed bucket publishes one create and one disposal event
+with the same identity, and the three identities are distinct. The
+child still reads and updates its existing value; cloning the handle
+does not publish another bucket or dispose it before the last handle
+is dropped. In debug, tracking is armed only when allocation
+observers are already present. There is no release storage or event
+overhead. The seven focused memory-event tests all passed.

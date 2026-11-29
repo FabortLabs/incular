@@ -195,3 +195,72 @@ fn a_manual_disposal_does_not_require_a_creation_event() {
     assert_eq!(seen[0].id, id);
     assert_eq!(seen[0].kind, ObjectEventKind::Disposed);
 }
+
+#[test]
+fn detached_root_and_child_restoration_buckets_publish_owned_lifetimes() {
+    use std::collections::BTreeMap;
+
+    use incular_core::{RestorationBackend, RestorationKey, RestorationScope};
+    use serde_json::{Value, json};
+
+    #[derive(Default)]
+    struct Backend(RefCell<BTreeMap<Vec<RestorationKey>, Value>>);
+
+    impl RestorationBackend for Backend {
+        fn read_value(&self, path: &[RestorationKey]) -> Option<Value> {
+            self.0.borrow().get(path).cloned()
+        }
+
+        fn write_value(&self, path: &[RestorationKey], value: Value) {
+            self.0.borrow_mut().insert(path.to_vec(), value);
+        }
+
+        fn remove_value(&self, path: &[RestorationKey]) {
+            self.0.borrow_mut().remove(path);
+        }
+    }
+
+    let key = |name| RestorationKey::new(name).unwrap();
+    let backend = Rc::new(Backend::default());
+    // Parent already exists when the child instrumentation is enabled.
+    let parent = RestorationScope::root(backend.clone());
+    backend.write_value(&[key("child1"), key("foo")], json!(22));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let _observer = MemoryAllocations::current().add_listener({
+        let events = events.clone();
+        move |event| {
+            if event.class_name == "RestorationBucket" {
+                events.borrow_mut().push(event);
+            }
+        }
+    });
+
+    let detached = RestorationScope::new(backend.clone(), [key("unattached")]);
+    assert_eq!(detached.get_json(&key("foo")), None);
+    drop(detached);
+
+    let root = RestorationScope::root(backend);
+    assert!(root.is_root());
+    drop(root);
+
+    let child = parent.child(key("child1"));
+    assert_eq!(child.get_json(&key("foo")), Some(json!(22)));
+    let held = child.clone();
+    drop(child);
+    assert_eq!(events.borrow().len(), 5);
+    assert_eq!(held.path(), &[key("child1")]);
+    held.set_json(&key("foo"), json!(44));
+    drop(held);
+
+    let events = events.borrow();
+    assert_eq!(events.len(), 6);
+    for pair in events.chunks_exact(2) {
+        assert_eq!(pair[0].kind, ObjectEventKind::Created);
+        assert_eq!(pair[1].kind, ObjectEventKind::Disposed);
+        assert_eq!(pair[0].id, pair[1].id);
+        assert!(pair.iter().all(|event| event.library == "services"));
+    }
+    assert_ne!(events[0].id, events[2].id);
+    assert_ne!(events[0].id, events[4].id);
+    assert_ne!(events[2].id, events[4].id);
+}
