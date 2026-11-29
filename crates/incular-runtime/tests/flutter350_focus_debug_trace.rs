@@ -42,6 +42,21 @@ fn debug_fixture() -> (Runtime, FocusScopeNode, FocusNode) {
 }
 
 #[test]
+fn focus_diagnostics_without_focus_widgets_report_only_the_root_scope() {
+    let mut runtime = Runtime::new(SizedBox::expand().into()).unwrap();
+    frame(&mut runtime);
+
+    let description = runtime.debug_describe_focus_tree();
+    let lines = description.lines().collect::<Vec<_>>();
+    assert_eq!(lines.len(), 2, "{description}");
+    let id = lines[0].strip_prefix("FocusManager#").unwrap();
+    assert_eq!(id.len(), 5);
+    assert!(id.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    assert_eq!(lines[1], " └─rootScope: FocusScopeNode(Root Focus Scope)");
+    assert_eq!(runtime.debug_describe_focus_tree(), description);
+}
+
+#[test]
 fn disabling_trace_is_silent_without_preventing_deferred_focus() {
     let (mut runtime, scope, child) = debug_fixture();
     let calls = Rc::new(Cell::new(0));

@@ -207,6 +207,7 @@ fn changed_host_metrics_force_a_frame_even_without_environment_subscribers() {
 
 #[test]
 fn semantics_diagnostics_explain_missing_trees_once_and_report_collected_labels() {
+    use incular_semantics::DebugSemanticsDumpOrder;
     use incular_widgets::Semantics;
 
     let mut app = Application::new(|_| {
@@ -240,6 +241,11 @@ fn semantics_diagnostics_explain_missing_trees_once_and_report_collected_labels(
     assert_eq!(dump.matches(help).count(), 1);
     assert!(dump.contains("application semantics handle"));
     assert!(!dump.contains("primary label"));
+    assert_eq!(
+        app.debug_dump_semantics_in_order(DebugSemanticsDumpOrder::InverseHitTest),
+        dump,
+        "traversal and inverse hit-test diagnostics must both explain the missing tree"
+    );
     assert!(!app.frame_requested(primary));
     assert!(!app.frame_requested(secondary));
 
