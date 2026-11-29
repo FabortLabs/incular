@@ -9,7 +9,6 @@ use incular_config::{
     VerticalDirection,
 };
 use incular_text::TextBaseline;
-use smart_default::SmartDefault;
 use typed_builder::TypedBuilder;
 
 use crate::{SizedBox, Widget, WidgetKind, macros::widget_from_kind};
@@ -25,7 +24,7 @@ fn checked_flex_spacing(spacing: f32) -> f32 {
 macro_rules! axis_flex {
     ($name:ident, $axis:ident, $doc:literal) => {
         #[doc = $doc]
-        #[derive(Clone, Debug, PartialEq, TypedBuilder, SmartDefault)]
+        #[derive(Clone, Debug, PartialEq, TypedBuilder)]
         pub struct $name {
             #[builder(
                         default = Vec::new(),
@@ -39,7 +38,6 @@ macro_rules! axis_flex {
             #[builder(default = MainAxisSize::Max)]
             pub main_axis_size: MainAxisSize,
             #[builder(default = CrossAxisAlignment::Center)]
-            #[default(CrossAxisAlignment::Center)]
             pub cross_axis_alignment: CrossAxisAlignment,
             #[builder(default = None, setter(strip_option))]
             pub text_direction: Option<TextDirection>,
@@ -53,11 +51,32 @@ macro_rules! axis_flex {
                     )]
             pub spacing: f32,
             #[builder(default = Clip::None)]
-            #[default(Clip::None)]
             pub clip_behavior: Clip,
         }
 
+        impl Default for $name {
+            fn default() -> Self {
+                Self::empty()
+            }
+        }
+
         impl $name {
+            /// Creates an empty flex container, also usable in constants.
+            #[must_use]
+            pub const fn empty() -> Self {
+                Self {
+                    children: Vec::new(),
+                    main_axis_alignment: MainAxisAlignment::Start,
+                    main_axis_size: MainAxisSize::Max,
+                    cross_axis_alignment: CrossAxisAlignment::Center,
+                    text_direction: None,
+                    text_baseline: None,
+                    vertical_direction: VerticalDirection::Down,
+                    spacing: 0.,
+                    clip_behavior: Clip::None,
+                }
+            }
+
             /// Creates the flex container.
             #[must_use]
             pub fn new(children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
@@ -184,7 +203,7 @@ axis_flex!(Row, Horizontal, "A horizontal flex container.");
 axis_flex!(Column, Vertical, "A vertical flex container.");
 
 /// A direction-configurable flex container.
-#[derive(Clone, Debug, PartialEq, TypedBuilder, SmartDefault)]
+#[derive(Clone, Debug, PartialEq, TypedBuilder)]
 pub struct Flex {
     #[builder(default = Axis::Horizontal)]
     pub direction: Axis,
@@ -200,7 +219,6 @@ pub struct Flex {
     #[builder(default = MainAxisSize::Max)]
     pub main_axis_size: MainAxisSize,
     #[builder(default = CrossAxisAlignment::Center)]
-    #[default(CrossAxisAlignment::Center)]
     pub cross_axis_alignment: CrossAxisAlignment,
     #[builder(default = None, setter(strip_option))]
     pub text_direction: Option<TextDirection>,
@@ -214,18 +232,40 @@ pub struct Flex {
     )]
     pub spacing: f32,
     #[builder(default = Clip::None)]
-    #[default(Clip::None)]
     pub clip_behavior: Clip,
 }
 
+impl Default for Flex {
+    fn default() -> Self {
+        Self::empty(Axis::Horizontal)
+    }
+}
+
 impl Flex {
+    /// Creates an empty flex container, also usable in constants.
+    #[must_use]
+    pub const fn empty(direction: Axis) -> Self {
+        Self {
+            direction,
+            children: Vec::new(),
+            main_axis_alignment: MainAxisAlignment::Start,
+            main_axis_size: MainAxisSize::Max,
+            cross_axis_alignment: CrossAxisAlignment::Center,
+            text_direction: None,
+            text_baseline: None,
+            vertical_direction: VerticalDirection::Down,
+            spacing: 0.,
+            clip_behavior: Clip::None,
+        }
+    }
+
     /// Creates a flex container with explicit direction.
     #[must_use]
     pub fn new(direction: Axis, children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
         Self {
             direction,
             children: children.into_iter().map(Into::into).collect(),
-            ..Self::default()
+            ..Self::empty(direction)
         }
     }
 

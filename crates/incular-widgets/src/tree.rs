@@ -344,8 +344,9 @@ pub enum TreeError {
     /// A debug Flex layout cannot distribute remaining space if its parent
     /// leaves the main axis unbounded.
     #[error(
-        "RenderFlex children have non-zero flex but incoming {dimension} constraints are unbounded; \
-         supply a finite {dimension}, or use MainAxisSize::Min with FlexFit::Loose"
+        "RenderFlex children have non-zero flex but incoming {dimension} constraints are unbounded \
+         (first affected child: {child_index}).\nSee also: Constrain the flex to a finite {dimension}, \
+         or shrink-wrap with MainAxisSize::Min and give each flexible child FlexFit::Loose."
     )]
     UnboundedFlex {
         dimension: &'static str,

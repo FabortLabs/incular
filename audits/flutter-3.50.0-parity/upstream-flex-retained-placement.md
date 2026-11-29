@@ -223,3 +223,15 @@ two 50 px spaces in 300 px without reporting an overflow. At
 50 px bottom overflow. The debug failure is surfaced as Incular's
 typed paint diagnostic rather than a Dart test-binding exception.
 All six focused native cases passed.
+
+## Const empty constructors and unbounded layout guidance
+
+Pinned :155 and :190 passed. Empty Flex, Row and Column now have
+allocation-free const constructors. Their defaults match the
+existing builders, and all three values mount with no overflow.
+The nested invalid layout starts valid, replaces the inner Column
+with a tight Expanded child under an unbounded height, and produces
+one typed error naming the render and first affected child. The
+`See also:` line gives both valid recovery paths. Restoring the
+valid child layout works without replacing the inner render object.
+Fifteen focused native checks passed.

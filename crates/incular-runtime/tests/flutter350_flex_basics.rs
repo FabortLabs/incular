@@ -269,3 +269,64 @@ fn nonflex_placeholder_in_a_zero_area_view_has_no_overflow_diagnostic() {
         );
     }
 }
+
+#[test]
+fn empty_flex_row_and_column_can_be_const_constructed() {
+    const FLEX: Flex = Flex::empty(Axis::Vertical);
+    const ROW: Row = Row::empty();
+    const COLUMN: Column = Column::empty();
+    assert_eq!(FLEX, Flex::builder().direction(Axis::Vertical).build());
+    assert_eq!(ROW, Row::builder().build());
+    assert_eq!(COLUMN, Column::builder().build());
+    let rows: [Widget; 3] = [
+        FLEX.into(),
+        ROW.text_direction(TextDirection::Ltr).into(),
+        COLUMN.into(),
+    ];
+    for scene in rows {
+        let mut runtime = Runtime::new(scene).unwrap();
+        runtime.run_frame(Constraints::tight(HOST)).unwrap();
+        assert!(
+            runtime
+                .tree_mut()
+                .take_flex_overflow_diagnostics()
+                .is_empty()
+        );
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn nested_unbounded_flex_reports_the_child_and_a_recovery_path() {
+    use incular_widgets::internal::TreeError;
+    let scene = |expand| {
+        let child = if expand {
+            Column::new([Expanded::new(SizedBox::shrink())])
+        } else {
+            Column::empty()
+        };
+        let child = Widget::from(child).with_key(CHILD);
+        Widget::from(Column::new([child]))
+    };
+    let mut runtime = Runtime::new(scene(false)).unwrap();
+    let root = runtime.tree().root().unwrap();
+    runtime.run_frame(Constraints::tight(HOST)).unwrap();
+    let element = runtime.tree().element_with_key(&CHILD).unwrap();
+    let render = runtime.tree().render_id(element).unwrap();
+    runtime.schedule_update(root, scene(true)).unwrap();
+    let error = match runtime.run_frame(Constraints::tight(HOST)) {
+        Ok(_) => panic!("an unbounded tight child cannot be laid out"),
+        Err(error) => error,
+    };
+    assert!(matches!(error,
+        TreeError::UnboundedFlex { dimension: "height", child_index: 0, render: invalid }
+        if invalid == render
+    ));
+    let message = error.to_string();
+    assert!(message.contains("first affected child: 0"));
+    assert!(message.contains("\nSee also: Constrain the flex to a finite height"));
+    assert!(message.contains("MainAxisSize::Min") && message.contains("FlexFit::Loose"));
+    runtime.schedule_update(root, scene(false)).unwrap();
+    runtime.run_frame(Constraints::tight(HOST)).unwrap();
+    assert_eq!(runtime.tree().render_id(element), Some(render));
+}
