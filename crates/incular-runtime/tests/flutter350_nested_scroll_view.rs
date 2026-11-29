@@ -1492,3 +1492,71 @@ fn fractional_floating_header_drag_before_fling_preserves_finite_scroll_extents(
         assert!((position.min_offset()..=position.max_offset()).contains(&position.offset()));
     }
 }
+
+#[test]
+fn a_leading_overscroll_fling_recovers_without_moving_the_outer_header() {
+    use incular_scroll::ScrollPhysics;
+    use incular_widgets::{SingleChildScrollView, SliverOverlapAbsorber};
+    use std::{cell::Cell, rc::Rc};
+
+    let outer = ScrollController::new();
+    let inner = ScrollController::new();
+    let headers: Vec<Box<dyn Sliver>> = vec![
+        Box::new(SliverToBoxAdapter::new(Widget::box_(
+            Size::new(800., 300.),
+            Color::WHITE,
+        ))),
+        Box::new(SliverOverlapAbsorber::new(SliverToBoxAdapter::new(
+            Widget::box_(Size::new(800., 64.), Color::BLACK),
+        ))),
+    ];
+    let bouncing = ScrollPhysics::clamping().bouncing();
+    let body = SingleChildScrollView::new(Widget::box_(Size::new(800., 800.), Color::BLACK))
+        .controller(inner.clone())
+        .physics(bouncing);
+    let view = NestedScrollView::new(headers, body)
+        .controller(outer.clone())
+        .physics(bouncing);
+    let mut scene = BounceScene {
+        runtime: Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap(),
+        outer,
+        inner,
+        start: Instant::now(),
+    };
+    let outer_updates = Rc::new(Cell::new(0));
+    let count = outer_updates.clone();
+    let _listener = scene.outer.add_position_listener(move || count.set(count.get() + 1));
+    scene.frame(0);
+
+    scene.touch(10, PointerPhase::Down, 482.);
+    scene.touch(18, PointerPhase::Move, 502.);
+    scene.touch(26, PointerPhase::Move, 2_482.);
+    scene.touch(526, PointerPhase::Up, 2_482.);
+    assert_eq!(scene.outer.offset(), 0.);
+    assert!(
+        (scene.inner.offset() - -1_974.086_2).abs() < 0.01,
+        "initial displacement {}",
+        scene.inner.offset()
+    );
+
+    let end = scene.fling(scene.start + Duration::from_millis(542), 482., -600., 2_000.);
+    let release_offset = scene.inner.offset();
+    assert!((release_offset - -1_374.086_2).abs() < 0.01, "release offset {release_offset}");
+    scene.frame_at(end + Duration::from_micros(16_666));
+    assert_eq!(scene.inner.offset(), release_offset);
+    let mut previous = release_offset;
+    for step in 2..=100 {
+        scene.frame_at(end + Duration::from_micros(16_666 * step));
+        let current = scene.inner.offset();
+        assert!(current >= previous, "{current} < {previous}");
+        assert_eq!(scene.outer.offset(), 0.);
+        if current == 0. {
+            break;
+        }
+        previous = current;
+    }
+    assert_eq!((scene.outer.offset(), scene.inner.offset()), (0., 0.));
+    scene.frame_at(end + Duration::from_secs(3));
+    assert_eq!((scene.outer.offset(), scene.inner.offset()), (0., 0.));
+    assert_eq!(outer_updates.get(), 0);
+}

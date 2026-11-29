@@ -326,7 +326,13 @@ impl WidgetTree {
         // `motionStartDistanceThreshold` of a drag from rest (only
         // `BouncingScrollPhysics` has one) and eases into the motion once it
         // is broken; the state below ports `_adjustForScrollStartThreshold`.
-        let threshold = physics.drag_start_distance_motion_threshold();
+        // The nested coordinator constructs its own ScrollDragController;
+        // unlike an ordinary Position, it doesn't pass a start threshold.
+        let threshold = if controller.nested_scroll_coordinator().is_some() {
+            None
+        } else {
+            physics.drag_start_distance_motion_threshold()
+        };
         let offset_since_last_stop = Rc::new(std::cell::Cell::new(threshold.map(|_| 0.0f32)));
         let last_non_stationary = Rc::new(std::cell::Cell::new(None::<Instant>));
         let start = {
@@ -1481,7 +1487,11 @@ impl WidgetTree {
                         active.members.push(member);
                     }
                     let remainder = Rc::new(std::cell::Cell::new(0.0f32));
-                    let carried = physics.carried_momentum(held_velocity);
+                    let carried = if controller.nested_scroll_coordinator().is_some() {
+                        0.
+                    } else {
+                        physics.carried_momentum(held_velocity)
+                    };
                     let carried_velocity =
                         Rc::new(std::cell::Cell::new((carried != 0.).then_some(carried)));
                     let (callbacks, end_velocity) = Self::scroll_drag_callbacks(

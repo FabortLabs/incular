@@ -5769,3 +5769,4 @@ packages/flutter/test/widgets/nested_scroll_view_test.dart	1521	outer: not scrol
 packages/flutter/test/widgets/nested_scroll_view_test.dart	1553	outer: scrolled, inner: not scrolled	paired-match	probe-nested-multiple-body-positions.md#original-controller-cases
 packages/flutter/test/widgets/nested_scroll_view_test.dart	1585	outer: scrolled, inner: scrolled	paired-match	probe-nested-multiple-body-positions.md#original-controller-cases
 packages/flutter/test/widgets/nested_scroll_view_test.dart	2689	NestedScrollView doesn't crash due to precision error	paired-match	upstream-nested-scroll-boundaries.md#fractional-floating-header-handoff
+packages/flutter/test/widgets/nested_scroll_view_test.dart	197	NestedScrollView always scrolls outer scrollable first	paired-match	upstream-nested-scroll-boundaries.md#catching-a-deep-leading-overscroll

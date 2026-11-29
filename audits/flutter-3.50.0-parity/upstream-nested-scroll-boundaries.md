@@ -136,3 +136,14 @@ when their scrollable dimensions change. The same fixture settles
 at its actual end, leaves the header at 133.79816 px after the
 fractional drag (within f32 precision), and finishes the second
 fling with both positions finite and in range.
+
+## Catching a deep leading overscroll
+
+In pinned :197, a 2,000 px drag displaces the body by 1,974.0862 px,
+then a 600 px returning fling takes up the full amount of its drag
+before starting the spring. The first frame is stationary, recovery
+is monotonic, and neither the outer offset nor its position listener
+moves at all. The native comparison now matches these exact displacement
+and activity checks within f32 precision. Its nested gesture no longer
+inherits the generic scroll position's startup threshold or carried
+momentum; Flutter's coordinator omits both.
