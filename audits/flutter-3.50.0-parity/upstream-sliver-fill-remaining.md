@@ -71,3 +71,32 @@ at offset zero, becomes visible at the range end, and stays visible
 through the drag and release. Both sides return to exactly 150 px
 with no visible fill. These checks replace the earlier partial-mismatch
 classification: sliver visibility and child paint area are different.
+
+## Actual drag and exact alignment recheck
+
+These eight pinned registrations passed again, including both stated
+iOS and macOS density variants (twelve executions). Twenty-one focused
+native tests passed. The comparison is of actual mounted geometry and
+touch scrolling, not of the helper widgets' designs: neutral 116px
+boxes use the original helper heights and neutral 100px squares use
+the original logo dimensions.
+
+- :303 checks the smaller bottom-aligned child vertically and horizontally:
+  fill heights/widths are 450/650, vertical bottom is y=600 and center x=400.
+- :349 now delivers the original 750px upward drag through Runtime,
+  rather than jumping the controller to the end. After five 150px rows,
+  the padded fill is exactly 148px and its small child ends at y=550,
+  centered at x=400.
+- :385 verifies both density layouts and their non-stretching drag:
+  the 450px fill keeps its dimensions, the logo moves upward without
+  resizing and the bottom child translates without changing x=400.
+- :793, :838 and :958 exercise the stretching variant. The bottom
+  child stays at y=600 where expected; the long-list centered child
+  grows beyond 148px and its bottom moves up. The flexible control checks
+  exact size and center before and after the drag, and all three return
+  to the initial extent when settled.
+- :1198 and :1233 use clamping with the same gestures but do not
+  grow or shift either the small bottom child or the centered
+  long-list fill, matching Flutter's non-bouncing branch.
+
+These are framework scroll-physics tests, not OS-native input tests.

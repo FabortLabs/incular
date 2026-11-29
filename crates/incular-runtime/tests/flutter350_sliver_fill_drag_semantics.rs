@@ -83,12 +83,16 @@ impl Host {
         self.pump();
     }
     fn swipe(&mut self) {
+        self.drag_up(50.);
+    }
+    fn drag_up(&mut self, distance: f32) {
+        assert!(distance >= 35.);
         for (phase, y) in [
             (PointerPhase::Down, 300.),
             (PointerPhase::Move, 280.),
             (PointerPhase::Move, 265.),
-            (PointerPhase::Move, 250.),
-            (PointerPhase::Up, 250.),
+            (PointerPhase::Move, 300. - distance),
+            (PointerPhase::Up, 300. - distance),
         ] {
             self.r.handle_input_at(
                 InputEvent::PointerWithMetadata {
@@ -193,16 +197,19 @@ fn bouncing_drag_stretches_expand_child_and_springs_back() {
 }
 #[test]
 fn bouncing_drag_keeps_bottom_aligned_child_at_viewport_bottom() {
-    let mut h = Host::new(preceding(150.), bottom_button(48.), true, true);
-    assert_eq!(h.height(), 450.);
-    h.swipe();
-    let (offset, height, button) = (h.c.offset(), h.height(), h.button_center_x_and_bottom());
-    h.settle();
-    assert_eq!(h.height(), 450.);
-    assert!(
-        offset > 0. && height > 450. && button == (400., 600.),
-        "offset={offset}, height={height}, button={button:?}"
-    );
+    for height in [48., 40.] {
+        let mut h = Host::new(preceding(150.), bottom_button(height), true, true);
+        assert_eq!(h.height(), 450.);
+        h.swipe();
+        let (offset, fill_height, button) =
+            (h.c.offset(), h.height(), h.button_center_x_and_bottom());
+        h.settle();
+        assert_eq!(h.height(), 450.);
+        assert!(
+            offset > 0. && fill_height > 450. && button == (400., 600.),
+            "height={height}, offset={offset}, fill_height={fill_height}, button={button:?}"
+        );
+    }
 }
 #[test]
 fn bouncing_drag_grows_intrinsic_child_past_a_long_list() {
@@ -290,6 +297,16 @@ fn clamping_ignores_fill_overscroll_for_zero_and_small_children() {
     }
 }
 #[test]
+fn an_actual_long_drag_reaches_the_natural_child_at_the_end_of_the_list() {
+    let mut h = Host::new(list(), centered_button(48.), false, false);
+    assert_eq!(h.c.offset(), 0.);
+    h.drag_up(750.);
+    assert_eq!(h.height(), 148.);
+    assert_eq!(h.button_center_x_and_bottom(), (400., 550.));
+    assert_eq!(h.c.offset(), h.c.max_offset());
+}
+
+#[test]
 fn clamping_preserves_the_intrinsic_child_end_position_during_drag() {
     let mut h = Host::new(list(), centered_button(48.), true, false);
     h.jump_end();
@@ -339,10 +356,49 @@ fn rest_alignment_of_flexible_child_is_independent_of_fill_overscroll() {
     }
 }
 #[test]
+fn flexible_child_translates_in_non_stretching_fill_during_bounce() {
+    for height in [48., 40.] {
+        let mut h = Host::new(preceding(150.), flex(height), false, true);
+        let start = h.require(LOGO);
+        let center =
+            |rect: Rect| rect.origin + Offset::new(rect.size.width / 2., rect.size.height / 2.);
+        assert_eq!(h.height(), 450.);
+        assert_eq!(start.size, Size::new(100., 100.));
+        assert_eq!(
+            center(start),
+            Offset::new(400., 150. + (450. - height) / 2.)
+        );
+        assert_eq!(h.require(BUTTON).size, Size::new(116., height));
+        assert_eq!(h.button_center_x_and_bottom(), (400., 600.));
+
+        h.swipe();
+        assert_eq!(h.height(), 450.);
+        let shifted = h.require(LOGO);
+        assert_eq!(shifted.size, start.size);
+        assert!(center(shifted).y < 351., "variant button height {height}");
+        assert_eq!(h.require(BUTTON).size, Size::new(116., height));
+        let (button_center, button_bottom) = h.button_center_x_and_bottom();
+        assert_eq!(button_center, 400.);
+        assert!(button_bottom < 600.);
+    }
+}
+
+#[test]
 fn flexible_child_moves_with_bouncing_stretch_without_resizing_contents() {
     let mut mismatches = Vec::new();
     for height in [48., 40.] {
         let mut h = Host::new(preceding(150.), flex(height), true, true);
+        let start = h.require(LOGO);
+        let center =
+            |rect: Rect| rect.origin + Offset::new(rect.size.width / 2., rect.size.height / 2.);
+        assert_eq!(h.height(), 450.);
+        assert_eq!(start.size, Size::new(100., 100.));
+        assert_eq!(
+            center(start),
+            Offset::new(400., 150. + (450. - height) / 2.)
+        );
+        assert_eq!(h.require(BUTTON).size, Size::new(116., height));
+        assert_eq!(h.button_center_x_and_bottom(), (400., 600.));
         h.swipe();
         let logo = h.require(LOGO);
         let button = h.require(BUTTON);
@@ -357,7 +413,10 @@ fn flexible_child_moves_with_bouncing_stretch_without_resizing_contents() {
             && button.size == Size::new(116., height)
             && button_pos == (400., 600.)
             && h.height() == 450.
-            && restored.origin.y + 50. == 150. + (450. - height) / 2.)
+            && restored.size == start.size
+            && center(restored) == center(start)
+            && h.require(BUTTON).size == Size::new(116., height)
+            && h.button_center_x_and_bottom() == (400., 600.))
         {
             mismatches.push((height, offset, extent, logo, button, restored));
         }
