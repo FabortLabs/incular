@@ -179,3 +179,19 @@ without a handle builder. Flutter 3.50.0 can report a second show
 as successful in that configuration. This comparison covers native
 widget and clipboard behavior, not the browser's context menu or
 Material toolbar artwork.
+
+## Dismiss acts on the focused open editor before ancestors
+
+Pinned `widgets/editable_text_test.dart:2705` passed. The native
+empty editor actually mounts its Paste toolbar and hides it on Escape
+without blurring or changing selection. An authored pinned control
+also installs an ancestor Dismiss action and remaps F8 to that intent.
+An open editor menu consumes both Escape and F8 locally; a second
+press routes to the ancestor. Control+Escape leaves the menu open.
+
+The retained action resolver now honors this local Dismiss for
+the default key, a mapped shortcut, and direct action invocation.
+It hides only the toolbar, including when both touch selection handles
+are visible. The native control checks both handle geometries stay put
+until an explicit full hide. Existing tooltip Escape precedence and
+raw menu traversal passed their focused tests.

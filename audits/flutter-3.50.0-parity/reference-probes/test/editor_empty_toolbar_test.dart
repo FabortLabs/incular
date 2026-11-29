@@ -94,4 +94,72 @@ void main() {
     expect(find.byKey(paste), findsOneWidget);
     expect(focus.hasPrimaryFocus, isTrue);
   });
+
+  testWidgets('the editor handles dismissal before its ancestor action', (tester) async {
+    final controller = TextEditingController(text: 'hello world');
+    final focus = FocusNode();
+    addTearDown(controller.dispose);
+    addTearDown(focus.dispose);
+    final key = GlobalKey<EditableTextState>();
+    const toolbar = ValueKey<String>('dismissible editor toolbar');
+    const selection = TextSelection(baseOffset: 0, extentOffset: 5);
+    var ancestorCalls = 0;
+    await tester.pumpWidget(
+      TestWidgetsApp(
+        home: Shortcuts(
+          shortcuts: const <ShortcutActivator, Intent>{
+            SingleActivator(LogicalKeyboardKey.f8): DismissIntent(),
+          },
+          child: Actions(
+            actions: <Type, Action<Intent>>{
+              DismissIntent: CallbackAction<DismissIntent>(
+                onInvoke: (_) {
+                  ancestorCalls++;
+                  return null;
+                },
+              ),
+            },
+            child: EditableText(
+              key: key,
+              autofocus: true,
+              controller: controller,
+              focusNode: focus,
+              selectionControls: _Handles(),
+              style: const TextStyle(fontSize: 14),
+              cursorColor: const Color(0xffeeeeee),
+              backgroundCursorColor: const Color(0xff333333),
+              contextMenuBuilder: (_, _) => const SizedBox(key: toolbar, width: 20, height: 10),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    controller.selection = selection;
+    await tester.pumpAndSettle();
+    for (final dismissKey in [LogicalKeyboardKey.escape, LogicalKeyboardKey.f8]) {
+      final before = ancestorCalls;
+      expect(key.currentState!.showToolbar(), isTrue);
+      await tester.pumpAndSettle();
+      expect(find.byKey(toolbar), findsOneWidget);
+      if (dismissKey == LogicalKeyboardKey.escape) {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+        expect(find.byKey(toolbar), findsOneWidget);
+        expect(ancestorCalls, before);
+      }
+      await tester.sendKeyEvent(dismissKey);
+      await tester.pumpAndSettle();
+      expect(find.byKey(toolbar), findsNothing);
+      expect(ancestorCalls, before);
+      expect(focus.hasPrimaryFocus, isTrue);
+      expect(controller.selection, selection);
+
+      await tester.sendKeyEvent(dismissKey);
+      await tester.pumpAndSettle();
+      expect(ancestorCalls, before + 1);
+    }
+  });
 }

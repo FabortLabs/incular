@@ -5108,14 +5108,31 @@ impl Runtime {
         {
             return false;
         }
-        if event.code == Code::Escape
-            && self
+        if event.key == incular_core::KeyboardKey::Named(incular_core::NamedKey::Escape)
+            && incular_widgets::SingleActivator::new(
+                incular_core::KeyboardKey::Named(incular_core::NamedKey::Escape),
+                incular_core::Modifiers::empty(),
+            )
+            .accepts_with_lock_modes(&event, lock_modes)
+        {
+            if let Some(field) = self.focused.filter(|id| self.tree.is_text_field(*id)) {
+                match self.tree.dispatch_default_editor_dismiss(field) {
+                    KeyEventResult::Handled => {
+                        self.frame_requested = true;
+                        return true;
+                    }
+                    KeyEventResult::SkipRemainingHandlers => return false,
+                    KeyEventResult::Ignored => {}
+                }
+            }
+            if self
                 .tree
                 .dismiss_transients(incular_widgets::TransientDismissReason::Escape)
                 > 0
-        {
-            self.frame_requested = true;
-            return true;
+            {
+                self.frame_requested = true;
+                return true;
+            }
         }
         if matches!(
             event.code,

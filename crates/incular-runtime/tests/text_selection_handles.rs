@@ -1049,3 +1049,45 @@ fn an_ios_selection_handle_does_not_steal_taps_outside_its_local_hit_box() {
     assert_eq!(handle_taps.get(), 1);
     assert_eq!(sibling_taps.get(), 1);
 }
+
+#[test]
+fn escape_and_toolbar_only_hide_keep_both_handles_until_explicit_full_hide() {
+    use incular_core::{Code, KeyboardEvent, KeyboardKey, NamedKey};
+
+    let (mut runtime, controller) =
+        mount_with_toolbar("hello world", TextShortcutPlatform::Android);
+    long_press(
+        &mut runtime,
+        Offset::new(12., 10.),
+        PointerDeviceKind::Touch,
+    );
+    let selection = TextSelection::new(0, 5);
+    assert_eq!(controller.selection(), selection);
+    assert!(toolbar_open(&runtime));
+    let field = runtime.focused_element().unwrap();
+    let before = shown_handles(&runtime).expect("a mounted selection handle overlay");
+    assert!(before.end.is_some());
+
+    let escape = KeyboardKey::Named(NamedKey::Escape);
+    assert!(runtime.dispatch_keyboard_event(KeyboardEvent::key_down(escape.clone(), Code::Escape)));
+    runtime.dispatch_keyboard_event(KeyboardEvent::key_up(escape, Code::Escape));
+    runtime.run_frame(bounds()).unwrap();
+    assert!(!toolbar_open(&runtime));
+    assert_eq!(shown_handles(&runtime), Some(before));
+    assert_eq!(controller.selection(), selection);
+
+    assert!(runtime.show_editable_text_toolbar(field));
+    runtime.run_frame(bounds()).unwrap();
+    assert!(toolbar_open(&runtime));
+    runtime.hide_editable_text_toolbar(field, false);
+    runtime.run_frame(bounds()).unwrap();
+    assert!(!toolbar_open(&runtime));
+    assert_eq!(shown_handles(&runtime), Some(before));
+    assert_eq!(controller.selection(), selection);
+
+    runtime.hide_editable_text_toolbar(field, true);
+    runtime.run_frame(bounds()).unwrap();
+    assert!(shown_handles(&runtime).is_none());
+    assert_eq!(runtime.focused_element(), Some(field));
+    assert_eq!(controller.selection(), selection);
+}

@@ -1308,6 +1308,14 @@ impl WidgetTree {
         None
     }
 
+    // EditableText installs a local Dismiss action. It hides the toolbar
+    // only, leaving the selection and its handles in place. If there is
+    // no toolbar, normal resolution continues to the next ancestor.
+    fn dismiss_editor_toolbar_at(&self, element: ElementId) -> bool {
+        self.text_field_toolbar_state(element)
+            .is_some_and(|toolbar| toolbar.hide())
+    }
+
     /// Invokes the closest action registered above a live element, without
     /// synthesizing a key event. A found but disabled action shadows a farther
     /// handler; `None` means no ancestor registered the intent.
@@ -1362,6 +1370,9 @@ impl WidgetTree {
                 action.invoke(self, request);
                 return Some(incular_gestures::ActionResult::Handled.into());
             }
+            if dismiss && self.dismiss_editor_toolbar_at(id) {
+                return Some(incular_gestures::ActionResult::Handled.into());
+            }
             if dismiss
                 && entry
                     .environment_override
@@ -1389,6 +1400,7 @@ impl WidgetTree {
         let source = &self.element_live(focused, "shortcut caller is mounted").build_context;
         let context = incular_gestures::ActionContext::new(&origin, source);
         let request_focus = intent.downcast_command::<crate::RequestFocusIntent>();
+        let dismiss = intent.downcast_command::<crate::DismissIntent>().is_some();
         let mut current = Some(focused);
         while let Some(id) = current {
             let Some(entry) = self.elements.get(id.0) else {
@@ -1414,6 +1426,9 @@ impl WidgetTree {
                     .and_then(|scope| scope.value.downcast_ref::<crate::RequestFocusAction>())
             {
                 action.invoke(self, request);
+                return KeyEventResult::Handled;
+            }
+            if dismiss && self.dismiss_editor_toolbar_at(id) {
                 return KeyEventResult::Handled;
             }
             current = entry.parent;
@@ -1571,6 +1586,16 @@ impl WidgetTree {
             current = entry.parent;
         }
         KeyEventResult::Ignored
+    }
+
+    /// Resolves the default Escape shortcut from the focused editor.
+    #[doc(hidden)]
+    pub fn dispatch_default_editor_dismiss(&self, field: ElementId) -> KeyEventResult {
+        let intent =
+            incular_gestures::ErasedIntent::from_intent(&incular_gestures::Intent::<
+                crate::DismissIntent,
+            >::new(crate::DismissIntent));
+        self.dispatch_shortcut_action(field, &intent)
     }
 
     /// Shared ancestor walk behind keyboard dispatch. The `serve`

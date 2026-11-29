@@ -5157,3 +5157,4 @@ packages/flutter/test/widgets/editable_text_test.dart	12070	typing in the middle
 packages/flutter/test/widgets/editable_text_test.dart	12276	delete doesn't cause crash when selection is -1,-1	paired-match	upstream-full-text-input-channel.md#repairing-an-unset-selection-from-an-attached-input-client
 packages/flutter/test/widgets/editable_text_test.dart	2592	can show toolbar when there is text and a selection	paired-match	upstream-editable-scroll-toolbar.md#explicit-toolbar-with-an-empty-or-cleared-value
 packages/flutter/test/widgets/editable_text_test.dart	2986	can show the toolbar after clearing all text	paired-match	upstream-editable-scroll-toolbar.md#explicit-toolbar-with-an-empty-or-cleared-value
+packages/flutter/test/widgets/editable_text_test.dart	2705	can hide toolbar with DismissIntent	paired-match	upstream-editable-scroll-toolbar.md#dismiss-acts-on-the-focused-open-editor-before-ancestors

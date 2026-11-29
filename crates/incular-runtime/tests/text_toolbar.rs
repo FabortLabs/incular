@@ -431,3 +431,97 @@ fn clear_from_the_text_client_still_allows_a_new_toolbar() {
     );
     assert_eq!(runtime.focused_element(), Some(field));
 }
+
+#[test]
+fn editor_dismiss_intent_hides_its_toolbar_before_invoking_the_ancestor_action() {
+    use incular_core::{Code, KeyboardEvent, KeyboardKey, Modifiers, NamedKey};
+    use incular_widgets::{
+        ActionResult, ActionScope, Actions, DismissIntent, Intent, LogicalShortcutKey,
+        ShortcutScope, Shortcuts,
+    };
+    use std::cell::Cell;
+
+    for input in ["default", "rebound", "direct"] {
+        let controller = TextEditingController::with_text("hello world");
+        let field = EditableText::new(controller.clone())
+            .text_direction(TextDirection::Ltr)
+            .context_menu_builder(|_, _| {
+                Widget::from(SizedBox::shrink()).with_key("local toolbar")
+            });
+        let ancestor_calls = Rc::new(Cell::new(0));
+        let mut actions = Actions::<DismissIntent>::typed();
+        actions.register(DismissIntent, {
+            let calls = ancestor_calls.clone();
+            move || calls.set(calls.get() + 1)
+        });
+        let mut shortcuts = Shortcuts::<DismissIntent>::typed();
+        shortcuts.bind_logical(
+            LogicalShortcutKey::new(KeyboardKey::Named(NamedKey::F8), Modifiers::empty()),
+            DismissIntent,
+        );
+        let root = ShortcutScope::new(
+            Rc::new(shortcuts),
+            ActionScope::new(Rc::new(actions), field),
+        );
+        let mut runtime = Runtime::new(root.into()).unwrap();
+        runtime.set_text_shortcut_platform(TextShortcutPlatform::Android);
+        runtime.run_frame(bounds()).unwrap();
+        let field = runtime.tree().text_field_elements().next().unwrap();
+        assert!(runtime.request_text_input_focus_for(field));
+        let selection = incular_text::TextSelection::new(0, 5);
+        controller.set_selection(selection);
+        runtime.run_frame(bounds()).unwrap();
+        assert!(runtime.show_editable_text_toolbar(field));
+        runtime.run_frame(bounds()).unwrap();
+        assert!(toolbar_open(&runtime));
+
+        if input == "default" {
+            let escape = KeyboardKey::Named(NamedKey::Escape);
+            let mut down = KeyboardEvent::key_down(escape.clone(), Code::Escape);
+            down.modifiers = Modifiers::CONTROL;
+            let mut up = KeyboardEvent::key_up(escape, Code::Escape);
+            up.modifiers = Modifiers::CONTROL;
+            assert!(
+                !runtime.dispatch_keyboard_event(down),
+                "Control+Escape is not dismissal"
+            );
+            runtime.dispatch_keyboard_event(up);
+            runtime.run_frame(bounds()).unwrap();
+            assert!(toolbar_open(&runtime));
+            assert_eq!(ancestor_calls.get(), 0);
+        }
+
+        let dismiss = |runtime: &mut Runtime| {
+            let (key, code) = match input {
+                "default" => (NamedKey::Escape, Code::Escape),
+                "rebound" => (NamedKey::F8, Code::F8),
+                _ => {
+                    return runtime
+                        .invoke_action_at(field, &Intent::<DismissIntent>::new(DismissIntent))
+                        == Some(ActionResult::Handled);
+                }
+            };
+            let key = KeyboardKey::Named(key);
+            let handled =
+                runtime.dispatch_keyboard_event(KeyboardEvent::key_down(key.clone(), code));
+            runtime.dispatch_keyboard_event(KeyboardEvent::key_up(key, code));
+            handled
+        };
+        assert!(dismiss(&mut runtime), "{input}");
+        runtime.run_frame(bounds()).unwrap();
+        assert!(!toolbar_open(&runtime), "{input}");
+        assert!(
+            runtime
+                .tree()
+                .element_with_key(&Key::from("local toolbar"))
+                .is_none(),
+            "{input}"
+        );
+        assert_eq!(ancestor_calls.get(), 0, "{input}");
+        assert_eq!(runtime.focused_element(), Some(field), "{input}");
+        assert_eq!(controller.selection(), selection, "{input}");
+
+        assert!(dismiss(&mut runtime), "{input}");
+        assert_eq!(ancestor_calls.get(), 1, "{input}");
+    }
+}
