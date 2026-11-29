@@ -5514,3 +5514,6 @@ packages/flutter/test/widgets/baseline_test.dart	14	Baseline - control test	pair
 packages/flutter/test/widgets/baseline_test.dart	26	Baseline - position test	paired-match	upstream-flex-retained-placement.md#baseline-in-a-zero-area-view
 packages/flutter/test/widgets/center_test.dart	9	Can be placed in an infinite box	paired-match	upstream-flex-retained-placement.md#center-in-an-unbounded-or-zero-area-view
 packages/flutter/test/widgets/center_test.dart	18	Center does not crash at zero area	paired-match	upstream-flex-retained-placement.md#center-in-an-unbounded-or-zero-area-view
+packages/flutter/test/widgets/drag_boundary_test.dart	9	test DragBoundary with useGlobalPosition	paired-match	upstream-drag-boundary.md
+packages/flutter/test/widgets/drag_boundary_test.dart	32	test DragBoundary without useGlobalPosition	paired-match	upstream-drag-boundary.md
+packages/flutter/test/widgets/drag_boundary_test.dart	58	forRectOf should return a free boundary when no ancestor has a DragBoundary	paired-match	upstream-drag-boundary.md
