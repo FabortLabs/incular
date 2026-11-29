@@ -171,3 +171,71 @@ fn rotated_affines_keep_the_transparent_reconstruction_boundary() {
         assert_eq!(&frame.rgba8[0..4], &[0, 0, 0, 0]);
     }
 }
+
+#[test]
+fn medium_minification_keeps_axis_aligned_solid_edges_opaque() {
+    use incular_widgets::{Positioned, Stack};
+
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = match io.block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for mip edge readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let samples = [
+        (0, 0),
+        (1, 0),
+        (1, 1),
+        (1, 7),
+        (1, 8),
+        (1, 15),
+        (1, 16),
+        (7, 1),
+        (8, 1),
+        (15, 1),
+        (16, 1),
+    ];
+    for (sx, sy, expected) in [
+        (0.25, 1., [255, 255, 255, 255, 255, 255, 0, 255, 0, 0, 0]),
+        (0.5, 0.5, [255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 0]),
+    ] {
+        let rect = Widget::box_(Size::new(32., 16.), Color::rgba(0, 0, 255, 255));
+        let filter =
+            ImageFiltered::new(ImageFilter::matrix(Affine::scale_non_uniform(sx, sy)), rect)
+                .unwrap();
+        let root = Stack::new([Positioned::new(filter)
+            .left(0.)
+            .top(0.)
+            .width(32.)
+            .height(16.)])
+        .alignment(Alignment::TOP_LEFT);
+        let mut tree = WidgetTree::new();
+        let boundary = tree.mount(RepaintBoundary::new(root).into()).unwrap();
+        tree.layout(Constraints::tight(Size::new(40., 24.)))
+            .unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        let scene = tree
+            .record_repaint_boundary_for_image(boundary, 1.)
+            .unwrap();
+        let frame = renderer.capture_layer_image(&scene).unwrap();
+        for ((x, y), alpha) in samples.into_iter().zip(expected) {
+            let at = (y * 40 + x) * 4;
+            let pixel = if alpha == 0 {
+                [0, 0, 0, 0]
+            } else {
+                [0, 0, 255, 255]
+            };
+            assert_eq!(
+                &frame.rgba8[at..at + 4],
+                &pixel,
+                "({sx}, {sy}) at ({x}, {y})"
+            );
+        }
+    }
+}

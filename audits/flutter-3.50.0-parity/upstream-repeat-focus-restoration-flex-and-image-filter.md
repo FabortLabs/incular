@@ -274,3 +274,14 @@ blue interiors. Nearest and cubic are not changed by this fix.
 Use [the local matrix replay](replay-original-matrix-filter-linux.sh)
 to regenerate the exact references, capture the native output and
 report pixel differences. No remote Skia Gold match is claimed.
+
+### Axis-aligned mip coverage control
+
+Pinned Flutter and actual Vulkan wgpu agree exactly for a solid
+32×16 blue input minified horizontally to 8×16 or on both axes
+to 16×8. Samples on the retained outer rows and columns stay
+opaque, and the immediately neighboring pixels outside the
+scaled extent are transparent. This positive control explains
+why the rotated/base-level decal change is not applied to the
+existing minifying mip footprint. It does not claim the full
+half-scale scene's source border or font samples match.
