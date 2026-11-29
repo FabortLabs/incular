@@ -210,17 +210,21 @@ impl Visibility {
 }
 
 impl Widget {
-    /// Retains the state of an obscured overlay entry without performing
-    /// its layout or contributing paint, hit testing, focus or semantics.
+    /// Retains an obscured overlay entry without paint, hits, focus or
+    /// semantics. It skips layout unless it is sizing the host.
     #[doc(hidden)]
     #[must_use]
-    pub fn overlay_entry_visibility(self, visible: bool) -> Self {
+    pub fn overlay_entry_visibility(self, visible: bool, sizes_overlay: bool) -> Self {
         Self::from_kind(WidgetKind::Visibility {
             visible,
             reported_visible: None,
             inherited_ticker: true,
             hidden: crate::tree::HiddenVisibility {
-                layout: crate::tree::HiddenLayout::SkipMeasure,
+                layout: if sizes_overlay {
+                    crate::tree::HiddenLayout::PreserveSpace
+                } else {
+                    crate::tree::HiddenLayout::SkipMeasure
+                },
                 animation: false,
                 semantics: false,
                 interactivity: false,

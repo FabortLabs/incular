@@ -1148,12 +1148,11 @@ impl Overlay {
                 || !constraints.is_width_bounded()
                 || !constraints.is_height_bounded();
             let sizing_entry = if measure_content {
-                visible[first..]
-                    .iter()
-                    .rposition(|entry| {
-                        entry.can_size_overlay() && !entry.child.has_stack_position()
-                    })
-                    .map(|index| first + index)
+                visible.iter().enumerate().rposition(|(index, entry)| {
+                    (index >= first || entry.maintains_state())
+                        && entry.can_size_overlay()
+                        && !entry.child.has_stack_position()
+                })
             } else {
                 None
             };
@@ -1201,7 +1200,7 @@ impl Overlay {
                         .clip_behavior(Clip::None)
                         .into();
                     let content = entry
-                        .overlay_entry_visibility(shown)
+                        .overlay_entry_visibility(shown, sizing)
                         .observe_retained_mount(move |mounted| identity.note_mount(mounted));
                     // Keep the Positioned wrapper even on the sizing entry.
                     // All-null parent data participates in natural sizing;

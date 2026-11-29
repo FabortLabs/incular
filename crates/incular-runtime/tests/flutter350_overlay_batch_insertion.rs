@@ -980,3 +980,99 @@ fn a_wrapped_overlay_sizes_from_its_child_when_unbounded_or_explicitly_requested
         );
     }
 }
+
+#[test]
+fn a_covered_maintained_entry_can_supply_size_without_becoming_interactive() {
+    use incular_widgets::{
+        Clip, ConstrainedBox, Directionality, Positioned, SizedBox, Text, TextDirection,
+        UnconstrainedBox, internal::TreeError,
+    };
+
+    let overlay = Overlay::new();
+    let taps = Rc::new(RefCell::new(Vec::new()));
+    let target = |label: &'static str| -> Widget {
+        GestureDetector::new(Text::new(label))
+            .behavior(incular_widgets::HitTestBehavior::Opaque)
+            .on_tap({
+                let taps = taps.clone();
+                move || taps.borrow_mut().push(label)
+            })
+            .into()
+    };
+    let bottom = OverlayEntry::new(
+        Widget::from(SizedBox::from_dimensions(
+            Some(123.),
+            Some(456.),
+            Some(target("bottom")),
+        ))
+        .with_key("bottom retained"),
+    );
+    bottom.set_maintain_state(true);
+    bottom.set_can_size_overlay(true);
+    overlay.insert(bottom.clone());
+    let top = OverlayEntry::new(
+        Positioned::new(target("top"))
+            .left(0.)
+            .top(0.)
+            .width(40.)
+            .height(40.),
+    );
+    top.set_opaque(true);
+    let host_key = Key::from("covered sizing host");
+    let bottom_key = Key::from("bottom retained");
+    let host = overlay
+        .host_with_sizing(Clip::HardEdge, true)
+        .with_key(host_key.clone());
+    let mut runtime = Runtime::new(
+        Directionality::new(
+            TextDirection::Ltr,
+            UnconstrainedBox::new(ConstrainedBox::new(
+                Constraints::loose(Size::new(800., 600.)),
+                host,
+            )),
+        )
+        .into(),
+    )
+    .unwrap();
+    frame(&mut runtime);
+    let id = runtime.tree().element_with_key(&host_key).unwrap();
+    let measured = runtime.tree().element_bounds(id).unwrap();
+    assert_eq!(measured.size, Size::new(123., 456.));
+    let original = runtime.tree().element_with_key(&bottom_key).unwrap();
+
+    overlay.insert(top);
+    frame(&mut runtime);
+    assert_eq!(runtime.tree().element_bounds(id), Some(measured));
+    assert_eq!(runtime.tree().element_with_key(&bottom_key), Some(original));
+    let has_label = |label| {
+        runtime
+            .tree()
+            .semantics()
+            .iter()
+            .any(|(_, node)| node.label.as_deref() == Some(label))
+    };
+    assert!(!has_label("bottom"));
+    assert!(has_label("top"));
+    for (point, expected) in [
+        (Offset::new(70., 75.), vec![]),
+        (Offset::new(10., 10.), vec!["top"]),
+    ] {
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let _ = runtime.handle_input(InputEvent::PointerWithId {
+                pointer: 1,
+                phase,
+                position: measured.origin + point,
+            });
+        }
+        assert_eq!(&*taps.borrow(), &expected);
+    }
+
+    bottom.set_maintain_state(false);
+    assert!(matches!(
+        runtime.run_frame(Constraints::tight(Size::new(800., 600.))),
+        Err(TreeError::InvalidWidgetConfiguration {
+            widget: "Overlay",
+            ..
+        })
+    ));
+}

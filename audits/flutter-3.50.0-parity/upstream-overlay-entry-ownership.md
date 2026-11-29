@@ -167,3 +167,16 @@ constraints both produce 123×456 from the child. The host keeps its
 per-mount state and its managed base identity across builds.
 Three pinned originals, sixteen targeted native overlay tests, and
 the no-default public facade check passed.
+
+## Covered entries that size the host
+
+A pinned authored pair verifies the exception to skipped layout:
+a 123×456 maintained sizing entry stays eligible underneath a
+non-sizing opaque one. It keeps its original element and still
+supplies dimensions but contributes no semantic label or input hits.
+Without retention the covered entry is ineligible. Incular also
+verifies that disabling retention on the mounted entry with no
+remaining sizing source returns the typed layout error.
+
+The two pinned authored cases and seventeen native overlay checks
+passed. This is not an extra original Flutter registration.
