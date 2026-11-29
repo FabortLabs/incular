@@ -15,3 +15,23 @@ participant owns a real drag activity and cannot mutate or finish a
 replacement attachment. This route is separate from OS aggregate gestures,
 discrete mouse wheel signals, and synthetic touch contacts. There is no
 claim here about nested cross-axis ordering or platform host event adapters.
+
+## Desktop directions and nested axes
+
+All four desktop policy variants in the pinned cases at :3225 and :3318
+passed. The native fixture in `flutter350_trackpad_scroll_viewports.rs`
+sends 50 motion intervals at 500 logical px/s and advances frames until
+scrolling actually settles, including ballistic and spring motion.
+For both axes, negative pan moves toward increasing offsets and positive
+pan returns to the start. A smaller fling travels past its 100 px drag.
+Native bouncing previously left a residual offset of about 0.000001 px
+after the final spring frame; the last owned step now targets the
+simulation's exact position instead of adding another rounded increment.
+Both offset extrema are checked exactly.
+
+For the nested case, a vertical ListView with its default scrollbar
+contains a horizontal ListView. From the same hit point, vertical pans
+traverse the outer 400 px range without moving the inner view, and
+horizontal pans traverse the inner 200 px range without moving the outer.
+Both directions and all four configured desktop policies are covered.
+These are framework-level tests, not physical-host trackpad tests.

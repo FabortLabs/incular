@@ -2228,9 +2228,10 @@ impl WidgetTree {
             driver.elapsed = elapsed;
             let position = driver.simulation.x(elapsed);
             let settled = driver.simulation.is_done(elapsed);
-            // The last step lands exactly on the simulation's end instead of on
-            // the sum of rounded per-frame steps.
-            let offset_delta = if settled && !driver.overscroll {
+            // Land on the simulation's end even after an unclamped bounce.
+            // Rounded per-frame increments can leave a spring a fraction of
+            // a pixel from its exact extent after the last frame.
+            let offset_delta = if settled {
                 position - driver.expected_offset
             } else {
                 position - driver.simulated

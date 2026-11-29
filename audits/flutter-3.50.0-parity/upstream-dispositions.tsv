@@ -5713,3 +5713,5 @@ packages/flutter/test/widgets/scrollbar_test.dart	3690	RawScrollbar does not ass
 packages/flutter/test/widgets/scrollbar_test.dart	1454	Simultaneous dragging and pointer scrolling does not cause a crash	paired-match	upstream-raw-scrollbar-wheel.md
 packages/flutter/test/widgets/scrollbar_test.dart	2840	The bar supports mouse wheel event	paired-match	upstream-raw-scrollbar-wheel.md
 packages/flutter/test/widgets/scrollbar_test.dart	3175	Safe to drag trackpad when maxScrollExtent is 0 (scrollbar is not painted)	paired-match	upstream-raw-scrollbar-trackpad.md
+packages/flutter/test/widgets/scrollbar_test.dart	3225	Desktop trackpad drag direction: -X,-Y produces positive scroll offset changes	paired-match	upstream-raw-scrollbar-trackpad.md#desktop-directions-and-nested-axes
+packages/flutter/test/widgets/scrollbar_test.dart	3318	Desktop trackpad, nested ListViews, no explicit scrollbars, horizontal drag succeeds	paired-match	upstream-raw-scrollbar-trackpad.md#desktop-directions-and-nested-axes
