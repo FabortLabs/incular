@@ -1,4 +1,4 @@
-//! Flutter 3.41 `DefaultTextEditingShortcuts`: the keys that edit and move
+//! Flutter's `DefaultTextEditingShortcuts`: the keys that edit and move
 //! the caret in a text field, per target platform.
 //!
 //! Flutter chooses one table per `defaultTargetPlatform`. The Windows, Linux
@@ -8,7 +8,7 @@
 //! modifiers exactly, so a chord not listed here edits nothing.
 
 use incular_config::TargetPlatform;
-use incular_core::{Code, Modifiers};
+use incular_core::{Code, KeyboardEvent, KeyboardKey, Modifiers, NamedKey};
 
 /// The platform whose `DefaultTextEditingShortcuts` table applies to text
 /// fields (Flutter's `defaultTargetPlatform`).
@@ -182,6 +182,53 @@ pub(crate) fn delegates_to_apple_ime(
         Code::PageUp | Code::PageDown | Code::Tab => !control && !alt && !meta,
         Code::Home | Code::End => !alt && !meta && !(control && shift),
         Code::Escape | Code::Space | Code::Enter => !control && !alt && !shift && !meta,
+        _ => false,
+    }
+}
+
+/// Flutter Web's editor-local disabling shortcuts. The logical key
+/// chooses the shortcut; the Linux keypad table additionally needs the
+/// physical location and the runtime's remembered NumLock state.
+pub(crate) fn delegates_to_web_editor(
+    platform: TextShortcutPlatform,
+    event: &KeyboardEvent,
+    modifiers: Modifiers,
+) -> bool {
+    let c = Chord {
+        ctrl: modifiers.ctrl(),
+        alt: modifiers.alt(),
+        shift: modifiers.shift(),
+        meta: modifiers.meta(),
+        num_lock: modifiers.contains(Modifiers::NUM_LOCK),
+    };
+    if matches!(
+        event.code,
+        Code::Numpad0 | Code::Numpad1 | Code::Numpad2 | Code::Numpad3 | Code::Numpad4
+            | Code::Numpad5 | Code::Numpad6 | Code::Numpad7 | Code::Numpad8 | Code::Numpad9
+            | Code::NumpadDecimal
+    ) {
+        return platform == TextShortcutPlatform::Linux && linux(event.code, c).is_some();
+    }
+    let mods = u8::from(c.ctrl) + u8::from(c.alt) + u8::from(c.meta);
+    match &event.key {
+        KeyboardKey::Named(NamedKey::Backspace | NamedKey::Delete) => mods <= 1,
+        KeyboardKey::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight) if c.ctrl => mods == 1,
+        KeyboardKey::Named(
+            NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::ArrowUp | NamedKey::ArrowDown,
+        ) => !c.ctrl && !c.shift && mods <= 1,
+        KeyboardKey::Named(NamedKey::Enter) => c.plain() && event.code != Code::NumpadEnter,
+        KeyboardKey::Named(NamedKey::Insert) => {
+            c.only(true, false, false, false) || c.only(false, false, true, false)
+        }
+        KeyboardKey::Character(character) if character == " " => c.plain(),
+        KeyboardKey::Character(character) if character.eq_ignore_ascii_case("z") => {
+            c.ctrl && !c.alt && !c.meta
+        }
+        KeyboardKey::Character(character) if !c.alt && !c.shift && mods == 1 => {
+            ["a", "c", "v", "x"]
+                .iter()
+                .any(|key| character.eq_ignore_ascii_case(key))
+        }
         _ => false,
     }
 }

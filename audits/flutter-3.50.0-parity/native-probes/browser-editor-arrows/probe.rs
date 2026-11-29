@@ -1,7 +1,7 @@
 use incular_config::Constraints;
 use incular_core::{Code, InputEvent, KeyState, KeyboardEvent, KeyboardKey, Modifiers, NamedKey, Size};
 use incular_platform::TransferReadRequest;
-use incular_runtime::{FlutterEngineKeyData, FlutterEngineKeyEvent, FlutterKeyTransit, Runtime, TextShortcutPlatform};
+use incular_runtime::{FlutterEngineKeyData, FlutterEngineKeyEvent, FlutterKeyTransit, KeyMessage, Runtime, TextShortcutPlatform};
 use incular_text::{
     FlutterTextSelection, TextEditingController, TextEditingValue, TextRange, TextSelection,
     TextStyle,
@@ -155,6 +155,33 @@ impl EditorArrowProbe {
         alt: bool,
         meta: bool,
     ) {
+        self.key_at_boundary(key, code, down, shift, control, alt, meta, false);
+    }
+
+    pub fn framework_key(
+        &mut self,
+        key: &str,
+        code: &str,
+        down: bool,
+        shift: bool,
+        control: bool,
+        alt: bool,
+        meta: bool,
+    ) {
+        self.key_at_boundary(key, code, down, shift, control, alt, meta, true);
+    }
+
+    fn key_at_boundary(
+        &mut self,
+        key: &str,
+        code: &str,
+        down: bool,
+        shift: bool,
+        control: bool,
+        alt: bool,
+        meta: bool,
+        framework: bool,
+    ) {
         let named = |expected, value, code| {
             assert_eq!(key, expected);
             (KeyboardKey::Named(value), code)
@@ -191,7 +218,11 @@ impl EditorArrowProbe {
         if meta {
             event.modifiers |= Modifiers::META;
         }
-        let _ = self.runtime.handle_input(InputEvent::Key(event));
+        if framework {
+            let _ = self.runtime.dispatch_key_message(KeyMessage::Typed(event));
+        } else {
+            let _ = self.runtime.handle_input(InputEvent::Key(event));
+        }
         Self::frame_runtime(&mut self.runtime);
     }
 
@@ -243,6 +274,17 @@ impl EditorArrowProbe {
     pub fn offsets(&self) -> String {
         let selection = self.controller.flutter_selection();
         format!("{}:{}", selection.base_offset, selection.extent_offset)
+    }
+
+    pub fn selection_snapshot(&self) -> String {
+        let selection = self.controller.flutter_selection();
+        format!(
+            "{}:{}:{:?}:{}",
+            selection.base_offset,
+            selection.extent_offset,
+            selection.affinity,
+            selection.is_directional,
+        )
     }
 
     pub fn text(&self) -> String {

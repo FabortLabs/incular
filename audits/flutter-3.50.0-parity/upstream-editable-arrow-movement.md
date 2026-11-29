@@ -145,33 +145,30 @@ production code changed.
 ## Keyboard shortcuts owned by the browser
 
 All 42 Chromium expansions of the fifteen pinned “Web does not accept”
-registrations at :1753–:2022 passed. These tests dispatch framework key
-events, not trusted browser-default editing. Flutter deliberately leaves
-plain movement, the tested unshifted Alt/Meta arrows, Select All, and
-clipboard chords to the browser. Its mock clipboard and controller do
-not change during that isolated framework dispatch.
+registrations at :1753–:2022 passed. A fresh replay also ran the six
+composing checks in the same group, for 48 total passes. These originals
+dispatch framework key events, not trusted browser-default editing.
 
-The matching Incular Wasm diagnostic explicitly uses the same
-framework boundary and a synthetic window clipboard. Directly sending
-those events to Incular moves or collapses the selection, selects
-0→72, or changes the synthetic clipboard or text, depending on the
-chord. All 42 observations show the ownership difference, with no
-unexpected focus loss. They are recorded as partial mismatches and
-add no paired credit. The ordinary 66-case browser replay still passes.
+Before the repair, all 42 explicit Incular Wasm framework observations
+changed selection, text, or the synthetic clipboard when Flutter did
+not. The browser disabling table now runs after explicit widget
+shortcuts but before ordinary editor defaults. The same 42-case
+Chromium probe verifies offsets, affinity, directionality, focus, and
+the clipboard or text whenever the original checks them. All 42 pass.
+They add fifteen paired sites, not 42. The Linux keypad entries use the
+remembered NumLock state, and an adjacent native control verifies that
+plain Shift+arrow remains a framework edit, while the listed Insert,
+Backspace, and undo chords are delegated.
 
-The shipped Incular web host uses an invisible textarea containing one
-placeholder character; its regular keyboard route hands editing to the
-retained editor, and trusted system paste already has a separate host
-path. Turning off these actions at the runtime boundary would strand
-that placeholder, not give the browser a real editable value. This
-comparison does not say that real keyboard editing produces different
-user-visible results. Trusted DOM event-to-editor comparisons are
-still needed before changing that boundary.
+The shipped browser host forwards portable keys to its retained
+editor because its textarea is only a placeholder. Delegation skips
+the abstract default shortcut action on that route, not actual editing.
+The separate 66-case portable replay passed, and the trusted Chromium
+clipboard probe still pastes the fresh system-backed value. The
+framework comparison does not replace trusted DOM event coverage.
 
-Replay the diagnostic with
+Replay the framework comparison with
 `INCULAR_WEB_EDITOR_DELEGATION_PROBE=1 bash native-probes/browser-editor-arrows/run.sh CHROME`.
-Its PASS marker means all 42 differences were observed, not that their
-behavior was paired.
 
 ## Modified navigation with interactive selection off
 

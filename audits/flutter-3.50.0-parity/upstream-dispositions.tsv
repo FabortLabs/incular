@@ -5381,21 +5381,21 @@ packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2653	end + ctrl 
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2685	end + shift + ctrl scrolls to the end of the text field and highlights everything on Windows	paired-match	upstream-editable-arrow-movement.md#browser-paging-and-line-edges-on-linux-and-windows
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2720	home + ctrl scrolls to the beginning of the text field and changes selection on Windows	paired-match	upstream-editable-arrow-movement.md#browser-paging-and-line-edges-on-linux-and-windows
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2752	home + shift + ctrl scrolls to the beginning of the text field and highlights everything on Windows	paired-match	upstream-editable-arrow-movement.md#browser-paging-and-line-edges-on-linux-and-windows
-packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1753	word modifier + arrowLeft	partial-mismatch	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
-packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1768	word modifier + arrowRight	partial-mismatch	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
-packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1783	line modifier + arrowLeft	partial-mismatch	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
-packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1798	line modifier + arrowRight	partial-mismatch	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
-packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1818	word modifier + arrow key movement	partial-mismatch	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
-packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1859	line modifier + arrow key movement	partial-mismatch	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
-packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1904	vertical movement outside of selection	partial-mismatch	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
-packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1927	select all non apple	partial-mismatch	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
-packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1941	select all apple	partial-mismatch	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
-packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1952	copy non apple	partial-mismatch	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
-packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1967	copy apple	partial-mismatch	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
-packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1979	cut non apple	partial-mismatch	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
-packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1995	cut apple	partial-mismatch	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
-packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2008	paste non apple	partial-mismatch	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
-packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2022	paste apple	partial-mismatch	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1753	word modifier + arrowLeft	paired-match	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1768	word modifier + arrowRight	paired-match	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1783	line modifier + arrowLeft	paired-match	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1798	line modifier + arrowRight	paired-match	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1818	word modifier + arrow key movement	paired-match	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1859	line modifier + arrow key movement	paired-match	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1904	vertical movement outside of selection	paired-match	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1927	select all non apple	paired-match	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1941	select all apple	paired-match	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1952	copy non apple	paired-match	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1967	copy apple	paired-match	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1979	cut non apple	paired-match	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1995	cut apple	paired-match	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2008	paste non apple	paired-match	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2022	paste apple	paired-match	upstream-editable-arrow-movement.md#keyboard-shortcuts-owned-by-the-browser
 packages/flutter/test/services/restoration_test.dart	24	root bucket retrieval	paired-match	upstream-restoration-root-channel.md#root-retrieval-and-replacement
 packages/flutter/test/services/restoration_test.dart	78	root bucket received from engine before retrieval	paired-match	upstream-restoration-root-channel.md#engine-push-and-disabled-restoration
 packages/flutter/test/services/restoration_test.dart	100	root bucket received while engine retrieval is pending	paired-match	upstream-restoration-root-channel.md#engine-push-and-disabled-restoration

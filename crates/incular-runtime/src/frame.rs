@@ -5467,24 +5467,18 @@ impl Runtime {
         if !event.state.is_down() {
             return false;
         }
-        let browser_owns_character_arrow = self.browser_text_input
+        let browser_owns_editing_chord = self.browser_text_input
             && self.focused.is_some_and(|id| self.tree.is_text_field(id))
-            && matches!(
-                event.key,
-                incular_core::KeyboardKey::Named(
-                    incular_core::NamedKey::ArrowLeft | incular_core::NamedKey::ArrowRight
-                )
-            )
-            && !event.modifiers.ctrl()
-            && !event.modifiers.alt()
-            && !event.modifiers.shift()
-            && !event.modifiers.meta();
-        // The Flutter compatibility ingress simulates the framework key,
-        // not browser editing, so it leaves this selection to the host.
-        // Incular's browser host hands the real arrow to its retained
-        // editor via the portable ingress. That still moves the caret,
-        // but must not dispatch the browser-owned default app action.
-        if browser_owns_character_arrow && !matches!(message_source, KeyMessageSource::Portable) {
+            && crate::text_shortcuts::delegates_to_web_editor(
+                self.text_shortcut_platform,
+                &event,
+                lock_modes,
+            );
+        // Compatibility packets simulate the framework key, not the
+        // browser's edit. The shipped host submits the corresponding
+        // portable keys to the retained editor to keep actual editing,
+        // without routing a browser-owned chord to a default app action.
+        if browser_owns_editing_chord && !matches!(message_source, KeyMessageSource::Portable) {
             return false;
         }
         // Flutter's editor-local disabling shortcut forwards the key to
@@ -5583,7 +5577,7 @@ impl Runtime {
         if let Some(focused) = self.focused
             && let Some(intent) = intent
         {
-            if !browser_owns_character_arrow {
+            if !browser_owns_editing_chord {
                 match self.override_default_text_action(focused, intent) {
                     KeyEventResult::Handled => {
                         self.frame_requested = true;

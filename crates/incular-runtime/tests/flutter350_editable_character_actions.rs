@@ -3,7 +3,8 @@ use std::{cell::Cell, rc::Rc};
 use incular_config::{Constraints, TargetPlatform, TextDirection};
 use incular_core::{Code, KeyState, KeyboardEvent, KeyboardKey, Modifiers, NamedKey, Size};
 use incular_runtime::{
-    FlutterEngineKeyData, FlutterEngineKeyEvent, FlutterKeyTransit, Runtime, TextShortcutPlatform,
+    FlutterEngineKeyData, FlutterEngineKeyEvent, FlutterKeyTransit, KeyMessage, Runtime,
+    TextShortcutPlatform,
 };
 use incular_text::{TextAffinity, TextAlign, TextEditingController, TextSelection};
 use incular_widgets::{
@@ -279,6 +280,68 @@ fn the_browser_still_honors_a_shortcut_explicitly_bound_in_the_widget_tree() {
     );
     assert_eq!(calls.get(), 1);
     assert_eq!(text.selection(), TextSelection::collapsed(0));
+}
+
+#[test]
+fn browser_ownership_uses_logical_keys_and_does_not_swallow_shift_arrows() {
+    let text = TextEditingController::with_text("test\ntest");
+    let mut runtime = mount(editor(&text).into());
+    runtime.set_browser_text_input(true);
+    let send_compat = |runtime: &mut Runtime, key: KeyboardKey, code: Code, modifiers| {
+        let handled = runtime.dispatch_key_message(KeyMessage::Typed(KeyboardEvent {
+            modifiers,
+            ..KeyboardEvent::key_down(key.clone(), code)
+        }));
+        let _ = runtime.dispatch_key_message(KeyMessage::Typed(KeyboardEvent {
+            modifiers,
+            ..KeyboardEvent::key_up(key, code)
+        }));
+        frame(runtime);
+        handled
+    };
+    assert!(!send_compat(
+        &mut runtime,
+        KeyboardKey::Named(NamedKey::ArrowRight),
+        Code::KeyQ,
+        Modifiers::empty()
+    ));
+    assert_eq!(text.selection(), TextSelection::collapsed(0));
+    assert!(send_compat(
+        &mut runtime,
+        KeyboardKey::Named(NamedKey::ArrowRight),
+        Code::ArrowRight,
+        Modifiers::SHIFT
+    ));
+    assert_eq!(text.selection(), TextSelection::new(0, 1));
+    assert!(!send_compat(
+        &mut runtime,
+        KeyboardKey::Named(NamedKey::Backspace),
+        Code::Backspace,
+        Modifiers::empty()
+    ));
+    assert_eq!(text.text(), "test\ntest");
+    assert_eq!(text.selection(), TextSelection::new(0, 1));
+    send(
+        &mut runtime,
+        Code::Backspace,
+        KeyboardKey::Named(NamedKey::Backspace),
+        false,
+    );
+    assert_eq!(text.text(), "est\ntest");
+    runtime.set_clipboard_text("clipboard");
+    assert!(!send_compat(
+        &mut runtime,
+        KeyboardKey::Named(NamedKey::Insert),
+        Code::Insert,
+        Modifiers::SHIFT,
+    ));
+    assert!(!send_compat(
+        &mut runtime,
+        KeyboardKey::Character("z".into()),
+        Code::KeyZ,
+        Modifiers::CONTROL,
+    ));
+    assert_eq!(text.text(), "est\ntest");
 }
 
 #[test]

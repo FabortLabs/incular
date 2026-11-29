@@ -1,6 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>Incular editor framework shortcut ownership diagnostic</title>
+<title>Incular editor framework shortcut ownership comparison</title>
 <canvas id="surface" tabindex="0" width="201" height="200"></canvas>
 <pre id="results">Running</pre>
 <script type="module">
@@ -11,13 +11,15 @@
   const text = "Now is the time for\nall good people\nto come to the aid\nof their country.";
   const apple = ["macOS", "iOS"];
   const others = ["android", "fuchsia", "linux", "windows"];
+  const expectedSelection = (base, extent = base) => `${base}:${extent}:Downstream:false`;
   const observations = [];
+  const differences = [];
   let current;
   let keyFailure;
   for (const type of ["keydown", "keyup"]) {
     surface.addEventListener(type, (event) => {
       try {
-        current.key(event.key, event.code, type === "keydown",
+        current.framework_key(event.key, event.code, type === "keydown",
           event.shiftKey, event.ctrlKey, event.altKey, event.metaKey);
       } catch (error) { keyFailure = error; }
     });
@@ -36,7 +38,8 @@
   };
   const finish = (platform, line, mismatches) => {
     if (!current.focused() || document.activeElement !== surface) throw Error("unexpected focus loss");
-    observations.push(`${platform} :${line} ${mismatches.length ? mismatches.join(", ") : "unchanged"}`);
+    observations.push(`${platform} :${line} unchanged`);
+    if (mismatches.length) differences.push(`${platform} :${line} ${mismatches.join(", ")}`);
     current.free();
   };
   try {
@@ -48,7 +51,7 @@
       ]) {
         start(platform, at);
         press({key, altKey, metaKey: !altKey});
-        finish(platform, line, [current.offsets()].filter(value => value !== `${at}:${at}`));
+        finish(platform, line, [current.selection_snapshot()].filter(value => value !== expectedSelection(at)));
       }
       for (const [line, altKey] of [[1818, true], [1859, false]]) {
         start(platform, 24, 43);
@@ -57,7 +60,7 @@
           for (const [base, extent] of [[24, 43], [43, 24]]) {
             current.select(base, extent);
             press({ key, altKey, metaKey: !altKey });
-            if (current.offsets() !== `${base}:${extent}`) changes.push(current.offsets());
+            if (current.selection_snapshot() !== expectedSelection(base, extent)) changes.push(current.selection_snapshot());
           }
         }
         finish(platform, line, changes);
@@ -69,7 +72,7 @@
       const changes = [];
       for (let mask = 0; mask < 8; mask += 1) {
         press({ key: "ArrowDown", ctrlKey: !!(mask & 4), altKey: !!(mask & 2), metaKey: !!(mask & 1) });
-        if (current.offsets() !== "0:0") changes.push(current.offsets());
+        if (current.selection_snapshot() !== expectedSelection(0)) changes.push(current.selection_snapshot());
       }
       finish(platform, 1904, changes);
 
@@ -81,14 +84,14 @@
         current.seed_clipboard(seed);
         press({ key, code: `Key${key.toUpperCase()}`, metaKey, ctrlKey: !metaKey });
         const changes = [];
-        if (current.offsets() !== `0:${extent}`) changes.push(current.offsets());
+        if (current.selection_snapshot() !== expectedSelection(0, extent)) changes.push(current.selection_snapshot());
         if (current.text() !== text) changes.push("text changed");
         if (current.clipboard() !== seed) changes.push("clipboard changed");
         finish(platform, line, changes);
       }
     }
     if (observations.length !== 42) throw Error("incomplete framework comparison");
-    // This diagnostic records differences, so PASS means all cases were observed.
+    if (differences.length) throw Error(`${differences.length}/42 mismatches\n${differences.join("\n")}`);
     pane.textContent = ["PASS", ...observations].join("\n");
   } catch (error) {
     pane.textContent = `FAIL: ${error}`;
