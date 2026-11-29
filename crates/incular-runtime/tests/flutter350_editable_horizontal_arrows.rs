@@ -30,15 +30,19 @@ fn upstream(offset: i64) -> FlutterTextSelection {
 }
 
 fn original_style() -> TextStyle {
-    static REGISTERED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    thread_local! {
+        static REGISTERED: std::cell::OnceCell<bool> = const { std::cell::OnceCell::new() };
+    }
     const FAMILY: &str = "Pinned FlutterTest for horizontal arrows";
     let style = TextStyle::new().font_size(10.);
-    if *REGISTERED.get_or_init(|| {
-        let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-            return false;
-        };
-        incular_text::register_application_font_as(FAMILY, std::fs::read(path).unwrap());
-        true
+    if REGISTERED.with(|registered| {
+        *registered.get_or_init(|| {
+            let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+                return false;
+            };
+            incular_text::register_application_font_as(FAMILY, std::fs::read(path).unwrap());
+            true
+        })
     }) {
         style.font_family(FAMILY)
     } else {
@@ -66,7 +70,9 @@ fn mount(
 }
 
 fn render(runtime: &mut Runtime) {
-    runtime.run_frame(Constraints::tight(Size::new(201., 200.))).unwrap();
+    runtime
+        .run_frame(Constraints::tight(Size::new(201., 200.)))
+        .unwrap();
 }
 
 fn arrow(runtime: &mut Runtime, right: bool, modifiers: Modifiers) {

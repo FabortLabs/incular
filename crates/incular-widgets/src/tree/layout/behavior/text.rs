@@ -567,6 +567,21 @@ impl WidgetTree {
                 let (revision, visual_revision) = controller.revisions();
                 {
                     let state = self.text_field_state_live_mut(id);
+                    if state.vertical_caret_run.is_some() {
+                        let same_whole = match (&state.text.layout, &layout) {
+                            (Some(current), Some(next)) => std::sync::Arc::ptr_eq(current, next),
+                            (None, None) => true,
+                            _ => false,
+                        };
+                        let same_document = match (&state.document, &document) {
+                            (Some(current), Some(next)) => std::sync::Arc::ptr_eq(current, next),
+                            (None, None) => true,
+                            _ => false,
+                        };
+                        if !same_whole || !same_document {
+                            state.vertical_caret_run = None;
+                        }
+                    }
                     state.text.layout = layout;
                     state.document = document;
                     state.content_revision = revision;

@@ -5325,3 +5325,12 @@ packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1576	line modifi
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1591	line modifier + arrowRight	paired-match	upstream-editable-arrow-movement.md#horizontal-arrows-and-modifiers
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1612	word modifier + arrow key movement	paired-match	upstream-editable-arrow-movement.md#horizontal-arrows-and-modifiers
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1677	line modifier + arrow key movement	paired-match	upstream-editable-arrow-movement.md#horizontal-arrows-and-modifiers
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1224	at start	paired-match	upstream-editable-arrow-movement.md#vertical-arrows-and-page-movement
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1259	at end	paired-match	upstream-editable-arrow-movement.md#vertical-arrows-and-page-movement
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1288	run	paired-match	upstream-editable-arrow-movement.md#vertical-arrows-and-page-movement
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1368	run in a single line field that is not left aligned	paired-match	upstream-editable-arrow-movement.md#vertical-arrows-and-page-movement
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1397	run with page down/up	paired-match	upstream-editable-arrow-movement.md#vertical-arrows-and-page-movement
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1438	run can be interrupted by layout changes	paired-match	upstream-editable-arrow-movement.md#vertical-arrows-and-page-movement
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1461	run can be interrupted by selection changes	paired-match	upstream-editable-arrow-movement.md#vertical-arrows-and-page-movement
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1491	long run with fractional text height	paired-match	upstream-editable-arrow-movement.md#vertical-arrows-and-page-movement
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1520	does not create invalid selection	paired-match	upstream-editable-arrow-movement.md#vertical-arrows-and-page-movement

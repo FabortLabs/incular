@@ -620,6 +620,7 @@ struct ControllerState {
     next_listener: usize,
     content_revision: u64,
     visual_revision: u64,
+    editing_revision: u64,
     caret_reset: Option<Instant>,
     preferred_caret_x: Option<f32>,
     caret_affinity: TextAffinity,
@@ -818,6 +819,10 @@ impl TextEditingController {
             state.preedit_selection = None;
             state.caret_reset = None;
             state.preferred_caret_x = None;
+            state.editing_revision = state
+                .editing_revision
+                .checked_add(1)
+                .expect("editing revision exhausted");
             state.caret_affinity = restored.affinity;
             state.selection_is_directional = restored.is_directional;
         }
@@ -1513,6 +1518,13 @@ impl TextEditingController {
         (state.content_revision, state.visual_revision)
     }
 
+    /// Committed editing and selection changes, independent of cursor blink.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn editing_revision(&self) -> u64 {
+        self.inner.borrow().editing_revision
+    }
+
     /// Restoration baseline generation; history rebaselines when observed.
     #[doc(hidden)]
     #[must_use]
@@ -1809,6 +1821,10 @@ impl TextEditingController {
             state.preedit = None;
             state.preedit_selection = None;
             state.preferred_caret_x = None;
+            state.editing_revision = state
+                .editing_revision
+                .checked_add(1)
+                .expect("editing revision exhausted");
             state
                 .listeners
                 .iter()
@@ -1989,6 +2005,10 @@ impl TextEditingController {
             state.preedit = None;
             state.preedit_selection = None;
             state.preferred_caret_x = None;
+            state.editing_revision = state
+                .editing_revision
+                .checked_add(1)
+                .expect("editing revision exhausted");
             let listeners = state
                 .listeners
                 .iter()

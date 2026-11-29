@@ -905,7 +905,7 @@ impl Runtime {
             ExtendVerticallyToAdjacentLine { forward, collapse } => {
                 if !self
                     .tree
-                    .text_field_move_vertical(field, forward, !collapse)
+                    .text_field_move_vertical_shortcut(field, forward, false, !collapse)
                 {
                     // No adjacent line (a single-line field, or the first or
                     // last line): the caret goes to the document edge.
@@ -914,10 +914,9 @@ impl Runtime {
                 true
             }
             ExtendVerticallyToAdjacentPage { forward, collapse } => {
-                let lines = self.tree.text_field_page_lines(field);
                 if !self
                     .tree
-                    .text_field_move_lines(field, forward, lines, !collapse)
+                    .text_field_move_vertical_shortcut(field, forward, true, !collapse)
                 {
                     controller.move_cursor(if forward { text.len() } else { 0 }, !collapse);
                 }

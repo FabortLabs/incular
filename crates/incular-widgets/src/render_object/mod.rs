@@ -234,6 +234,15 @@ pub(crate) struct HandwritingGeometry {
     pub(crate) rects: Rc<[incular_platform::FlutterSelectionRect]>,
 }
 
+/// Vertical caret movement remembers its visual line and column even
+/// when the selected caret falls back to a document edge.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct VerticalCaretRun {
+    pub(crate) selection_revision: u64,
+    pub(crate) line: usize,
+    pub(crate) x: f32,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RenderTextFieldState {
     pub(crate) text: RenderTextState,
@@ -242,6 +251,7 @@ pub(crate) struct RenderTextFieldState {
     pub(crate) document: Option<Arc<TextDocumentLayout>>,
     pub(crate) content_revision: u64,
     pub(crate) visual_revision: u64,
+    pub(crate) vertical_caret_run: Option<VerticalCaretRun>,
     pub(crate) scroll_x: f32,
     /// Revision of the optional isolated clip inside the editor picture.
     pub(crate) clip_picture_generation: u64,

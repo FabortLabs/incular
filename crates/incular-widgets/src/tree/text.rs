@@ -2,14 +2,20 @@
 
 use super::*;
 use super::selection_order::{ScreenSelectable, sort_in_screen_order};
-use crate::render_object::FieldLayout;
+use crate::render_object::{FieldLayout, VerticalCaretRun};
 use crate::selection::{
     SelectedContentRange, SelectionGeometry, SelectionHandleType, SelectionPoint, SelectionStatus,
     TextSelectionPoint,
 };
 use incular_rendering::{SelectionResult, SelectionUtils};
-use std::borrow::Cow;
 use incular_text::{LineBoundary, TextGeometry};
+use std::borrow::Cow;
+
+#[derive(Clone, Copy)]
+enum VerticalStep {
+    Lines(usize),
+    Page,
+}
 
 type SelectionProxyRange = (ElementId, std::ops::Range<usize>);
 
@@ -724,9 +730,8 @@ impl WidgetTree {
         self.text_field_move_lines(id, down, 1, extend)
     }
 
-    /// The number of lines `VerticalCaretMovementRun.moveByOffset` steps for a
-    /// page: it keeps moving until the caret baseline has travelled the
-    /// editable's height.
+    /// Estimates how many average-height lines fit in a page. The keyboard
+    /// page action uses the actual distance between laid-out baselines.
     #[must_use]
     pub fn text_field_page_lines(&self, id: ElementId) -> usize {
         let Some(node) = self
@@ -745,9 +750,9 @@ impl WidgetTree {
         ((node.size.height / line_height).ceil() as usize).max(1)
     }
 
-    /// Moves the caret `lines` lines up or down, keeping the preferred caret
-    /// x, clamped to the first/last line (`moveByOffset` stops where the
-    /// layout ends). Returns whether the caret moved to another line.
+    /// Moves the caret `lines` lines up or down, keeping the preferred
+    /// column and clamping to the first/last line. Returns false when
+    /// there is no adjacent line.
     pub fn text_field_move_lines(
         &mut self,
         id: ElementId,
@@ -755,51 +760,108 @@ impl WidgetTree {
         lines: usize,
         extend: bool,
     ) -> bool {
+        self.move_text_field_vertically(id, down, VerticalStep::Lines(lines), extend, false)
+    }
+
+    /// Moves within a laid-out editor or falls back to its document edge
+    /// without losing the visual line and column of the current run.
+    #[doc(hidden)]
+    pub fn text_field_move_vertical_shortcut(
+        &mut self,
+        id: ElementId,
+        down: bool,
+        page: bool,
+        extend: bool,
+    ) -> bool {
+        let step = if page {
+            VerticalStep::Page
+        } else {
+            VerticalStep::Lines(1)
+        };
+        self.move_text_field_vertically(id, down, step, extend, true)
+    }
+
+    fn move_text_field_vertically(
+        &mut self,
+        id: ElementId,
+        down: bool,
+        step: VerticalStep,
+        extend: bool,
+        document_edge: bool,
+    ) -> bool {
         let Some(render) = self.render_id(id) else {
             return false;
         };
         let Some(node) = self.renders.get(render.0) else {
             return false;
         };
-        let (RenderKind::TextField(field), Some(layout)) =
-            (node.object.kind(), node.field_layout())
-        else {
+        let (RenderKind::TextField(field), Some(layout), Some(state)) = (
+            node.object.kind(),
+            node.field_layout(),
+            node.text_field_state(),
+        ) else {
             return false;
         };
-        let (controller, multiline) = (&field.controller, field.multiline);
-        if !multiline {
+        if !field.multiline || layout.line_count() == 0 {
             return false;
         }
+        let controller = field.controller.clone();
+        let revision = controller.editing_revision();
         let selection = controller.selection();
-        let affinity = selection.extent_affinity(controller.caret_affinity());
-        let current = text_field_display_offset(
-            controller,
-            selection.extent,
-            field.obscure_text.then_some(field.obscuring_character),
-        );
-        let line = line_for_caret(&layout, current, affinity);
-        let last = layout.line_count().saturating_sub(1);
-        let target_line = if down {
-            line.saturating_add(lines).min(last)
+        let mask = field.obscure_text.then_some(field.obscuring_character);
+        let (line, x) = if let Some(run) = state
+            .vertical_caret_run
+            .filter(|run| run.selection_revision == revision)
+        {
+            (run.line, run.x)
         } else {
-            line.saturating_sub(lines)
+            let affinity = selection.extent_affinity(controller.caret_affinity());
+            let display = text_field_display_offset(&controller, selection.extent, mask);
+            let line = line_for_caret(&layout, display, affinity);
+            let x = line_caret_x_for_affinity(&layout, line, display, affinity);
+            (line, editable_caret_x(field, node.size.width, x))
         };
-        if target_line == line || layout.get_line(target_line).is_none() {
-            return false;
-        }
-        let x = controller.preferred_caret_x().unwrap_or_else(|| {
-            let x = line_caret_x_for_affinity(&layout, line, current, affinity);
-            editable_caret_x(field, node.size.width, x)
-        });
-        let (target, affinity) = caret_for_line_position(&layout, target_line, x);
-        let target = text_field_source_offset(
-            controller,
-            target,
-            affinity,
-            field.obscure_text.then_some(field.obscuring_character),
-        );
+        let last = layout.line_count() - 1;
+        let target_line = match step {
+            VerticalStep::Lines(lines) if down => line.saturating_add(lines).min(last),
+            VerticalStep::Lines(lines) => line.saturating_sub(lines),
+            VerticalStep::Page => vertical_page_target(&layout, line, node.size.height, down),
+        };
+        let (target, affinity) = if target_line == line {
+            if !document_edge {
+                return false;
+            }
+            let edge = if down {
+                controller.with_value(|value| value.text.len())
+            } else {
+                0
+            };
+            (edge, incular_text::TextAffinity::Downstream)
+        } else {
+            let (display, affinity) = caret_for_line_position(&layout, target_line, x);
+            (
+                text_field_source_offset(&controller, display, affinity, mask),
+                affinity,
+            )
+        };
         controller.move_cursor_with_affinity(target, affinity, extend);
-        controller.set_preferred_caret_x(x);
+        let proposed = if extend {
+            TextSelection::new(selection.base, target)
+        } else {
+            TextSelection::collapsed(target)
+        };
+        let run = (controller.selection() == proposed).then(|| VerticalCaretRun {
+            selection_revision: controller.editing_revision(),
+            line: target_line,
+            x,
+        });
+        if let Some(state) = self
+            .renders
+            .get_mut(render.0)
+            .and_then(|node| node.text_field_state_mut())
+        {
+            state.vertical_caret_run = run;
+        }
         self.mark_render_paint(render);
         true
     }
@@ -4995,6 +5057,45 @@ pub(super) fn caret_for_line_x(line: incular_text::TextLineRef<'_>, x: f32) -> u
     }
     best.max(line.start())
 }
+/// Flutter page movement steps until the traveled distance first reaches
+/// the viewport height, or until it reaches the first/last laid-out line.
+fn vertical_page_target(layout: &dyn TextGeometry, line: usize, height: f32, down: bool) -> usize {
+    if height <= 0.0 {
+        return line;
+    }
+    let start = layout.line(line).baseline();
+    let last = layout.line_count() - 1;
+    // Baselines are accumulated in f32 by the retained shaper. Avoid
+    // stepping one extra line when a mathematically exact page boundary
+    // rounded by a few representable values.
+    let roundoff = f32::EPSILON * 4. * start.abs().max(height);
+    if down {
+        let target = start + height;
+        let (mut low, mut high) = (line + 1, last + 1);
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if layout.line(mid).baseline() < target - roundoff {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        low.min(last)
+    } else {
+        let target = start - height;
+        let (mut low, mut high) = (0, line);
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if layout.line(mid).baseline() <= target + roundoff {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        low.saturating_sub(1)
+    }
+}
+
 pub(super) fn caret_for_line_position(
     layout: &dyn TextGeometry,
     line: usize,
