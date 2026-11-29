@@ -5553,3 +5553,7 @@ packages/flutter/test/widgets/sliver_tree_test.dart	338	TreeSliverIndentationTyp
 packages/flutter/test/widgets/sliver_tree_test.dart	134	Can set controller on TreeSliver	paired-match	upstream-widget-tree-sliver-controller.md#controller-lookup-and-custom-toggle-targets
 packages/flutter/test/widgets/sliver_tree_test.dart	162	Can get default controller on TreeSliver	paired-match	upstream-widget-tree-sliver-controller.md#controller-lookup-and-custom-toggle-targets
 packages/flutter/test/widgets/sliver_tree_test.dart	349	.toggleNodeWith, onNodeToggle	paired-match	upstream-widget-tree-sliver-controller.md#controller-lookup-and-custom-toggle-targets
+packages/flutter/test/widgets/sliver_tree_test.dart	467	AnimationStyle is piped through to node builder	paired-match	upstream-widget-tree-sliver-controller.md#animation-style-placement-and-edge-clipping
+packages/flutter/test/widgets/sliver_tree_test.dart	936	The child node positions of TreeSliver are correct.	paired-match	upstream-widget-tree-sliver-controller.md#animation-style-placement-and-edge-clipping
+packages/flutter/test/widgets/sliver_tree_test.dart	1079	first node (index 0) clips at its trailing edge	paired-match	upstream-widget-tree-sliver-controller.md#animation-style-placement-and-edge-clipping
+packages/flutter/test/widgets/sliver_tree_test.dart	1097	non-first node (index 1) clips at its trailing edge	paired-match	upstream-widget-tree-sliver-controller.md#animation-style-placement-and-edge-clipping

@@ -11,3 +11,9 @@ All 17 focused native tree tests passed. The two authored Flutter callback/clip 
 ## Controller lookup and custom toggle targets
 
 The pinned supplied/default controller lookup and `.toggleNodeWith, onNodeToggle` registrations passed. Native mounted row builders now find the nearest typed TreeSliver controller, including the stable owner provided by the caller. Stock and custom rows use the same inherited controller to toggle a node. Native pointer events first collapse the original expanded branch via the stock disclosure arrow, then update that same retained tree to use a whole-row target. The branch stays collapsed through the change. Tapping the text expands it and fires exactly one callback for the same node. All 22 focused native runtime and widget checks passed.
+
+## Animation style, placement, and edge clipping
+
+TreeSliver now passes its actual toggle style to custom builders and applies the configured curve and duration to both the branch animation and stock disclosure rotation. The pinned style registration compared linear/150 ms, disabled animation, and ease-in/200 ms. A separate authored reference and native check agree on the intermediate row positions of a 500 ms bounce-in collapse at 200 and 400 ms, and eviction after it finishes.
+
+Three more exact registrations verify the 20×20 offset of a nested row and that one-second animations beginning on the first and second root clip at y=40 and y=80, never y=0. The native comparisons sample a real mounted stock sliver's retained clip commands at 500 ms. Stock and custom pointer routes were independently rechecked. All 27 targeted native tests passed; the broader animated originals in rendering remain partial.

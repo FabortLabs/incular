@@ -3,6 +3,7 @@ use crate::scrolling::{
     sliver_clip::{SliverClipPlacement, next_sliver_clip_key},
     sliver_layer::SliverLayerPlacement,
 };
+use incular_animation::{AnimationStyle, Curve};
 use incular_core::Rect;
 
 const DEFAULT_TREE_ROW_EXTENT: f32 = 40.0;
@@ -133,6 +134,7 @@ impl TreeSliverIndentation {
 
 struct TreeAnimationState {
     controller: AnimationController,
+    curve: Curve,
     expanding: bool,
     clip_key: u64,
 }
@@ -156,7 +158,7 @@ struct TreeAnimationSnapshot {
 
 struct TreeState<T> {
     roots: Vec<TreeSliverNode<T>>,
-    duration: Duration,
+    toggle_animation_style: AnimationStyle,
     active: Vec<TreeActiveRow>,
     animations: HashMap<TreeSliverNodeId, TreeAnimationState>,
     revision: u64,
@@ -164,14 +166,17 @@ struct TreeState<T> {
 }
 
 type TreeToggleCallback = Rc<dyn Fn(TreeSliverNodeId)>;
-type TreeRowBuilder<T> = Rc<dyn Fn(&TreeSliverNode<T>, TreeRowAnimation) -> Widget>;
+type TreeRowBuilder<T> =
+    Rc<dyn Fn(&TreeSliverNode<T>, TreeRowAnimation, &AnimationStyle) -> Widget>;
 type TreeRowExtentBuilder<T> = Rc<dyn Fn(&TreeSliverNode<T>) -> f32>;
 
 impl<T> TreeState<T> {
-    fn new(roots: Vec<TreeSliverNode<T>>, duration: Duration) -> Self {
+    fn new(roots: Vec<TreeSliverNode<T>>) -> Self {
         let mut state = Self {
             roots,
-            duration,
+            toggle_animation_style: AnimationStyle::new()
+                .curve(Curve::Linear)
+                .duration(DEFAULT_TREE_ANIMATION_DURATION),
             active: Vec::new(),
             animations: HashMap::new(),
             revision: 1,
@@ -217,19 +222,30 @@ impl<T> TreeState<T> {
         if let Some(node) = self.find_node_mut(id) {
             node.expanded = expanded;
         }
-        if self.duration.is_zero() {
+        let duration = self
+            .toggle_animation_style
+            .duration
+            .unwrap_or(DEFAULT_TREE_ANIMATION_DURATION);
+        if duration.is_zero() {
             self.animations.remove(&id);
         } else {
+            let curve = self
+                .toggle_animation_style
+                .curve
+                .clone()
+                .unwrap_or_default();
             let animation = self.animations.entry(id).or_insert_with(|| {
-                let controller = AnimationController::new(self.duration);
+                let controller = AnimationController::new(duration);
                 controller.set_value(if expanded { 0.0 } else { 1.0 });
                 TreeAnimationState {
                     controller,
+                    curve: Curve::Linear,
                     expanding: expanded,
                     clip_key: next_sliver_clip_key(),
                 }
             });
             animation.expanding = expanded;
+            animation.curve = curve;
             if let Some(value) = current_value {
                 animation.controller.set_value(value);
             }
@@ -280,7 +296,9 @@ impl<T> TreeState<T> {
                     parent_id: *parent_id,
                     parent_position: None,
                     clip_key: animation.clip_key,
-                    value: animation.controller.value().clamp(0.0, 1.0),
+                    value: animation
+                        .curve
+                        .transform(animation.controller.value().clamp(0.0, 1.0)),
                     expanding: animation.expanding,
                     direct_child_ids: node.children.iter().map(|child| child.id).collect(),
                 })
@@ -616,16 +634,20 @@ impl<T: 'static> TreeSliver<T> {
         W: Into<Widget> + 'static,
         F: Fn(&TreeSliverNode<T>, TreeRowAnimation) -> W + 'static,
     {
-        let state = Rc::new(RefCell::new(TreeState::new(
+        Self::from_style_builder(
             roots,
-            DEFAULT_TREE_ANIMATION_DURATION,
-        )));
+            Rc::new(move |node, animation, _| builder(node, animation).into()),
+        )
+    }
+
+    fn from_style_builder(roots: Vec<TreeSliverNode<T>>, builder: TreeRowBuilder<T>) -> Self {
+        let state = Rc::new(RefCell::new(TreeState::new(roots)));
         let controller = TreeSliverController::new();
         controller.attach(state.clone());
         Self {
             state,
             controller,
-            builder: Rc::new(move |node, animation| builder(node, animation).into()),
+            builder,
             row_extent_builder: None,
             fixed_extent: DEFAULT_TREE_ROW_EXTENT,
             indentation: TreeSliverIndentation::default(),
@@ -649,12 +671,23 @@ impl<T: 'static> TreeSliver<T> {
 
     /// Replaces the row presentation without replacing the tree model.
     #[must_use]
-    pub fn with_row_builder<W, F>(mut self, builder: F) -> Self
+    pub fn with_row_builder<W, F>(self, builder: F) -> Self
     where
         W: Into<Widget> + 'static,
         F: Fn(&TreeSliverNode<T>, TreeRowAnimation) -> W + 'static,
     {
-        self.builder = Rc::new(move |node, animation| builder(node, animation).into());
+        self.with_styled_row_builder(move |node, animation, _| builder(node, animation))
+    }
+
+    /// Replaces the row builder and supplies the actual toggle style to it.
+    #[must_use]
+    pub fn with_styled_row_builder<W, F>(mut self, builder: F) -> Self
+    where
+        W: Into<Widget> + 'static,
+        F: Fn(&TreeSliverNode<T>, TreeRowAnimation, &AnimationStyle) -> W + 'static,
+    {
+        self.builder =
+            Rc::new(move |node, animation, style| builder(node, animation, style).into());
         self
     }
 
@@ -704,7 +737,15 @@ impl<T: 'static> TreeSliver<T> {
 
     #[must_use]
     pub fn duration(self, duration: Duration) -> Self {
-        self.state.borrow_mut().duration = duration;
+        self.state.borrow_mut().toggle_animation_style.duration = Some(duration);
+        self
+    }
+
+    /// Controls both the branch transition and the stock disclosure rotation.
+    /// Unset curve/duration fields use Flutter's linear, 150 ms defaults.
+    #[must_use]
+    pub fn toggle_animation_style(self, style: AnimationStyle) -> Self {
+        self.state.borrow_mut().toggle_animation_style = style;
         self
     }
 
@@ -765,15 +806,12 @@ impl<T: std::fmt::Display + 'static> TreeSliver<T> {
     /// same leading space and displays its node's formatted content.
     #[must_use]
     pub fn from_nodes(roots: Vec<TreeSliverNode<T>>) -> Self {
-        let controller = TreeSliverController::new();
-        Self::new(roots, {
-            let controller = controller.clone();
-            move |node, _| {
+        Self::from_style_builder(
+            roots,
+            Rc::new(|node, _, style| {
                 let mut leading = SizedBox::square(30.);
                 if !node.children().is_empty() {
-                    let duration = controller
-                        .with_state(|state| state.duration)
-                        .unwrap_or(DEFAULT_TREE_ANIMATION_DURATION);
+                    let duration = style.duration.unwrap_or(DEFAULT_TREE_ANIMATION_DURATION);
                     let symbol = crate::RichText::new(
                         crate::TextSpan::new("►").style(crate::TextStyle::new().font_size(14.)),
                     );
@@ -781,7 +819,8 @@ impl<T: std::fmt::Display + 'static> TreeSliver<T> {
                         if node.is_expanded() { 0.25 } else { 0. },
                         duration,
                         crate::ExcludeSemantics::new(symbol),
-                    );
+                    )
+                    .curve(style.curve.clone().unwrap_or_default());
                     leading = leading.child(crate::Center::new(Self::wrap_child_to_toggle_node(
                         node.id(),
                         arrow,
@@ -794,10 +833,9 @@ impl<T: std::fmt::Display + 'static> TreeSliver<T> {
                     label.into(),
                 ])
                 .cross_axis_alignment(incular_config::CrossAxisAlignment::Center);
-                crate::Padding::all(8., row)
-            }
-        })
-        .with_controller(controller)
+                crate::Padding::all(8., row).into()
+            }),
+        )
     }
 }
 
@@ -1048,7 +1086,7 @@ impl<T: 'static> RenderSliver for TreeRenderSliver<T> {
                 Some(logical_index)
             };
             let cross_offset = row.depth as f32 * self.indentation;
-            let row_widget = (self.builder)(node, animation);
+            let row_widget = (self.builder)(node, animation, &state.toggle_animation_style);
             let mut widget =
                 Widget::shared_environment_scope(self.controller_scope.clone(), row_widget);
             while clips
