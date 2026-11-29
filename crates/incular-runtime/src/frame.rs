@@ -4014,6 +4014,30 @@ impl Runtime {
             }
             return;
         }
+        let in_next_focus_chain = |owner| {
+            next.is_some_and(|leaf| {
+                self.tree
+                    .mounted_focus_ancestors(leaf)
+                    .any(|ancestor| ancestor == owner)
+            })
+        };
+        let detach_browser_selection = self
+            .browser_selection_region
+            .is_some_and(|owner| !in_next_focus_chain(owner));
+        // Flutter clears a blurred selection only while the app is running.
+        // Native menu ownership, on the other hand, always ends at blur.
+        let blurred_regions: Vec<_> = if self.lifecycle == ApplicationLifecycle::Active {
+            self.focused
+                .into_iter()
+                .flat_map(|leaf| self.tree.mounted_focus_ancestors(leaf))
+                .filter(|&owner| {
+                    self.tree.selectable_keyboard_region(owner) == Some(owner)
+                        && !in_next_focus_chain(owner)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         if let Some(region) = self.active_selectable_handles
             && next.and_then(|target| self.tree.selectable_keyboard_region(target)) != Some(region)
         {
@@ -4081,7 +4105,13 @@ impl Runtime {
         self.focused_selection_overlay_ready.set(false);
         self.primary_focus_node = next_node;
         let focus_policy = self.sync_focused_selection_lease();
+        if detach_browser_selection {
+            self.clear_browser_selection_projection();
+        }
         self.tree.sync_hosted_focus_chain(next);
+        for region in blurred_regions {
+            self.clear_selectable_region_selection(region);
+        }
         if let Some(current) = next {
             let adjusted_selection = self.tree.text_controller(current)
                 .is_some_and(|controller| controller.selection_if_set().is_none())

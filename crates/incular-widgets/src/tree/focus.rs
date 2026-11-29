@@ -482,6 +482,18 @@ impl WidgetTree {
         self.resolved_focus_parents.get(&element).copied().or_else(|| self.parent(element))
     }
 
+    /// Walks the effective focus ancestry, including the leaf. Explicit
+    /// focus parents may differ from the widget's visual ancestors.
+    #[doc(hidden)]
+    pub fn mounted_focus_ancestors(
+        &self,
+        leaf: ElementId,
+    ) -> impl Iterator<Item = ElementId> + '_ {
+        std::iter::successors(self.element_exists(leaf).then_some(leaf), move |element| {
+            self.mounted_focus_parent(*element)
+        })
+    }
+
     pub(crate) fn custom_focus_policy_of(
         &self,
         element: ElementId,

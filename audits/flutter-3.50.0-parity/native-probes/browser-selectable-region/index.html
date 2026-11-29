@@ -2,13 +2,20 @@
 <meta charset="utf-8">
 <canvas id="surface"></canvas><span id="page-copy">page text</span>
 <script type="module">
-import init, { observation } from "./browser_selectable_region.js";
-let result;
+let finished = false;
+const finish = async (result) => {
+  if (finished) return;
+  finished = true;
+  await fetch("/result", { method: "POST", body: result });
+};
+const failure = (error) => "FAIL\n" + (error?.stack ?? String(error));
+window.addEventListener("error", (event) => void finish(failure(event.error ?? event.message)));
+window.addEventListener("unhandledrejection", (event) => void finish(failure(event.reason)));
 try {
+  const { default: init, observation } = await import("./browser_selectable_region.js");
   await init();
-  result = "PASS\n" + await observation();
+  await finish("PASS\n" + await observation());
 } catch (error) {
-  result = "FAIL\n" + error.stack;
+  await finish(failure(error));
 }
-await fetch("/result", { method: "POST", body: result });
 </script>

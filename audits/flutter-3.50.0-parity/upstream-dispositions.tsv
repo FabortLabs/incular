@@ -6090,3 +6090,6 @@ packages/flutter/test/widgets/independent_widget_layout_test.dart	160	RenderObje
 packages/flutter/test/widgets/independent_widget_layout_test.dart	173	no crosstalk between widget build owners	paired-match	upstream-independent-widget-trees.md
 packages/flutter/test/widgets/independent_widget_layout_test.dart	223	no crosstalk between focus nodes	paired-match	upstream-independent-widget-trees.md
 packages/flutter/test/widgets/independent_widget_layout_test.dart	241	able to tear down offscreen tree	paired-match	upstream-independent-widget-trees.md
+packages/flutter/test/widgets/selectable_region_context_menu_test.dart	161	right click does not dispatch event to previous stale client after losing focus	partial-match	upstream-selectable-browser-stale-focus.md
+packages/flutter/test/widgets/selectable_region_context_menu_test.dart	238	detach only clears the active client when detaching the active client	partial-match	upstream-selectable-browser-stale-focus.md
+packages/flutter/test/widgets/selectable_region_context_menu_test.dart	362	losing focus still detaches the client	partial-match	upstream-selectable-browser-stale-focus.md

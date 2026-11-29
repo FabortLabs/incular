@@ -7,7 +7,7 @@ use incular_platform::{BrowserContextMenu, DomBrowserSelection, DomContextMenuMe
     PlatformEvent, PlatformLifecycle};
 use incular_runtime::{Runtime, TextShortcutPlatform};
 use incular_widgets::{
-    Center, Directionality, Positioned, SelectableRegion, SelectionAreaController,
+    Center, Directionality, FocusNode, FocusScope, Positioned, SelectableRegion, SelectionAreaController,
     SelectionHandleType, SizedBox, Text, Widget,
 };
 use std::{cell::Cell, rc::Rc};
@@ -83,11 +83,81 @@ pub async fn observation() -> String {
     outside_tap(true);
     outside_tap(false);
     browser_menu().await;
+    browser_menu_owner_handoff();
     browser_touch_taps();
     browser_handle_drag();
     paragraph_device_ratio();
     route_focus::check();
     "Outside contact, DOM menu, mobile fallback, touch selection, Fuchsia handles, paragraph DPI, and default web route focus matched".into()
+}
+
+fn browser_menu_owner_handoff() {
+    let window = web_sys::window().unwrap();
+    let document = window.document().unwrap();
+    let canvas = document.get_element_by_id("surface").unwrap();
+    let a = FocusNode::new();
+    let b = FocusNode::new();
+    let a_selection = SelectionAreaController::new();
+    let b_selection = SelectionAreaController::new();
+    let area = |tag: &'static str, text, focus: &FocusNode, selection: &SelectionAreaController| {
+        Widget::from(SelectableRegion::new(Widget::from(Text::new(text)).with_key(tag))
+            .focus_node(focus.clone())
+            .controller(selection.clone()))
+        .with_key(incular_widgets::internal::Key::String(format!("region-{tag}")))
+    };
+    let left = area("left", "Alpha", &a, &a_selection);
+    let right = area("right", "Beta", &b, &b_selection);
+    let scene = |include_a| -> Widget {
+        let mut children = vec![Widget::from(Positioned::new(right.clone())
+            .top(0.).left(200.).width(150.).height(40.)).with_key("right-slot")];
+        if include_a {
+            children.insert(0, Widget::from(Positioned::new(left.clone())
+                .top(0.).left(0.).width(150.).height(40.)).with_key("left-slot"));
+        }
+        Directionality::new(TextDirection::Ltr, incular_widgets::Stack::new(children)).into()
+    };
+    let mut runtime = Runtime::new(scene(true)).unwrap();
+    runtime.set_text_target_platform(TargetPlatform::Linux);
+    runtime.set_browser_selection(Box::new(DomBrowserSelection::new(canvas)));
+    let _ = runtime.handle_platform_event(PlatformEvent::Lifecycle(PlatformLifecycle::Resumed));
+    runtime.run_frame(view_size()).unwrap();
+    let click = |runtime: &mut Runtime, tag: &str| {
+        let tree = runtime.tree();
+        let label = tree.element_with_key(&tag.into()).unwrap();
+        let (transform, size) = tree.element_geometry(label).unwrap();
+        let layout = tree.text_layout(tree.render_id(label).unwrap()).unwrap();
+        let x = layout.line_caret_positions(0).iter().find(|stop| stop.offset == 1).unwrap().x;
+        let position = transform.transform_point(Offset::new(x, size.height / 2.));
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let _ = runtime.handle_input(InputEvent::PointerWithMetadata {
+                pointer: 19,
+                device: 1,
+                kind: PointerDeviceKind::Mouse,
+                buttons: if phase == PointerPhase::Down { SECONDARY_POINTER_BUTTON } else { 0 },
+                button: Some(SECONDARY_POINTER_BUTTON),
+                position,
+                phase,
+                sample: Default::default(),
+            });
+        }
+        runtime.run_frame(view_size()).unwrap();
+    };
+    let dom = || window.get_selection().unwrap().unwrap()
+        .unchecked_into::<js_sys::Object>().to_string().as_string().unwrap();
+    click(&mut runtime, "left");
+    assert!(a.has_focus());
+    assert_eq!(dom(), "Alpha");
+    click(&mut runtime, "right");
+    assert!(!a.has_focus());
+    assert!(b.has_focus());
+    assert_eq!(a_selection.selected_text(), "");
+    assert_eq!(dom(), "Beta");
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene(false)).unwrap();
+    runtime.run_frame(view_size()).unwrap();
+    assert!(b.has_focus());
+    assert_eq!(b_selection.selected_text(), "Beta");
+    assert_eq!(dom(), "Beta", "retiring an old region cannot clear the new owner");
 }
 
 async fn browser_menu() {
@@ -124,17 +194,21 @@ async fn browser_menu() {
     };
     let mount = |platform| {
         let controller = SelectionAreaController::new();
+        let focus = FocusNode::new();
         let label = Widget::from(Text::new("How are you")).with_key("label");
         let region = SelectableRegion::new(Center::new(label))
             .controller(controller.clone())
+            .focus_node(focus.clone())
             .context_menu_builder(|_, menu| {
                 assert!(menu.button_items.iter().any(|item| {
                     item.button_type() == incular_widgets::ContextMenuButtonType::Copy
                 }));
                 Widget::from(SizedBox::shrink()).with_key("toolbar")
             });
-        let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, region).into())
-            .unwrap();
+        let mut runtime = Runtime::new(Directionality::new(
+            TextDirection::Ltr,
+            FocusScope::new(region).include_semantics(false),
+        ).into()).unwrap();
         runtime.set_text_target_platform(platform);
         let read = Rc::clone(&prevents_defaults);
         let write = Rc::clone(&prevents_defaults);
@@ -153,25 +227,59 @@ async fn browser_menu() {
             .find(|stop| stop.offset == 6).unwrap().x;
         let point = transform.transform_point(Offset::new(x, size.height / 2.));
         assert_eq!(tree.selectable_text_position_at(label, point), Some(6));
-        (runtime, controller, region, point)
+        (runtime, controller, region, point, focus)
     };
     let has_toolbar = |runtime: &Runtime| runtime.tree().element_with_key(&"toolbar".into()).is_some();
-
-    let (mut runtime, controller, region, point) = mount(TargetPlatform::Linux);
+    let right_click = |runtime: &mut Runtime, point: Offset| {
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let _ = runtime.handle_input(InputEvent::PointerWithMetadata {
+                pointer: 1, device: 1, kind: PointerDeviceKind::Mouse,
+                buttons: if phase == PointerPhase::Down { SECONDARY_POINTER_BUTTON } else { 0 },
+                button: Some(SECONDARY_POINTER_BUTTON),
+                position: point, phase, sample: Default::default(),
+            });
+        }
+    };
+    let (mut runtime, controller, region, point, focus) = mount(TargetPlatform::Linux);
     assert!(!permits_native_menu());
-    for phase in [PointerPhase::Down, PointerPhase::Up] {
-        let _ = runtime.handle_input(InputEvent::PointerWithMetadata {
-            pointer: 1, device: 1, kind: PointerDeviceKind::Mouse,
-            buttons: if phase == PointerPhase::Down { SECONDARY_POINTER_BUTTON } else { 0 },
-            button: Some(SECONDARY_POINTER_BUTTON),
-            position: point, phase, sample: Default::default(),
-        });
-    }
+    right_click(&mut runtime, point);
     runtime.run_frame(view_size()).unwrap();
     assert_eq!(controller.selected_text(), "are");
     assert_eq!(selected_dom_text(), "are");
     assert!(permits_native_menu());
     assert!(!has_toolbar(&runtime));
+
+    assert!(focus.has_focus());
+    focus.unfocus();
+    runtime.run_frame(view_size()).unwrap();
+    assert!(!focus.has_focus());
+    assert!(!permits_native_menu(), "a delayed contextmenu may not target a blurred region");
+    assert_eq!(selected_dom_text(), "", "the blurred region's projection must be gone");
+    assert_eq!(controller.selected_text(), "", "active blur clears the retained region selection");
+    right_click(&mut runtime, point);
+    runtime.run_frame(view_size()).unwrap();
+    assert!(focus.has_focus());
+    assert_eq!(selected_dom_text(), "are", "a fresh right click may reacquire focus");
+
+    let _ = runtime.handle_platform_event(PlatformEvent::Lifecycle(PlatformLifecycle::Inactive));
+    focus.unfocus();
+    runtime.run_frame(view_size()).unwrap();
+    assert!(!focus.has_focus());
+    assert!(!permits_native_menu());
+    assert_eq!(selected_dom_text(), "", "inactive blur also detaches the DOM owner");
+    assert_eq!(controller.selected_text(), "are", "inactive blur preserves the retained selection");
+    let _ = runtime.handle_platform_event(PlatformEvent::Lifecycle(PlatformLifecycle::Resumed));
+    right_click(&mut runtime, point);
+    runtime.run_frame(view_size()).unwrap();
+
+    toggle.disable_context_menu().await.unwrap();
+    focus.unfocus();
+    runtime.run_frame(view_size()).unwrap();
+    toggle.enable_context_menu().await.unwrap();
+    assert!(!permits_native_menu(), "toggle must not resurrect the old owner");
+    assert_eq!(selected_dom_text(), "");
+    right_click(&mut runtime, point);
+    runtime.run_frame(view_size()).unwrap();
 
     // A live page selection made after the canvas selection belongs to
     // the page. Clearing the Incular region must not erase it.
@@ -200,8 +308,34 @@ async fn browser_menu() {
     assert!(!has_toolbar(&runtime));
 
     toggle.enable_context_menu().await.unwrap();
+    for platform in [TargetPlatform::Fuchsia, TargetPlatform::MacOs, TargetPlatform::Windows] {
+        let (mut other, _, _, point, focus) = mount(platform);
+        right_click(&mut other, point);
+        other.run_frame(view_size()).unwrap();
+        assert!(focus.has_focus());
+        assert!(permits_native_menu(), "{platform:?} may use the browser menu");
+        focus.unfocus();
+        other.run_frame(view_size()).unwrap();
+        assert!(!focus.has_focus());
+        assert!(!permits_native_menu(), "{platform:?} may not use a stale native menu");
+        assert_eq!(selected_dom_text(), "");
+    }
+    let (mut removed, _, _, point, _) = mount(TargetPlatform::Linux);
+    right_click(&mut removed, point);
+    removed.run_frame(view_size()).unwrap();
+    let retired_projection = document
+        .query_selector("[data-incular-browser-selection]")
+        .unwrap().unwrap();
+    let root = removed.tree().root().unwrap();
+    removed.schedule_update(
+        root, Directionality::new(TextDirection::Ltr, SizedBox::expand()).into(),
+    ).unwrap();
+    removed.run_frame(view_size()).unwrap();
+    assert!(!retired_projection.is_connected());
+    assert!(!permits_native_menu(), "an unmounted projection cannot rearm the canvas menu");
+    assert_eq!(selected_dom_text(), "");
     for platform in [TargetPlatform::Android, TargetPlatform::Ios] {
-        let (mut runtime, controller, _, point) = mount(platform);
+        let (mut runtime, controller, _, point, _) = mount(platform);
         pointer(&mut runtime, PointerDeviceKind::Touch, PointerPhase::Down, point);
         runtime.run_frame_at(view_size(), Instant::now() + std::time::Duration::from_millis(501))
             .unwrap();

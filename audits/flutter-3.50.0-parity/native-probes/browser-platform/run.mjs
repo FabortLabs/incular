@@ -7,6 +7,11 @@ const [chrome, ...chromeOptions] = process.argv.slice(2);
 if (!chrome) throw Error("Pass the Chrome executable");
 const moduleName = process.env.INCULAR_TEST_WASM_MODULE ?? "browser_platform";
 if (!/^[a-z_]+$/.test(moduleName)) throw Error("Invalid wasm module name");
+const timeoutMs = Number(process.env.INCULAR_BROWSER_PROBE_TIMEOUT_MS ?? 15_000);
+if (!Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 120_000) {
+  throw Error("Browser probe timeout must be between 1000 and 120000 milliseconds");
+}
+const debug = process.env.INCULAR_BROWSER_PROBE_DEBUG === "1";
 const allowed = new Map([
   ["/", ["index.html", "text/html"]],
   [`/${moduleName}.js`, [`${moduleName}.js`, "text/javascript"]],
@@ -17,6 +22,7 @@ let resolveResult;
 const result = new Promise(resolve => { resolveResult = resolve });
 const server = createServer(async (request, response) => {
   const {pathname} = new URL(request.url, "http://127.0.0.1");
+  if (debug) console.error("Browser probe request:", request.method, pathname);
   if (request.method === "POST" && pathname === "/result") {
     let content = "";
     for await (const chunk of request) {
@@ -42,14 +48,14 @@ const url = `http://127.0.0.1:${server.address().port}/`;
 const browser = spawn(chrome, [
   "--headless", "--disable-background-networking", "--disable-dev-shm-usage",
   `--user-data-dir=${profile}`, ...chromeOptions, url,
-], {stdio: "ignore"});
+], {stdio: debug ? ["ignore", "inherit", "inherit"] : "ignore"});
 let timeout;
 try {
   const observed = await Promise.race([
     result,
     new Promise(resolve => browser.once("exit", code => resolve(`Chrome exited: ${code}`))),
     new Promise(resolve => browser.once("error", error => resolve(String(error)))),
-    new Promise(resolve => { timeout = setTimeout(() => resolve("No test result"), 15_000) }),
+    new Promise(resolve => { timeout = setTimeout(() => resolve("No test result"), timeoutMs) }),
   ]);
   console.log(observed);
   if (!observed.startsWith("PASS\n")) process.exitCode = 1;
