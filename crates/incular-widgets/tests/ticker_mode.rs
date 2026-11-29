@@ -456,3 +456,92 @@ fn ticker_mode_data_equality_and_hash_include_both_policy_fields() {
     };
     assert_eq!(digest(fallback), digest(TickerModeData::default()));
 }
+
+#[test]
+fn a_retained_ticker_only_follows_its_new_scope_when_the_old_scope_is_still_mounted() {
+    use incular_animation::scheduler;
+    use incular_widgets::{Column, GlobalKey, TickerModeData, internal::Key};
+
+    let controller = AnimationController::new(Duration::from_secs(1)).with_vsync();
+    let owner_key = Key::Global(GlobalKey::new());
+    let owner = ticking(&controller).with_key(owner_key.clone());
+    let scene = |in_b: bool, a: TickerModeData, b: TickerModeData| -> Widget {
+        let scope = |key: &str, mode: TickerModeData, has_owner| {
+            Widget::from(
+                TickerMode::new(
+                    mode.enabled,
+                    if has_owner {
+                        owner.clone()
+                    } else {
+                        Widget::box_(Size::ZERO, Color::WHITE)
+                    },
+                )
+                .force_frames(mode.force_frames),
+            )
+            .with_key(key)
+        };
+        Column::new([scope("A", a, !in_b), scope("B", b, in_b)]).into()
+    };
+    let forced = TickerModeData {
+        enabled: true,
+        force_frames: true,
+    };
+    let muted = TickerModeData {
+        enabled: false,
+        force_frames: false,
+    };
+    let mut tree = mount(scene(false, forced, muted));
+    let root = tree.root().unwrap();
+    let old_owner = tree.element_with_key(&owner_key).unwrap();
+    let a_element = tree.element_with_key(&Key::from("A")).unwrap();
+    let b_element = tree.element_with_key(&Key::from("B")).unwrap();
+
+    let start = Instant::now();
+    let frame = |tree: &mut WidgetTree, millis| {
+        let now = start + Duration::from_millis(millis);
+        pump_mode(tree, now);
+        scheduler::begin_frame(now);
+        scheduler::end_frame(now);
+    };
+    controller.forward(start);
+    frame(&mut tree, 0);
+    frame(&mut tree, 100);
+    let before = controller.value();
+    assert!((before - 0.1).abs() < 0.001);
+    assert!(controller.ticker_force_frames());
+
+    for (millis, policy_a) in [(110, forced), (200, muted), (300, forced)] {
+        tree.update(root, scene(true, policy_a, muted)).unwrap();
+        frame(&mut tree, millis);
+        assert_eq!(tree.element_with_key(&owner_key), Some(old_owner));
+        assert_eq!(tree.element_with_key(&Key::from("A")), Some(a_element));
+        assert_eq!(tree.element_with_key(&Key::from("B")), Some(b_element));
+        assert_eq!(
+            controller.value(),
+            before,
+            "the old scope must not unmute the ticker"
+        );
+        assert!(
+            !controller.ticker_force_frames(),
+            "the old scope must not force frames"
+        );
+    }
+
+    tree.update(root, scene(true, muted, TickerModeData::FALLBACK))
+        .unwrap();
+    frame(&mut tree, 400);
+    frame(&mut tree, 450);
+    assert!(
+        (controller.value() - 0.45).abs() < 0.001,
+        "elapsed time was not reset"
+    );
+    assert!(!controller.ticker_force_frames());
+
+    tree.update(root, scene(true, muted, forced)).unwrap();
+    frame(&mut tree, 500);
+    assert!(
+        controller.ticker_force_frames(),
+        "only the current scope can force frames"
+    );
+    controller.stop();
+}

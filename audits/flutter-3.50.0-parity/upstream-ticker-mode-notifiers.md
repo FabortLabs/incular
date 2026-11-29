@@ -15,3 +15,10 @@ during layout. All 43 focused native ticker, visibility, lifecycle
 and Navigator controls passed. The notifier roots here are
 explicit TickerMode scopes; Visibility continues to expose its
 inherited enabled value through the ordinary value query.
+
+An authored companion case moves the same active ticker between two sibling
+scopes while keeping both scopes mounted. Changing the old scope no longer
+affects muting or forced frames. Re-enabling the new scope resumes its
+original elapsed time, and only that scope can force frames. This is a
+behavior-level check beyond the original replacement tests, not an extra
+upstream registration.
