@@ -99,3 +99,13 @@ The pinned :3577 and native fixture both mount a centered, exactly
 zero-size nested viewport with a nonempty dynamically built header and
 plain body. Layout completes, the mounted viewport measures exactly
 zero on both axes, and the initial position does not move.
+
+## Empty and zero-height headers
+
+The pinned :3260 and :3276 passed on all six target-platform variants.
+The mounted native matrix applies the same 20 px touch drag to short
+and long bodies for each platform. It covers an empty header builder
+and zero-height scrolling, pinned, floating, and pinned-plus-floating
+headers, with and without an overlap absorber. All 108 native
+combinations stay at the start for the short body and scroll for the
+long body; outer range stays zero.

@@ -1004,3 +1004,66 @@ fn a_nested_viewport_layout_at_zero_area_keeps_exactly_zero_size() {
     assert_eq!(bounds.size, Size::ZERO);
     assert_eq!(outer.offset(), 0.);
 }
+
+#[test]
+fn empty_and_zero_extent_headers_let_only_a_long_body_drag() {
+    use incular_config::TargetPlatform::{Android, Fuchsia, Ios, Linux, MacOs, Windows};
+    use incular_widgets::{
+        CustomScrollView, ScrollBehavior, ScrollConfiguration, SizedBox, SliverHeaderScrollBehavior,
+        SliverList, SliverOverlapAbsorber, SliverResizingHeader,
+    };
+    use SliverHeaderScrollBehavior::{Floating, FloatingPinned, Pinned, Scroll};
+
+    for platform in [Android, Fuchsia, Ios, Linux, MacOs, Windows] {
+        for (rows, can_drag) in [(10, false), (100, true)] {
+            for (mode, overlap) in std::iter::once((None, false)).chain(
+                [Scroll, Pinned, Floating, FloatingPinned]
+                    .into_iter()
+                    .flat_map(|mode| [(Some(mode), false), (Some(mode), true)]),
+            ) {
+                let headers: Vec<Box<dyn Sliver>> = mode
+                    .map(|mode| {
+                        let header = SliverResizingHeader::new(0., 0., SizedBox::shrink())
+                            .scroll_behavior(mode);
+                        if overlap {
+                            Box::new(SliverOverlapAbsorber::new(header)) as Box<dyn Sliver>
+                        } else {
+                            Box::new(header) as Box<dyn Sliver>
+                        }
+                    })
+                    .into_iter()
+                    .collect();
+                let outer = ScrollController::new();
+                let inner = ScrollController::new();
+                let body = CustomScrollView::new([
+                    Box::new(SliverList::builder(rows, |_| {
+                        Widget::box_(Size::new(800., 20.), Color::WHITE)
+                    })) as Box<dyn Sliver>,
+                ])
+                .controller(inner.clone());
+                let view = NestedScrollView::new(headers, body).controller(outer.clone());
+                let config = ScrollConfiguration::new(view)
+                    .behavior(ScrollBehavior::new().platform(platform).scrollbars(false));
+                let mut runtime =
+                    Runtime::new(Directionality::new(TextDirection::Ltr, config).into()).unwrap();
+                let constraints = Constraints::tight(SIZE);
+                let start = Instant::now();
+                let time = |ms| start + Duration::from_millis(ms);
+                runtime.run_frame_at(constraints, time(0)).unwrap();
+                assert_eq!(outer.max_offset(), 0.);
+                pointer(&mut runtime, time(10), PointerPhase::Down, 300.);
+                pointer(&mut runtime, time(26), PointerPhase::Move, 280.);
+                runtime.run_frame_at(constraints, time(26)).unwrap();
+                pointer(&mut runtime, time(526), PointerPhase::Up, 280.);
+                for ms in [526, 1_526, 2_526] {
+                    runtime.run_frame_at(constraints, time(ms)).unwrap();
+                }
+                assert_eq!(
+                    inner.offset() > 0. || outer.offset() > 0.,
+                    can_drag,
+                    "{platform:?} rows {rows} mode {mode:?} overlap {overlap}",
+                );
+            }
+        }
+    }
+}

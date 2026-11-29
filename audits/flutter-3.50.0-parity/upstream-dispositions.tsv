@@ -5757,3 +5757,5 @@ packages/flutter/test/widgets/nested_scroll_view_test.dart	2567	Holding scroll a
 packages/flutter/test/widgets/nested_scroll_view_test.dart	2963	NestedScrollView does not crash when inner scrollable changes while scrolling	paired-match	upstream-nested-scroll-boundaries.md#replacing-the-active-inner-viewport
 packages/flutter/test/widgets/nested_scroll_view_test.dart	3002	NestedScrollView does not crash when a header sliver shrinks mid-fling	paired-match	upstream-nested-scroll-boundaries.md#header-extent-during-a-fling
 packages/flutter/test/widgets/nested_scroll_view_test.dart	3577	NestedScrollView does not crash at zero area	paired-match	upstream-nested-scroll-boundaries.md#zero-size-viewport
+packages/flutter/test/widgets/nested_scroll_view_test.dart	3260	when headerSliverBuilder is empty	paired-match	upstream-nested-scroll-boundaries.md#empty-and-zero-height-headers
+packages/flutter/test/widgets/nested_scroll_view_test.dart	3276	when headerSliverBuilder extent is 0	paired-match	upstream-nested-scroll-boundaries.md#empty-and-zero-height-headers
