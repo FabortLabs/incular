@@ -4,7 +4,7 @@ All eleven pinned originals selected here pass. Rust boundary target passes 3/3;
 
 ## Boundary geometry
 
-- :1173 partial: the same retained viewport reports default HardEdge and updated AntiAlias, and its recorded rectangular clip disappears when disabled. Rust diagnostics plus display list recording do not reproduce the reference painting-context mode callback or certify rectangular antialiasing pixels.
+- :1173 now matches the actual viewport paint coverage; see the dedicated recheck below.
 - :1207 partial: the default half-fraction page starts at x=200 with end insets, then x=0 when padEnds(false) is repumped. This is actual geometry corresponding to Dart's inspected SliverFillViewport property.
 - :1223 partial: the nearest f32 width to 392.72727272727275 allows initial page 152 and a jump to final page 365 of 366 without exceptions. This does not certify the exact f64 arithmetic path.
 - :1304 matches. Controller attach and detach callbacks fire exactly once on mount and explicit removal, respectively.
@@ -136,3 +136,21 @@ for a regular initial default. The pre-layout Flutter originals
 :1624/:1650 remain partial because they use a covered Navigator page;
 the Rust fixture now makes the calls before metrics, but after real
 attachment. Four pinned originals and 77 focused Rust cases passed.
+
+## Actual viewport clip at the page boundary
+
+Pinned :1173 passed. With exactly one page filling the viewport,
+Incular recorded no clip despite exposing the default HardEdge
+configuration. Flutter's fixed-extent sliver conservatively keeps
+the clip if the last laid-out item reaches the target paint index.
+The retained PageView sliver now uses the same comparison, including
+equality, and keeps the existing overflow checks.
+
+The native test locates the actual descendant viewport, not its
+stateful wrapper, verifies its typed configuration and stable
+identity, and compares the issued coverage on the exact 800×600
+rectangle. The default publishes HardEdge and an update publishes
+AntiAlias. An additional native control checks that save-layer
+coverage requests isolation and that disabling clipping emits none.
+All three focused PageView boundary cases passed. This compares the
+retained paint command boundary, not exact edge rasterization pixels.

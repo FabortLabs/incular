@@ -1,7 +1,7 @@
 //! PageView clip settings, fractional end padding, and a large-index precision smoke.
 use incular_config::{Clip, Constraints};
-use incular_core::{Color, Size};
-use incular_rendering::PaintCommand;
+use incular_core::{Color, Rect, Size};
+use incular_rendering::{ClipCoverage, CornerRadii, PaintCommand};
 use incular_runtime::Runtime;
 use incular_widgets::{
     Center, Container, Directionality, PageController, PageView, SizedBox, Text, TextDirection,
@@ -24,54 +24,85 @@ fn update(r: &mut Runtime, w: Widget) {
     r.schedule_update(root, w).unwrap();
 }
 #[test]
-fn page_clip_setting_is_retained_and_disabling_it_removes_the_recorded_clip() {
+fn page_view_forwards_the_retained_clip_mode_to_actual_paint_coverage() {
     let build = |setting: Option<Clip>| {
         let v = PageView::new([Container::new().height(2000.).color(Color::WHITE)]);
-        let v = setting.map_or(v.clone(), |clip| v.clip_behavior(clip));
+        let v = if let Some(clip) = setting {
+            v.clip_behavior(clip)
+        } else {
+            v
+        };
         dir(Widget::from(v).with_key(VIEW))
     };
     let mut r = Runtime::new(build(None)).unwrap();
-    let mut actual = Vec::new();
-    for (idx, setting) in [None, Some(Clip::AntiAlias), Some(Clip::None)]
-        .into_iter()
-        .enumerate()
-    {
-        if idx != 0 {
+    let mut same_render = None;
+    for setting in [
+        None,
+        Some(Clip::AntiAlias),
+        Some(Clip::AntiAliasWithSaveLayer),
+        Some(Clip::None),
+    ] {
+        if setting.is_some() {
             update(&mut r, build(setting));
         }
         let list = frame(&mut r);
-        let t = r.tree();
-        let id = t.render_id(t.element_with_key(&VIEW).unwrap()).unwrap();
-        let RenderKind::SliverViewport { config } = t.render_object_kind(id).unwrap() else {
-            panic!("expected retained viewport")
+        let tree = r.tree();
+        // PageView's keyed stateful wrapper is not the viewport render
+        // object; find the actual descendant as Flutter's test does.
+        let mut pending = vec![tree.element_with_key(&VIEW).unwrap()];
+        let (render, config) = loop {
+            let node = pending
+                .pop()
+                .expect("retained PageView descendant viewport");
+            if let Some(render) = tree.render_id(node)
+                && let Some(RenderKind::SliverViewport { config }) = tree.render_object_kind(render)
+            {
+                break (render, config);
+            }
+            pending.extend(
+                tree.children(node)
+                    .unwrap_or_default()
+                    .iter()
+                    .rev()
+                    .copied(),
+            );
         };
-        let name = format!("{config:?}");
-        let mode = if name.contains("clip_behavior: HardEdge") {
-            Clip::HardEdge
-        } else if name.contains("clip_behavior: AntiAlias") {
-            Clip::AntiAlias
-        } else if name.contains("clip_behavior: None") {
-            Clip::None
-        } else {
-            panic!("viewport mode absent from diagnostics: {name}");
+        assert_eq!(*same_render.get_or_insert(render), render);
+        let mode = setting.unwrap_or(Clip::HardEdge);
+        assert_eq!(config.clip_behavior(), mode);
+
+        let expected = Rect::from_origin_size(incular_core::Offset::ZERO, Size::new(800., 600.));
+        let coverage: Vec<_> = list
+            .commands()
+            .iter()
+            .filter_map(|command| match command {
+                PaintCommand::PushClip { rect } if *rect == expected => {
+                    Some(ClipCoverage::HardEdge)
+                }
+                PaintCommand::PushClipRRect {
+                    rrect,
+                    coverage,
+                    isolation,
+                } if rrect.rect == expected => {
+                    assert_eq!(rrect.radii, CornerRadii::ZERO);
+                    assert_eq!(isolation.is_some(), mode == Clip::AntiAliasWithSaveLayer);
+                    Some(*coverage)
+                }
+                _ => None,
+            })
+            .collect();
+        let expected_coverage = match mode {
+            Clip::None => None,
+            Clip::HardEdge => Some(ClipCoverage::HardEdge),
+            Clip::AntiAlias => Some(ClipCoverage::AntiAlias),
+            Clip::AntiAliasWithSaveLayer => Some(ClipCoverage::AntiAliasWithSaveLayer),
         };
-        actual.push((
-            id,
-            mode,
-            list.commands()
-                .iter()
-                .any(|p| matches!(p, PaintCommand::PushClip { .. })),
-        ));
+        assert_eq!(
+            coverage,
+            expected_coverage.as_slice(),
+            "recording at {mode:?}"
+        );
     }
-    let id = actual[0].0;
-    assert_eq!(
-        actual,
-        [
-            (id, Clip::HardEdge, true),
-            (id, Clip::AntiAlias, true),
-            (id, Clip::None, false)
-        ]
-    );
 }
 #[test]
 fn page_view_propagates_default_and_disabled_fractional_end_padding() {

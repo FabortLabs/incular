@@ -2226,6 +2226,15 @@ impl RenderSliver for ViewportExtentRenderSliver {
             - pad)
             .max(cache_start);
         let range = metrics.cache_range_f32(cache_start, cache_end);
+        let paint_end = constraints.scroll_offset + constraints.remaining_paint_extent - pad;
+        // RenderSliverFixedExtentBoxAdaptor keeps the viewport clip when
+        // its last laid-out child reaches the paint boundary exactly. A
+        // stricter extent comparison flickers the clip away at rest.
+        let mut geometry = SliverGeometry::from_scroll_extent(constraints, total);
+        if !range.is_empty() && paint_end.is_finite() {
+            geometry.has_visual_overflow |=
+                range.end - 1 >= metrics.max_child_index(f64::from(paint_end));
+        }
         let parked = retain_fixed_cache(&mut self.widgets, &range, self.item_count);
         let children = fixed_cache_slots(range, &parked)
             .map(|(index, placement)| {
@@ -2255,7 +2264,7 @@ impl RenderSliver for ViewportExtentRenderSliver {
             })
             .collect();
         SliverLayout {
-            geometry: SliverGeometry::from_scroll_extent(constraints, total),
+            geometry,
             children,
             absorbed_overlap: 0.,
         }
