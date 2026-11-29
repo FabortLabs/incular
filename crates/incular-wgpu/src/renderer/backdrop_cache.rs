@@ -472,9 +472,42 @@ pub(crate) fn quad_bounds(rect: [f32; 4], affine: [f32; 4], translation: [f32; 4
 
 /// Whether a composite's quad, placed in clip space, reaches the region.
 fn composite_touches(instance: &GpuCompositeInstance, source: &BackdropSource<'_>) -> bool {
-    let [x, y, width, height] = instance.rect;
     let device_x = |ndc: f32| (ndc + 1.) * 0.5 * source.width as f32;
     let device_y = |ndc: f32| (1. - ndc) * 0.5 * source.height as f32;
+    if instance.options[0] < 0. {
+        let [ux, uy, uw, _] = instance.rect;
+        let [_, vx, vy, vw] = instance.alpha;
+        let [x, y, w, _] = instance.color;
+        let corners = [
+            [x, y, w],
+            [x + ux, y + uy, w + uw],
+            [x + vx, y + vy, w + vw],
+            [x + ux + vx, y + uy + vy, w + uw + vw],
+        ];
+        let mut bounds = [
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        ];
+        for [x, y, w] in corners {
+            if w <= 0. {
+                // A shape spanning the horizon cannot be bounded by the
+                // four divided points. Include it conservatively.
+                return true;
+            }
+            let (x, y) = (device_x(x / w), device_y(y / w));
+            if !(x.is_finite() && y.is_finite()) {
+                return true;
+            }
+            bounds[0] = bounds[0].min(x);
+            bounds[1] = bounds[1].min(y);
+            bounds[2] = bounds[2].max(x);
+            bounds[3] = bounds[3].max(y);
+        }
+        return bounds_touch(bounds, source.region);
+    }
+    let [x, y, width, height] = instance.rect;
     let (x0, x1) = (device_x(x), device_x(x + width));
     let (y0, y1) = (device_y(y), device_y(y + height));
     if x0.is_nan() || x1.is_nan() || y0.is_nan() || y1.is_nan() {

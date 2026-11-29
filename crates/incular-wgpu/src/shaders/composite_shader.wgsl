@@ -4,7 +4,12 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>,
 @group(0) @binding(1) var target_sampler: sampler;
 @vertex fn vs_main(@location(0) quad: vec2<f32>, @location(1) rect: vec4<f32>, @location(2) uv: vec4<f32>, @location(3) alpha: vec4<f32>, @location(4) color: vec4<f32>, @location(5) options: vec4<f32>, @location(6) clip_rect: vec4<f32>, @location(7) clip_radii: vec4<f32>) -> Out {
   var out: Out;
-  out.position = vec4<f32>(rect.xy + quad * rect.zw, 0., 1.);
+  if (options.x < 0.) {
+    let homogeneous = rect.xyz * quad.x + alpha.yzw * quad.y + color.xyz;
+    out.position = vec4<f32>(homogeneous.xy, 0., homogeneous.z);
+  } else {
+    out.position = vec4<f32>(rect.xy + quad * rect.zw, 0., 1.);
+  }
   out.uv = uv.xy + quad * (uv.zw - uv.xy);
   out.alpha = alpha.x;
   out.color = color;

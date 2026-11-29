@@ -7,7 +7,7 @@ use crate::glyphs::GlyphRun;
 use crate::gradients::Brush;
 use crate::paint::{Border, FillRule, Paint, PaintStyle, Stroke};
 use crate::paths::Path;
-use incular_core::{Color, IdGenerator, Rect, Size, Transform};
+use incular_core::{Color, IdGenerator, Matrix4, Rect, Size, Transform};
 use incular_image::ImageHandle;
 use std::sync::Arc;
 
@@ -279,6 +279,16 @@ pub enum PaintCommand {
         generation: u64,
         bounds: Rect,
         filtered_bounds: Rect,
+    },
+    /// Rasterizes an isolated subtree, then composites its local z=0
+    /// plane with perspective-correct sampling. The projection and
+    /// source bounds share the flattened commands' coordinate space.
+    PushProjectiveTransform {
+        layer: LayerId,
+        matrix: Arc<Matrix4>,
+        generation: u64,
+        bounds: Rect,
+        projected_bounds: Rect,
     },
     PopEffect,
 }

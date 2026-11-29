@@ -1258,6 +1258,71 @@ pub(crate) fn composite_instance(
     composite_instance_with_color(target, parent, scale, alpha, Color::WHITE, false)
 }
 
+/// A z=0 source entirely on or behind the horizon cannot draw. Reject it
+/// before allocating a source texture. The depth-only third column is unused.
+pub(crate) fn projective_source_is_visible(matrix: incular_core::Matrix4, bounds: Rect) -> bool {
+    let [a, b, _, wx, c, d, _, wy, _, _, _, _, tx, ty, _, w] = *matrix.columns();
+    if ![a, b, wx, c, d, wy, tx, ty, w]
+        .into_iter()
+        .all(f64::is_finite)
+    {
+        return false;
+    }
+    let x = f64::from(bounds.origin.x);
+    let y = f64::from(bounds.origin.y);
+    let max_w = wx * x
+        + wy * y
+        + w
+        + (wx * f64::from(bounds.size.width)).max(0.)
+        + (wy * f64::from(bounds.size.height)).max(0.);
+    max_w.is_finite() && max_w > 0.
+}
+
+/// Projects source UV through a 3x3 homogeneous map. The composite
+/// shader consumes clip-space numerators and W, not divided screen
+/// vertices: interpolating UV linearly in screen space distorts the row.
+pub(crate) fn projective_composite_instance(
+    source: Placed,
+    parent: Placed,
+    scale: f32,
+    matrix: incular_core::Matrix4,
+) -> Option<GpuCompositeInstance> {
+    let [a, b, _, wx, c, d, _, wy, _, _, _, _, tx, ty, _, w] = *matrix.columns();
+    let scale = f64::from(scale);
+    let project = |x: f64, y: f64, w: f64| {
+        [
+            ((x - f64::from(parent.origin.x) * w) * scale * 2. / f64::from(parent.width) - w)
+                as f32,
+            (w - (y - f64::from(parent.origin.y) * w) * scale * 2. / f64::from(parent.height))
+                as f32,
+            w as f32,
+        ]
+    };
+    let width = f64::from(source.width) / scale;
+    let height = f64::from(source.height) / scale;
+    let x = f64::from(source.origin.x);
+    let y = f64::from(source.origin.y);
+    let u = project(a * width, b * width, wx * width);
+    let v = project(c * height, d * height, wy * height);
+    let base = project(a * x + c * y + tx, b * x + d * y + ty, wx * x + wy * y + w);
+    if !u.into_iter().chain(v).chain(base).all(f32::is_finite)
+        || base[2] + u[2].max(0.) + v[2].max(0.) <= 0.
+    {
+        return None;
+    }
+    Some(GpuCompositeInstance {
+        // Negative mode uses the three available vec4 payloads as columns;
+        // the shared affine upload layout and clip fields remain unchanged.
+        rect: [u[0], u[1], u[2], 0.],
+        uv: [0., 0., 1., 1.],
+        alpha: [1., v[0], v[1], v[2]],
+        color: [base[0], base[1], base[2], 0.],
+        options: [-1., 0., 0., 0.],
+        clip_rect: [0.; 4],
+        clip_radii: [0.; 4],
+    })
+}
+
 pub(crate) fn composite_instance_with_color(
     target: Placed,
     parent: Placed,

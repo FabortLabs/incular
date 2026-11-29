@@ -87,7 +87,8 @@ pub(crate) fn find_effect_end(
             | PaintCommand::PushBlend { .. }
             | PaintCommand::PushShaderMask { .. }
             | PaintCommand::PushBackdropFilter { .. }
-            | PaintCommand::PushMatrixFilter { .. } => depth += 1,
+            | PaintCommand::PushMatrixFilter { .. }
+            | PaintCommand::PushProjectiveTransform { .. } => depth += 1,
             PaintCommand::PopEffect => {
                 depth = depth.saturating_sub(1);
                 if depth == 0 {
@@ -112,6 +113,7 @@ pub(crate) fn commands_have_effects(commands: &[PaintCommand]) -> bool {
                 | PaintCommand::PushShaderMask { .. }
                 | PaintCommand::PushBackdropFilter { .. }
                 | PaintCommand::PushMatrixFilter { .. }
+                | PaintCommand::PushProjectiveTransform { .. }
         )
     })
 }
@@ -336,6 +338,9 @@ pub(crate) fn display_list_composition_bounds(
             PaintCommand::PushMatrixFilter {
                 filtered_bounds, ..
             } => add_composition_bounds(&mut bounds, *filtered_bounds),
+            PaintCommand::PushProjectiveTransform {
+                projected_bounds, ..
+            } => add_composition_bounds(&mut bounds, *projected_bounds),
             PaintCommand::PushBackdropFilter {
                 bounds: rect,
                 blur,

@@ -7,6 +7,11 @@ a version and date when publishing.
 
 ### Added
 
+- The low-level display list and wgpu renderer can composite an isolated
+  subtree with a perspective-correct projection. Exhaustive custom paint
+  command consumers can handle the new `PushProjectiveTransform` scope
+  like the other offscreen effects, terminated by `PopEffect`.
+
 - `RouteResult::wait` awaits one typed route result. Reading the value
   no longer allows the route result to be completed twice.
 

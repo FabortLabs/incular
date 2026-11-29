@@ -292,6 +292,7 @@ fn picture_origins(list: &DisplayList) -> (Offset, Offset) {
             | PaintCommand::PushShaderMask { .. }
             | PaintCommand::PushBackdropFilter { .. }
             | PaintCommand::PushMatrixFilter { .. }
+            | PaintCommand::PushProjectiveTransform { .. }
             | PaintCommand::PopEffect => {}
         }
     }

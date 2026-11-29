@@ -99,6 +99,7 @@ pub(super) fn rect_origins(list: &DisplayList) -> Vec<Offset> {
             | PaintCommand::PushShaderMask { .. }
             | PaintCommand::PushBackdropFilter { .. }
             | PaintCommand::PushMatrixFilter { .. }
+            | PaintCommand::PushProjectiveTransform { .. }
             | PaintCommand::PopEffect => {}
         }
     }
@@ -142,6 +143,7 @@ pub(super) fn glyph_origins(list: &DisplayList) -> Vec<Offset> {
             | PaintCommand::PushShaderMask { .. }
             | PaintCommand::PushBackdropFilter { .. }
             | PaintCommand::PushMatrixFilter { .. }
+            | PaintCommand::PushProjectiveTransform { .. }
             | PaintCommand::PopEffect => {}
         }
     }

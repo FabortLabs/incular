@@ -881,6 +881,46 @@ impl WgpuRenderer {
                     }
                     continue;
                 }
+                PaintCommand::PushProjectiveTransform {
+                    layer,
+                    matrix,
+                    generation,
+                    bounds,
+                    ..
+                } => {
+                    let end = find_effect_end(commands, command_index)?;
+                    let start = command_index + 1;
+                    command_index = end + 1;
+                    if clip == ClipState::Empty || !projective_source_is_visible(**matrix, *bounds)
+                    {
+                        continue;
+                    }
+                    let Some(source) = self.lower_source_group(LayerGroup {
+                        commands: &commands[start..end],
+                        scale,
+                        layer: *layer,
+                        generation: *generation,
+                        bounds: *bounds,
+                        parent_clip: clip,
+                        translation,
+                    })?
+                    else {
+                        continue;
+                    };
+                    if let Some(instance) = projective_composite_instance(
+                        Placed::new(source.origin, source.width, source.height),
+                        Placed::new(self.target_origin, self.target_width, self.target_height),
+                        scale,
+                        **matrix,
+                    ) {
+                        batches.push(DrawBatch::Offscreen {
+                            clip,
+                            layer: *layer,
+                            instance,
+                        });
+                    }
+                    continue;
+                }
                 PaintCommand::PopEffect => {
                     return Err(RendererError::UnbalancedClipStack);
                 }

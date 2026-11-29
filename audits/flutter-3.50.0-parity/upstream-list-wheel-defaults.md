@@ -321,3 +321,17 @@ sequence, and the retained painted transform, clipped magnifier band
 and projected pointer routing are not yet wired through wgpu.
 Twenty-four focused native numerical, wheel and signed-geometry
 checks passed. None of these three cases advances the numerator yet.
+
+### WGPU projective compositor prerequisite
+
+A focused native test renders one isolated retained source through the
+new homogeneous paint command. The source has fractional placement and
+two opaque colors. WGPU uses the projected W for clip-space vertices
+and perspective-correct texture coordinates, without a second resample
+pass or changes to ordinary affine instance sizes. Actual Vulkan
+pixels match the inverse zero-plane map away from filtering edges,
+respect the ancestor clip, and omit a completely behind-camera source
+without allocating its texture. A conservative backdrop invalidation
+path handles projected quads that straddle the horizon. Twelve focused
+WGPU readback and pipeline contract tests passed. This is the renderer
+prerequisite, not closure of mounted wheel projection or hit cases.

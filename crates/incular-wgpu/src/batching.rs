@@ -76,6 +76,7 @@ impl BatchPlan {
                 | PaintCommand::PushShaderMask { .. }
                 | PaintCommand::PushBackdropFilter { .. }
                 | PaintCommand::PushMatrixFilter { .. }
+                | PaintCommand::PushProjectiveTransform { .. }
                 | PaintCommand::PopEffect => {
                     if !current.is_empty() {
                         batches.push(std::mem::take(&mut current));
