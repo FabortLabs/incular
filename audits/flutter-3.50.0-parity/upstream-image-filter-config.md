@@ -177,3 +177,19 @@ retaining the generation of the unfiltered source. This is authored
 coverage; no additional original registration is counted. Bounded
 subtree blur and exact behavior on the large-sigma downsampling path
 are still open.
+
+### A clip must not remove a source whose blur reaches inside
+
+The pinned `subtree_blur_parent_clip_test.dart` puts a 2-pixel red
+child entirely to the left of an ancestor clip. Only its filtered
+halo crosses the clip. Flutter produces alpha 75, 15, and 1 in the
+first three in-clip columns for decal, and 255 in those same columns
+for clamp. Pixels outside the clip and after the halo remain clear.
+Incular previously returned transparent for all samples: picture
+bounds triggered effect-layer culling before the blur.
+
+The compositor now keeps blur subtrees eligible even when their
+unfiltered pictures miss the ancestor clip. It records the source
+without that clip for a nonzero filter; the renderer still applies
+the clip to the filtered composite. Both alpha rows match Flutter
+exactly on mounted Vulkan. The six focused filter tests passed.

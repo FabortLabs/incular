@@ -2473,6 +2473,7 @@ impl LayerTree {
                 LayerKind::Follower(_)
                     | LayerKind::BackdropFilter { .. }
                     | LayerKind::Morphology { .. }
+                    | LayerKind::Blur { .. }
             );
         let (local, own_bounds) = match &layer.kind {
             LayerKind::Picture { bounds, .. } => (Transform::IDENTITY, Some(*bounds)),
@@ -2745,8 +2746,15 @@ impl LayerTree {
                     generation: self.subtree_generation(id),
                     bounds,
                 });
+                // The clip applies after filtering. It cannot discard the
+                // source pixels whose Gaussian support reaches inside it.
+                let source_clip = if blur.sigma_x <= f32::EPSILON && blur.sigma_y <= f32::EPSILON {
+                    clip
+                } else {
+                    None
+                };
                 self.visit_children(id, false, |tree, child| {
-                    tree.flatten_layer(child, world_transform, clip, out)
+                    tree.flatten_layer(child, world_transform, source_clip, out)
                 });
                 out.push(PaintCommand::PopEffect);
             }

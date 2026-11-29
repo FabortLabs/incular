@@ -330,3 +330,51 @@ fn subtree_blur_reads_the_requested_tile_mode_at_a_two_color_edge() {
         }
     }
 }
+
+#[test]
+fn a_blurred_subtree_keeps_source_pixels_just_outside_its_parent_clip() {
+    use incular_rendering::TileMode;
+    use incular_widgets::{Clip, ClipRect};
+
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
+    for mode in [TileMode::Decal, TileMode::Clamp] {
+        let child = Widget::box_(Size::new(2., 6.), Color::from_argb32(0xffff0000));
+        let blurred =
+            ImageFiltered::new(ImageFilter::blur_with_tile_mode(1., 0., mode), child).unwrap();
+        let outside_clip = Stack::new([Positioned::new(blurred)
+            .left(-2.)
+            .top(2.)
+            .width(2.)
+            .height(6.)])
+        .clip_behavior(Clip::None);
+        let clipped = Positioned::new(ClipRect::new(outside_clip))
+            .left(10.)
+            .top(10.)
+            .width(10.)
+            .height(10.);
+        let root = Directionality::new(TextDirection::Ltr, Stack::new([clipped]));
+        let mut tree = WidgetTree::new();
+        let boundary = tree.mount(RepaintBoundary::new(root).into()).unwrap();
+        tree.layout(Constraints::tight(Size::new(24., 24.)))
+            .unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        let capture = tree
+            .record_repaint_boundary_for_image(boundary, 1.)
+            .unwrap();
+        let frame = renderer.capture_layer_image(&capture).unwrap();
+        assert_eq!((frame.width, frame.height), (24, 24));
+        let alpha = (7..=14)
+            .map(|x| frame.rgba8[(14 * 24 + x) * 4 + 3])
+            .collect::<Vec<_>>();
+        let expected = if mode == TileMode::Decal {
+            [0, 0, 0, 75, 15, 1, 0, 0]
+        } else {
+            [0, 0, 0, 255, 255, 255, 0, 0]
+        };
+        assert_eq!(alpha, expected, "{mode:?}");
+    }
+}
