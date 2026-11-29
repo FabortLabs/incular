@@ -57,6 +57,8 @@ fn widget_clips(widget: &WidgetKind) -> bool {
         | WidgetKind::IndexedStack { clip_behavior, .. }
         | WidgetKind::Scroll { clip_behavior, .. } => *clip_behavior != Clip::None,
         WidgetKind::SliverViewport { config } => config.clip_behavior != Clip::None,
+        WidgetKind::ListWheelScrollView { config } | WidgetKind::ListWheelViewport { config } =>
+            config.clip_behavior() != Clip::None,
         WidgetKind::CustomLayout { delegate, .. } => delegate
             .overflow_clip()
             .is_some_and(|clip| clip != Clip::None),
@@ -107,6 +109,8 @@ impl LayerSpec {
                     AttachmentSpec::Transform
                 }
             }
+            WidgetKind::ListWheelScrollView { .. } | WidgetKind::ListWheelViewport { .. }
+                if widget_clips(widget) => AttachmentSpec::Clip,
             WidgetKind::ClipRect { .. }
             | WidgetKind::ClipRRect { .. }
             | WidgetKind::ClipOval { .. }
@@ -417,6 +421,15 @@ impl RenderLayers {
                 let layer = compositor.create_transform(CoreTransform::translation(Offset::ZERO));
                 compositor.set_children(root, std::iter::once(layer).chain(picture).collect());
                 LayerAttachment::Transform { layer }
+            }
+            WidgetKind::ListWheelScrollView { config } | WidgetKind::ListWheelViewport { config }
+                if widget_clips(widget) =>
+            {
+                let clip = compositor.create_clip_rect_with_coverage(
+                    Rect::from_origin_size(Offset::ZERO, Size::ZERO),
+                    shape_clip_coverage(config.clip_behavior()),
+                );
+                Self::create_clip_stage(compositor, root, picture, clip)
             }
             // Clip widgets start with zero geometry like scrolling; layout
             // and the update path fill the retained shape from the node

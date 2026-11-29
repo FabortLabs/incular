@@ -1164,6 +1164,20 @@ impl<T: Clone> WheelViewportConfig<T> {
         (&self.controller, self.physics)
     }
 
+    pub(crate) const fn clip_behavior(&self) -> Clip {
+        self.clip_behavior
+    }
+
+    pub(crate) fn clips_layout(&self, layout: &WheelLayout<T>) -> bool {
+        let first_y = -self
+            .projection
+            .top_scroll_margin(layout.size, self.item_extent)
+            - layout.sliver_constraints.scroll_offset;
+        !layout.children.is_empty()
+            && (first_y < 0.
+                || layout.size.height < first_y + layout.max_scroll_extent + self.item_extent)
+    }
+
     pub(crate) const fn hit_test_behavior(&self) -> crate::HitTestBehavior {
         self.hit_test_behavior
     }

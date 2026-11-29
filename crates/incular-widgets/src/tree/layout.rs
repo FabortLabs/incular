@@ -1934,6 +1934,22 @@ impl WidgetTree {
         if matches!(kind.as_ref(), RenderKind::FittedBox { .. }) {
             self.sync_fitted_clip(id);
         }
+        if let RenderKind::ListWheelScrollView { config } | RenderKind::ListWheelViewport { config } =
+            kind.as_ref()
+            && config.clip_behavior() != Clip::None
+            && let Some(node) = self.renders.get(id.0)
+        {
+            let overflow = node
+                .wheel_state()
+                .and_then(|state| state.layout.as_ref())
+                .is_some_and(|layout| config.clips_layout(layout));
+            node.object.layers.apply_overflow_clip_with_coverage(
+                &mut self.compositor,
+                size,
+                config.clip_behavior(),
+                overflow,
+            );
+        }
         // EditableText includes Flutter's SizeChangedLayoutNotifier around
         // its retained render editor. Use the real committed size, and do
         // not add a proxy render or change the field's focus identity.
