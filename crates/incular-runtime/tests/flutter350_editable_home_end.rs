@@ -532,6 +532,7 @@ fn shift_word_navigation_preserves_the_anchor_and_obeys_apple_reversal() {
         scene.shift_arrow(false, true);
         if scene.apple() {
             scene.expect_range(7, 7);
+            assert_eq!(scene.controller.caret_affinity(), TextAffinity::Downstream);
             scene.shift_arrow(false, true);
         }
         scene.expect_range(7, 5);
@@ -542,6 +543,7 @@ fn shift_word_navigation_preserves_the_anchor_and_obeys_apple_reversal() {
         scene.shift_arrow(true, true);
         if scene.apple() {
             scene.expect_range(7, 7);
+            assert_eq!(scene.controller.caret_affinity(), TextAffinity::Upstream);
             scene.shift_arrow(true, true);
         }
         scene.expect_range(7, 9);

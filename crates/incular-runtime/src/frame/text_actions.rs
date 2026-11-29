@@ -1225,9 +1225,14 @@ impl Runtime {
         target: usize,
         extend: bool,
     ) {
-        let base = selection.base as i64;
-        if (base - selection.extent as i64) * (base - target as i64) < 0 {
-            controller.set_selection(TextSelection::collapsed(selection.base));
+        let base = selection.base;
+        let crosses_base = (selection.extent < base && target > base)
+            || (selection.extent > base && target < base);
+        if crosses_base {
+            // Flutter collapses to the former base TextPosition, which
+            // includes its range-direction affinity, not just its offset.
+            let affinity = selection.base_affinity(controller.caret_affinity());
+            controller.set_selection_with_affinity(TextSelection::collapsed(base), affinity);
         } else {
             controller.move_cursor(target, extend);
         }
