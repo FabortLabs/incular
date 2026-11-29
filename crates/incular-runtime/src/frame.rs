@@ -4166,6 +4166,16 @@ impl Runtime {
         value: incular_text::TextEditingValue,
         cause: incular_text::SelectionChangedCause,
     ) -> bool {
+        self.user_update_editable_value_with_metadata(target, value, cause, None)
+    }
+
+    pub(crate) fn user_update_editable_value_with_metadata(
+        &mut self,
+        target: ElementId,
+        value: incular_text::TextEditingValue,
+        cause: incular_text::SelectionChangedCause,
+        metadata: Option<crate::flutter_text_input::FlutterFullEditingMetadata>,
+    ) -> bool {
         if !self.tree.can_request_focus(target) {
             return false;
         }
@@ -4175,9 +4185,20 @@ impl Runtime {
         let Some(focus) = self.tree.focus_node_at(target) else {
             return false;
         };
-        let (changed, content_changed) = controller.with_value(|old| {
-            (old != &value, old.text != value.text || old.composing != value.composing)
+        let (value_changed, content_changed) = controller.with_value(|old| {
+            (
+                old != &value,
+                old.text != value.text || old.composing != value.composing,
+            )
         });
+        let changed = value_changed
+            || metadata.as_ref().is_some_and(|metadata| {
+                metadata.unset_selection != controller.selection_if_set().is_none()
+                    || metadata.raw_utf16_selection != controller.projected_flutter_selection()
+                    || metadata.directional != controller.selection_is_directional()
+                    || (value.selection.is_collapsed()
+                        && metadata.affinity != controller.caret_affinity())
+            });
         if content_changed && !self.tree.text_field_is_editable(target) {
             return false;
         }
@@ -4187,12 +4208,22 @@ impl Runtime {
         }
         if changed {
             let previous = self.observed_editor_selection(target);
-            controller.apply_platform_editing_value(
-                value,
-                true,
-                incular_text::TextAffinity::Downstream,
-                false,
-            );
+            if let Some(metadata) = metadata {
+                controller.apply_platform_editing_value_with_utf16_selection(
+                    value,
+                    !metadata.unset_selection,
+                    metadata.affinity,
+                    metadata.directional,
+                    metadata.raw_utf16_selection,
+                );
+            } else {
+                controller.apply_platform_editing_value(
+                    value,
+                    true,
+                    incular_text::TextAffinity::Downstream,
+                    false,
+                );
+            }
             if content_changed {
                 self.hide_text_field_overlays(target);
             }

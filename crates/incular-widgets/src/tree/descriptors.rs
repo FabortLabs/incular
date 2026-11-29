@@ -1442,6 +1442,7 @@ pub struct EditableText {
     selection_force_press_enabled: bool,
     context_menu_builder: Option<crate::EditableTextContextMenuBuilder>,
     selection_handles_builder: Option<crate::text_selection_handles::HandleOverlayBuilder>,
+    show_selection_handles: Option<bool>,
     on_selection_handle_tapped: Option<Rc<dyn Fn()>>,
     magnifier_configuration: crate::TextMagnifierConfiguration,
     collapsed_selection_handle_layout: Option<crate::TextSelectionHandleLayout>,
@@ -1541,6 +1542,7 @@ impl EditableText {
             selection_force_press_enabled: false,
             context_menu_builder: None,
             selection_handles_builder: None,
+            show_selection_handles: None,
             on_selection_handle_tapped: None,
             magnifier_configuration: crate::TextMagnifierConfiguration::disabled(),
             collapsed_selection_handle_layout: None,
@@ -2253,6 +2255,16 @@ impl EditableText {
         self
     }
 
+    /// Explicitly controls selection-handle visibility for this focused
+    /// editor, like Flutter's `EditableText.showSelectionHandles`.
+    /// A handle builder is still required. When unspecified, native touch
+    /// gestures control visibility as before.
+    #[must_use]
+    pub fn show_selection_handles(mut self, show: bool) -> Self {
+        self.show_selection_handles = Some(show);
+        self
+    }
+
     /// Builds the touch selection handles (Flutter `TextSelectionControls.buildHandle`).
     /// Unset, the field shows none; Material text fields install a teardrop.
     #[must_use]
@@ -2566,6 +2578,7 @@ impl From<EditableText> for Widget {
             legacy_selection_controls,
             toolbar_options: value.toolbar_options,
             selection_handles: None,
+            show_selection_handles: value.show_selection_handles,
             on_selection_handle_tapped: value.on_selection_handle_tapped,
             text_magnifier: None,
             spell_check: value.spell_check,

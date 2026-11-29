@@ -871,6 +871,7 @@ impl PartialEq for TextFieldSpec {
             && self.legacy_selection_controls == other.legacy_selection_controls
             && self.toolbar_options == other.toolbar_options
             && same_rc(&self.context_menu, &other.context_menu)
+            && self.show_selection_handles == other.show_selection_handles
             && same_rc(&self.selection_handles, &other.selection_handles)
             && self.spell_check == other.spell_check
             && self.spell_check_suppressed == other.spell_check_suppressed

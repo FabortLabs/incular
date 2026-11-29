@@ -1474,3 +1474,105 @@ fn focused_full_edit_uses_raw_utf16_origin_to_decide_whether_to_keep_affinity() 
     assert_eq!(observed[2].extent_offset, 2);
     assert!(focus.has_primary_focus());
 }
+
+#[test]
+fn a_user_keyboard_edit_renders_a_partial_family_emoji_with_selection_handles() {
+    use std::{cell::RefCell, rc::Rc};
+
+    use incular_core::Color;
+    use incular_rendering::PaintCommand;
+    use incular_text::{
+        FlutterTextEditingValue, FlutterTextSelection, SelectionChangedCause, TextAlign, TextStyle,
+    };
+    use incular_widgets::{EditableText, FocusNode, SizedBox};
+
+    const FAMILY: &str = "👨‍👩‍👦";
+    let controller = TextEditingController::new();
+    let focus = FocusNode::new();
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    let builder_used = Rc::new(RefCell::new(Vec::new()));
+    let editor = EditableText::new(controller.clone())
+        .focus_node(focus.clone())
+        .autofocus(true)
+        .multiline(true)
+        .min_lines(Some(2))
+        .max_lines(Some(2))
+        .text_direction(TextDirection::Ltr)
+        .text_align(TextAlign::Right)
+        .style(TextStyle::new().font_size(16.))
+        .cursor_color(Color::rgba(33, 150, 243, 255))
+        .background_cursor_color(Color::rgba(158, 158, 158, 255))
+        .show_selection_handles(true)
+        .selection_handles_builder({
+            let seen = builder_used.clone();
+            move |_, handles| {
+                seen.borrow_mut().push(*handles);
+                SizedBox::square(10.).into()
+            }
+        })
+        .on_selection_changed({
+            let controller = controller.clone();
+            let observed = observed.clone();
+            move |bytes, cause| {
+                observed
+                    .borrow_mut()
+                    .push((bytes, controller.flutter_selection(), cause));
+            }
+        });
+    let mut runtime = Runtime::new(editor.into()).unwrap();
+    let bounds = Constraints::tight(Size::new(800., 600.));
+    runtime.run_frame(bounds).unwrap();
+    let client = attached(&mut runtime);
+    let target = runtime.focused_element().unwrap();
+    let enter_text = update(
+        json!(client.get()),
+        json!({"text":"12345", "selectionBase":5, "selectionExtent":5}),
+    );
+    assert_eq!(
+        runtime
+            .handle_flutter_text_input_editing_call(&enter_text)
+            .unwrap(),
+        Some(true)
+    );
+    runtime.run_frame(bounds).unwrap();
+    observed.borrow_mut().clear();
+    builder_used.borrow_mut().clear();
+
+    let selection = FlutterTextSelection::new(0, 1);
+    assert!(
+        runtime
+            .user_update_editable_flutter_value(
+                target,
+                FlutterTextEditingValue {
+                    text: FAMILY.into(),
+                    selection,
+                    composing: None
+                },
+                SelectionChangedCause::Keyboard,
+            )
+            .unwrap()
+    );
+    let (display, _) = runtime.run_frame(bounds).unwrap();
+    runtime.run_frame(bounds).unwrap();
+    assert!(focus.has_primary_focus());
+    assert_eq!(runtime.focused_element(), Some(target));
+    assert_eq!(controller.text(), FAMILY);
+    assert_eq!(controller.flutter_selection(), selection);
+    assert_eq!(
+        observed.borrow().as_slice(),
+        &[(
+            TextSelection::new(0, '👨'.len_utf8()),
+            selection,
+            SelectionChangedCause::Keyboard
+        )],
+    );
+    assert!(display.commands().iter().any(|command| {
+        matches!(command, PaintCommand::GlyphRun { run, .. } if !run.glyphs.is_empty())
+    }));
+    let state = runtime.tree().text_field_selection_handles(target).unwrap();
+    let handles = state.handles().unwrap();
+    let end = handles.end.expect("a selected range has a second handle");
+    assert!(handles.start.anchor.x.is_finite() && end.anchor.x.is_finite());
+    assert!(handles.start.anchor.y.is_finite() && end.anchor.y.is_finite());
+    assert!(builder_used.borrow().iter().any(|value| *value == handles));
+}

@@ -400,15 +400,21 @@ passed.
 
 ## Partial grapheme selections
 
-Pinned `widgets/editable_text_test.dart:17194` accepts a selection from
-UTF-16 offsets 0 to 1 inside the first surrogate pair of the family emoji
-and paints without an exception. Incular's whole-editing-state transport
-now accepts that exact range, preserves its raw offsets, and paints the
-mounted two-line, right-aligned editor with a scalar-aligned selection.
-The host receives no redundant editing-state message when moving from
-offset 1 to 2, which leaves the native selection unchanged, or when
-reversing the range. This remains partial evidence for :17194 until
-the explicit user edit and visible selection-handle path are reproduced.
+Pinned `widgets/editable_text_test.dart:17194` passes. The mounted
+native fixture enters `12345` first, then applies the local user edit
+with keyboard cause and exactly UTF-16 selection 0→1 inside the first
+surrogate pair of `👨‍👩‍👦`. The two-line, right-aligned editor retains
+focus, lays out and paints the glyph, and builds both visible
+selection handles with finite coordinates. The selection callback
+sees the keyboard cause and the controller already exposes the exact
+wire offsets. The test uses a neutral handle builder, not Material
+widgets or artwork. All 35 targeted native editor tests passed.
+
+The host-input companion test accepts the same range without echoing
+it back. It also checks the 0→2 update (same native byte range) and
+reverse 1→0 update. Native layout and editing receive a scalar-safe
+covering range; the Flutter wire and explicit user API retain the
+UTF-16 endpoints.
 
 ## A retained editor covered by another route
 

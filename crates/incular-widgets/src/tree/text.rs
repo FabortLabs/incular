@@ -3724,6 +3724,16 @@ impl WidgetTree {
         }
     }
 
+    /// An explicit visibility override for the field's selection handles.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn text_field_selection_handles_visibility(&self, id: ElementId) -> Option<bool> {
+        match self.elements.get(id.0)?.widget.kind() {
+            WidgetKind::TextField(spec) => spec.show_selection_handles,
+            _ => None,
+        }
+    }
+
     /// Returns a laid-out editable's selection endpoints in local
     /// coordinates (Flutter `getEndpointsForSelection`). The selection uses
     /// UTF-8 byte offsets. A caret or zero-width range gives one point with

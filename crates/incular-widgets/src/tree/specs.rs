@@ -631,6 +631,7 @@ pub struct TextFieldSpec {
     pub(crate) toolbar_options: Option<crate::ToolbarOptions>,
     /// A shared portal for the ordinary and spell-check builders.
     pub(crate) context_menu: Option<Rc<crate::context_menu::TextContextMenuState>>,
+    pub(crate) show_selection_handles: Option<bool>,
     /// The field's selection handles, present when it has a handles builder.
     pub(crate) selection_handles:
         Option<Rc<crate::text_selection_handles::TextSelectionHandlesState>>,

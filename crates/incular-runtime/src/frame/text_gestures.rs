@@ -2389,6 +2389,9 @@ impl Runtime {
     /// Shows `field`'s selection handles at its selection, once its layout
     /// is known. The per-frame sync keeps them on the endpoints.
     fn show_text_field_handles(&mut self, field: ElementId) {
+        if self.tree.text_field_selection_handles_visibility(field) == Some(false) {
+            return;
+        }
         let Some(state) = self.tree.text_field_selection_handles(field) else {
             return;
         };
@@ -2423,19 +2426,36 @@ impl Runtime {
         let Some(state) = self.tree.text_field_selection_handles(field) else {
             return false;
         };
-        if !state.is_showing() {
-            return false;
-        }
-        if !self.tree.text_field_is_editable(field) {
+        let explicit = self.tree.text_field_selection_handles_visibility(field);
+        if explicit == Some(false) || !self.tree.text_field_is_editable(field) {
             return state.hide();
+        }
+        let showing = state.is_showing();
+        if !showing && explicit != Some(true) {
+            return false;
         }
         let field_direction = self.text_shortcut_platform == TextShortcutPlatform::Ios;
         if state.uses_individual_presentation() {
-            return self.tree.text_field_selection_handle_viewport(field, field_direction)
-                .map_or_else(|| state.hide(), |viewport| state.update_individual_viewport(viewport, now));
+            let Some(viewport) = self
+                .tree
+                .text_field_selection_handle_viewport(field, field_direction)
+            else {
+                return state.hide();
+            };
+            if !showing {
+                state.show(viewport.handles);
+            }
+            return state.update_individual_viewport(viewport, now) || !showing;
         }
-        match self.tree.text_field_selection_handle_geometry_with_field_direction(field, field_direction) {
-            Some(handles) => state.update(handles),
+        match self
+            .tree
+            .text_field_selection_handle_geometry_with_field_direction(field, field_direction)
+        {
+            Some(handles) if showing => state.update(handles),
+            Some(handles) => {
+                state.show(handles);
+                true
+            }
             None => state.hide(),
         }
     }

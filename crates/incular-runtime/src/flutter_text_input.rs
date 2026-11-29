@@ -10,7 +10,9 @@ use incular_platform::{
     message_codecs::{JsonMethodCodec, JsonMethodCodecError, MethodCall},
 };
 use incular_text::{
-    FlutterTextDeltaError, FlutterTextEditingDelta, TextAffinity, project_flutter_selection,
+    FlutterTextDeltaError, FlutterTextEditingDelta, FlutterTextEditingValue, FlutterTextSelection,
+    SelectionChangedCause, TextAffinity, TextEditingValue, TextRange, TextSelection,
+    project_flutter_selection,
 };
 use serde_json::{Map, Value, json};
 
@@ -317,7 +319,7 @@ pub(crate) struct FlutterFullEditingMetadata {
 fn decode_full_editing_state(
     data: &Value,
 ) -> Result<(TextInputState, FlutterFullEditingMetadata), FlutterTextInputEditingError> {
-    use FlutterTextInputEditingError::{InvalidArguments, InvalidField, ReversedComposition};
+    use FlutterTextInputEditingError::{InvalidArguments, InvalidField};
     let fields = data.as_object().ok_or(InvalidArguments)?;
     let text = fields
         .get("text")
@@ -338,18 +340,51 @@ fn decode_full_editing_state(
         Some(Value::Bool(value)) => *value,
         _ => return Err(InvalidField("selectionIsDirectional")),
     };
-    let base = read_offset("selectionBase")?;
-    let extent = read_offset("selectionExtent")?;
+    let (selection, metadata) = prepare_selection(
+        text,
+        FlutterTextSelection {
+            base_offset: read_offset("selectionBase")?,
+            extent_offset: read_offset("selectionExtent")?,
+            affinity,
+            is_directional: directional,
+        },
+    )?;
+    let composing = prepare_composition(
+        text,
+        read_offset("composingBase")?,
+        read_offset("composingExtent")?,
+    )?;
+    Ok((
+        TextInputState {
+            text: text.to_owned(),
+            selection_start: selection.base,
+            selection_end: selection.extent,
+            composing: composing.map(|range| (range.start, range.end)),
+        },
+        metadata,
+    ))
+}
+
+fn prepare_selection(
+    text: &str,
+    selection: FlutterTextSelection,
+) -> Result<(TextSelection, FlutterFullEditingMetadata), FlutterTextInputEditingError> {
+    let FlutterTextSelection {
+        base_offset: base,
+        extent_offset: extent,
+        affinity,
+        is_directional,
+    } = selection;
     let mut raw_utf16_selection = None;
-    let (selection_start, selection_end) = if (base, extent) == (-1, -1) {
+    let selection = if (base, extent) == (-1, -1) {
         // A mounted native editor represents absent selection as an
         // unselected caret at the end, never as an invalid byte index.
-        (text.len(), text.len())
+        TextSelection::collapsed(text.len())
     } else if let (Ok(base), Ok(extent)) = (usize::try_from(base), usize::try_from(extent))
         && let Some((selection, split)) = project_flutter_selection(text, base, extent, affinity)
     {
         raw_utf16_selection = split.then_some((base, extent));
-        (selection.base, selection.extent)
+        selection
     } else {
         let length = text.encode_utf16().count();
         let start = base.min(extent);
@@ -365,36 +400,68 @@ fn decode_full_editing_state(
             length,
         });
     };
-    let start = read_offset("composingBase")?;
-    let end = read_offset("composingExtent")?;
-    let composing = if (start, end) == (-1, -1) {
-        None
-    } else {
-        if start > end {
-            return Err(ReversedComposition { start, end });
-        }
-        Some((
-            editing_endpoint(text, start, "composing", "start")?,
-            editing_endpoint(text, end, "composing", "end")?,
-        ))
-    };
     Ok((
-        TextInputState {
-            text: text.to_owned(),
-            selection_start,
-            selection_end,
-            composing,
-        },
+        selection,
         FlutterFullEditingMetadata {
             affinity,
-            directional,
+            directional: is_directional,
             raw_utf16_selection,
             unset_selection: (base, extent) == (-1, -1),
         },
     ))
 }
 
+fn prepare_composition(
+    text: &str,
+    start: i64,
+    end: i64,
+) -> Result<Option<TextRange>, FlutterTextInputEditingError> {
+    if (start, end) == (-1, -1) {
+        return Ok(None);
+    }
+    if start > end {
+        return Err(FlutterTextInputEditingError::ReversedComposition { start, end });
+    }
+    Ok(Some(TextRange::new(
+        editing_endpoint(text, start, "composing", "start")?,
+        editing_endpoint(text, end, "composing", "end")?,
+    )))
+}
+
 impl crate::Runtime {
+    /// Applies a user edit with Flutter's signed UTF-16 selection offsets.
+    ///
+    /// This is a local editor action (not an input-method message), so the
+    /// final value is published to the attached host. Split selection
+    /// endpoints are preserved separately from scalar-safe native geometry.
+    pub fn user_update_editable_flutter_value(
+        &mut self,
+        target: incular_widgets::internal::ElementId,
+        value: FlutterTextEditingValue,
+        cause: SelectionChangedCause,
+    ) -> Result<bool, FlutterTextInputEditingError> {
+        let (selection, metadata) = prepare_selection(&value.text, value.selection)?;
+        let composing = if let Some(range) = value.composing {
+            let units = |index| {
+                i64::try_from(index)
+                    .map_err(|_| FlutterTextInputEditingError::InvalidField("composing"))
+            };
+            prepare_composition(&value.text, units(range.start)?, units(range.end)?)?
+        } else {
+            None
+        };
+        Ok(self.user_update_editable_value_with_metadata(
+            target,
+            TextEditingValue {
+                text: value.text,
+                selection,
+                composing,
+            },
+            cause,
+            Some(metadata),
+        ))
+    }
+
     /// Associates this runtime's optional Flutter protocol with the host's
     /// view ID. A live editor reissues its configuration on the next frame
     /// without changing focus, selection, or keyboard visibility.
