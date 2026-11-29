@@ -411,9 +411,11 @@ All 17 focused native whole-editing-state tests passed.
 The original at `widgets/editable_text_test.dart:2165` is explicitly
 skipped by Flutter, so it is not counted as paired. An authored pinned
 probe removes the Material scaffolding but keeps the mounted editor,
-host connection close, and actual navigator push. In this fixture the
-pinned Flutter editor still returns true to the host's refocus request
-while another route covers it.
+host connection close, and actual navigator push. In
+`editor_hidden_route_reattach_test.dart` Flutter returns true and the
+covered editor actually becomes primary focus and attaches a text
+client after a frame, even though its route is still not current.
+It stays focused when the cover is popped.
 
 The native mounted Navigator/RouteOutlet test keeps the same editor
 element while it is covered and checks that the host's refocus request
