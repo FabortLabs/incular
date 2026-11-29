@@ -5822,3 +5822,7 @@ packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	466	'Does not
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1319	Can listen for changes in sheet size	paired-match	upstream-draggable-sheet.md#controller-size-listeners
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1376	Listener does not fire on parameter change and persists after change	paired-match	upstream-draggable-sheet.md#controller-size-listeners
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1423	Listener fires if a parameter change forces a change in size	paired-match	upstream-draggable-sheet.md#controller-size-listeners
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1072	Can animateTo with a Curves.easeInOutBack curve begin min-size	paired-match	upstream-draggable-sheet.md#mounted-interaction-and-rebuild-controls
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1663	DraggableScrollableSheet should not rebuild every frame while dragging	paired-match	upstream-draggable-sheet.md#mounted-interaction-and-rebuild-controls
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1708	DraggableScrollableSheet controller can be changed	paired-match	upstream-draggable-sheet.md#mounted-interaction-and-rebuild-controls
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1767	DraggableScrollableSheet controller can be changed while animating	paired-match	upstream-draggable-sheet.md#mounted-interaction-and-rebuild-controls

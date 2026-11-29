@@ -860,3 +860,192 @@ fn changing_the_initial_or_minimum_extent_notifies_when_it_changes_the_live_frac
     frame(&mut runtime, t + ms(1_062));
     check_sizes(&sizes, &[0.4]);
 }
+
+#[test]
+fn a_curve_that_overshoots_below_the_minimum_still_finishes_at_its_target() {
+    use incular_animation::Curves;
+
+    let sheet = sheet(0.25, 1., 0.25, false, None);
+    let controller = sheet.controller();
+    let mut runtime = Runtime::new(with_direction(sheet)).unwrap();
+    let t = Instant::now();
+    let ms = Duration::from_millis;
+    frame(&mut runtime, t);
+    assert_eq!(bounds(&runtime, LIST), expected(450., 150.));
+    let mut animated = controller
+        .animate_to_with_curve(0.6, ms(500), Curves::EASE_IN_OUT_BACK)
+        .unwrap();
+    animated.tick(ms(100));
+    frame(&mut runtime, t + ms(100));
+    assert_eq!(bounds(&runtime, LIST), expected(450., 150.));
+    animated.tick(ms(400));
+    frame(&mut runtime, t + ms(500));
+    assert_eq!(controller.size(), Some(0.6));
+    assert!((bounds(&runtime, LIST).size.height - 360.).abs() < 0.001);
+}
+
+const SHEET_CONTROL: Key = Key::Value(4700);
+
+fn interactive_sheet(
+    first: DraggableScrollableController,
+    second: Option<DraggableScrollableController>,
+    builds: Rc<std::cell::Cell<usize>>,
+) -> Widget {
+    use incular_widgets::{GestureDetector, StatefulBuilder};
+    let selected = Rc::new(std::cell::Cell::new(false));
+    let builder = StatefulBuilder::new(move |_, setter| {
+        let controller = if selected.get() {
+            second.as_ref().unwrap_or(&first)
+        } else {
+            &first
+        };
+        let selected = selected.clone();
+        let builds = builds.clone();
+        let sheet = DraggableScrollableSheet::new(move |scroll| {
+            builds.set(builds.get() + 1);
+            let selected = selected.clone();
+            let setter = setter.clone();
+            let list = ListView::builder(500, move |index| {
+                let row = Widget::box_(Size::new(800., 25.), Color::WHITE);
+                if index == 1 {
+                    let selected = selected.clone();
+                    let setter = setter.clone();
+                    let gesture = GestureDetector::new(row).on_tap(move || {
+                        setter.set_state(|| selected.set(true));
+                    });
+                    Widget::from(gesture).with_key(SHEET_CONTROL)
+                } else {
+                    row.with_key(Key::Value(FIRST_ROW + index as u64))
+                }
+            })
+            .controller(scroll.clone())
+            .item_extent(25.);
+            Widget::from(list).with_key(LIST)
+        })
+        .with_controller(controller.clone())
+        .extents(0.25, 1., 0.25)
+        .try_snap([0.25, 0.5, 1.], Duration::ZERO)
+        .unwrap();
+        sheet.into()
+    });
+    with_direction(builder)
+}
+
+fn tap_sheet_control(runtime: &mut Runtime, when: Instant) {
+    let rect = bounds(runtime, SHEET_CONTROL);
+    let point = Offset::new(20., rect.origin.y + rect.size.height * 0.5);
+    pointer(runtime, when, PointerPhase::Down, point);
+    pointer(
+        runtime,
+        when + Duration::from_millis(16),
+        PointerPhase::Up,
+        point,
+    );
+    frame(runtime, when + Duration::from_millis(16));
+}
+
+#[test]
+fn user_gesture_and_release_animation_do_not_rebuild_the_sheet_child() {
+    let builds = Rc::new(std::cell::Cell::new(0));
+    let controller = DraggableScrollableController::new();
+    let mut runtime =
+        Runtime::new(interactive_sheet(controller.clone(), None, builds.clone())).unwrap();
+    let t = Instant::now();
+    let ms = Duration::from_millis;
+    frame(&mut runtime, t);
+    assert_eq!(builds.get(), 1);
+
+    let rect = bounds(&runtime, Key::Value(FIRST_ROW));
+    let y = rect.origin.y + 12.5;
+    pointer(
+        &mut runtime,
+        t + ms(10),
+        PointerPhase::Down,
+        Offset::new(20., y),
+    );
+    for step in 1..=5 {
+        let time = t + ms(10 + step * 200);
+        pointer(
+            &mut runtime,
+            time,
+            PointerPhase::Move,
+            Offset::new(20., y - step as f32 * 60.),
+        );
+        frame(&mut runtime, time);
+        assert_eq!(builds.get(), 1);
+    }
+    pointer(
+        &mut runtime,
+        t + ms(1_015),
+        PointerPhase::Up,
+        Offset::new(20., y - 300.),
+    );
+    for time in [1_016, 1_032, 1_100, 1_500] {
+        frame(&mut runtime, t + ms(time));
+        assert_eq!(builds.get(), 1);
+    }
+    assert!(controller.size().unwrap() > 0.25);
+    tap_sheet_control(&mut runtime, t + ms(1_520));
+    assert_eq!(builds.get(), 2);
+}
+
+#[test]
+fn tapping_a_controller_swap_rebinds_updates_and_invalidates_old_animations() {
+    use incular_animation::Curves;
+    use incular_widgets::{ClipRect, DraggableAnimationStep};
+
+    for during_animation in [false, true] {
+        let first = DraggableScrollableController::new();
+        let second = DraggableScrollableController::new();
+        let (first_sizes, _keep_first) = listen_to_sizes(&first);
+        let (second_sizes, _keep_second) = listen_to_sizes(&second);
+        let view = interactive_sheet(first.clone(), Some(second.clone()), Rc::default());
+        let mut runtime = Runtime::new(ClipRect::new(view).into()).unwrap();
+        let t = Instant::now();
+        let ms = Duration::from_millis;
+        frame(&mut runtime, t);
+        assert!(first.is_attached());
+        assert!(!second.is_attached());
+
+        let mut old = if during_animation {
+            let mut animation = first
+                .animate_to_with_curve(0.5, ms(200), Curves::LINEAR)
+                .unwrap();
+            animation.tick(Duration::ZERO);
+            frame(&mut runtime, t + ms(16));
+            Some(animation)
+        } else {
+            assert!(first.jump_to(0.5));
+            frame(&mut runtime, t + ms(16));
+            check_sizes(&first_sizes, &[0.5]);
+            None
+        };
+        tap_sheet_control(&mut runtime, t + ms(32));
+        assert!(!first.is_attached());
+        assert!(second.is_attached());
+        if let Some(old) = &mut old {
+            assert_eq!(old.tick(ms(200)), DraggableAnimationStep::Interrupted);
+            let mut pending = second
+                .animate_to_with_curve(1., ms(200), Curves::LINEAR)
+                .unwrap();
+            pending.tick(Duration::ZERO);
+            frame(&mut runtime, t + ms(64));
+            let root = runtime.tree().root().unwrap();
+            runtime
+                .schedule_update(
+                    root,
+                    ClipRect::new(Widget::box_(Size::ZERO, Color::TRANSPARENT)).into(),
+                )
+                .unwrap();
+            frame(&mut runtime, t + ms(80));
+            assert!(!first.is_attached() && !second.is_attached());
+            assert_eq!(pending.tick(ms(200)), DraggableAnimationStep::Interrupted);
+        } else {
+            assert!(second.jump_to(1.));
+            frame(&mut runtime, t + ms(64));
+            check_sizes(&first_sizes, &[]);
+            check_sizes(&second_sizes, &[1.]);
+            assert_eq!(bounds(&runtime, LIST).size.height, 600.);
+        }
+    }
+}

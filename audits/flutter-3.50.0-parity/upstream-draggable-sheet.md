@@ -128,3 +128,19 @@ parent resize that changes only pixels is also silent. Changing the
 pristine initial fraction or tightening a minimum that clamps a
 user-driven size produces exactly one notification. Seventeen focused
 runtime and 44 native widget tests passed.
+
+## Mounted interaction and rebuild controls
+
+The four pinned originals :1072, :1663, :1708 and :1767 passed. Native
+tests check that an ease-in-out-back curve can request a sample below
+the initial minimum without stopping the animation before 0.60.
+A real drag and released snap run across nine layout/tick frames
+without rebuilding the sheet's child. Tapping the child's actual
+control invalidates its retained builder and rebuilds once.
+
+The controller-control fixture uses a raw tap to switch between two
+public controllers. Only the new attached controller receives subsequent
+size events. A pending animation from the previous controller becomes
+interrupted, and unmounting the sheet similarly interrupts the new
+pending driver. All 20 focused runtime checks passed. This covers the
+number of child builds, not a CPU or GPU throughput comparison.
