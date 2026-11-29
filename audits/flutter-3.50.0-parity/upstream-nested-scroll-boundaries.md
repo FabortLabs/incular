@@ -109,3 +109,18 @@ and zero-height scrolling, pinned, floating, and pinned-plus-floating
 headers, with and without an overlap absorber. All 108 native
 combinations stay at the start for the short body and scroll for the
 long body; outer range stays zero.
+
+## Taps during a fling
+
+Flutter :312, :394, and :508 passed on the pinned checkout. Before
+the fix, all three native companions failed. The first tap stopped
+only the visible outer position, leaving the hidden body ballistic
+to consume a second tap. Also, an out-of-range spring continued
+suppressing child hit testing at both ends.
+
+The mounted tests now verify item taps near the leading edge before
+and after spring recovery; an in-range stop tap for both the outer
+and inner positions that does not activate the item, followed by
+taps that do; and five consecutive taps on the trailing row while
+the body settles monotonically back to its exact end. A child tap
+can briefly hold an out-of-range position without leaving it stuck.

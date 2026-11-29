@@ -5760,3 +5760,6 @@ packages/flutter/test/widgets/nested_scroll_view_test.dart	3577	NestedScrollView
 packages/flutter/test/widgets/nested_scroll_view_test.dart	3260	when headerSliverBuilder is empty	paired-match	upstream-nested-scroll-boundaries.md#empty-and-zero-height-headers
 packages/flutter/test/widgets/nested_scroll_view_test.dart	3276	when headerSliverBuilder extent is 0	paired-match	upstream-nested-scroll-boundaries.md#empty-and-zero-height-headers
 packages/flutter/test/widgets/nested_scroll_view_test.dart	92	ScrollDirection test	paired-match	upstream-nested-scroll-wheel.md#shared-direction
+packages/flutter/test/widgets/nested_scroll_view_test.dart	312	NestedScrollView allows taps on children while over-scrolled to the top	paired-match	upstream-nested-scroll-boundaries.md#taps-during-a-fling
+packages/flutter/test/widgets/nested_scroll_view_test.dart	394	NestedScrollView absorbs touch to stop scrolling when not at the edge	paired-match	upstream-nested-scroll-boundaries.md#taps-during-a-fling
+packages/flutter/test/widgets/nested_scroll_view_test.dart	508	NestedScrollView when over-scrolled at the end allows touches on children	paired-match	upstream-nested-scroll-boundaries.md#taps-during-a-fling

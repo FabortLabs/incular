@@ -1441,6 +1441,14 @@ impl WidgetTree {
                     if index == 0 {
                         held_velocity = velocity;
                     }
+                    // The outer ballistic can hide the inner viewport from
+                    // hit testing. Its stop tap still holds the whole pair.
+                    if let Some(scope) = controller.nested_outer_coordinator()
+                        && let Some(inner) = scope.inner()
+                        && !chain.iter().any(|(_, position, ..)| *position == inner)
+                    {
+                        self.hold_scroll_flings(&inner);
+                    }
                 }
                 // The coordinator drives its outer position itself, so the
                 // pair competes as one scrollable (Flutter accepts the body
@@ -2046,6 +2054,39 @@ impl WidgetTree {
             }
         }
         let Some(activity) = bracket.activity else {
+            // Releasing a nested hold still settles an out-of-range
+            // position when a child tap won instead of the drag recognizer.
+            if !others_remain
+                && bracket.controller.nested_scroll_coordinator().is_some()
+                && bracket.controller.attachment_id() == Some(bracket.attachment)
+                && !bracket.controller.is_scrolling()
+                && bracket.controller.metrics().out_of_range()
+            {
+                let controller = bracket.controller;
+                let from = controller.offset();
+                if let Some(simulation) = bracket.physics.release_simulation(
+                    from,
+                    0.,
+                    controller.min_offset(),
+                    controller.max_offset(),
+                    controller.viewport_extent(),
+                ) {
+                    let activity = controller.start_owned_activity(ActivityOrigin::Drag);
+                    self.input.scroll_flings.push(ScrollFlingDriver {
+                        _completion: None,
+                        overscroll: simulation.may_overscroll(),
+                        ignores_child_pointers: false,
+                        simulation,
+                        started: None,
+                        simulated: from,
+                        expected_offset: from,
+                        expected_revision: controller.revision(),
+                        elapsed: 0.,
+                        controller,
+                        activity,
+                    });
+                }
+            }
             return;
         };
         if others_remain {
@@ -2095,7 +2136,8 @@ impl WidgetTree {
                 self.input.scroll_flings.push(ScrollFlingDriver {
                     _completion: None,
                     overscroll: simulation.may_overscroll(),
-                    ignores_child_pointers,
+                    ignores_child_pointers: ignores_child_pointers
+                        && !controller.metrics().out_of_range(),
                     simulation,
                     started: None,
                     simulated: from,
@@ -2130,8 +2172,9 @@ impl WidgetTree {
         };
         self.input.scroll_flings.push(ScrollFlingDriver {
             _completion: None,
+            ignores_child_pointers: ignores_child_pointers
+                && !bracket.controller.metrics().out_of_range(),
             controller: bracket.controller,
-            ignores_child_pointers,
             activity,
             simulation,
             // Only bouncing physics let the position leave the content; the
@@ -2334,6 +2377,11 @@ impl WidgetTree {
             // revision together.
             driver.expected_offset = committed.offset;
             driver.expected_revision = committed.revision;
+            // Flutter restores child hit testing as soon as a ballistic
+            // position leaves its range, for the rest of that activity.
+            if driver.ignores_child_pointers && driver.controller.metrics().out_of_range() {
+                driver.ignores_child_pointers = false;
+            }
             self.input.scroll_flings.push(driver);
         }
         self.diagnostics.scroll_events += moved;

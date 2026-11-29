@@ -1133,3 +1133,153 @@ fn nested_user_direction_bubbles_from_the_body_until_a_fling_or_drag_stops() {
     scene.frame(3_516);
     assert_eq!(*directions.borrow(), [-1, 0]);
 }
+
+fn nested_tappable_fling_scene() -> (BounceScene, std::rc::Rc<std::cell::RefCell<Vec<usize>>>) {
+    use incular_scroll::ScrollPhysics;
+    use incular_widgets::{GestureDetector, SliverOverlapAbsorber};
+    use std::{cell::RefCell, rc::Rc};
+
+    let outer = ScrollController::new();
+    let inner = ScrollController::new();
+    let taps = Rc::new(RefCell::new(Vec::new()));
+    let body = ListView::builder(15, {
+        let taps = taps.clone();
+        move |i| {
+            let taps = taps.clone();
+            Widget::from(
+                GestureDetector::new(Widget::box_(Size::new(800., 56.), Color::WHITE))
+                    .on_tap(move || taps.borrow_mut().push(i)),
+            )
+            .with_key(Key::Value(21_000 + i as u64))
+        }
+    })
+    .item_extent(56.)
+    .controller(inner.clone())
+    .physics(ScrollPhysics::clamping().bouncing());
+    let headers: Vec<Box<dyn Sliver>> = vec![
+        Box::new(SliverToBoxAdapter::new(Widget::box_(
+            Size::new(800., 300.),
+            Color::BLACK,
+        ))),
+        Box::new(SliverOverlapAbsorber::new(SliverToBoxAdapter::new(
+            Widget::box_(Size::new(800., 64.), Color::BLACK),
+        ))),
+    ];
+    let view = NestedScrollView::new(headers, body)
+        .controller(outer.clone())
+        .physics(ScrollPhysics::clamping().bouncing());
+    let runtime = Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap();
+    let mut scene = BounceScene {
+        runtime,
+        outer,
+        inner,
+        start: Instant::now(),
+    };
+    scene.frame(0);
+    (scene, taps)
+}
+
+fn tap_nested_row(scene: &mut BounceScene, at: Instant, row: u64) {
+    let bounds = scene.bounds(&Key::Value(21_000 + row)).unwrap();
+    let center = bounds.origin.y + bounds.size.height / 2.;
+    assert!((0. .. SIZE.height).contains(&center), "row {row} y={center}");
+    pointer(&mut scene.runtime, at, PointerPhase::Down, center);
+    pointer(
+        &mut scene.runtime,
+        at + Duration::from_millis(1),
+        PointerPhase::Up,
+        center,
+    );
+}
+
+#[test]
+fn a_child_can_receive_taps_while_the_nested_body_springs_from_leading_overscroll() {
+    let (mut scene, taps) = nested_tappable_fling_scene();
+    let end = scene.fling(scene.start + Duration::from_millis(10), 482., 200., 2_000.);
+    for i in 0..5 {
+        scene.frame_at(end + Duration::from_millis(i * 16));
+    }
+    assert!(scene.inner.offset() < 0.);
+    tap_nested_row(&mut scene, end + Duration::from_millis(80), 0);
+    assert_eq!(*taps.borrow(), [0]);
+    scene.frame_at(end + Duration::from_millis(96));
+    tap_nested_row(&mut scene, end + Duration::from_millis(104), 1);
+    assert_eq!(*taps.borrow(), [0, 1]);
+
+    for i in 7..=160 {
+        scene.frame_at(end + Duration::from_millis(i * 16));
+        if !scene.inner.is_scrolling() {
+            break;
+        }
+    }
+    assert_eq!(scene.inner.offset(), 0.);
+    tap_nested_row(&mut scene, end + Duration::from_millis(2_600), 0);
+    assert_eq!(*taps.borrow(), [0, 1, 0]);
+}
+
+#[test]
+fn an_in_range_nested_fling_uses_the_first_tap_to_stop_then_allows_the_next_tap() {
+    let (mut scene, taps) = nested_tappable_fling_scene();
+    let first = scene.fling(scene.start + Duration::from_millis(10), 482., -200., 2_000.);
+    for i in 0..3 {
+        scene.frame_at(first + Duration::from_millis(i * 16));
+    }
+    let outer = scene.outer.offset();
+    assert!(outer > 0. && outer < scene.outer.max_offset());
+    tap_nested_row(&mut scene, first + Duration::from_millis(48), 2);
+    assert!(taps.borrow().is_empty());
+    scene.frame_at(first + Duration::from_millis(64));
+    assert_eq!(scene.outer.offset(), outer);
+    tap_nested_row(&mut scene, first + Duration::from_millis(72), 2);
+    assert_eq!(*taps.borrow(), [2]);
+    scene.frame_at(first + Duration::from_millis(88));
+    tap_nested_row(&mut scene, first + Duration::from_millis(96), 2);
+    assert_eq!(*taps.borrow(), [2, 2]);
+
+    let second = scene.fling(first + Duration::from_millis(120), 482., -200., 2_000.);
+    for i in 0..3 {
+        scene.frame_at(second + Duration::from_millis(i * 16));
+    }
+    assert_eq!(scene.outer.offset(), scene.outer.max_offset());
+    let inner = scene.inner.offset();
+    assert!(inner > 0. && inner < scene.inner.max_offset());
+    tap_nested_row(&mut scene, second + Duration::from_millis(48), 10);
+    assert_eq!(*taps.borrow(), [2, 2]);
+    scene.frame_at(second + Duration::from_millis(64));
+    assert_eq!(scene.inner.offset(), inner);
+    tap_nested_row(&mut scene, second + Duration::from_millis(72), 10);
+    assert_eq!(*taps.borrow(), [2, 2, 10]);
+}
+
+#[test]
+fn a_child_keeps_receiving_taps_while_a_nested_end_spring_recedes() {
+    let (mut scene, taps) = nested_tappable_fling_scene();
+    let end = scene.fling(scene.start + Duration::from_millis(10), 482., -2_000., 2_000.);
+    for i in 0..10 {
+        scene.frame_at(end + Duration::from_millis(i * 16));
+    }
+    assert_eq!(scene.outer.offset(), scene.outer.max_offset());
+    let mut previous = scene.inner.offset();
+    assert!(previous > scene.inner.max_offset());
+    tap_nested_row(&mut scene, end + Duration::from_millis(160), 14);
+    assert_eq!(*taps.borrow(), [14]);
+
+    for i in 0..5 {
+        let elapsed = 176 + i * 48;
+        scene.frame_at(end + Duration::from_millis(elapsed));
+        scene.frame_at(end + Duration::from_millis(elapsed + 16));
+        tap_nested_row(&mut scene, end + Duration::from_millis(elapsed + 24), 14);
+        assert_eq!(taps.borrow().len(), i as usize + 2);
+        assert!(scene.inner.offset() < previous, "the end spring is settling");
+        previous = scene.inner.offset();
+    }
+    for i in 26..=180 {
+        scene.frame_at(end + Duration::from_millis(i * 16));
+        if !scene.inner.is_scrolling() {
+            break;
+        }
+    }
+    assert_eq!(scene.inner.offset(), scene.inner.max_offset());
+    tap_nested_row(&mut scene, end + Duration::from_millis(2_900), 14);
+    assert_eq!(*taps.borrow(), vec![14; 7]);
+}

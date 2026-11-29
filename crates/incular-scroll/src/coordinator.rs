@@ -624,12 +624,21 @@ pub(crate) fn clamped_ballistic(
 }
 
 impl ScrollController {
+    /// The shared outer/body scope if this position participates in one.
+    #[doc(hidden)]
+    pub fn nested_scroll_coordinator(&self) -> Option<NestedScrollViewCoordinator> {
+        self.state
+            .borrow()
+            .drive_delegate
+            .as_ref()?
+            .nested_coordinator()
+    }
+
     /// Routes a wheel sample through the nested scope, if one owns this
     /// position. The ordinary one-controller wheel path stays independent.
     #[doc(hidden)]
     pub fn apply_nested_pointer_scroll(&self, delta: f32) -> Option<bool> {
-        let coordinator = self.state.borrow().drive_delegate.as_ref()
-            .and_then(|delegate| delegate.nested_coordinator())?;
+        let coordinator = self.nested_scroll_coordinator()?;
         Some(coordinator.pointer_scroll(delta))
     }
 
