@@ -5399,3 +5399,4 @@ packages/flutter/test/services/restoration_bucket_test.dart	551	adopting child d
 packages/flutter/test/services/restoration_bucket_test.dart	579	adopting a to-be-added child under an already in use id	paired-match	upstream-restoration-bucket-moves.md
 packages/flutter/test/services/restoration_bucket_test.dart	619	throws when used after dispose	paired-match	upstream-restoration-bucket-moves.md
 packages/flutter/test/services/restoration_test.dart	279	isReplacing	paired-match	upstream-restoration-frame-boundary.md
+packages/flutter/test/widgets/editable_text_test.dart	5968	can set text with a11y	paired-match	upstream-raw-editor-semantics.md#set-text-on-the-focused-empty-editor

@@ -9,3 +9,15 @@ flag. Independently, changing the controller's plain text while the field
 is unfocused replaces the published value without changing identity or
 focus. All eight focused native tests passed, including neighboring
 obscuring and cursor-action controls.
+
+## Set text on the focused empty editor
+
+Pinned `widgets/editable_text_test.dart:5968` passed. Its Material app
+only hosts this control; the native case uses a raw mounted editor.
+After a real tap the same editor surface exposes focused, focusable,
+LTR text-input semantics, a collapsed selection at zero, and the
+set-selection and set-text editing actions. Dispatching SetText on that
+node changes the live controller from empty to `how are you`. The
+three focused native regressions passed, including formatting,
+selection-cause and onChanged checks. The platform-specific shell
+node IDs are not part of the Flutter editing-state comparison.
