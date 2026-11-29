@@ -5592,3 +5592,7 @@ packages/flutter/test/widgets/scrollable_animations_test.dart	11	Does not animat
 packages/flutter/test/widgets/scrollable_animations_test.dart	39	Does not animate if already at target position within tolerance	paired-match	upstream-scrollable-animations.md#immediate-and-driven-targets
 packages/flutter/test/widgets/scrollable_animations_test.dart	73	Animates if going to a position outside of tolerance	paired-match	upstream-scrollable-animations.md#immediate-and-driven-targets
 packages/flutter/test/widgets/scrollable_animations_test.dart	108	HoldActivity can interrupt ScrollPosition.animateTo	paired-match	upstream-scrollable-animations.md#reentrant-animation-and-touch-hold
+packages/flutter/test/widgets/editable_text_cursor_test.dart	97	cursor layout has correct width	partial-match	upstream-clipboard-cursor-paint.md
+packages/flutter/test/widgets/editable_text_cursor_test.dart	156	cursor layout has correct radius	partial-match	upstream-clipboard-cursor-paint.md
+packages/flutter/test/widgets/editable_text_cursor_test.dart	992	cursor layout	partial-match	upstream-clipboard-cursor-paint.md
+packages/flutter/test/widgets/editable_text_cursor_test.dart	1063	cursor layout has correct height	partial-match	upstream-clipboard-cursor-paint.md
