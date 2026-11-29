@@ -117,3 +117,23 @@ has alpha 207 rather than 208 across its shared width.
 The full image also contains a Flutter test-app debug banner.
 The original entry remains partial; the replay preserves both
 the full-image stats and the separate editor-band stats.
+
+### Fractional rectangle coverage at the shared highlight edge
+
+The pinned `fractional_rect_coverage_test.dart` isolates antialiasing
+from layout and font rasterization. It verifies ten coverages for
+both fully opaque and half-alpha fills, plus an adjacent-rectangle
+join. In the old wgpu output, 0.1, 1/3 and 0.9 fractional coverage
+gave alpha 31, 81 and 225; the pinned values are 26, 85 and 230.
+Even a 3/4 edge gave 191 rather than 192, leading to an alpha-207
+seam where the reference gives 208.
+
+For translated filled rectangles, the square shader now uses the
+actual device pixel centre and constant device bounds rather than
+interpolated local coordinates, whose precision depended on the
+backend's triangle edge snapping. It quantizes the coverage before
+applying source alpha. All 21 sampled values now match the pin.
+Hard-edge, rotated, gradient and stroked shapes do not take this
+path. The original editor band now has 1,007,160 of 1,008,000 exact
+pixels. The 840 glyph-edge differences remain, so no original
+registration credit was added.

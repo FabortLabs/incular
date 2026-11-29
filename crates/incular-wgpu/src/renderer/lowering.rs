@@ -222,22 +222,22 @@ impl WgpuRenderer {
                     {
                         // Fractional device edges are antialiased analytically,
                         // as Skia does, instead of snapping to pixel centres.
-                        append_rrect(
-                            batches,
-                            clip,
-                            None,
-                            rrect_instance(
-                                RRect {
-                                    rect: *rect,
-                                    radii: incular_rendering::CornerRadii::ZERO,
-                                },
-                                &Brush::Solid(*color),
-                                transform,
-                                scale,
-                                self.target_width as f32,
-                                self.target_height as f32,
-                            ),
+                        let mut instance = rrect_instance(
+                            RRect {
+                                rect: *rect,
+                                radii: incular_rendering::CornerRadii::ZERO,
+                            },
+                            &Brush::Solid(*color),
+                            transform,
+                            scale,
+                            self.target_width as f32,
+                            self.target_height as f32,
                         );
+                        // A translated fill has exact physical edges. The
+                        // square pipeline can calculate their coverage from
+                        // fragment coordinates instead of interpolated UVs.
+                        instance.surface[3] = 1.;
+                        append_rrect(batches, clip, None, instance);
                     } else if transform.is_translation() {
                         append_rectangle(
                             batches,
