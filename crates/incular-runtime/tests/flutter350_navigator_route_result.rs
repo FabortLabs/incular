@@ -28,6 +28,14 @@ struct Host {
 
 impl Host {
     fn new(navigator: &Navigator) -> Self {
+        Self::with_outside_focus(navigator, None)
+    }
+
+    fn with_outside_focus(
+        navigator: &Navigator,
+        outside: Option<incular_widgets::FocusScopeNode>,
+    ) -> Self {
+        use incular_widgets::{Column, Expanded, FocusScope};
         let mut runtime = Runtime::new(TapRegionSurface::new(SizedBox::shrink()).into()).unwrap();
         let outlet = Rc::new(RefCell::new(RouteOutlet::new(
             navigator,
@@ -37,8 +45,16 @@ impl Host {
         let root = runtime.tree().root().unwrap();
         runtime
             .register_builder(root, move || {
-                TapRegionSurface::new(SizedBox::from_size(VIEW).child(mounted.borrow().widget()))
-                    .into()
+                let outlet = mounted.borrow().widget();
+                let child = if let Some(outside) = &outside {
+                    Widget::from(Column::new([
+                        Widget::from(FocusScope::new(SizedBox::square(15.)).node(outside.clone())),
+                        Widget::from(Expanded::new(outlet)),
+                    ]))
+                } else {
+                    outlet
+                };
+                TapRegionSurface::new(SizedBox::from_size(VIEW).child(child)).into()
             })
             .unwrap();
         runtime.run_frame(Constraints::tight(VIEW)).unwrap();
@@ -505,4 +521,152 @@ fn declarative_pop_drains_the_exiting_pages_local_entries() {
                 .is_some()
         );
     }
+}
+
+#[test]
+fn navigator_focus_policy_applies_on_push_and_replacement_but_not_pop_or_local_history() {
+    use incular_navigation::LocalHistoryEntry;
+    use incular_widgets::FocusScopeNode;
+    for request in [true, false] {
+        let navigator = Navigator::new();
+        if !request {
+            navigator.set_request_focus(false);
+        }
+        assert_eq!(navigator.request_focus(), request);
+        let focus = FocusScopeNode::new();
+        navigator.push(page("/", || {}));
+        let mut host = Host::with_outside_focus(&navigator, Some(focus.clone()));
+        host.frame();
+        assert!(!focus.has_focus());
+        assert!(
+            host.runtime
+                .tree()
+                .element_with_key(&Key::from("/"))
+                .is_some()
+        );
+        assert!(
+            host.runtime
+                .tree()
+                .element_with_key(&Key::from("/B"))
+                .is_none()
+        );
+
+        focus.request_scope_focus();
+        host.frame();
+        assert!(focus.has_focus());
+        let second = navigator.push(page("/B", || {}));
+        host.frame();
+        assert_eq!(navigator.current().unwrap().id, second);
+        assert!(
+            host.runtime
+                .tree()
+                .element_with_key(&Key::from("/"))
+                .is_some()
+        );
+        assert!(
+            host.runtime
+                .tree()
+                .element_with_key(&Key::from("/B"))
+                .is_some()
+        );
+        assert_eq!(focus.has_focus(), !request);
+        if request {
+            let active = host
+                .runtime
+                .focused_element()
+                .expect("the incoming scope takes focus");
+            let scope = host
+                .runtime
+                .tree()
+                .focus_node_at(active)
+                .and_then(|node| node.scope_owner())
+                .unwrap();
+            assert!(scope.has_primary_focus());
+        }
+
+        focus.request_scope_focus();
+        host.frame();
+        assert!(focus.has_focus());
+        assert_eq!(navigator.pop().unwrap().id, second);
+        host.frame();
+        assert_eq!(navigator.current().unwrap().name, "/");
+        assert!(
+            host.runtime
+                .tree()
+                .element_with_key(&Key::from("/"))
+                .is_some()
+        );
+        assert!(
+            host.runtime
+                .tree()
+                .element_with_key(&Key::from("/B"))
+                .is_none()
+        );
+        assert!(focus.has_focus());
+
+        assert!(navigator.replace(page("/B", || {})).is_some());
+        host.frame();
+        assert_eq!(navigator.current().unwrap().name, "/B");
+        assert!(
+            host.runtime
+                .tree()
+                .element_with_key(&Key::from("/"))
+                .is_none()
+        );
+        assert!(
+            host.runtime
+                .tree()
+                .element_with_key(&Key::from("/B"))
+                .is_some()
+        );
+        assert_eq!(focus.has_focus(), !request);
+        if request {
+            let active = host
+                .runtime
+                .focused_element()
+                .expect("the incoming scope takes focus");
+            let scope = host
+                .runtime
+                .tree()
+                .focus_node_at(active)
+                .and_then(|node| node.scope_owner())
+                .unwrap();
+            assert!(scope.has_primary_focus());
+        }
+
+        focus.request_scope_focus();
+        host.frame();
+        assert!(focus.has_focus());
+        let current = navigator.current().unwrap().id;
+        assert!(navigator.add_local_history_entry(current, LocalHistoryEntry::default()));
+        host.frame();
+        assert!(focus.has_focus());
+    }
+}
+
+#[test]
+fn changing_navigator_focus_config_does_not_move_focus_and_route_override_wins() {
+    use incular_widgets::FocusScopeNode;
+    let navigator = Navigator::new();
+    let focus = FocusScopeNode::new();
+    let root = navigator.push(page("/", || {}));
+    let mut host = Host::with_outside_focus(&navigator, Some(focus.clone()));
+    host.frame();
+    focus.request_scope_focus();
+    host.frame();
+    assert!(focus.has_focus());
+
+    navigator.set_request_focus(false);
+    host.frame();
+    assert_eq!(navigator.current().unwrap().id, root);
+    assert!(focus.has_focus());
+    let neutral = navigator.push(page("/neutral", || {}));
+    host.frame();
+    assert_eq!(navigator.current().unwrap().id, neutral);
+    assert!(focus.has_focus());
+
+    let explicit = navigator.push(page("/override", || {}).request_focus(true));
+    host.frame();
+    assert_eq!(navigator.current().unwrap().id, explicit);
+    assert!(!focus.has_focus());
 }

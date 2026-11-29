@@ -83,3 +83,7 @@ Use its `id()` with `Navigator::remove_route_with_result(id, value)`;
 route below the anchor instead. A missing route or a wrong type returns
 the value without changing the stack. The caller can await `pending.wait()`.
 Retiring the route without a supplied value completes the wait with `None`.
+
+`Navigator::set_request_focus(false)` disables automatic focus on new
+routes. An explicit route-level focus preference overrides the navigator.
+Changing the preference does not itself move focus.

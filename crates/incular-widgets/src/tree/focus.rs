@@ -282,7 +282,8 @@ impl WidgetTree {
 
     /// Autofocus markers may be on the public scope's semantic wrapper.
     /// Requests target the retained scope node below that annotation.
-    fn focus_scope_anchor_at(&self, id: ElementId) -> Option<ElementId> {
+    #[doc(hidden)]
+    pub fn focus_scope_anchor_at(&self, id: ElementId) -> Option<ElementId> {
         let element = self.elements.get(id.0)?;
         let anchor = match element.widget.kind() {
             WidgetKind::ProxyLayout { mode: ChildLayoutMode::SemanticAnnotation, .. } => {

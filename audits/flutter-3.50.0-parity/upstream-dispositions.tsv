@@ -5293,3 +5293,5 @@ packages/flutter/test/widgets/navigator_test.dart	1950	restorable replace route 
 packages/flutter/test/widgets/routes_test.dart	2017	child with local history can be disposed	paired-match	upstream-navigator-route-results.md#child-disposal-and-local-history
 packages/flutter/test/widgets/routes_test.dart	2034	child with no local history can be disposed	paired-match	upstream-navigator-route-results.md#child-disposal-and-local-history
 packages/flutter/test/widgets/navigator_test.dart	3944	Can pop route with local history entries using page api	paired-match	upstream-navigator-route-results.md#declarative-page-pop
+packages/flutter/test/widgets/navigator_test.dart	5010	Navigator requests focus if requestFocus is true	paired-match	upstream-route-focus-scopes.md#navigator-wide-focus-preference
+packages/flutter/test/widgets/navigator_test.dart	5082	Navigator does not request focus if requestFocus is false	paired-match	upstream-route-focus-scopes.md#navigator-wide-focus-preference

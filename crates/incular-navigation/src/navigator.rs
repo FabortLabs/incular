@@ -448,6 +448,7 @@ struct NavigatorState {
     routes: Vec<RouteEntry>,
     route_scope_cleanup: Option<RouteScopeCleanup>,
     pop_guard: Option<PopGuard>,
+    request_focus: Option<bool>,
     observers: Vec<std::rc::Weak<NavigatorObserverEntry>>,
     /// Flutter `Navigator.transitionDelegate`; `None` uses
     /// [`crate::DefaultTransitionDelegate`].
@@ -631,6 +632,35 @@ impl Navigator {
     ) -> Option<NavigationEvent> {
         (previous.as_ref().map(|route| route.id) != current.as_ref().map(|route| route.id))
             .then(|| NavigationEvent::ActiveRouteChanged { previous, current })
+    }
+
+    /// Whether new routes normally take focus. Route-level settings win.
+    #[must_use]
+    pub fn request_focus(&self) -> bool {
+        self.state.borrow().request_focus.unwrap_or(true)
+    }
+
+    /// Applies a navigator-wide focus preference to subsequent activations.
+    /// Updating it does not by itself move focus within the current route.
+    pub fn set_request_focus(&self, request: bool) {
+        let mut state = self.state.borrow_mut();
+        if state.request_focus != Some(request) {
+            state.request_focus = Some(request);
+            state.revision = state.revision.checked_add(1).expect("revision exhausted");
+        }
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn route_focus_preference(&self, route: &Route) -> Option<bool> {
+        route.request_focus.or(self.state.borrow().request_focus)
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn route_requests_focus(&self, route: &Route) -> bool {
+        self.route_focus_preference(route)
+            .unwrap_or_else(|| route.requests_focus())
     }
 
     /// Installs a guard consulted before an explicit [`Self::pop`] or

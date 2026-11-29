@@ -191,6 +191,7 @@ struct PendingTransition {
     previous: Option<RouteId>,
     incoming: Option<RouteId>,
     saved: Option<RouteFocusCapture>,
+    external_focus: Option<ElementId>,
     attempt: FrameAttempt,
 }
 
@@ -1093,18 +1094,13 @@ impl RouteOutlet {
     ) -> Widget {
         // `ModalRoute.of` for everything the route presents, when enabled.
         let mut content = if self.modal_route_scopes {
-            Widget::environment_scope(
-                ModalRoute::new(route.clone(), self.navigator.clone()),
-                Widget::environment_scope(
-                    TapRegionRouteCurrent(is_current),
-                    self.route_body(route),
-                ),
-            )
+            Widget::environment_scope(TapRegionRouteCurrent(is_current), self.route_body(route))
         } else {
             self.route_body(route)
         };
         if self.modal_route_scopes
-            && (matches!(route.presentation, RoutePresentation::Page { .. }) || route.request_focus.is_some())
+            && (matches!(route.presentation, RoutePresentation::Page { .. })
+                || self.navigator.route_focus_preference(route).is_some())
         {
             let scope = self
                 .route_focus_scopes
@@ -1125,6 +1121,12 @@ impl RouteOutlet {
                 })
                 .clone();
             content = Widget::from(FocusScope::new(content).node(scope.node)).with_key(scope.key);
+        }
+        if self.modal_route_scopes {
+            content = Widget::environment_scope(
+                ModalRoute::new(route.clone(), self.navigator.clone()),
+                content,
+            );
         }
         let mut wrapped: Widget = Visibility::new(content)
             .visible(visible)
@@ -1509,12 +1511,38 @@ impl RouteOutlet {
                         .map(|target| RouteFocusCapture { owner, target })
                 }
             });
+        // Push and replacement can request focus from outside this
+        // navigator. Returning to a route that was already presented is
+        // not a new focus request, nor is a reentrant request from a
+        // different element after this capture.
+        let external_focus = active
+            .filter(|id| !self.bindings.contains_key(id))
+            .and_then(|incoming| {
+                if let Some(prior) = prior.filter(|prior| prior.incoming == Some(incoming)) {
+                    prior.external_focus
+                } else {
+                    runtime.focused_element().filter(|&element| {
+                        self.focus.current_owner(runtime).is_none()
+                            && Self::outside_any_route(runtime, element)
+                    })
+                }
+            });
         self.pending = Some(PendingTransition {
             previous: self.presented,
             incoming: active,
             saved,
+            external_focus,
             attempt: FrameAttempt::capture(&self.navigator),
         });
+    }
+
+    fn outside_any_route(runtime: &Runtime, element: ElementId) -> bool {
+        // Two independently hosted navigators in the same runtime must
+        // not treat each other's route-owned focus as a free stage.
+        runtime
+            .tree()
+            .with_element_context(element, |context| context.find::<ModalRoute>().is_none())
+            .unwrap_or(false)
     }
 
     /// Commits the pending transition when the frame actually presented
@@ -1564,7 +1592,10 @@ impl RouteOutlet {
             self.capture_transition(runtime, Some(&pending));
             return false;
         }
-        let enters_requested_scope = self.navigator.current().is_some_and(|route| route.requests_focus());
+        let enters_requested_scope = self
+            .navigator
+            .current()
+            .is_some_and(|route| self.navigator.route_requests_focus(&route));
         let release_staged_focus = enters_requested_scope
             && pending.saved.is_some_and(|saved| {
                 Some(saved.owner) != active
@@ -1592,7 +1623,16 @@ impl RouteOutlet {
         // The capture belongs to the previously committed stack until
         // this point. Release only that exact target; do not blur an
         // unrelated or reentrant focus request made during the build.
-        if release_staged_focus {
+        let release_external_focus = enters_requested_scope
+            && active
+                .and_then(|route| self.scope_focus_target(runtime, route))
+                .is_some()
+            && pending.external_focus.is_some_and(|element| {
+                runtime.focused_element() == Some(element)
+                    && self.focus.current_owner(runtime).is_none()
+                    && Self::outside_any_route(runtime, element)
+            });
+        if release_staged_focus || release_external_focus {
             runtime.set_focus(None);
         }
         true
@@ -1645,6 +1685,14 @@ impl RouteOutlet {
         }
     }
 
+    fn scope_focus_target(&self, runtime: &Runtime, route: RouteId) -> Option<ElementId> {
+        let tree = runtime.tree();
+        let scopes = self.route_focus_scopes.borrow();
+        let semantic_wrapper = tree.element_with_key(&scopes.get(&route)?.key)?;
+        let anchor = tree.focus_scope_anchor_at(semantic_wrapper)?;
+        tree.can_request_focus(anchor).then_some(anchor)
+    }
+
     /// Restores on committed transitions; otherwise retries a pending
     /// restore only when it cannot displace valid focus (deferred content
     /// may have mounted or enabled through ordinary invalidation since).
@@ -1652,7 +1700,7 @@ impl RouteOutlet {
         let Some(route) = self.navigator.current() else {
             return;
         };
-        if route.request_focus == Some(false) {
+        if self.navigator.route_focus_preference(&route) == Some(false) {
             if transitioned
                 && self.presented == Some(route.id)
                 && let Some(saved) = self.neutral_focus_returns.remove(&route.id)
@@ -1674,15 +1722,11 @@ impl RouteOutlet {
                 return;
             }
             self.focus.restore_saved(runtime, &self.navigator, id);
-            if route.requests_focus() && runtime.focused_element().is_none() && !self.focus.has_saved_target(id) {
-                let scope_element = self
-                    .route_focus_scopes
-                    .borrow()
-                    .get(&id)
-                    .and_then(|scope| runtime.tree().element_with_key(&scope.key));
-                if let Some(element) = scope_element
-                    && runtime.tree().can_request_focus(element)
-                {
+            if self.navigator.route_requests_focus(&route)
+                && runtime.focused_element().is_none()
+                && !self.focus.has_saved_target(id)
+            {
+                if let Some(element) = self.scope_focus_target(runtime, id) {
                     // A page without a focused child still owns primary
                     // focus at its scope. Do not take valid outside focus or
                     // replace an explicit invalidated saved target.
@@ -1836,7 +1880,7 @@ impl RouteOutlet {
         );
         self.capture_focus_neutral_reorder(runtime);
         self.focus_neutral_activation = self.navigator.current().and_then(|route| {
-            if route.request_focus != Some(false) {
+            if self.navigator.route_focus_preference(&route) != Some(false) {
                 return None;
             }
             self.focus

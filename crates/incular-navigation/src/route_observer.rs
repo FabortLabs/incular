@@ -76,7 +76,7 @@ impl ModalRoute {
     /// Flutter's `ModalRoute.requestFocus`: the resolved activation policy.
     #[must_use]
     pub fn request_focus(&self) -> bool {
-        self.route.requests_focus()
+        self.navigator.route_requests_focus(&self.route)
     }
 
     /// Flutter's `Route.isCurrent`: this route is the navigator's top route.
