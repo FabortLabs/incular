@@ -291,3 +291,59 @@ fn retained_combined_widths_shrink_against_their_intrinsic_floor() {
         }
     }
 }
+
+#[test]
+fn intrinsic_baseline_table_recomputes_sparse_row_and_column_extents() {
+    use incular_core::Offset;
+    use incular_widgets::{Center, TableCellVerticalAlignment, TextBaseline};
+
+    let table_key = Key::Value(91_000);
+    let cell_key = |slot| Key::Value(91_001 + slot as u64);
+    let scene = |step| {
+        let cells = (0..25).map(|slot| {
+            let size = match (step, slot) {
+                (1.., 22) => Size::new(100., 200.),
+                (2, 0) => Size::new(10., 30.),
+                (2, 1) => Size::new(20., 20.),
+                (2, 2) => Size::new(30., 10.),
+                _ => Size::ZERO,
+            };
+            Widget::from(SizedBox::from_size(size)).with_key(cell_key(slot))
+        });
+        let table = Table::new(5, cells)
+            .text_direction(TextDirection::Ltr)
+            .default_column_width(TableColumnWidth::Intrinsic)
+            .default_vertical_alignment(TableCellVerticalAlignment::Baseline)
+            .text_baseline(TextBaseline::Alphabetic);
+        Center::new(Widget::from(table).with_key(table_key.clone())).into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(0)).unwrap();
+    let table = tree.element_with_key(&table_key).unwrap();
+    let render = tree.render_id(table).unwrap();
+    for (step, expected) in [
+        (0, Size::ZERO),
+        (1, Size::new(100., 200.)),
+        (2, Size::new(130., 230.)),
+    ] {
+        if step != 0 {
+            tree.update(root, scene(step)).unwrap();
+        }
+        tree.layout(Constraints::tight(HOST)).unwrap();
+        assert_eq!(tree.render_id(table), Some(render));
+        assert_eq!(tree.render_size(render), Some(expected));
+    }
+    let bounds = tree.element_bounds(table).unwrap();
+    assert_eq!(bounds.origin, Offset::new(335., 185.));
+    for (slot, relative, size) in [
+        (0, Offset::new(0., 0.), Size::new(10., 30.)),
+        (1, Offset::new(10., 0.), Size::new(20., 20.)),
+        (2, Offset::new(30., 0.), Size::new(100., 10.)),
+        (22, Offset::new(30., 30.), Size::new(100., 200.)),
+    ] {
+        let cell = tree.element_with_key(&cell_key(slot)).unwrap();
+        let rect = tree.element_bounds(cell).unwrap();
+        assert_eq!(rect.origin - bounds.origin, relative);
+        assert_eq!(rect.size, size);
+    }
+}

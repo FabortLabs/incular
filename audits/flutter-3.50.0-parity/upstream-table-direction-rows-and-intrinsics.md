@@ -134,3 +134,21 @@ all-empty explicit list also fails. A list with zero rows remains valid,
 and mixed lengths still use the irregular-row error before the empty-row
 check. The flat ragged-tail extension is unchanged. The pinned original
 and all eight focused native table tests passed.
+
+## Default text cells, nested render depth, and sparse sizing
+
+The pinned widget originals :51 and :79 passed. The mounted native
+three-by-three table has equal render sizes for the same cells in
+both text directions, with no border or stroke commands. The nested
+table is a direct render child of the outer table and the text is a
+direct render child of the inner table. The topology invariants hold
+with no row wrapper inserted between them.
+
+Pinned `rendering/table_test.dart:63` also passed. The native
+baseline-aligned intrinsic table starts at zero size, then measures
+100 × 200 and 130 × 230 as cells appear. The retained table ends
+at (335, 185), with the same four occupied child rectangles as the
+reference. This is partial: the native fixture uses measured
+zero-size placeholders rather than truly absent cell slots, and
+does not reproduce Flutter's exact sparse render diagnostics.
+Twenty focused native table checks passed.

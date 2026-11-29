@@ -230,3 +230,66 @@ fn retained_columns_follow_ambient_direction_until_explicitly_overridden() {
     assert_eq!(lefts(&tree), [0., 56.]);
     assert_eq!(tree.element_with_key(&Key::Value(0)), first);
 }
+
+#[test]
+fn table_defaults_give_equal_text_cell_sizes_in_both_directions_without_strokes() {
+    use incular_rendering::PaintCommand;
+
+    for direction in [TextDirection::Ltr, TextDirection::Rtl] {
+        let rows = [["AAAAAA", "B", "C"], ["D", "EEE", "F"], ["G", "H", "III"]]
+            .into_iter()
+            .enumerate()
+            .map(|(row, labels)| {
+                TableRow::new(labels.into_iter().enumerate().map(move |(column, label)| {
+                    Widget::from(Text::new(label)).with_key(Key::Value((3 * row + column) as u64))
+                }))
+            });
+        let table = Table::from_rows(rows).unwrap();
+        let mut tree = WidgetTree::new();
+        tree.mount(Directionality::new(direction, table).into())
+            .unwrap();
+        tree.layout(Constraints::tight(HOST)).unwrap();
+        let boxes = [0, 3, 6, 1].map(|key| {
+            let element = tree.element_with_key(&Key::Value(key)).unwrap();
+            tree.render_size(tree.render_id(element).unwrap()).unwrap()
+        });
+        assert!(boxes[0].width > 260. && boxes[0].height > 0.);
+        assert_eq!(boxes[0], boxes[1]);
+        assert_eq!(boxes[0], boxes[2]);
+        assert_eq!(boxes[0], boxes[3]);
+
+        assert!(!tree.paint().commands().iter().any(|command| matches!(
+            command,
+            PaintCommand::Border { .. } | PaintCommand::StrokePath { .. }
+        )));
+    }
+}
+
+#[test]
+fn nested_table_and_text_are_each_exactly_one_render_level_apart() {
+    let text_key = Key::Value(20);
+    let inner_key = Key::Value(21);
+    let outer_key = Key::Value(22);
+    let text = Widget::from(Text::new("AAAAAA")).with_key(text_key.clone());
+    let inner = Table::from_rows([TableRow::new([
+        text,
+        Text::new("B").into(),
+        Text::new("C").into(),
+    ])])
+    .unwrap();
+    let inner = Widget::from(inner).with_key(inner_key.clone());
+    let outer = Table::from_rows([TableRow::new([inner])]).unwrap();
+    let outer = Widget::from(outer).with_key(outer_key.clone());
+    let mut tree = WidgetTree::new();
+    tree.mount(Directionality::new(TextDirection::Ltr, outer).into())
+        .unwrap();
+    tree.layout(Constraints::tight(HOST)).unwrap();
+    tree.verify_invariants().unwrap();
+    let [outer, inner, text] = [outer_key, inner_key, text_key].map(|key| {
+        tree.render_id(tree.element_with_key(&key).unwrap())
+            .unwrap()
+    });
+    assert!(tree.paints_child(outer, inner));
+    assert!(tree.paints_child(inner, text));
+    assert!(!tree.paints_child(outer, text));
+}
