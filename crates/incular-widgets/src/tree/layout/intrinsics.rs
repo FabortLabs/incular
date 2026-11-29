@@ -146,6 +146,23 @@ impl WidgetTree {
                 kind,
                 cross,
             ),
+            RenderKind::ListBody { direction } => {
+                // Flutter applies the same aggregation to width and height:
+                // a horizontal ListBody sums, while a vertical one takes
+                // the maximum. Forward the other-axis argument unchanged.
+                let mut result = 0.0_f64;
+                for &child in &node.children {
+                    let extent = f64::from(with_recursive_tree_stack(|| {
+                        self.dry_intrinsic_extent(child, axis, kind, cross)
+                    })?);
+                    if direction.axis().is_horizontal() {
+                        result += extent;
+                    } else {
+                        result = result.max(extent);
+                    }
+                }
+                Some(result as f32)
+            }
             RenderKind::Table {
                 columns,
                 column_spacing,

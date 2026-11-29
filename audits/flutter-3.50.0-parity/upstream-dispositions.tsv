@@ -5506,3 +5506,7 @@ packages/flutter/test/rendering/object_test.dart	386	Leader layer can switch to 
 packages/flutter/test/rendering/object_test.dart	428	Leader layer append to two render objects does crash	paired-match	upstream-hit-transforms.md#layer-link-handoff-and-duplicate-leaders
 packages/flutter/test/rendering/object_test.dart	468	RenderObject.dispose nulls the layer on non-repaint boundaries	paired-match	upstream-repaint-boundary-updates.md#changing-paint-isolation-on-a-live-render
 packages/flutter/test/services/restoration_bucket_test.dart	636	'$RestorationBucket dispatches memory events'	paired-match	upstream-restoration-scope-ownership.md#bucket-allocation-and-disposal-events
+packages/flutter/test/rendering/paragraph_intrinsics_test.dart	9	list body and paragraph intrinsics	paired-match	upstream-paragraph-intrinsic-queries.md
+packages/flutter/test/rendering/paragraph_intrinsics_test.dart	63	textScaler affects intrinsics	paired-match	upstream-paragraph-intrinsic-queries.md
+packages/flutter/test/rendering/paragraph_intrinsics_test.dart	75	maxLines affects intrinsics	paired-match	upstream-paragraph-intrinsic-queries.md
+packages/flutter/test/rendering/paragraph_intrinsics_test.dart	87	strutStyle affects intrinsics	paired-match	upstream-paragraph-intrinsic-queries.md
