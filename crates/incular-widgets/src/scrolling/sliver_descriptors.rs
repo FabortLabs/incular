@@ -1615,7 +1615,12 @@ impl Sliver for SliverFillViewport {
 /// A sliver builder that receives the current sliver constraints during
 /// layout, matching Flutter's `SliverLayoutBuilder` contract.
 pub struct SliverLayoutBuilder {
-    builder: SliverLayoutBuilderFn,
+    builder: SliverLayoutCallback,
+}
+
+enum SliverLayoutCallback {
+    Box(SliverLayoutBuilderFn),
+    Sliver(NestedSliverLayoutBuilderFn),
 }
 
 impl SliverLayoutBuilder {
@@ -1625,7 +1630,19 @@ impl SliverLayoutBuilder {
         W: Into<Widget> + 'static,
     {
         Self {
-            builder: Rc::new(move |constraints| builder(constraints).into()),
+            builder: SliverLayoutCallback::Box(Rc::new(move |constraints| {
+                builder(constraints).into()
+            })),
+        }
+    }
+
+    /// Builds a render sliver at layout time rather than adapting a box.
+    /// The result receives the same constraints, and its complete sliver
+    /// geometry and child placement become this builder's geometry.
+    #[must_use]
+    pub fn sliver(builder: impl Fn(SliverConstraints) -> Box<dyn Sliver> + 'static) -> Self {
+        Self {
+            builder: SliverLayoutCallback::Sliver(Rc::new(builder)),
         }
     }
 
@@ -1661,17 +1678,27 @@ impl Sliver for SliverLayoutBuilder {
 
     fn create_render_sliver(
         &self,
-        _controller: &ScrollController,
-        _axis: Axis,
-        _reverse: bool,
+        controller: &ScrollController,
+        axis: Axis,
+        reverse: bool,
     ) -> Box<dyn RenderSliver> {
-        Box::new(LayoutBuilderRenderSliver {
-            builder: self.builder.clone(),
-            child: SizedBox::shrink().into(),
-            extent: Cell::new(DEFAULT_LAZY_ITEM_EXTENT),
-            last_constraints: None,
-            revision: 0,
-        })
+        match &self.builder {
+            SliverLayoutCallback::Box(builder) => Box::new(LayoutBuilderRenderSliver {
+                builder: Rc::clone(builder),
+                child: SizedBox::shrink().into(),
+                extent: Cell::new(DEFAULT_LAZY_ITEM_EXTENT),
+                last_constraints: None,
+                revision: 0,
+            }),
+            SliverLayoutCallback::Sliver(builder) => {
+                Box::new(NestedLayoutBuilderRenderSliver::new(
+                    Rc::clone(builder),
+                    controller.clone(),
+                    axis,
+                    reverse,
+                ))
+            }
+        }
     }
 }
 

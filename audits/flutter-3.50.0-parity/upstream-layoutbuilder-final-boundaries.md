@@ -5,7 +5,7 @@ All six named originals below passed with the pinned Flutter 3.50.0 snapshot via
 | Flutter registration | Incular verification |
 | --- | --- |
 | :452 | Paired. The callback reads MediaQuery despite the test title. The native context-aware sliver builder reruns once for the change from 400×300 to 300×400 at unchanged real SliverConstraints. |
-| :490 | Reference only. Flutter nests sliver builders and the inner result remains a sliver. The Rust callback returns a box Widget, so it cannot reproduce that configuration. |
+| :490 | Paired. Two native sliver-returning builders receive the same 800×600 constraints and delegate the complete geometry of empty asymmetric padding, including its 6-pixel scroll extent. |
 | :698 | Partial match. Resizing the host ancestor from 800x600 to 700x500 with identical inner 10x10 constraints does not rerun the builder. Replacing the descriptor reruns it even with identical constraints, and a later 20x20 size updates the measured geometry. This does not reproduce manually marking the Flutter render box or count the low-level child layout/resize hooks. |
 | :779 | Reference only. The Flutter build callback inspects the previously laid-out child RenderBox size; the Rust public build context does not expose equivalent access. |
 | :864 | Paired. The same unbounded Overlay retains a never-laid-out LayoutBuilder entry behind an opaque sizing entry, while two successive runtime hot reassemblies and frames complete without error. |
@@ -34,4 +34,17 @@ changes without any change in SliverConstraints (800 cross-axis, 600
 remaining paint extent). An otherwise identical context-aware callback
 that ignores MediaQuery stays at one call. The Flutter fixture returns
 a SliverToBoxAdapter; the native builder supplies that box directly.
-Returning arbitrary or nested slivers remains open.
+Reading inherited context when returning an arbitrary sliver is still open.
+
+### Nested sliver geometry
+
+The unchanged pinned :490 passed. In the mounted native viewport, the
+outer and inner callbacks observe identical constraints (800 cross-axis,
+600 remaining paint extent). With insets (1, 2, 3, 4) and no padding child,
+the inner renderer, outer renderer and padding report the same complete
+geometry and the same 6-pixel scroll extent. The following mounted child
+starts at y=6 and its builder sees 594 remaining paint pixels. A second
+case switches from empty padding to a real box sliver when the scroll
+offset changes and checks the resulting child and sibling placement. It
+does not re-invoke the callback under unchanged constraints. All 12
+focused native tests passed.

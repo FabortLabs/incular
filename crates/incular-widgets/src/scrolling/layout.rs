@@ -3081,6 +3081,145 @@ impl RenderSliver for LayoutBuilderRenderSliver {
     }
 }
 
+/// A layout builder returning an actual sliver. It has no box of its own,
+/// so paint, cache, hit, and scroll geometry all come from the child.
+pub(super) struct NestedLayoutBuilderRenderSliver {
+    builder: NestedSliverLayoutBuilderFn,
+    controller: ScrollController,
+    axis: Axis,
+    reverse: bool,
+    inner: Box<dyn RenderSliver>,
+    last_constraints: Option<SliverConstraints>,
+    revision: u64,
+    reduced_motion: bool,
+    preserve_anchor_on_rebuild: bool,
+}
+
+impl NestedLayoutBuilderRenderSliver {
+    pub(super) fn new(
+        builder: NestedSliverLayoutBuilderFn,
+        controller: ScrollController,
+        axis: Axis,
+        reverse: bool,
+    ) -> Self {
+        Self {
+            builder,
+            controller,
+            axis,
+            reverse,
+            inner: Box::new(EmptyRenderSliver),
+            last_constraints: None,
+            revision: 0,
+            reduced_motion: false,
+            preserve_anchor_on_rebuild: false,
+        }
+    }
+
+    fn adopt(&mut self, previous: &mut Self, preserve_anchor: bool) {
+        if self.axis != previous.axis || self.reverse != previous.reverse {
+            return;
+        }
+        self.inner = std::mem::replace(&mut previous.inner, Box::new(EmptyRenderSliver));
+        self.revision = previous.revision;
+        if self.controller == previous.controller && Rc::ptr_eq(&self.builder, &previous.builder) {
+            self.last_constraints = previous.last_constraints;
+            self.preserve_anchor_on_rebuild = previous.preserve_anchor_on_rebuild;
+        } else {
+            self.preserve_anchor_on_rebuild = preserve_anchor;
+        }
+    }
+}
+
+impl RenderSliver for NestedLayoutBuilderRenderSliver {
+    fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
+        if self.last_constraints != Some(constraints) {
+            let mut next = (self.builder)(constraints).create_render_sliver(
+                &self.controller,
+                self.axis,
+                self.reverse,
+            );
+            transfer_retained_sliver_state(
+                &mut *next,
+                &mut *self.inner,
+                &mut 0,
+                std::mem::take(&mut self.preserve_anchor_on_rebuild),
+            );
+            next.set_reduced_motion(self.reduced_motion);
+            self.inner = next;
+            self.last_constraints = Some(constraints);
+            self.revision = self.revision.checked_add(1).expect("revision exhausted");
+        }
+        self.inner.perform_layout(constraints)
+    }
+
+    fn reported_cross_axis_extent(&self) -> Option<f32> {
+        self.inner.reported_cross_axis_extent()
+    }
+
+    fn semantic_annotation_metadata(
+        &self,
+    ) -> Option<incular_semantics::SemanticAnnotationMetadata> {
+        self.inner.semantic_annotation_metadata()
+    }
+
+    fn reveal_child(
+        &mut self,
+        child: SliverChildId,
+        rect: Rect,
+        options: &ShowOnScreen,
+    ) -> Option<Rect> {
+        self.inner.reveal_child(child, rect, options)
+    }
+
+    fn scroll_layout_dependency(&self) -> SliverScrollDependency {
+        SliverScrollDependency::ScrollOffset
+    }
+
+    fn child_count(&self) -> Option<usize> {
+        self.inner.child_count()
+    }
+
+    fn set_child_extent(&mut self, child: SliverChildId, extent: f32) -> bool {
+        self.inner.set_child_extent(child, extent)
+    }
+
+    fn invalidate_child_measurement(&mut self, child: SliverChildId) {
+        self.inner.invalidate_child_measurement(child);
+    }
+
+    fn update_child_retention(
+        &mut self,
+        child: SliverChildId,
+        tile: Option<usize>,
+        source: super::SliverKeepAliveSource,
+        keep_alive: bool,
+    ) -> bool {
+        self.inner
+            .update_child_retention(child, tile, source, keep_alive)
+    }
+
+    fn revision(&self) -> u64 {
+        self.revision.wrapping_add(self.inner.revision())
+    }
+
+    fn tick(&mut self, now: Instant) -> bool {
+        self.inner.tick(now)
+    }
+
+    fn is_animating(&self) -> bool {
+        self.inner.is_animating()
+    }
+
+    fn set_reduced_motion(&mut self, reduced: bool) {
+        self.reduced_motion = reduced;
+        self.inner.set_reduced_motion(reduced);
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn Any> {
+        Some(self)
+    }
+}
+
 /// Shared overlap state between an outer absorber and an inner injector.
 #[derive(Clone, Default)]
 pub struct SliverOverlapHandle {
@@ -3543,6 +3682,17 @@ pub(crate) fn transfer_retained_sliver_state(
             probes,
             preserve_anchor,
         );
+        return;
+    }
+    if let (Some(fresh), Some(retained)) = (
+        fresh
+            .as_any_mut()
+            .and_then(|any| any.downcast_mut::<NestedLayoutBuilderRenderSliver>()),
+        retained
+            .as_any_mut()
+            .and_then(|any| any.downcast_mut::<NestedLayoutBuilderRenderSliver>()),
+    ) {
+        fresh.adopt(retained, preserve_anchor);
         return;
     }
     if adopt_indexed_keep_alives(fresh, retained, probes)

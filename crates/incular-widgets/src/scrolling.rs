@@ -36,6 +36,7 @@ enum ListItemExtentBuilder {
 }
 
 type SliverLayoutBuilderFn = Rc<dyn Fn(SliverConstraints) -> Widget>;
+type NestedSliverLayoutBuilderFn = Rc<dyn Fn(SliverConstraints) -> Box<dyn Sliver>>;
 
 /// How far a keyboard or programmatic scroll action should move.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -145,12 +146,12 @@ use layout::{
     BoxRenderSliver, EmptyRenderSliver, FillRemainingRenderSliver, FixedExtentRenderSliver,
     FloatingHeaderRenderSliver, GridRenderSliver, HeaderPresentation, HeaderRenderSliver,
     HeaderScrollState, HeaderSnapFrame, LayoutBuilderRenderSliver, NaturalHeaderExtent,
-    NaturalHeaderRenderSliver, OverlapAbsorberRenderSliver, OverlapInjectorRenderSliver,
-    PaddingRenderSliver, ResizingHeaderRenderSliver, SequenceRenderSliver,
-    SequenceViewportDelegate, SliverViewportOptions, VariableExtentRenderSliver, ViewportCenter,
-    ViewportExtentRenderSliver, WidgetWrapRenderSliver, single_sliver_viewport,
-    single_sliver_viewport_with_options, sliver_child_constraints, snap_activity_subscription,
-    widget_main_extent_hint,
+    NaturalHeaderRenderSliver, NestedLayoutBuilderRenderSliver, OverlapAbsorberRenderSliver,
+    OverlapInjectorRenderSliver, PaddingRenderSliver, ResizingHeaderRenderSliver,
+    SequenceRenderSliver, SequenceViewportDelegate, SliverViewportOptions,
+    VariableExtentRenderSliver, ViewportCenter, ViewportExtentRenderSliver, WidgetWrapRenderSliver,
+    single_sliver_viewport, single_sliver_viewport_with_options, sliver_child_constraints,
+    snap_activity_subscription, widget_main_extent_hint,
 };
 pub(crate) use layout::{adopt_reconciled_measurement, invalidate_transferred_measurement};
 

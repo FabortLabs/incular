@@ -1,5 +1,5 @@
-//! Observable Flutter 3.50.0 SliverLayoutBuilder box adapter behavior.
-use incular_config::Constraints;
+//! Observable Flutter 3.50.0 SliverLayoutBuilder behavior.
+use incular_config::{Axis, Constraints, EdgeInsets};
 use incular_core::{
     Color, InputEvent, Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase,
     PointerSampleMetadata, Rect, Size, time::Instant,
@@ -7,8 +7,8 @@ use incular_core::{
 use incular_runtime::Runtime;
 use incular_widgets::{
     CustomScrollView, Directionality, GestureDetector, MediaQuery, MediaQueryData, Padding,
-    ScrollController, SizedBox, Sliver, SliverLayoutBuilder, SliverToBoxAdapter, TextDirection,
-    Widget, internal::Key,
+    ScrollController, SizedBox, Sliver, SliverLayoutBuilder, SliverPadding, SliverToBoxAdapter,
+    TextDirection, Widget, internal::Key,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -96,6 +96,91 @@ impl Host {
         }
         self.frame();
     }
+}
+
+#[test]
+fn nested_sliver_layout_builders_forward_constraints_and_the_full_child_geometry() {
+    let constraints = Rc::new(RefCell::new([None, None]));
+    let insets = EdgeInsets::only(1., 2., 3., 4.);
+    let outer = || {
+        SliverLayoutBuilder::sliver({
+            let constraints = constraints.clone();
+            move |outer| {
+                constraints.borrow_mut()[0] = Some(outer);
+                Box::new(SliverLayoutBuilder::sliver({
+                    let constraints = constraints.clone();
+                    move |inner| {
+                        constraints.borrow_mut()[1] = Some(inner);
+                        Box::new(SliverPadding::empty(insets))
+                    }
+                }))
+            }
+        })
+    };
+    let scroll = ScrollController::new();
+    let tail_constraints = Rc::new(Cell::new(None));
+    let tail = SliverLayoutBuilder::new({
+        let tail_constraints = tail_constraints.clone();
+        move |current| {
+            tail_constraints.set(Some(current));
+            fixed(209, 10.)
+        }
+    });
+    let slivers: [Box<dyn Sliver>; 2] = [Box::new(outer()), Box::new(tail)];
+    let host = Host::new(viewport(&scroll, slivers, false));
+    let [outer_seen, inner_seen] = *constraints.borrow();
+    let actual = outer_seen.unwrap();
+    assert_eq!(Some(actual), inner_seen);
+    assert_eq!(actual.cross_axis_extent, 800.);
+    assert_eq!(actual.remaining_paint_extent, 600.);
+    assert_eq!(tail_constraints.get().unwrap().preceding_scroll_extent, 6.);
+    assert_eq!(tail_constraints.get().unwrap().remaining_paint_extent, 594.);
+    assert_eq!(host.bounds(209).origin.y, 6.);
+
+    let mut outer_render = outer().create_render_sliver(&scroll, Axis::Vertical, false);
+    let mut inner_render =
+        SliverLayoutBuilder::sliver(move |_| Box::new(SliverPadding::empty(insets)))
+            .create_render_sliver(&scroll, Axis::Vertical, false);
+    let mut child_render =
+        SliverPadding::empty(insets).create_render_sliver(&scroll, Axis::Vertical, false);
+    let outer_result = outer_render.perform_layout(actual);
+    let inner_result = inner_render.perform_layout(actual);
+    let child_result = child_render.perform_layout(actual);
+    assert_eq!(outer_result.geometry.scroll_extent, 6.);
+    assert_eq!(outer_result.geometry, child_result.geometry);
+    assert_eq!(outer_result.geometry, inner_result.geometry);
+    assert!(outer_result.children.is_empty());
+}
+
+#[test]
+fn nested_builder_switches_sliver_type_on_new_constraints_and_skips_identical_ones() {
+    let builds = Rc::new(Cell::new(0));
+    let builder = SliverLayoutBuilder::sliver({
+        let builds = builds.clone();
+        move |constraints| {
+            builds.set(builds.get() + 1);
+            if constraints.scroll_offset == 0. {
+                Box::new(SliverPadding::empty(EdgeInsets::only(1., 2., 3., 4.)))
+            } else {
+                Box::new(SliverToBoxAdapter::new(fixed(210, 200.)))
+            }
+        }
+    });
+    let scroll = ScrollController::new();
+    let slivers: [Box<dyn Sliver>; 2] = [Box::new(builder), adapter(fixed(211, 1000.))];
+    let mut host = Host::new(viewport(&scroll, slivers, false));
+    assert_eq!(builds.get(), 1);
+    assert_eq!(host.bounds(211).origin.y, 6.);
+    host.frame();
+    assert_eq!(builds.get(), 1);
+
+    let _ = scroll.jump_to(15.);
+    host.frame();
+    assert_eq!(builds.get(), 2);
+    assert_eq!(host.bounds(210).size.height, 200.);
+    assert_eq!(host.bounds(211).origin.y, 185.);
+    host.frame();
+    assert_eq!(builds.get(), 2);
 }
 
 #[test]
