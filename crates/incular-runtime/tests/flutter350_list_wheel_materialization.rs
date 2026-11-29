@@ -320,3 +320,48 @@ fn a_missing_row_constrains_the_trailing_limit_of_a_lazy_wheel() {
     let rect = tree.element_bounds(last).unwrap();
     assert_eq!(rect.origin, Offset::new(300., 250.));
 }
+
+#[test]
+fn jumping_past_an_unmeasured_lazy_boundary_searches_the_prefix_without_a_linear_scan() {
+    let fixed = FixedExtentScrollController::default();
+    let requested = Rc::new(RefCell::new(Vec::new()));
+    let sink = requested.clone();
+    let delegate = WheelChildDelegate::builder(None, move |index| {
+        sink.borrow_mut().push(index);
+        (index <= 5).then(|| row(index, 200.))
+    });
+    let mut runtime = Runtime::new(scene(&fixed, delegate, 1.)).unwrap();
+    let t = Instant::now();
+    frame(&mut runtime, t);
+    assert!(fixed.controller().max_offset().is_infinite());
+    assert!(fixed.jump_to_item(10_000, 100.));
+    for millis in [16, 32, 64, 120, 500, 1_000, 2_000, 4_000] {
+        frame(&mut runtime, t + Duration::from_millis(millis));
+    }
+    assert_eq!(fixed.controller().max_offset(), 500.);
+    assert_eq!(fixed.controller().offset(), 500.);
+    assert_eq!(fixed.selected_item(100.), 5);
+    assert!(runtime.tree().element_with_key(&row_key(5)).is_some());
+    assert!(
+        requested.borrow().len() < 32,
+        "requests: {:?}",
+        requested.borrow()
+    );
+}
+
+#[test]
+fn headless_and_mounted_wheels_publish_discovered_limits_on_the_same_pass() {
+    use incular_widgets::ListWheelViewport;
+
+    let controller = FixedExtentScrollController::new(3);
+    let mut viewport = ListWheelViewport::new(
+        controller.controller(),
+        100.,
+        WheelChildDelegate::builder(None, |index| (index <= 5).then_some(index)),
+    );
+    let result = viewport.layout(Size::new(800., 600.)).unwrap();
+    assert_eq!(result.max_scroll_extent, 500.);
+    assert_eq!(controller.controller().max_offset(), 500.);
+    assert_eq!(controller.controller().offset(), 300.);
+    assert_eq!(result.selected_index, Some(3));
+}

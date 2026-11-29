@@ -973,26 +973,45 @@ impl<T> ListWheelViewport<T> {
         T: Clone,
     {
         let max_scroll_extent = self.max_scroll_extent();
-        // Wheel extents count spans between item centers. Publish the
-        // axis, geometry and fixed item extent together after checking
-        // that no retained viewport owns this controller.
-        self.controller.try_publish_viewport_metrics(
+        let update = |max| {
             ViewportMetricsUpdate::with_axis(
-                max_scroll_extent + size.height,
+                max + size.height,
                 size.height,
                 Axis::Vertical,
                 false,
                 self.physics,
             )
-            .with_fixed_item_extent(self.item_extent),
-        )?;
-        Ok(self.layout_with_offset(
+            .with_fixed_item_extent(self.item_extent)
+        };
+        // Validate ownership before consulting the delegate or measuring.
+        let estimated = update(max_scroll_extent);
+        self.controller.try_publish_viewport_metrics(estimated)?;
+        let layout = self.layout_with_offset(
             size,
-            measure,
+            &measure,
             self.controller.offset(),
             self.controller.revision(),
-            true,
-        ))
+            false,
+        );
+        let layout = if layout.max_scroll_extent != max_scroll_extent {
+            let mut measured = estimated;
+            measured.content = layout.max_scroll_extent + size.height;
+            self.controller.try_publish_viewport_metrics(measured)?;
+            self.layout_with_offset(
+                size,
+                measure,
+                self.controller.offset(),
+                self.controller.revision(),
+                false,
+            )
+        } else {
+            layout
+        };
+        if self.last_selected_index.is_none() {
+            self.last_selected_index = layout.selected_index;
+        }
+        self.report_selection_if_needed(layout.selected_index);
+        Ok(layout)
     }
 
     /// Lays out children from an already-published offset. The single

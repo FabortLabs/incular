@@ -102,3 +102,11 @@ builder's contiguous prefix is searched by bisection. Visual clipping
 still uses the delegate estimate as in Flutter, not the discovered
 scroll limit. The authored Flutter probe and 24 focused native tests
 passed. This authored comparison adds no original registration credit.
+
+A native follow-up jumps directly to the unmeasured item 10,000. It
+discovers the six-row prefix in fewer than 32 builder calls and settles
+on item 5 at 500 px. The headless layout had the same initial publication
+bug; it now reports the discovered limit in both the layout result and
+the controller before returning, without emitting a premature selection.
+Nine materialization, ten wheel configuration, seven adjacent runtime,
+and seventeen wheel scroll tests passed.
