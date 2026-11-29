@@ -5885,8 +5885,8 @@ packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	708	ListWheelScro
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	753	A child gets painted as soon as its first pixel is in the viewport	paired-match	upstream-list-wheel-defaults.md#pre-transform-paint-window
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	792	A child is no longer painted after its last pixel leaves the viewport	paired-match	upstream-list-wheel-defaults.md#pre-transform-paint-window
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	865	Default middle transform	paired-match	upstream-list-wheel-defaults.md#numerical-paint-matrices
-packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	930	Scrolling, diameterRatio, perspective all changes matrix	partial-match	upstream-list-wheel-defaults.md#numerical-paint-matrices
-packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1085	offAxisFraction, magnification changes matrix	partial-match	upstream-list-wheel-defaults.md#numerical-paint-matrices
+packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	930	Scrolling, diameterRatio, perspective all changes matrix	paired-match	upstream-list-wheel-defaults.md#mounted-startup-and-camera-matrices
+packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1085	offAxisFraction, magnification changes matrix	paired-match	upstream-list-wheel-defaults.md#mounted-startup-and-camera-matrices
 packages/flutter/test/rendering/layers_test.dart	526	ContainerLayer.toImage can render interior layer	paired-match	upstream-repaint-boundary-capture.md#interior-layer-capture
 packages/flutter/test/rendering/layers_test.dart	544	ContainerLayer.toImageSync can render interior layer	paired-match	upstream-repaint-boundary-capture.md#interior-layer-capture
 packages/flutter/test/rendering/layers_test.dart	374	BackdropFilterLayer prints filter and blendMode in debug info	paired-match	upstream-retained-layer-mutations.md#backdrop-diagnostics

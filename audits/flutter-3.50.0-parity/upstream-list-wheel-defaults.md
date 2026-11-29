@@ -351,10 +351,8 @@ center-plane sample at (400, 300) to (600, 300) with W = 1. The native
 test observes this matrix on the laid-out row, not merely a preset.
 The retained centered row now emits the actual paint matrix with all
 16 expected entries for :865, including the nonzero depth coupling
-terms, and unprojects to the same 200×100 source bounds. The
-multi-stage :930 and :1085 remain partial: the camera helper matches
-their numerical inputs, but the exact mounted controller sequence
-and clipped magnifier band are still to be compared.
+terms, and unprojects to the same 200×100 source bounds. The mounted
+multi-stage :930 and :1085 comparisons now follow below.
 
 ### WGPU projective compositor prerequisite
 
@@ -400,3 +398,25 @@ existing optional affine transform field and deliver accurate local
 fields when no affine representation exists. This comparison does
 not yet cover the separate gesture recognizer coordinate adapters or
 the semantics tree's projected bounds and adds no original credit.
+
+## Mounted startup and camera matrices
+
+Pinned :930 and :1085 passed. An authored startup probe shows why
+the former headless camera comparison was incomplete. With one
+100 px row, an ordinary ScrollController still paints its initial
+200 px position while both extents are zero. The actual child's
+painted center is y=114.88297, then the next requested frames spring
+back to zero and center y=300. An explicit jump to 300 similarly
+paints y=58.28952 before returning to zero. Native formerly clamped
+the initial position before its first paint, hiding the reference
+matrix. The attached ordinary wheel now retains the startup pixels
+and schedules its boundary spring, without changing fixed-item,
+page, headless, or restoration startup rules.
+
+The native mounted camera sequence with a single measured 200 px
+child verifies all 16 entries for default, diameter 3, perspective
+0.0001, scroll 300, off-axis 0.5 and the clipped 1.5× flat magnifier.
+The case keeps the same retained wheel across its configuration
+updates. Both new targeted tests passed along with 25 attachment
+and metric tests, 19 wheel defaults, and 7 signed-wheel controls.
+The separate authored pixels-and-spring check adds no numerator.

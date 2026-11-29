@@ -342,9 +342,10 @@ impl ScrollController {
 
     /// Flutter `ScrollController.initialScrollOffset`: the position the
     /// controller starts at. It is applied on the first publication of a
-    /// viewport's extents and clamped to them, like Flutter's first
-    /// `applyContentDimensions`. A saved restoration value takes precedence,
-    /// as Flutter's `PageStorage` restoration does.
+    /// viewport's extents. Mounted wheel views paint an out-of-range
+    /// startup offset before their boundary spring restores the range.
+    /// Other positions clamp to their extents. A saved restoration value
+    /// takes precedence, as Flutter's `PageStorage` restoration does.
     #[must_use]
     pub fn with_initial_scroll_offset(self, offset: f32) -> Self {
         self.configure_initial_scroll_offset(offset);

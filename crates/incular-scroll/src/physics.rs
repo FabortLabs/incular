@@ -1195,6 +1195,17 @@ impl ScrollController {
         } else {
             None
         };
+        // An ordinary attached wheel exposes ScrollController's requested
+        // pixel position on its first paint; any out-of-range portion then
+        // springs back. A discrete fixed item, page, or headless extent
+        // publication still starts at its existing clamped position.
+        let wheel_pixel_start = attachment.is_some()
+            && update.fixed_item_extent.is_some()
+            && state.fixed_extent_start.is_none()
+            && matches!(
+                state.pending_initial_offset,
+                Some(crate::controller::InitialOffset::Pixels(_))
+            );
         let persistence = if let Some((offset, zero_page)) = handoff {
             // The controller changed, not the viewport position. An incoming
             // initial item or restoration cannot replace that live position.
@@ -1250,9 +1261,16 @@ impl ScrollController {
             })
             .or(fixed_start)
         {
-            // Flutter's first `applyContentDimensions` clamps the initial
-            // position to the new extents; it is not persisted.
-            let next = initial.clamp(min, max);
+            // The initial position is never persisted as a user scroll.
+            let next = if wheel_pixel_start {
+                if !(min..=max).contains(&initial) {
+                    state.pending_settle = true;
+                    state.springing_back = true;
+                }
+                initial
+            } else {
+                initial.clamp(min, max)
+            };
             if next != state.offset {
                 state.offset = next;
                 state.revision += 1;
