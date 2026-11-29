@@ -2430,7 +2430,7 @@ impl WidgetTree {
             if let Some(failure) = failure {
                 return failure.widget();
             }
-            let context = BuildContext::new(context);
+            let context = BuildContext::for_layout_builder(context, self, element_id);
             builder(&context, constraints)
         });
         if let Some(error) = child.environment_value::<super::context::LayoutConfigurationFailure>()

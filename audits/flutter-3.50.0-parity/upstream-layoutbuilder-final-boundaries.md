@@ -7,7 +7,7 @@ All six named originals below passed with the pinned Flutter 3.50.0 snapshot via
 | :452 | Paired. The callback reads MediaQuery despite the test title. The native context-aware sliver builder reruns once for the change from 400×300 to 300×400 at unchanged real SliverConstraints. |
 | :490 | Paired. Two native sliver-returning builders receive the same 800×600 constraints and delegate the complete geometry of empty asymmetric padding, including its 6-pixel scroll extent. |
 | :698 | Partial match. Resizing the host ancestor from 800x600 to 700x500 with identical inner 10x10 constraints does not rerun the builder. Replacing the descriptor reruns it even with identical constraints, and a later 20x20 size updates the measured geometry. This does not reproduce manually marking the Flutter render box or count the low-level child layout/resize hooks. |
-| :779 | Reference only. The Flutter build callback inspects the previously laid-out child RenderBox size; the Rust public build context does not expose equivalent access. |
+| :779 | Paired. A rebuilding layout callback can inspect its still-retained descendant's prior measured size. First build has no such size; second build at the same constraints reads 10×10. |
 | :864 | Paired. The same unbounded Overlay retains a never-laid-out LayoutBuilder entry behind an opaque sizing entry, while two successive runtime hot reassemblies and frames complete without error. |
 | :1007 | Paired. The globally keyed parent and its focused editor survive the same frame that changes the preceding item from 60 to 6000 pixels. Removing focus allows eviction. |
 
@@ -60,3 +60,15 @@ window. Both element identities and primary focus are retained. On
 return to 60 pixels, the same editor is visible and focused. Repeating
 the offscreen move after explicitly releasing focus evicts the editor
 and its globally keyed parent. All 12 focused native tests passed.
+
+### Read the previous descendant measurement during layout
+
+The unchanged pinned :779 passed. The native LayoutBuilder wraps a
+sizing leaf in a ColoredBox, mounts it at 10×10, and then replaces the
+builder descriptor at the same constraints. A first build has no
+retained measurement. The second reads 10×10 inside its callback,
+before child reconciliation. When the constraints grow to 20×20 the
+builder still reads the previous 10×10, not the upcoming size. A later
+zero-size measurement is distinct from a missing descendant. The
+same leaf identity survives each frame. Native uses a GlobalKey rather
+than Flutter's tester render-object finder. All 11 focused tests passed.

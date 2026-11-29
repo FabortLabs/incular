@@ -70,6 +70,18 @@ impl WidgetTree {
         }
     }
 
+    pub(super) fn previous_descendant_layout_size(
+        &self,
+        ancestor: ElementId,
+        key: GlobalKey,
+    ) -> Option<Size> {
+        let id = *self.global_keys.elements.get(&key)?;
+        if id == ancestor || !self.is_inclusive_ancestor(ancestor, id) {
+            return None;
+        }
+        self.element_layout_size(id)
+    }
+
     fn is_inclusive_ancestor(&self, ancestor: ElementId, mut id: ElementId) -> bool {
         loop {
             if id == ancestor {

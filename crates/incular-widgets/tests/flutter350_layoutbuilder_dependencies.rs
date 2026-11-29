@@ -1,9 +1,9 @@
 //! Flutter 3.50.0 LayoutBuilder geometry and rebuild dependence.
 use incular_config::Constraints;
-use incular_core::Size;
+use incular_core::{Color, Size};
 use incular_widgets::{
-    Builder, Center, ConstrainedBox, Directionality, LayoutBuilder, MediaQuery, MediaQueryData,
-    Placeholder, SizedBox, Text, TextDirection, Widget,
+    Builder, Center, ColoredBox, ConstrainedBox, Directionality, GlobalKey, LayoutBuilder,
+    MediaQuery, MediaQueryData, Placeholder, SizedBox, Text, TextDirection, Widget,
     internal::{Key, WidgetTree},
 };
 use std::{
@@ -272,6 +272,49 @@ fn a_text_style_change_resizes_the_leaf_without_rebuilding_its_builder() {
             "same glyph scales with new inherited style"
         );
     }
+}
+
+#[test]
+fn layout_builder_can_read_its_descendants_previous_measured_size() {
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    let key = GlobalKey::new();
+    let unknown = GlobalKey::new();
+    let build = |side| {
+        let observed = observed.clone();
+        let builder = LayoutBuilder::new(move |context, _| {
+            assert_eq!(context.previous_layout_size(unknown), None);
+            observed
+                .borrow_mut()
+                .push(context.previous_layout_size(key));
+            ColoredBox::new(
+                Color::WHITE,
+                Widget::from(SizedBox::shrink()).with_key(Key::from(key)),
+            )
+            .into()
+        });
+        Widget::from(Center::new(SizedBox::square(side).child(builder)))
+    };
+
+    let mut tree = mount(build(10.));
+    let root = tree.root().unwrap();
+    let child = tree.element_with_key(&key.into()).unwrap();
+    assert_eq!(&*observed.borrow(), &[None]);
+    for side in [10., 20., 0., 0.] {
+        tree.update(root, build(side)).unwrap();
+        frame(&mut tree);
+        assert_eq!(tree.element_with_key(&key.into()), Some(child));
+        assert_eq!(tree.element_layout_size(child), Some(Size::new(side, side)));
+    }
+    assert_eq!(
+        &*observed.borrow(),
+        &[
+            None,
+            Some(Size::new(10., 10.)),
+            Some(Size::new(10., 10.)),
+            Some(Size::new(20., 20.)),
+            Some(Size::ZERO)
+        ]
+    );
 }
 
 #[test]

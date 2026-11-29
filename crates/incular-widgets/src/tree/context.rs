@@ -304,13 +304,41 @@ pub(crate) struct LayoutConfigurationFailure {
 /// operation. The reference cannot escape the callback that receives it.
 pub struct BuildContext<'a> {
     inner: &'a DependencyContext,
+    layout: Option<(&'a WidgetTree, ElementId)>,
 }
 
 pub(crate) type LayoutBuilderCallback = dyn for<'a> Fn(&BuildContext<'a>, Constraints) -> Widget;
 
 impl<'a> BuildContext<'a> {
     pub(super) fn new(inner: &'a DependencyContext) -> Self {
-        Self { inner }
+        Self {
+            inner,
+            layout: None,
+        }
+    }
+
+    pub(super) fn for_layout_builder(
+        inner: &'a DependencyContext,
+        tree: &'a WidgetTree,
+        element: ElementId,
+    ) -> Self {
+        Self {
+            inner,
+            layout: Some((tree, element)),
+        }
+    }
+
+    /// The last measured size of a retained, globally keyed descendant.
+    ///
+    /// This is available only while a layout builder is running. It returns
+    /// the previous measurement before the new child is reconciled, not a
+    /// prediction from the current constraints. A missing or never-laid-out
+    /// descendant yields `None`; a measured zero size is returned as such.
+    /// This is a snapshot and does not register a dependency.
+    #[must_use]
+    pub fn previous_layout_size(&self, key: GlobalKey) -> Option<Size> {
+        let (tree, element) = self.layout?;
+        tree.previous_descendant_layout_size(element, key)
     }
 
     pub(crate) fn consumer_id(&self) -> incular_core::ConsumerId {
