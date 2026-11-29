@@ -919,3 +919,39 @@ fn exercise_mouse_drag_with_replaced_hover_child(remove_source: bool) {
     assert_eq!(starts.get(), 1);
     assert_eq!(releases.get(), 0);
 }
+
+#[test]
+fn a_retained_annotation_appears_and_disappears_under_an_unmoved_device() {
+    use incular_widgets::Offstage;
+
+    let log = Log::default();
+    let global = Offset::new(0., 100.);
+    let local = Offset::new(10., 120.);
+    let scene = |hidden| {
+        Widget::from(
+            Offstage::new(
+                Widget::from(translated_area(Offset::new(-10., -20.), &log))
+                    .with_key("retained annotation scene"),
+            )
+            .offstage(hidden),
+        )
+    };
+    let mut runtime = mount(scene(true));
+    let root = runtime.tree().root().unwrap();
+    let key = Key::from("retained annotation scene");
+    let original = runtime.tree().element_with_key(&key).unwrap();
+    presence(&mut runtime, Mouse, global, HoverDeviceChange::Added);
+    assert!(runtime.has_hover_device());
+    assert!(log.take().is_empty());
+
+    for (hidden, phase) in [(false, Enter), (true, Exit)] {
+        runtime.schedule_update(root, scene(hidden)).unwrap();
+        assert!(log.take().is_empty(), "update only after the frame");
+        frame(&mut runtime);
+        assert_eq!(runtime.tree().element_with_key(&key), Some(original));
+        assert_eq!(log.take(), [event("area", phase, global, local)]);
+        assert!(runtime.has_hover_device());
+        frame(&mut runtime);
+        assert!(log.take().is_empty(), "no hover, duplicates or extra exit");
+    }
+}

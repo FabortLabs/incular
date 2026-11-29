@@ -390,3 +390,117 @@ fn detached_mouse_region_can_replace_callbacks_and_opacity_before_mounting() {
     move_mouse(&mut runtime, 40., 40.);
     assert_eq!(log.take(), ["new exit"]);
 }
+
+#[test]
+fn mouse_region_preserves_a_childs_independent_repaint_boundary() {
+    use incular_core::Color;
+    use incular_widgets::{ColoredBox, RepaintBoundary};
+    let scene = |boundary| {
+        let child = Widget::from(ColoredBox::new(Color::BLACK, SizedBox::square(20.)));
+        let child = if boundary {
+            Widget::from(RepaintBoundary::new(child))
+        } else {
+            child
+        };
+        top_left(MouseRegion::new(child.with_key("child")).on_enter(|_| {}))
+    };
+    let mut runtime = Runtime::new(scene(true)).unwrap();
+    frame(&mut runtime);
+    let child_layer = |runtime: &Runtime| {
+        let tree = runtime.tree();
+        tree.render_compositing_layer(tree.element_with_key(&"child".into()).unwrap())
+    };
+    assert!(child_layer(&runtime).is_some());
+    update(&mut runtime, scene(false));
+    assert!(child_layer(&runtime).is_none());
+}
+
+#[test]
+fn changing_a_scaled_empty_regions_hover_callback_never_creates_a_layer_it_owns() {
+    use incular_widgets::Transform;
+    let scene = |with_callback| {
+        let region = MouseRegion::without_child().opaque(false);
+        let region = if with_callback {
+            region.on_hover(|_| {})
+        } else {
+            region
+        };
+        Widget::from(Transform::scale(
+            2.,
+            Widget::from(region).with_key("scaled region"),
+        ))
+    };
+    let mut runtime = Runtime::new(scene(false)).unwrap();
+    connect_mouse(&mut runtime, Offset::new(400., 300.));
+    frame(&mut runtime);
+    let region_layer = |runtime: &Runtime| {
+        let tree = runtime.tree();
+        tree.render_compositing_layer(tree.element_with_key(&"scaled region".into()).unwrap())
+    };
+    assert_eq!(region_layer(&runtime), None);
+    let before = runtime.tree().compositor_debug_tree();
+    update(&mut runtime, scene(true));
+    assert_eq!(region_layer(&runtime), None);
+    assert_eq!(runtime.tree().compositor_debug_tree(), before);
+}
+
+#[test]
+fn default_mouse_region_reports_unlaid_out_geometry_and_no_callbacks() {
+    assert_eq!(
+        MouseRegion::without_child()
+            .render_diagnostics()
+            .properties(),
+        [
+            "parentData: MISSING",
+            "constraints: MISSING",
+            "size: MISSING",
+            "behavior: opaque",
+            "listeners: <none>",
+        ],
+    );
+}
+
+#[test]
+fn region_diagnostics_report_real_handler_flags_cursor_and_geometry() {
+    use incular_widgets::Padding;
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let record = |label| {
+        let seen = seen.clone();
+        move |_| seen.borrow_mut().push(label)
+    };
+    let region = MouseRegion::new(SizedBox::expand())
+        .on_exit(record("exit"))
+        .on_enter(record("enter"))
+        .on_hover(record("hover"))
+        .cursor(MouseCursor::Click);
+    assert_eq!(
+        region.render_diagnostics().properties(),
+        [
+            "parentData: MISSING",
+            "constraints: MISSING",
+            "size: MISSING",
+            "behavior: opaque",
+            "listeners: enter, hover, exit",
+            "cursor: SystemMouseCursor(click)",
+        ],
+    );
+
+    let root = Padding::all(5., Widget::from(region).with_key("diagnosed region"));
+    let mut runtime = Runtime::new(root.into()).unwrap();
+    frame(&mut runtime);
+    let tree = runtime.tree();
+    let element = tree.element_with_key(&"diagnosed region".into()).unwrap();
+    let diagnostics = tree.mouse_region_diagnostics(element).unwrap();
+    assert_eq!(diagnostics.parent_offset, Some(Offset::new(5., 5.)));
+    assert_eq!(diagnostics.size, Some(Size::new(790., 590.)));
+    assert_eq!(
+        diagnostics.constraints,
+        Some(Constraints::tight(Size::new(790., 590.)))
+    );
+    assert_eq!(diagnostics.listeners, ["enter", "hover", "exit"]);
+    assert_eq!(diagnostics.cursor, MouseCursor::Click);
+    connect_mouse(&mut runtime, Offset::new(20., 20.));
+    move_mouse(&mut runtime, 21., 21.);
+    move_mouse(&mut runtime, 2., 2.);
+    assert_eq!(*seen.borrow(), ["enter", "hover", "exit"]);
+}

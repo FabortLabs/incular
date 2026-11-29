@@ -75,3 +75,16 @@ A separate pinned authored comparison confirms child replacement,
 continued drag updates and feedback, no stale hover, and cleanup.
 All 33 focused native tracker, feedback, drop-path and drag option
 tests passed; the authored case adds no registration credit.
+
+## An annotation appears and disappears under a stationary device
+
+The unchanged pinned Linux original at :353 passes. The native test
+keeps the translated annotation mounted under an Offstage wrapper and
+changes only its participation in hit testing. Adding the native device
+while the region is absent establishes its connection with no callback.
+When the region appears, the next frame sends exactly one enter; when
+it disappears, the next frame sends exactly one exit with the old local
+coordinates. Both are global (0,100) and local (10,120). No pointer
+motion, synthetic hover, duplicate event, or remount is required.
+All 21 focused tracker tests passed. This verifies the callback and
+frame-boundary behavior, not the reference tester's callback-list internals.

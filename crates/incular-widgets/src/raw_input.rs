@@ -512,27 +512,35 @@ impl PointerListenerDiagnostics {
     /// Info-level properties in Flutter's listener diagnostic order.
     #[must_use]
     pub fn properties(&self) -> [String; 5] {
-        fn value<T: fmt::Debug>(name: &str, value: Option<T>) -> String {
-            value.map_or_else(|| format!("{name}: MISSING"), |v| format!("{name}: {v:?}"))
-        }
-        let behavior = match self.behavior {
-            HitTestBehavior::DeferToChild => "deferToChild",
-            HitTestBehavior::Opaque => "opaque",
-            HitTestBehavior::Translucent => "translucent",
-        };
-        let listeners = if self.listeners.is_empty() {
-            "<none>".to_owned()
-        } else {
-            self.listeners.join(", ")
-        };
-        [
-            value("parentData", self.parent_offset),
-            value("constraints", self.constraints),
-            value("size", self.size),
-            format!("behavior: {behavior}"),
-            format!("listeners: {listeners}"),
-        ]
+        raw_pointer_properties(
+            self.parent_offset, self.constraints, self.size, self.behavior, &self.listeners,
+        )
     }
+}
+
+fn raw_pointer_properties(
+    offset: Option<incular_core::Offset>,
+    constraints: Option<incular_config::Constraints>,
+    size: Option<incular_core::Size>,
+    behavior: HitTestBehavior,
+    listeners: &[&str],
+) -> [String; 5] {
+    fn value<T: fmt::Debug>(name: &str, value: Option<T>) -> String {
+        value.map_or_else(|| format!("{name}: MISSING"), |v| format!("{name}: {v:?}"))
+    }
+    let behavior = match behavior {
+        HitTestBehavior::DeferToChild => "deferToChild",
+        HitTestBehavior::Opaque => "opaque",
+        HitTestBehavior::Translucent => "translucent",
+    };
+    let listeners = if listeners.is_empty() { "<none>".to_owned() } else { listeners.join(", ") };
+    [
+        value("parentData", offset),
+        value("constraints", constraints),
+        value("size", size),
+        format!("behavior: {behavior}"),
+        format!("listeners: {listeners}"),
+    ]
 }
 
 /// Raw pointer callbacks without a gesture arena.
@@ -894,6 +902,78 @@ impl From<RawGestureDetector> for Widget {
     }
 }
 
+/// Read-only diagnostics for a mouse region's configuration and laid-out box.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MouseRegionDiagnostics {
+    pub parent_offset: Option<incular_core::Offset>,
+    pub constraints: Option<incular_config::Constraints>,
+    pub size: Option<incular_core::Size>,
+    pub behavior: HitTestBehavior,
+    pub listeners: Vec<&'static str>,
+    pub cursor: MouseCursor,
+    pub opaque: bool,
+}
+
+impl MouseRegionDiagnostics {
+    pub(crate) fn for_region(
+        callbacks: &MouseRegionCallbacks,
+        purpose: Option<HitTestBehavior>,
+        cursor: MouseCursor,
+        opaque: bool,
+    ) -> Self {
+        let listeners = [
+            (callbacks.on_enter.is_some(), "enter"),
+            (callbacks.on_hover.is_some(), "hover"),
+            (callbacks.on_exit.is_some(), "exit"),
+        ]
+        .into_iter()
+        .filter_map(|(set, name)| set.then_some(name))
+        .collect();
+        Self {
+            parent_offset: None,
+            constraints: None,
+            size: None,
+            behavior: purpose.unwrap_or(HitTestBehavior::Opaque),
+            listeners,
+            cursor,
+            opaque,
+        }
+    }
+
+    /// Info-level properties in Flutter's diagnostic order.
+    #[must_use]
+    pub fn properties(&self) -> Vec<String> {
+        let mut properties = raw_pointer_properties(
+            self.parent_offset,
+            self.constraints,
+            self.size,
+            self.behavior,
+            &self.listeners,
+        ).to_vec();
+        let name = match self.cursor {
+            MouseCursor::Defer => None,
+            MouseCursor::Basic => Some("basic"),
+            MouseCursor::Click => Some("click"),
+            MouseCursor::Text => Some("text"),
+            MouseCursor::Crosshair => Some("precise"),
+            MouseCursor::Grab => Some("grab"),
+            MouseCursor::Grabbing => Some("grabbing"),
+            MouseCursor::NotAllowed => Some("forbidden"),
+            MouseCursor::ResizeHorizontal => Some("resizeLeftRight"),
+            MouseCursor::ResizeVertical => Some("resizeUpDown"),
+            MouseCursor::ResizeUpLeftDownRight => Some("resizeUpLeftDownRight"),
+            MouseCursor::ResizeUpRightDownLeft => Some("resizeUpRightDownLeft"),
+        };
+        if let Some(name) = name {
+            properties.push(format!("cursor: SystemMouseCursor({name})"));
+        }
+        if !self.opaque {
+            properties.push("opaque: false".to_owned());
+        }
+        properties
+    }
+}
+
 /// Tracks pointer entry, hover, exit, cursor preference, and opaque hit-test
 /// behavior for a retained region.
 #[derive(Clone)]
@@ -920,6 +1000,12 @@ impl Default for MouseRegion {
 }
 
 impl MouseRegion {
+    /// Configuration diagnostics before this region enters a render tree.
+    #[must_use]
+    pub fn render_diagnostics(&self) -> MouseRegionDiagnostics {
+        MouseRegionDiagnostics::for_region(&self.callbacks, self.behavior, self.cursor, self.opaque)
+    }
+
     #[must_use]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {

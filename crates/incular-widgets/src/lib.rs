@@ -416,7 +416,7 @@ pub use raw_input::{
     EditableTextTapOutsideIntent, EditableTextTapUpOutsideIntent, ErasedGestureRecognizerFactory,
     GestureRecognizer, GestureRecognizerFactory, GestureRecognizerFactoryError,
     GestureRecognizerFactoryWithHandlers, Listener, ListenerCallbacks, MetaData, MouseCursor,
-    MouseRegion, MouseRegionCallbacks, PointerDeviceKind, PointerListenerDiagnostics,
+    MouseRegion, MouseRegionCallbacks, MouseRegionDiagnostics, PointerDeviceKind, PointerListenerDiagnostics,
     PointerPanZoomDetails, PointerSignalResolver, RawGestureDetector, RawPointerEvent,
     RoutedPointerEvent, SemanticsGestureDelegate, TapRegion, TapRegionCallbacks, TapRegionGroupId,
     TapRegionSurface, TextFieldTapRegion,

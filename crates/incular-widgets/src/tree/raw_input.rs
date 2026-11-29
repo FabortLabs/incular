@@ -10,7 +10,7 @@ use incular_gestures::{
 };
 
 use crate::raw_input::{
-    ListenerCallbacks, MouseRegionCallbacks, PointerListenerDiagnostics, RawInputKind,
+    ListenerCallbacks, MouseRegionCallbacks, MouseRegionDiagnostics, PointerListenerDiagnostics, RawInputKind,
     TapRegionCallbacks, TapRegionGroupId,
     TapRegionRouteCurrent, WindowInteraction,
 };
@@ -746,6 +746,22 @@ impl WidgetTree {
             *behavior,
             on_routed_pointer.is_some(),
         );
+        diagnostics.parent_offset = render.parent.map(|_| render.offset);
+        diagnostics.constraints = render.constraints;
+        diagnostics.size = render.constraints.map(|_| render.size);
+        Some(diagnostics)
+    }
+
+    /// Diagnostics for a mounted mouse region and its live geometry.
+    #[must_use]
+    pub fn mouse_region_diagnostics(&self, element: ElementId) -> Option<MouseRegionDiagnostics> {
+        let RawInputKind::MouseRegion { callbacks, cursor, opaque, behavior, .. } =
+            self.raw_input_kind(element)?
+        else {
+            return None;
+        };
+        let render = self.renders.get(self.render_id(element)?.0)?;
+        let mut diagnostics = MouseRegionDiagnostics::for_region(callbacks, *behavior, *cursor, *opaque);
         diagnostics.parent_offset = render.parent.map(|_| render.offset);
         diagnostics.constraints = render.constraints;
         diagnostics.size = render.constraints.map(|_| render.size);

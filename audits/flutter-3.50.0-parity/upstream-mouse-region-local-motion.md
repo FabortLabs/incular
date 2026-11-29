@@ -148,3 +148,33 @@ device's saved hit stays inline. Physical pointer motion continues to
 deliver its enter, exit and hover callbacks immediately.
 
 Three direct native fixtures and 60 adjacent pointer, cursor and input checks passed.
+
+## Compositing and diagnostics
+
+The four relevant `widgets/mouse_region_test.dart` originals pass
+unchanged on the pinned Linux tester. Native data comes from the retained
+compositor and actual callback configuration, not a separate fixture model.
+
+| Registration | Evidence and remaining difference |
+| --- | --- |
+| :767 child compositing | A real repaint boundary inside MouseRegion owns a layer; replacing it with the same painted box without the boundary removes that independent layer. Native does not expose Flutter's propagated per-render-object `needsCompositing` bit, so partial. |
+| :855 inert region compositing | A scaled childless MouseRegion never owns a layer. The actual compositor tree stays identical when a connected pointer's region gains only a hover callback. This does not assert Flutter's exact structural TransformLayer count, so partial. |
+| :1915 default diagnostics | Exact ordered opaque behavior, no listeners and missing parent data, constraints and size before layout. Deferred cursor and default opacity are omitted. |
+| :1937 configured diagnostics | Exact callback order and click cursor label before layout; mounted diagnostics reflect the real geometry and all three callbacks fire on physical moves. Native has no unattached render-proxy constructor that opts out of MouseTracker while reporting `invalid for MouseTracker`, so partial. |
+
+The diagnostics read only the existing widget/render data and do not
+refresh hover hits or schedule a frame. Native hit-behavior defaults and
+the independent `opaque`/blocks-siblings flag remain distinct.
+All 14 native MouseRegion tests and both raw-listener diagnostics
+regressions passed.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/mouse_region_test.dart \
+  'needsCompositing set when parent class needsCompositing is set' \
+  'needsCompositing is always false' \
+  "RenderMouseRegion's debugFillProperties when default" \
+  "RenderMouseRegion's debugFillProperties when full"
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_mouse_region_parity --test flutter350_pointer_listener_diagnostics \
+  -- --test-threads=1
+```
