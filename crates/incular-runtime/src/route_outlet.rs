@@ -68,7 +68,11 @@ use super::{
     frame::{FrameStats, Runtime},
     tasks::TaskScope,
 };
-use crate::{RouteTaskBinding, route_focus::RouteFocusState};
+use crate::{
+    RouteTaskBinding,
+    route_accessibility::{FocusDelivery, RouteAccessibility},
+    route_focus::RouteFocusState,
+};
 
 /// Sequence numbering outlet key namespaces so sibling outlets sharing one
 /// tree never tag two routes alike.
@@ -372,6 +376,7 @@ pub struct RouteOutlet {
     navigator_context: Rc<Navigator>,
     barrier_dismiss_scope: Rc<ModalBarrierDismissScope>,
     focus: RouteFocusState,
+    accessibility: Option<RouteAccessibility>,
     bindings: HashMap<RouteId, RouteTaskBinding>,
     tags: Rc<RefCell<HashMap<RouteId, Key>>>,
     route_focus_scopes: RefCell<HashMap<RouteId, MountedRouteFocusScope>>,
@@ -523,6 +528,7 @@ impl RouteOutlet {
                 }
             }),
             focus,
+            accessibility: None,
             bindings: HashMap::new(),
             tags,
             route_focus_scopes: RefCell::default(),
@@ -766,6 +772,24 @@ impl RouteOutlet {
     /// commits a rebuild and a malformed route fails it atomically.
     pub fn set_modal_route_scopes(&mut self, enabled: bool) {
         self.modal_route_scopes = enabled;
+    }
+
+    /// Connects this outlet to the iOS embedder's screen-reader focus
+    /// binding. The host closure requests focus for the projected node ID,
+    /// after the covering route has left a successfully presented frame.
+    /// This never changes the retained keyboard focus or simulates a host
+    /// focus-gained notification. Web does not deliver these requests.
+    pub fn bind_ios_accessibility_focus(
+        &mut self,
+        focus: &incular_platform::AccessibilityFocus,
+        request_focus: impl Fn(i64) + 'static,
+    ) {
+        self.accessibility = Some(RouteAccessibility::new(&self.navigator, focus, request_focus));
+    }
+
+    /// Drops this outlet's focus reports and any unissued return request.
+    pub fn unbind_accessibility_focus(&mut self) {
+        self.accessibility = None;
     }
 
     #[must_use]
@@ -1512,13 +1536,19 @@ impl RouteOutlet {
         // prune, or restore runs — the error names the offender instead
         // of silently omitting its content.
         outlet.borrow().preflight_tree()?;
-        outlet.borrow_mut().reconcile_tree(runtime);
+        let mut focus_deliveries = Vec::new();
+        outlet
+            .borrow_mut()
+            .reconcile_tree(runtime, &mut focus_deliveries);
         attempt.disarm();
         // Successful-but-stale output schedules its own follow-up: paint
         // may lag the bookkeeping by a frame, and the run_frame reset
         // wipes anything flagged mid-frame. Quiet frames schedule
         // nothing; errors never reach here.
         outlet.borrow().flag_stale_frames(runtime);
+        for (send, node) in focus_deliveries {
+            send(node);
+        }
         Ok(output)
     }
 
@@ -1940,11 +1970,27 @@ impl RouteOutlet {
     /// children first so the outer context wins focus ties
     /// deterministically. Dead nested handles prune here, keeping
     /// registrations bounded no matter how often hosts replace outlets.
-    fn reconcile_tree(&mut self, runtime: &mut Runtime) {
+    fn reconcile_tree(&mut self, runtime: &mut Runtime, deliveries: &mut Vec<FocusDelivery>) {
         for nested in self.live_nested() {
-            nested.borrow_mut().reconcile_tree(runtime);
+            nested.borrow_mut().reconcile_tree(runtime, deliveries);
         }
         self.reconcile_presented(runtime);
+        if let Some(accessibility) = &self.accessibility
+            && let Some(delivery) = accessibility.ready(
+                &self.navigator,
+                self.consumed.as_ref().and_then(|attempt| attempt.active),
+                |route| {
+                    self.animated
+                        .borrow()
+                        .exiting
+                        .iter()
+                        .any(|exit| exit.route.id == route)
+                },
+            )
+            && !runtime.browser_text_input
+        {
+            deliveries.push(delivery);
+        }
         self.nested
             .borrow_mut()
             .retain(|weak| weak.upgrade().is_some());

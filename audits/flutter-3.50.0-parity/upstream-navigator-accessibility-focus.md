@@ -25,13 +25,11 @@ keyboard focus returns to its own target. It does not manufacture a
 second incoming DidGain callback. This verifies the separation, not
 the missing outbound focus request.
 
-The existing typed `SemanticsService` can send the focus envelope,
-but the route does not connect its remembered semantic focus to that
-transport (or to a native host request). :5227 is partial; :6432
-remains open because there is no routed send to fail. A fix needs a
-per-route capture, delivery after committed disposal and semantic
-publication, and distinct iOS and Android host timing. Do not
-replace that with moving keyboard focus or calling the gain handler.
+Before the explicit binding below, the typed `SemanticsService`
+could send the focus envelope, but the route did not connect to a
+native host request. A fix needs per-route capture, delivery after
+committed disposal and semantic publication, and distinct iOS and
+Android host timing.
 
 ## Incoming channel
 
@@ -42,5 +40,24 @@ test see exactly `[5, 8]` for reports 5, 5, an outgoing `focus`
 envelope, and then 8. Losing focus is not a Flutter framework
 notification on this channel and does not erase 5. Incular also
 checks malformed packets leave the current ID intact. This is
-incoming transport coverage; the Navigator still needs to consume it
-and connect the return request to a host surface.
+incoming transport alone; it does not exercise returning to a route.
+
+## Explicit iOS embedder binding
+
+`RouteOutlet::bind_ios_accessibility_focus` connects the retained
+outlet to an embedder-provided binding and focus request sink.
+Popping a covering route now queues the underlying route's last node:
+the request waits for a successful frame that no longer contains the
+exit, then runs outside outlet borrows. The registered callback can
+use `SemanticsService::restore_route_focus`, which preserves the
+original async transport error and reports the Navigator's library and
+context. Replacing instead of popping does not request focus, and a
+browser-hosted runtime never issues the iOS request.
+
+The mounted iOS-policy tests compare exact wire maps via the real
+StandardMessageCodec, check the delayed until-disposal checkpoint,
+and inject one asynchronous rejection. No second semantic-gain or
+keyboard-focus notification stands in for the return request.
+Both registrations remain partial for the default shipping app:
+the built-in UIKit shell does not automatically wire this adapter to
+VoiceOver, and the Android-specific delay still needs its own bridge.

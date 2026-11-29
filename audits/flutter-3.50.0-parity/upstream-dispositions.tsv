@@ -6071,4 +6071,4 @@ packages/flutter/test/widgets/editable_text_test.dart	7957	keyboard text selecti
 packages/flutter/test/widgets/editable_text_test.dart	7972	keyboard text selection works (ui.KeyData then RawKeyEvent)	paired-match	upstream-editable-raw-selection.md
 packages/flutter/test/widgets/editable_text_test.dart	13179	ignore key event from web platform	partial-mismatch	upstream-editable-web-action-ownership.md
 packages/flutter/test/widgets/navigator_test.dart	5227	Send semantic event to move a11y focus to the last focused item when pop next page	partial-match	upstream-navigator-accessibility-focus.md
-packages/flutter/test/widgets/navigator_test.dart	6432	Navigator focus restoration reports error to FlutterError	reference-ran-incular-open	upstream-navigator-accessibility-focus.md
+packages/flutter/test/widgets/navigator_test.dart	6432	Navigator focus restoration reports error to FlutterError	partial-match	upstream-navigator-accessibility-focus.md#explicit-ios-embedder-binding

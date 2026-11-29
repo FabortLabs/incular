@@ -1,12 +1,19 @@
 use std::{
     cell::{Cell, RefCell},
+    future::{Future, poll_fn},
+    io,
     rc::Rc,
+    task::{Context, Poll, Waker},
     time::Duration,
 };
 
 use incular_config::{Constraints, TargetPlatform};
 use incular_core::{Size, time::Instant};
 use incular_navigation::{Navigator, PageRouteBuilder};
+use incular_platform::{
+    AccessibilityFocus, AccessibilityMessenger, SemanticsMessageError, SemanticsService,
+    message_codecs::{MessageValue, StandardMessageCodec},
+};
 use incular_runtime::{RouteOutlet, Runtime};
 use incular_semantics::{SemanticAction, SemanticNodeId};
 use incular_widgets::{Semantics, SizedBox, Stack, Widget};
@@ -20,8 +27,47 @@ fn find_label(runtime: &Runtime, label: &str) -> Option<SemanticNodeId> {
         .map(|(id, _)| id)
 }
 
-#[test]
-fn route_return_does_not_substitute_keyboard_focus_for_accessibility_focus() {
+type Messages = Rc<RefCell<Vec<(&'static str, MessageValue)>>>;
+
+struct Host {
+    messages: Messages,
+    fail: bool,
+}
+
+impl AccessibilityMessenger for Host {
+    type Error = io::Error;
+
+    fn send_accessibility_message(
+        &mut self,
+        channel: &'static str,
+        data: Vec<u8>,
+    ) -> impl Future<Output = Result<(), Self::Error>> {
+        let message = StandardMessageCodec::decode_message(Some(&data)).unwrap();
+        self.messages.borrow_mut().push((channel, message));
+        let fail = self.fail;
+        let mut first_poll = true;
+        poll_fn(move |cx| {
+            if fail && std::mem::take(&mut first_poll) {
+                cx.waker().wake_by_ref();
+                Poll::Pending
+            } else if fail {
+                Poll::Ready(Err(io::Error::other("Focus restoration failed")))
+            } else {
+                Poll::Ready(Ok(()))
+            }
+        })
+    }
+}
+
+fn map(values: [(&str, MessageValue); 3]) -> MessageValue {
+    MessageValue::Map(
+        values
+            .map(|(k, v)| (MessageValue::String(k.into()), v))
+            .into(),
+    )
+}
+
+fn verify_route_return(web: bool, replace: bool, fail: bool) {
     let remembered_item_gains = Rc::new(Cell::new(0));
     let gains = remembered_item_gains.clone();
     let keyboard_focus = incular_widgets::FocusNode::new();
@@ -41,11 +87,63 @@ fn route_return_does_not_substitute_keyboard_focus_for_accessibility_focus() {
     navigator.push(PageRouteBuilder::new("/", first).build());
     let mut runtime = Runtime::new(Stack::new(Vec::<Widget>::new()).into()).unwrap();
     runtime.set_text_target_platform(TargetPlatform::Ios);
+    runtime.set_browser_text_input(web);
     runtime.set_platform_semantics_enabled(true);
     let outlet = Rc::new(RefCell::new(RouteOutlet::new(
         &navigator,
         &runtime.spawner().scope(),
     )));
+    let messages = Messages::default();
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let accessibility = AccessibilityFocus::default();
+    outlet
+        .borrow_mut()
+        .bind_ios_accessibility_focus(&accessibility, {
+            let mut service = SemanticsService::new(Host {
+                messages: messages.clone(),
+                fail,
+            });
+            service.set_node_error_reporter({
+                let reports = reports.clone();
+                move |report| {
+                    let SemanticsMessageError::Send(source) = report.error else {
+                        panic!("the reported error must preserve the host failure");
+                    };
+                    reports.borrow_mut().push((
+                        report.node_id,
+                        report.library,
+                        report.context,
+                        source.to_string(),
+                    ));
+                }
+            });
+            let service = RefCell::new(service);
+            let weak_outlet = Rc::downgrade(&outlet);
+            let reports = reports.clone();
+            move |id| {
+                assert!(weak_outlet.upgrade().unwrap().try_borrow_mut().is_ok());
+                let mut service = service.borrow_mut();
+                let mut result = std::pin::pin!(service.restore_route_focus(id));
+                let mut cx = Context::from_waker(Waker::noop());
+                if fail {
+                    assert!(result.as_mut().poll(&mut cx).is_pending());
+                    assert!(reports.borrow().is_empty());
+                    assert!(matches!(result.as_mut().poll(&mut cx), Poll::Ready(Err(_))));
+                } else {
+                    assert!(matches!(result.as_mut().poll(&mut cx), Poll::Ready(Ok(()))));
+                }
+            }
+        });
+    let report = |id| {
+        let bytes = StandardMessageCodec::encode_message(&map([
+            ("type", MessageValue::String("didGainFocus".into())),
+            ("nodeId", MessageValue::Int(id)),
+            ("data", MessageValue::Null),
+        ]))
+        .unwrap()
+        .unwrap();
+        assert!(accessibility.handle_message(&bytes).unwrap());
+    };
     runtime
         .register_builder(runtime.tree().root().unwrap(), {
             let outlet = outlet.clone();
@@ -69,6 +167,7 @@ fn route_return_does_not_substitute_keyboard_focus_for_accessibility_focus() {
     assert!(keyboard_focus.has_primary_focus());
     let original = find_label(&runtime, "Remembered screen reader item").unwrap();
     assert!(runtime.dispatch_semantic_action(original, SemanticAction::DidGainAccessibilityFocus));
+    report(5);
     assert_eq!(remembered_item_gains.get(), 1);
     assert!(keyboard_focus.has_primary_focus());
 
@@ -85,15 +184,83 @@ fn route_return_does_not_substitute_keyboard_focus_for_accessibility_focus() {
     present(&mut runtime, 400);
     assert!(find_label(&runtime, "Dialog subtree").is_some());
     assert!(!keyboard_focus.has_primary_focus());
+    report(9);
 
-    assert!(navigator.pop().is_some());
+    if replace {
+        assert!(
+            navigator
+                .replace(PageRouteBuilder::new("/replacement", SizedBox::expand()).build())
+                .is_some()
+        );
+    } else {
+        assert!(navigator.pop().is_some());
+    }
     present(&mut runtime, 500);
+    assert!(
+        messages.borrow().is_empty(),
+        "do not send while the dialog exits"
+    );
     present(&mut runtime, 900);
     assert!(find_label(&runtime, "Dialog subtree").is_none());
+    if replace {
+        assert!(messages.borrow().is_empty(), "replacing is not returning");
+        assert!(!keyboard_focus.has_primary_focus());
+        return;
+    }
     assert!(find_label(&runtime, "Remembered screen reader item").is_some());
     assert!(keyboard_focus.has_primary_focus());
     // A platform request is neither a synthetic input-focus change nor
     // a second DidGain notification. It must be sent to the accessibility
     // host, which may independently acknowledge focus later.
     assert_eq!(remembered_item_gains.get(), 1);
+    assert_eq!(messages.borrow().len(), usize::from(!web));
+    present(&mut runtime, 901);
+    if web {
+        assert!(messages.borrow().is_empty());
+    } else {
+        assert_eq!(
+            *messages.borrow(),
+            [(
+                "flutter/accessibility",
+                map([
+                    ("type", MessageValue::String("focus".into())),
+                    ("data", MessageValue::Map(Vec::new())),
+                    ("nodeId", MessageValue::Int(5)),
+                ])
+            )]
+        );
+    }
+    if fail {
+        assert_eq!(
+            *reports.borrow(),
+            [(
+                5,
+                "widgets library",
+                "while restoring focus in the navigator",
+                "Focus restoration failed".to_owned(),
+            )]
+        );
+    } else {
+        assert!(reports.borrow().is_empty());
+    }
+}
+
+#[test]
+fn ios_pop_restores_the_saved_semantic_node_after_dialog_disposal() {
+    verify_route_return(false, false, false);
+}
+
+#[test]
+fn browser_pop_does_not_send_a_native_focus_request() {
+    verify_route_return(true, false, false);
+}
+
+#[test]
+fn route_replacement_does_not_restore_through_the_uncovered_route() {
+    verify_route_return(false, true, false);
+}
+
+#[test]
+fn ios_focus_restore_reports_the_asynchronous_transport_error_once() {
+    verify_route_return(false, false, true);
 }

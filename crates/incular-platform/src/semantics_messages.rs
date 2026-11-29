@@ -265,6 +265,39 @@ impl<M: AccessibilityMessenger> SemanticsService<M> {
         let Some(node_id) = attached_node_id else {
             return Ok(false);
         };
+        self.send_with_error_context(
+            node_id,
+            event,
+            "semantics library",
+            "while sending accessibility event",
+        )
+        .await
+        .map(|()| true)
+    }
+
+    /// Issues the Navigator's focus request when a covering route has
+    /// disposed. Unlike a widget's own event, the node ID was recorded by
+    /// the host, so the transport validates it against its current view.
+    pub async fn restore_route_focus(
+        &mut self,
+        node_id: i64,
+    ) -> Result<(), SemanticsMessageError<M::Error>> {
+        self.send_with_error_context(
+            node_id,
+            SemanticsEvent::Focus,
+            "widgets library",
+            "while restoring focus in the navigator",
+        )
+        .await
+    }
+
+    async fn send_with_error_context(
+        &mut self,
+        node_id: i64,
+        event: SemanticsEvent,
+        library: &'static str,
+        context: &'static str,
+    ) -> Result<(), SemanticsMessageError<M::Error>> {
         let result = self.send(Some(node_id), event).await;
         if let Err(error) = &result
             && let Some(reporter) = &mut self.node_error_reporter
@@ -272,11 +305,11 @@ impl<M: AccessibilityMessenger> SemanticsService<M> {
             reporter(SemanticsNodeErrorReport {
                 node_id,
                 error,
-                library: "semantics library",
-                context: "while sending accessibility event",
+                library,
+                context,
             });
         }
-        result.map(|()| true)
+        result
     }
 
     async fn send(

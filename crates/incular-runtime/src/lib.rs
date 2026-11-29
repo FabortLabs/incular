@@ -30,6 +30,7 @@ mod request_channel;
 mod request_registry;
 mod restoration;
 mod semantics_inspection;
+mod route_accessibility;
 mod route_focus;
 mod route_outlet;
 mod route_tasks;
