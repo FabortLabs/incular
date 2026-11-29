@@ -279,3 +279,17 @@ silent in both cases. The retained wheel shares the existing
 notification binding between unsigned and signed delegates.
 Twenty-eight focused native checks passed; these authored cases
 do not increase the original scenario count.
+
+### Pre-transform paint window
+
+Pinned originals :708, :753 and :792 ran unchanged. The retained native
+picture contains the same ordered rows with the ordinary pixel-offset
+controller, a 600 px viewport and a 100 px item extent. The jumps
+0 → 1,000 → 9,900 paint [0–3], [7–13], [96–99]. A real 1 px touch drag
+from offset 50 reaches 51 and adds row 4. At 250 → 349 → 350, the
+trace changes [0–5] → [0–6] → [1–6]: row 0 paints with its last pixel
+visible but not on exact edge contact. The native tests inspect actual
+recorded rectangles, not just allocated or cached row indices. This
+does not verify how those rectangles are projected onto the output.
+Fifteen focused runtime cases passed; the separate projected-hit
+regression remains ignored pending its fix.

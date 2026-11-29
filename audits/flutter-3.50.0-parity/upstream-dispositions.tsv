@@ -5881,3 +5881,6 @@ packages/flutter/test/widgets/opacity_test.dart	189	Child shows up in the right 
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	279	infinite child builder	paired-match	upstream-list-wheel-defaults.md#mounted-verification
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	316	child builder with lower and upper limits	paired-match	upstream-list-wheel-defaults.md#mounted-verification
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	237	infinite looping list	paired-match	upstream-list-wheel-defaults.md#looping-signed-delegates
+packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	708	ListWheelScrollView starts and ends from the middle	paired-match	upstream-list-wheel-defaults.md#pre-transform-paint-window
+packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	753	A child gets painted as soon as its first pixel is in the viewport	paired-match	upstream-list-wheel-defaults.md#pre-transform-paint-window
+packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	792	A child is no longer painted after its last pixel leaves the viewport	paired-match	upstream-list-wheel-defaults.md#pre-transform-paint-window

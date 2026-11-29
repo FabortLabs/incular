@@ -321,6 +321,95 @@ fn paint_scene(fixed: &FixedExtentScrollController, extent: f32) -> Widget {
     ))
 }
 
+fn mounted_paint_trace(initial: f32, count: u8) -> (incular_scroll::ScrollController, Runtime) {
+    let controller = incular_scroll::ScrollController::new().with_initial_scroll_offset(initial);
+    let rows = (0..count)
+        .map(|index| {
+            Widget::from(ColoredBox::new(
+                Color::rgba(index, 83, 217, 255),
+                SizedBox::expand(),
+            ))
+        })
+        .collect();
+    let runtime = Runtime::new(wrap(ListWheelScrollView::new(
+        controller.clone(),
+        100.,
+        WheelChildDelegate::children(rows),
+    )))
+    .unwrap();
+    (controller, runtime)
+}
+
+#[test]
+fn ordinary_controller_paints_from_first_to_last_center_in_row_order() {
+    let (controller, mut runtime) = mounted_paint_trace(0., 100);
+    let start = Instant::now();
+    for (frame, offset, expected) in [
+        (0, 0., &[0, 1, 2, 3][..]),
+        (1, 1_000., &[7, 8, 9, 10, 11, 12, 13]),
+        (2, 9_900., &[96, 97, 98, 99]),
+    ] {
+        if frame != 0 {
+            assert!(controller.jump_to(offset));
+        }
+        assert_eq!(
+            painted_wheel_rows(&mut runtime, start + Duration::from_millis(frame * 16)),
+            expected,
+        );
+        assert_eq!(controller.offset(), offset);
+    }
+}
+
+#[test]
+fn one_pixel_touch_drag_paints_the_row_entering_at_the_bottom() {
+    use incular_core::{PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase};
+    use incular_widgets::RawPointerEvent;
+
+    let (controller, mut runtime) = mounted_paint_trace(50., 10);
+    let start = Instant::now();
+    assert_eq!(painted_wheel_rows(&mut runtime, start), [0, 1, 2, 3]);
+    for (i, phase, y, buttons) in [
+        (1, PointerPhase::Down, 300., PRIMARY_POINTER_BUTTON),
+        (2, PointerPhase::Move, 299., PRIMARY_POINTER_BUTTON),
+        (3, PointerPhase::Up, 299., 0),
+    ] {
+        let _ = runtime.handle_raw_pointer_event(RawPointerEvent::new(
+            1,
+            0,
+            PointerDeviceKind::Touch,
+            buttons,
+            Offset::new(400., y),
+            phase,
+            start + Duration::from_millis(i),
+        ));
+    }
+    assert_eq!(controller.offset(), 51.);
+    assert_eq!(
+        painted_wheel_rows(&mut runtime, start + Duration::from_millis(16)),
+        [0, 1, 2, 3, 4],
+    );
+}
+
+#[test]
+fn wheel_paints_the_last_visible_pixel_but_not_an_exact_edge_contact() {
+    let (controller, mut runtime) = mounted_paint_trace(250., 10);
+    let start = Instant::now();
+    for (frame, offset, expected) in [
+        (0, 250., &[0, 1, 2, 3, 4, 5][..]),
+        (1, 349., &[0, 1, 2, 3, 4, 5, 6]),
+        (2, 350., &[1, 2, 3, 4, 5, 6]),
+    ] {
+        if frame != 0 {
+            assert!(controller.jump_to(offset));
+        }
+        assert_eq!(
+            painted_wheel_rows(&mut runtime, start + Duration::from_millis(frame * 16)),
+            expected,
+        );
+        assert_eq!(controller.offset(), offset);
+    }
+}
+
 #[test]
 fn fixed_extent_initial_item_and_jump_select_the_exact_painted_rows() {
     let fixed = FixedExtentScrollController::new(10);
