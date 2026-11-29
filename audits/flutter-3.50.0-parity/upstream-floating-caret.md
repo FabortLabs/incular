@@ -174,3 +174,15 @@ trailing spaces before a newline and two final blank-line boundaries. It
 compares the reported local caret rectangle to the actual rectangle from
 retained paint at every offset and both affinities on all six target
 platforms. This is a geometry comparison, not a golden image claim.
+
+## Explicit local start location
+
+Pinned `widgets/editable_text_cursor_test.dart:1405` passed. Native
+`start_floating_cursor_at` takes the local position and the initial text
+offset and affinity without changing the keyboard wire format. The local
+origin does not rebase after crossing an edge, unlike keyboard dragging.
+The retained paint commands match the original 3×12 rounded rectangles at
+(-0.5, -3), (50.5, -3), (799.5, 4), and (800.5, 14), with radius one.
+The native regression checks that a reversal still outside the edge stays
+clamped and that returning inside tracks the original local origin. All 15
+focused native tests passed with the pinned font.

@@ -172,3 +172,75 @@ fn a_new_floating_gesture_can_interrupt_a_previous_settle() {
     assert_eq!(controller.text(), TEXT);
     assert!(controller.selection().is_collapsed());
 }
+
+#[test]
+fn a_floating_cursor_started_at_a_local_point_paints_the_exact_bounded_rrect() {
+    const FAMILY: &str = "FlutterTest local floating cursor";
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    register_application_font_as(FAMILY, std::fs::read(font).unwrap());
+    let controller = TextEditingController::with_text("ABCDEFGHIJKLMNOPQRSTUVWXYZ\n1234567890");
+    controller.set_selection(TextSelection::collapsed(0));
+    let editor = EditableText::new(controller.clone())
+        .autofocus(true)
+        .text_direction(TextDirection::Ltr)
+        .style(TextStyle::new().font_family(FAMILY).font_size(14.))
+        .cursor_color(RED)
+        .background_cursor_color(Color::rgba(158, 158, 158, 255))
+        .cursor_opacity_animates(true)
+        .max_lines(Some(2));
+    let mut runtime = Runtime::new(editor.into()).unwrap();
+    runtime.set_text_target_platform(incular_config::TargetPlatform::Linux);
+    runtime.set_debug_deterministic_cursor(true);
+    let mut time = Instant::now();
+    runtime.run_frame_at(view(), time).unwrap();
+    let check = |runtime: &mut Runtime, time: Instant, x, y| {
+        let (frame, _) = runtime.run_frame_at(view(), time).unwrap();
+        let expected = incular_core::Rect::from_origin_size(Offset::new(x, y), Size::new(3., 12.));
+        let rounded: Vec<_> = frame
+            .commands()
+            .iter()
+            .filter_map(|command| match command {
+                PaintCommand::RRect {
+                    rrect,
+                    brush: Brush::Solid(color),
+                } if *color == Color::rgba(255, 0, 0, 191) => Some(*rrect),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            rounded,
+            [incular_rendering::RRect::uniform(expected, 1.)],
+            "expected the visible floating caret at ({x}, {y})"
+        );
+    };
+    for (local, movement, initial, dragged) in [
+        (Offset::ZERO, Offset::new(51., 0.), (-0.5, -3.), (50.5, -3.)),
+        (
+            Offset::new(800., 10.),
+            Offset::new(100., 10.),
+            (799.5, 4.),
+            (800.5, 14.),
+        ),
+    ] {
+        assert!(runtime.start_floating_cursor_at(
+            Offset::ZERO,
+            local,
+            controller.selection().base,
+            controller.caret_affinity(),
+        ));
+        check(&mut runtime, time, initial.0, initial.1);
+        direct(&mut runtime, Drag::Update, movement.x, movement.y);
+        check(&mut runtime, time, dragged.0, dragged.1);
+        if local.x == 800. {
+            // Moving backwards while still outside the viewport must not
+            // rebase the long-press origin. Crossing back does move the caret.
+            direct(&mut runtime, Drag::Update, 40., 10.);
+            check(&mut runtime, time, 800.5, 14.);
+            direct(&mut runtime, Drag::Update, -10., 10.);
+            check(&mut runtime, time, 789.5, 14.);
+        }
+        finish(&mut runtime, &mut time);
+    }
+}

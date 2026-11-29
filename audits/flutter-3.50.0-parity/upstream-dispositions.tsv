@@ -5131,3 +5131,4 @@ packages/flutter/test/widgets/editable_text_cursor_test.dart	615	Updating the fl
 packages/flutter/test/widgets/editable_text_cursor_test.dart	662	Drag the floating cursor, it won't blink.	paired-match	upstream-floating-caret.md#direct-gesture-origin-edge-reversal-and-blink
 packages/flutter/test/widgets/editable_text_cursor_test.dart	790	Trying to select with the floating cursor does not crash	paired-match	upstream-floating-caret.md#direct-gesture-origin-edge-reversal-and-blink
 packages/flutter/test/widgets/editable_text_cursor_test.dart	1355	getLocalRectForCaret reports the real caret Rect	paired-match	upstream-floating-caret.md#caret-rectangle-and-actual-paint
+packages/flutter/test/widgets/editable_text_cursor_test.dart	1405	Floating cursor showing with local position	paired-match	upstream-floating-caret.md#explicit-local-start-location

@@ -13,6 +13,7 @@ pub(super) struct FloatingCaretRun {
     controller: TextEditingController,
     anchor: Offset,
     input_origin: Offset,
+    rebase_at_edges: bool,
     offset: Offset,
     text: (usize, TextAffinity),
     x: AxisBounds,
@@ -50,6 +51,13 @@ impl AxisBounds {
 
 impl FloatingCaretRun {
     fn bound(&mut self, point: Offset, geometry: FloatingCaretGeometry) {
+        if !self.rebase_at_edges {
+            self.offset = Offset::new(
+                point.x.clamp(geometry.minimum.x, geometry.maximum.x),
+                point.y.clamp(geometry.minimum.y, geometry.maximum.y),
+            );
+            return;
+        }
         self.offset = Offset::new(
             self.x
                 .bound(point.x, geometry.minimum.x, geometry.maximum.x),
@@ -81,10 +89,52 @@ impl Runtime {
         true
     }
 
+    /// Starts a floating cursor at a viewport-local point, such as the
+    /// position of a long press. The supplied text offset and affinity
+    /// identify the initial background caret. The drag remains anchored
+    /// to this start point when it moves past a viewport edge.
+    pub fn start_floating_cursor_at(
+        &mut self,
+        input_origin: Offset,
+        local_position: Offset,
+        text_offset: usize,
+        affinity: TextAffinity,
+    ) -> bool {
+        self.adopt_external_focus_change();
+        let Some(client) = self.active_flutter_editable_client() else {
+            return false;
+        };
+        if !local_position.x.is_finite()
+            || !local_position.y.is_finite()
+            || !input_origin.x.is_finite()
+            || !input_origin.y.is_finite()
+        {
+            return false;
+        }
+        self.dispatch_floating_cursor(
+            client,
+            FlutterFloatingCursorPoint {
+                state: FloatingCursorDragState::Start,
+                offset: input_origin,
+            },
+            Some((local_position, text_offset, affinity)),
+        );
+        true
+    }
+
     pub(crate) fn dispatch_flutter_floating_cursor(
         &mut self,
         client: TextInputClientId,
         point: FlutterFloatingCursorPoint,
+    ) {
+        self.dispatch_floating_cursor(client, point, None);
+    }
+
+    fn dispatch_floating_cursor(
+        &mut self,
+        client: TextInputClientId,
+        point: FlutterFloatingCursorPoint,
+        start_location: Option<(Offset, usize, TextAffinity)>,
     ) {
         let Some(field) = self.focused else {
             return;
@@ -103,7 +153,10 @@ impl Runtime {
                 let Some(selection) = controller.selection_if_set() else {
                     return;
                 };
-                let text = (selection.base, controller.caret_affinity());
+                let text = start_location.map_or(
+                    (selection.base, controller.caret_affinity()),
+                    |(_, offset, affinity)| (offset, affinity),
+                );
                 let Some(geometry) = self.tree.floating_caret_geometry(field, text.0, text.1)
                 else {
                     return;
@@ -113,6 +166,9 @@ impl Runtime {
                     caret.origin.x + caret.size.width * 0.5,
                     caret.origin.y + (caret.size.height - geometry.preferred_height) * 0.5,
                 );
+                let anchor = start_location.map_or(anchor, |(position, _, _)| {
+                    position - Offset::new(0., geometry.preferred_height * 0.5)
+                });
                 let mut run = FloatingCaretRun {
                     field,
                     client,
@@ -120,6 +176,7 @@ impl Runtime {
                     text,
                     anchor,
                     input_origin: point.offset,
+                    rebase_at_edges: start_location.is_none(),
                     offset: anchor,
                     x: AxisBounds::default(),
                     y: AxisBounds::default(),
