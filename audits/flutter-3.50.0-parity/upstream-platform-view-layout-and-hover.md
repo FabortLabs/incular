@@ -38,3 +38,15 @@ The translated 200×100 slot receives down and up at local (40,40)
 for the original global (50,50) gesture. Fourteen focused native
 tests passed. These cases match the normalized host boundary; they
 do not certify native view drawing or gesture-arena arbitration.
+
+## Initial direction travels in Create
+
+Pinned `services/platform_views_test.dart:377,399` both passed.
+Although :399's title says "after creation," both implementations set
+the direction before calling Create. A host therefore sees the final
+direction in the creation payload, not a transient earlier direction
+followed by an extra command. The retained controller now folds any
+pre-issuance change into its queued Create. The separate authored
+Flutter and native controls explicitly change an already created
+view: it receives one direction command and an identical repeat
+sends nothing. Five focused native controller and hit tests passed.

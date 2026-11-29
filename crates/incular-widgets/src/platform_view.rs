@@ -119,10 +119,21 @@ impl PlatformViewController {
         });
     }
 
-    /// Flutter `setLayoutDirection`.
+    /// Flutter `setLayoutDirection`. An unissued view starts in the new
+    /// direction; only an already issued view needs a separate message.
     pub fn set_layout_direction(&self, direction: TextDirection) {
-        if self.state.layout_direction.replace(direction) != direction {
-            self.queue(PlatformViewCommand::SetDirection {
+        if self.state.layout_direction.replace(direction) == direction || self.state.disposed.get()
+        {
+            return;
+        }
+        let mut commands = self.state.commands.borrow_mut();
+        if let Some(PlatformViewCommand::Create {
+            layout_direction, ..
+        }) = commands.front_mut()
+        {
+            *layout_direction = direction;
+        } else {
+            commands.push_back(PlatformViewCommand::SetDirection {
                 id: self.state.id,
                 direction,
             });

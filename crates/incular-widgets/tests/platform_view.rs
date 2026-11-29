@@ -142,19 +142,13 @@ fn controllers_queue_creation_first_and_drop_commands_after_dispose() {
     let commands = view.take_commands();
     assert!(matches!(
         &commands[0],
-        PlatformViewCommand::Create { view_type, creation_params, .. }
-            if view_type == "map" && creation_params == &[1, 2]
+        PlatformViewCommand::Create { view_type, creation_params, layout_direction, .. }
+            if view_type == "map" && creation_params == &[1, 2] && *layout_direction == TextDirection::Rtl
     ));
     assert_eq!(
         commands[1..],
-        [
-            PlatformViewCommand::SetDirection {
-                id: view.id(),
-                direction: TextDirection::Rtl
-            },
-            PlatformViewCommand::ClearFocus { id: view.id() },
-        ],
-        "an unchanged direction sends nothing"
+        [PlatformViewCommand::ClearFocus { id: view.id() }],
+        "creation already carries the last direction"
     );
     view.dispose();
     view.dispose();
@@ -173,4 +167,29 @@ fn controllers_queue_creation_first_and_drop_commands_after_dispose() {
 
 fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
     Rect::from_origin_size(Offset::new(x, y), Size::new(width, height))
+}
+
+#[test]
+fn unissued_creation_has_the_latest_direction_and_live_direction_is_sent_once() {
+    let view = controller();
+    view.set_layout_direction(TextDirection::Rtl);
+    view.set_layout_direction(TextDirection::Rtl);
+    assert_eq!(
+        view.take_commands(),
+        [PlatformViewCommand::Create {
+            id: view.id(),
+            view_type: "map".into(),
+            creation_params: vec![1, 2],
+            layout_direction: TextDirection::Rtl,
+        }],
+    );
+    view.set_layout_direction(TextDirection::Ltr);
+    view.set_layout_direction(TextDirection::Ltr);
+    assert_eq!(
+        view.take_commands(),
+        [PlatformViewCommand::SetDirection {
+            id: view.id(),
+            direction: TextDirection::Ltr,
+        }],
+    );
 }
