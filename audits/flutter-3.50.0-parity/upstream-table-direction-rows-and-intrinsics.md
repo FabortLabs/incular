@@ -68,3 +68,23 @@ and all-empty input make an empty table. The original flat constructor
 intentionally still supports incomplete final rows and is tested
 separately. Row metadata such as keys and decorations is not compared
 by this check.
+
+## Composite column-width policies
+
+Pinned `rendering/table_test.dart:345` and `:362` pass. Native minimum
+and maximum policies preserve a single real flex weight with either
+operand order; two flexible operands take the corresponding min/max.
+The policies can nest without losing either operand's intrinsic width.
+Rust width policies are now cloneable rather than copyable because
+the new composite variants own shared immutable operands.
+
+The pinned authored `table_composite_widths_test.dart` and retained
+native replay also agree on five exact layouts. At width 160, the
+maximum of a 100 px fixed width and flex keeps its 100 px floor and
+leaves 60 px to the other cell. A minimum of fixed 100 and flex still
+expands to 150 px in a 300 px two-flex table; the minimum applies to
+intrinsics, not as a hard cap on flex. The native replay preserves the
+same two keyed cells and produces no visible border without an explicit
+border. Ten pure-layout and 31 retained layout, intrinsic, direction
+and border tests passed. Independent cell min/max measurement for text
+is the next comparison; these fixtures use fixed or empty cells.

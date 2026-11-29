@@ -240,7 +240,7 @@ pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> Rend
             row_spacing: *row_spacing,
             column_widths: column_widths.clone(),
             border: border.clone(),
-            default_column_width: *default_column_width,
+            default_column_width: default_column_width.clone(),
             default_vertical_alignment: *default_vertical_alignment,
             text_direction: resolve_layout_direction(*text_direction, context),
         },

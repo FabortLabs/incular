@@ -358,7 +358,7 @@ impl WidgetTree {
                 column_spacing,
                 row_spacing,
                 ref column_widths,
-                default_column_width,
+                ref default_column_width,
                 default_vertical_alignment,
                 text_direction,
                 ..
@@ -368,7 +368,7 @@ impl WidgetTree {
                     column_spacing,
                     row_spacing,
                     column_widths: column_widths.clone(),
-                    default_column_width,
+                    default_column_width: default_column_width.clone(),
                     default_vertical_alignment,
                     text_direction,
                 };

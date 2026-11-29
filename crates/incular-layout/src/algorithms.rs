@@ -993,11 +993,7 @@ pub fn table_column_widths(
     config: &Table,
 ) -> Vec<f32> {
     let columns = config.columns.max(1);
-    let mut intrinsic = if children.is_empty() {
-        Vec::new()
-    } else {
-        vec![0.0_f32; columns]
-    };
+    let mut intrinsic = vec![0.0_f32; columns];
     for (index, child) in children.iter().enumerate() {
         let column = index % columns;
         intrinsic[column] = intrinsic[column].max(child.size.width);
@@ -1005,53 +1001,115 @@ pub fn table_column_widths(
 
     let max_width = constraints.max_width();
     let spacing = finite_non_negative(config.column_spacing) * (columns - 1) as f32;
-    let min_content_width = (constraints.min_width() - spacing).max(0.);
-    let target = if max_width.is_finite() {
-        (max_width - spacing).max(0.)
+    let minimum = f64::from((constraints.min_width() - spacing).max(0.));
+    let maximum = f64::from((max_width - spacing).max(0.));
+    let target = if maximum.is_finite() {
+        maximum
     } else {
-        min_content_width
+        minimum
     };
-    let mut widths = Vec::with_capacity(columns);
-    let mut total_flex = 0.;
-    let mut ideal_width = 0.;
-    for column in 0..columns {
-        let kind = config.column_width(column);
-        let intrinsic_width = || intrinsic.get(column).copied().unwrap_or_default();
-        let width = match kind {
-            TableColumnWidth::Fixed(value) => finite_non_negative(value),
-            TableColumnWidth::Fraction(fraction) if max_width.is_finite() => {
-                finite_non_negative(fraction * max_width)
-            }
-            TableColumnWidth::Fraction(_) => 0.,
-            TableColumnWidth::Flex(weight) if !kind.requires_intrinsic_measurement() => {
-                total_flex += weight;
-                0.
-            }
-            TableColumnWidth::Flex(_) | TableColumnWidth::Intrinsic => intrinsic_width(),
-        };
-        ideal_width += width;
-        widths.push(width);
-    }
-
+    let mut resolved = intrinsic
+        .into_iter()
+        .enumerate()
+        .map(|(column, intrinsic)| {
+            let policy = config.column_width_ref(column);
+            let width = f64::from(table_intrinsic_basis(policy, intrinsic, max_width));
+            let flex = policy.flex_factor().map(f64::from).unwrap_or(0.);
+            (width, width, flex)
+        })
+        .collect::<Vec<_>>();
+    let widths_sum = resolved.iter().map(|&(width, _, _)| width).sum::<f64>();
+    let unflexed_width = resolved
+        .iter()
+        .filter(|&&(_, _, flex)| flex == 0.)
+        .map(|&(width, _, _)| width)
+        .sum::<f64>();
+    let mut total_flex = resolved.iter().map(|&(_, _, flex)| flex).sum::<f64>();
     if total_flex > 0. {
-        let remaining = (target - ideal_width).max(0.);
-        if remaining > 0. {
-            for (column, width) in widths.iter_mut().enumerate() {
-                let kind = config.column_width(column);
-                if let TableColumnWidth::Flex(weight) = kind
-                    && !kind.requires_intrinsic_measurement()
-                {
-                    *width = remaining * (weight / total_flex);
+        if widths_sum < target {
+            let remaining = (target - unflexed_width).max(0.);
+            for (width, _, flex) in &mut resolved {
+                if *flex > 0. {
+                    *width = width.max(remaining * (*flex / total_flex));
                 }
             }
         }
-    } else if ideal_width < min_content_width {
-        let added = (min_content_width - ideal_width) / columns as f32;
-        for width in &mut widths {
-            *width += added;
+    } else if widths_sum < minimum {
+        let extra = (minimum - widths_sum) / columns as f64;
+        for (width, _, _) in &mut resolved {
+            *width += extra;
         }
     }
-    widths
+
+    const PRECISION_TOLERANCE: f64 = 1e-10;
+    let mut deficit = resolved.iter().map(|&(width, _, _)| width).sum::<f64>() - maximum;
+    // Columns at their intrinsic floors cannot absorb their initial share
+    // of the deficit. Redistribute that remainder to the other flex columns
+    // before shrinking any non-flex column.
+    while deficit > PRECISION_TOLERANCE && total_flex > PRECISION_TOLERANCE {
+        let mut next_flex = 0.;
+        let before = deficit;
+        for (width, floor, flex) in &mut resolved {
+            if *flex == 0. {
+                continue;
+            }
+            let next_width = (*width - deficit * (*flex / total_flex)).max(*floor);
+            deficit -= *width - next_width;
+            *width = next_width;
+            if *width <= *floor {
+                *flex = 0.;
+            } else {
+                next_flex += *flex;
+            }
+        }
+        if deficit == before && total_flex == next_flex {
+            break;
+        }
+        total_flex = next_flex;
+    }
+    while deficit > PRECISION_TOLERANCE {
+        let remaining = resolved
+            .iter()
+            .filter(|&&(width, floor, _)| width > floor)
+            .count();
+        if remaining == 0 {
+            break;
+        }
+        let share = deficit / remaining as f64;
+        let before = deficit;
+        for (width, floor, _) in &mut resolved {
+            let new_width = (*width - share).max(*floor);
+            deficit -= *width - new_width;
+            *width = new_width;
+        }
+        if deficit == before {
+            break;
+        }
+    }
+    resolved
+        .into_iter()
+        .map(|(width, _, _)| width as f32)
+        .collect()
+}
+
+fn table_intrinsic_basis(policy: &TableColumnWidth, natural: f32, max_width: f32) -> f32 {
+    use TableColumnWidth::*;
+    match policy {
+        Fixed(value) => finite_non_negative(*value),
+        Fraction(fraction) if max_width.is_finite() => finite_non_negative(*fraction * max_width),
+        Fraction(_) => 0.,
+        Flex(_) if !policy.requires_intrinsic_measurement() => 0.,
+        Flex(_) | Intrinsic => natural,
+        Min(pair) | Max(pair) => {
+            let a = table_intrinsic_basis(&pair[0], natural, max_width);
+            let b = table_intrinsic_basis(&pair[1], natural, max_width);
+            if matches!(policy, Min(_)) {
+                a.min(b)
+            } else {
+                a.max(b)
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]

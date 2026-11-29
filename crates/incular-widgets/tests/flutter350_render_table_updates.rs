@@ -235,3 +235,59 @@ fn an_empty_table_has_zero_intrinsics_at_finite_and_infinite_dimensions() {
         assert_eq!(tree.max_intrinsic_height(render, size), Some(0.));
     }
 }
+
+#[test]
+fn retained_combined_widths_shrink_against_their_intrinsic_floor() {
+    use TableColumnWidth::{Fixed, Flex};
+    let flex = Flex(1.);
+    let min = TableColumnWidth::minimum;
+    let max = TableColumnWidth::maximum;
+    let keys = [Key::Value(101), Key::Value(102)];
+    let widget = |policy| {
+        Table::new(
+            2,
+            keys.iter()
+                .map(|key| Widget::from(SizedBox::shrink().height(10.)).with_key(key.clone())),
+        )
+        .text_direction(TextDirection::Ltr)
+        .column_width(0, policy)
+        .column_width(1, flex.clone())
+        .into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(widget(max(Fixed(100.), flex.clone()))).unwrap();
+    let mut original_cells = None;
+    for (width, column, [first, second]) in [
+        (250., max(Fixed(100.), flex.clone()), [125., 125.]),
+        (160., max(Fixed(100.), flex.clone()), [100., 60.]),
+        (300., min(Fixed(100.), flex.clone()), [150., 150.]),
+        (300., min(Flex(2.), Flex(4.)), [200., 100.]),
+        (300., max(Flex(2.), Flex(4.)), [240., 60.]),
+    ] {
+        tree.update(root, widget(column)).unwrap();
+        tree.layout(Constraints::new(width, width, 0., 600.))
+            .unwrap();
+        let cells = keys
+            .each_ref()
+            .map(|key| tree.element_with_key(key).unwrap());
+        assert_eq!(*original_cells.get_or_insert(cells), cells);
+        let actual = cells.map(|cell| tree.element_bounds(cell).unwrap());
+        assert!((actual[0].size.width - first).abs() < 0.0001);
+        assert!((actual[1].size.width - second).abs() < 0.0001);
+        assert!((actual[1].origin.x - first).abs() < 0.0001);
+        assert_eq!(actual[0].size.height, 10.);
+        assert_eq!(actual[1].size.height, 10.);
+        let paint = tree.paint();
+        for command in paint.commands() {
+            use incular_rendering::PaintCommand;
+            assert!(
+                match command {
+                    PaintCommand::PushTransform { .. } | PaintCommand::PopTransform => true,
+                    PaintCommand::Rect { color, .. } => color.alpha == 0,
+                    _ => false,
+                },
+                "unexpected table paint without a border: {command:?}"
+            );
+        }
+    }
+}

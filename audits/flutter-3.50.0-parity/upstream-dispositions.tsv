@@ -5137,3 +5137,5 @@ packages/flutter/test/widgets/editable_text_scribble_test.dart	327	single line S
 packages/flutter/test/widgets/editable_text_scribble_test.dart	410	multiline Scribble fields can show a vertical placeholder	paired-match	upstream-scribble-selection-geometry.md#mounted-handwriting-placeholders
 packages/flutter/test/rendering/table_test.dart	405	Empty table intrinsic dimensions should not crash	paired-match	upstream-table-retention-and-layoutbuilder-baseline.md#empty-table-intrinsic-dimensions
 packages/flutter/test/rendering/table_test.dart	17	Table control test; tight	partial-match	upstream-table-retention-and-layoutbuilder-baseline.md#empty-table-intrinsic-dimensions
+packages/flutter/test/rendering/table_test.dart	345	MaxColumnWidth.flex returns the correct result	paired-match	upstream-table-direction-rows-and-intrinsics.md#composite-column-width-policies
+packages/flutter/test/rendering/table_test.dart	362	MinColumnWidth.flex returns the correct result	paired-match	upstream-table-direction-rows-and-intrinsics.md#composite-column-width-policies
