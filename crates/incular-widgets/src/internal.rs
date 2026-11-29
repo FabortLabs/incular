@@ -111,6 +111,7 @@ pub use crate::tree::{
     ExplicitSemantics, FadeTransition, GeneratedChildIdentity, GlobalKey, Icon, Image, ImageFit,
     ImageRepeat, InheritedScopeValue, InvariantCategory, InvariantViolation, Key,
     MAX_ANIMATION_TIME_SCALE, OpacityController, PERFORMANCE_OVERLAY_KEY, PathView, PointerHitTest,
+    SliverPaddingHit,
     RenderKind, RotationController, ScaleController, ScrollView, ScrollbarDragDiagnostics,
     SlideTransition, SliverViewportDiagnostics, Text, TextFieldInputSnapshot, TextFieldSpec,
     TextInputActionHint, TextInputTypeHint, Transform, Transition, TranslationController,

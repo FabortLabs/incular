@@ -64,6 +64,16 @@ pub struct PointerHitTest {
     coincident_gestures: Vec<ElementId>,
 }
 
+/// A retained SliverPadding participant on a box's pointer hit path.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SliverPaddingHit {
+    /// Viewport owning this sliver.
+    pub viewport: ElementId,
+    /// Slot of the outermost sliver in that viewport.
+    pub sliver_index: usize,
+    pub padding: crate::SliverPaddingExtents,
+}
+
 impl PointerHitTest {
     /// The retained hit target: the render [`WidgetTree::hit_test`] returns
     /// for the same position.
@@ -693,6 +703,43 @@ impl WidgetTree {
             target,
             coincident_gestures,
         }
+    }
+
+    /// Reports layout-only padding slivers on a real pointer hit, from
+    /// the deepest through the outermost padding. A padding gap gets no
+    /// entry. This is opt-in so ordinary pointer routing adds no work.
+    #[must_use]
+    pub fn sliver_padding_hit_path(&self, hit: &PointerHitTest) -> Vec<SliverPaddingHit> {
+        let Some(target) = hit
+            .target()
+            .and_then(|render| self.element_for_render(render))
+        else {
+            return Vec::new();
+        };
+        let mut entries = Vec::new();
+        let mut padding_path = Vec::new();
+        let mut ancestor = self.parent(target);
+        while let Some(viewport) = ancestor {
+            ancestor = self.parent(viewport);
+            let Some(RenderKind::SliverViewport { config }) = self
+                .render_id(viewport)
+                .and_then(|render| self.render_object_kind(render))
+            else {
+                continue;
+            };
+            let Some((_, child)) = self.viewport_sliver_child(viewport, target) else {
+                continue;
+            };
+            config
+                .delegate
+                .append_padding_hit_path(child, &mut padding_path);
+            entries.extend(padding_path.drain(..).map(|padding| SliverPaddingHit {
+                viewport,
+                sliver_index: child.scope(),
+                padding,
+            }));
+        }
+        entries
     }
 
     /// Whether the view's pointer hit path contains a native platform

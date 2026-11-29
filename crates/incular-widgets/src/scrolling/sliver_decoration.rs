@@ -101,6 +101,18 @@ impl DecoratedRenderSliver {
 }
 
 impl RenderSliver for DecoratedRenderSliver {
+    fn append_padding_hit_path(
+        &self,
+        child: SliverChildId,
+        path: &mut Vec<super::SliverPaddingExtents>,
+    ) {
+        if let Some(child) = Self::content_id(child)
+            && let Ok(inner) = self.inner.try_borrow()
+        {
+            inner.append_padding_hit_path(child, path);
+        }
+    }
+
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         if self.painter.is_none()
             && let Some(factory) = &self.factory

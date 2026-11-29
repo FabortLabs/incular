@@ -69,7 +69,7 @@ impl SliverChildId {
         Self((path << 32) | (child.0 & u32::MAX as u64))
     }
 
-    pub(super) fn scope(self) -> usize {
+    pub(crate) fn scope(self) -> usize {
         let scope = (self.0 >> 32) & u8::MAX as u64;
         scope
             .checked_sub(1)
@@ -205,6 +205,16 @@ pub trait RenderSliver {
     /// Flutter RenderSliverPadding.afterPadding, when applicable.
     fn after_padding(&self) -> Option<f32> {
         self.padding_extents().map(|padding| padding.after)
+    }
+
+    /// Appends padding ancestors of a child hit in leaf-to-root order.
+    /// Layout-only wrappers may forward the same viewport-scoped hit.
+    #[doc(hidden)]
+    fn append_padding_hit_path(
+        &self,
+        _child: SliverChildId,
+        _path: &mut Vec<SliverPaddingExtents>,
+    ) {
     }
 
     /// An explicit cross-axis extent reported by the most recent layout.
@@ -400,6 +410,13 @@ pub(crate) trait SliverViewportDelegate {
     fn sliver_padding_extents(&self, _index: usize) -> Option<SliverPaddingExtents> {
         None
     }
+    fn append_padding_hit_path(
+        &self,
+        _child: SliverChildId,
+        _path: &mut Vec<SliverPaddingExtents>,
+    ) {
+    }
+
     fn child_count(&self) -> Option<usize>;
     fn tick(&self, now: Instant) -> bool;
     fn is_animating(&self) -> bool;

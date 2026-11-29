@@ -2808,6 +2808,19 @@ pub(super) struct PaddingRenderSliver {
 }
 
 impl RenderSliver for PaddingRenderSliver {
+    fn append_padding_hit_path(
+        &self,
+        child: SliverChildId,
+        path: &mut Vec<super::SliverPaddingExtents>,
+    ) {
+        if let Ok(inner) = self.inner.try_borrow() {
+            inner.append_padding_hit_path(child, path);
+            if let Some(padding) = self.resolved_main_axis {
+                path.push(padding);
+            }
+        }
+    }
+
     fn padding_extents(&self) -> Option<SliverPaddingExtents> {
         self.resolved_main_axis
     }
@@ -3018,6 +3031,16 @@ impl ConstrainedCrossAxisRenderSliver {
 }
 
 impl RenderSliver for ConstrainedCrossAxisRenderSliver {
+    fn append_padding_hit_path(
+        &self,
+        child: SliverChildId,
+        path: &mut Vec<super::SliverPaddingExtents>,
+    ) {
+        if let Ok(inner) = self.inner.try_borrow() {
+            inner.append_padding_hit_path(child, path);
+        }
+    }
+
     fn perform_layout(&mut self, mut constraints: SliverConstraints) -> SliverLayout {
         constraints.cross_axis_extent = constraints.cross_axis_extent.min(self.max_extent);
         self.last_extent = Some(constraints.cross_axis_extent);
@@ -3173,6 +3196,14 @@ impl NestedLayoutBuilderRenderSliver {
 }
 
 impl RenderSliver for NestedLayoutBuilderRenderSliver {
+    fn append_padding_hit_path(
+        &self,
+        child: SliverChildId,
+        path: &mut Vec<super::SliverPaddingExtents>,
+    ) {
+        self.inner.append_padding_hit_path(child, path);
+    }
+
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         if self.last_constraints != Some(constraints) {
             let mut next = (self.builder)(constraints).create_render_sliver(
@@ -3290,6 +3321,16 @@ pub(super) struct OverlapAbsorberRenderSliver {
 }
 
 impl RenderSliver for OverlapAbsorberRenderSliver {
+    fn append_padding_hit_path(
+        &self,
+        child: SliverChildId,
+        path: &mut Vec<super::SliverPaddingExtents>,
+    ) {
+        if let Ok(inner) = self.inner.try_borrow() {
+            inner.append_padding_hit_path(child, path);
+        }
+    }
+
     fn reveal_child(
         &mut self,
         child: SliverChildId,
@@ -3362,6 +3403,16 @@ impl RenderSliver for OverlapInjectorRenderSliver {
 }
 
 impl RenderSliver for WidgetWrapRenderSliver {
+    fn append_padding_hit_path(
+        &self,
+        child: SliverChildId,
+        path: &mut Vec<super::SliverPaddingExtents>,
+    ) {
+        if let Ok(inner) = self.inner.try_borrow() {
+            inner.append_padding_hit_path(child, path);
+        }
+    }
+
     fn reported_cross_axis_extent(&self) -> Option<f32> {
         (!self.hidden).then(|| self.inner.borrow().reported_cross_axis_extent()).flatten()
     }
@@ -3602,6 +3653,18 @@ impl SequenceRenderSliver {
 }
 
 impl RenderSliver for SequenceRenderSliver {
+    fn append_padding_hit_path(
+        &self,
+        child: SliverChildId,
+        path: &mut Vec<super::SliverPaddingExtents>,
+    ) {
+        if let Some(sliver) = self.children.get(child.scope())
+            && let Ok(sliver) = sliver.try_borrow()
+        {
+            sliver.append_padding_hit_path(child.local(), path);
+        }
+    }
+
     fn reveal_child(
         &mut self,
         child: SliverChildId,
@@ -4420,6 +4483,12 @@ impl SequenceViewportDelegate {
 }
 
 impl SliverViewportDelegate for SequenceViewportDelegate {
+    fn append_padding_hit_path(&self, child: SliverChildId, path: &mut Vec<SliverPaddingExtents>) {
+        if let Ok(sequence) = self.sequence.try_borrow() {
+            sequence.append_padding_hit_path(child, path);
+        }
+    }
+
     fn update_child_retention(
         &self,
         child: SliverChildId,

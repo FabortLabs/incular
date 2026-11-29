@@ -142,6 +142,16 @@ impl super::layout::SingleInnerSliver for SemanticsRenderSliver {
 }
 
 impl RenderSliver for SemanticsRenderSliver {
+    fn append_padding_hit_path(
+        &self,
+        child: SliverChildId,
+        path: &mut Vec<super::SliverPaddingExtents>,
+    ) {
+        if let Ok(inner) = self.inner.try_borrow() {
+            inner.append_padding_hit_path(child, path);
+        }
+    }
+
     fn semantic_annotation_metadata(
         &self,
     ) -> Option<incular_semantics::SemanticAnnotationMetadata> {

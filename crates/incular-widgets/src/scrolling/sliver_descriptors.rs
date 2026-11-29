@@ -1848,6 +1848,16 @@ impl CrossAxisGroupRenderSliver {
 }
 
 impl RenderSliver for CrossAxisGroupRenderSliver {
+    fn append_padding_hit_path(
+        &self,
+        child: SliverChildId,
+        path: &mut Vec<super::SliverPaddingExtents>,
+    ) {
+        if let Some((sliver, _)) = self.children.get(child.scope()) {
+            sliver.append_padding_hit_path(child.local(), path);
+        }
+    }
+
     fn reveal_child(
         &mut self,
         child: SliverChildId,

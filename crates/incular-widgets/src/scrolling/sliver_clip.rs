@@ -522,6 +522,16 @@ impl ClipRenderSliver {
 }
 
 impl RenderSliver for ClipRenderSliver {
+    fn append_padding_hit_path(
+        &self,
+        child: SliverChildId,
+        path: &mut Vec<super::SliverPaddingExtents>,
+    ) {
+        if let Ok(inner) = self.inner.try_borrow() {
+            inner.append_padding_hit_path(child, path);
+        }
+    }
+
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         let inner = self.inner.get_mut();
         let mut layout = inner.perform_layout(constraints);

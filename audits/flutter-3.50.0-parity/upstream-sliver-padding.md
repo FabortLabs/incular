@@ -119,8 +119,12 @@ underlying Viewport itself claiming padding gaps. A raw Viewport now
 defers to the child, so a gap has no sliver hit, while the higher-level
 CustomScrollView still exposes its opaque scrolling surface.
 
-:217, :242, and :267 pair the observed label and gap hits for up,
-left, and right. :191 is partial: descending geometry and hits match,
-but the Rust layout-only SliverPadding does not add a retained
-ancillary entry analogous to Flutter's RenderSliverPadding hit-path
-entry. Four focused Rust targets passed (59 tests).
+All four originals now pair. The native query traces a real hit
+through the selected retained sliver scopes and returns a padding entry
+at the same padded child as :191. The two padding-only gaps and both
+unpadded siblings have no padding entry. The same control runs in all
+four directions and confirms that the unified pointer path and ordinary
+hit test select the same render. An extra nested group/clip case checks
+that only the hit branch contributes and inner padding precedes outer
+padding. The trace is opt-in and adds no work to ordinary pointer dispatch.
+Twenty-five focused padding, hit, and pointer-routing tests passed.

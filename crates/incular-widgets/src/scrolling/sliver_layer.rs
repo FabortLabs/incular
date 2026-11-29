@@ -150,6 +150,16 @@ impl OpacityRenderSliver {
 }
 
 impl RenderSliver for OpacityRenderSliver {
+    fn append_padding_hit_path(
+        &self,
+        child: SliverChildId,
+        path: &mut Vec<super::SliverPaddingExtents>,
+    ) {
+        if let Ok(inner) = self.inner.try_borrow() {
+            inner.append_padding_hit_path(child, path);
+        }
+    }
+
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         let mut layout = self.inner.get_mut().perform_layout(constraints);
         if let Some(animation) = &self.animation {
