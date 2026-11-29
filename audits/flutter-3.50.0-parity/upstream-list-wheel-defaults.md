@@ -172,3 +172,24 @@ down, the 20 px slop move and the rest of the 800 px leftward
 drag, then releases outside the viewport. The nested horizontal
 PageView settles on page 1 while the vertical wheel stays at zero.
 Twelve wheel checks and nine adjacent page-gesture checks passed.
+
+## Authored regression: projected row coordinates
+
+The pinned `wheel_projected_rows_test.dart` probe reads the actual
+viewport-local paint transforms of five Flutter rows, including
+row centers and both diagonal corners with off-axis fraction 0.15.
+Before the fix, Incular's headless model projected the leading corner
+of row 7 to (319.634, -41.481) instead of (333.185, 39.163). It had
+applied the row's vertical displacement before the cylindrical
+rotation that already supplied that displacement.
+
+The model now projects from the centered input plane. Hit testing
+removes depth coupling before inversion, keeping the perspective
+divisor. The 15 sampled coordinates match within 0.002 px and map
+back to their source coordinates; all five projected centers hit
+their corresponding rows. All 18 targeted native wheel checks passed.
+
+This validates the headless geometry and does not add an original
+registration to the ledger. The retained wgpu compositor still
+requires projective drawing, magnifier band clipping, and matching
+retained hit transforms; a correct model alone is not paint parity.

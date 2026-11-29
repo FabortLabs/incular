@@ -320,9 +320,17 @@ impl WheelMatrix {
         })
     }
 
-    /// Transforms a point by the affine inverse path used for hit testing.
+    /// Maps a projected point back to the child plane for hit testing.
     #[must_use]
-    pub fn inverse_transform_point(self, point: Offset) -> Option<Offset> {
+    pub fn inverse_transform_point(mut self, point: Offset) -> Option<Offset> {
+        // Flutter removes Z coupling before inversion, since the input
+        // position specifies a point on the projected XY plane, not a
+        // depth. Keep the homogeneous W row needed for the perspective.
+        for entry in 0..4 {
+            let value = if entry == 2 { 1. } else { 0. };
+            self.set(2, entry, value);
+            self.set(entry, 2, value);
+        }
         let inverse = self.inverse()?;
         let x = inverse.get(0, 0) * point.x + inverse.get(0, 1) * point.y + inverse.get(0, 3);
         let y = inverse.get(1, 0) * point.x + inverse.get(1, 1) * point.y + inverse.get(1, 3);
@@ -545,7 +553,7 @@ pub struct WheelChildLayout<T> {
     pub untransformed_rect: Rect,
     /// Cylindrical angle in radians.
     pub angle: f32,
-    /// Exact matrix used for paint and hit testing.
+    /// Maps flat viewport coordinates on the child plane to the projection.
     pub transform: WheelMatrix,
     /// Axis-aligned projected paint bounds.
     pub projected_rect: Rect,
@@ -1088,13 +1096,23 @@ impl<T> ListWheelViewport<T> {
                 .projection
                 .angle_for(untransformed_y + self.item_extent * 0.5, size.height);
             let in_center = selected_index == Some(index);
-            let transform = self.projection.transform_for(
-                size,
-                angle,
-                self.use_magnifier,
-                self.magnification,
-                in_center,
-            );
+            let transform = if self.use_magnifier && in_center {
+                // The center section scales the flat row, without applying
+                // the cylinder rotation underneath the magnifier.
+                self.projection
+                    .transform_for(size, 0., true, self.magnification, true)
+            } else {
+                // The cylinder transform already creates the row's
+                // vertical displacement. Start with the row at the wheel
+                // center, not at its already-displaced flat position.
+                self.projection
+                    .transform_for(size, angle, false, 1., false)
+                    .multiply(WheelMatrix::translation(
+                        0.,
+                        -top_margin - untransformed_y,
+                        0.,
+                    ))
+            };
             let untransformed_rect =
                 Rect::from_origin_size(Offset::new(layout_offset.x, untransformed_y), child_size);
             let projected_rect =
