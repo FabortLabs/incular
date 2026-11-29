@@ -12,6 +12,7 @@ pub(super) struct FloatingCaretRun {
     client: TextInputClientId,
     controller: TextEditingController,
     anchor: Offset,
+    input_origin: Offset,
     offset: Offset,
     text: (usize, TextAffinity),
     x: AxisBounds,
@@ -67,6 +68,19 @@ impl Runtime {
         })
     }
 
+    /// Updates the active editor's floating cursor from an absolute
+    /// gesture coordinate. A Start establishes the gesture origin;
+    /// subsequent updates are relative to it. The Flutter wire adapter
+    /// separately normalizes keyboard Start messages to an origin of zero.
+    pub fn update_floating_cursor(&mut self, point: FlutterFloatingCursorPoint) -> bool {
+        self.adopt_external_focus_change();
+        let Some(client) = self.active_flutter_editable_client() else {
+            return false;
+        };
+        self.dispatch_flutter_floating_cursor(client, point);
+        true
+    }
+
     pub(crate) fn dispatch_flutter_floating_cursor(
         &mut self,
         client: TextInputClientId,
@@ -77,6 +91,9 @@ impl Runtime {
         };
         match point.state {
             FloatingCursorDragState::Start => {
+                if !point.offset.x.is_finite() || !point.offset.y.is_finite() {
+                    return;
+                }
                 if let Some(previous) = self.floating_caret.take() {
                     self.tree.set_floating_caret(previous.field, None);
                 }
@@ -102,6 +119,7 @@ impl Runtime {
                     controller,
                     text,
                     anchor,
+                    input_origin: point.offset,
                     offset: anchor,
                     x: AxisBounds::default(),
                     y: AxisBounds::default(),
@@ -136,7 +154,7 @@ impl Runtime {
                     self.tree.set_floating_caret(field, None);
                     return;
                 };
-                let raw = run.anchor + point.offset;
+                let raw = run.anchor + (point.offset - run.input_origin);
                 if !raw.x.is_finite() || !raw.y.is_finite() {
                     self.floating_caret = Some(run);
                     return;

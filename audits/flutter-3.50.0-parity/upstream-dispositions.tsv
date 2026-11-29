@@ -5125,3 +5125,9 @@ packages/flutter/test/painting/rounded_superellipse_border_test.dart	257	for cla
 packages/flutter/test/painting/rounded_superellipse_border_test.dart	267	for clamping non-uniform corners	partial-match	upstream-superellipse-border-raster.md
 packages/flutter/test/painting/rounded_superellipse_border_test.dart	285	for non-uniform sharp corners	partial-match	upstream-superellipse-border-raster.md
 packages/flutter/test/painting/rounded_superellipse_border_test.dart	299	for very large ratio	partial-match	upstream-superellipse-border-raster.md
+packages/flutter/test/widgets/editable_text_cursor_test.dart	449	Cursor gets placed correctly after going out of bounds	paired-match	upstream-floating-caret.md#direct-gesture-origin-edge-reversal-and-blink
+packages/flutter/test/widgets/editable_text_cursor_test.dart	557	Updating the floating cursor correctly moves the cursor	paired-match	upstream-floating-caret.md#direct-gesture-origin-edge-reversal-and-blink
+packages/flutter/test/widgets/editable_text_cursor_test.dart	615	Updating the floating cursor can end without update	paired-match	upstream-floating-caret.md#direct-gesture-origin-edge-reversal-and-blink
+packages/flutter/test/widgets/editable_text_cursor_test.dart	662	Drag the floating cursor, it won't blink.	paired-match	upstream-floating-caret.md#direct-gesture-origin-edge-reversal-and-blink
+packages/flutter/test/widgets/editable_text_cursor_test.dart	790	Trying to select with the floating cursor does not crash	paired-match	upstream-floating-caret.md#direct-gesture-origin-edge-reversal-and-blink
+packages/flutter/test/widgets/editable_text_cursor_test.dart	1355	getLocalRectForCaret reports the real caret Rect	paired-match	upstream-floating-caret.md#caret-rectangle-and-actual-paint

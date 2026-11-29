@@ -146,3 +146,31 @@ A tap on an initially unfocused editor paints precisely one red caret
 with the configured 140/255 alpha rather than opaque red. The caret is
 absent before the tap. All 19 focused native color, cursor cadence and
 floating-caret checks passed.
+
+## Direct gesture origin, edge reversal, and blink
+
+Pinned `widgets/editable_text_cursor_test.dart:449,557,615,662,790` passed on
+Flutter and were replayed against the mounted Incular editor with the pinned
+Flutter test font and explicit frame times. The direct Start at (20, 20) now
+records the gesture origin; subsequent absolute Update coordinates are
+relative to it. This is distinct from Flutter's keyboard wire adapter, which
+normalizes Start and End offsets to zero before dispatch. The nine existing
+native floating-caret wire cases still pass.
+
+The replays verify exact selection 29 → 8 → 10 after excursions past both
+horizontal bounds, exact selection 29 → 10 for a nonzero-origin drag only
+after settling, no selection change for an unmoved drag, a steady painted
+floating caret that resumes blinking after the drag, and another Start
+interrupting a previous settle without losing the caret. Focus in these
+fixtures is acquired by a real input tap. The separate local-start-location
+case at :1405 is not covered by these tests.
+
+## Caret rectangle and actual paint
+
+The pinned :1355 registration passed separately on Android, Fuchsia, iOS,
+Linux, macOS, and Windows. Native
+`flutter350_cursor_rect_affinities` uses the same centered text with 50
+trailing spaces before a newline and two final blank-line boundaries. It
+compares the reported local caret rectangle to the actual rectangle from
+retained paint at every offset and both affinities on all six target
+platforms. This is a geometry comparison, not a golden image claim.
