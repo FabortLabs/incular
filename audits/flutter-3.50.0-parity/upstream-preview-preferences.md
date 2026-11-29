@@ -19,3 +19,20 @@ Dart VM attempt with the tooling packages could not load the
 scaffold's Flutter foundation dependency. The authored fixture
 verifies Flutter's real storage class and the native tests verify the
 local store, not a live service invocation or UI connection.
+
+## Host request and response
+
+`reference-probes/tooling/preview_preferences_rpc_probe.dart` starts the pinned
+Dart Tooling Daemon, registers the actual Flutter tool-side widget preview
+service, and calls it from a second daemon connection. In addition to the
+successful string, boolean, and removal sequence, the probe confirms error
+200 for unset keys, -32602 for a non-string key or omitted value, and -32000
+when an otherwise persistable integer cannot be read as a supported response.
+The Dart probe passed against Flutter 3.50.0 using the CLI package configuration.
+
+The native host handler passed two focused tests for response shape, error
+distinctions, and the resulting disk contents; two adjacent storage tests
+also passed. The handler accepts host-routed calls but does not itself own a
+network connection or the preview client's startup. The original fixture is
+still partial: the actual Flutter client and the native live transport were
+not exercised by these probes. The paired count is unchanged.

@@ -52,6 +52,7 @@ impl PreviewPreferences {
         Ok(())
     }
 
+    /// Reads the current value, or returns none for an unset key.
     #[must_use]
     pub fn get(&self, key: &str) -> Option<&Value> {
         self.values.get(key).filter(|value| !value.is_null())
