@@ -1278,6 +1278,17 @@ impl<T> ListWheelScrollView<T> {
 pub struct FixedExtentScrollController {
     controller: ScrollController,
     initial_item: usize,
+    debug_label: Option<Rc<str>>,
+}
+
+impl std::fmt::Display for FixedExtentScrollController {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FixedExtentScrollController")?;
+        if let Some(label) = self.debug_label() {
+            write!(f, "({label})")?;
+        }
+        Ok(())
+    }
 }
 
 impl Default for FixedExtentScrollController {
@@ -1297,6 +1308,7 @@ impl FixedExtentScrollController {
         Self {
             controller,
             initial_item,
+            debug_label: None,
         }
     }
 
@@ -1331,7 +1343,42 @@ impl FixedExtentScrollController {
         Ok(Self {
             controller,
             initial_item,
+            debug_label: None,
         })
+    }
+
+    /// Enables or disables restoring this wheel's offset from page storage.
+    #[must_use]
+    pub fn with_keep_scroll_offset(mut self, keep: bool) -> Self {
+        self.controller = self.controller.with_keep_scroll_offset(keep);
+        self
+    }
+
+    /// Observes a successfully attached fixed-extent scroll position.
+    #[must_use]
+    pub fn with_on_attach(mut self, callback: impl Fn(&ScrollController) + 'static) -> Self {
+        self.controller = self.controller.with_on_attach(callback);
+        self
+    }
+
+    /// Observes a fixed-extent scroll position being detached.
+    #[must_use]
+    pub fn with_on_detach(mut self, callback: impl Fn(&ScrollController) + 'static) -> Self {
+        self.controller = self.controller.with_on_detach(callback);
+        self
+    }
+
+    /// Adds a label for identifying the controller in diagnostics.
+    #[must_use]
+    pub fn with_debug_label(mut self, label: impl Into<Rc<str>>) -> Self {
+        self.debug_label = Some(label.into());
+        self
+    }
+
+    /// Returns the optional label displayed by the controller.
+    #[must_use]
+    pub fn debug_label(&self) -> Option<&str> {
+        self.debug_label.as_deref()
     }
 
     /// Returns the wrapped controller.

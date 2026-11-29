@@ -141,3 +141,152 @@ fn wheel_rejects_nonpositive_projection_and_magnification_and_invalid_opacity() 
         .run_frame_at(Constraints::tight(SIZE), Instant::now())
         .unwrap();
 }
+
+#[test]
+fn a_fixed_extent_controller_notifies_once_across_mount_and_unmount() {
+    use incular_widgets::ClipRect;
+    use std::{cell::Cell, rc::Rc};
+
+    let attached = Rc::new(Cell::new(0));
+    let detached = Rc::new(Cell::new(0));
+    let attach = attached.clone();
+    let detach = detached.clone();
+    let fixed = FixedExtentScrollController::default()
+        .with_on_attach(move |_| attach.set(attach.get() + 1))
+        .with_on_detach(move |_| detach.set(detach.get() + 1));
+    let wheel = ListWheelScrollView::new(
+        fixed.controller(),
+        50.,
+        WheelChildDelegate::children(vec![]),
+    );
+    let mut runtime = Runtime::new(ClipRect::new(wrap(wheel)).into()).unwrap();
+    let t = Instant::now();
+    let viewport = Constraints::tight(SIZE);
+    for time in [0, 16, 32] {
+        runtime
+            .run_frame_at(viewport, t + Duration::from_millis(time))
+            .unwrap();
+    }
+    assert_eq!((attached.get(), detached.get()), (1, 0));
+    let root = runtime.tree().root().unwrap();
+    runtime
+        .schedule_update(root, ClipRect::new(SizedBox::shrink()).into())
+        .unwrap();
+    runtime
+        .run_frame_at(viewport, t + Duration::from_millis(48))
+        .unwrap();
+    assert_eq!((attached.get(), detached.get()), (1, 1));
+}
+
+#[test]
+fn fixed_extent_page_storage_restores_the_centered_item_unless_disabled() {
+    use incular_core::UniqueKey;
+    use incular_widgets::{KeyedSubtree, PageStorage, PageStorageBucket, PageStorageKey};
+
+    let storage = PageStorageBucket::default();
+    let key = PageStorageKey::new("ListWheelScrollView");
+    let row_key = |index: usize| Key::Value(19_000 + index as u64);
+    let scene = |fixed: &FixedExtentScrollController| {
+        let rows: Vec<Widget> = (0..100)
+            .map(|index| {
+                Widget::from(SizedBox::new().width(400.).height(100.)).with_key(row_key(index))
+            })
+            .collect();
+        let wheel =
+            ListWheelScrollView::new(fixed.controller(), 100., WheelChildDelegate::children(rows));
+        let wheel = Widget::from(wheel).with_key(Key::from(UniqueKey::new().id()));
+        let child = Directionality::new(TextDirection::Ltr, KeyedSubtree::new(key.clone(), wheel));
+        Widget::from(PageStorage::with_bucket(storage.clone(), child))
+    };
+    let check = |runtime: &Runtime, fixed: &FixedExtentScrollController, expected_item| {
+        assert_eq!(fixed.selected_item(100.), expected_item);
+        assert_eq!(fixed.controller().offset(), expected_item as f32 * 100.);
+        let tree = runtime.tree();
+        let row = tree.element_with_key(&row_key(expected_item)).unwrap();
+        assert_eq!(
+            tree.element_bounds(row).unwrap().origin,
+            Offset::new(200., 250.)
+        );
+    };
+
+    let first = FixedExtentScrollController::new(2);
+    let t = Instant::now();
+    let ms = Duration::from_millis;
+    let viewport = Constraints::tight(SIZE);
+    let mut runtime = Runtime::new(scene(&first)).unwrap();
+    runtime.run_frame_at(viewport, t).unwrap();
+    check(&runtime, &first, 2);
+    assert!(first.jump_to_item(20, 100.));
+    runtime.run_frame_at(viewport, t + ms(16)).unwrap();
+    check(&runtime, &first, 20);
+
+    let second = FixedExtentScrollController::new(25);
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene(&second)).unwrap();
+    runtime.run_frame_at(viewport, t + ms(32)).unwrap();
+    check(&runtime, &second, 20);
+
+    let third = FixedExtentScrollController::new(10).with_keep_scroll_offset(false);
+    runtime.schedule_update(root, scene(&third)).unwrap();
+    runtime.run_frame_at(viewport, t + ms(48)).unwrap();
+    check(&runtime, &third, 10);
+}
+
+#[test]
+fn a_wheel_fills_its_parent_and_enforces_each_rows_item_extent() {
+    let controller = FixedExtentScrollController::default();
+    let viewport = Constraints::tight(SIZE);
+    for count in [1, 100] {
+        let rows = (0..count)
+            .map(|_| Widget::from(SizedBox::new().height(50.)))
+            .collect();
+        let wheel = ListWheelScrollView::new(
+            controller.controller(),
+            50.,
+            WheelChildDelegate::children(rows),
+        );
+        let mut runtime = Runtime::new(wrap(wheel)).unwrap();
+        runtime.run_frame_at(viewport, Instant::now()).unwrap();
+        let tree = runtime.tree();
+        let wheel = tree.element_with_key(&WHEEL).unwrap();
+        assert_eq!(
+            tree.element_bounds(wheel),
+            Some(Rect::from_origin_size(Offset::ZERO, SIZE))
+        );
+    }
+
+    let key = Key::Value(6611);
+    let child = SizedBox::new()
+        .width(200.)
+        .height(200.)
+        .child(ColoredBox::new(Color::WHITE, SizedBox::expand()));
+    let child = Widget::from(child).with_key(key.clone());
+    let wheel = ListWheelScrollView::new(
+        controller.controller(),
+        50.,
+        WheelChildDelegate::children(vec![child]),
+    );
+    let mut runtime = Runtime::new(wrap(wheel)).unwrap();
+    let paint = runtime.run_frame_at(viewport, Instant::now()).unwrap().0;
+    let tree = runtime.tree();
+    let child = tree.element_with_key(&key).unwrap();
+    assert_eq!(
+        tree.render_size(tree.render_id(child).unwrap()),
+        Some(Size::new(200., 50.))
+    );
+    assert!(paint.commands().iter().any(|n| matches!(
+        n,
+        PaintCommand::Rect {
+            color: Color::WHITE,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn a_fixed_extent_controller_reports_its_configured_debug_label() {
+    let fixed = FixedExtentScrollController::default().with_debug_label("MyCustomWidget");
+    assert_eq!(fixed.debug_label(), Some("MyCustomWidget"));
+    assert!(fixed.to_string().contains("MyCustomWidget"));
+    assert!(format!("{fixed:?}").contains("MyCustomWidget"));
+}

@@ -5831,3 +5831,9 @@ packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	59	ListWheelScrol
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	76	ListWheelScrollView can have zero child	paired-match	upstream-list-wheel-defaults.md
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	192	ListWheelScrollView needs positive magnification	paired-match	upstream-list-wheel-defaults.md
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	203	ListWheelScrollView needs valid overAndUnderCenterOpacity	paired-match	upstream-list-wheel-defaults.md
+packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	86	FixedExtentScrollController onAttach, onDetach	paired-match	upstream-list-wheel-defaults.md#controller-attachment-saved-selection-and-measured-rows
+packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	122	FixedExtentScrollController keepScrollOffset	paired-match	upstream-list-wheel-defaults.md#controller-attachment-saved-selection-and-measured-rows
+packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	186	FixedExtentScrollController debugLabel	paired-match	upstream-list-wheel-defaults.md#controller-attachment-saved-selection-and-measured-rows
+packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	496	ListWheelScrollView takes parent's size with small children	paired-match	upstream-list-wheel-defaults.md#controller-attachment-saved-selection-and-measured-rows
+packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	514	ListWheelScrollView takes parent's size with large children	paired-match	upstream-list-wheel-defaults.md#controller-attachment-saved-selection-and-measured-rows
+packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	534	ListWheelScrollView children can't be bigger than itemExtent	paired-match	upstream-list-wheel-defaults.md#controller-attachment-saved-selection-and-measured-rows
