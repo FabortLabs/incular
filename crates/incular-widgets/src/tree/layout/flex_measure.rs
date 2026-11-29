@@ -106,6 +106,7 @@ impl WidgetTree {
         &self,
         children: &[RenderObjectId],
         flex: &Flex,
+        text_baseline: Option<incular_text::TextBaseline>,
         axis: Axis,
         kind: super::intrinsics::IntrinsicKind,
         extent: f32,
@@ -167,7 +168,13 @@ impl WidgetTree {
                 }
                 .ok_or(())?;
                 let baseline = if baseline_aligned {
-                    self.dry_size_and_baseline(child, bounds, true).ok_or(())?.1
+                    self.dry_size_and_selected_baseline(
+                        child,
+                        bounds,
+                        Some(text_baseline.unwrap_or_default()),
+                    )
+                    .ok_or(())?
+                    .1
                 } else {
                     None
                 };
@@ -185,6 +192,7 @@ impl WidgetTree {
         &self,
         children: &[RenderObjectId],
         flex: &Flex,
+        text_baseline: Option<incular_text::TextBaseline>,
         constraints: Constraints,
         report_baseline: bool,
     ) -> Option<(Size, Option<f32>)> {
@@ -202,7 +210,11 @@ impl WidgetTree {
         let (measured, _) = measure_flex_children(constraints, flex, &metadata, |index, bounds| {
             let child = children[index];
             with_recursive_tree_stack(|| {
-                self.dry_size_and_baseline(child, bounds, measure_baseline)
+                self.dry_size_and_selected_baseline(
+                    child,
+                    bounds,
+                    measure_baseline.then_some(text_baseline.unwrap_or_default()),
+                )
             })
             .ok_or(())
         })

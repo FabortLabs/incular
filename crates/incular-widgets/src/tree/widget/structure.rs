@@ -313,6 +313,7 @@ impl std::fmt::Debug for WidgetKind {
                 main_axis_size,
                 cross_axis_alignment,
                 text_direction,
+                text_baseline,
                 vertical_direction,
                 spacing,
                 clip_behavior,
@@ -325,6 +326,7 @@ impl std::fmt::Debug for WidgetKind {
                 .field("main_axis_size", main_axis_size)
                 .field("cross_axis_alignment", cross_axis_alignment)
                 .field("text_direction", text_direction)
+                .field("text_baseline", text_baseline)
                 .field("vertical_direction", vertical_direction)
                 .field("spacing", spacing)
                 .field("children", children)
@@ -1886,6 +1888,7 @@ impl PartialEq for WidgetKind {
                     main_axis_size: c,
                     cross_axis_alignment: d,
                     text_direction: e,
+                    text_baseline: s,
                     vertical_direction: f,
                     spacing: g,
                     clip_behavior: q,
@@ -1897,6 +1900,7 @@ impl PartialEq for WidgetKind {
                     main_axis_size: k,
                     cross_axis_alignment: l,
                     text_direction: m,
+                    text_baseline: t,
                     vertical_direction: n,
                     spacing: o,
                     clip_behavior: r,
@@ -1912,6 +1916,7 @@ impl PartialEq for WidgetKind {
                     && g == o
                     && h == p
                     && q == r
+                    && s == t
             }
             (
                 Self::Flexible {

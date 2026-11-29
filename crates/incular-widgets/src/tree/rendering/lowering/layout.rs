@@ -147,12 +147,14 @@ pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> Rend
             main_axis_size,
             cross_axis_alignment,
             text_direction,
+            text_baseline,
             vertical_direction,
             spacing,
             clip_behavior,
             ..
         } => RenderKind::Flex {
             clip_behavior: *clip_behavior,
+            text_baseline: *text_baseline,
             flex: incular_layout::Flex {
                 direction: *axis,
                 main_axis_alignment: *main_axis_alignment,

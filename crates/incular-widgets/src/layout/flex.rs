@@ -8,6 +8,7 @@ use incular_config::{
     Axis, Clip, CrossAxisAlignment, FlexFit, MainAxisAlignment, MainAxisSize, TextDirection,
     VerticalDirection,
 };
+use incular_text::TextBaseline;
 use smart_default::SmartDefault;
 use typed_builder::TypedBuilder;
 
@@ -42,6 +43,8 @@ macro_rules! axis_flex {
             pub cross_axis_alignment: CrossAxisAlignment,
             #[builder(default = None, setter(strip_option))]
             pub text_direction: Option<TextDirection>,
+            #[builder(default, setter(strip_option))]
+            pub text_baseline: Option<TextBaseline>,
             #[builder(default = VerticalDirection::Down)]
             pub vertical_direction: VerticalDirection,
             #[builder(
@@ -108,6 +111,14 @@ macro_rules! axis_flex {
                 self
             }
 
+            /// Selects the text baseline for baseline-aligned children.
+            /// Omitted selectors keep Incular's alphabetic default.
+            #[must_use]
+            pub fn text_baseline(mut self, baseline: TextBaseline) -> Self {
+                self.text_baseline = Some(baseline);
+                self
+            }
+
             /// Sets the vertical direction.
             #[must_use]
             pub fn vertical_direction(mut self, direction: VerticalDirection) -> Self {
@@ -158,6 +169,7 @@ macro_rules! axis_flex {
                     main_axis_size: value.main_axis_size,
                     cross_axis_alignment: value.cross_axis_alignment,
                     text_direction: value.text_direction,
+                    text_baseline: value.text_baseline,
                     vertical_direction: value.vertical_direction,
                     spacing: checked_flex_spacing(value.spacing),
                     clip_behavior: value.clip_behavior,
@@ -192,6 +204,8 @@ pub struct Flex {
     pub cross_axis_alignment: CrossAxisAlignment,
     #[builder(default = None, setter(strip_option))]
     pub text_direction: Option<TextDirection>,
+    #[builder(default, setter(strip_option))]
+    pub text_baseline: Option<TextBaseline>,
     #[builder(default = VerticalDirection::Down)]
     pub vertical_direction: VerticalDirection,
     #[builder(
@@ -255,6 +269,14 @@ impl Flex {
         self
     }
 
+    /// Selects the text baseline for baseline-aligned children.
+    /// Omitted selectors keep Incular's alphabetic default.
+    #[must_use]
+    pub fn text_baseline(mut self, baseline: TextBaseline) -> Self {
+        self.text_baseline = Some(baseline);
+        self
+    }
+
     #[must_use]
     pub fn vertical_direction(mut self, direction: VerticalDirection) -> Self {
         self.vertical_direction = direction;
@@ -283,6 +305,7 @@ impl From<Flex> for Widget {
             main_axis_size: value.main_axis_size,
             cross_axis_alignment: value.cross_axis_alignment,
             text_direction: value.text_direction,
+            text_baseline: value.text_baseline,
             vertical_direction: value.vertical_direction,
             spacing: checked_flex_spacing(value.spacing),
             clip_behavior: value.clip_behavior,

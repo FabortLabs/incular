@@ -44,13 +44,13 @@ fn flex_space_between_with_spacing_relayouts_when_axis_changes() {
 }
 
 // rendering/flex_test.dart:914, "children with no baselines are top-aligned".
-// Neither child exposes a baseline, so an explicit alphabetic selector cannot
-// affect the offsets; the Incular Flex widget does not offer that selector.
+// Neither child exposes a baseline, even with an explicit alphabetic selector.
 #[test]
 fn flex_children_without_baselines_stay_at_top_in_both_vertical_directions() {
     let scene = |vertical_direction| {
         Flex::horizontal(squares(2))
             .text_direction(TextDirection::Ltr)
+            .text_baseline(incular_text::TextBaseline::Alphabetic)
             .cross_axis_alignment(CrossAxisAlignment::Baseline)
             .vertical_direction(vertical_direction)
             .into()
@@ -59,12 +59,23 @@ fn flex_children_without_baselines_stay_at_top_in_both_vertical_directions() {
     let mut tree = WidgetTree::new();
     let root = tree.mount(scene(VerticalDirection::Up)).expect("mount");
     tree.layout(frame).expect("bottom-up layout");
+    let render = tree.render_id(root).unwrap();
+    assert!(matches!(
+        tree.render_object_kind(render),
+        Some(incular_widgets::internal::RenderKind::Flex {
+            text_baseline: Some(incular_text::TextBaseline::Alphabetic),
+            ..
+        }),
+    ));
+    assert_eq!(tree.baseline(render), None);
     for key in [1, 2] {
         assert_eq!(bounds(&tree, key).origin.y, 0.);
     }
     tree.update(root, scene(VerticalDirection::Down))
         .expect("change vertical direction");
     tree.layout(frame).expect("top-down layout");
+    assert_eq!(tree.render_id(root), Some(render));
+    assert_eq!(tree.baseline(render), None);
     for key in [1, 2] {
         assert_eq!(bounds(&tree, key).origin.y, 0.);
     }
@@ -156,5 +167,50 @@ fn dry_vertical_flex_uses_the_first_real_baseline_in_logical_child_order() {
         assert_eq!(tree.render_id(root), Some(render));
         assert_eq!(tree.baseline(render), Some(expected));
         assert_eq!(tree.render_size(render), Some(Size::new(800., 600.)));
+    }
+}
+
+#[test]
+fn selected_row_baselines_keep_real_paragraph_metrics_and_baselineless_children() {
+    use incular_text::TextBaseline;
+    use incular_widgets::{ConstrainedBox, Row, Text};
+
+    let marker = |key: u64, baseline| {
+        Widget::from(ConstrainedBox::new(
+            Constraints::tight(Size::new(100., 100.)),
+            Baseline::new(baseline, Text::new("A").text_direction(TextDirection::Ltr)),
+        ))
+        .with_key(key)
+    };
+    let scene = |policy| {
+        Row::builder()
+            .children([
+                marker(10, 40.),
+                marker(11, 10.),
+                Widget::from(SizedBox::square(100.)).with_key(12_u64),
+            ])
+            .cross_axis_alignment(CrossAxisAlignment::Baseline)
+            .text_direction(TextDirection::Ltr)
+            .text_baseline(policy)
+            .build()
+            .into()
+    };
+    let frame = Constraints::loose(Size::new(400., 200.));
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(TextBaseline::Alphabetic)).unwrap();
+    let render = tree.render_id(root).unwrap();
+    for policy in [TextBaseline::Alphabetic, TextBaseline::Ideographic] {
+        tree.update(root, scene(policy)).unwrap();
+        assert_eq!(tree.dry_baseline(render, frame, policy), Some(40.));
+        tree.layout(frame).unwrap();
+        assert!(matches!(tree.render_object_kind(render),
+            Some(incular_widgets::internal::RenderKind::Flex { text_baseline: Some(actual), .. }) if *actual == policy
+        ));
+        assert_eq!(tree.render_size(render), Some(Size::new(400., 130.)));
+        assert_eq!(tree.baseline(render), Some(40.));
+        assert_eq!(
+            [10, 11, 12].map(|key| bounds(&tree, key).origin.y),
+            [0., 30., 0.]
+        );
     }
 }

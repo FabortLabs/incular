@@ -115,7 +115,14 @@ when the Flex changes axis, and when stretch takes the full 800px
 cross-axis allocation. The original three element identities persist
 throughout. The pinned no-baselines case also matches the retained
 geometry: baseline alignment leaves both boxes at the top, regardless
-of vertical direction. Its existing partial API disposition is unchanged.
+of vertical direction. The native fixture uses the explicit alphabetic
+selector from the pinned case. A retained Row control switches between
+alphabetic and ideographic policies, reads the typed renderer selection,
+and compares dry and actual baseline 40 and child y offsets 0, 30, 0.
+Supported built-in paragraph boxes use the alphabetic metric for both
+policies, as the pinned RenderParagraph does. Legacy Incular callers
+that omit the selector keep their existing alphabetic fallback.
+Seventeen focused native tests passed.
 
 ## Negative spacing
 

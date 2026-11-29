@@ -179,9 +179,16 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             main_axis_alignment,
             main_axis_size,
             cross_axis_alignment,
+            text_baseline,
             spacing,
             ..
         } => {
+            if let Some(baseline) = text_baseline {
+                out.push(prop(
+                    "textBaseline",
+                    DebugValue::Enum(format!("{baseline:?}")),
+                ));
+            }
             out.push(prop("direction", DebugValue::Enum(format!("{axis:?}"))));
             out.push(choice(
                 "mainAxisAlignment",

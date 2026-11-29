@@ -717,6 +717,17 @@ impl RenderNode {
         }
     }
 
+    /// Current built-in boxes expose a common baseline for both text
+    /// policies, like Flutter's RenderParagraph. Wrappers carry their
+    /// child's measured metric, without inventing one when it is absent.
+    pub(crate) fn selected_baseline(&self, policy: incular_text::TextBaseline) -> Option<f32> {
+        match policy {
+            incular_text::TextBaseline::Alphabetic | incular_text::TextBaseline::Ideographic => {
+                self.baseline
+            }
+        }
+    }
+
     pub(crate) fn text_layout(&self) -> Option<&Arc<TextLayout>> {
         match &self.object.feature {
             RenderFeatureState::Text(state) => state.layout.as_ref(),

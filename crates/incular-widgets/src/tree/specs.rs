@@ -986,6 +986,7 @@ pub(crate) enum WidgetKind {
         main_axis_size: MainAxisSize,
         cross_axis_alignment: CrossAxisAlignment,
         text_direction: Option<TextDirection>,
+        text_baseline: Option<incular_text::TextBaseline>,
         vertical_direction: VerticalDirection,
         spacing: f32,
         clip_behavior: Clip,

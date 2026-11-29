@@ -37,11 +37,25 @@ impl WidgetTree {
         constraints: Constraints,
         baseline: incular_text::TextBaseline,
     ) -> Option<f32> {
-        match baseline {
-            incular_text::TextBaseline::Alphabetic | incular_text::TextBaseline::Ideographic => {
-                self.dry_alphabetic_baseline(id, constraints)
-            }
-        }
+        self.dry_size_and_selected_baseline(id, constraints, Some(baseline))?
+            .1
+    }
+
+    pub(super) fn dry_size_and_selected_baseline(
+        &self,
+        id: RenderObjectId,
+        constraints: Constraints,
+        baseline: Option<incular_text::TextBaseline>,
+    ) -> Option<DryMetrics> {
+        // The currently supported boxes use the same metric for each
+        // text policy (Flutter RenderParagraph uses alphabetic explicitly).
+        let measure = match baseline {
+            Some(
+                incular_text::TextBaseline::Alphabetic | incular_text::TextBaseline::Ideographic,
+            ) => true,
+            None => false,
+        };
+        self.dry_size_and_baseline(id, constraints, measure)
     }
 
     pub(super) fn dry_size_and_baseline(
@@ -93,10 +107,22 @@ impl WidgetTree {
             RenderKind::Constrained {
                 constraints: bounds,
                 fill_axes,
-            } => child(fitted_additional_constraints(constraints, *bounds, *fill_axes)),
-            RenderKind::Flex { flex, .. } => {
-                self.dry_flex_metrics(&node.children, flex, constraints, measure_baseline)
-            }
+            } => child(fitted_additional_constraints(
+                constraints,
+                *bounds,
+                *fill_axes,
+            )),
+            RenderKind::Flex {
+                flex,
+                text_baseline,
+                ..
+            } => self.dry_flex_metrics(
+                &node.children,
+                flex,
+                *text_baseline,
+                constraints,
+                measure_baseline,
+            ),
             RenderKind::Wrap { wrap, .. } if measure_baseline => {
                 use super::intrinsics::{strict_wrap_size, wrap_child_constraints};
 

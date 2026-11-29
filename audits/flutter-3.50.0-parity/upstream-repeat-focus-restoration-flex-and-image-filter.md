@@ -35,9 +35,10 @@ Pinned Flutter 3.50.0 `ab2912035e`; unchanged Incular production `c647cb85`.
   not the engine channel/serialization. See
   `flutter350_restoration_dirty_flush_parity`.
 - RenderFlex spaceBetween with spacing matches exact geometry
-  in both axes (:494). No-baseline fallback to top, and a zero
-  Baseline frame (:914, :115) match scoped geometry, not the
-  direct baseline selector/native-view APIs. Negative spacing
+  in both axes (:494). The explicit alphabetic Flex selector now
+  pairs :914: two baseline-less children stay at y=0 in both vertical
+  directions and the renderer reports no baseline. The zero Baseline
+  frame (:115) still has scoped geometry evidence. Negative spacing
   (:1256) asserts on Flutter's debug constructor and becomes
   zero gap in Incular's widget adapter. See
   `flutter_flex_baseline_geometry_parity`.

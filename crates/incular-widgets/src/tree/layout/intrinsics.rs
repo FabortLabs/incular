@@ -134,9 +134,18 @@ impl WidgetTree {
             RenderKind::Box { desired, .. } | RenderKind::Shape { desired, .. } => {
                 Some(axis.main_extent(*desired))
             }
-            RenderKind::Flex { flex, .. } => {
-                self.dry_flex_intrinsic_extent(&node.children, flex, axis, kind, cross)
-            }
+            RenderKind::Flex {
+                flex,
+                text_baseline,
+                ..
+            } => self.dry_flex_intrinsic_extent(
+                &node.children,
+                flex,
+                *text_baseline,
+                axis,
+                kind,
+                cross,
+            ),
             RenderKind::Table {
                 columns,
                 column_spacing,
@@ -348,8 +357,12 @@ impl WidgetTree {
                 ).ok()?;
                 child(bounds).map(|size| constraints.constrain(size))
             }
-            RenderKind::Flex { flex, .. } => self
-                .dry_flex_metrics(&node.children, flex, constraints, false)
+            RenderKind::Flex {
+                flex,
+                text_baseline,
+                ..
+            } => self
+                .dry_flex_metrics(&node.children, flex, *text_baseline, constraints, false)
                 .map(|(size, _)| size),
             RenderKind::AspectRatio { ratio } => incular_layout::aspect_ratio_size(
                 constraints,

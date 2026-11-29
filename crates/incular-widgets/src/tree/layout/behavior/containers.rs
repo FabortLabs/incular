@@ -36,7 +36,11 @@ impl WidgetTree {
                     (size, ChildOffsets::default())
                 }
             }
-            RenderKind::Flex { flex, .. } => {
+            RenderKind::Flex {
+                flex,
+                text_baseline,
+                ..
+            } => {
                 use super::super::flex_measure::{
                     flex_axis_limits, invalid_unbounded_flex, measure_flex_children, positioned_flex_baseline,
                 };
@@ -61,7 +65,13 @@ impl WidgetTree {
                         let child = children[index];
                         self.layout_render(child, bounds)?;
                         let render = self.render_live(child, "flex child must remain live");
-                        Ok::<_, TreeError>((render.size, render.baseline))
+                        // RenderParagraph uses its alphabetic metrics for
+                        // either declared policy; keep the typed selector at
+                        // the measuring boundary rather than in the flex math.
+                        let baseline = render.selected_baseline(
+                            text_baseline.unwrap_or(incular_text::TextBaseline::Alphabetic),
+                        );
+                        Ok::<_, TreeError>((render.size, baseline))
                     })?;
                 let result = incular_layout::layout_flex(constraints, &measured, flex);
                 let baseline = positioned_flex_baseline(flex.direction, &result.children);

@@ -871,6 +871,7 @@ pub enum RenderKind {
     Flex {
         flex: incular_layout::Flex,
         clip_behavior: Clip,
+        text_baseline: Option<incular_text::TextBaseline>,
     },
     Flexible {
         flex: u32,
