@@ -4,6 +4,7 @@ use std::{
 };
 
 use crate::{
+    activity::{ActivityOrigin, OwnedActivity},
     ballistic::{FlingSimulation, NestedMap},
     controller::{ScrollController, ScrollState},
     physics::{ScrollDelta, ScrollPhysics},
@@ -287,9 +288,104 @@ impl NestedScrollViewCoordinator {
         }
     }
 
+    /// Flutter `_NestedScrollCoordinator.pointerScroll`: one wheel signal
+    /// brackets both attached positions and hands the clamped remainder to
+    /// the other position without constructing drag overscroll.
+    fn pointer_scroll(&self, delta: f32) -> bool {
+        if !delta.is_finite() || delta == 0. {
+            return false;
+        }
+        let Some((outer, inner)) = self.positions() else {
+            return false;
+        };
+        let inner = inner.filter(ScrollController::has_clients);
+        let can_move = |position: &ScrollController| {
+            let pixels = position.offset();
+            (delta > 0. && pixels < position.max_offset())
+                || (delta < 0. && pixels > position.min_offset())
+        };
+        if !can_move(&outer) && !inner.as_ref().is_some_and(can_move) {
+            return false;
+        }
+        let outer_wheel = start_coordinated_wheel(&outer, delta);
+        let inner_wheel = inner.as_ref().and_then(|inner| start_coordinated_wheel(inner, delta));
+        let apply_outer = |delta| {
+            apply_coordinated_wheel_delta(&outer, outer_wheel.as_ref(), delta)
+        };
+        let apply_inner = |delta| {
+            inner.as_ref().map_or(delta, |inner| {
+                apply_coordinated_wheel_delta(inner, inner_wheel.as_ref(), delta)
+            })
+        };
+        let remaining = if delta > 0. {
+            let delta = if inner.as_ref().is_some_and(|position| {
+                position.offset() < position.min_offset()
+            }) {
+                apply_inner(delta)
+            } else {
+                delta
+            };
+            apply_inner(apply_outer(delta))
+        } else {
+            let delta = if self.float_header_slivers() { apply_outer(delta) } else { delta };
+            apply_outer(apply_inner(delta))
+        };
+        if let Some(activity) = outer_wheel {
+            activity.finish();
+        }
+        if let Some(activity) = inner_wheel {
+            activity.finish();
+        }
+        remaining != delta
+    }
+
     fn positions(&self) -> Option<(ScrollController, Option<ScrollController>)> {
         Some((self.outer()?, self.inner()))
     }
+}
+
+fn start_coordinated_wheel(position: &ScrollController, delta: f32) -> Option<OwnedActivity> {
+    let attachment = position.attachment_id();
+    let revision = position.revision();
+    position.end_activity();
+    if position.current_activity_id().is_some()
+        || position.attachment_id() != attachment
+        || position.revision() != revision
+    {
+        return None;
+    }
+    let token = position.start_owned_activity(ActivityOrigin::Wheel);
+    if !token.is_current()
+        || position.attachment_id() != attachment
+        || position.revision() != revision
+    {
+        token.finish();
+        return None;
+    }
+    if !position.update_activity_user_direction(delta) {
+        return None;
+    }
+    Some(token)
+}
+
+fn apply_coordinated_wheel_delta(
+    position: &ScrollController,
+    owner: Option<&OwnedActivity>,
+    delta: f32,
+) -> f32 {
+    if delta == 0. || !owner.is_some_and(OwnedActivity::is_current) {
+        return delta;
+    }
+    let pixels = position.offset();
+    let target = if delta > 0. {
+        (pixels + delta).min(position.max_offset().max(pixels))
+    } else {
+        (pixels + delta).max(position.min_offset().min(pixels))
+    };
+    if target != pixels {
+        position.commit_user_offset(target);
+    }
+    delta - (target - pixels)
 }
 
 /// Flutter `_NestedScrollPosition.applyClampedDragUpdate`, in logical offset
@@ -515,6 +611,15 @@ pub(crate) fn clamped_ballistic(
 }
 
 impl ScrollController {
+    /// Routes a wheel sample through the nested scope, if one owns this
+    /// position. The ordinary one-controller wheel path stays independent.
+    #[doc(hidden)]
+    pub fn apply_nested_pointer_scroll(&self, delta: f32) -> Option<bool> {
+        let coordinator = self.state.borrow().drive_delegate.as_ref()
+            .and_then(|delegate| delegate.nested_coordinator())?;
+        Some(coordinator.pointer_scroll(delta))
+    }
+
     /// Installs (or with `None` removes) the delegate that takes over this
     /// controller's user drags and release ballistics.
     pub fn set_drive_delegate(&self, delegate: Option<Rc<dyn ScrollDriveDelegate>>) {

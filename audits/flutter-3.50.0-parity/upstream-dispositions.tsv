@@ -5750,3 +5750,6 @@ packages/flutter/test/widgets/nested_scroll_view_test.dart	837	NestedScrollViews
 packages/flutter/test/widgets/nested_scroll_view_test.dart	657	NestedScrollView overscroll and release	paired-match	upstream-nested-scroll-boundaries.md#bouncing-body
 packages/flutter/test/widgets/nested_scroll_view_test.dart	600	NestedScrollView overscroll and release and hold	paired-match	upstream-nested-scroll-boundaries.md#bouncing-body
 packages/flutter/test/widgets/nested_scroll_view_test.dart	626	NestedScrollView overscroll and release and hold	paired-match	upstream-nested-scroll-boundaries.md#bouncing-body
+packages/flutter/test/widgets/nested_scroll_view_test.dart	2516	Scroll pointer signal should not cause overscroll.	paired-match	upstream-nested-scroll-wheel.md
+packages/flutter/test/widgets/nested_scroll_view_test.dart	2539	NestedScrollView basic scroll with pointer signal	paired-match	upstream-nested-scroll-wheel.md
+packages/flutter/test/widgets/nested_scroll_view_test.dart	2732	NestedScrollViewCoordinator.pointerScroll dispatches correct scroll notifications	partial-match	upstream-nested-scroll-wheel.md

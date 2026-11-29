@@ -646,3 +646,136 @@ fn catching_an_overscrolled_fling_holds_the_displaced_body_until_the_next_motion
         assert!(!scene.second_visible(), "{platform:?}");
     }
 }
+
+fn wheel(runtime: &mut Runtime, time: Instant, y: f32, delta: f32) {
+    let _ = runtime.handle_input_at(
+        InputEvent::ScrollAt {
+            position: Offset::new(20., y),
+            delta: Offset::new(0., delta),
+        },
+        time,
+    );
+}
+
+#[test]
+fn wheel_on_the_body_or_header_continues_collapsing_the_outer_header() {
+    use incular_config::TargetPlatform;
+
+    let mut scene = BounceScene::new(TargetPlatform::Linux);
+    assert!(scene.second_visible());
+    assert_eq!(scene.bounds(&HEADER).unwrap().size.height, 200.);
+    for (ms, y, header) in [(250, 201., 180.), (500, 179., 160.), (750, 179., 140.)] {
+        wheel(
+            &mut scene.runtime,
+            scene.start + Duration::from_millis(ms),
+            y,
+            20.,
+        );
+        scene.frame(ms);
+        assert_eq!(scene.bounds(&HEADER).unwrap().size.height, header);
+        assert_eq!(
+            (scene.outer.offset(), scene.inner.offset()),
+            (200. - header, 0.)
+        );
+    }
+}
+
+#[test]
+fn wheel_clamps_the_coordinated_pair_even_after_selecting_a_different_body() {
+    use incular_config::TargetPlatform;
+    use incular_widgets::{ScrollBehavior, ScrollConfiguration, SliverResizingHeader};
+    use std::{cell::Cell, rc::Rc};
+
+    let outer = ScrollController::new();
+    let short = ScrollController::new();
+    let tall = ScrollController::new();
+    let selection = Rc::new(Cell::new(0));
+    const TALL_ROW: Key = Key::Value(6_120);
+    let body = Widget::stateful_builder(selection.clone(), {
+        let (selection, short, tall) = (selection.clone(), short.clone(), tall.clone());
+        move |_| {
+            if selection.get() == 0 {
+                ListView::new([Widget::box_(Size::new(800., 650.), Color::WHITE)])
+                    .controller(short.clone())
+                    .into()
+            } else {
+                ListView::new([
+                    Widget::box_(Size::new(800., 10000.), Color::WHITE).with_key(TALL_ROW)
+                ])
+                .controller(tall.clone())
+                .into()
+            }
+        }
+    });
+    let header: Box<dyn Sliver> = Box::new(SliverResizingHeader::new(
+        104.,
+        200.,
+        Widget::box_(Size::new(800., 200.), Color::WHITE),
+    ));
+    let nested = NestedScrollView::new([header], body).controller(outer.clone());
+    let widget = ScrollConfiguration::new(nested)
+        .behavior(ScrollBehavior::new().platform(TargetPlatform::Ios));
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, widget).into()).unwrap();
+    let at = Instant::now();
+    let time = |ms| at + Duration::from_millis(ms);
+    let constraints = Constraints::tight(SIZE);
+    runtime.run_frame_at(constraints, time(0)).unwrap();
+    wheel(&mut runtime, time(10), 300., 20.);
+    assert_eq!((outer.offset(), short.offset()), (20., 0.));
+    wheel(&mut runtime, time(20), 300., -40.);
+    assert_eq!((outer.offset(), short.offset()), (0., 0.));
+    selection.set(1);
+    runtime.run_frame_at(constraints, time(25)).unwrap();
+    assert!(!short.has_clients());
+    assert!(tall.has_clients());
+
+    wheel(&mut runtime, time(30), 300., 1_000_000.);
+    runtime.run_frame_at(constraints, time(30)).unwrap();
+    assert_eq!(
+        (outer.offset(), tall.offset()),
+        (outer.max_offset(), tall.max_offset())
+    );
+    let tree = runtime.tree();
+    let row = tree.element_with_key(&TALL_ROW).unwrap();
+    let painted = tree.element_bounds(row).unwrap();
+    assert!(painted.intersects(Rect::from_origin_size(Offset::ZERO, SIZE)));
+}
+
+#[test]
+fn a_coordinated_wheel_sample_notifies_both_positions_before_and_after_updates() {
+    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use std::{cell::RefCell, rc::Rc};
+
+    let outer = ScrollController::new();
+    let inner = ScrollController::new();
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let listener = |name, position: &ScrollController| {
+        let trace = trace.clone();
+        position.add_notification_listener(move |event| {
+            if matches!(event.kind, Start | Update | End) {
+                trace.borrow_mut().push((name, event.kind));
+            }
+            false
+        })
+    };
+    let (_outer, _inner) = (listener('o', &outer), listener('i', &inner));
+    let body = ListView::builder(30, |_| Widget::box_(Size::new(800., 48.), Color::WHITE))
+        .item_extent(48.)
+        .controller(inner.clone());
+    let mut runtime = Runtime::new(tree(&outer, body.into(), 250., None)).unwrap();
+    let at = Instant::now();
+    runtime.run_frame_at(Constraints::tight(SIZE), at).unwrap();
+    wheel(&mut runtime, at + Duration::from_millis(1), 300., 300.);
+    assert_eq!((outer.offset(), inner.offset()), (250., 50.));
+    assert_eq!(
+        *trace.borrow(),
+        [
+            ('o', Start),
+            ('i', Start),
+            ('o', Update),
+            ('i', Update),
+            ('o', End),
+            ('i', End)
+        ]
+    );
+}

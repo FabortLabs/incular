@@ -4850,10 +4850,16 @@ impl WidgetTree {
         match routing {
             WheelRouting::Distance { .. } => (self.scroll_viewports_at(point, delta), signaled),
             WheelRouting::Signal(_) => {
-                let Some((_, controller, physics, logical)) = signal_scroller else {
+                let Some((_, controller, physics, logical, nested_path)) = signal_scroller else {
                     return (false, signaled);
                 };
-                if controller.apply_pointer_scroll(physics, logical).consumed != 0. {
+                if let Some(path) = nested_path {
+                    ScrollController::bind_drag_chain(path.iter());
+                }
+                let moved = controller.apply_nested_pointer_scroll(logical).unwrap_or_else(|| {
+                    controller.apply_pointer_scroll(physics, logical).consumed != 0.
+                });
+                if moved {
                     self.diagnostics.scroll_events += 1;
                 }
                 // The resolver claimed the entire sample, even if a custom
@@ -4867,10 +4873,13 @@ impl WidgetTree {
         &self,
         event: crate::raw_input::RawPointerEvent,
         axes: WheelAxes<'_>,
-    ) -> Option<(ElementId, ScrollController, ScrollPhysics, f32)> {
+    ) -> Option<(ElementId, ScrollController, ScrollPhysics, f32, Option<Vec<ScrollController>>)> {
         let element = self.hit_test(event.position).and_then(|render| self.element_for_render(render))?;
-        self.scrollable_viewport_chain(element).into_iter()
-            .find_map(|(element, controller, axis, reverse, physics)| {
+        let chain = self.scrollable_viewport_chain(element);
+        let nested_path = chain.iter().skip(1).any(|(_, controller, ..)| {
+            controller.nested_outer_coordinator().is_some()
+        }).then(|| chain.iter().map(|(_, controller, ..)| controller.clone()).collect());
+        let candidate = chain.into_iter().find_map(|(element, controller, axis, reverse, physics)| {
                 let flip = event.kind == crate::raw_input::PointerDeviceKind::Mouse
                     && match axes {
                         WheelAxes::Precomputed(flip) => flip,
@@ -4895,7 +4904,8 @@ impl WidgetTree {
                     && ((logical > 0. && offset < max) || (logical < 0. && offset > min))
                     && physics.should_accept_user_offset(offset, min, max))
                     .then_some((element, controller, physics, logical))
-            })
+            })?;
+        Some((candidate.0, candidate.1, candidate.2, candidate.3, nested_path))
     }
 
     /// Whether `ancestor` is a strict ancestor of `element`.
