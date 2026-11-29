@@ -134,3 +134,16 @@ The existing ListTile native control reaches the same selected action
 and activates it once on Enter; its later Tab assertion reproduces
 at the unchanged parent with the same element IDs. No design-system
 comparison or claim was added.
+
+## Enabling autofocus on a retained scope
+
+The authored pinned Flutter probe starts with autofocus disabled, then
+turns it on while preserving the same scope and child. An idle enclosing
+focus context grants primary focus to the scope, not its ordinary leaf.
+A focused sibling is not disturbed, and the skipped attempt still
+consumes the one-shot request so another off/on update cannot steal
+later focus. Before this repair the idle native scope failed to focus
+at all. The mounted runtime now queues the scope's actual retained
+anchor with the same identity and enclosing-scope checks as an
+ordinary autofocus request. Twenty-five focused runtime controls and
+both authored pinned scenarios passed; no upstream count was added.

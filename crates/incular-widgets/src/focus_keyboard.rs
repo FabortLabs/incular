@@ -712,8 +712,9 @@ impl FocusScope {
         self
     }
 
-    /// Requests primary focus on this scope when mounted. A descendant
-    /// with its own autofocus request can take focus within the scope.
+    /// Requests primary focus for this scope once, at mount or when
+    /// enabled for the first time. A descendant with its own autofocus
+    /// request can take focus within the scope.
     #[must_use]
     pub fn autofocus(mut self, autofocus: bool) -> Self {
         self.autofocus = if autofocus {

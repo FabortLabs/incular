@@ -265,3 +265,52 @@ fn scope_autofocus_does_not_require_that_its_children_can_focus() {
     assert_eq!(scope.focused_child(), None);
     assert!(!leaf.has_focus());
 }
+
+#[test]
+fn scope_autofocus_can_be_enabled_after_mount_without_stealing_a_siblings_focus() {
+    for outside_is_focused in [false, true] {
+        let scope = FocusScopeNode::new();
+        let nested = FocusNode::new();
+        let sibling = FocusNode::new();
+        let scene = |autofocus| {
+            Widget::from(Column::new([
+                Widget::from(
+                    FocusScope::new(leaf(&nested, false))
+                        .node(scope.clone())
+                        .autofocus(autofocus),
+                ),
+                Widget::from(leaf(&sibling, false)),
+            ]))
+        };
+        let mut runtime = Runtime::new(scene(false)).unwrap();
+        frame(&mut runtime);
+        if outside_is_focused {
+            sibling.request_focus();
+            frame(&mut runtime);
+            assert!(sibling.has_primary_focus());
+        }
+        assert!(!scope.has_focus());
+        assert!(!nested.has_focus());
+
+        let root = runtime.tree().root().unwrap();
+        runtime.schedule_update(root, scene(true)).unwrap();
+        frame(&mut runtime);
+        assert_eq!(scope.has_primary_focus(), !outside_is_focused);
+        assert!(!nested.has_focus());
+        assert_eq!(sibling.has_primary_focus(), outside_is_focused);
+
+        if outside_is_focused {
+            sibling.unfocus();
+            frame(&mut runtime);
+            assert!(!sibling.has_primary_focus());
+            runtime.schedule_update(root, scene(false)).unwrap();
+            frame(&mut runtime);
+            runtime.schedule_update(root, scene(true)).unwrap();
+            frame(&mut runtime);
+            assert!(
+                !scope.has_focus(),
+                "a skipped request consumes the one-shot flag"
+            );
+        }
+    }
+}

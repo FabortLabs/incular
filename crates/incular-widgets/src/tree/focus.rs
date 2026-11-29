@@ -2637,7 +2637,9 @@ impl WidgetTree {
                 })
         {
             self.mounted_autofocus.push(id);
-            if widget_autofocus_node(widget).is_some() {
+            if widget_autofocus_node(widget).is_some()
+                || widget.semantic_properties().focus_scope_autofocus != ScopeAutofocus::Off
+            {
                 self.element_live_mut(id, "new autofocus element must remain live")
                     .did_autofocus = true;
             }
@@ -2645,20 +2647,35 @@ impl WidgetTree {
     }
 
     pub(super) fn note_updated_autofocus(&mut self, id: ElementId, old: &Widget, widget: &Widget) {
-        if self.hosted_focus_nodes.is_none() || widget_autofocus_node(old).is_some() {
+        if self.hosted_focus_nodes.is_none()
+            || widget_autofocus_node(old).is_some()
+            || old.semantic_properties().focus_scope_autofocus != ScopeAutofocus::Off
+        {
             return;
         }
-        let Some(node) = widget_autofocus_node(widget) else {
-            return;
-        };
+        let (target, node) =
+            if widget.semantic_properties().focus_scope_autofocus == ScopeAutofocus::Scope {
+                let Some(anchor) = self.focus_scope_anchor_at(id) else {
+                    return;
+                };
+                let Some(node) = self.focus_boundary_at(anchor) else {
+                    return;
+                };
+                (anchor, node.clone())
+            } else {
+                let Some(node) = widget_autofocus_node(widget) else {
+                    return;
+                };
+                (id, node.clone())
+            };
         let element = self.element_live_mut(id, "updated autofocus element must remain live");
         if std::mem::replace(&mut element.did_autofocus, true) {
             return;
         }
         self.updated_autofocus.push(UpdatedAutofocus {
-            id,
-            node: node.clone(),
-            scope: crate::FocusScope::maybe_of(self, id),
+            id: target,
+            node,
+            scope: crate::FocusScope::maybe_of(self, target),
         });
     }
 
