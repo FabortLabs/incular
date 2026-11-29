@@ -102,3 +102,100 @@ fn forcing_and_resetting_full_reports_do_not_run_collectors_for_summaries() {
     console.dump_error(&report, false, |text| assert!(text.contains("support")));
     assert_eq!(calls.get(), 3);
 }
+
+const ASSERTION_FILE: &str = "file:///flutter/test/foundation/error_reporting_test.dart";
+const REPORT_STACK: &str = concat!(
+    "#0      getSampleStack.<anonymous closure> (file:///flutter/test/foundation/error_reporting_test.dart:34:54)\n",
+    "#1      new Future.sync (dart:async/future.dart:325:27)\n",
+    "#2      getSampleStack (file:///flutter/test/foundation/error_reporting_test.dart:34:10)\n",
+    "#3      main (file:///flutter/test/foundation/error_reporting_test.dart:40:40)\n",
+);
+
+fn detailed_assertion(message: Option<&str>) -> FlutterErrorDetails {
+    FlutterErrorDetails::assertion_at(ASSERTION_FILE, 12, 5, "false", message)
+        .stack(REPORT_STACK)
+        .library("error handling test")
+        .context(ErrorDescription::new("testing the error handling logic"))
+        .information_collector(|| {
+            vec![
+                ErrorDescription::new("line 1 of extra information").into(),
+                ErrorDescription::new("line 2 of extra information\n").into(),
+            ]
+        })
+}
+
+fn normalized_report_data() -> (&'static str, &'static str) {
+    (
+        "The following assertion was thrown testing the error handling logic:\n",
+        "When the exception was thrown, this was the stack:\n",
+    )
+}
+
+#[test]
+fn the_located_assertion_puts_its_message_before_the_source_and_uses_it_as_summary() {
+    let error = detailed_assertion(Some("Message goes here."));
+    let mut console = FlutterErrorConsole::new();
+    let mut out = String::new();
+    console.dump_error(&error, false, |text| out.push_str(text));
+    let (heading, trace_heading) = normalized_report_data();
+    assert!(out.contains("EXCEPTION CAUGHT BY ERROR HANDLING TEST"));
+    assert!(out.contains(&format!("{heading}Message goes here.\n'{ASSERTION_FILE}':\nFailed assertion: line 12 pos 5: 'false'\n\n{trace_heading}")));
+    assert!(out.contains("#0      getSampleStack.<anonymous closure>"));
+    assert!(out.contains("#2      getSampleStack"));
+    assert!(out.contains("#3      main"));
+    assert!(!out.contains("#1      new Future.sync"));
+    assert!(out.contains("\nline 1 of extra information\nline 2 of extra information\n"));
+    console.dump_error(&error, false, |text| {
+        assert_eq!(text, "Another exception was thrown: Message goes here.")
+    });
+}
+
+#[test]
+fn a_long_located_assertion_wraps_five_lines_but_not_its_summary() {
+    let message = "word ".repeat(100);
+    let error = FlutterErrorDetails::assertion_at(ASSERTION_FILE, 30, 5, "false", Some(&message));
+    let mut console = FlutterErrorConsole::new();
+    let mut out = String::new();
+    console.dump_error(&error, false, |text| out.push_str(text));
+    let lines = out.lines().skip(2).take(5).collect::<Vec<_>>();
+    assert_eq!(lines, vec!["word ".repeat(20).trim_end(); 5]);
+    assert!(out.contains(&format!(
+        "\n'{ASSERTION_FILE}':\nFailed assertion: line 30 pos 5: 'false'\n"
+    )));
+    console.dump_error(&error, false, |text| {
+        assert_eq!(
+            text,
+            format!("Another exception was thrown: {}", message.trim_end())
+        );
+    });
+}
+
+#[test]
+fn an_unlabelled_assertion_reports_the_location_and_failed_condition() {
+    let error = detailed_assertion(None);
+    let mut console = FlutterErrorConsole::new();
+    let mut out = String::new();
+    console.dump_error(&error, false, |text| out.push_str(text));
+    let (heading, trace_heading) = normalized_report_data();
+    let (_, body) = out.split_once(heading).unwrap();
+    let (assertion, rest) = body.split_once(trace_heading).unwrap();
+    let expected =
+        format!("'{ASSERTION_FILE}': Failed assertion: line 12 pos 5: 'false': is not true.");
+    assert_eq!(
+        assertion.split_whitespace().collect::<Vec<_>>().join(" "),
+        expected
+    );
+    assert!(rest.starts_with("#0      getSampleStack.<anonymous closure>"));
+    console.dump_error(&error, false, |text| {
+        assert_eq!(text, format!("Another exception was thrown: {expected}"));
+    });
+}
+
+#[test]
+fn rust_callers_can_attach_their_actual_assertion_site() {
+    let error = FlutterErrorDetails::assertion_here("value > 0", Some("must be positive"));
+    let text = error.to_string();
+    assert!(text.contains(file!()));
+    assert!(text.contains("'value > 0'"));
+    assert_eq!(error.summary().as_str(), "must be positive");
+}

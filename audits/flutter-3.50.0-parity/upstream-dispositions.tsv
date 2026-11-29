@@ -5567,3 +5567,6 @@ packages/flutter/test/foundation/error_reporting_test.dart	178	Error reporting -
 packages/flutter/test/foundation/error_reporting_test.dart	205	Error reporting - NoSuchMethodError	paired-match	upstream-foundation-error-details.md#console-reports
 packages/flutter/test/foundation/error_reporting_test.dart	225	Error reporting - empty stack	paired-match	upstream-foundation-error-details.md#console-reports
 packages/flutter/test/foundation/error_reporting_test.dart	245	Stack traces are not truncated	paired-match	upstream-foundation-error-details.md#console-reports
+packages/flutter/test/foundation/error_reporting_test.dart	59	Error reporting - assert with message	paired-match	upstream-foundation-error-details.md#assertion-source-coordinates-and-message-ordering
+packages/flutter/test/foundation/error_reporting_test.dart	96	Error reporting - assert with long message	paired-match	upstream-foundation-error-details.md#assertion-source-coordinates-and-message-ordering
+packages/flutter/test/foundation/error_reporting_test.dart	133	Error reporting - assert with no message	paired-match	upstream-foundation-error-details.md#assertion-source-coordinates-and-message-ordering

@@ -172,6 +172,37 @@ impl FlutterErrorDetails {
         }
     }
 
+    /// Formats a failed condition with its source coordinates. When
+    /// present, a user message leads the full report and its summary; the
+    /// filename and condition follow as supporting source information.
+    #[must_use]
+    pub fn assertion_at(
+        file: &str,
+        line: u32,
+        column: u32,
+        condition: &str,
+        message: Option<&str>,
+    ) -> Self {
+        let location = format!("'{file}':");
+        let failed = format!("Failed assertion: line {line} pos {column}: '{condition}'");
+        let body = match message {
+            Some(message) => format!("{}\n{location}\n{failed}", message.trim_end()),
+            None => format!("{location} {failed}: is not true."),
+        };
+        Self {
+            is_assertion: true,
+            ..Self::new(body)
+        }
+    }
+
+    /// Captures the caller's Rust source location for a failed condition.
+    #[must_use]
+    #[track_caller]
+    pub fn assertion_here(condition: &str, message: Option<&str>) -> Self {
+        let site = std::panic::Location::caller();
+        Self::assertion_at(site.file(), site.line(), site.column(), condition, message)
+    }
+
     /// Supplies the raw stack. The report retains it and filters its display
     /// separately from attribution, which looks at the unfiltered frames.
     #[must_use]
