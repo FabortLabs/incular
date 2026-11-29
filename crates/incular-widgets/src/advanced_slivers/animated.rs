@@ -596,8 +596,12 @@ impl Sliver for AnimatedCollectionSliver {
     }
 }
 
+#[derive(Clone)]
+struct AnimatedListScope(AnimatedListController);
+
 struct AnimatedCollectionRenderSliver {
     controller: AnimatedCollectionController,
+    list_scope: Option<Rc<AnimatedListScope>>,
     builder: AnimatedItemBuilder,
     removed_builder: Option<AnimatedRemovedItemBuilder>,
     layout: CollectionLayout,
@@ -619,8 +623,11 @@ impl AnimatedCollectionRenderSliver {
         scale_list_extents: bool,
     ) -> Self {
         let count = controller.physical_item_count();
+        let list_scope = matches!(&layout, CollectionLayout::List)
+            .then(|| Rc::new(AnimatedListScope(controller.clone())));
         Self {
             controller,
+            list_scope,
             builder,
             removed_builder,
             layout,
@@ -664,7 +671,7 @@ impl AnimatedCollectionRenderSliver {
     }
 
     fn widget_for(&self, entry: AnimatedItem) -> Widget {
-        if entry.is_outgoing() {
+        let widget = if entry.is_outgoing() {
             self.controller
                 .removed_builder_for(entry.id)
                 .or_else(|| self.removed_builder.clone())
@@ -675,6 +682,10 @@ impl AnimatedCollectionRenderSliver {
                 )
         } else {
             (self.builder)(entry.index, entry)
+        };
+        match &self.list_scope {
+            Some(scope) => Widget::shared_environment_scope(scope.clone(), widget),
+            None => widget,
         }
     }
 
@@ -1051,6 +1062,26 @@ impl AnimatedList {
     pub fn controller(mut self, controller: AnimatedListController) -> Self {
         self.collection.controller = controller;
         self
+    }
+
+    /// Reads the nearest enclosing animated list's mutation controller.
+    /// The lookup does not subscribe or require a global key.
+    #[must_use]
+    pub fn maybe_of(context: &crate::BuildContext<'_>) -> Option<AnimatedListController> {
+        context.find::<AnimatedListScope>().map(|scope| scope.0)
+    }
+
+    /// Reads the nearest enclosing animated list's mutation controller.
+    ///
+    /// # Panics
+    /// Panics without an enclosing list. Call this from a descendant
+    /// builder rather than the context used to create the list itself.
+    #[track_caller]
+    #[must_use]
+    pub fn of(context: &crate::BuildContext<'_>) -> AnimatedListController {
+        Self::maybe_of(context).unwrap_or_else(|| {
+            panic!("AnimatedList::of was called with a context that has no AnimatedList ancestor. Use a Builder below the AnimatedList, not the context that created it.")
+        })
     }
 
     /// Attaches the scroll position, separately from the item animation controller.

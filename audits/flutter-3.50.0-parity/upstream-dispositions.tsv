@@ -5731,3 +5731,4 @@ packages/flutter/test/widgets/animated_list_test.dart	283	insertAll	paired-match
 packages/flutter/test/widgets/animated_list_test.dart	336	remove	paired-match	upstream-sliver-animated-list.md#batch-edits-and-composition
 packages/flutter/test/widgets/animated_list_test.dart	411	removeAll	paired-match	upstream-sliver-animated-list.md#batch-edits-and-composition
 packages/flutter/test/widgets/animated_list_test.dart	460	works in combination with other slivers	paired-match	upstream-sliver-animated-list.md#batch-edits-and-composition
+packages/flutter/test/widgets/animated_list_test.dart	579	AnimatedList.of() and maybeOf called with a context that does not contain AnimatedList	paired-match	upstream-animated-list-viewport.md#ancestor-state-lookup

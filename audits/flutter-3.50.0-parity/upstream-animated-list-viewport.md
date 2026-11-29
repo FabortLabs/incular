@@ -34,3 +34,13 @@ overrides the ambient layout inset and does not alter the row's media data.
 The empty native viewport attaches its explicit scroll position even at
 zero width and height. A 250 ms request targeting the current offset
 completes without a crash, offset drift, or even one item-builder call.
+
+## Ancestor state lookup
+
+The original at :579 passed. In Incular `AnimatedList::maybe_of` returns
+no controller above the list; `AnimatedList::of` reports the missing
+ancestor and directs the caller to a descendant builder. The native
+fixture also mounts nested lists and mutates the controller returned
+by the inner row's context. Only the inner mutation count changes.
+The Rust error is a panic with an actionable message, not Flutter's
+Dart diagnostics tree.

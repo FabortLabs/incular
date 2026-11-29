@@ -373,3 +373,60 @@ fn a_builder_can_choose_a_nonlinear_size_at_mid_animation() {
     assert_eq!(frame(110), Some(25.));
     assert_eq!(frame(210), Some(100.));
 }
+
+#[test]
+fn a_context_above_the_list_has_no_controller_and_reports_the_lookup_hint() {
+    use incular_widgets::Builder;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    let mut runtime = runtime(Builder::new(move |context| {
+        assert!(AnimatedList::maybe_of(context).is_none());
+        let error = catch_unwind(AssertUnwindSafe(|| AnimatedList::of(context)))
+            .err()
+            .expect("required ancestor lookup must fail");
+        let message = error
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| error.downcast_ref::<String>().map(String::as_str))
+            .unwrap();
+        assert!(message.contains("no AnimatedList ancestor"));
+        assert!(message.contains("Builder below the AnimatedList"));
+        AnimatedList::new(1, |_| row(100.)).into()
+    }));
+    runtime
+        .run_frame_at(Constraints::tight(Size::new(800., 600.)), Instant::now())
+        .unwrap();
+}
+
+#[test]
+fn a_nested_builder_mutates_the_nearest_lists_controller() {
+    use incular_widgets::{AnimatedListController, Builder};
+
+    let inner = AnimatedListController::new(1);
+    let outer = AnimatedListController::new(1);
+    let read = Rc::new(RefCell::new(None));
+    let nested = AnimatedList::new(1, {
+        let read = read.clone();
+        move |_| {
+            let read = read.clone();
+            Builder::new(move |context| {
+                assert!(AnimatedList::maybe_of(context).is_some());
+                read.replace(Some(AnimatedList::of(context)));
+                row(20.)
+            })
+        }
+    })
+    .controller(inner.clone());
+    let nested: Widget = SizedBox::new().height(100.).child(nested).into();
+    let mut runtime =
+        runtime(AnimatedList::new(1, move |_| nested.clone()).controller(outer.clone()));
+    let at = Instant::now();
+    runtime
+        .run_frame_at(Constraints::tight(Size::new(800., 600.)), at)
+        .unwrap();
+
+    let nearest = read.borrow().as_ref().unwrap().clone();
+    nearest.insert(0, at);
+    assert_eq!(inner.item_count(), 2);
+    assert_eq!(outer.item_count(), 1);
+}
