@@ -260,20 +260,26 @@ fn configurations_without_a_service_or_style_do_not_check() {
     assert!(!SpellCheckConfiguration::disabled().spell_check_enabled());
     assert!(SpellCheckConfiguration::new().spell_check_enabled());
     let controller = TextEditingController::new();
-    let service = Pending::default();
+    let field = || EditableText::new(controller.clone()).text_direction(TextDirection::Ltr);
+    assert!(matches!(
+        field().try_spell_check_configuration(
+            SpellCheckConfiguration::new().spell_check_service(Pending::default())
+        ),
+        Err(incular_widgets::SpellCheckConfigurationError::MissingMisspelledTextStyle)
+    ));
+
+    let valid_without_service =
+        SpellCheckConfiguration::new().misspelled_text_style(misspelled_style());
     let mut tree = WidgetTree::new();
-    tree.mount(Widget::from(
-        EditableText::new(controller.clone())
-            .text_direction(TextDirection::Ltr)
-            .spell_check_configuration(
-                SpellCheckConfiguration::new().spell_check_service(service.clone()),
-            ),
-    ))
-    .expect("mount");
+    let element = tree
+        .mount(
+            field()
+                .try_spell_check_configuration(valid_without_service)
+                .unwrap()
+                .into(),
+        )
+        .expect("mount");
     layout(&mut tree);
     controller.insert_text("teh");
-    assert!(
-        service.requests.borrow().is_empty(),
-        "no misspelled style: off"
-    );
+    assert!(!tree.text_field_spell_check_enabled(element), "no service: off");
 }

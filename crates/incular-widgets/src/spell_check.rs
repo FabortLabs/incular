@@ -11,6 +11,13 @@ use incular_text::{TextDecoration, TextEditingValue, TextSpan, TextStyle};
 /// Creates a field-specific checker for an embedder's native spelling service.
 pub type DefaultSpellCheckProvider = Rc<dyn Fn() -> Rc<dyn SpellCheckService>>;
 
+/// An invalid spell-check configuration for an editable field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum SpellCheckConfigurationError {
+    #[error("spellCheckConfiguration must specify a misspelledTextStyle if spell check behavior is desired")]
+    MissingMisspelledTextStyle,
+}
+
 /// Flutter's `SpellCheckConfiguration`: whether an editable text checks its
 /// spelling, with which service, and how misspelled words look.
 ///
@@ -43,6 +50,17 @@ impl SpellCheckConfiguration {
     #[must_use]
     pub fn disabled() -> Self {
         Self::default()
+    }
+
+    /// Validates a configuration before assigning it to a field.
+    ///
+    /// Enabled configurations need a style, regardless of whether their
+    /// service is supplied directly or by the host at mount time.
+    pub fn validate(&self) -> Result<(), SpellCheckConfigurationError> {
+        if self.enabled && self.misspelled_text_style.is_none() {
+            return Err(SpellCheckConfigurationError::MissingMisspelledTextStyle);
+        }
+        Ok(())
     }
 
     /// The service that checks the text.

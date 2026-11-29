@@ -96,6 +96,7 @@ fn a_platform_default_is_per_editor_and_never_replaces_an_explicit_checker() {
         }
     });
     runtime.set_default_spell_check_provider(Some(factory.clone()));
+    assert!(runtime.tree().text_field_spell_check_enabled(first_field));
     assert_eq!(
         services_created.get(),
         2,
@@ -151,4 +152,50 @@ fn a_platform_default_is_per_editor_and_never_replaces_an_explicit_checker() {
     }));
     user.insert_text(" remains");
     assert_eq!(override_calls.borrow().len(), 2);
+}
+
+fn assert_native_spell_service_stays_disabled(configuration: Option<SpellCheckConfiguration>) {
+    let controller = TextEditingController::new();
+    controller.set_text("A");
+    let field = EditableText::new(controller.clone())
+        .text_direction(TextDirection::Ltr)
+        .size(Size::new(220., 32.));
+    let field = match configuration {
+        Some(configuration) => field.spell_check_configuration(configuration),
+        None => field,
+    };
+    let mut runtime = Runtime::new(field.into()).unwrap();
+    runtime.set_default_spell_check_provider(Some(Rc::new(|| {
+        panic!("an opted-out field cannot create a platform checker");
+    })));
+    frame(&mut runtime);
+    let field = runtime.tree().text_field_at(Offset::new(8., 12.)).unwrap();
+    assert!(!runtime.tree().text_field_spell_check_enabled(field));
+    controller.insert_text(" teh");
+    frame(&mut runtime);
+    assert!(!runtime.tree().text_field_spell_check_enabled(field));
+    assert!(
+        runtime
+            .tree()
+            .text_field_spell_check_results(field)
+            .is_none()
+    );
+}
+
+#[test]
+fn an_editor_without_a_spell_configuration_stays_disabled() {
+    assert_native_spell_service_stays_disabled(None);
+}
+
+#[test]
+fn an_explicitly_disabled_configuration_never_uses_a_native_service() {
+    assert_native_spell_service_stays_disabled(Some(SpellCheckConfiguration::disabled()));
+}
+
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "spellCheckConfiguration must specify a misspelledTextStyle")]
+fn assigning_an_enabled_configuration_without_a_style_asserts() {
+    let _ = EditableText::new(TextEditingController::new())
+        .spell_check_configuration(SpellCheckConfiguration::new());
 }

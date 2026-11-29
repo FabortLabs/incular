@@ -1785,14 +1785,31 @@ impl EditableText {
     /// edits with the configuration's service and styles the misspelled
     /// words. Checking runs only when the configuration is enabled and has
     /// both a service and a misspelled text style; obscured fields are
-    /// never styled.
+    /// never styled. Debug builds assert if an enabled configuration has
+    /// no misspelling style. Use [Self::try_spell_check_configuration]
+    /// to validate application-supplied settings in every build.
+    #[track_caller]
     #[must_use]
     pub fn spell_check_configuration(
         mut self,
         configuration: crate::SpellCheckConfiguration,
     ) -> Self {
+        #[cfg(debug_assertions)]
+        if let Err(error) = configuration.validate() {
+            panic!("{error}");
+        }
         self.spell_check = Some(configuration);
         self
+    }
+
+    /// Assigns a validated spell-check configuration without panicking.
+    pub fn try_spell_check_configuration(
+        mut self,
+        configuration: crate::SpellCheckConfiguration,
+    ) -> Result<Self, crate::SpellCheckConfigurationError> {
+        configuration.validate()?;
+        self.spell_check = Some(configuration);
+        Ok(self)
     }
 
     /// Appends an input formatter (Flutter's `inputFormatters`). Formatters

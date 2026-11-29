@@ -5660,3 +5660,8 @@ packages/flutter/test/widgets/image_test.dart	1058	Image can exclude semantics	p
 packages/flutter/test/widgets/editable_text_test.dart	4562	iOS autocorrect value is inferred from AutofillHints - username	paired-match	upstream-ios-credential-autocorrect.md
 packages/flutter/test/widgets/editable_text_test.dart	4589	iOS autocorrect value is inferred from AutofillHints - password	paired-match	upstream-ios-credential-autocorrect.md
 packages/flutter/test/widgets/editable_text_test.dart	4616	iOS autocorrect value is inferred from AutofillHints - newPassword	paired-match	upstream-ios-credential-autocorrect.md
+packages/flutter/test/widgets/editable_text_test.dart	16089	Spell check configured properly when spell check disabled by default	paired-match	upstream-editable-spell-check-defaults.md
+packages/flutter/test/widgets/editable_text_test.dart	16112	Spell check configured properly when spell check disabled manually	paired-match	upstream-editable-spell-check-defaults.md
+packages/flutter/test/widgets/editable_text_test.dart	16136	Error thrown when spell check configuration defined without specifying misspelled text style	paired-match	upstream-editable-spell-check-defaults.md
+packages/flutter/test/widgets/editable_text_test.dart	16156	Spell check configured properly when spell check enabled without specified spell check service and native spell check service defined	paired-match	upstream-editable-spell-check-defaults.md
+packages/flutter/test/widgets/editable_text_test.dart	16189	Spell check configured properly with specified spell check service	paired-match	upstream-editable-spell-check-defaults.md
