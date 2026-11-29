@@ -1161,3 +1161,106 @@ fn selection_disabled_builder_ignores_drag_and_shows_toolbar_only_after_a_held_t
         assert!(changes.borrow().is_empty());
     }
 }
+
+#[test]
+fn removing_a_pressed_editor_releases_its_selection_route_before_pointer_up() {
+    use incular_widgets::{Stack, StackFit, Widget};
+
+    let Some(style) = ahem_style() else {
+        return;
+    };
+    let old_value = TextEditingController::with_text("old text");
+    let new_value = TextEditingController::with_text("new text");
+    old_value.set_selection(TextSelection::new(0, 3));
+    new_value.set_selection(TextSelection::collapsed(3));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let child = |mounted_old: bool| {
+        let model = if mounted_old { &old_value } else { &new_value };
+        Widget::from(
+            EditableText::new(model.clone())
+                .text_direction(TextDirection::Ltr)
+                .platform_tap_selection(true)
+                .style(style.clone())
+                .on_selection_changed({
+                    let events = events.clone();
+                    move |selection, cause| {
+                        events.borrow_mut().push((mounted_old, selection, cause))
+                    }
+                }),
+        )
+        .with_key(if mounted_old {
+            "pressed"
+        } else {
+            "replacement"
+        })
+    };
+    let scene = |mounted_old| {
+        Stack::new([child(mounted_old)])
+            .fit(StackFit::Expand)
+            .into()
+    };
+    let bounds = Constraints::tight(Size::new(240., 40.));
+    let origin = Instant::now();
+    let mut runtime = Runtime::new(scene(true)).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Linux);
+    runtime.run_frame_at(bounds, origin).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let hit = Offset::new(10., 10.);
+    let old = runtime.tree().text_field_at(hit).unwrap();
+    let send = |runtime: &mut Runtime, phase, x, ms| {
+        let event = RawPointerEvent::new(
+            1,
+            91,
+            PointerDeviceKind::Mouse,
+            if phase == PointerPhase::Up {
+                0
+            } else {
+                PRIMARY_POINTER_BUTTON
+            },
+            Offset::new(x, 10.),
+            phase,
+            origin + Duration::from_millis(ms),
+        )
+        .with_button(Some(PRIMARY_POINTER_BUTTON));
+        runtime.handle_raw_pointer_event(event)
+    };
+    let _ = send(&mut runtime, PointerPhase::Down, 10., 1);
+    assert_eq!(runtime.focus_diagnostics().text_pointer_capture, Some(old));
+    let detached_selection = old_value.selection();
+    let arbitrary_replacement_selection = new_value.selection();
+    events.borrow_mut().clear();
+
+    runtime.schedule_update(root, scene(false)).unwrap();
+    runtime
+        .run_frame_at(bounds, origin + Duration::from_millis(2))
+        .unwrap();
+    assert_eq!(runtime.focus_diagnostics().text_pointer_capture, None);
+    assert!(!runtime.tree().is_text_field(old));
+    let replacement = runtime.tree().text_field_at(hit).unwrap();
+    assert_ne!(replacement, old);
+
+    let (_, idle) = runtime
+        .run_frame_at(bounds, origin + Duration::from_millis(50))
+        .unwrap();
+    assert!(
+        !idle.requested_another_frame,
+        "detaching should cancel the pressed editor's hold deadline"
+    );
+    let _ = send(&mut runtime, PointerPhase::Move, 50., 80);
+    let _ = send(&mut runtime, PointerPhase::Up, 50., 100);
+    runtime
+        .run_frame_at(bounds, origin + Duration::from_millis(600))
+        .unwrap();
+    assert_eq!(old_value.selection(), detached_selection);
+    assert_eq!(new_value.selection(), arbitrary_replacement_selection);
+    assert!(events.borrow().is_empty());
+    assert_eq!(runtime.focused_element(), None);
+
+    let _ = send(&mut runtime, PointerPhase::Down, 40., 620);
+    assert_eq!(
+        runtime.focus_diagnostics().text_pointer_capture,
+        Some(replacement)
+    );
+    let _ = send(&mut runtime, PointerPhase::Up, 40., 630);
+    assert_eq!(runtime.focused_element(), Some(replacement));
+}

@@ -2773,6 +2773,57 @@ impl Runtime {
         }
         self.frame_requested = true;
     }
+    /// Mounted editor gesture routes are retained here rather than in the
+    /// public raw PointerRouter. Unmounting or disabling their owner releases
+    /// every pending route immediately, not on pointer-up or timeout.
+    pub(super) fn reconcile_editor_pointer_routes(&mut self) {
+        let invalid = |field| {
+            !self.tree.awaiting_global_reattachment(field)
+                && (!self.tree.is_text_field(field)
+                    || !self.tree.can_request_focus(field)
+                    || self.text_field_leaves_pointer_to_caller(field))
+        };
+        let long_press = self
+            .text_long_press
+            .is_some_and(|press| match press.target {
+                LongPressTarget::Field(field) | LongPressTarget::FieldToolbar(field) => {
+                    invalid(field)
+                }
+                LongPressTarget::Label(_) => false,
+            });
+        let tap = self.text_taps.is_some_and(|tap| invalid(tap.field));
+        let scroll = self
+            .editable_scroll_drag
+            .is_some_and(|drag| invalid(drag.field));
+        let restore = self
+            .editable_toolbar_restore
+            .is_some_and(|restore| invalid(restore.field));
+        let handle = self
+            .text_handle_drag
+            .is_some_and(|drag| invalid(drag.field));
+        let secondary = self
+            .secondary_text_press
+            .is_some_and(|press| invalid(press.field));
+        if long_press {
+            self.cancel_text_long_press();
+        }
+        if tap {
+            self.text_taps = None;
+        }
+        if scroll {
+            self.editable_scroll_drag = None;
+        }
+        if restore {
+            self.editable_toolbar_restore = None;
+        }
+        if handle {
+            self.cancel_text_handle_drag();
+        }
+        if secondary {
+            self.secondary_text_press = None;
+        }
+    }
+
     pub(super) fn cancel_text_long_press(&mut self) {
         if let Some(press) = self.text_long_press.take()
             && press.started

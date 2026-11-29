@@ -220,6 +220,7 @@ packages/flutter/test/widgets/mouse_region_test.dart	699	MouseRegion uses update
 packages/flutter/test/widgets/spacer_test.dart	9	Spacer takes up space.	paired-match	upstream-opacity-hover-flex-notifier-futures.md
 packages/flutter/test/widgets/spacer_test.dart	24	Spacer takes up space proportional to flex.	paired-match	upstream-opacity-hover-flex-notifier-futures.md
 packages/flutter/test/widgets/spacer_test.dart	60	Spacer takes up space.	paired-match	upstream-opacity-hover-flex-notifier-futures.md
+packages/flutter/test/rendering/editable_gesture_test.dart	17	attach and detach correctly handle gesture	paired-match	upstream-editor-pointer-detachment.md
 packages/flutter/test/rendering/flex_test.dart	744	MainAxisSize.min inside tightly constrained	paired-match	upstream-opacity-hover-flex-notifier-futures.md
 packages/flutter/test/foundation/change_notifier_test.dart	83	ChangeNotifier	partial-match	upstream-opacity-hover-flex-notifier-futures.md#notifier-disposal-diagnostics-and-composition#observer-failure-isolation
 packages/flutter/test/foundation/change_notifier_test.dart	168	ChangeNotifier with mutating listener	paired-match	upstream-opacity-hover-flex-notifier-futures.md

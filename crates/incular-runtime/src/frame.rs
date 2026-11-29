@@ -4045,9 +4045,7 @@ impl Runtime {
         }) {
             self.captured_text_field = None;
         }
-        if self.text_taps.is_some_and(|tap| self.text_field_leaves_pointer_to_caller(tap.field)) {
-            self.text_taps = None;
-        }
+        self.reconcile_editor_pointer_routes();
         if self.captured_selectable_text.is_some_and(|label| {
             !self.tree.is_selectable_text(label) || !self.tree.can_request_focus(label)
         }) {
@@ -6517,7 +6515,7 @@ impl Runtime {
             || caret_revealed
             || gesture_timers_live
             || tooltip_timers_live
-            || text_long_press_live
+            || (text_long_press_live && self.text_long_press.is_some())
             || scrollbar_live
             || scrollbar_press_live
             || floating_caret_live
