@@ -5842,3 +5842,7 @@ packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	552	builder is ne
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	585	only visible children are maintained as children of the rendered viewport	paired-match	upstream-list-wheel-defaults.md#materialized-window-and-delegate-lifetime
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	625	a tighter squeeze lays out more children	paired-match	upstream-list-wheel-defaults.md#materialized-window-and-delegate-lifetime
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	671	Active children are laid out with correct offset	paired-match	upstream-list-wheel-defaults.md#materialized-window-and-delegate-lifetime
+packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1315	initialItem	paired-match	upstream-list-wheel-defaults.md#programmatic-selection-and-zero-sized-layout
+packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1344	controller jump	paired-match	upstream-list-wheel-defaults.md#programmatic-selection-and-zero-sized-layout
+packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1379	controller animateToItem	paired-match	upstream-list-wheel-defaults.md#programmatic-selection-and-zero-sized-layout
+packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	2038	ListWheelScrollView in an AnimatedContainer with zero width and height does not throw an error	paired-match	upstream-list-wheel-defaults.md#programmatic-selection-and-zero-sized-layout

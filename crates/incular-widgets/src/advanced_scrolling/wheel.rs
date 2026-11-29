@@ -1415,6 +1415,21 @@ impl FixedExtentScrollController {
         (self.controller.offset().max(0.0) / item_extent.max(f32::EPSILON)).round() as usize
     }
 
+    /// Animates to an item using the attached wheel's measured item extent.
+    /// An unattached, unmeasured wheel completes immediately without moving.
+    pub fn animate_to_item(
+        &self,
+        index: usize,
+        duration: std::time::Duration,
+        curve: incular_animation::Curve,
+    ) -> incular_scroll::ScrollAnimationCompletion {
+        let Some(extent) = self.controller.attached_fixed_item_extent() else {
+            return incular_scroll::ScrollAnimationCompletion::ready();
+        };
+        self.controller
+            .animate_to_completion(index as f32 * extent, duration, curve)
+    }
+
     /// Jumps to a fixed-extent item.
     pub fn jump_to_item(&self, index: usize, item_extent: f32) -> bool {
         let target = index as f32 * item_extent;

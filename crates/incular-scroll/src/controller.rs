@@ -3,7 +3,9 @@ use std::{cell::RefCell, rc::Rc};
 use incular_core::{RestorationKey, RestorationScope};
 
 use crate::{
-    animation_completion::{PendingScrollAnimation, ScrollAnimationCompletion, ScrollAnimationSignal},
+    animation_completion::{
+        PendingScrollAnimation, ScrollAnimationCompletion, ScrollAnimationSignal,
+    },
     attachment::{AttachmentConflict, MetricAttachment, MetricOwner, StoredAttachment},
     ballistic::FlingSimulation,
     notifications::{ScrollNotificationListener, ScrollNotificationType},
@@ -150,6 +152,7 @@ impl Default for ScrollController {
 pub(crate) struct FixedExtentStart {
     item: usize,
     fallback_extent: Option<f32>,
+    mounted_extent: Option<(u64, f32)>,
     /// The outer option is unset until the first publication. The inner
     /// optional ID distinguishes a headless position from a mounted one.
     applied_to: Option<Option<u64>>,
@@ -161,6 +164,7 @@ impl FixedExtentStart {
         attachment: Option<u64>,
         extent: Option<f32>,
     ) -> Option<f32> {
+        self.mounted_extent = attachment.zip(extent);
         let extent = extent.or(self.fallback_extent)?;
         if self.applied_to == Some(attachment) {
             return None;
@@ -364,6 +368,7 @@ impl ScrollController {
         self.state.borrow_mut().fixed_extent_start = Some(Box::new(FixedExtentStart {
             item,
             fallback_extent: fallback_extent.filter(|extent| extent.is_finite() && *extent > 0.),
+            mounted_extent: None,
             applied_to: None,
         }));
         self
@@ -378,6 +383,17 @@ impl ScrollController {
             .fixed_extent_start
             .as_ref()
             .map(|start| start.item)
+    }
+
+    /// The item extent published by the current fixed-extent attachment.
+    /// A stale extent from a previous attachment cannot drive a request.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn attached_fixed_item_extent(&self) -> Option<f32> {
+        let state = self.state.borrow();
+        let current = state.metric_attachment.as_ref()?.id;
+        let (owner, extent) = state.fixed_extent_start.as_ref()?.mounted_extent?;
+        (owner == current).then_some(extent)
     }
 
     /// Defers an explicit page request until a non-zero viewport can
@@ -769,7 +785,10 @@ impl ScrollController {
     fn nested_command_targets(&self, offset: f32) -> Option<Vec<(Self, f32)>> {
         let coordinator = {
             let state = self.state.borrow();
-            state.nested_outer.clone().or_else(|| state.nested_body.clone())?
+            state
+                .nested_outer
+                .clone()
+                .or_else(|| state.nested_body.clone())?
         };
         coordinator.command_targets(self, offset)
     }
@@ -1092,7 +1111,8 @@ impl ScrollController {
                     && state.last_physics.is_some_and(|physics| {
                         let distance = physics.tolerance().distance;
                         offset == state.offset
-                            || (offset > state.offset - distance && offset < state.offset + distance)
+                            || (offset > state.offset - distance
+                                && offset < state.offset + distance)
                     })
             }
         };

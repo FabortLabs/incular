@@ -56,3 +56,17 @@ The upstream test also jumps to negative indices, which Incular's
 current builder does not expose. Its result stays partial.
 
 Four targeted materialization and fourteen adjacent wheel tests passed.
+
+## Programmatic selection and zero-sized layout
+
+The pinned :1315, :1344, :1379, and :2038 registrations passed.
+Native paint commands contain exactly rows 7–13 when starting at
+item 10, and rows 0–3 on either jumping or animating to 0.
+The animation API learns the live row extent rather than using the
+constructor hint; a separate 0 → 6 move measures 300 px halfway
+and 600 px at completion. An unattached request completes without
+changing the wheel's initial position.
+
+A zero-width, zero-height animated container produces a valid
+zero-size mounted viewport without throwing. Ten focused native
+tests and seven adjacent wheel controls passed.

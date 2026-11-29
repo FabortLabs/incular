@@ -290,3 +290,124 @@ fn a_fixed_extent_controller_reports_its_configured_debug_label() {
     assert!(fixed.to_string().contains("MyCustomWidget"));
     assert!(format!("{fixed:?}").contains("MyCustomWidget"));
 }
+
+fn painted_wheel_rows(runtime: &mut Runtime, at: Instant) -> Vec<u8> {
+    runtime
+        .run_frame_at(Constraints::tight(SIZE), at)
+        .unwrap()
+        .0
+        .commands()
+        .iter()
+        .filter_map(|command| match command {
+            PaintCommand::Rect { color, .. } if color.green == 83 && color.blue == 217 => {
+                Some(color.red)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn paint_scene(fixed: &FixedExtentScrollController, extent: f32) -> Widget {
+    let rows = (0..100u8)
+        .map(|index| {
+            let color = Color::rgba(index, 83, 217, 255);
+            Widget::from(ColoredBox::new(color, SizedBox::expand()))
+        })
+        .collect();
+    wrap(ListWheelScrollView::new(
+        fixed.controller(),
+        extent,
+        WheelChildDelegate::children(rows),
+    ))
+}
+
+#[test]
+fn fixed_extent_initial_item_and_jump_select_the_exact_painted_rows() {
+    let fixed = FixedExtentScrollController::new(10);
+    let mut runtime = Runtime::new(paint_scene(&fixed, 100.)).unwrap();
+    let t = Instant::now();
+    assert_eq!(
+        painted_wheel_rows(&mut runtime, t),
+        [7, 8, 9, 10, 11, 12, 13]
+    );
+    assert_eq!(fixed.selected_item(100.), 10);
+    assert!(fixed.jump_to_item(0, 100.));
+    assert_eq!(
+        painted_wheel_rows(&mut runtime, t + Duration::from_millis(16)),
+        [0, 1, 2, 3]
+    );
+    assert_eq!(fixed.selected_item(100.), 0);
+}
+
+#[test]
+fn fixed_extent_item_animation_uses_the_live_extent_and_completes_at_the_requested_item() {
+    use incular_animation::Curves;
+
+    let fixed = FixedExtentScrollController::with_item_extent(10, 25.);
+    let ms = Duration::from_millis;
+    assert!(
+        fixed
+            .animate_to_item(0, ms(1_000), Curves::LINEAR)
+            .is_complete()
+    );
+    let mut runtime = Runtime::new(paint_scene(&fixed, 100.)).unwrap();
+    let t = Instant::now();
+    assert_eq!(
+        painted_wheel_rows(&mut runtime, t),
+        [7, 8, 9, 10, 11, 12, 13]
+    );
+    assert_eq!(fixed.controller().offset(), 1_000.);
+
+    let completion = fixed.animate_to_item(0, ms(1_000), Curves::LINEAR);
+    assert!(!completion.is_complete());
+    painted_wheel_rows(&mut runtime, t + ms(16));
+    assert_eq!(
+        painted_wheel_rows(&mut runtime, t + ms(1_016)),
+        [0, 1, 2, 3]
+    );
+    assert!(completion.is_complete());
+    assert_eq!(fixed.selected_item(100.), 0);
+
+    let again = fixed.animate_to_item(6, ms(1_000), Curves::LINEAR);
+    painted_wheel_rows(&mut runtime, t + ms(1_032));
+    painted_wheel_rows(&mut runtime, t + ms(1_532));
+    assert_eq!(fixed.controller().offset(), 300.);
+    assert!(!again.is_complete());
+    painted_wheel_rows(&mut runtime, t + ms(2_032));
+    assert_eq!(fixed.controller().offset(), 600.);
+    assert!(again.is_complete());
+
+    drop(runtime);
+    assert!(
+        fixed
+            .animate_to_item(3, ms(1_000), Curves::LINEAR)
+            .is_complete()
+    );
+}
+
+#[test]
+fn a_wheel_can_layout_inside_a_zero_size_animated_container() {
+    use incular_widgets::{Align, Alignment, AnimatedContainer};
+
+    let controller = FixedExtentScrollController::default();
+    let rows = (0..20).map(|_| Widget::from(SizedBox::new())).collect();
+    let wheel = ListWheelScrollView::new(
+        controller.controller(),
+        20.,
+        WheelChildDelegate::children(rows),
+    );
+    let container = AnimatedContainer::new(Duration::ZERO)
+        .width(0.)
+        .height(0.)
+        .child(wrap(wheel));
+    let mut runtime = Runtime::new(Align::new(Alignment::CENTER, container).into()).unwrap();
+    runtime
+        .run_frame_at(Constraints::tight(SIZE), Instant::now())
+        .unwrap();
+    let tree = runtime.tree();
+    let wheel = tree.element_with_key(&WHEEL).unwrap();
+    let render = tree.render_id(wheel).unwrap();
+    assert_eq!(tree.element_bounds(wheel).unwrap().size, Size::ZERO);
+    assert_eq!(tree.render_size(render), Some(Size::ZERO));
+    assert_eq!(controller.controller().viewport_extent(), 0.);
+}
