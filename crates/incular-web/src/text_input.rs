@@ -21,7 +21,9 @@ use std::cell::RefCell;
 use incular_core::{
     Code, ImeEvent, InputEvent, KeyState, KeyboardEvent, KeyboardKey, Location, Modifiers, NamedKey,
 };
-use incular_platform::{TextCapitalization, TextInputCommand, TextInputType};
+use incular_platform::{
+    TextCapitalization, TextInputClientId, TextInputCommand, TextInputState, TextInputType,
+};
 use wasm_bindgen::{JsCast as _, closure::Closure};
 use winit::{platform::web::WindowExtWebSys as _, window::WindowId};
 
@@ -42,6 +44,14 @@ struct Editor {
     /// The canvas and window of the focused text field, while one is.
     client: Option<(web_sys::HtmlCanvasElement, WindowId)>,
     composing: bool,
+    read_only: Option<ReadOnlyClient>,
+}
+
+struct ReadOnlyClient {
+    id: TextInputClientId,
+    /// Never place an obscured value in a plain DOM textarea.
+    mirror: bool,
+    selection: Option<(u32, u32)>,
 }
 
 pub(crate) fn take_events() -> Vec<(WindowId, InputEvent)> {
@@ -61,13 +71,21 @@ pub(crate) fn apply(window: &winit::window::Window, command: &TextInputCommand) 
     let Some(canvas) = window.canvas() else {
         return;
     };
+    apply_to_canvas(window.id(), canvas, command);
+}
+
+pub(crate) fn apply_to_canvas(
+    window: WindowId,
+    canvas: web_sys::HtmlCanvasElement,
+    command: &TextInputCommand,
+) {
     match command {
         TextInputCommand::SetClient {
             configuration,
+            state,
             caret_rect,
-            ..
         } => {
-            if !configuration.enabled || configuration.read_only {
+            if !configuration.enabled {
                 deactivate();
                 return;
             }
@@ -75,24 +93,51 @@ pub(crate) fn apply(window: &winit::window::Window, command: &TextInputCommand) 
                 return;
             };
             configure(&element, configuration);
-            EDITOR.with_borrow_mut(|editor| {
-                if let Some(editor) = editor {
-                    editor.client = Some((canvas.clone(), window.id()));
+            element.set_read_only(configuration.read_only);
+            let was_read_only = EDITOR.with_borrow_mut(|editor| {
+                let Some(editor) = editor else {
+                    return false;
+                };
+                let was_read_only = editor.read_only.is_some();
+                editor.client = Some((canvas.clone(), window));
+                editor.read_only = configuration.read_only.then(|| ReadOnlyClient {
+                    id: configuration.client,
+                    mirror: !incular_platform::autofill::is_password_input(
+                        configuration.obscure_text,
+                        configuration.input_type,
+                        configuration.traits.autofill_hints.as_deref(),
+                    ),
+                    selection: None,
+                });
+                if configuration.read_only {
+                    editor.composing = false;
                 }
+                was_read_only
             });
+            if configuration.read_only {
+                sync_read_only(&element, configuration.client, state);
+            } else if was_read_only {
+                reset_value(&element);
+            }
             place(&element, &canvas, caret_rect);
             focus(&element);
         }
         TextInputCommand::SetCaretRect { rect, .. } => {
-            if let Some(element) = active_element(window.id()) {
+            if let Some(element) = active_element(window) {
                 place(&element, &canvas, rect);
                 focus(&element);
             }
         }
-        TextInputCommand::Update { .. } | TextInputCommand::Show { .. } => {
+        TextInputCommand::Update { client, state } => {
+            if let Some(element) = active_element(window) {
+                sync_read_only(&element, *client, state);
+                focus(&element);
+            }
+        }
+        TextInputCommand::Show { .. } => {
             // A click on the canvas moves the page focus there while the
             // field stays focused in the application.
-            if let Some(element) = active_element(window.id()) {
+            if let Some(element) = active_element(window) {
                 focus(&element);
             }
         }
@@ -100,7 +145,7 @@ pub(crate) fn apply(window: &winit::window::Window, command: &TextInputCommand) 
         // native autofill commit/cancel for the hidden IME input.
         TextInputCommand::FinishAutofillContext { .. } => {}
         TextInputCommand::Hide { .. } | TextInputCommand::Clear { .. } => {
-            if active_element(window.id()).is_some() {
+            if active_element(window).is_some() {
                 deactivate();
             }
         }
@@ -122,13 +167,18 @@ fn deactivate() {
         let editor = editor.as_mut()?;
         let client = editor.client.take()?;
         let composing = std::mem::take(&mut editor.composing);
-        Some((editor.element.clone(), client, composing))
+        let was_read_only = editor.read_only.take().is_some();
+        Some((editor.element.clone(), client, composing, was_read_only))
     });
-    let Some((element, (canvas, window), composing)) = finished else {
+    let Some((element, (canvas, window), composing, was_read_only)) = finished else {
         return;
     };
     if composing {
         push(window, InputEvent::Ime(ImeEvent::End));
+    }
+    if was_read_only {
+        element.set_read_only(false);
+        reset_value(&element);
     }
     if is_focused(&element) {
         let _ = canvas.focus();
@@ -157,6 +207,7 @@ fn editor_element() -> Option<web_sys::HtmlTextAreaElement> {
         element: element.clone(),
         client: None,
         composing: false,
+        read_only: None,
     }));
     Some(element)
 }
@@ -302,6 +353,85 @@ fn reset_value(element: &web_sys::HtmlTextAreaElement) {
     let _ = element.set_selection_range(end, end);
 }
 
+fn sync_read_only(
+    element: &web_sys::HtmlTextAreaElement,
+    id: TextInputClientId,
+    state: &TextInputState,
+) {
+    let selection = |byte| {
+        state
+            .text
+            .get(..byte)
+            .and_then(|prefix| u32::try_from(prefix.encode_utf16().count()).ok())
+    };
+    let offsets = selection(state.selection_start).zip(selection(state.selection_end));
+    let selected = EDITOR.with_borrow_mut(|editor| {
+        let client = editor.as_mut()?.read_only.as_mut()?;
+        if client.id != id {
+            return None;
+        }
+        client.selection = if client.mirror { offsets } else { None };
+        Some(client.selection)
+    });
+    match selected {
+        Some(Some((base, extent))) => {
+            if element.value() != state.text {
+                element.set_value(&state.text);
+            }
+            let direction = if base > extent { "backward" } else { "forward" };
+            let _ = element.set_selection_range_with_direction(
+                base.min(extent),
+                base.max(extent),
+                direction,
+            );
+        }
+        Some(None) => reset_value(element),
+        None => (),
+    }
+}
+
+fn report_read_only_selection(element: &web_sys::HtmlTextAreaElement) {
+    if !is_focused(element) {
+        return;
+    }
+    let (Some(start), Some(end)) = (
+        element.selection_start().ok().flatten(),
+        element.selection_end().ok().flatten(),
+    ) else {
+        return;
+    };
+    let backward = element.selection_direction().ok().flatten().as_deref() == Some("backward");
+    let (base, extent) = if backward { (end, start) } else { (start, end) };
+    let active = EDITOR.with_borrow_mut(|editor| {
+        let editor = editor.as_mut()?;
+        let &(_, window) = editor.client.as_ref()?;
+        let client = editor.read_only.as_mut()?;
+        if !client.mirror || client.selection == Some((base, extent)) {
+            return None;
+        }
+        client.selection = Some((base, extent));
+        Some((window, client.id))
+    });
+    if let Some((window, client)) = active {
+        push(
+            window,
+            InputEvent::Ime(ImeEvent::ReadOnlySelection {
+                client: client.get(),
+                base: base as usize,
+                extent: extent as usize,
+            }),
+        );
+    }
+}
+
+fn read_only_active() -> bool {
+    EDITOR.with_borrow(|editor| {
+        editor
+            .as_ref()
+            .is_some_and(|editor| editor.read_only.is_some())
+    })
+}
+
 fn client() -> Option<(web_sys::HtmlCanvasElement, WindowId, bool)> {
     EDITOR.with_borrow(|editor| {
         let editor = editor.as_ref()?;
@@ -341,15 +471,30 @@ fn listen(element: &web_sys::HtmlTextAreaElement) {
     add(element, "keyup", |event: web_sys::KeyboardEvent| {
         forward_key(&event)
     });
+    add(element, "select", |event: web_sys::Event| {
+        if let Some(element) = event
+            .target()
+            .and_then(|target| target.dyn_into::<web_sys::HtmlTextAreaElement>().ok())
+        {
+            report_read_only_selection(&element);
+        }
+    });
     add(
         element,
         "compositionstart",
-        |_: web_sys::CompositionEvent| set_composing(true),
+        |_: web_sys::CompositionEvent| {
+            if !read_only_active() && client().is_some() {
+                set_composing(true);
+            }
+        },
     );
     add(
         element,
         "compositionupdate",
         |event: web_sys::CompositionEvent| {
+            if read_only_active() {
+                return;
+            }
             if let Some((_, window, _)) = client() {
                 let text = event.data().unwrap_or_default();
                 let end = text.len();
@@ -367,6 +512,9 @@ fn listen(element: &web_sys::HtmlTextAreaElement) {
         element,
         "compositionend",
         |event: web_sys::CompositionEvent| {
+            if read_only_active() {
+                return;
+            }
             set_composing(false);
             if let Some((_, window, _)) = client() {
                 push(
@@ -383,6 +531,9 @@ fn listen(element: &web_sys::HtmlTextAreaElement) {
         },
     );
     add(element, "input", |event: web_sys::InputEvent| {
+        if read_only_active() {
+            return;
+        }
         let Some(element) = event
             .target()
             .and_then(|target| target.dyn_into::<web_sys::HtmlTextAreaElement>().ok())

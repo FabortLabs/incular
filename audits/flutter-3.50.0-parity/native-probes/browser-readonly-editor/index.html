@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<canvas id="surface" tabindex="0" style="display:block;width:320px;height:200px"></canvas>
+<script type="module">
+import init, { mount, pump, click, snapshot, select_first_five, set_read_only, obscure_read_only } from "./browser_readonly_editor.js";
+try {
+  await init();
+  mount();
+  document.getElementById("surface").addEventListener("click", click);
+  Object.assign(window, { pump, snapshot, select_first_five, set_read_only, obscure_read_only });
+} catch (error) {
+  window.fixtureError = String(error.stack ?? error);
+}
+</script>

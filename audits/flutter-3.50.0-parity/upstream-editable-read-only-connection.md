@@ -26,10 +26,9 @@ runtime's outgoing host commands.
   the runtime issued a native attach/show command even where read-only fields
   should be detached.
 
-The last four upstream registrations branch on `kIsWeb`. Their native
-behavior was run and compared; the Flutter browser-specific connection,
-selection-only editing and configuration paths were not verified and are
-not counted as paired here. This fix does not change the WASM branch.
+The last four upstream registrations also branch on `kIsWeb`. Their
+native controls are supplemented by the pinned browser runs and Incular
+browser adapter comparison below.
 
 
 ## macOS keeps its connection for selectors
@@ -59,6 +58,30 @@ selection keeps its original UTF-16 endpoints even when one splits
 a surrogate pair. All focused read-only and full channel controls
 passed, including the independent macOS native behavior.
 
-These are mounted runtime and wire tests. The default Incular
-browser's hidden textarea still needs its read-only attachment
-and DOM-selection checks, so these registrations remain partial.
+The DOM bridge below verifies the same behavior in the actual
+browser textarea, independently of the wire compatibility adapter.
+
+
+## Actual browser textarea and selection
+
+The production Winit browser adapter now keeps the real textarea
+focused when the field is read-only. It sets HTML `readOnly` and mirrors
+nonsecret text and selection there. The receive path accepts only a
+selection bearing the current attachment ID; it cannot change
+the text or composing range. A mode toggle reconfigures the same
+element, and an obscured read-only field never copies its value into
+the plain DOM textarea.
+
+The Chromium fixture runs the production DOM adapter and a mounted
+Wasm runtime, without requiring a GPU presentation surface. A click
+focuses the read-only textarea; selecting 0–5 in the controller
+appears in the DOM, and a real DOM selection of 0–3 reaches the
+controller. Chromium insert-text and an injected composition end do
+not modify the value. Flipping read-only keeps the same DOM element
+and focus. The native checks separately reject a stale browser event
+and reject the event after the editor becomes writable, even if the
+attachment ID stays the same.
+
+All four originals passed on pinned Flutter Chrome; the native,
+wire, and real textarea controls cover their independent branches.
+The probe does not compare browser raster pixels or a mobile keyboard.

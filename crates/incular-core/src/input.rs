@@ -416,6 +416,13 @@ pub enum ImeEvent {
         selection: Option<(usize, usize)>,
     },
     Commit(String),
+    /// A selection-only update from a browser read-only client. Positions
+    /// are ordered base/extent UTF-16 offsets, not Rust byte indices.
+    ReadOnlySelection {
+        client: u64,
+        base: usize,
+        extent: usize,
+    },
     End,
 }
 

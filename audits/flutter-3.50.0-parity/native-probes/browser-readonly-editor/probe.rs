@@ -1,0 +1,159 @@
+// Runs the same production DOM adapter with a real textarea, using Runtime
+// to settle frames without creating a GPU surface in headless Chromium.
+use std::cell::RefCell;
+
+use incular_config::{Constraints, TextDirection};
+use incular_core::{InputEvent, Offset, PointerPhase, Size};
+use incular_runtime::{Runtime, Signal};
+use incular_text::{TextEditingController, TextSelection};
+use incular_widgets::{Builder, EditableText, FocusNode, Widget};
+use wasm_bindgen::prelude::*;
+use winit::window::WindowId;
+
+#[allow(dead_code)] // No Winit surface/event loop in this fixture.
+#[path = "../../../../crates/incular-web/src/text_input.rs"]
+mod text_input;
+
+fn wake_host() {} // The test pumps the UI turn after each real DOM event.
+mod page_events {
+    pub(super) fn forward_traversal_key(
+        _: &web_sys::KeyboardEvent,
+        _: &web_sys::HtmlCanvasElement,
+    ) -> bool {
+        false // This probe exercises the text-input adapter, not Tab handoff.
+    }
+}
+
+mod semantics {
+    pub(super) fn is_semantics_element(_: &web_sys::EventTarget) -> bool {
+        false // The fixture has no separate accessibility DOM.
+    }
+}
+
+struct Fixture {
+    runtime: Runtime,
+    canvas: web_sys::HtmlCanvasElement,
+    text: TextEditingController,
+    focus: FocusNode,
+    read_only: Signal<bool>,
+    obscure: Signal<bool>,
+}
+
+thread_local! {
+    static FIXTURE: RefCell<Option<Fixture>> = const { RefCell::new(None) };
+}
+
+#[wasm_bindgen]
+pub fn mount() -> Result<(), JsValue> {
+    let text = TextEditingController::with_text("Lorem ipsum dolor sit amet");
+    let focus = FocusNode::new();
+    let read_only = Signal::new(true);
+    let obscure = Signal::new(false);
+    let root = Builder::new({
+        let (text, focus, read_only, obscure) = (
+            text.clone(),
+            focus.clone(),
+            read_only.clone(),
+            obscure.clone(),
+        );
+        move |_| {
+            Widget::from(
+                EditableText::new(text.clone())
+                    .focus_node(focus.clone())
+                    .text_direction(TextDirection::Ltr)
+                    .size(Size::new(320., 40.))
+                    .read_only(read_only.get())
+                    .obscure_text(obscure.get()),
+            )
+        }
+    });
+    let runtime =
+        Runtime::new(root.into()).map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let canvas = web_sys::window()
+        .unwrap()
+        .document()
+        .unwrap()
+        .get_element_by_id("surface")
+        .unwrap()
+        .dyn_into::<web_sys::HtmlCanvasElement>()?;
+    FIXTURE.set(Some(Fixture {
+        runtime,
+        canvas,
+        text,
+        focus,
+        read_only,
+        obscure,
+    }));
+    pump()
+}
+
+#[wasm_bindgen]
+pub fn pump() -> Result<(), JsValue> {
+    FIXTURE.with_borrow_mut(|fixture| {
+        let fixture = fixture.as_mut().unwrap();
+        for (_, event) in text_input::take_events() {
+            let _ = fixture.runtime.handle_input(event);
+        }
+        fixture
+            .runtime
+            .run_frame(Constraints::tight(Size::new(320., 200.)))
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        for command in fixture.runtime.take_text_input_commands() {
+            text_input::apply_to_canvas(WindowId::dummy(), fixture.canvas.clone(), &command);
+        }
+        Ok(())
+    })
+}
+
+#[wasm_bindgen]
+pub fn click() {
+    FIXTURE.with_borrow_mut(|fixture| {
+        let runtime = &mut fixture.as_mut().unwrap().runtime;
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let _ = runtime.handle_input(InputEvent::Pointer {
+                phase,
+                position: Offset::new(4., 8.),
+            });
+        }
+    });
+}
+
+#[wasm_bindgen]
+pub fn snapshot() -> String {
+    FIXTURE.with_borrow(|fixture| {
+        let current = fixture.as_ref().unwrap();
+        let selection = current.text.selection();
+        format!(
+            "{}|{}:{}|{}",
+            current.text.text(),
+            selection.base,
+            selection.extent,
+            current.focus.has_primary_focus()
+        )
+    })
+}
+
+#[wasm_bindgen]
+pub fn select_first_five() {
+    FIXTURE.with_borrow(|current| {
+        current
+            .as_ref()
+            .unwrap()
+            .text
+            .set_selection(TextSelection::new(0, 5))
+    });
+}
+
+#[wasm_bindgen]
+pub fn set_read_only(read_only: bool) {
+    FIXTURE.with_borrow(|current| current.as_ref().unwrap().read_only.set(read_only));
+}
+
+#[wasm_bindgen]
+pub fn obscure_read_only() {
+    FIXTURE.with_borrow(|current| {
+        let current = current.as_ref().unwrap();
+        current.read_only.set(true);
+        current.obscure.set(true);
+    });
+}

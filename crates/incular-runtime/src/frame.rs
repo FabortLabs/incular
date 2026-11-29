@@ -525,6 +525,7 @@ pub(crate) fn diagnostic_input_trigger(event: &InputEvent) -> String {
             format!("ime_commit(chars={})", text.chars().count())
         }
         InputEvent::Ime(ImeEvent::End) => "ime_end".to_owned(),
+        InputEvent::Ime(ImeEvent::ReadOnlySelection { .. }) => "ime_read_only_selection".to_owned(),
         InputEvent::WindowResized { size, scale_factor } => format!(
             "window_resize({:.1}x{:.1}, scale={scale_factor:.2})",
             size.width, size.height
@@ -5782,6 +5783,15 @@ impl Runtime {
     /// to the focused field, and only ownerless Preedits adopt a target.
     fn handle_ime(&mut self, event: ImeEvent) {
         self.editing_diagnostics.ime_events += 1;
+        if let ImeEvent::ReadOnlySelection {
+            client,
+            base,
+            extent,
+        } = event
+        {
+            self.apply_browser_read_only_selection(client, base, extent);
+            return;
+        }
         self.validate_ime_composition();
         let target = match &event {
             ImeEvent::Preedit { .. } => {
@@ -5798,6 +5808,7 @@ impl Runtime {
                 .or_else(|| self.ime_focused_target())
                 .map(|owner| owner.controller),
             ImeEvent::End => self.ime_composition.take().map(|owner| owner.controller),
+            ImeEvent::ReadOnlySelection { .. } => unreachable!("read-only selection handled above"),
         };
         let Some(controller) = target else {
             return;
@@ -5820,9 +5831,50 @@ impl Runtime {
             ImeEvent::End => {
                 controller.clear_preedit();
             }
+            ImeEvent::ReadOnlySelection { .. } => unreachable!("read-only selection handled above"),
         }
         controller.reset_caret(self.input_now());
         self.frame_requested = true;
+    }
+
+    fn apply_browser_read_only_selection(&mut self, client: u64, base: usize, extent: usize) {
+        if !self.browser_text_input
+            || self
+                .active_flutter_text_input_client()
+                .map(TextInputClientId::get)
+                != Some(client)
+        {
+            return;
+        }
+        let Some(field) = self
+            .focused
+            .filter(|&field| self.tree.text_field_is_read_only(field))
+        else {
+            return;
+        };
+        let Some(controller) = self.tree.text_controller(field) else {
+            return;
+        };
+        let mut value = controller.value();
+        let affinity = controller.caret_affinity();
+        let Some((selection, split)) =
+            incular_text::project_flutter_selection(&value.text, base, extent, affinity)
+        else {
+            return;
+        };
+        value.selection = selection;
+        self.apply_editor_input_value(
+            ImeCompositionOwner { field, controller },
+            value,
+            Some(crate::flutter_text_input::FlutterFullEditingMetadata {
+                affinity,
+                directional: false,
+                raw_utf16_selection: split.then_some((base, extent)),
+                unset_selection: false,
+            }),
+            false,
+            false,
+        );
     }
 
     /// Selects the browser text-input contract for a platform embedder.

@@ -391,3 +391,39 @@ fn browser_read_only_selection_projects_utf16_against_the_retained_text() {
     assert!(text.selection_is_directional());
     assert_eq!(text.composing(), None);
 }
+
+#[test]
+fn browser_dom_selection_requires_the_live_read_only_client() {
+    use incular_core::ImeEvent;
+
+    let text = TextEditingController::with_text("a😀b");
+    let focus = FocusNode::new();
+    let mut runtime = Runtime::new(editor(&text, &focus, true).into()).unwrap();
+    runtime.set_browser_text_input(true);
+    frame(&mut runtime);
+    click(&mut runtime);
+    let target = runtime.focused_element().unwrap();
+    let (client, _) = runtime.flutter_text_input_configuration().unwrap();
+    let send = |runtime: &mut Runtime, id| {
+        let _ = runtime.handle_input(InputEvent::Ime(ImeEvent::ReadOnlySelection {
+            client: id,
+            base: 4,
+            extent: 2,
+        }));
+    };
+    let prior = text.selection();
+    send(&mut runtime, client.get() + 1);
+    assert_eq!(text.selection(), prior);
+    send(&mut runtime, client.get());
+    assert_eq!(text.projected_flutter_selection(), Some((4, 2)));
+    assert_eq!(text.selection(), TextSelection::new(6, 1));
+
+    runtime
+        .schedule_update(target, editor(&text, &focus, false).into())
+        .unwrap();
+    frame(&mut runtime);
+    text.set_selection(TextSelection::collapsed(0));
+    send(&mut runtime, client.get());
+    assert_eq!(text.selection(), TextSelection::collapsed(0));
+    assert_eq!(text.text(), "a😀b");
+}
