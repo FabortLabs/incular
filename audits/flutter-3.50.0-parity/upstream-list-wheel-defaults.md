@@ -358,3 +358,14 @@ horizon, and source invalidation on an actual picture update. The
 normal affine layer and annotation suites passed. True projective
 layer-link and annotation placement is not verified; the affine-only
 metadata readers avoid reporting a misleading flat hit for it.
+
+The paired authored 400×400 magnifier fixture uses 60 px rows,
+offset 106, 1.5× magnification and 0.5 outer opacity. Pinned Flutter
+splits the green neighboring row at y=155: alpha 128 at (200, 150),
+alpha 255 inside the band at (200, 158), and the green shape reaches
+x=127 only on the magnified side. The blue selected row stays opaque
+through y=244 and the yellow lower portion at y=248 has alpha 128.
+Flutter records one opacity layer. The opt-in native WGPU test is
+verified red: the outer pixels are opaque, the green neighboring
+row does not reach x=127, and no opacity pass is present. This added
+evidence does not count as a verified original or fix.

@@ -137,3 +137,73 @@ fn flutter_projected_centers_are_the_same_rows_in_pixels_and_touch() {
     assert_eq!((same_source, same_generation), (source, generation));
     assert_ne!(after_projection, initial_projection);
 }
+
+#[test]
+#[ignore = "requires a shared dimmed pass and the clipped magnifier pieces for neighboring rows"]
+fn partially_overlapping_rows_split_at_the_magnifier_band() {
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for magnifier readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let controller = incular_scroll::ScrollController::new().with_initial_scroll_offset(106.);
+    let rows = [
+        Color::rgba(255, 0, 0, 255),
+        Color::rgba(0, 255, 0, 255),
+        Color::rgba(0, 0, 255, 255),
+        Color::rgba(255, 255, 0, 255),
+        Color::rgba(255, 0, 255, 255),
+        Color::rgba(0, 255, 255, 255),
+    ]
+    .map(|color| Widget::from(ColoredBox::new(color, SizedBox::new().width(100.))));
+    let mut wheel =
+        ListWheelScrollView::new(controller, 60., WheelChildDelegate::children(rows.into()));
+    wheel.viewport_mut().set_magnifier(true, 1.5);
+    wheel.viewport_mut().set_over_under_center_opacity(0.5);
+    let scene = RepaintBoundary::new(Directionality::new(TextDirection::Ltr, wheel));
+    let mut runtime = Runtime::new(Widget::from(scene)).unwrap();
+    let frame = runtime
+        .run_frame_at(Constraints::tight(Size::new(400., 400.)), Instant::now())
+        .unwrap()
+        .0;
+    let root = runtime.tree().root().unwrap();
+    let image = renderer
+        .capture_layer_image(
+            &runtime
+                .tree_mut()
+                .record_repaint_boundary_for_image(root, 1.)
+                .unwrap(),
+        )
+        .unwrap();
+    let pixel = |x: u32, y: u32| {
+        let first = (4 * (y * image.width + x)) as usize;
+        <[u8; 4]>::try_from(&image.rgba8[first..first + 4]).unwrap()
+    };
+    let mut actual = Vec::new();
+    let mut expected = Vec::new();
+    for (x, y, color) in [
+        (200, 150, [0, 255, 0, 128]),
+        (200, 158, [0, 255, 0, 255]),
+        (127, 158, [0, 255, 0, 255]),
+        (200, 185, [0, 0, 255, 255]),
+        (200, 244, [0, 0, 255, 255]),
+        (200, 248, [255, 255, 0, 128]),
+        (127, 185, [0, 0, 255, 255]),
+        (124, 185, [0, 0, 0, 0]),
+    ] {
+        actual.push((x, y, pixel(x, y)));
+        expected.push((x, y, color));
+    }
+    let opacity: Vec<_> = frame
+        .commands()
+        .iter()
+        .filter_map(|command| match command {
+            PaintCommand::PushOpacity { alpha, .. } => Some(*alpha),
+            _ => None,
+        })
+        .collect();
+    assert_eq!((actual, opacity), (expected, vec![128. / 255.]));
+}
