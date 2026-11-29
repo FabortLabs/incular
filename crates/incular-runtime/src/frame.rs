@@ -4004,11 +4004,43 @@ impl Runtime {
         {
             self.hide_selectable_region_handles(region);
         }
-        // A focus change retires the native client behind any open
-        // composition: without a session id later IME events are
-        // unattributable, so the old composition ends here and later
-        // events start fresh on the newly focused field.
-        self.cancel_ime_composition();
+        // An optional presentation wrapper can remount the render field
+        // without changing the app's focus node or editing model. That is
+        // not a new keyboard client: old-client IME commits still belong
+        // to this editor. Require retirement of the old element so an
+        // ordinary focus move never reuses another mounted field's client.
+        let reattached_editor = self.focused.zip(next).filter(|(previous, current)| {
+            previous != current
+                && !self.tree.element_exists(*previous)
+                && next_node.is_some()
+                && self.primary_focus_node == next_node
+                && self.tree.text_field_is_editable(*current)
+                && self.tree.text_controller(*current).is_some_and(|controller| {
+                    self.focused_selection_lease
+                        .as_ref()
+                        .is_some_and(|lease| lease.belongs_to(&controller))
+                })
+        });
+        if let Some((previous, current)) = reattached_editor {
+            for connection in [&mut self.text_input_client, &mut self.last_text_input_client]
+                .into_iter().flatten()
+            {
+                if connection.target == previous {
+                    connection.target = current;
+                }
+            }
+            if let Some(owner) = self.ime_composition.as_mut()
+                && owner.field == previous
+            {
+                owner.field = current;
+            }
+            if let Some(history) = self.text_histories.remove(&previous) {
+                self.text_histories.insert(current, history);
+            }
+        } else {
+            // A real focus change ends the old field's composition.
+            self.cancel_ime_composition();
+        }
         if let Some(next) = next
             && self.tree.dismiss_transients_for_focus(next) > 0
         {
@@ -4158,7 +4190,7 @@ impl Runtime {
         })
     }
 
-    fn reconcile_focus_and_selection_captures(&mut self) {
+    fn reconcile_focus_and_selection_captures(&mut self, editor_reattachment_pending: bool) {
         if self.parked_focus.as_ref().is_some_and(|parked| {
             !self.tree.element_exists(parked.target)
                 || self.tree.focus_node_at(parked.target) != parked.node
@@ -4192,7 +4224,9 @@ impl Runtime {
         // detached during rebuild. Keep the old focus path until layout
         // either reattaches the target or truly unmounts it; clearing it
         // early drops the scope history needed for fallback.
-        if self.focused.is_some_and(|id| self.tree.awaiting_global_reattachment(id)) {
+        if editor_reattachment_pending
+            || self.focused.is_some_and(|id| self.tree.awaiting_global_reattachment(id))
+        {
             return;
         }
         if self.primary_focus_node_replaced() {
@@ -4523,7 +4557,22 @@ impl Runtime {
                 composing: snapshot.composing.map(|range| (range.start, range.end)),
             },
         };
-        let configuration_changed = self.text_input_configuration.as_ref() != Some(&configuration);
+        let composing = state.composing.is_some() || self.ime_composition.is_some();
+        let configuration_changed = self.text_input_configuration.as_ref().is_none_or(|previous| {
+            if !composing
+                || previous.traits.enable_interactive_selection
+                    == configuration.traits.enable_interactive_selection
+            {
+                return previous != &configuration;
+            }
+            // A controls-only trait update need not reattach a keyboard in
+            // the middle of composition. Its model-side policy still takes
+            // effect immediately, and the next real attachment sends it.
+            let mut comparable = configuration.clone();
+            comparable.traits.enable_interactive_selection =
+                previous.traits.enable_interactive_selection;
+            previous != &comparable
+        });
         let view_changed = self.flutter_text_input_view_id != self.sent_flutter_text_input_view_id;
         let pending_same_client = view_changed
             && self.text_input_commands.iter().rev().any(|command| matches!(
@@ -6544,9 +6593,19 @@ impl Runtime {
                 break;
             }
         }
+        // An editor added under a LayoutBuilder is not mounted yet. Defer
+        // retiring the old focus/client until this frame's layout can mount
+        // the replacement, then resolve it normally or clear it that frame.
+        let awaiting_editor = self.focused.filter(|id| {
+            !self.tree.element_exists(*id)
+                && self.primary_focus_node.is_some()
+                && self.focused_selection_lease.is_some()
+        });
         // `FocusNode::request_focus` / `unfocus` from application code (a
         // callback, a timer, a build) take effect on the next frame.
-        self.adopt_external_focus_change();
+        if awaiting_editor.is_none() {
+            self.adopt_external_focus_change();
+        }
         for id in self.tree.take_unmounted() {
             self.handlers_stale = true;
             self.builders.remove(&id);
@@ -6554,10 +6613,14 @@ impl Runtime {
             if let Some(scope) = self.owner_scopes.remove(&id) {
                 scope.cancel();
             }
-            self.text_histories.remove(&id);
+            if awaiting_editor != Some(id) {
+                self.text_histories.remove(&id);
+            }
         }
-        self.reconcile_focus_and_selection_captures();
-        self.validate_ime_composition();
+        self.reconcile_focus_and_selection_captures(awaiting_editor.is_some());
+        if awaiting_editor.is_none() {
+            self.validate_ime_composition();
+        }
         self.prune_handlers();
         let build = build_span.elapsed_us();
         drop(build_guard);
@@ -6590,8 +6653,11 @@ impl Runtime {
             }
             self.text_histories.remove(&id);
         }
-        self.reconcile_focus_and_selection_captures();
+        self.reconcile_focus_and_selection_captures(false);
         self.validate_ime_composition();
+        if let Some(retired) = awaiting_editor {
+            self.text_histories.remove(&retired);
+        }
         self.prune_handlers();
         // A request on a node first attached during layout is now actionable.
         // Honor it before autofocus, without scanning on every clean frame.

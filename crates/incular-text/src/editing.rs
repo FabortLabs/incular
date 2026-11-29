@@ -701,7 +701,15 @@ pub struct FocusedSelectionLease {
 impl FocusedSelectionLease {
     #[must_use]
     pub fn matches(&self, controller: &TextEditingController, select_all: bool) -> bool {
-        self.select_all == select_all && self.owner.as_ptr() == Rc::as_ptr(&controller.inner)
+        self.select_all == select_all && self.belongs_to(controller)
+    }
+
+    /// Whether the lease still names this editing model independently of
+    /// the selection-on-focus policy.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn belongs_to(&self, controller: &TextEditingController) -> bool {
+        self.owner.as_ptr() == Rc::as_ptr(&controller.inner)
     }
 }
 

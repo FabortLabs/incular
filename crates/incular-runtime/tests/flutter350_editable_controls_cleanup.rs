@@ -128,3 +128,141 @@ fn removing_selection_controls_disposes_a_toolbar_without_unfocusing_the_editor(
         );
     }
 }
+
+#[test]
+fn composing_update_must_keep_its_original_client_when_controls_disappear() {
+    use incular_platform::TextInputCommand;
+    use incular_text::{TextRange, TextSelection};
+    use serde_json::json;
+
+    let editor = TextEditingController::new();
+    let focus = FocusNode::new();
+    let shell = |controls| composing_shell(&editor, &focus, controls);
+    let start = Instant::now();
+    let mut runtime = Runtime::new(shell(true)).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Android);
+    frame(&mut runtime, start, 0);
+    let original = runtime
+        .take_text_input_commands()
+        .into_iter()
+        .find_map(|command| match command {
+            TextInputCommand::SetClient { configuration, .. } => Some(configuration.client),
+            _ => None,
+        })
+        .unwrap();
+    let change = |runtime: &mut Runtime, text, caret, a, b| {
+        runtime
+            .handle_flutter_text_input_editing_call(
+                &serde_json::to_vec(&json!({
+                    "method": "TextInputClient.updateEditingState",
+                    "args": [original.get(), {
+                        "text": text,
+                        "selectionBase": caret, "selectionExtent": caret,
+                        "selectionAffinity": "TextAffinity.downstream", "selectionIsDirectional": false,
+                        "composingBase": a, "composingExtent": b,
+                    }],
+                }))
+                .unwrap(),
+            )
+            .unwrap()
+    };
+    assert_eq!(change(&mut runtime, "ka", 2, 0, 2), Some(true));
+    frame(&mut runtime, start, 16);
+    assert!(focus.has_primary_focus());
+    assert_eq!(editor.composing(), Some(TextRange::new(0, 2)));
+    runtime.take_text_input_commands();
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), shell(false))
+        .unwrap();
+    frame(&mut runtime, start, 32);
+    assert!(focus.has_primary_focus());
+    assert_eq!(editor.text(), "ka");
+    assert_eq!(editor.composing(), Some(TextRange::new(0, 2)));
+
+    let commands = runtime.take_text_input_commands();
+    let accepted = change(&mut runtime, "か", 1, -1, -1);
+    frame(&mut runtime, start, 48);
+    assert_eq!(
+        accepted,
+        Some(true),
+        "stale client rejected; commands: {commands:?}"
+    );
+    assert_eq!(editor.text(), "か");
+    assert_eq!(editor.composing(), None);
+    assert_eq!(editor.selection(), TextSelection::collapsed("か".len()));
+    assert!(
+        !commands.iter().any(|command| matches!(
+            command,
+            TextInputCommand::SetClient { .. }
+                | TextInputCommand::Clear { .. }
+                | TextInputCommand::Hide { .. }
+                | TextInputCommand::Show { .. }
+        )),
+        "{commands:?}"
+    );
+}
+
+fn composing_shell(editor: &TextEditingController, focus: &FocusNode, controls: bool) -> Widget {
+    let field = EditableText::new(editor.clone())
+        .focus_node(focus.clone())
+        .autofocus(true)
+        .text_direction(TextDirection::Ltr)
+        .enable_interactive_selection(controls);
+    let field = if controls {
+        field.selection_handles_builder(|_, _| SizedBox::shrink().into())
+    } else {
+        field
+    };
+    Align::new(Alignment::TOP_LEFT, field).into()
+}
+
+#[test]
+fn native_ime_preedit_survives_when_controls_are_added() {
+    use incular_core::ImeEvent;
+    use incular_platform::TextInputCommand;
+
+    let editor = TextEditingController::new();
+    let focus = FocusNode::new();
+    let start = Instant::now();
+    let mut runtime = Runtime::new(composing_shell(&editor, &focus, false)).unwrap();
+    frame(&mut runtime, start, 0);
+    runtime.take_text_input_commands();
+    let _ = runtime.handle_input_at(
+        InputEvent::Ime(ImeEvent::Preedit {
+            text: "ka".into(),
+            selection: None,
+        }),
+        start + Duration::from_millis(1),
+    );
+    frame(&mut runtime, start, 16);
+    assert!(editor.text().is_empty());
+    assert_eq!(editor.preedit().as_deref(), Some("ka"));
+    runtime.take_text_input_commands();
+    let root = runtime.tree().root().unwrap();
+    runtime
+        .schedule_update(root, composing_shell(&editor, &focus, true))
+        .unwrap();
+    frame(&mut runtime, start, 32);
+    assert!(focus.has_primary_focus());
+    assert!(editor.text().is_empty());
+    assert_eq!(editor.preedit().as_deref(), Some("ka"));
+    let commands = runtime.take_text_input_commands();
+    assert!(
+        !commands.iter().any(|command| matches!(
+            command,
+            TextInputCommand::SetClient { .. }
+                | TextInputCommand::Clear { .. }
+                | TextInputCommand::Hide { .. }
+                | TextInputCommand::Show { .. }
+        )),
+        "{commands:?}"
+    );
+
+    let _ = runtime.handle_input_at(
+        InputEvent::Ime(ImeEvent::Commit("か".into())),
+        start + Duration::from_millis(33),
+    );
+    frame(&mut runtime, start, 48);
+    assert_eq!(editor.text(), "か");
+    assert_eq!(editor.preedit(), None);
+}

@@ -33,3 +33,44 @@ cargo test --locked --offline -j1 -p incular-runtime \
 INCULAR_TEST_REQUIRE_RETAINED_EDITABLE_CONTROLS=1 cargo test --locked --offline -j1 \
   -p incular-runtime --test flutter350_editable_controls_cleanup -- --test-threads=1
 ```
+
+## An unfinished composition must keep its client
+
+The authored Flutter probe begins a Japanese input composition with
+`ka`, disables selection controls, and sends the `か` commit to the
+original client ID. Flutter retains the editor state, focus, composing
+range and client. It emits no detach or reattach commands, and accepts
+the original-ID commit.
+
+The pre-fix native check proved the consequence of the structural
+remount: the new render element requested a new client and keyboard
+show, despite keeping the app-owned FocusNode. The original-ID
+commit was rejected, leaving uncommitted `ka`. Incular now
+recognizes a same-transaction reattachment only when the old
+element is retired and the exact same FocusNode and editing
+controller reappear as a writable field. It retargets the existing
+input client, active preedit, and undo history to the new element
+rather than starting another session. If a layout builder introduces
+the new editor, the runtime waits until that frame's layout finishes
+before deciding whether the old focus genuinely left. It suppresses a controls-only host
+configuration refresh during an active composition, not regular
+client changes or focus moves to another model.
+
+The native probe checks that `ka` is still composing after the
+control update, sees no new attachment, clear, hide, or show, then
+accepts the Japanese commit on the original ID. A separate native
+driver starts an uncommitted preedit, adds selection controls, and
+verifies the same preedit remains live and commits.
+All 53 focused runtime checks passed, including retiring stale clients
+on real focus or editing-model changes. The underlying
+render element still remounts; the stricter opt-in identity check
+remains red. The authored probe does not add an original registration.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh \
+  probe editor_controls_input_client_test.dart
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_editable_controls_cleanup --test flutter350_focused_text_replacement \
+  --test flutter350_text_input_lifecycle --test flutter350_full_text_input_channel \
+  -- --test-threads=1
+```
