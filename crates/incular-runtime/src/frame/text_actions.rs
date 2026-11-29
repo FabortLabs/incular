@@ -433,12 +433,31 @@ impl Runtime {
         self.finish_editor_clipboard_write(field, operation, written);
     }
 
+    pub(super) fn invalidate_semantic_clipboard(&mut self) {
+        self.semantic_clipboard_needs_refresh = true;
+        self.frame_requested |= self.semantic_clipboard_editor.is_some();
+    }
+
+    pub(super) fn sync_semantic_clipboard(&mut self) {
+        let editor = self.focused.filter(|&field| {
+            self.semantics_enabled() && self.tree.text_field_allows_semantic_paste(field)
+        });
+        if !self.semantic_clipboard_needs_refresh && self.semantic_clipboard_editor == editor {
+            return;
+        }
+        self.semantic_clipboard_editor = editor;
+        self.semantic_clipboard_needs_refresh = false;
+        let pasteable = editor.filter(|_| self.clipboard.can_offer_semantic_paste());
+        self.tree.set_semantic_pasteable_editor(pasteable);
+    }
+
     fn finish_editor_clipboard_write(
         &mut self,
         field: ElementId,
         operation: EditorClipboardOperation,
         written: Result<incular_platform::ClipboardWriteReport, ClipboardError>,
     ) {
+        self.invalidate_semantic_clipboard();
         let write = written.and_then(|report| {
             if report.written.contains(&TransferFormat::PlainText) {
                 Ok(())

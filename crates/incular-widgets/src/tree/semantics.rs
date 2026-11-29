@@ -402,6 +402,32 @@ impl WidgetTree {
         self.semantics_enabled
     }
 
+    /// Whether the editor configuration permits offering semantic Paste
+    /// once the focused window's clipboard is available.
+    #[doc(hidden)]
+    pub fn text_field_allows_semantic_paste(&self, element: ElementId) -> bool {
+        self.elements.get(element.0).is_some_and(|entry| {
+            matches!(entry.widget.kind(), WidgetKind::TextField(spec)
+                if spec.enabled && !spec.read_only && spec.keyboard_selection_enabled
+                    && editor_semantic_clipboard_options(spec).is_some_and(|options| options.paste))
+        })
+    }
+
+    /// Changes only the affected editor nodes when the clipboard status
+    /// changes, without a full semantics rebuild or paint invalidation.
+    #[doc(hidden)]
+    pub fn set_semantic_pasteable_editor(&mut self, editor: Option<ElementId>) {
+        if self.semantic_pasteable_editor == editor {
+            return;
+        }
+        let previous = std::mem::replace(&mut self.semantic_pasteable_editor, editor);
+        for element in [previous, editor].into_iter().flatten() {
+            if let Some(render) = self.render_id(element) {
+                self.mark_render_semantics(render, SemanticsDirty::Node);
+            }
+        }
+    }
+
     fn geometry_stamp(&self) -> (u64, u64, u64) {
         (
             self.diagnostics.layouts,
@@ -1601,13 +1627,7 @@ impl WidgetTree {
                 // The selection controls own clipboard affordances even when
                 // their toolbar is closed. A bare editor has no such controls.
                 if focused && !spec.obscure_text && selection.is_some_and(|s| !s.is_collapsed()) {
-                    let options = if spec.legacy_selection_controls {
-                        spec.toolbar_options
-                            .filter(|options| *options != crate::ToolbarOptions::EMPTY)
-                    } else {
-                        Some(crate::ToolbarOptions::for_field(spec.read_only, false))
-                    };
-                    if let Some(options) = options {
+                    if let Some(options) = editor_semantic_clipboard_options(spec) {
                         if options.copy {
                             actions.push(SemanticActionKind::Copy);
                         }
@@ -1615,6 +1635,10 @@ impl WidgetTree {
                             actions.push(SemanticActionKind::Cut);
                         }
                     }
+                }
+                if focused && selection.is_some() && self.semantic_pasteable_editor == Some(element)
+                {
+                    actions.push(SemanticActionKind::Paste);
                 }
                 (
                     Some(if spec.multiline {
@@ -4612,6 +4636,20 @@ fn absorbs_descendant_semantics(entry: &Element) -> bool {
     entry.widget.semantic_properties().merge_descendants && !keeps_explicit_child_nodes(entry)
 }
 
+fn editor_semantic_clipboard_options(
+    spec: &super::specs::TextFieldSpec,
+) -> Option<crate::ToolbarOptions> {
+    if spec.legacy_selection_controls {
+        spec.toolbar_options
+            .filter(|options| *options != crate::ToolbarOptions::EMPTY)
+    } else {
+        Some(crate::ToolbarOptions::for_field(
+            spec.read_only,
+            spec.obscure_text,
+        ))
+    }
+}
+
 pub(super) fn semantic_action_is_executable(
     kind: &WidgetKind,
     action: SemanticActionKind,
@@ -4624,7 +4662,6 @@ pub(super) fn semantic_action_is_executable(
         SemanticActionKind::Focus
         | SemanticActionKind::Custom
         | SemanticActionKind::Dismiss
-        | SemanticActionKind::Paste
         | SemanticActionKind::Expand
         | SemanticActionKind::Collapse
         | SemanticActionKind::DidGainAccessibilityFocus
@@ -4655,6 +4692,7 @@ pub(super) fn semantic_action_is_executable(
         | SemanticActionKind::SetSelection
         | SemanticActionKind::Copy
         | SemanticActionKind::Cut
+        | SemanticActionKind::Paste
         | SemanticActionKind::MoveCursorForwardByCharacter
         | SemanticActionKind::MoveCursorBackwardByCharacter
         | SemanticActionKind::MoveCursorForwardByWord

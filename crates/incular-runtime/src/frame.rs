@@ -441,6 +441,8 @@ pub struct Runtime {
     pub(crate) text_input_show_requested: bool,
     pub(crate) clipboard: Box<dyn Clipboard>,
     pending_editor_paste: Option<text_actions::PendingEditorPaste>,
+    semantic_clipboard_editor: Option<ElementId>,
+    semantic_clipboard_needs_refresh: bool,
     next_editor_paste: u64,
     pub(crate) editing_diagnostics: EditingDiagnostics,
     /// Which platform's `DefaultTextEditingShortcuts` table applies.
@@ -755,6 +757,8 @@ impl Runtime {
             clipboard: Box::new(MemoryClipboard::default()),
             pending_editor_paste: None,
             next_editor_paste: 1,
+            semantic_clipboard_editor: None,
+            semantic_clipboard_needs_refresh: true,
             editing_diagnostics: EditingDiagnostics::default(),
             text_shortcut_platform: TextShortcutPlatform::current(),
             text_target_platform: TargetPlatform::current(),
@@ -1363,6 +1367,9 @@ impl Runtime {
         self.frame_availability
             .set_enabled(lifecycle.allows_frames());
         self.update_focus_for_lifecycle(lifecycle);
+        if lifecycle == ApplicationLifecycle::Active {
+            self.invalidate_semantic_clipboard();
+        }
         for observer in &self.lifecycle_observers {
             observer(transition);
         }
@@ -2014,8 +2021,18 @@ impl Runtime {
                         )
                     }
             }
-            SemanticAction::Paste
-            | SemanticAction::Expand
+            SemanticAction::Paste => {
+                self.focused == Some(element)
+                    && self.tree.text_field_allows_semantic_paste(element)
+                    && self
+                        .tree
+                        .semantics()
+                        .node(node)
+                        .is_some_and(|node| node.actions.contains(&kind))
+                    && self
+                        .paste_text_selection(element, incular_text::SelectionChangedCause::Toolbar)
+            }
+            SemanticAction::Expand
             | SemanticAction::Collapse
             | SemanticAction::DidGainAccessibilityFocus
             | SemanticAction::DidLoseAccessibilityFocus => false,
@@ -2139,6 +2156,7 @@ impl Runtime {
     pub fn set_clipboard(&mut self, clipboard: Box<dyn Clipboard>) {
         self.pending_editor_paste = None;
         self.clipboard = clipboard;
+        self.invalidate_semantic_clipboard();
     }
     /// Returns the capabilities of the clipboard backend currently installed
     /// for this retained window.
@@ -2159,10 +2177,13 @@ impl Runtime {
         &mut self,
         transfer: DataTransfer,
     ) -> Result<ClipboardWriteReport, ClipboardError> {
-        self.clipboard.write(transfer)
+        let result = self.clipboard.write(transfer);
+        self.invalidate_semantic_clipboard();
+        result
     }
     pub fn set_clipboard_text(&mut self, text: impl Into<String>) {
         self.clipboard.set_text(text.into());
+        self.invalidate_semantic_clipboard();
     }
     /// Routes platform-owned transfer data through external drop targets. This
     /// path is intentionally independent of the local typed gesture arena.
@@ -6438,6 +6459,7 @@ impl Runtime {
         let _semantics_guard = tracing::info_span!("incular.semantics").entered();
         let semantics_span = profiling::PhaseSpan::start();
         self.sync_semantics_activation();
+        self.sync_semantic_clipboard();
         self.tree.try_update_semantics()?;
         let semantics = semantics_span.elapsed_us();
         drop(_semantics_guard);

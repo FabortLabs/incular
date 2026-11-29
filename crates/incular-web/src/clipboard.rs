@@ -101,6 +101,12 @@ impl Clipboard for PageClipboard {
         true
     }
 
+    fn can_offer_semantic_paste(&mut self) -> bool {
+        // The browser must not request clipboard permission merely to build
+        // an accessible editor. An explicit Paste performs the real read.
+        true
+    }
+
     fn uses_async_text_presence(&self) -> bool {
         true
     }

@@ -2552,6 +2552,9 @@ impl Runtime {
     ) -> bool {
         use incular_widgets::ToolbarOptions;
 
+        if self.semantic_clipboard_editor == Some(field) {
+            self.invalidate_semantic_clipboard();
+        }
         let asynchronous = self.clipboard.uses_async_text_presence();
         let query = asynchronous
             && self.tree.text_field_is_editable(field)

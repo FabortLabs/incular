@@ -1828,6 +1828,8 @@ pub struct WidgetTree {
     semantics_scratch: semantics::SemanticsScratch,
     /// Whether the semantics pass runs; see [`WidgetTree::set_semantics_enabled`].
     semantics_enabled: bool,
+    /// The focused editor whose host clipboard permits semantic Paste.
+    semantic_pasteable_editor: Option<ElementId>,
     /// Recording buffer reused by every picture repaint. A layer copies it
     /// only when the recorded picture differs from the one it retains.
     paint_scratch: DisplayList,

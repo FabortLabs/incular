@@ -663,6 +663,13 @@ pub trait Clipboard {
         complete(self.has_text());
     }
 
+    /// Whether an accessible editor may advertise Paste without an explicit
+    /// clipboard read. Asynchronous hosts must not prompt during a semantics
+    /// pass; they can opt in when the platform offers Paste optimistically.
+    fn can_offer_semantic_paste(&mut self) -> bool {
+        !self.uses_async_text_presence() && self.has_text()
+    }
+
     /// Plain-text convenience layered over [`Self::read`].
     fn get_text(&mut self) -> Option<String> {
         let transfer = self

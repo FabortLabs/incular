@@ -5401,3 +5401,5 @@ packages/flutter/test/services/restoration_bucket_test.dart	619	throws when used
 packages/flutter/test/services/restoration_test.dart	279	isReplacing	paired-match	upstream-restoration-frame-boundary.md
 packages/flutter/test/widgets/editable_text_test.dart	5968	can set text with a11y	paired-match	upstream-raw-editor-semantics.md#set-text-on-the-focused-empty-editor
 packages/flutter/test/widgets/editable_text_test.dart	5869	copying with a11y works even when toolbar is hidden	paired-match	upstream-raw-editor-semantics.md#semantic-copy-with-no-visible-toolbar
+packages/flutter/test/widgets/editable_text_test.dart	5697	are exposed	partial-match	upstream-raw-editor-semantics.md#semantic-paste-checks-availability-without-reading-before-the-action
+packages/flutter/test/widgets/editable_text_test.dart	5794	can copy/cut/paste with a11y	partial-match	upstream-raw-editor-semantics.md#semantic-paste-checks-availability-without-reading-before-the-action

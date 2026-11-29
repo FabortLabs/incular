@@ -38,3 +38,26 @@ that range. The explicit semantic callback and SetText neighbor suites
 also pass. This verifies the retained owner and clipboard transfer;
 AccessKit has no dedicated desktop clipboard action and no OS screen
 reader invocation is claimed. Paste has separate status gating.
+
+## Semantic Paste checks availability without reading before the action
+
+The pinned authored Linux probe verifies a neutral selection control
+advertises Paste only while the editor is focused, writable, and the
+clipboard status permits it. A password editor may receive a paste
+without exposing its text. A real semantic action replaces only the
+selected range and collapses the caret after the insertion. On native
+Incular the focused editor's capability is refreshed after clipboard
+writes, activation and an explicit toolbar opening. Clean frames do not
+recheck it. The browser's semantic capability is optimistic and never
+requests clipboard permission; explicit Paste uses the real asynchronous
+editor paste path. The clipboard spy confirms that an optimistic host
+does not read or check text during semantics, even on activation, and
+that dispatch reads exactly once. All 13 focused native clipboard/menu
+tests passed.
+
+Pinned originals :5697 and :5794 ran, but they use a legacy subclass
+with arbitrary `canCopy`, `canCut`, `canPaste`, and `handle*` overrides,
+including callbacks when a selection is collapsed. The neutral Rust
+control matches the supported state-gated actions and clipboard transfer,
+not that subclass interface or its callback counters. These original
+cases remain partial.

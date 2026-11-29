@@ -93,6 +93,7 @@ impl WidgetTree {
             follower_link_geometry_stamp: None,
             semantics_scratch: Default::default(),
             semantics_enabled: true,
+            semantic_pasteable_editor: None,
             paint_scratch: DisplayList::new(),
             proxy_repaint_regions: FastHashSet::default(),
             compositor_scratch: Vec::new(),
