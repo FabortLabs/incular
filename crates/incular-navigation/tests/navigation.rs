@@ -1739,6 +1739,7 @@ fn keyed_reorder_retires_only_the_replaced_child_outside_borrows() {
                 key: Some(key.clone()),
                 presentation: RoutePresentation::page(),
                 transition: RouteTransition::None,
+                request_focus: None,
             },
         ])
         .unwrap();
@@ -1757,6 +1758,7 @@ fn keyed_reorder_retires_only_the_replaced_child_outside_borrows() {
                 key: Some(key),
                 presentation: RoutePresentation::page(),
                 transition: RouteTransition::None,
+                request_focus: None,
             },
             Page::new("placeholder", page()).key(PageKey::new("other").unwrap()),
         ])
@@ -2001,6 +2003,7 @@ fn non_top_child_replacement_retires_outside_borrows() {
                 key: Some(low),
                 presentation: RoutePresentation::page(),
                 transition: RouteTransition::None,
+                request_focus: None,
             },
             Page::new("top", page()).key(top),
         ])
