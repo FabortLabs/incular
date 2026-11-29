@@ -388,3 +388,82 @@ fn verify_pop_until_result(has_local_history: bool) {
     }
     let _ = navigator.remove_route(root);
 }
+
+#[test]
+fn disposing_a_route_child_removes_its_local_history_only_if_registered() {
+    use incular_navigation::{LocalHistoryEntry, ModalRoute};
+    use incular_widgets::Builder;
+    use std::cell::Cell;
+    for registered in [false, true] {
+        let child_live = Rc::new(Cell::new(true));
+        let revision = Rc::new(Cell::new(0));
+        let callbacks = Rc::new(Cell::new(0));
+        let disposal_result = Rc::new(Cell::new(None));
+        let captured_route = Rc::new(RefCell::new(None::<ModalRoute>));
+        let entry = LocalHistoryEntry::new({
+            let callbacks = callbacks.clone();
+            move || callbacks.set(callbacks.get() + 1)
+        });
+        let child = Widget::from(Builder::new({
+            let captured_route = captured_route.clone();
+            move |context| {
+                *captured_route.borrow_mut() = ModalRoute::of(context);
+                SizedBox::square(20.).into()
+            }
+        }))
+        .observe_retained_mount({
+            let entry = entry.clone();
+            let disposal_result = disposal_result.clone();
+            move |mounted| {
+                if !mounted {
+                    disposal_result.set(Some(entry.remove()));
+                }
+            }
+        })
+        .with_key(Key::from("temporarily mounted child"));
+        let route = Route::new(
+            "/",
+            Widget::stateful_builder(revision.clone(), {
+                let child_live = child_live.clone();
+                move |_| {
+                    if child_live.get() {
+                        child.clone()
+                    } else {
+                        Widget::from(SizedBox::square(30.)).with_key(Key::from("replacement"))
+                    }
+                }
+            }),
+        );
+
+        let navigator = Navigator::new();
+        let root = navigator.push(route);
+        let mut host = Host::new(&navigator);
+        host.frame();
+        let route = captured_route
+            .borrow_mut()
+            .take()
+            .expect("mounted child finds its route");
+        assert!(route.is_current());
+        if registered {
+            assert!(route.add_local_history_entry(entry.clone()));
+        }
+        host.frame();
+        assert_eq!(route.will_handle_pop_internally(), registered);
+        child_live.set(false);
+        revision.set(1);
+        host.frame();
+        host.frame();
+        assert!(
+            host.runtime
+                .tree()
+                .element_with_key(&Key::from("replacement"))
+                .is_some()
+        );
+        assert_eq!(disposal_result.get(), Some(registered));
+        assert_eq!(callbacks.get(), usize::from(registered));
+        assert!(!entry.is_attached());
+        assert!(route.is_current() && !route.can_pop());
+        let _ = captured_route.borrow_mut().take();
+        let _ = navigator.remove_route(root);
+    }
+}

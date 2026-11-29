@@ -87,3 +87,14 @@ state in the saved stack, restores the same destination in a fresh
 navigator, and proves that retrying with the retired ID does not run
 the route builder. All 99 focused native navigation checks and five
 mounted tests passed.
+
+## Child disposal and local history
+
+Both unchanged `widgets/routes_test.dart` originals :2017 and :2034
+passed. A mounted retained child acquires its real ModalRoute and
+either registers or leaves unregistered a local history entry. Replacing
+only the child invokes its actual unmount hook, which removes the
+entry while the route remains mounted. The registered callback fires
+once; the unregistered call is a no-op. Both runs finish subsequent
+frames without a layout or navigator borrow error. All six mounted
+checks passed.

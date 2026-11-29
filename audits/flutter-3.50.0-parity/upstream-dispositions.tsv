@@ -5290,3 +5290,5 @@ packages/flutter/test/widgets/navigator_test.dart	2042	push route and remove unt
 packages/flutter/test/widgets/navigator_test.dart	1378	popUntilWithResult return value to the last popped route	paired-match	upstream-navigator-route-results.md#pop-until-with-a-value
 packages/flutter/test/widgets/navigator_test.dart	1449	popUntilWithResult returns value to the last popped route when destination route has local history entries	paired-match	upstream-navigator-route-results.md#destination-local-history
 packages/flutter/test/widgets/navigator_test.dart	1950	restorable replace route by an other whose value is awaited	paired-match	upstream-navigator-route-results.md#restorable-replacement
+packages/flutter/test/widgets/routes_test.dart	2017	child with local history can be disposed	paired-match	upstream-navigator-route-results.md#child-disposal-and-local-history
+packages/flutter/test/widgets/routes_test.dart	2034	child with no local history can be disposed	paired-match	upstream-navigator-route-results.md#child-disposal-and-local-history
