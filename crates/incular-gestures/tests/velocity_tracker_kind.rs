@@ -66,3 +66,59 @@ fn macos_tracker_uses_its_own_weights() {
         (release_velocity(Some(VelocityTrackerKind::MacOsScrollViewFling)) - 2050.).abs() < 0.5
     );
 }
+
+#[test]
+fn correlated_trackpad_contacts_use_the_selected_fling_tracker() {
+    for (kind, expected) in [
+        (VelocityTrackerKind::IosScrollViewFling, 1450.),
+        (VelocityTrackerKind::MacOsScrollViewFling, 2050.),
+    ] {
+        let velocity = Rc::new(Cell::new(f32::NAN));
+        let mut recognizer = TrackpadDragRecognizer::new(
+            TrackpadDragAxis::Horizontal,
+            DragCallbacks {
+                on_end: Some({
+                    let velocity = velocity.clone();
+                    Rc::new(move |details: DragEndDetails| {
+                        velocity.set(details.velocity.pixels_per_second.x);
+                    })
+                }),
+                ..DragCallbacks::default()
+            },
+        );
+        recognizer.set_velocity_tracker(kind);
+        let base = Instant::now();
+        for (millis, phase) in [
+            (0, PointerPanZoomPhase::Start),
+            (10, trackpad_x(10.)),
+            (20, trackpad_x(30.)),
+            (30, trackpad_x(60.)),
+            (30, PointerPanZoomPhase::End),
+        ] {
+            recognizer.observe(PointerPanZoomEvent {
+                device: 1,
+                pointer: 3,
+                position: Offset::ZERO,
+                time: base + Duration::from_millis(millis),
+                phase,
+                synthesized: false,
+            });
+            if phase == PointerPanZoomPhase::Start {
+                recognizer.accept();
+            }
+        }
+        assert!(
+            (velocity.get() - expected).abs() < 0.5,
+            "{kind:?}: {}",
+            velocity.get()
+        );
+    }
+}
+
+fn trackpad_x(x: f32) -> PointerPanZoomPhase {
+    PointerPanZoomPhase::Update {
+        pan: Offset::new(x, 0.),
+        scale: 1.,
+        rotation: 0.,
+    }
+}

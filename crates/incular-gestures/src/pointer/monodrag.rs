@@ -65,6 +65,7 @@ pub struct MonodragGestureRecognizer {
     boundary: Option<Box<DragBoundaryFrame<Stream>>>,
     observed: Option<Stream>,
     wants_acceptance: bool,
+    velocity_tracker: VelocityTrackerKind,
     on_down: Option<Rc<dyn Fn(DragDownDetails)>>,
     on_cancel: Option<Rc<dyn Fn()>>,
 }
@@ -112,6 +113,7 @@ impl MonodragGestureRecognizer {
             boundary: None,
             observed: None,
             wants_acceptance: false,
+            velocity_tracker: VelocityTrackerKind::default(),
             on_down: None,
             on_cancel: None,
         }
@@ -169,7 +171,7 @@ impl MonodragGestureRecognizer {
     /// Uses the active scroll behavior's velocity tracker.
     #[doc(hidden)]
     pub fn set_velocity_tracker(&mut self, tracker: crate::VelocityTrackerKind) {
-        self.recognizer.set_velocity_tracker(tracker);
+        self.velocity_tracker = tracker;
     }
 
     /// Uses the scroll position's minimum distance and velocity policy.
@@ -260,7 +262,7 @@ impl MonodragGestureRecognizer {
             return false;
         }
         let inner = &mut self.recognizer;
-        let mut velocity = VelocityTracker::default();
+        let mut velocity = VelocityTracker::new(self.velocity_tracker);
         if !synthesized {
             let sample = if stream.absolute {
                 motion
