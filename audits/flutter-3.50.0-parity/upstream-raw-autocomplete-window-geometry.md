@@ -61,3 +61,21 @@ bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/autoco
 cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_raw_autocomplete_geometry --test flutter350_raw_autocomplete_async -- --test-threads=1
 ```
+
+## Physical option taps, viewport edges, and split anchors
+
+All eight variants of four pinned registrations passed unchanged on the
+Flutter Linux tester. All 23 native geometry tests passed with the command
+above (only the geometry target was needed for this set).
+
+| Original | Native behavior matched |
+| --- | --- |
+| :268, tap to select | Under up, down and most-space, an actual mouse press and release focuses the mounted editor and supplies all 14 choices. A physical tap on the third visible option closes the popup and writes `chameleon` into the editor's controller. The native test does not call the selection callback directly. |
+| :348, not enough room | After typing the equivalent controller query `go`, the native popup has three rows below or above the field where space permits. Pointing out of the viewport instead preserves one 48px row at the corresponding screen edge, overlapping the 24px field. Moving the same mounted field from bottom to top rechecks both cases, including most-space flipping naturally, with 32px horizontal insets. |
+| :1061, split field down | An independently mounted editor acquires its shared focus, opening the popup at the lower-left edge of its full-width, zero-height autocomplete anchor. |
+| :1101, split field up | In an end-aligned column with the anchor before the editor, the popup ends at the upper-left edge of that zero-height anchor. |
+
+The geometry comparison uses fixed-size native fixtures, not equal text
+metrics. The split-field fixture uses the public native split-field API,
+which also takes an explicit submit controller; the assertion concerns
+the no-builder anchor, not implicit callback lookup.

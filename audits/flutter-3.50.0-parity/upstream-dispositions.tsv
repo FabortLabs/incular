@@ -5957,3 +5957,7 @@ packages/flutter/test/widgets/autocomplete_test.dart	3233	optionsBuilder does no
 packages/flutter/test/widgets/autocomplete_test.dart	3308	Autocomplete Semantics announcement	paired-match	upstream-raw-autocomplete-announcements.md
 packages/flutter/test/widgets/autocomplete_test.dart	3384	Autocomplete reports error when SemanticsService.sendAnnouncement fails	paired-match	upstream-raw-autocomplete-announcements.md
 packages/flutter/test/widgets/autocomplete_test.dart	3493	Autocomplete Semantics announce in multi-view	paired-match	upstream-raw-autocomplete-announcements.md
+packages/flutter/test/widgets/autocomplete_test.dart	268	'tapping on an option selects it ($openDirection)'	paired-match	upstream-raw-autocomplete-window-geometry.md#physical-option-taps-viewport-edges-and-split-anchors
+packages/flutter/test/widgets/autocomplete_test.dart	348	'when not enough room for options, options cover field ($openDirection)'	paired-match	upstream-raw-autocomplete-window-geometry.md#physical-option-taps-viewport-edges-and-split-anchors
+packages/flutter/test/widgets/autocomplete_test.dart	1061	down	paired-match	upstream-raw-autocomplete-window-geometry.md#physical-option-taps-viewport-edges-and-split-anchors
+packages/flutter/test/widgets/autocomplete_test.dart	1101	up	paired-match	upstream-raw-autocomplete-window-geometry.md#physical-option-taps-viewport-edges-and-split-anchors

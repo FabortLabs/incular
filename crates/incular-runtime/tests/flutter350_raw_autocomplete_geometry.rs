@@ -56,8 +56,8 @@ fn rect(runtime: &Runtime, key: &str) -> Rect {
     tree.element_bounds(element).unwrap()
 }
 
-fn tap_field(runtime: &mut Runtime) {
-    let bounds = rect(runtime, "field");
+fn tap_key(runtime: &mut Runtime, key: &str) {
+    let bounds = rect(runtime, key);
     let position = bounds.origin + Offset::new(bounds.size.width / 2., bounds.size.height / 2.);
     for phase in [PointerPhase::Down, PointerPhase::Up] {
         let _ = runtime.handle_input(InputEvent::PointerWithMetadata {
@@ -75,6 +75,10 @@ fn tap_field(runtime: &mut Runtime) {
             sample: Default::default(),
         });
     }
+}
+
+fn tap_field(runtime: &mut Runtime) {
+    tap_key(runtime, "field");
 }
 
 fn bottom(rect: Rect) -> Offset {
@@ -877,4 +881,228 @@ fn downward_options_follow_a_moved_field_on_the_first_requested_frame() {
     );
     assert_eq!(runtime.focused_element(), focus);
     assert_eq!(controller.text(), "ele");
+}
+
+#[test]
+fn tapping_the_third_mounted_option_selects_it_for_every_open_direction() {
+    use incular_widgets::GestureDetector;
+    use std::cell::RefCell;
+
+    let size = Size::new(800., 600.);
+    for direction in OPEN_DIRECTIONS {
+        let controller = Rc::new(RefCell::new(None));
+        let supplied_count = Rc::new(Cell::new(0));
+        let menu = raw(Some(direction), SCREEN_OPTIONS, |_| unreachable!())
+            .field_view_builder({
+                let controller = controller.clone();
+                move |_, editing, focus, _| {
+                    controller.replace(Some(editing.clone()));
+                    Widget::from(
+                        EditableText::new(editing.clone())
+                            .focus_node(focus.clone())
+                            .text_direction(TextDirection::Ltr)
+                            .size(Size::new(800., 24.)),
+                    )
+                    .with_key("field")
+                }
+            })
+            .options_view_builder({
+                let supplied_count = supplied_count.clone();
+                move |_, select, values| {
+                    supplied_count.set(values.len());
+                    let values = values.to_vec();
+                    Widget::from(
+                        ListView::builder(values.len(), move |index| {
+                            let option = values[index];
+                            let select = select.clone();
+                            Widget::from(
+                                GestureDetector::new(Text::new(option))
+                                    .on_tap(move || select(option)),
+                            )
+                            .with_key(option)
+                        })
+                        .padding(EdgeInsets::all(8.))
+                        .item_extent(48.),
+                    )
+                    .with_key("options")
+                }
+            });
+        let mut runtime = app(
+            Column::new([
+                Widget::from(SizedBox::new().height(200.)),
+                Widget::from(menu),
+            ]),
+            size,
+        );
+        assert!(runtime.tree().element_with_key(&"options".into()).is_none());
+        tap_field(&mut runtime);
+        frame(&mut runtime, size);
+        assert_eq!(supplied_count.get(), SCREEN_OPTIONS.len());
+        assert!(rect(&runtime, "chameleon").intersects(rect(&runtime, "options")));
+        tap_key(&mut runtime, "chameleon");
+        frame(&mut runtime, size);
+        assert!(
+            runtime.tree().element_with_key(&"options".into()).is_none(),
+            "{direction:?}"
+        );
+        assert_eq!(
+            controller.borrow().as_ref().unwrap().text(),
+            "chameleon",
+            "{direction:?}"
+        );
+    }
+}
+
+#[test]
+fn a_clamped_popup_overlaps_the_field_only_when_its_direction_cannot_fit_a_row() {
+    use incular_widgets::Padding;
+    use std::cell::RefCell;
+
+    let size = Size::new(800., 600.);
+    for direction in OPEN_DIRECTIONS {
+        let at_bottom = Rc::new(Cell::new(0));
+        let controller = Rc::new(RefCell::new(None));
+        let scene = Widget::stateful_builder(at_bottom.clone(), {
+            let at_bottom = at_bottom.clone();
+            let controller = controller.clone();
+            move |_| {
+                let menu = raw(Some(direction), SCREEN_OPTIONS, |options| {
+                    let options = options.to_vec();
+                    Widget::from(
+                        ListView::builder(options.len(), move |index| {
+                            Widget::from(Text::new(options[index])).with_key(index as u64)
+                        })
+                        .padding(EdgeInsets::ZERO)
+                        .item_extent(48.)
+                        .shrink_wrap(true),
+                    )
+                })
+                .options_builder(|value| {
+                    SCREEN_OPTIONS
+                        .iter()
+                        .copied()
+                        .filter(|option| option.contains(&value.text.to_lowercase()))
+                        .collect()
+                })
+                .field_view_builder({
+                    let controller = controller.clone();
+                    move |_, editing, focus, _| {
+                        controller.replace(Some(editing.clone()));
+                        Widget::from(
+                            SizedBox::new().width(f32::INFINITY).height(24.).child(
+                                EditableText::new(editing.clone())
+                                    .focus_node(focus.clone())
+                                    .text_direction(TextDirection::Ltr),
+                            ),
+                        )
+                        .with_key("field")
+                    }
+                });
+                Padding::symmetric(
+                    32.,
+                    0.,
+                    Align::new(
+                        if at_bottom.get() == 0 {
+                            Alignment::BOTTOM_CENTER
+                        } else {
+                            Alignment::TOP_CENTER
+                        },
+                        menu,
+                    ),
+                )
+                .into()
+            }
+        });
+        let mut runtime = app(scene, size);
+        assert!(runtime.tree().element_with_key(&"options".into()).is_none());
+        let field_id = runtime.tree().element_with_key(&"field".into()).unwrap();
+        tap_field(&mut runtime);
+        frame(&mut runtime, size);
+        controller.borrow().as_ref().unwrap().set_text("go");
+        frame(&mut runtime, size);
+        if direction == OptionsViewOpenDirection::Down {
+            assert_eq!(rect(&runtime, "options"), source_rect(32., 552., 736., 48.));
+            assert_eq!(visible_choice_count(&runtime), 1);
+        } else {
+            assert_eq!(
+                rect(&runtime, "options"),
+                source_rect(32., 432., 736., 144.)
+            );
+            assert_eq!(visible_choice_count(&runtime), 3);
+        }
+
+        at_bottom.set(1);
+        frame(&mut runtime, size);
+        assert_eq!(
+            runtime.tree().element_with_key(&"field".into()),
+            Some(field_id)
+        );
+        if direction == OptionsViewOpenDirection::Up {
+            assert_eq!(rect(&runtime, "options"), source_rect(32., 0., 736., 48.));
+            assert_eq!(visible_choice_count(&runtime), 1);
+        } else {
+            assert_eq!(rect(&runtime, "options"), source_rect(32., 24., 736., 144.));
+            assert_eq!(visible_choice_count(&runtime), 3);
+        }
+    }
+}
+
+fn verify_split_field_popup_edge(direction: OptionsViewOpenDirection) {
+    use incular_config::MainAxisAlignment;
+    use incular_text::TextEditingController;
+    use incular_widgets::{AutocompleteSubmitController, FocusNode};
+
+    let size = Size::new(800., 600.);
+    let editing = TextEditingController::new();
+    let focus = FocusNode::new();
+    let autocomplete = Widget::from(
+        RawAutocomplete::new(["a"], |item| (*item).to_owned())
+            .split_field(
+                editing.clone(),
+                focus.clone(),
+                AutocompleteSubmitController::new(),
+            )
+            .options_view_open_direction(direction)
+            .options_view_builder(|_, _, _| Widget::from(Text::new("a")).with_key("option")),
+    )
+    .with_key("anchor");
+    let field = Widget::from(
+        EditableText::new(editing)
+            .focus_node(focus.clone())
+            .text_direction(TextDirection::Ltr)
+            .size(Size::new(800., 24.)),
+    )
+    .with_key("field");
+    let up = direction == OptionsViewOpenDirection::Up;
+    let column = if up {
+        Column::new([autocomplete, field]).main_axis_alignment(MainAxisAlignment::End)
+    } else {
+        Column::new([field, autocomplete])
+    };
+    let mut runtime = app(column, size);
+    assert!(runtime.tree().element_with_key(&"option".into()).is_none());
+    focus.request_focus();
+    frame(&mut runtime, size);
+    assert!(focus.has_focus());
+    let anchor = rect(&runtime, "anchor");
+    assert_eq!(anchor.size, Size::new(800., 0.));
+    let field = rect(&runtime, "field");
+    let option = rect(&runtime, "option");
+    if up {
+        assert_eq!(anchor.origin, field.origin);
+        assert_eq!(bottom(option), anchor.origin);
+    } else {
+        assert_eq!(anchor.origin, bottom(field));
+        assert_eq!(option.origin, bottom(anchor));
+    }
+}
+
+#[test]
+fn a_split_field_popup_starts_at_the_empty_anchors_lower_edge_when_opening_down() {
+    verify_split_field_popup_edge(OptionsViewOpenDirection::Down);
+}
+
+#[test]
+fn a_split_field_popup_ends_at_the_empty_anchors_upper_edge_when_opening_up() {
+    verify_split_field_popup_edge(OptionsViewOpenDirection::Up);
 }
