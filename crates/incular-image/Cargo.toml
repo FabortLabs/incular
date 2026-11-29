@@ -33,6 +33,9 @@ incular-core = { workspace = true }
 lru = { workspace = true }
 thiserror = { workspace = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { version = "1.53", default-features = false, features = ["sync"] }
+
 [dev-dependencies]
 image = { workspace = true }
 

@@ -33,7 +33,7 @@ pub use listener::{
     ImageStreamSubscription,
 };
 pub use network_image::{
-    MAX_NETWORK_IMAGE_ENCODED_BYTES, NetworkImageHttpClient, NetworkImageRequest,
+    MAX_NETWORK_IMAGE_ENCODED_BYTES, NetworkImageHttpClient, NetworkImageJob, NetworkImageRequest,
     NetworkImageResponse,
 };
 pub use playback::{

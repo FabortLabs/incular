@@ -1,12 +1,31 @@
 //! Transport-neutral reading and decoding for HTTP image responses.
 
 use std::collections::BTreeMap;
+#[cfg(not(target_arch = "wasm32"))]
+use std::{future::poll_fn, sync::Arc, task::Poll};
 
+#[cfg(not(target_arch = "wasm32"))]
+use incular_animation::scheduler::{Priority, schedule_async_task};
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ImageStream;
 use crate::{ImageChunkEvent, ImageError, ImageHandle, ImageSource, finite_positive_or_one};
 
 /// Maximum encoded response body accumulated for an image. Decoded output
 /// also passes the image decoder's independent allocation checks.
 pub const MAX_NETWORK_IMAGE_ENCODED_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Blocking HTTP work submitted to the application's background executor.
+pub type NetworkImageJob = Box<dyn FnOnce() + Send>;
+
+#[cfg(not(target_arch = "wasm32"))]
+const PROGRESS_BATCH: usize = 16;
+
+#[cfg(not(target_arch = "wasm32"))]
+enum Delivery {
+    Progress(ImageChunkEvent),
+    Finished(Result<ImageHandle, ImageError>),
+}
 
 /// An image request's resolved URI, optional headers and decoded pixel scale.
 /// Header order does not affect request identity; absent and explicitly empty
@@ -76,6 +95,99 @@ impl NetworkImageRequest {
         client: &dyn NetworkImageHttpClient,
         mut progress: impl FnMut(ImageChunkEvent),
     ) -> Result<ImageHandle, ImageError> {
+        self.load_events(client, |event| {
+            progress(event);
+            Ok(())
+        })
+    }
+
+    /// Starts a request on the caller-selected background executor and
+    /// publishes ordered byte events and the terminal result on this UI
+    /// thread. The executor must not run the job inline. Use an executor
+    /// that remains active while this UI thread is pumping scheduled tasks.
+    /// Requests started here are not cached.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn resolve_on(
+        &self,
+        client: Arc<dyn NetworkImageHttpClient>,
+        submit: impl FnOnce(NetworkImageJob) -> Result<(), ImageError>,
+    ) -> ImageStream {
+        let owner = std::thread::current().id();
+        let (stream, completion) = ImageStream::loading();
+        let stream = stream.with_debug_label(self.uri.as_str());
+        // Backpressure bounds the number of pending progress packets
+        // without dropping or merging HTTP body events.
+        let (send, mut receive) = tokio::sync::mpsc::channel(PROGRESS_BATCH);
+        drop(schedule_async_task(
+            move || async move {
+                let mut progress_count = 0;
+                while let Some(event) = receive.recv().await {
+                    match event {
+                        Delivery::Progress(event) => {
+                            completion.report_chunk(event);
+                            progress_count += 1;
+                            if progress_count == PROGRESS_BATCH {
+                                progress_count = 0;
+                                // Even a fast worker must yield the UI after
+                                // one batch, rather than consuming a whole
+                                // response's tiny packets in one task poll.
+                                let mut first_poll = true;
+                                poll_fn(|cx| {
+                                    if std::mem::take(&mut first_poll) {
+                                        cx.waker().wake_by_ref();
+                                        Poll::Pending
+                                    } else {
+                                        Poll::Ready(())
+                                    }
+                                })
+                                .await;
+                            }
+                        }
+                        Delivery::Finished(result) => {
+                            match result {
+                                Ok(image) => completion.complete(image),
+                                Err(error) => completion.fail(error),
+                            };
+                            return;
+                        }
+                    }
+                }
+                completion.fail(ImageError::Io(
+                    "network image executor stopped before delivering a response".into(),
+                ));
+            },
+            Priority::ANIMATION,
+        ));
+        let request = self.clone();
+        let worker = send.clone();
+        let job = Box::new(move || {
+            if std::thread::current().id() == owner {
+                // An inline executor cannot await consumer capacity while
+                // on the very thread that owns the consumer.
+                let _ = worker.try_send(Delivery::Finished(Err(ImageError::Io(
+                    "network image executor must run on a background thread".into(),
+                ))));
+                return;
+            }
+            let result = request.load_events(client.as_ref(), |event| {
+                worker
+                    .blocking_send(Delivery::Progress(event))
+                    .map_err(|_| ImageError::Io("network image progress consumer stopped".into()))
+            });
+            let _ = worker.blocking_send(Delivery::Finished(result));
+        });
+        if let Err(error) = submit(job) {
+            let _ = send.try_send(Delivery::Finished(Err(error)));
+        }
+        stream
+    }
+
+    fn load_events(
+        &self,
+        client: &dyn NetworkImageHttpClient,
+        mut progress: impl FnMut(ImageChunkEvent) -> Result<(), ImageError>,
+    ) -> Result<ImageHandle, ImageError> {
         let NetworkImageResponse {
             status,
             expected_bytes,
@@ -116,7 +228,7 @@ impl NetworkImageRequest {
                     .map_err(|_| ImageError::NetworkBodyAllocation { bytes: grown })?;
             }
             bytes.extend_from_slice(&chunk);
-            progress(ImageChunkEvent::new(received, expected_bytes));
+            progress(ImageChunkEvent::new(received, expected_bytes))?;
         }
         if bytes.is_empty() {
             return Err(ImageError::EmptyNetworkImage {
