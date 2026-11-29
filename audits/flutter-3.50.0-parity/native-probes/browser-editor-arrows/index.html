@@ -41,7 +41,7 @@
     const mismatches = [];
     for (const platform of ["linux", "macOS", "windows"]) {
       for (const [line, key, text, interactive, full, expected] of cases) {
-        probe = new EditorArrowProbe(platform, text, interactive, 10);
+        probe = new EditorArrowProbe(platform, text, interactive, 10, 5, false);
         surface.focus();
         keyError = null;
         const init = {
@@ -73,7 +73,7 @@
       [2912, "End", false],
       ["disabled", "ArrowLeft", true, false, "0:0"],
     ]) {
-      probe = new EditorArrowProbe("linux", composingText, interactive, 12);
+      probe = new EditorArrowProbe("linux", composingText, interactive, 12, 5, false);
       probe.start_composing();
       surface.focus();
       keyError = null;
@@ -86,6 +86,48 @@
       if (keyError || actual !== expected || probe.text() !== composingText
         || !probe.focused() || !probe.composing_unchanged() || document.activeElement !== surface) {
         mismatches.push(`${description}, expected selection ${expected} and composition 0:3: ${keyError ?? "state mismatch"}`);
+      }
+      probe.free();
+    }
+    const longText = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. ";
+    const close = (actual, expected) => Math.abs(actual - expected) < 0.002;
+    for (const [line, key, shiftKey, end] of [
+      [2227, "PageUp", false, true],
+      [2256, "PageUp", true, true],
+      [2283, "PageDown", false, false],
+      [2314, "PageDown", true, false],
+      [2341, "End", false, false],
+      [2369, "End", true, false],
+      [2399, "Home", false, true],
+      [2427, "Home", true, true],
+    ]) {
+      const initialCaret = end ? longText.length : 0;
+      probe = new EditorArrowProbe("macOS", longText, true, 12, initialCaret, true);
+      surface.focus();
+      keyError = null;
+      const [initialOffset, maximum, viewport] = probe.scroll_metrics();
+      for (const type of ["keydown", "keyup"]) {
+        surface.dispatchEvent(new KeyboardEvent(type, { key, code: key, shiftKey }));
+      }
+      const [offset] = probe.scroll_metrics();
+      const actual = probe.offsets();
+      const expectedSelection = line === 2256 ? `${longText.length}:232`
+        : line === 2314 ? "0:238" : shiftKey
+          ? (end ? `${longText.length}:0` : `0:${longText.length}`)
+          : `${initialCaret}:${initialCaret}`;
+      const expectedOffset = key === "Home" ? 0 : key === "End" ? maximum
+        : initialOffset + (key === "PageUp" ? -0.8 : 0.8) * viewport;
+      const matchesScroll = line === 2256 ? offset < initialOffset
+        : line === 2314 ? offset > initialOffset : close(offset, expectedOffset);
+      const description = `macOS :${line} ${key} → ${actual}, scroll ${offset}`;
+      observations.push(description);
+      if (keyError || !close(viewport, 200)
+        || !close(initialOffset, end ? maximum : 0)
+        || maximum < 0.8 * viewport
+        || !matchesScroll || actual !== expectedSelection
+        || probe.text() !== longText || !probe.focused() || document.activeElement !== surface) {
+        mismatches.push(`${description}, expected ${expectedSelection} at scroll ${expectedOffset}`
+          + `, initial ${initialOffset}, maximum ${maximum}, viewport ${viewport}: ${keyError ?? "state mismatch"}`);
       }
       probe.free();
     }

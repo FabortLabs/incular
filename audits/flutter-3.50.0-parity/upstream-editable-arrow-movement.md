@@ -100,3 +100,23 @@ probe matches that input and has a separate true Right Arrow control.
 An additional disabled-selection control shows that the guard does not
 block permitted caret collapse in that mode. All 38 Wasm observations
 (30 adjacent and eight composing) passed with the same focused editor.
+
+## Browser paging and document edges on macOS
+
+The eight original Chromium cases at
+`widgets/editable_text_shortcuts_test.dart:2227,2256,2283,2314,2341,2369,2399,2427`
+pass with the macOS shortcut map. The Incular browser probe uses
+the original 464-character text, the SDK's fixed-metric fixture font
+at 12 px, a 201 × 200 viewport, and an attached scroll controller.
+The mounted maximum offset is 208 px.
+
+- Plain Page Up and Page Down move exactly 160 px (80% of the viewport);
+  selection stays at 464 or 0.
+- Shift+Page Up preserves the base at 464 and moves the extent to 232;
+  Shift+Page Down preserves the base at 0 and moves the extent to 238.
+  The viewport moves in the same direction, to 192 and 16 px respectively.
+- Plain Home and End move to the absolute scroll edges without moving the
+  caret. Holding Shift also selects to the corresponding document edge.
+
+All 46 focused Wasm browser observations passed, including the 38
+adjacent arrow and composition checks. No production code changed.

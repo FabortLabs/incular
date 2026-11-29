@@ -36,6 +36,7 @@ for path in sorted(paths):
 PY
 )
 (( ${#artifacts[@]} >= 12 ))
+INCULAR_FLUTTER_AHEM_PATH="${INCULAR_FLUTTER_AHEM_PATH:-$root/.tmp/flutter/packages/flutter_tools/static/Ahem.ttf}" \
 CARGO_MANIFEST_DIR="$here" CARGO_PKG_NAME=browser_editor_arrows_probe CARGO_PKG_VERSION=0.1.0 \
   rustc --edition 2024 --crate-type cdylib --target wasm32-unknown-unknown \
   -C debuginfo=0 -C opt-level=1 "${artifacts[@]}" "$here/probe.rs" -o "$scratch/raw.wasm"
