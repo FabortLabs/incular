@@ -410,9 +410,9 @@ fn toggling_one_portal_twice_keeps_the_siblings_semantics_attached() {
 
 #[test]
 fn a_kept_alive_offscreen_portal_loses_only_its_anchor_semantics_and_paint() {
-    use incular_widgets::OverlayPortalController;
     use incular_rendering::PaintCommand;
     use incular_text::TextStyle;
+    use incular_widgets::OverlayPortalController;
     use incular_widgets::internal::Key;
     use incular_widgets::{
         GlobalKey, KeepAlive, ListView, OverlayHost, Positioned, ScrollController, Semantics,
@@ -510,10 +510,15 @@ fn a_kept_alive_offscreen_portal_loses_only_its_anchor_semantics_and_paint() {
     assert!(semantics(&host, "A") && semantics(&host, "B"));
     let painted = host.runtime.tree_mut().paint();
     assert_eq!(
-        painted.commands().iter().filter(|command| {
-            matches!(command, PaintCommand::GlyphRun { color, .. } if *color == b)
-        }).count(),
-        1, "reattachment paints the popup only once"
+        painted
+            .commands()
+            .iter()
+            .filter(|command| {
+                matches!(command, PaintCommand::GlyphRun { color, .. } if *color == b)
+            })
+            .count(),
+        1,
+        "reattachment paints the popup only once"
     );
     visibility.hide();
     host.frame();
@@ -566,4 +571,210 @@ fn a_cache_only_anchor_and_its_popup_keep_their_own_semantic_extents() {
         Rect::from_origin_size(Offset::ZERO, Size::new(10., 10.))
     );
     assert!(!b.state.hidden);
+}
+
+#[test]
+fn a_portal_built_during_layout_opens_on_its_first_frame() {
+    use incular_widgets::{LayoutBuilder, OverlayHost, OverlayPortalController};
+
+    let controller = OverlayPortalController::new();
+    controller.show();
+    let layout = LayoutBuilder::new(move |_, constraints| {
+        assert_eq!(constraints.max_width(), 800.);
+        portal(SizedBox::square(10.))
+            .controller(controller.clone())
+            .overlay_child(Widget::box_(Size::new(15., 15.), Color::WHITE).with_key("layout popup"))
+            .into()
+    });
+    let host = Host::mount(OverlayHost::new(layout).into());
+    assert_eq!(host.runtime.transient_surfaces().len(), 1);
+    let tree = host.runtime.tree();
+    let popup = tree.element_with_key(&"layout popup".into()).unwrap();
+    assert_eq!(
+        tree.element_bounds(popup).unwrap().size,
+        Size::new(15., 15.)
+    );
+}
+
+fn insert_nested_portal_from_layout(with_positioned_parent: bool) {
+    use incular_widgets::{LayoutBuilder, OverlayHost, OverlayPortalController, Positioned, Stack};
+
+    let outer = OverlayPortalController::new();
+    let inner = OverlayPortalController::new();
+    if !with_positioned_parent {
+        outer.show();
+        inner.show();
+    }
+    let show_child = Rc::new(Cell::new(false));
+    let revision = Rc::new(Cell::new(0));
+    let root = Widget::stateful_builder(revision.clone(), {
+        let (outer, inner, show_child) = (outer.clone(), inner.clone(), show_child.clone());
+        move |_| {
+            let child: Widget = if show_child.get() {
+                LayoutBuilder::new({
+                    let inner = inner.clone();
+                    move |_, _| {
+                        portal(SizedBox::square(10.))
+                            .controller(inner.clone())
+                            .overlay_child(
+                                Widget::box_(Size::new(12., 12.), Color::WHITE)
+                                    .with_key("inner popup"),
+                            )
+                            .into()
+                    }
+                })
+                .into()
+            } else {
+                SizedBox::shrink().into()
+            };
+            let parent = portal(child).controller(outer.clone()).overlay_child(
+                Widget::box_(Size::new(15., 15.), Color::WHITE).with_key("outer popup"),
+            );
+            let body: Widget = if with_positioned_parent {
+                Stack::new([Positioned::new(parent).left(0.).top(0.)]).into()
+            } else {
+                parent.into()
+            };
+            OverlayHost::new(body).into()
+        }
+    });
+    let mut host = Host::mount(root);
+    assert_eq!(
+        host.runtime.transient_surfaces().len(),
+        usize::from(!with_positioned_parent)
+    );
+    if with_positioned_parent {
+        outer.show();
+        inner.show();
+    }
+    show_child.set(true);
+    revision.set(1);
+    host.frame();
+    assert_eq!(host.runtime.transient_surfaces().len(), 2);
+    for (key, size) in [("outer popup", 15.), ("inner popup", 12.)] {
+        let tree = host.runtime.tree();
+        let node = tree.element_with_key(&key.into()).unwrap();
+        assert_eq!(
+            tree.element_bounds(node).unwrap().size,
+            Size::new(size, size)
+        );
+    }
+}
+
+#[test]
+fn inserting_a_layout_builder_inside_an_open_portal_mounts_the_nested_popup() {
+    insert_nested_portal_from_layout(false);
+}
+
+#[test]
+fn positioned_portals_can_open_in_the_same_frame_as_layout_inserts_a_child() {
+    insert_nested_portal_from_layout(true);
+}
+
+#[test]
+fn resizing_a_layout_builder_adds_and_removes_its_portal_during_layout() {
+    use incular_widgets::{Center, LayoutBuilder, OverlayHost, OverlayPortalController};
+
+    let controller = OverlayPortalController::new();
+    let size = Rc::new(Cell::new(0.));
+    let revision = Rc::new(Cell::new(0));
+    let root = Widget::stateful_builder(revision.clone(), {
+        let (controller, size) = (controller.clone(), size.clone());
+        move |_| {
+            let controller = controller.clone();
+            OverlayHost::new(Center::new(SizedBox::square(size.get()).child(
+                LayoutBuilder::new(move |_, constraints| {
+                    if constraints.max_height() > 0. {
+                        portal(SizedBox::square(10.))
+                            .controller(controller.clone())
+                            .overlay_child(
+                                Widget::box_(Size::new(20., 20.), Color::WHITE)
+                                    .with_key("resize popup"),
+                            )
+                            .into()
+                    } else {
+                        SizedBox::shrink().into()
+                    }
+                }),
+            )))
+            .into()
+        }
+    });
+    let mut host = Host::mount(root);
+    controller.show();
+    host.frame();
+    let present = |host: &Host| {
+        host.runtime
+            .tree()
+            .element_with_key(&"resize popup".into())
+            .is_some()
+    };
+    assert!(!present(&host));
+    size.set(300.);
+    revision.set(1);
+    host.frame();
+    assert!(present(&host));
+    assert_eq!(host.runtime.transient_surfaces().len(), 1);
+    size.set(0.);
+    revision.set(2);
+    host.frame();
+    assert!(!present(&host));
+    assert!(host.runtime.transient_surfaces().is_empty());
+}
+
+#[test]
+fn a_deep_dirty_anchor_is_already_laid_out_when_the_popup_layout_runs() {
+    use incular_widgets::{
+        Align, Alignment, GlobalKey, LayoutBuilder, OverlayHost, OverlayPortalController,
+    };
+
+    let controller = OverlayPortalController::new();
+    controller.show();
+    let anchor = GlobalKey::new();
+    let length = Rc::new(Cell::new(12.));
+    let revision = Rc::new(Cell::new(0));
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    let measurement = Rc::new(Cell::new(None));
+    let root = Widget::stateful_builder(revision.clone(), {
+        let (length, observed, measurement) =
+            (length.clone(), observed.clone(), measurement.clone());
+        move |_| {
+            let extent = length.get();
+            let check = observed.clone();
+            let measured = measurement.clone();
+            let anchor_layout = LayoutBuilder::new(move |_, constraints| {
+                measured.set(Some(Size::new(
+                    constraints.max_width(),
+                    constraints.max_height(),
+                )));
+                SizedBox::shrink().into()
+            });
+            let seen = measurement.clone();
+            let anchor_child =
+                Widget::from(SizedBox::square(extent).child(anchor_layout)).with_key(anchor);
+            let content = portal(anchor_child)
+                .controller(controller.clone())
+                .overlay_child(LayoutBuilder::new(move |_, _| {
+                    assert_eq!(seen.get(), Some(Size::new(extent, extent)));
+                    check.borrow_mut().push(extent);
+                    SizedBox::square(20.).into()
+                }));
+            let mut deep: Widget = Align::new(Alignment::TOP_LEFT, content).into();
+            for _ in 0..50 {
+                deep = SizedBox::square(50.).child(deep).into();
+            }
+            OverlayHost::new(deep).into()
+        }
+    });
+    let mut host = Host::mount(root);
+    let first_layouts = observed.borrow().len();
+    assert!(first_layouts > 0);
+    assert!(observed.borrow().iter().all(|extent| *extent == 12.));
+    length.set(30.);
+    revision.set(1);
+    host.frame();
+    let seen = observed.borrow();
+    assert!(!seen[first_layouts..].is_empty());
+    assert!(seen[first_layouts..].iter().all(|extent| *extent == 30.));
+    assert!(!host.runtime.frame_requested());
 }

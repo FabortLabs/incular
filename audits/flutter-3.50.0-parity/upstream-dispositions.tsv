@@ -5673,3 +5673,8 @@ packages/flutter/test/widgets/overlay_portal_test.dart	218	OverlayPortal overlay
 packages/flutter/test/widgets/overlay_portal_test.dart	3348	toggling an overlay child does not leave a parentless attached semantics node	paired-match	upstream-overlay-semantics-toggling.md
 packages/flutter/test/widgets/overlay_portal_test.dart	3215	OverlayPortal's semantics node is hidden	paired-match	upstream-overlay-offscreen-retention.md
 packages/flutter/test/widgets/overlay_portal_test.dart	3269	OverlayPortal's semantics node is dropped but the element is kept alive	paired-match	upstream-overlay-offscreen-retention.md
+packages/flutter/test/widgets/overlay_portal_test.dart	958	works in a LayoutBuilder	paired-match	upstream-overlay-deferred-layout.md
+packages/flutter/test/widgets/overlay_portal_test.dart	992	works in a LayoutBuilder 2	paired-match	upstream-overlay-deferred-layout.md
+packages/flutter/test/widgets/overlay_portal_test.dart	1039	works in a LayoutBuilder 3	paired-match	upstream-overlay-deferred-layout.md
+packages/flutter/test/widgets/overlay_portal_test.dart	1124	widget is laid out before overlay child	partial-match	upstream-overlay-deferred-layout.md
+packages/flutter/test/widgets/overlay_portal_test.dart	1391	Adding/Removing OverlayPortal in LayoutBuilder during layout	paired-match	upstream-overlay-deferred-layout.md
