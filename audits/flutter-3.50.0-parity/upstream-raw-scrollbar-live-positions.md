@@ -19,3 +19,15 @@ in `flutter350_raw_scrollbar_input.rs` cover:
   Incular requires an explicit controller descriptor; the initial
   hidden, non-interactive branch uses a separate controller rather than
   Flutter's implicit candidate.
+
+The distinct original at :3395 (which shares its name with the nested
+desktop case at :3318) checks the live gesture policy after the content
+rebuilds. In the native companion the exact-fit thumb is absent and the
+edge click reaches the content. Increasing only the scrolling dimension
+restores both the draggable thumb and page-tapping track, without
+delivering their pointer events to the content. Both axes are exercised.
+
+Line 1814 checks the 30 px cross-axis margin. The mounted native thumb
+moves to x=764 with width 6, while the track geometry spans x=734–800.
+The margin does not introduce a border or other unsolicited ink, and
+the transparent but hit-testable portion of the track still pages.

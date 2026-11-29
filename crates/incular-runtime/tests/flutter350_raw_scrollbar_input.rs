@@ -1066,3 +1066,121 @@ fn trackpad_pan_is_safe_at_zero_range_and_scrolls_when_the_range_returns() {
     fling(&mut scene, 25, 4540, 1.);
     assert_eq!(controller.offset(), 0.);
 }
+
+#[test]
+fn growing_only_the_scroll_axis_activates_both_thumb_drag_and_track_tap() {
+    use incular_config::Axis;
+    use incular_widgets::GestureDetector;
+    use std::{cell::Cell, rc::Rc};
+
+    for axis in [Axis::Vertical, Axis::Horizontal] {
+        let controller = ScrollController::new();
+        let revision = Rc::new(Cell::new(0));
+        let taps = Rc::new(Cell::new(0));
+        let body = Widget::stateful_builder(revision.clone(), {
+            let revision = revision.clone();
+            let taps = taps.clone();
+            move |_| {
+                let viewport = axis.main_extent(SIZE);
+                let extent = viewport + 200. * revision.get() as f32;
+                GestureDetector::new(Widget::box_(
+                    axis.size(extent, axis.cross_extent(SIZE)),
+                    Color::WHITE,
+                ))
+                .on_tap({
+                    let taps = taps.clone();
+                    move || taps.set(taps.get() + 1)
+                })
+                .into()
+            }
+        });
+        let view = SingleChildScrollView::new(body)
+            .scroll_direction(axis)
+            .controller(controller.clone());
+        let bar = RawScrollbar::new(controller.clone()).with_child(view);
+        let mut scene = Scene {
+            runtime: Runtime::new(Directionality::new(TextDirection::Ltr, bar).into()).unwrap(),
+            controller: controller.clone(),
+            at: Instant::now(),
+        };
+        let on_track = |main| axis.offset(main, axis.cross_extent(SIZE) - 3.);
+        let mouse = |scene: &mut Scene, ms, main| {
+            let position = on_track(main);
+            scene.pointer(ms, PointerPhase::Move, PointerDeviceKind::Mouse, position.x, position.y);
+        };
+        let touch = |scene: &mut Scene, ms, phase, main| {
+            let position = on_track(main);
+            scene.pointer(ms, phase, PointerDeviceKind::Touch, position.x, position.y);
+        };
+        scene.frame(0);
+        assert_eq!(controller.max_offset(), 0.);
+        mouse(&mut scene, 10, 50.);
+        assert_eq!(thumb(&scene.frame(310)), None);
+        touch(&mut scene, 320, PointerPhase::Down, 50.);
+        touch(&mut scene, 330, PointerPhase::Up, 50.);
+        assert_eq!(taps.get(), 1, "{axis:?}: transparent edge must not steal the tap");
+        assert_eq!(controller.offset(), 0.);
+
+        revision.set(1);
+        scene.frame(340);
+        assert_eq!(controller.max_offset(), 200.);
+        mouse(&mut scene, 350, 50.);
+        scene.frame(350);
+        assert!(thumb(&scene.frame(650)).is_some());
+        touch(&mut scene, 660, PointerPhase::Down, 50.);
+        assert!(controller.current_activity_id().is_some());
+        touch(&mut scene, 670, PointerPhase::Move, 60.);
+        assert!(controller.offset() > 0.);
+        touch(&mut scene, 680, PointerPhase::Up, 60.);
+        controller.jump_to(0.);
+        scene.frame(690);
+
+        let near_end = axis.main_extent(SIZE) - 10.;
+        touch(&mut scene, 700, PointerPhase::Down, near_end);
+        touch(&mut scene, 710, PointerPhase::Up, near_end);
+        scene.frame(710);
+        scene.frame(830);
+        assert_eq!(controller.offset(), 200., "{axis:?} track tap");
+        assert_eq!(taps.get(), 1);
+    }
+}
+
+#[test]
+fn cross_axis_margin_moves_the_thumb_inward_and_expands_the_track_without_ink() {
+    let controller = ScrollController::new();
+    let mut raw = RawScrollbar::new(controller.clone());
+    raw.set_style(RawScrollbarStyle {
+        thumb_visibility: Some(true),
+        cross_axis_margin: 30.,
+        ..RawScrollbarStyle::default()
+    });
+    let view = SingleChildScrollView::new(Widget::box_(Size::new(1000., 1000.), Color::WHITE))
+        .controller(controller.clone());
+    let mut scene = Scene {
+        runtime: Runtime::new(Directionality::new(TextDirection::Ltr, raw.clone().with_child(view)).into())
+            .unwrap(),
+        controller,
+        at: Instant::now(),
+    };
+    scene.frame(0);
+    let list = scene.frame(300);
+    let expected = Rect::from_origin_size(Offset::new(764., 0.), Size::new(6., 360.));
+    assert_eq!(thumb(&list), Some(expected));
+    assert!(!list.commands().iter().any(|command| {
+        matches!(command, PaintCommand::StrokePath { .. } | PaintCommand::Border { .. })
+    }));
+
+    raw.tick(scene.at);
+    raw.tick(scene.at + Duration::from_millis(300));
+    let geometry = raw.geometry(SIZE);
+    assert_eq!(geometry.thumb, expected);
+    assert_eq!(
+        geometry.track,
+        Rect::from_origin_size(Offset::new(734., 0.), Size::new(66., 600.))
+    );
+    scene.touch(310, PointerPhase::Down, 550.);
+    scene.touch(320, PointerPhase::Up, 550.);
+    scene.frame(320);
+    scene.frame(440);
+    assert_eq!(scene.controller.offset(), 400.);
+}
