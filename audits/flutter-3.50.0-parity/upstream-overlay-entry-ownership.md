@@ -67,3 +67,13 @@ entry child's own key is not overwritten. All three focused native
 host/order checks and both pinned originals passed. The host does not
 yet implement Flutter's opaque-entry layout skipping or disposed-host
 diagnostics.
+
+## Retained clip updates
+
+Pinned :1330 pairs. The host starts with HardEdge and can set each of
+the four modes without replacing its clip render or entry element.
+The actual retained clip is absent for None and the local 800×600
+bounds for all active modes. The submitted paint commands use the
+specified hard, antialiased, or isolated coverage, and None emits
+no clip. The pinned original and all four focused native overlay
+tests passed.

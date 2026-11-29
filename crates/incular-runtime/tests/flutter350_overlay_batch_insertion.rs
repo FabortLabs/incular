@@ -253,3 +253,64 @@ fn a_mounted_overlay_is_discoverable_inside_and_default_clips_even_without_overf
     runtime.run_frame(constraints).unwrap();
     assert_eq!(seen.get(), None);
 }
+
+#[test]
+fn a_retained_overlay_host_updates_all_clip_modes_and_its_approximate_clip() {
+    use incular_core::Rect;
+    use incular_rendering::ClipCoverage;
+    use incular_widgets::{Clip, Positioned, internal::RenderKind};
+
+    let overlay = Overlay::new();
+    overlay.insert(OverlayEntry::new(
+        Positioned::new(Widget::box_(Size::new(40., 40.), BASE).with_key("clip child"))
+            .left(10.)
+            .top(10.)
+            .width(40.)
+            .height(40.),
+    ));
+    let mut runtime = Runtime::new(overlay.host()).unwrap();
+    let constraints = Constraints::tight(Size::new(800., 600.));
+    let hull = Rect::from_origin_size(Offset::ZERO, Size::new(800., 600.));
+    runtime.run_frame(constraints).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let clip_node = runtime.tree().children(root).unwrap()[0];
+    let clip_node = runtime.tree().children(clip_node).unwrap()[0];
+    let clip_render = runtime.tree().render_id(clip_node).unwrap();
+    let key = Key::from("clip child");
+    let entry = runtime.tree().element_with_key(&key).unwrap();
+    assert!(matches!(
+        runtime.tree().render_object_kind(clip_render),
+        Some(RenderKind::ClipRect {
+            clip_behavior: Clip::HardEdge,
+            ..
+        })
+    ));
+    for (clip, coverage) in [
+        (Clip::None, None),
+        (Clip::HardEdge, Some(ClipCoverage::HardEdge)),
+        (Clip::AntiAlias, Some(ClipCoverage::AntiAlias)),
+        (
+            Clip::AntiAliasWithSaveLayer,
+            Some(ClipCoverage::AntiAliasWithSaveLayer),
+        ),
+    ] {
+        runtime
+            .schedule_update(root, overlay.host_with_clip(clip))
+            .unwrap();
+        let list = runtime.run_frame(constraints).unwrap().0;
+        assert_eq!(runtime.tree().render_id(clip_node), Some(clip_render));
+        assert_eq!(runtime.tree().element_with_key(&key), Some(entry));
+        assert!(matches!(runtime.tree().render_object_kind(clip_render),
+            Some(RenderKind::ClipRect { clip_behavior, .. }) if *clip_behavior == clip));
+        assert_eq!(
+            runtime.tree().describe_approximate_paint_clip(clip_render),
+            coverage.map(|_| hull)
+        );
+        let actual = list.commands().iter().find_map(|command| match command {
+            PaintCommand::PushClip { rect } => Some((*rect, ClipCoverage::HardEdge)),
+            PaintCommand::PushClipRRect { rrect, coverage, .. } => Some((rrect.rect, *coverage)),
+            _ => None,
+        });
+        assert_eq!(actual, coverage.map(|mode| (hull, mode)));
+    }
+}

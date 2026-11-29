@@ -890,6 +890,12 @@ impl Overlay {
     /// identity remains stable as groups are inserted or rearranged.
     #[must_use]
     pub fn host(&self) -> Widget {
+        self.host_with_clip(incular_widgets::Clip::HardEdge)
+    }
+
+    /// Mounts the same manual overlay with an explicit paint clip.
+    #[must_use]
+    pub fn host_with_clip(&self, clip: incular_widgets::Clip) -> Widget {
         use incular_widgets::{Alignment, Builder, Clip, ClipRect, Stack, StackFit};
 
         let overlay = self.clone();
@@ -924,6 +930,7 @@ impl Overlay {
                     .fit(StackFit::Expand)
                     .clip_behavior(Clip::None),
             )
+            .clip_behavior(clip)
             .into()
         });
         Widget::environment_scope(self.clone(), content.into())

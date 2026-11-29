@@ -83,7 +83,8 @@ sides, alignment, flip/shift/constrain policy, and dismissal reasons.
 ## Manual overlay entries
 
 Mount `overlay.host()` in a bounded area to display its entries. The
-host clips paint to its bounds. An entry builder can find the nearest
+host clips paint to its bounds with HardEdge. Use
+`overlay.host_with_clip(mode)` to change the clipping mode. An entry builder can find the nearest
 host with `Overlay::maybe_of(context)`.
 
 A manual `OverlayEntry` belongs to one `Overlay` at a time. Cloning an
