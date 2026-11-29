@@ -47,7 +47,7 @@ fn style_for_target(
     runtime.take_system_ui_overlay_style()
 }
 
-fn top_style(height: f32) -> Option<Color> {
+fn top_style(platform: TargetPlatform, height: f32) -> Option<Color> {
     let annotation = AnnotatedRegion::new(
         SystemUiOverlayStyle {
             status_bar_color: Some(BLUE),
@@ -55,20 +55,41 @@ fn top_style(height: f32) -> Option<Color> {
         },
         SizedBox::new().width(100.).height(height),
     );
-    style_for_host(Align::new(Alignment::TOP_CENTER, annotation))
-        .and_then(|style| style.status_bar_color)
+    style_for_target(
+        Align::new(Alignment::TOP_CENTER, annotation),
+        platform,
+        2.,
+        VIEW_PADDING,
+    )
+    .and_then(|style| style.status_bar_color)
 }
 
 // Upstream :68, Android and iOS variants. 11.5 is below the 12.5 center.
 #[test]
 fn status_bar_color_is_not_applied_when_annotation_stops_before_center() {
-    assert_eq!(top_style(25. / 2. - 1.), None);
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Ios,
+        TargetPlatform::Fuchsia,
+    ] {
+        assert_eq!(top_style(platform, 25. / 2. - 1.), None, "{platform:?}");
+    }
 }
 
 // Upstream :89, Android and iOS variants. 13.5 crosses the 12.5 center.
 #[test]
 fn status_bar_color_is_applied_when_annotation_reaches_past_center() {
-    assert_eq!(top_style(25. / 2. + 1.), Some(BLUE));
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Ios,
+        TargetPlatform::Fuchsia,
+    ] {
+        assert_eq!(
+            top_style(platform, 25. / 2. + 1.),
+            Some(BLUE),
+            "{platform:?}"
+        );
+    }
 }
 
 // Upstream :194 Android variant, comparing the merged style payload prior
@@ -212,4 +233,26 @@ fn android_navigation_probes_the_last_physical_row_and_current_window_padding() 
         Some(BLUE),
         "current window padding, rather than permanent view padding, moves the sample",
     );
+}
+
+// Upstream :230 and :258: when only one sample has an annotated
+// region, Android takes both groups of style properties from it.
+#[test]
+fn a_single_android_annotation_supplies_both_style_groups() {
+    for (upper, color) in [(true, BLUE), (false, GREEN)] {
+        let specified = SystemUiOverlayStyle {
+            status_bar_color: Some(color),
+            system_navigation_bar_color: Some(color),
+            ..SystemUiOverlayStyle::default()
+        };
+        let annotated: Widget =
+            Expanded::new(AnnotatedRegion::new(specified, SizedBox::expand())).into();
+        let empty: Widget = Expanded::new(SizedBox::expand()).into();
+        let children = if upper {
+            [annotated, empty]
+        } else {
+            [empty, annotated]
+        };
+        assert_eq!(style_for_host(Column::new(children)), Some(specified));
+    }
 }

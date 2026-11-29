@@ -100,3 +100,18 @@ when the keyboard covers the bottom edge and persistent view padding
 is still nonzero. Thirteen focused native tests passed. The imperative
 setter still forwards all requested fields; this is a comparison of
 annotation lookup and emitted styles, not native system bar rasterization.
+
+## One region supplies both Android style groups
+
+Pinned `rendering/view_chrome_style_test.dart:68,89,194,230,258` now
+pair with the retained runtime. A top annotation ending at 11.5 logical
+pixels misses the 12.5-pixel sample; 13.5 reaches it on Android, iOS,
+and Fuchsia. With Android's upper and lower samples both present, the
+top and bottom independently supply their own color. If only one
+sample has an annotation, the one region supplies both status and
+navigation fields, whether it is on top or bottom.
+
+All nine selected Flutter variants and the seven targeted Rust cases
+passed. These originals inspect the selected/emitted value, not a
+hardware system-bar readback. Native parity is recorded at the typed
+host boundary, without a claim about an installed OS.
