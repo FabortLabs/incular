@@ -459,3 +459,77 @@ fn a_same_key_page_installs_the_latest_directional_policy_only_when_mounted() {
     assert_eq!(focus.host_enclosing_scope().unwrap(), scope);
     assert_eq!(scope.directional_traversal_edge_behavior(), Edge::Stop);
 }
+
+#[test]
+fn covering_a_route_mutes_both_retained_ticker_owners_without_rebuilding_them() {
+    use incular_animation::AnimationController;
+    use incular_core::time::Instant;
+    use incular_navigation::Route;
+    use incular_rendering::PaintCommand;
+    use incular_text::TextStyle;
+    use incular_widgets::{Builder, Text};
+    use std::{cell::Cell, time::Duration};
+
+    let navigator = Navigator::new();
+    let controllers =
+        [(); 2].map(|_| AnimationController::new(Duration::from_secs(10)).with_vsync());
+    let builds = [(); 2].map(|_| Rc::new(Cell::new(0)));
+    let old_color = Color::rgba(200, 60, 90, 255);
+    let new_color = Color::rgba(30, 120, 200, 255);
+    let ticking = |index: usize| {
+        Widget::from(Builder::new({
+            let controller = controllers[index].clone();
+            let builds = builds[index].clone();
+            move |_| {
+                builds.set(builds.get() + 1);
+                Widget::animation_ticker(
+                    controller.clone(),
+                    Text::new("Old route").style(TextStyle::new().color(old_color)),
+                )
+            }
+        }))
+    };
+    navigator.push(Route::new("/", Column::new([ticking(0), ticking(1)])));
+    let (mut runtime, outlet) = build_outlet(&navigator, |outlet| {
+        Directionality::new(TextDirection::Ltr, outlet.borrow().widget()).into()
+    });
+    let start = Instant::now();
+    for controller in &controllers {
+        controller.forward(start);
+    }
+    let has_label = |list: &incular_rendering::DisplayList, expected| {
+        list.commands().iter().any(
+            |command| matches!(command, PaintCommand::GlyphRun { color, .. } if *color == expected),
+        )
+    };
+    let pump = |runtime: &mut Runtime, millis| {
+        RouteOutlet::present_frame_at(
+            &outlet,
+            runtime,
+            Constraints::tight(SIZE),
+            start + Duration::from_millis(millis),
+        )
+        .unwrap()
+        .0
+    };
+    let old = pump(&mut runtime, 100);
+    assert!(has_label(&old, old_color) && !has_label(&old, new_color));
+    assert!(controllers.iter().all(|ticker| ticker.value() > 0.));
+    assert_eq!(builds.each_ref().map(|counter| counter.get()), [1, 1]);
+    navigator.push(Route::new(
+        "/second",
+        Text::new("New route").style(TextStyle::new().color(new_color)),
+    ));
+    let new = pump(&mut runtime, 200);
+    let stopped = controllers.each_ref().map(AnimationController::value);
+    assert!(has_label(&new, new_color) && !has_label(&new, old_color));
+    pump(&mut runtime, 300);
+    assert_eq!(
+        controllers.each_ref().map(AnimationController::value),
+        stopped
+    );
+    assert_eq!(builds.each_ref().map(|counter| counter.get()), [1, 1]);
+    for controller in &controllers {
+        controller.stop();
+    }
+}

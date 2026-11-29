@@ -345,3 +345,85 @@ fn merge_can_locally_disable_a_ticker() {
 fn merge_uses_fallback_without_an_ancestor() {
     assert_merged_mode(None, None, Some(true), true, true);
 }
+
+fn assert_muting_retains_ticking_widgets(ticker_count: usize, replace_scope: bool) {
+    use incular_animation::scheduler;
+    use incular_widgets::{Column, GlobalKey, internal::Key};
+
+    let controllers: Vec<_> = (0..ticker_count)
+        .map(|_| AnimationController::new(Duration::from_secs(10)).with_vsync())
+        .collect();
+    let count = Rc::new(Cell::new(0));
+    let retained = GlobalKey::new();
+    let child = Widget::from(Builder::new({
+        let controllers = controllers.clone();
+        let count = count.clone();
+        move |_| {
+            count.set(count.get() + 1);
+            Column::new(controllers.iter().map(ticking)).into()
+        }
+    }))
+    .with_key(retained);
+    let scene = |enabled, replacement| {
+        let scope: Widget = TickerMode::new(enabled, child.clone()).into();
+        let key = if replacement {
+            "second scope"
+        } else {
+            "first scope"
+        };
+        Widget::from(Column::new([scope.with_key(key)]))
+    };
+    let mut tree = mount(scene(true, false));
+    let root = tree.root().unwrap();
+    let start = Instant::now();
+    for controller in &controllers {
+        controller.forward(start);
+    }
+    pump_mode(&mut tree, start);
+    let widget = tree.element_with_key(&Key::Global(retained)).unwrap();
+    let scope = tree.element_with_key(&"first scope".into()).unwrap();
+    let mut millis = 0;
+    for (enabled, replacement) in [(true, false), (false, replace_scope), (true, replace_scope)] {
+        tree.update(root, scene(enabled, replacement)).unwrap();
+        pump_mode(&mut tree, start + Duration::from_millis(millis));
+        let previous: Vec<_> = controllers.iter().map(AnimationController::value).collect();
+        millis += 100;
+        scheduler::begin_frame(start + Duration::from_millis(millis));
+        scheduler::end_frame(start + Duration::from_millis(millis));
+        assert_eq!(tree.element_with_key(&Key::Global(retained)), Some(widget));
+        if replacement {
+            assert_ne!(tree.element_with_key(&"second scope".into()), Some(scope));
+        }
+        assert_eq!(
+            count.get(),
+            if replacement { 2 } else { 1 },
+            "muting alone does not rebuild; moving refreshes the context only once"
+        );
+        for (controller, old_value) in controllers.iter().zip(previous) {
+            assert_eq!(controller.value() > old_value, enabled);
+        }
+    }
+    for controller in &controllers {
+        controller.stop();
+    }
+}
+
+#[test]
+fn changing_enabled_does_not_rebuild_a_single_ticker_owner() {
+    assert_muting_retains_ticking_widgets(1, false);
+}
+
+#[test]
+fn changing_enabled_does_not_rebuild_a_multiple_ticker_owner() {
+    assert_muting_retains_ticking_widgets(2, false);
+}
+
+#[test]
+fn moving_a_single_ticker_owner_to_a_new_scope_keeps_the_owner_and_updates_muting() {
+    assert_muting_retains_ticking_widgets(1, true);
+}
+
+#[test]
+fn moving_a_multiple_ticker_owner_to_a_new_scope_keeps_the_owner_and_updates_muting() {
+    assert_muting_retains_ticking_widgets(2, true);
+}

@@ -5688,3 +5688,8 @@ packages/flutter/test/widgets/ticker_mode_test.dart	336	TickerMode.merge respect
 packages/flutter/test/widgets/ticker_mode_test.dart	354	TickerMode.merge can disable when parent is enabled	paired-match	upstream-ticker-mode-merge.md
 packages/flutter/test/widgets/ticker_mode_test.dart	372	TickerMode.merge with no ancestor uses fallback values	paired-match	upstream-ticker-mode-merge.md
 packages/flutter/test/widgets/ticker_mode_test.dart	406	TickerMode.valuesOf returns fallback when no ancestor	paired-match	upstream-ticker-mode-merge.md
+packages/flutter/test/widgets/ticker_mode_test.dart	83	Changing TickerMode does not rebuild widgets with SingleTickerProviderStateMixin	paired-match	upstream-ticker-mode-retention.md
+packages/flutter/test/widgets/ticker_mode_test.dart	105	Changing TickerMode does not rebuild widgets with TickerProviderStateMixin	paired-match	upstream-ticker-mode-retention.md
+packages/flutter/test/widgets/ticker_mode_test.dart	128	Moving widgets with SingleTickerProviderStateMixin to a new TickerMode ancestor works	paired-match	upstream-ticker-mode-retention.md
+packages/flutter/test/widgets/ticker_mode_test.dart	155	Moving widgets with TickerProviderStateMixin to a new TickerMode ancestor works	paired-match	upstream-ticker-mode-retention.md
+packages/flutter/test/widgets/ticker_mode_test.dart	184	Ticking widgets in old route do not rebuild when new route is pushed	paired-match	upstream-ticker-mode-retention.md
