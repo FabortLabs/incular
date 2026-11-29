@@ -22,6 +22,14 @@ pub enum FlutterRestorationBucketError {
     Disposed(String),
     #[error("multiple owners claimed child {child:?} of bucket {parent:?}")]
     DuplicateClaim { parent: String, child: String },
+    #[error("bucket {parent:?} already has unclaimed saved data for {child:?}")]
+    UnclaimedSavedChild { parent: String, child: String },
+    #[error("cannot attach a restoration bucket from a different session")]
+    DifferentSession,
+    #[error("cannot adopt a restoration session's root")]
+    AdoptRoot,
+    #[error("cannot adopt a restoration bucket into its own subtree")]
+    AncestryCycle,
     #[error(transparent)]
     Codec(#[from] MessageCodecError),
 }
@@ -93,6 +101,20 @@ impl FlutterRestorationSession {
     pub fn root(&self) -> FlutterRestorationBucketHandle {
         FlutterRestorationBucketHandle {
             node: self.0.root.clone(),
+            session: Rc::downgrade(&self.0),
+        }
+    }
+
+    /// Creates an unattached bucket. Its mutations are not published until
+    /// a live bucket in this session adopts it.
+    #[must_use]
+    pub fn empty_bucket(
+        &self,
+        id: impl Into<String>,
+        owner: Option<FlutterRestorationDebugOwner>,
+    ) -> FlutterRestorationBucketHandle {
+        FlutterRestorationBucketHandle {
+            node: Rc::new(RefCell::new(Bucket::new(id.into(), true, owner))),
             session: Rc::downgrade(&self.0),
         }
     }
@@ -256,7 +278,7 @@ impl FlutterRestorationBucketHandle {
         owner: Option<FlutterRestorationDebugOwner>,
     ) -> Result<Self, FlutterRestorationBucketError> {
         let id = id.into();
-        let mut parent = self.node.borrow_mut();
+        let parent = self.node.borrow();
         parent.check()?;
         if let Some(child) = parent.children.get(&id) {
             let mut child_node = child.borrow_mut();
@@ -269,20 +291,75 @@ impl FlutterRestorationBucketHandle {
                 });
             }
         }
-        let mut child = Bucket::new(id.clone(), true, owner);
-        child.parent = Rc::downgrade(&self.node);
-        let child = Rc::new(RefCell::new(child));
-        if parent.children.contains_key(&id) {
-            parent.pending.entry(id).or_default().push(child.clone());
-        } else {
-            parent.children.insert(id, child.clone());
-        }
         drop(parent);
+        let child = Rc::new(RefCell::new(Bucket::new(id, true, owner)));
+        attach(&self.node, &child);
         self.mark_dirty();
         Ok(Self {
             node: child,
             session: self.session.clone(),
         })
+    }
+
+    /// Changes this bucket's ID without replacing its owner or values.
+    /// An occupied live ID defers the conflict until serialization.
+    pub fn rename(&self, id: impl Into<String>) -> Result<bool, FlutterRestorationBucketError> {
+        let id = id.into();
+        let parent = {
+            let node = self.node.borrow();
+            node.check()?;
+            if node.id == id {
+                return Ok(false);
+            }
+            node.parent.upgrade()
+        };
+        if let Some(parent) = parent {
+            check_destination(&parent, &id)?;
+            self.mark_dirty();
+            disconnect(&self.node);
+            self.node.borrow_mut().id = id;
+            attach(&parent, &self.node);
+        } else {
+            self.node.borrow_mut().id = id;
+        }
+        Ok(true)
+    }
+
+    /// Moves a live child and its subtree into this bucket. An occupied
+    /// live ID must be released before the next flush.
+    pub fn adopt_child(&self, child: &Self) -> Result<bool, FlutterRestorationBucketError> {
+        self.node.borrow().check()?;
+        child.node.borrow().check()?;
+        if !self.session.ptr_eq(&child.session) {
+            return Err(FlutterRestorationBucketError::DifferentSession);
+        }
+        if self
+            .session
+            .upgrade()
+            .is_some_and(|session| Rc::ptr_eq(&session.root, &child.node))
+        {
+            return Err(FlutterRestorationBucketError::AdoptRoot);
+        }
+        let (id, old_parent) = {
+            let node = child.node.borrow();
+            (node.id.clone(), node.parent.upgrade())
+        };
+        if old_parent.is_some_and(|parent| Rc::ptr_eq(&parent, &self.node)) {
+            return Ok(false);
+        }
+        let mut ancestor = Some(self.node.clone());
+        while let Some(node) = ancestor {
+            if Rc::ptr_eq(&node, &child.node) {
+                return Err(FlutterRestorationBucketError::AncestryCycle);
+            }
+            ancestor = node.borrow().parent.upgrade();
+        }
+        check_destination(&self.node, &id)?;
+        child.mark_dirty();
+        disconnect(&child.node);
+        attach(&self.node, &child.node);
+        self.mark_dirty();
+        Ok(true)
     }
 
     /// Removes this bucket from its parent. Descendant claimants retain
@@ -321,6 +398,37 @@ impl FlutterRestorationBucketHandle {
             };
             at = parent;
         }
+    }
+}
+
+// Claiming can consume unclaimed saved data; moving a different bucket
+// over it cannot. Validate before disconnection so an error preserves both trees.
+fn check_destination(parent: &Node, id: &str) -> Result<(), FlutterRestorationBucketError> {
+    let parent = parent.borrow();
+    if parent
+        .children
+        .get(id)
+        .is_some_and(|node| !node.borrow().claimed)
+    {
+        return Err(FlutterRestorationBucketError::UnclaimedSavedChild {
+            parent: parent.id.clone(),
+            child: id.into(),
+        });
+    }
+    Ok(())
+}
+
+fn attach(parent: &Node, child: &Node) {
+    let id = {
+        let mut child = child.borrow_mut();
+        child.parent = Rc::downgrade(parent);
+        child.id.clone()
+    };
+    let mut parent = parent.borrow_mut();
+    if parent.children.contains_key(&id) {
+        parent.pending.entry(id).or_default().push(child.clone());
+    } else {
+        parent.children.insert(id, child.clone());
     }
 }
 

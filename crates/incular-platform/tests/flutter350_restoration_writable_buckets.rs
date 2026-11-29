@@ -264,3 +264,275 @@ fn an_unencodable_bucket_depth_is_rejected_without_acknowledging_a_save() {
     ));
     assert!(session.is_dirty());
 }
+
+fn child_data<'a>(parent: &'a V, id: &str) -> Option<&'a V> {
+    field(parent, "c").and_then(|children| field(children, id))
+}
+
+fn value<'a>(bucket: &'a V, key: &str) -> Option<&'a V> {
+    field(bucket, "v").and_then(|values| field(values, key))
+}
+
+#[test]
+fn a_same_id_rename_and_same_parent_adoption_leave_saved_data_clean() {
+    let (session, _) = saved_session();
+    let root = session.root();
+    let child = root.claim_child("child1", None).unwrap();
+    let before = session.raw_data().unwrap();
+    assert!(child_data(&before, "child1").is_some());
+    assert!(!child.rename("child1").unwrap());
+    assert_eq!(child.restoration_id().unwrap(), "child1");
+    assert!(!root.adopt_child(&child).unwrap());
+    assert!(!session.is_dirty());
+    assert_eq!(session.raw_data().unwrap(), before);
+}
+
+#[test]
+fn a_new_name_moves_the_original_data_and_keeps_the_handle() {
+    let (session, _) = saved_session();
+    let original = session.raw_data().unwrap();
+    let root = session.root();
+    let owner: FlutterRestorationDebugOwner = Rc::new("owner1");
+    let child = root.claim_child("child1", Some(owner.clone())).unwrap();
+    let alias = child.clone();
+    assert!(!session.is_dirty());
+    assert_eq!(child.restoration_id().unwrap(), "child1");
+    assert!(child.rename("new-name").unwrap());
+    assert_eq!(alias.restoration_id().unwrap(), "new-name");
+    assert!(Rc::ptr_eq(&alias.debug_owner().unwrap().unwrap(), &owner));
+    let after = flush(&session);
+    assert_eq!(child_data(&after, "child1"), None);
+    assert_eq!(
+        child_data(&after, "new-name"),
+        child_data(&original, "child1")
+    );
+}
+
+#[test]
+fn renaming_to_an_occupied_id_reports_the_conflict_only_at_flush() {
+    let (session, _) = saved_session();
+    let root = session.root();
+    let incumbent = root.claim_child("child1", None).unwrap();
+    let incoming = root.claim_child("child2", None).unwrap();
+    let before = flush(&session);
+    assert_eq!(incoming.restoration_id().unwrap(), "child2");
+    assert!(incoming.rename("child1").unwrap());
+    assert_eq!(incoming.restoration_id().unwrap(), "child1");
+    assert_eq!(incumbent.restoration_id().unwrap(), "child1");
+    let current = session.raw_data().unwrap();
+    assert_eq!(
+        child_data(&current, "child1"),
+        child_data(&before, "child1")
+    );
+    assert_eq!(child_data(&current, "child2"), None);
+    assert!(matches!(
+        session.flush(),
+        Err(FlutterRestorationBucketError::DuplicateClaim { parent, child })
+            if parent == "root" && child == "child1"
+    ));
+    assert!(session.is_dirty());
+}
+
+#[test]
+fn giving_up_a_name_in_the_same_frame_publishes_the_renamed_bucket() {
+    let (session, _) = saved_session();
+    let root = session.root();
+    let incumbent = root.claim_child("child1", None).unwrap();
+    let incoming = root.claim_child("child2", None).unwrap();
+    let before = flush(&session);
+    assert!(child_data(&before, "child1").is_some());
+    assert!(child_data(&before, "child2").is_some());
+    assert!(incoming.rename("child1").unwrap());
+    assert_eq!(incumbent.restoration_id().unwrap(), "child1");
+    assert_eq!(incoming.restoration_id().unwrap(), "child1");
+    incumbent.dispose().unwrap();
+    let after = flush(&session);
+    assert_eq!(child_data(&after, "child1"), child_data(&before, "child2"));
+    assert_eq!(child_data(&after, "child2"), None);
+}
+
+#[test]
+fn renaming_a_staged_claim_does_not_replace_the_incumbent() {
+    let (session, _) = saved_session();
+    let before = session.raw_data().unwrap();
+    let root = session.root();
+    let incumbent = root.claim_child("child1", None).unwrap();
+    let awaiting = root.claim_child("child1", None).unwrap();
+    assert!(awaiting.rename("foo").unwrap());
+    let after = flush(&session);
+    assert_eq!(incumbent.restoration_id().unwrap(), "child1");
+    assert_eq!(awaiting.restoration_id().unwrap(), "foo");
+    assert_eq!(child_data(&after, "child1"), child_data(&before, "child1"));
+    assert_eq!(child_data(&after, "foo"), Some(&map([])));
+}
+
+#[test]
+fn a_fresh_detached_child_only_schedules_serialization_once_adopted() {
+    let (session, _) = saved_session();
+    let root = session.root();
+    let child = session.empty_bucket("fresh-child", None);
+    assert!(!session.is_dirty());
+    assert_eq!(
+        child_data(&session.raw_data().unwrap(), "fresh-child"),
+        None
+    );
+    assert!(root.adopt_child(&child).unwrap());
+    assert!(session.is_dirty());
+    child.write("value", V::Int(22)).unwrap();
+    let saved = flush(&session);
+    assert_eq!(
+        value(child_data(&saved, "fresh-child").unwrap(), "value"),
+        Some(&V::Int(22))
+    );
+    child.write("bar", V::String("blabla".into())).unwrap();
+    assert!(session.is_dirty());
+}
+
+#[test]
+fn reparenting_transfers_the_subtree_and_prunes_the_old_child_map() {
+    let (session, _) = saved_session();
+    let root = session.root();
+    let former_parent = root.claim_child("child1", None).unwrap();
+    let moving = former_parent.claim_child("childOfChild", None).unwrap();
+    moving.write("foo", V::String("bar".into())).unwrap();
+    let before = flush(&session);
+    let original = child_data(child_data(&before, "child1").unwrap(), "childOfChild").unwrap();
+    assert_eq!(value(original, "foo"), Some(&V::String("bar".into())));
+    assert!(root.adopt_child(&moving).unwrap());
+    let after = flush(&session);
+    assert_eq!(field(child_data(&after, "child1").unwrap(), "c"), None);
+    assert_eq!(child_data(&after, "childOfChild"), Some(original));
+}
+
+#[test]
+fn adoption_under_an_occupied_id_fails_only_if_the_incumbent_stays() {
+    for release in [false, true] {
+        let (session, _) = saved_session();
+        let root = session.root();
+        let incumbent = root.claim_child("child1", None).unwrap();
+        let moving = incumbent.claim_child("child1", None).unwrap();
+        moving.write("foo", V::String("bar".into())).unwrap();
+        let before = flush(&session);
+        let original = child_data(child_data(&before, "child1").unwrap(), "child1").unwrap();
+        assert!(root.adopt_child(&moving).unwrap());
+        assert!(session.is_dirty());
+        if release {
+            incumbent.dispose().unwrap();
+            assert_eq!(child_data(&flush(&session), "child1"), Some(original));
+        } else {
+            assert!(matches!(
+                session.flush(),
+                Err(FlutterRestorationBucketError::DuplicateClaim { parent, child })
+                    if parent == "root" && child == "child1"
+            ));
+        }
+    }
+}
+
+#[test]
+fn adopting_a_pending_child_removes_only_its_original_pending_claim() {
+    let (session, _) = saved_session();
+    let root = session.root();
+    let parent = root.claim_child("child1", None).unwrap();
+    let existing_at_root = root.claim_child("child2", None).unwrap();
+    flush(&session);
+    let existing_under_parent = parent.claim_child("child2", None).unwrap();
+    existing_under_parent
+        .write("hello", V::String("world".into()))
+        .unwrap();
+    let pending = parent.claim_child("child2", None).unwrap();
+    pending.write("foo", V::String("bar".into())).unwrap();
+    assert!(root.adopt_child(&pending).unwrap());
+    existing_at_root.dispose().unwrap();
+    let after = flush(&session);
+    assert_eq!(
+        value(child_data(&after, "child2").unwrap(), "foo"),
+        Some(&V::String("bar".into()))
+    );
+    let kept = child_data(child_data(&after, "child1").unwrap(), "child2").unwrap();
+    assert_eq!(value(kept, "hello"), Some(&V::String("world".into())));
+    assert_eq!(value(kept, "foo"), None);
+}
+
+#[test]
+fn every_bucket_operation_rejects_a_disposed_handle() {
+    fn disposed<T>(result: Result<T, FlutterRestorationBucketError>) {
+        assert!(matches!(result, Err(FlutterRestorationBucketError::Disposed(id)) if id == "foo"));
+    }
+
+    let session = FlutterRestorationSession::new(None, None);
+    let bucket = session.empty_bucket("foo", None);
+    let alias = bucket.clone();
+    bucket.dispose().unwrap();
+    disposed(alias.debug_owner());
+    disposed(alias.restoration_id());
+    disposed(alias.read("foo"));
+    disposed(alias.write("foo", V::Int(10)));
+    disposed(alias.remove("foo"));
+    disposed(alias.contains("foo"));
+    disposed(alias.claim_child("child", None));
+    let child = session.empty_bucket("child", None);
+    disposed(alias.adopt_child(&child));
+    disposed(alias.rename("bar"));
+    disposed(alias.dispose());
+    assert!(!session.is_dirty());
+}
+
+#[test]
+fn disposing_claims_removes_their_raw_subtrees_and_then_the_last_children_map() {
+    let (session, _) = saved_session();
+    let root = session.root();
+    let first = root.claim_child("child1", None).unwrap();
+    first.claim_child("child1OfChild1", None).unwrap();
+    first.claim_child("child2OfChild1", None).unwrap();
+    let second = root.claim_child("child2", None).unwrap();
+    let before = flush(&session);
+    assert!(child_data(&before, "child1").is_some());
+    assert!(child_data(&before, "child2").is_some());
+    first.dispose().unwrap();
+    let after = flush(&session);
+    assert_eq!(child_data(&after, "child1"), None);
+    assert_eq!(child_data(&after, "child2"), child_data(&before, "child2"));
+    second.dispose().unwrap();
+    assert_eq!(field(&flush(&session), "c"), None);
+}
+
+#[test]
+fn invalid_adoptions_are_atomic_and_keep_unclaimed_data_and_owner_identity() {
+    let (session, _) = saved_session();
+    let root = session.root();
+    let moving = session.empty_bucket("child1", None);
+    assert!(moving.write("other", V::Int(3)).unwrap());
+    assert!(!session.is_dirty());
+    let before = session.raw_data().unwrap();
+    assert!(matches!(
+        root.adopt_child(&moving),
+        Err(FlutterRestorationBucketError::UnclaimedSavedChild { .. })
+    ));
+    let other = FlutterRestorationSession::new(None, None);
+    assert!(matches!(
+        other.root().adopt_child(&moving),
+        Err(FlutterRestorationBucketError::DifferentSession)
+    ));
+    assert!(matches!(
+        moving.adopt_child(&root),
+        Err(FlutterRestorationBucketError::AdoptRoot)
+    ));
+    let nested = moving.claim_child("nested", None).unwrap();
+    assert!(matches!(
+        nested.adopt_child(&moving),
+        Err(FlutterRestorationBucketError::AncestryCycle)
+    ));
+    assert_eq!(session.raw_data().unwrap(), before);
+    assert!(!session.is_dirty());
+    assert!(!other.is_dirty());
+    assert!(moving.rename("available").unwrap());
+    assert!(!session.is_dirty());
+    assert!(root.adopt_child(&moving).unwrap());
+    let after = flush(&session);
+    assert_eq!(child_data(&after, "child1"), child_data(&before, "child1"));
+    assert_eq!(
+        value(child_data(&after, "available").unwrap(), "other"),
+        Some(&V::Int(3))
+    );
+}

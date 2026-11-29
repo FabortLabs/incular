@@ -2434,7 +2434,7 @@ packages/flutter/test/services/restoration_bucket_test.dart	237	claim child that
 packages/flutter/test/services/restoration_bucket_test.dart	275	claiming a claimed child twice and only giving it up once throws	paired-match	upstream-restoration-scope-ownership.md
 packages/flutter/test/services/restoration_bucket_test.dart	291	unclaiming and then claiming same id gives fresh bucket	paired-match	upstream-restoration-scope-ownership.md#explicit-disposal-and-empty-storage
 packages/flutter/test/services/restoration_bucket_test.dart	305	cleans up raw data if last value/child is dropped	paired-match	upstream-restoration-writable-buckets.md
-packages/flutter/test/services/restoration_bucket_test.dart	325	dispose deletes data	partial-match	upstream-restoration-scope-ownership.md#explicit-disposal-and-empty-storage
+packages/flutter/test/services/restoration_bucket_test.dart	325	dispose deletes data	paired-match	upstream-restoration-bucket-moves.md
 packages/flutter/test/services/text_input_test.dart	17	The invalid selection is a singleton	paired-match	upstream-text-selection-identity.md
 packages/flutter/test/services/text_input_test.dart	28	TextAffinity does not affect equivalence when the selection is not collapsed	paired-match	upstream-text-selection-identity.md
 packages/flutter/test/services/text_input_test.dart	559	sets expected defaults	paired-match	upstream-text-input-configuration.md
@@ -5201,10 +5201,10 @@ packages/flutter/test/services/raw_keyboard_test.dart	989	Allows inconsistent mo
 packages/flutter/test/services/raw_keyboard_test.dart	2687	data.equality	paired-match	upstream-raw-keyboard.md#exact-web-side-inference-and-remapping
 packages/flutter/test/services/raw_keyboard_test.dart	2939	data.equality	paired-match	upstream-raw-keyboard.md#exact-web-side-inference-and-remapping
 packages/flutter/test/services/restoration_bucket_test.dart	65	child bucket values	partial-match	upstream-restoration-scope-ownership.md#child-scope-values-and-removal
-packages/flutter/test/services/restoration_bucket_test.dart	357	rename is no-op if same id	paired-match	upstream-restoration-scope-ownership.md#moving-saved-scope-state
-packages/flutter/test/services/restoration_bucket_test.dart	372	rename to unused id	partial-match	upstream-restoration-scope-ownership.md#moving-saved-scope-state
-packages/flutter/test/services/restoration_bucket_test.dart	466	adopt is no-op if same parent	paired-match	upstream-restoration-scope-ownership.md#moving-saved-scope-state
-packages/flutter/test/services/restoration_bucket_test.dart	505	adopt child that already had a parent	partial-match	upstream-restoration-scope-ownership.md#moving-saved-scope-state
+packages/flutter/test/services/restoration_bucket_test.dart	357	rename is no-op if same id	paired-match	upstream-restoration-bucket-moves.md
+packages/flutter/test/services/restoration_bucket_test.dart	372	rename to unused id	paired-match	upstream-restoration-bucket-moves.md
+packages/flutter/test/services/restoration_bucket_test.dart	466	adopt is no-op if same parent	paired-match	upstream-restoration-bucket-moves.md
+packages/flutter/test/services/restoration_bucket_test.dart	505	adopt child that already had a parent	paired-match	upstream-restoration-bucket-moves.md
 packages/flutter/test/widgets/overlay_portal_test.dart	842	overlay child can use Positioned	paired-match	upstream-overlay-portal-controller.md#positioned-content-and-pointer-edges
 packages/flutter/test/widgets/overlay_test.dart	1412	OverlayEntry throws if inserted to an invalid Overlay	partial-match	upstream-overlay-entry-ownership.md
 packages/flutter/test/widgets/overlay_test.dart	379	insertAll top	partial-match	upstream-overlay-entry-ownership.md#atomic-batch-insertion
@@ -5390,3 +5390,11 @@ packages/flutter/test/services/restoration_test.dart	78	root bucket received fro
 packages/flutter/test/services/restoration_test.dart	100	root bucket received while engine retrieval is pending	paired-match	upstream-restoration-root-channel.md#engine-push-and-disabled-restoration
 packages/flutter/test/services/restoration_test.dart	135	root bucket is properly replaced when new data is available	partial-match	upstream-restoration-root-channel.md#root-retrieval-and-replacement
 packages/flutter/test/services/restoration_test.dart	183	returns null as root bucket when restoration is disabled	paired-match	upstream-restoration-root-channel.md#engine-push-and-disabled-restoration
+packages/flutter/test/services/restoration_bucket_test.dart	394	rename to used id throws if id is not given up	paired-match	upstream-restoration-bucket-moves.md
+packages/flutter/test/services/restoration_bucket_test.dart	412	rename to used id does not throw if id is given up	paired-match	upstream-restoration-bucket-moves.md
+packages/flutter/test/services/restoration_bucket_test.dart	442	renaming a to be added child	paired-match	upstream-restoration-bucket-moves.md
+packages/flutter/test/services/restoration_bucket_test.dart	478	adopt fresh child	paired-match	upstream-restoration-bucket-moves.md
+packages/flutter/test/services/restoration_bucket_test.dart	537	adopting child throws if id is already in use and not given up	paired-match	upstream-restoration-bucket-moves.md
+packages/flutter/test/services/restoration_bucket_test.dart	551	adopting child does not throw if id is already in use and given up	paired-match	upstream-restoration-bucket-moves.md
+packages/flutter/test/services/restoration_bucket_test.dart	579	adopting a to-be-added child under an already in use id	paired-match	upstream-restoration-bucket-moves.md
+packages/flutter/test/services/restoration_bucket_test.dart	619	throws when used after dispose	paired-match	upstream-restoration-bucket-moves.md
