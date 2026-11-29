@@ -7,6 +7,11 @@ use incular_gestures::{
     PointerPanZoomEvent, PointerPanZoomPhase, TrackpadDragAxis, TrackpadDragRecognizer,
 };
 
+struct PanZoomListenerRouteEntry {
+    element: ElementId,
+    world_to_local: Option<CoreTransform>,
+}
+
 enum Recognizer {
     Scale,
     SharedDrag(TrackpadDragAxis),
@@ -52,7 +57,7 @@ struct Member {
 pub(super) struct ActivePanZoom {
     target: ElementId,
     members: Vec<Member>,
-    listeners: Vec<RawPointerRouteEntry>,
+    listeners: Vec<PanZoomListenerRouteEntry>,
     last_pan: Offset,
 }
 
@@ -357,7 +362,7 @@ impl WidgetTree {
                         || callbacks.on_pointer_pan_zoom_end.is_some()
                 })
             })
-            .map(|element| RawPointerRouteEntry {
+            .map(|element| PanZoomListenerRouteEntry {
                 element,
                 world_to_local: self
                     .render_id(element)

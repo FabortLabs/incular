@@ -2212,11 +2212,32 @@ impl WidgetTree {
     /// The same coordinate path used by hit testing, not by paint.
     /// Accumulating upwards avoids allocating a path for each listener.
     pub(super) fn pointer_world_to_local(&self, id: RenderObjectId) -> Option<CoreTransform> {
+        match self.pointer_local_mapping(id, false)? {
+            PointerLocalTransform::Affine(transform) => Some(transform),
+            PointerLocalTransform::Projective(_) => None,
+        }
+    }
+
+    pub(super) fn pointer_listener_mapping(
+        &self,
+        id: RenderObjectId,
+    ) -> Option<PointerLocalTransform> {
+        self.pointer_local_mapping(id, true)
+    }
+
+    fn pointer_local_mapping(
+        &self,
+        id: RenderObjectId,
+        allow_projective: bool,
+    ) -> Option<PointerLocalTransform> {
+        use incular_core::Matrix4;
+
         let mut node = self.renders.get(id.0)?;
-        let mut local_to_world =
-            CoreTransform::translation(self.hit_origin(id, node, Offset::ZERO));
+        let mut affine = CoreTransform::translation(self.hit_origin(id, node, Offset::ZERO));
+        let mut projective: Option<Matrix4> = None;
         let mut current = id;
         while !self.view_space_overlay_roots.contains(&current) {
+            let child = current;
             let Some(parent) = node.parent else { break };
             current = parent;
             node = self.renders.get(parent.0)?;
@@ -2226,9 +2247,37 @@ impl WidgetTree {
             } else {
                 CoreTransform::translation(hit_child_origin(node.object.kind(), origin))
             };
-            local_to_world = to_parent.then(local_to_world);
+            if allow_projective
+                && let Some(row) = node
+                    .wheel_state()
+                    .and_then(|wheel| wheel.projected_rows.iter().find(|row| row.render == child))
+            {
+                let row_projection = incular_gestures::RawPointerEvent::remove_perspective_transform(
+                    Matrix4::from_columns(row.flat_to_paint.values.map(f64::from)),
+                );
+                projective = Some(
+                    Matrix4::from_affine(to_parent)
+                        .multiply(row_projection)
+                        .multiply(projective.unwrap_or_else(|| Matrix4::from_affine(affine))),
+                );
+            } else if let Some(projected) = &mut projective {
+                *projected = Matrix4::from_affine(to_parent).multiply(*projected);
+            } else {
+                affine = to_parent.then(affine);
+            }
         }
-        incular_gestures::HitTestTransform::Paint(local_to_world).resolve()
+        if let Some(projective) = projective {
+            if let Some(projected_affine) = projective.affine_xy_plane() {
+                affine = projected_affine;
+            } else {
+                return Some(PointerLocalTransform::Projective(Rc::new(
+                    projective.inverse_xy_plane()?,
+                )));
+            }
+        }
+        incular_gestures::HitTestTransform::Paint(affine)
+            .resolve()
+            .map(PointerLocalTransform::Affine)
     }
 
     /// Position of `node` in its parent's hit-test space, including the

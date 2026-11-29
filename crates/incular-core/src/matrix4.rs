@@ -38,6 +38,45 @@ impl Matrix4 {
         &self.0
     }
 
+    /// Embeds the retained affine transform in a homogeneous plane.
+    #[must_use]
+    pub fn from_affine(transform: crate::Transform) -> Self {
+        let [a, b, c, d, tx, ty] = transform.to_kurbo().as_coeffs();
+        Self::from_columns([
+            a, b, 0., 0., c, d, 0., 0., 0., 0., 1., 0., tx, ty, 0., 1.,
+        ])
+    }
+
+    /// Inverts the local z=0 homography, discarding the unrelated depth
+    /// coefficients. Useful for a captured input route that must localize
+    /// many events with the same paint transform.
+    #[must_use]
+    pub fn inverse_xy_plane(self) -> Option<Self> {
+        let [a, b, _, wx, c, d, _, wy, _, _, _, _, tx, ty, _, w] = self.0;
+        let adjugate = [
+            d * w - ty * wy,
+            ty * wx - b * w,
+            b * wy - d * wx,
+            tx * wy - c * w,
+            a * w - tx * wx,
+            c * wx - a * wy,
+            c * ty - tx * d,
+            tx * b - a * ty,
+            a * d - b * c,
+        ];
+        let determinant = a * adjugate[0] + c * adjugate[1] + tx * adjugate[2];
+        if determinant == 0. || !determinant.is_finite() {
+            return None;
+        }
+        let [a, b, wx, c, d, wy, tx, ty, w] = adjugate.map(|value| value / determinant);
+        [a, b, wx, c, d, wy, tx, ty, w]
+            .into_iter()
+            .all(f64::is_finite)
+            .then(|| Self::from_columns([
+                a, b, 0., wx, c, d, 0., wy, 0., 0., 1., 0., tx, ty, 0., w,
+            ]))
+    }
+
     /// Orthographically projects the matrix's local z=0 plane into XY.
     /// A constant nonzero homogeneous denominator is affine even when a
     /// matrix rotates out of plane. Perspective that varies X/Y's

@@ -1560,10 +1560,16 @@ impl DeepTraceCapture {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
+enum PointerLocalTransform {
+    Affine(CoreTransform),
+    Projective(Rc<incular_core::Matrix4>),
+}
+
+#[derive(Clone)]
 struct RawPointerRouteEntry {
     element: ElementId,
-    world_to_local: Option<CoreTransform>,
+    world_to_local: Option<PointerLocalTransform>,
 }
 
 struct RawPointerRoute {

@@ -381,3 +381,22 @@ horizon, and source invalidation on an actual picture update. The
 normal affine layer and annotation suites passed. True projective
 layer-link and annotation placement is not verified; the affine-only
 metadata readers avoid reporting a misleading flat hit for it.
+
+## Authored regression: captured projected listener coordinates
+
+The pinned raw Listener probe presses the green wheel row at viewport
+(200, 158). The local point is (50, 35.81996), not the flat Rust
+baseline (50, 34). While the contact is held, a programmatic scroll
+moves the wheel from 106 to 112 px. Moving the same pointer to
+(205, 160) delivers local (55.02926, 37.87771) and delta
+(5.02926, 2.05776); both must be computed through the original
+cylindrical hit-test transform, not the new layout or a linear delta.
+
+Native Listener routes now capture an inverse of the actual z=0
+homography. A held route retains that mapping, while new hover or
+wheel signals map against their current hit. Standard affine routes
+still use the small affine mapping. Routed events preserve the
+existing optional affine transform field and deliver accurate local
+fields when no affine representation exists. This comparison does
+not yet cover the separate gesture recognizer coordinate adapters or
+the semantics tree's projected bounds and adds no original credit.

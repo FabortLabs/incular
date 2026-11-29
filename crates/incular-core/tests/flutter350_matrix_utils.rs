@@ -241,3 +241,29 @@ fn unprojection_rejects_a_collapsed_plane_and_the_projective_horizon() {
         Some(Point64::new(2., 0.))
     );
 }
+
+#[test]
+fn a_reusable_plane_inverse_matches_pointwise_unprojection() {
+    use incular_core::{CylindricalOrientation, Matrix4, Offset, Point64, Transform};
+
+    let affine = Transform::translation(Offset::new(200., 70.)).then(Transform::scale(1.5));
+    let project = Matrix4::from_affine(affine).multiply(Matrix4::cylindrical_projection_with(
+        300.,
+        0.24,
+        0.003,
+        CylindricalOrientation::Vertical,
+    ));
+    let inverse = project.inverse_xy_plane().unwrap();
+    for local in [
+        Point64::new(0., 0.),
+        Point64::new(35., 80.),
+        Point64::new(-42., 124.),
+    ] {
+        let global = project.transform_point(local);
+        let mapped = inverse.transform_point(global);
+        let solved = project.unproject_xy_plane(global).unwrap();
+        assert!((mapped.x - solved.x).abs() < 1e-9);
+        assert!((mapped.y - solved.y).abs() < 1e-9);
+    }
+    assert!(Matrix4::scale(1., 0., 1.).inverse_xy_plane().is_none());
+}

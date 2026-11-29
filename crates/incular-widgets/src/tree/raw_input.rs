@@ -846,7 +846,7 @@ impl WidgetTree {
                     element,
                     world_to_local: self
                         .render_id(element)
-                        .and_then(|id| self.pointer_world_to_local(id)),
+                        .and_then(|id| self.pointer_listener_mapping(id)),
                 })
                 .collect();
             let tap_path = if hit.iter().copied().any(|element| {
@@ -896,7 +896,7 @@ impl WidgetTree {
             .filter_map(|entry| {
                 Some((
                     self.listener_delivery(entry.element, pick)?,
-                    entry.world_to_local,
+                    entry.world_to_local.clone(),
                 ))
             })
             .collect::<Vec<_>>();
@@ -967,9 +967,9 @@ impl WidgetTree {
         })
     }
 
-    fn listener_hit_transform(&self, element: ElementId) -> Option<CoreTransform> {
+    fn listener_hit_transform(&self, element: ElementId) -> Option<PointerLocalTransform> {
         self.render_id(element)
-            .and_then(|id| self.pointer_world_to_local(id))
+            .and_then(|id| self.pointer_listener_mapping(id))
     }
 
     fn mouse_transition_callback(
@@ -1675,8 +1675,16 @@ struct ListenerDelivery {
 }
 
 impl ListenerDelivery {
-    fn deliver(self, event: RawPointerEvent, transform: Option<CoreTransform>) {
-        let event = localize_with_transform(transform, event);
+    fn deliver(self, event: RawPointerEvent, projection: Option<PointerLocalTransform>) {
+        let (event, transform) = match projection {
+            Some(PointerLocalTransform::Projective(matrix)) => {
+                (event.transformed_matrix4(Some(*matrix)), None)
+            }
+            Some(PointerLocalTransform::Affine(affine)) => {
+                (event.transformed(Some(affine)), Some(affine))
+            }
+            None => (event, None),
+        };
         if let Some(callback) = self.phase {
             callback(event);
         }
