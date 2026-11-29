@@ -17,7 +17,7 @@ touch hover. The existing native lifecycle control also passes.
 
 These checks use the host command boundary, not a real Android,
 UIKit, or AppKit view. Accessibility-tree grafting, native
-compositing, and custom gesture recognizer teams remain separate.
+compositing, and host-specific gesture protocols remain separate.
 
 ## Empty layout defers creation; touch routing uses local coordinates
 
@@ -81,3 +81,24 @@ and neither parent gesture starts. Rebuilding the same mounted view
 after a Down and an out-of-bounds Move keeps the accepted stream
 alive: Up goes to the same view at the same out-of-bounds local
 position, and rebuilding itself sends no spurious host command.
+
+## The platform gesture team hands winning contacts to its captain
+
+Pinned AndroidView originals at `widgets/platform_view_test.dart:664,722,773,924,999`
+all passed. A matching vertical recognizer beats the parent when the
+first slop-exceeding move arrives. On a hold, the embedded contender's
+500 ms deadline wins against its parent's identical deadline, as it
+was registered first. The initial native run was red here: it
+processed equal-time mounted deadlines before the child. Strictly
+earlier mounted deadlines still run first.
+
+The tap, drag and long-press factories participate without requiring
+callbacks. A winning child recognizer hands the buffered contact to
+the platform captain, not to its own winning callback. An eager
+recognizer claims on Down; device and button filters still allow a
+competing parent drag to win. Rebuilding with an opaque-to-translucent
+hit change keeps the same recognizer set and calls its factory only
+once, even if the factory value is rebuilt. Thirty-eight focused
+native runtime, hit-path, raw semantics and drag-arbitration tests
+passed. UIKit/AppKit accept/reject messages and Android embedder ID
+latency hints are not covered by this normalized host boundary.

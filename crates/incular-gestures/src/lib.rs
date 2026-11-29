@@ -11,6 +11,7 @@ mod buttons;
 pub mod constants;
 mod details;
 mod double_tap;
+mod eager;
 mod focus;
 mod force_press;
 mod hit_test;
@@ -36,9 +37,10 @@ mod tap_callback_error;
 mod velocity;
 
 pub use arena_member::{ArenaGestureRecognizer, ArenaRecognizer, ArenaResolver};
-pub use double_tap::DoubleTapGestureRecognizer;
 pub use arena_team::{GestureArenaTeam, GestureTeamRegistration};
 pub use buttons::{is_single_button, nth_mouse_button, nth_stylus_button, smallest_button};
+pub use double_tap::DoubleTapGestureRecognizer;
+pub use eager::EagerGestureRecognizer;
 pub use velocity::{VelocityTracker, VelocityTrackerError, VelocityTrackerKind};
 
 pub use arena::{

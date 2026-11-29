@@ -10,17 +10,18 @@
 //! WGPU host can and cannot composite.
 
 use std::{
+    any::TypeId,
     cell::{Cell, RefCell},
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, HashSet, VecDeque},
     fmt,
     rc::Rc,
 };
 
 use incular_config::TextDirection;
-use incular_core::{PointerPhase, Rect};
+use incular_core::{PointerPhase, Rect, time::Instant};
 use incular_gestures::{
-    GestureAction, GestureDecision, GestureRecognizer, GestureRecognizerFactoryWithHandlers,
-    PointerEvent, RawPointerEvent,
+    ErasedGestureRecognizerFactory, GestureAction, GestureDecision, GestureRecognizer,
+    GestureRecognizerFactoryWithHandlers, PointerEvent, RawPointerEvent,
 };
 use incular_platform::{
     PlatformViewCommand, PlatformViewId, PlatformViewPointerEvent, next_platform_view_id,
@@ -211,10 +212,35 @@ pub(crate) struct PlatformViewMarker(pub(crate) PlatformViewController);
 /// hit tests according to `hit_test_behavior`. The default platform contender
 /// forwards contacts only after the gesture arena accepts them. Hover does not
 /// take part in the arena.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone)]
 pub struct PlatformViewSurface {
     controller: PlatformViewController,
     hit_test_behavior: PlatformViewHitTestBehavior,
+    gesture_recognizers: Vec<ErasedGestureRecognizerFactory>,
+}
+
+impl fmt::Debug for PlatformViewSurface {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PlatformViewSurface")
+            .field("controller", &self.controller)
+            .field("hit_test_behavior", &self.hit_test_behavior)
+            .field("gesture_recognizer_count", &self.gesture_recognizers.len())
+            .finish()
+    }
+}
+
+impl PartialEq for PlatformViewSurface {
+    fn eq(&self, other: &Self) -> bool {
+        self.controller == other.controller
+            && self.hit_test_behavior == other.hit_test_behavior
+            && self.gesture_recognizers.len() == other.gesture_recognizers.len()
+            && self
+                .gesture_recognizers
+                .iter()
+                .zip(&other.gesture_recognizers)
+                .all(|(left, right)| left.ptr_eq(right))
+    }
 }
 
 impl PlatformViewSurface {
@@ -224,7 +250,30 @@ impl PlatformViewSurface {
         Self {
             controller,
             hit_test_behavior: PlatformViewHitTestBehavior::Opaque,
+            gesture_recognizers: Vec::new(),
         }
+    }
+
+    /// Configures the embedded view's gesture arena team. These factories
+    /// are optional: the default still wins when no other gesture claims
+    /// the contact. A successful claim hands the stream to the controller
+    /// rather than to the recognizer's winning callback.
+    ///
+    /// At most one factory is installed per recognizer type. Rebuilding
+    /// with the same set of types retains the existing recognizers.
+    #[must_use]
+    pub fn gesture_recognizers<I, F>(mut self, factories: I) -> Self
+    where
+        I: IntoIterator<Item = F>,
+        F: Into<ErasedGestureRecognizerFactory>,
+    {
+        let mut types = HashSet::new();
+        self.gesture_recognizers = factories
+            .into_iter()
+            .map(Into::into)
+            .filter(|factory| types.insert(factory.type_id()))
+            .collect();
+        self
     }
 
     /// Flutter `hitTestBehavior`.
@@ -280,6 +329,70 @@ fn buffer_contact(controller: &PlatformViewController) -> impl Fn(RawPointerEven
 // passive recognizer owns only whether a contact may leave that buffer.
 struct PlatformArenaRecognizer {
     controller: PlatformViewController,
+    members: Vec<(TypeId, Box<dyn GestureRecognizer>)>,
+}
+
+impl PlatformArenaRecognizer {
+    fn configure(
+        &mut self,
+        controller: &PlatformViewController,
+        factories: &[ErasedGestureRecognizerFactory],
+    ) {
+        let same_types = self.members.len() == factories.len()
+            && factories
+                .iter()
+                .all(|factory| self.members.iter().any(|(id, _)| *id == factory.type_id()));
+        if self.controller != *controller || !same_types {
+            let pointers = {
+                let mut contacts = self.controller.state.gestures.borrow_mut();
+                std::mem::take(&mut *contacts)
+            };
+            for pointer in pointers.into_keys() {
+                self.reject_members(pointer);
+            }
+            self.controller = controller.clone();
+        }
+        if !same_types {
+            self.dispose_members();
+            self.members = factories
+                .iter()
+                .filter_map(|factory| {
+                    let mut member = factory.create();
+                    if factory.initialize(member.as_mut()).is_err() {
+                        member.dispose();
+                        return None;
+                    }
+                    member.enable_platform_view_claims();
+                    Some((factory.type_id(), member))
+                })
+                .collect();
+        }
+    }
+
+    fn reject_members(&mut self, pointer: u64) {
+        for (_, member) in &mut self.members {
+            member.reject_pointer(pointer);
+        }
+    }
+
+    fn dispose_members(&mut self) {
+        for (_, mut member) in self.members.drain(..) {
+            member.dispose();
+        }
+    }
+
+    fn pending(&self, pointer: u64) -> bool {
+        self.controller
+            .state
+            .gestures
+            .borrow()
+            .get(&pointer)
+            .is_some_and(|contact| !contact.forwarded)
+    }
+
+    fn claim(pointer: u64) -> GestureDecision {
+        GestureDecision::Accept(GestureAction::ArenaAccepted { pointer })
+    }
 }
 
 impl GestureRecognizer for PlatformArenaRecognizer {
@@ -288,24 +401,61 @@ impl GestureRecognizer for PlatformArenaRecognizer {
     }
 
     fn observe_raw(&mut self, event: RawPointerEvent) -> GestureDecision {
-        if event.phase == PointerPhase::Up
-            && event.buttons == 0
-            && self
-                .controller
-                .state
-                .gestures
-                .borrow()
-                .get(&event.pointer)
-                .is_some_and(|contact| !contact.forwarded && contact.finished)
+        let (pending, finished) = match self.controller.state.gestures.borrow().get(&event.pointer)
         {
-            // Up candidates are resolved together, after recognizers that
-            // cannot win withdraw from the arena.
-            GestureDecision::Accept(GestureAction::ArenaAccepted {
-                pointer: event.pointer,
-            })
+            Some(contact) => (!contact.forwarded, contact.finished),
+            None => return GestureDecision::Reject,
+        };
+        if !pending {
+            return GestureDecision::Pending;
+        }
+        for (_, member) in &mut self.members {
+            match member.observe_raw(event) {
+                GestureDecision::Accept(_) => return Self::claim(event.pointer),
+                GestureDecision::Reject | GestureDecision::Cancelled => {
+                    member.reject_pointer(event.pointer);
+                }
+                GestureDecision::Pending => {}
+            }
+        }
+        if finished {
+            // Up candidates are resolved after recognizers that cannot win
+            // have withdrawn. A child's rejection does not remove the captain.
+            Self::claim(event.pointer)
         } else {
             GestureDecision::Pending
         }
+    }
+
+    fn raw_deadline(&self, pointer: u64) -> Option<Instant> {
+        if !self.pending(pointer) {
+            return None;
+        }
+        self.members
+            .iter()
+            .filter_map(|(_, member)| member.raw_deadline(pointer))
+            .min()
+    }
+
+    fn poll_raw(&mut self, pointer: u64, now: Instant) -> GestureDecision {
+        if self.pending(pointer) {
+            for (_, member) in &mut self.members {
+                if member
+                    .raw_deadline(pointer)
+                    .is_none_or(|deadline| deadline > now)
+                {
+                    continue;
+                }
+                match member.poll_raw(pointer, now) {
+                    GestureDecision::Accept(_) => return Self::claim(pointer),
+                    GestureDecision::Reject | GestureDecision::Cancelled => {
+                        member.reject_pointer(pointer);
+                    }
+                    GestureDecision::Pending => {}
+                }
+            }
+        }
+        GestureDecision::Pending
     }
 
     fn can_win_uncontested(&self, pointer: u64) -> bool {
@@ -330,6 +480,9 @@ impl GestureRecognizer for PlatformArenaRecognizer {
             gestures.remove(&pointer);
         }
         drop(gestures);
+        // The captain wins and siblings in its team lose even when one
+        // of them was the reason the team won.
+        self.reject_members(pointer);
         for event in buffered {
             self.controller.dispatch_pointer_event(event);
         }
@@ -337,6 +490,7 @@ impl GestureRecognizer for PlatformArenaRecognizer {
 
     fn reject_pointer(&mut self, pointer: u64) {
         self.controller.state.gestures.borrow_mut().remove(&pointer);
+        self.reject_members(pointer);
     }
 
     fn cancel_pointer(&mut self, pointer: u64) {
@@ -345,6 +499,7 @@ impl GestureRecognizer for PlatformArenaRecognizer {
 
     fn dispose(&mut self) {
         self.controller.state.gestures.borrow_mut().clear();
+        self.dispose_members();
     }
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
@@ -382,15 +537,14 @@ impl From<PlatformViewSurface> for Widget {
                 let controller = controller.clone();
                 move || PlatformArenaRecognizer {
                     controller: controller.clone(),
+                    members: Vec::new(),
                 }
             },
             {
                 let controller = controller.clone();
+                let factories = surface.gesture_recognizers;
                 move |recognizer: &mut PlatformArenaRecognizer| {
-                    if recognizer.controller != controller {
-                        recognizer.dispose();
-                        recognizer.controller = controller.clone();
-                    }
+                    recognizer.configure(&controller, &factories);
                 }
             },
         );

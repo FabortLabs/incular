@@ -281,11 +281,13 @@ impl WidgetTree {
         } in due
         {
             // Raw factories and mounted GestureDetectors share an arena.
-            // Publish the mounted timers due by this raw deadline before
-            // it can retire their contenders. A frame can cross both the
-            // 100 ms tap-down and the 500 ms long-press deadline.
+            // Deliver strictly earlier mounted timers before this one. On
+            // a tie, raw contenders registered during hit routing first
+            // (for example a platform-view child and its parent hold).
             if previous_cutoff != Some(when) {
-                self.pump_mounted_pointer_timers(when);
+                if let Some(earlier) = when.checked_sub(std::time::Duration::from_nanos(1)) {
+                    self.pump_mounted_pointer_timers(earlier);
+                }
                 previous_cutoff = Some(when);
             }
             let disposition = self.input.gesture_arena.disposition(key, member);

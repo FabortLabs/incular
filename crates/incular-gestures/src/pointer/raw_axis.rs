@@ -62,6 +62,10 @@ macro_rules! drag_recognizer {
                 self.0.cancel();
             }
 
+            fn enable_platform_view_claims(&mut self) {
+                self.0.callbacks.$down.get_or_insert_with(|| std::rc::Rc::new(|_| {}));
+            }
+
             fn gesture_semantics(&self) -> Option<GestureRecognizerSemantics<'_>> {
                 Some(GestureRecognizerSemantics::Drag(DragAxis::$axis, &self.0.callbacks))
             }

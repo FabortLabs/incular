@@ -284,6 +284,12 @@ impl LongPressGestureRecognizer {
 }
 
 impl crate::ArenaRecognizer for LongPressGestureRecognizer {
+    fn enable_platform_view_claims(&mut self) {
+        self.callbacks
+            .on_long_press
+            .get_or_insert_with(|| std::rc::Rc::new(|| {}));
+    }
+
     fn gesture_semantics(&self) -> Option<crate::GestureRecognizerSemantics<'_>> {
         Some(crate::GestureRecognizerSemantics::LongPress(
             &self.callbacks,

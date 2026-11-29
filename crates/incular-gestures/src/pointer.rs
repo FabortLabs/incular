@@ -1779,6 +1779,13 @@ impl GestureRecognizer for TapGestureRecognizer {
         self.0.cancel();
     }
 
+    fn enable_platform_view_claims(&mut self) {
+        self.0
+            .callbacks
+            .on_tap_down
+            .get_or_insert_with(|| Rc::new(|_| {}));
+    }
+
     fn gesture_semantics(&self) -> Option<crate::GestureRecognizerSemantics<'_>> {
         Some(crate::GestureRecognizerSemantics::Tap(&self.0.callbacks))
     }

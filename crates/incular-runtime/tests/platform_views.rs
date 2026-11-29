@@ -599,3 +599,242 @@ fn rebuilding_a_view_does_not_drop_its_forwarded_gesture() {
         [(PointerPhase::Up, outside)]
     );
 }
+
+fn mount_with_parent(parent: impl Into<Widget>) -> Runtime {
+    use incular_config::Alignment;
+    use incular_widgets::Align;
+
+    let mut runtime = Runtime::new(Align::new(Alignment::TOP_LEFT, parent).into()).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    let _ = runtime.take_platform_view_commands();
+    runtime
+}
+
+fn platform_team_slot(
+    view: &PlatformViewController,
+    factory: impl Into<incular_widgets::ErasedGestureRecognizerFactory>,
+) -> SizedBox {
+    SizedBox::new()
+        .width(200.)
+        .height(100.)
+        .child(PlatformViewSurface::new(view.clone()).gesture_recognizers([factory]))
+}
+
+#[test]
+fn platform_drag_recognizer_claims_before_the_parent_drag() {
+    use incular_widgets::{
+        GestureDetector, GestureRecognizerFactoryWithHandlers, VerticalDragGestureRecognizer,
+    };
+    use std::{cell::Cell, rc::Rc};
+
+    let view = native_view();
+    let factory =
+        GestureRecognizerFactoryWithHandlers::<VerticalDragGestureRecognizer>::with_initializer(
+            |_| {},
+        );
+    let parent_claimed = Rc::new(Cell::new(false));
+    let parent = GestureDetector::new(platform_team_slot(&view, factory)).on_vertical_drag_start({
+        let parent_claimed = parent_claimed.clone();
+        move |_| parent_claimed.set(true)
+    });
+    let mut runtime = mount_with_parent(parent);
+    let start = Offset::new(50., 50.);
+    let end = Offset::new(50., 150.);
+    touch(&mut runtime, start, PointerPhase::Down);
+    assert!(runtime.take_platform_view_commands().is_empty());
+    touch(&mut runtime, end, PointerPhase::Move);
+    assert_eq!(
+        touch_events(&mut runtime, &view),
+        [(PointerPhase::Down, start), (PointerPhase::Move, end)]
+    );
+    touch(&mut runtime, end, PointerPhase::Up);
+    assert_eq!(touch_events(&mut runtime, &view), [(PointerPhase::Up, end)]);
+    assert!(!parent_claimed.get());
+}
+
+#[test]
+fn platform_long_press_wins_when_both_deadlines_are_due() {
+    use incular_core::time::Instant;
+    use incular_widgets::ArenaGestureRecognizer;
+    use incular_widgets::internal::GestureCallbacks;
+    use incular_widgets::{
+        GestureDetector, GestureRecognizerFactoryWithHandlers, LongPressGestureRecognizer,
+    };
+    use std::{cell::Cell, rc::Rc, time::Duration};
+
+    let view = native_view();
+    let factory = GestureRecognizerFactoryWithHandlers::new(
+        || {
+            ArenaGestureRecognizer::new(
+                LongPressGestureRecognizer::new(GestureCallbacks::default()),
+            )
+        },
+        |_| {},
+    );
+    let parent_claimed = Rc::new(Cell::new(false));
+    let parent = GestureDetector::new(platform_team_slot(&view, factory)).on_long_press({
+        let parent_claimed = parent_claimed.clone();
+        move || parent_claimed.set(true)
+    });
+    let mut runtime = mount_with_parent(parent);
+    let point = Offset::new(50., 50.);
+    touch(&mut runtime, point, PointerPhase::Down);
+    assert!(runtime.take_platform_view_commands().is_empty());
+    runtime
+        .run_frame_at(
+            desktop_constraints(),
+            Instant::now() + Duration::from_millis(600),
+        )
+        .unwrap();
+    assert!(
+        !parent_claimed.get(),
+        "the platform child routes its deadline first"
+    );
+    assert_eq!(
+        touch_events(&mut runtime, &view),
+        [(PointerPhase::Down, point)]
+    );
+    touch(&mut runtime, point, PointerPhase::Up);
+    assert_eq!(
+        touch_events(&mut runtime, &view),
+        [(PointerPhase::Up, point)]
+    );
+}
+
+#[test]
+fn platform_tap_recognizer_hands_the_stream_to_its_captain() {
+    use incular_widgets::internal::GestureCallbacks;
+    use incular_widgets::{
+        GestureDetector, GestureRecognizerFactoryWithHandlers, TapGestureRecognizer,
+    };
+    use std::{cell::Cell, rc::Rc};
+
+    let view = native_view();
+    let child_called = Rc::new(Cell::new(false));
+    let factory = GestureRecognizerFactoryWithHandlers::<TapGestureRecognizer>::with_initializer({
+        let child_called = child_called.clone();
+        move |child| {
+            child.set_callbacks(GestureCallbacks {
+                on_tap: Some({
+                    let child_called = child_called.clone();
+                    Rc::new(move || child_called.set(true))
+                }),
+                ..Default::default()
+            })
+        }
+    });
+    let parent_claimed = Rc::new(Cell::new(false));
+    let parent = GestureDetector::new(platform_team_slot(&view, factory)).on_tap({
+        let parent_claimed = parent_claimed.clone();
+        move || parent_claimed.set(true)
+    });
+    let mut runtime = mount_with_parent(parent);
+    let point = Offset::new(50., 50.);
+    touch(&mut runtime, point, PointerPhase::Down);
+    assert!(runtime.take_platform_view_commands().is_empty());
+    touch(&mut runtime, point, PointerPhase::Up);
+    assert_eq!(
+        touch_events(&mut runtime, &view),
+        [(PointerPhase::Down, point), (PointerPhase::Up, point)]
+    );
+    assert!(!child_called.get());
+    assert!(!parent_claimed.get());
+}
+
+#[test]
+fn eager_platform_recognizer_claims_on_down_with_a_competing_drag() {
+    use incular_widgets::{
+        EagerGestureRecognizer, GestureDetector, GestureRecognizerFactoryWithHandlers,
+    };
+    use std::{cell::Cell, rc::Rc};
+
+    let view = native_view();
+    let factory = GestureRecognizerFactoryWithHandlers::new(EagerGestureRecognizer::new, |_| {});
+    let parent_claimed = Rc::new(Cell::new(false));
+    let parent = GestureDetector::new(platform_team_slot(&view, factory)).on_vertical_drag_start({
+        let parent_claimed = parent_claimed.clone();
+        move |_| parent_claimed.set(true)
+    });
+    let mut runtime = mount_with_parent(parent);
+    let start = Offset::new(50., 50.);
+    let end = Offset::new(50., 150.);
+    touch(&mut runtime, start, PointerPhase::Down);
+    assert_eq!(
+        touch_events(&mut runtime, &view),
+        [(PointerPhase::Down, start)]
+    );
+    touch(&mut runtime, end, PointerPhase::Move);
+    touch(&mut runtime, end, PointerPhase::Up);
+    assert_eq!(
+        touch_events(&mut runtime, &view),
+        [(PointerPhase::Move, end), (PointerPhase::Up, end)]
+    );
+    assert!(!parent_claimed.get());
+}
+
+#[test]
+fn mounted_view_reuses_gesture_factories_when_only_hit_behavior_changes() {
+    use incular_widgets::{
+        EagerGestureRecognizer, GestureRecognizerFactoryWithHandlers, PlatformViewHitTestBehavior,
+    };
+    use std::{cell::Cell, rc::Rc};
+
+    let view = native_view();
+    let constructions = Rc::new(Cell::new(0));
+    let scene = |behavior| -> Widget {
+        let factory = GestureRecognizerFactoryWithHandlers::new(
+            {
+                let constructions = constructions.clone();
+                move || {
+                    constructions.set(constructions.get() + 1);
+                    EagerGestureRecognizer::new()
+                }
+            },
+            |_| {},
+        );
+        PlatformViewSurface::new(view.clone())
+            .gesture_recognizers([factory])
+            .hit_test_behavior(behavior)
+            .into()
+    };
+
+    let mut runtime = Runtime::new(scene(PlatformViewHitTestBehavior::Opaque)).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    let root = runtime.tree().root().unwrap();
+    runtime
+        .schedule_update(root, scene(PlatformViewHitTestBehavior::Translucent))
+        .unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert_eq!(constructions.get(), 1);
+}
+
+#[test]
+fn platform_eager_recognizer_respects_both_device_and_button_filters() {
+    use incular_widgets::{
+        EagerGestureRecognizer, GestureDetector, GestureRecognizerFactoryWithHandlers,
+    };
+    use std::{cell::Cell, rc::Rc};
+
+    for recognizer in [
+        EagerGestureRecognizer::new().supported_devices([PointerDeviceKind::Mouse]),
+        EagerGestureRecognizer::new().allowed_buttons_filter(|buttons| buttons == 2),
+    ] {
+        let view = native_view();
+        let factory = GestureRecognizerFactoryWithHandlers::new(move || recognizer.clone(), |_| {});
+        let parent_claimed = Rc::new(Cell::new(false));
+        let parent = GestureDetector::new(platform_team_slot(&view, factory))
+            .on_vertical_drag_start({
+                let parent_claimed = parent_claimed.clone();
+                move |_| parent_claimed.set(true)
+            });
+        let mut runtime = mount_with_parent(parent);
+        let start = Offset::new(50., 50.);
+        let end = Offset::new(50., 150.);
+        touch(&mut runtime, start, PointerPhase::Down);
+        assert!(runtime.take_platform_view_commands().is_empty());
+        touch(&mut runtime, end, PointerPhase::Move);
+        touch(&mut runtime, end, PointerPhase::Up);
+        assert!(runtime.take_platform_view_commands().is_empty());
+        assert!(parent_claimed.get());
+    }
+}

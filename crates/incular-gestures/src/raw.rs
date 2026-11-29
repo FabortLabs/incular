@@ -38,6 +38,11 @@ pub trait GestureRecognizer: Any {
         None
     }
 
+    /// Enables the implicit primary callback for recognizers that require
+    /// one to join an embedded platform view's arena team.
+    #[doc(hidden)]
+    fn enable_platform_view_claims(&mut self) {}
+
     /// Next observable timer for one tracked raw pointer.
     #[doc(hidden)]
     fn raw_deadline(&self, _pointer: u64) -> Option<incular_core::time::Instant> {
