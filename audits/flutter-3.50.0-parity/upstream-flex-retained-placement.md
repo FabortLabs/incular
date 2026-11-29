@@ -180,3 +180,17 @@ axis, and has zero extent on the list's unbounded main axis. A Center
 with a Placeholder also follows an actual 0×0 physical view metric:
 both boxes lay out at zero size. Eight focused baseline tests and nine
 zero-area/runtime tests passed.
+
+## Flexible defaults, zero area, and fractional allocation
+
+Pinned widget cases :73, :85, :100, :115 and :181 passed. The
+mounted default Flexible lets the child retain its 100 × 200 size.
+Both loose Flexible and tight Expanded, with a real Placeholder,
+lay out their wrapper and Row at zero view area without overflow.
+Six Expanded children at heights 400 and 199 receive their actual
+fractional shares and positions without emitting an overflow
+diagnostic or a clip, even with a native hard-edge policy enabled
+as a positive detector. The empty Flex updates from no clip to
+antialiasing while keeping the same render object.
+
+Five new native checks and seven adjacent clip/overflow checks passed.
