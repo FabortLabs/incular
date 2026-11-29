@@ -228,3 +228,13 @@ lease cannot overwrite it. The unattached position also permits
 both ±100,000 px jumps in a genuinely open range. Twenty-six
 focused native checks passed. These are scroll-position tests,
 not a claim that the mounted wheel materializes signed rows yet.
+
+The headless signed wheel now builds real rows at signed logical
+indices while sharing the usual wheel's projection and hit geometry.
+It centers -1000 and +1000 at the reference (200, 250), with only
+seven rows per destination and no rebuild when revisiting a window.
+A separate negative-only delegate resolves both endpoints from
+large jumps with fewer than 35 builder calls total. Existing
+unsigned wheel callers and behavior remain unchanged. Twenty-one
+focused native tests passed. This is still headless: the exact
+originals remain open until mounted rows and real touch flings match.

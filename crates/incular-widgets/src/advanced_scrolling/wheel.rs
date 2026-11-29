@@ -535,9 +535,9 @@ impl WheelProjection {
 }
 
 /// A laid-out and transformed wheel child.
-pub struct WheelChildLayout<T> {
+pub struct WheelChildLayout<T, I = usize> {
     /// Logical child index.
-    pub index: usize,
+    pub index: I,
     /// Child value supplied by the delegate.
     pub child: T,
     /// Flat-list layout origin before scroll and projection.
@@ -558,7 +558,7 @@ pub struct WheelChildLayout<T> {
     pub in_center: bool,
 }
 
-impl<T> WheelChildLayout<T> {
+impl<T, I> WheelChildLayout<T, I> {
     pub(crate) fn faces_viewer(&self) -> bool {
         wheel_angle_faces_viewer(self.angle)
     }
@@ -566,6 +566,58 @@ impl<T> WheelChildLayout<T> {
 
 fn wheel_angle_faces_viewer(angle: f32) -> bool {
     angle.abs() <= FRAC_PI_2
+}
+
+pub(super) struct WheelRowGeometry {
+    pub(super) size: Size,
+    pub(super) item_extent: f32,
+    pub(super) scroll_offset: f32,
+    pub(super) projection: WheelProjection,
+    pub(super) magnifier: Option<f32>,
+    pub(super) off_center_opacity: f32,
+    pub(super) outside_viewport: bool,
+}
+
+impl WheelRowGeometry {
+    pub(super) fn child<T, I>(
+        &self,
+        index: I,
+        child: T,
+        child_size: Size,
+        item_offset: f32,
+        in_center: bool,
+    ) -> WheelChildLayout<T, I> {
+        let top_margin = self.projection.top_scroll_margin(self.size, self.item_extent);
+        let x = (self.size.width - child_size.width).max(0.) * 0.5;
+        let y = item_offset - top_margin - self.scroll_offset;
+        let angle = self.projection.angle_for(y + self.item_extent * 0.5, self.size.height);
+        let transform = if let Some(scale) = self.magnifier.filter(|_| in_center) {
+            self.projection.transform_for(self.size, 0., true, scale, true)
+        } else {
+            // The cylinder rotates a row placed at its center plane.
+            // Translating by the row's existing offset twice shifts it.
+            self.projection
+                .transform_for(self.size, angle, false, 1., false)
+                .multiply(WheelMatrix::translation(0., -top_margin - y, 0.))
+        };
+        let untransformed_rect = Rect::from_origin_size(Offset::new(x, y), child_size);
+        let projected_rect = projected_rect(transform, child_size, x, y)
+            .unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, Size::ZERO));
+        let viewport = Rect::from_origin_size(Offset::ZERO, self.size);
+        WheelChildLayout {
+            index,
+            child,
+            layout_offset: Offset::new(x, item_offset),
+            untransformed_rect,
+            angle,
+            transform,
+            projected_rect,
+            opacity: if in_center { 1. } else { self.off_center_opacity },
+            visible: wheel_angle_faces_viewer(angle)
+                && (self.outside_viewport || projected_rect.intersects(viewport)),
+            in_center,
+        }
+    }
 }
 
 /// The result of a wheel layout pass.
@@ -595,19 +647,26 @@ impl<T> WheelLayout<T> {
     /// Hit-tests transformed children from front to back.
     #[must_use]
     pub fn hit_test(&self, point: Offset) -> Option<usize> {
-        for child in self.children.iter().rev() {
-            if !child.visible {
-                continue;
-            }
-            let Some(local) = child.transform.inverse_transform_point(point) else {
-                continue;
-            };
-            if child.untransformed_rect.contains(local) {
-                return Some(child.index);
-            }
-        }
-        None
+        hit_wheel_children(&self.children, point)
     }
+}
+
+pub(super) fn hit_wheel_children<T, I: Copy>(
+    children: &[WheelChildLayout<T, I>],
+    point: Offset,
+) -> Option<I> {
+    for child in children.iter().rev() {
+        if !child.visible {
+            continue;
+        }
+        let Some(local) = child.transform.inverse_transform_point(point) else {
+            continue;
+        };
+        if child.untransformed_rect.contains(local) {
+            return Some(child.index);
+        }
+    }
+    None
 }
 
 /// Fixed-extent wheel viewport state and layout algorithm.
@@ -1069,77 +1128,31 @@ impl<T> ListWheelViewport<T> {
         } else {
             first_index..last_index.saturating_add(1)
         };
-        let top_margin = self.projection.top_scroll_margin(size, self.item_extent);
+        let geometry = WheelRowGeometry {
+            size,
+            item_extent: self.item_extent,
+            scroll_offset,
+            projection: self.projection,
+            magnifier: self.use_magnifier.then_some(self.magnification),
+            off_center_opacity: self.over_under_center_opacity,
+            outside_viewport: self.render_children_outside_viewport,
+        };
         let selected_index = self.selected_item_for_offset(scroll_offset);
-        let viewport_rect = Rect::from_origin_size(Offset::ZERO, size);
         let mut children = Vec::with_capacity(target_range.len());
+        let constraints = Constraints::new(0., size.width, self.item_extent, self.item_extent);
         for index in target_range.clone() {
             let Some(child) = self.cached_child(index) else {
                 self.discover_trailing_count(index);
                 break;
             };
-            let constraints = Constraints::new(0.0, size.width, self.item_extent, self.item_extent);
             let child_size = constraints.constrain(measure(&child, constraints));
-            let layout_offset = Offset::new(
-                (size.width - child_size.width).max(0.0) * 0.5,
-                index as f32 * self.item_extent,
-            );
-            let untransformed_y = layout_offset.y - top_margin - scroll_offset;
-            let angle = self
-                .projection
-                .angle_for(untransformed_y + self.item_extent * 0.5, size.height);
-            let in_center = selected_index == Some(index);
-            let transform = if self.use_magnifier && in_center {
-                // The center section scales the flat row, without applying
-                // the cylinder rotation underneath the magnifier.
-                self.projection
-                    .transform_for(size, 0., true, self.magnification, true)
-            } else {
-                // The cylinder transform already creates the row's
-                // vertical displacement. Start with the row at the wheel
-                // center, not at its already-displaced flat position.
-                self.projection
-                    .transform_for(size, angle, false, 1., false)
-                    .multiply(WheelMatrix::translation(
-                        0.,
-                        -top_margin - untransformed_y,
-                        0.,
-                    ))
-            };
-            let untransformed_rect =
-                Rect::from_origin_size(Offset::new(layout_offset.x, untransformed_y), child_size);
-            let projected_rect =
-                projected_rect(transform, child_size, layout_offset.x, untransformed_y)
-                    .unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, Size::ZERO));
-            let angle_visible = wheel_angle_faces_viewer(angle);
-            let clipped_to_viewport = match self.clip_behavior {
-                Clip::None => {
-                    projected_rect.intersects(viewport_rect)
-                        || self.render_children_outside_viewport
-                }
-                Clip::HardEdge | Clip::AntiAlias | Clip::AntiAliasWithSaveLayer => {
-                    projected_rect.intersects(viewport_rect)
-                }
-            };
-            let visible =
-                angle_visible && (self.render_children_outside_viewport || clipped_to_viewport);
-            let opacity = if in_center {
-                1.0
-            } else {
-                self.over_under_center_opacity
-            };
-            children.push(WheelChildLayout {
+            children.push(geometry.child(
                 index,
                 child,
-                layout_offset,
-                untransformed_rect,
-                angle,
-                transform,
-                projected_rect,
-                opacity,
-                visible,
-                in_center,
-            });
+                child_size,
+                index as f32 * self.item_extent,
+                selected_index == Some(index),
+            ));
         }
         // Flutter seeds `_lastReportedItemIndex` with the initial item, so the
         // item the wheel starts on is not reported as a change at mount.

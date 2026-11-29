@@ -9,6 +9,7 @@
 
 pub mod draggable;
 pub mod raw_scrollbar;
+mod signed_wheel;
 pub mod two_dimensional;
 pub mod wheel;
 pub(crate) use wheel::WheelSelectionReporter;
@@ -29,6 +30,7 @@ pub use two_dimensional::{
     TwoDimensionalScrollDelta, TwoDimensionalScrollView, TwoDimensionalScrollable,
     TwoDimensionalViewport, TwoDimensionalViewportLayout,
 };
+pub use signed_wheel::{SignedWheelLayout, SignedWheelViewport};
 pub use wheel::{
     ChangeReportingBehavior, FixedExtentScrollController, ListWheelScrollView, ListWheelViewport,
     WheelChildDelegate, WheelChildLayout, WheelConfigError, WheelLayout, WheelMatrix,

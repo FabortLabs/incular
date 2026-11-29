@@ -129,6 +129,7 @@ pub use advanced_scrolling::{
     DraggableScrollableSheet, DraggableScrollableState, DraggableSheetDelta, DraggableSheetExtent,
     DraggableSizeAnimation, DraggableSnap, DraggableSnapError, DraggableSnapTarget, FixedExtentScrollController,
     ListWheelScrollView, ListWheelViewport, RawScrollbar, RawScrollbarGeometry,
+    SignedWheelLayout, SignedWheelViewport,
     RawScrollbarOrientation, RawScrollbarStyle, ScrollbarCursorState, TwoDimensionalChildDelegate,
     TwoDimensionalChildLayout, TwoDimensionalConfigError, TwoDimensionalConstraints,
     TwoDimensionalScrollDelta, TwoDimensionalScrollView, TwoDimensionalScrollable,

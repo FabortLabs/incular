@@ -1,0 +1,241 @@
+//! Signed fixed-extent geometry for a lazy, contiguous wheel delegate.
+
+use std::{collections::HashMap, rc::Rc};
+
+use incular_config::{Axis, Constraints};
+use incular_core::{Offset, Size};
+use incular_scroll::{
+    MetricWriteError, ScrollBounds, ScrollController, ScrollPhysics, ViewportMetricsUpdate,
+};
+
+use super::wheel::{WheelChildLayout, WheelProjection, WheelRowGeometry, hit_wheel_children};
+
+/// Measured children of a signed wheel, in ascending logical index order.
+pub struct SignedWheelLayout<T> {
+    pub size: Size,
+    pub offset: f32,
+    pub selected_index: Option<i64>,
+    pub min_scroll_extent: f32,
+    pub max_scroll_extent: f32,
+    pub children: Vec<WheelChildLayout<T, i64>>,
+}
+
+impl<T> SignedWheelLayout<T> {
+    /// Hit-tests the projected children from front to back.
+    #[must_use]
+    pub fn hit_test(&self, point: Offset) -> Option<i64> {
+        hit_wheel_children(&self.children, point)
+    }
+}
+
+/// Headless geometry for a signed lazy wheel. A delegate supplies one
+/// contiguous interval around the initial item, and returns `None` just
+/// beyond either end. Both ends can stay open indefinitely.
+pub struct SignedWheelViewport<T> {
+    controller: ScrollController,
+    item_extent: f32,
+    physics: ScrollPhysics,
+    projection: WheelProjection,
+    builder: Rc<dyn Fn(i64) -> Option<T>>,
+    cache: HashMap<i64, Option<T>>,
+    known_valid: Option<i64>,
+    first: Option<i64>,
+    last: Option<i64>,
+}
+
+impl<T: Clone> SignedWheelViewport<T> {
+    /// Starts from the signed item. Independent of the size of a jump, only
+    /// rows in the destination window are measured.
+    ///
+    /// # Panics
+    ///
+    /// Panics unless the item extent is finite and positive.
+    #[must_use]
+    pub fn new(
+        initial_item: i64,
+        item_extent: f32,
+        builder: impl Fn(i64) -> Option<T> + 'static,
+    ) -> Self {
+        assert!(item_extent.is_finite() && item_extent > 0.);
+        Self {
+            controller: ScrollController::new().with_signed_fixed_initial_item(initial_item, None),
+            item_extent,
+            physics: ScrollPhysics::clamping().fixed_extent_snapping(item_extent),
+            projection: WheelProjection::default(),
+            builder: Rc::new(builder),
+            cache: HashMap::new(),
+            known_valid: None,
+            first: None,
+            last: None,
+        }
+    }
+
+    #[must_use]
+    pub fn controller(&self) -> ScrollController {
+        self.controller.clone()
+    }
+
+    pub fn set_projection(&mut self, projection: WheelProjection) {
+        self.projection = projection;
+    }
+
+    /// Measures a signed window like the unsigned wheel's headless API.
+    /// Unknown ends are refined only when the builder confirms a boundary.
+    ///
+    /// # Errors
+    ///
+    /// Returns a metric write error if another viewport owns this position.
+    pub fn layout_with_measure(
+        &mut self,
+        size: Size,
+        measure: impl Fn(&T, Constraints) -> Size,
+    ) -> Result<SignedWheelLayout<T>, MetricWriteError> {
+        let update =
+            ViewportMetricsUpdate::with_axis(0., size.height, Axis::Vertical, false, self.physics)
+                .with_fixed_item_extent(self.item_extent);
+        let publish = |controller: &ScrollController, min, max| {
+            controller.try_publish_viewport_metrics_with_bounds(
+                update,
+                ScrollBounds::new(min, max).expect("discovered interval contains a child"),
+            )
+        };
+        let previous = self.scroll_extents();
+        publish(&self.controller, previous.0, previous.1)?;
+        let mut window = self.window(size.height, self.controller.offset());
+        let bounds = self.scroll_extents();
+        if previous != bounds {
+            let prev = self.controller.offset();
+            publish(&self.controller, bounds.0, bounds.1)?;
+            let clamped = self.controller.offset();
+            if clamped != prev {
+                window = self.window(size.height, clamped);
+            }
+        }
+        let offset = self.controller.offset();
+        let geometry = WheelRowGeometry {
+            size,
+            item_extent: self.item_extent,
+            scroll_offset: offset,
+            projection: self.projection,
+            magnifier: None,
+            off_center_opacity: 1.,
+            outside_viewport: false,
+        };
+        let constraints = Constraints::new(0., size.width, self.item_extent, self.item_extent);
+        let center = window.as_ref().map(|(index, _)| *index);
+        let children = window
+            .into_iter()
+            .flat_map(|(_, rows)| rows)
+            .map(|(index, child)| {
+                let measured = constraints.constrain(measure(&child, constraints));
+                geometry.child(
+                    index,
+                    child,
+                    measured,
+                    self.item_offset(index),
+                    Some(index) == center,
+                )
+            })
+            .collect();
+        let (min_scroll_extent, max_scroll_extent) = self.scroll_extents();
+        Ok(SignedWheelLayout {
+            size,
+            offset,
+            selected_index: center,
+            min_scroll_extent,
+            max_scroll_extent,
+            children,
+        })
+    }
+
+    fn scroll_extents(&self) -> (f32, f32) {
+        (
+            self.first
+                .map_or(f32::NEG_INFINITY, |i| self.item_offset(i)),
+            self.last.map_or(f32::INFINITY, |i| self.item_offset(i)),
+        )
+    }
+
+    fn item_offset(&self, item: i64) -> f32 {
+        item as f32 * self.item_extent
+    }
+
+    fn row(&mut self, index: i64) -> Option<T> {
+        self.cache
+            .entry(index)
+            .or_insert_with(|| (self.builder)(index))
+            .clone()
+    }
+
+    fn window(&mut self, height: f32, offset: f32) -> Option<(i64, Vec<(i64, T)>)> {
+        let extent = f64::from(self.item_extent);
+        let logical = f64::from(offset) / extent;
+        let mut center = (logical.round() as i64).clamp(
+            self.first.unwrap_or(i64::MIN),
+            self.last.unwrap_or(i64::MAX),
+        );
+        let half_view = f64::from(height) * f64::from(self.projection.squeeze) * 0.5 / extent;
+        let floor =
+            |logical: f64| ((logical + 0.5 - half_view).floor() as i64).min(logical.round() as i64);
+        let ceil = |logical: f64| {
+            (((logical + 0.5 + half_view).ceil() as i64).saturating_sub(1))
+                .max(logical.round() as i64)
+        };
+        if self.row(center).is_none() {
+            if let Some(anchor) = self.known_valid {
+                // A distant jump must not linearly probe the space between
+                // an observed valid row and an out-of-range requested row.
+                let start = center;
+                center = self.find_boundary(center, anchor);
+                if start < anchor {
+                    self.first = Some(center);
+                } else {
+                    self.last = Some(center);
+                }
+            } else {
+                center =
+                    (floor(logical)..=ceil(logical)).find(|&index| self.row(index).is_some())?;
+            }
+        }
+        let center_child = self.row(center)?;
+        self.known_valid = Some(center);
+        let draw_offset = logical.clamp(
+            self.first.map_or(f64::NEG_INFINITY, |i| i as f64),
+            self.last.map_or(f64::INFINITY, |i| i as f64),
+        );
+        let first = floor(draw_offset).max(self.first.unwrap_or(i64::MIN));
+        let last = ceil(draw_offset).min(self.last.unwrap_or(i64::MAX));
+        let mut rows = Vec::new();
+        for index in (first..center).rev() {
+            let Some(child) = self.row(index) else {
+                self.first = Some(index + 1);
+                break;
+            };
+            rows.push((index, child));
+        }
+        rows.reverse();
+        rows.push((center, center_child));
+        if center < last {
+            for index in (center + 1)..=last {
+                let Some(child) = self.row(index) else {
+                    self.last = Some(index - 1);
+                    break;
+                };
+                rows.push((index, child));
+            }
+        }
+        Some((center, rows))
+    }
+
+    fn find_boundary(&mut self, mut outside: i64, mut inside: i64) -> i64 {
+        while (i128::from(outside) - i128::from(inside)).abs() > 1 {
+            let probe = ((i128::from(outside) + i128::from(inside)) / 2) as i64;
+            if self.row(probe).is_some() {
+                inside = probe;
+            } else {
+                outside = probe;
+            }
+        }
+        inside
+    }
+}
