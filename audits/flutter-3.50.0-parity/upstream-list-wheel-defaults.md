@@ -35,3 +35,24 @@ The one-row and 100-row wheels both use their full 800 × 600 parent.
 A child requesting 200 × 200 is measured at 200 × 50 with an item
 extent of 50, and still paints. Seven targeted checks and seven
 adjacent wheel checks passed.
+
+## Materialized window and delegate lifetime
+
+Pinned :467, :585, :625 and :671 passed. Native mounted child windows
+have exactly 4, 7 and 4 rows at selections 0, 8 and 15 out of 16.
+Tightening squeeze from 1 to 2 increases the window from 7 to 13,
+not all 20. Replacing a one-child builder with a two-child builder
+mounts the new row and keeps the existing one. Updating the active
+row's measured width from 200 to 100 to 300 keeps its center at x=400.
+
+Flutter :552 also passed. Before the native fix, three calls rebuilt
+the same positive item 100 when a wheel revisited it and changed
+squeeze. The retained wheel now caches descriptors (including missing
+results) for the current lazy delegate, without keeping their render
+nodes mounted. It keeps the cache over geometry-only updates and
+discards it on a new builder or child count. Native verifies one call
+per visited index, along with replacement content and geometry.
+The upstream test also jumps to negative indices, which Incular's
+current builder does not expose. Its result stays partial.
+
+Four targeted materialization and fourteen adjacent wheel tests passed.

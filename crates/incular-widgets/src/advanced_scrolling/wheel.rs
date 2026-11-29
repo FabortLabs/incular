@@ -7,7 +7,7 @@
 //! still useful to sliver and scroll notification code.
 
 use crate::util::same_rc;
-use std::{cell::Cell, f32::consts::FRAC_PI_2, ops::Range, rc::Rc};
+use std::{cell::Cell, collections::HashMap, f32::consts::FRAC_PI_2, ops::Range, rc::Rc};
 
 use incular_config::{Axis, Clip, Constraints};
 use incular_core::{Offset, Rect, Size};
@@ -202,15 +202,6 @@ impl<T> WheelChildDelegate<T> {
         match self {
             Self::Children(children) => Some(children.len()),
             Self::Builder { child_count, .. } => *child_count,
-        }
-    }
-}
-
-impl<T: Clone> WheelChildDelegate<T> {
-    fn child_at(&self, index: usize) -> Option<T> {
-        match self {
-            Self::Children(children) => children.get(index).cloned(),
-            Self::Builder { builder, .. } => builder(index),
         }
     }
 }
@@ -620,6 +611,9 @@ pub struct ListWheelViewport<T> {
     render_children_outside_viewport: bool,
     clip_behavior: Clip,
     delegate: WheelChildDelegate<T>,
+    // Keep descriptor identity (including a missing child) for each visited
+    // index. Only the small active layout window has mounted render nodes.
+    built_children: HashMap<usize, Option<T>>,
     change_reporting_behavior: ChangeReportingBehavior,
     on_selected_item_changed: Option<Rc<dyn Fn(usize)>>,
     last_selected_index: Option<usize>,
@@ -692,6 +686,12 @@ fn wheel_delegate_eq<T: PartialEq>(
 ) -> bool {
     match (left, right) {
         (WheelChildDelegate::Children(left), WheelChildDelegate::Children(right)) => left == right,
+        _ => same_wheel_builder(left, right),
+    }
+}
+
+fn same_wheel_builder<T>(left: &WheelChildDelegate<T>, right: &WheelChildDelegate<T>) -> bool {
+    match (left, right) {
         (
             WheelChildDelegate::Builder {
                 child_count: left_count,
@@ -749,6 +749,7 @@ impl<T> ListWheelViewport<T> {
             render_children_outside_viewport: false,
             clip_behavior: Clip::None,
             delegate,
+            built_children: HashMap::new(),
             change_reporting_behavior: ChangeReportingBehavior::OnScrollUpdate,
             on_selected_item_changed: None,
             last_selected_index: None,
@@ -1042,7 +1043,15 @@ impl<T> ListWheelViewport<T> {
         let viewport_rect = Rect::from_origin_size(Offset::ZERO, size);
         let mut children = Vec::with_capacity(target_range.len());
         for index in target_range.clone() {
-            let Some(child) = self.delegate.child_at(index) else {
+            let child = match &self.delegate {
+                WheelChildDelegate::Children(children) => children.get(index).cloned(),
+                WheelChildDelegate::Builder { builder, .. } => self
+                    .built_children
+                    .entry(index)
+                    .or_insert_with(|| builder(index))
+                    .clone(),
+            };
+            let Some(child) = child else {
                 break;
             };
             let constraints = Constraints::new(0.0, size.width, self.item_extent, self.item_extent);
@@ -1201,6 +1210,7 @@ impl<T: Clone> WheelViewportConfig<T> {
             render_children_outside_viewport: self.render_children_outside_viewport,
             clip_behavior: self.clip_behavior,
             delegate: self.delegate.clone(),
+            built_children: HashMap::new(),
             change_reporting_behavior: self.change_reporting_behavior,
             on_selected_item_changed: self.on_selected_item_changed.clone(),
             last_selected_index: None,
@@ -1208,9 +1218,12 @@ impl<T: Clone> WheelViewportConfig<T> {
     }
 
     pub(crate) fn update_runtime(&self, viewport: &mut ListWheelViewport<T>) {
-        let last_selected_index = viewport.last_selected_index;
-        *viewport = self.instantiate();
-        viewport.last_selected_index = last_selected_index;
+        let mut next = self.instantiate();
+        next.last_selected_index = viewport.last_selected_index;
+        if same_wheel_builder(&self.delegate, &viewport.delegate) {
+            next.built_children = std::mem::take(&mut viewport.built_children);
+        }
+        *viewport = next;
     }
 }
 
