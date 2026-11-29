@@ -389,3 +389,177 @@ fn changing_the_initial_descriptor_does_not_replace_a_retained_live_value() {
     assert_eq!(retained.selection(), TextSelection::new(2, 5));
     assert!(focus.has_focus());
 }
+
+fn send_mounted_key(runtime: &mut Runtime, named: NamedKey, code: Code) {
+    let _ =
+        runtime.dispatch_keyboard_event(KeyboardEvent::key_down(KeyboardKey::Named(named), code));
+    let _ = runtime.dispatch_keyboard_event(KeyboardEvent::key_up(KeyboardKey::Named(named), code));
+    frame(runtime);
+}
+
+fn set_query(controller: &TextEditingController, text: &str) {
+    controller.set_value(
+        TextEditingValue::new(text).with_selection(TextSelection::collapsed(text.len())),
+    );
+}
+
+#[test]
+fn submitting_the_focused_field_selects_the_first_match_and_closes_the_popup() {
+    let binding = Binding::default();
+    let seen = Shown::default();
+    let submit = Rc::new(RefCell::new(None));
+    let mut runtime = app(raw(ANIMALS, false, false, binding.clone(), seen.clone())
+        .field_view_builder({
+            let submit = submit.clone();
+            let binding = binding.clone();
+            move |_, controller, focus, on_field_submitted| {
+                binding.replace(Some((controller.clone(), focus.clone())));
+                submit.replace(Some(on_field_submitted));
+                Widget::from(
+                    EditableText::new(controller.clone())
+                        .focus_node(focus.clone())
+                        .text_direction(TextDirection::Ltr)
+                        .size(Size::new(800., 30.)),
+                )
+                .with_key("autocomplete field")
+            }
+        }));
+    assert!(shown(&runtime, "autocomplete field"));
+    assert!(!shown(&runtime, "options"));
+    let (controller, focus) = binding.borrow().clone().unwrap();
+    focus.request_focus();
+    set_query(&controller, "ele");
+    frame(&mut runtime);
+    assert!(shown(&runtime, "options"));
+    assert_eq!(*seen.borrow(), ["chameleon", "elephant"]);
+    let on_field_submitted = submit.borrow().clone().unwrap();
+    on_field_submitted();
+    frame(&mut runtime);
+    assert!(shown(&runtime, "autocomplete field"));
+    assert!(!shown(&runtime, "options"));
+    assert_eq!(controller.text(), "chameleon");
+    assert_eq!(
+        controller.selection(),
+        TextSelection::collapsed("chameleon".len())
+    );
+}
+
+#[test]
+fn arrows_refocus_and_text_edits_reopen_a_dismissed_popup_but_caret_changes_do_not() {
+    let binding = Binding::default();
+    let seen = Shown::default();
+    let mut runtime = app(raw(ANIMALS, false, false, binding.clone(), seen.clone()));
+    let (controller, focus) = binding.borrow().clone().unwrap();
+    focus.request_focus();
+    set_query(&controller, "ele");
+    frame(&mut runtime);
+    assert!(shown(&runtime, "options"));
+    assert_eq!(*seen.borrow(), ["chameleon", "elephant"]);
+    let escape = |runtime: &mut Runtime| {
+        send_mounted_key(runtime, NamedKey::Escape, Code::Escape);
+        assert!(shown(runtime, "autocomplete field"));
+        assert!(!shown(runtime, "options"));
+    };
+    escape(&mut runtime);
+    for (named, code) in [
+        (NamedKey::ArrowDown, Code::ArrowDown),
+        (NamedKey::ArrowUp, Code::ArrowUp),
+    ] {
+        send_mounted_key(&mut runtime, named, code);
+        assert!(shown(&runtime, "options"));
+        escape(&mut runtime);
+    }
+    focus.unfocus();
+    frame(&mut runtime);
+    assert!(!shown(&runtime, "options"));
+    focus.request_focus();
+    frame(&mut runtime);
+    assert!(shown(&runtime, "options"));
+    escape(&mut runtime);
+    set_query(&controller, "elep");
+    frame(&mut runtime);
+    assert!(shown(&runtime, "options"));
+    assert_eq!(*seen.borrow(), ["elephant"]);
+    escape(&mut runtime);
+    controller.set_selection(TextSelection::collapsed(3));
+    frame(&mut runtime);
+    assert!(!shown(&runtime, "options"));
+}
+
+#[test]
+fn escape_closes_options_first_and_only_then_reaches_the_ancestor_dismiss_action() {
+    use incular_widgets::{ActionScope, Actions, DismissIntent};
+
+    let binding = Binding::default();
+    let fallback = Rc::new(Cell::new(0));
+    let mut actions = Actions::<DismissIntent>::typed();
+    actions.register(DismissIntent, {
+        let fallback = fallback.clone();
+        move || fallback.set(fallback.get() + 1)
+    });
+    let mut runtime = app(ActionScope::new(
+        Rc::new(actions),
+        raw(ANIMALS, false, false, binding.clone(), Default::default()),
+    ));
+    let (controller, focus) = binding.borrow().clone().unwrap();
+    focus.request_focus();
+    set_query(&controller, "ele");
+    frame(&mut runtime);
+    assert!(shown(&runtime, "options"));
+
+    send_mounted_key(&mut runtime, NamedKey::Escape, Code::Escape);
+    assert!(shown(&runtime, "autocomplete field"));
+    assert!(!shown(&runtime, "options"));
+    assert_eq!(fallback.get(), 0);
+
+    send_mounted_key(&mut runtime, NamedKey::Escape, Code::Escape);
+    assert_eq!(fallback.get(), 1);
+    assert!(focus.has_primary_focus());
+}
+
+#[test]
+fn a_zero_area_autocomplete_keeps_its_initial_text_and_a_zero_size_editor() {
+    let binding = Binding::default();
+    let field = raw(&["Y"], false, false, binding.clone(), Default::default())
+        .initial_value(TextEditingValue::new("X"));
+    let runtime = app(Align::new(
+        Alignment::CENTER,
+        SizedBox::shrink().child(field),
+    ));
+    let editor = runtime
+        .tree()
+        .element_with_key(&"autocomplete field".into())
+        .unwrap();
+    assert_eq!(runtime.tree().element_layout_size(editor), Some(Size::ZERO));
+    assert_eq!(binding.borrow().as_ref().unwrap().0.text(), "X");
+    assert!(!shown(&runtime, "options"));
+}
+
+#[test]
+fn refocusing_an_already_selected_value_reopens_the_popup_without_another_edit() {
+    let binding = Binding::default();
+    let mut runtime = app(raw(
+        ANIMALS,
+        false,
+        false,
+        binding.clone(),
+        Default::default(),
+    ));
+    let (controller, focus) = binding.borrow().clone().unwrap();
+    assert!(!shown(&runtime, "options"));
+    focus.request_focus();
+    set_query(&controller, "aardvark");
+    frame(&mut runtime);
+    assert!(shown(&runtime, "options"));
+    tap(&mut runtime, "aardvark");
+    frame(&mut runtime);
+    assert!(!shown(&runtime, "options"));
+    assert_eq!(controller.text(), "aardvark");
+    focus.unfocus();
+    frame(&mut runtime);
+    assert!(!shown(&runtime, "options"));
+    focus.request_focus();
+    frame(&mut runtime);
+    assert!(shown(&runtime, "options"));
+    assert_eq!(controller.text(), "aardvark");
+}

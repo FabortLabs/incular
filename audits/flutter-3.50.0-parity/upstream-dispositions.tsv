@@ -5929,3 +5929,8 @@ packages/flutter/test/painting/image_provider_network_image_test.dart	257	Networ
 packages/flutter/test/painting/image_provider_network_image_test.dart	291	Network image with same arguments uses cache	paired-match	upstream-network-image.md
 packages/flutter/test/painting/image_provider_network_image_test.dart	336	Network image sets tag	paired-match	upstream-network-image.md
 packages/flutter/test/widgets/editable_text_cursor_test.dart	1135	password briefly does not show last character when disabled by system	partial-match	upstream-editable-system-password-masking.md
+packages/flutter/test/widgets/autocomplete_test.dart	815	onFieldSubmitted selects the first option	paired-match	upstream-raw-autocomplete-field-lifecycle.md
+packages/flutter/test/widgets/autocomplete_test.dart	1900	can hide and show options with the keyboard	paired-match	upstream-raw-autocomplete-field-lifecycle.md
+packages/flutter/test/widgets/autocomplete_test.dart	1999	re-invokes DismissIntent if options not shown	paired-match	upstream-raw-autocomplete-field-lifecycle.md
+packages/flutter/test/widgets/autocomplete_test.dart	3556	RawAutocomplete renders at zero area	paired-match	upstream-raw-autocomplete-field-lifecycle.md
+packages/flutter/test/widgets/autocomplete_test.dart	3584	floating menu is displayed when the field is focused and already has a selected value	paired-match	upstream-raw-autocomplete-field-lifecycle.md
