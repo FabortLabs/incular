@@ -530,6 +530,10 @@ a version and date when publishing.
 
 ### Fixed
 
+- `RawTooltip` keeps its popup visible until the last hovering mouse
+  leaves. A second mouse entering while the popup is hidden restarts the
+  hover wait instead of letting the first mouse's timer fire early.
+
 - `OverlayPortalController` rejects a second mounted owner even across views.
   Removing its owner clears the old visibility without preventing a later
   detached show from opening a new portal.

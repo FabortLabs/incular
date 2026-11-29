@@ -491,8 +491,10 @@ impl RawTooltipController {
                 state.pending = None;
                 set_visible(&mut state, true)
             } else {
-                let wait_duration = state.durations.wait_duration;
-                schedule_show(&mut state, deadline(now, wait_duration));
+                // Every new pointer enter restarts the cold hover wait.
+                state.pending = Some(PendingTransition::Show {
+                    at: deadline(now, state.durations.wait_duration),
+                });
                 false
             }
         };
@@ -510,7 +512,11 @@ impl RawTooltipController {
     pub fn mouse_exit_at(&self, device: u64, now: Instant) -> bool {
         {
             let mut state = self.state.borrow_mut();
-            if !state.hovering.remove(&device) || state.manual || state.focused {
+            if !state.hovering.remove(&device)
+                || !state.hovering.is_empty()
+                || state.manual
+                || state.focused
+            {
                 false
             } else if !state.visible {
                 if matches!(state.pending, Some(PendingTransition::Show { .. })) {
@@ -920,15 +926,6 @@ fn set_visible(state: &mut ControllerState, visible: bool) -> bool {
 
 fn bump_revision(revision: &Cell<u64>) {
     revision.set(revision.get().checked_add(1).expect("revision exhausted"));
-}
-
-fn schedule_show(state: &mut ControllerState, at: Instant) {
-    state.pending = Some(match state.pending {
-        Some(PendingTransition::Show { at: previous }) => PendingTransition::Show {
-            at: previous.min(at),
-        },
-        _ => PendingTransition::Show { at },
-    });
 }
 
 fn schedule_hide(state: &mut ControllerState, at: Instant, force: bool) {
