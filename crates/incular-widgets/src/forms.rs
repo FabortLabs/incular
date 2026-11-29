@@ -1433,7 +1433,16 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                     .into();
 
                 let showing = state.showing.get() && config.options_view_builder.is_some();
-                let mut portal = crate::OverlayPortal::new(field).show(showing);
+                // RawAutocomplete follows the editor's focus. In particular,
+                // a mobile touch outside keeps that focus while scrolling
+                // the field back into view; a generic popup dismissal must
+                // not erase the options before the field returns.
+                let mut portal = crate::OverlayPortal::new(field)
+                    .show(showing)
+                    .dismiss_policy(crate::TransientDismissPolicy {
+                        outside_pointer: false,
+                        ..crate::TransientDismissPolicy::interactive()
+                    });
                 if showing && let Some(view) = config.options_view_builder.clone() {
                     let options = Rc::clone(&state.options.borrow());
                     let highlighted = state.highlighted.get();
@@ -1457,10 +1466,11 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                                 crate::transient::OverlayLayoutGeometry {
                                     anchor_transform: incular_core::Transform::IDENTITY,
                                     anchor_projectable: true,
+                                    anchor_in_paint_viewport: true,
                                     ..Default::default()
                                 }
                             });
-                            if !geometry.anchor_projectable {
+                            if !geometry.anchor_projectable || !geometry.anchor_in_paint_viewport {
                                 return crate::SizedBox::shrink().into();
                             }
                             let transform = geometry.anchor_transform;
@@ -1537,7 +1547,8 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                                 ),
                             )
                             .into()
-                        });
+                        })
+                        .suspend_layout_overlay_outside_viewport();
                 }
                 portal.into()
             },

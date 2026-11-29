@@ -441,7 +441,14 @@ impl WidgetTree {
             };
             if let Some(slot) = &marker.layout_slot {
                 let local_center = |size: Size| Offset::new(size.width / 2.0, size.height / 2.0);
-                let (anchor_rect, anchor_center, anchor_size, anchor_transform, anchor_projectable) =
+                let (
+                    anchor_rect,
+                    anchor_center,
+                    anchor_size,
+                    anchor_transform,
+                    anchor_projectable,
+                    anchor_in_paint_viewport,
+                ) =
                     if let Some(rect) = marker.anchor_override {
                         (
                             rect,
@@ -449,6 +456,10 @@ impl WidgetTree {
                             rect.size,
                             CoreTransform::translation(rect.origin),
                             true,
+                            !slot.suspend_outside_viewport
+                                || (rect.size.width > 0.
+                                    && rect.size.height > 0.
+                                    && rect.intersects(viewport)),
                         )
                     } else {
                         let Some(render) = self.render_id(anchor) else {
@@ -460,12 +471,15 @@ impl WidgetTree {
                         let size = node.size;
                         let world = self.render_world_transform(render);
                         let determinant = world.to_kurbo().determinant();
+                        let bounds = world.transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, size));
                         (
-                            world.transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, size)),
+                            bounds,
                             world.transform_point(local_center(size)),
                             size,
                             world,
                             determinant.is_finite() && determinant != 0.0,
+                            !slot.suspend_outside_viewport
+                                || self.transient_anchor_in_paint_viewport(render, bounds, viewport),
                         )
                     };
                 if slot.publish(crate::transient::OverlayLayoutGeometry {
@@ -477,6 +491,7 @@ impl WidgetTree {
                     anchor_size,
                     anchor_transform,
                     anchor_projectable,
+                    anchor_in_paint_viewport,
                 }) {
                     self.refresh_stateful_layout_builders();
                 }
@@ -896,6 +911,9 @@ impl WidgetTree {
         self.transient_portal_entries()
             .into_iter()
             .filter_map(|(id, marker, parent, _stack, anchor, popup)| {
+                if marker.suspended_outside_viewport() {
+                    return None;
+                }
                 let popup_render = self.render_id(popup)?;
                 let popup_layer = self.renders.get(popup_render.0)?.object.layers.root;
                 let content_rect = self.element_bounds(popup)?;
@@ -1044,6 +1062,7 @@ impl WidgetTree {
         ElementId,
     )> {
         let mut entries = self.transient_portal_entries();
+        entries.retain(|(_, marker, _, _, _, _)| !marker.suspended_outside_viewport());
         if entries
             .iter()
             .filter(|entry| entry.1.show_order.is_some())
@@ -1409,6 +1428,48 @@ impl WidgetTree {
             }
         }
         None
+    }
+
+    /// Distinguishes an anchor that can be transformed from one that is
+    /// currently painted. An offscreen kept-alive editor still owns its
+    /// focus and overlay controller and may return without being remounted.
+    fn transient_anchor_in_paint_viewport(
+        &self,
+        mut render: RenderObjectId,
+        bounds: Rect,
+        viewport: Rect,
+    ) -> bool {
+        let Some(mut visible) = viewport.intersection(bounds) else {
+            return false;
+        };
+        while visible.size.width > 0. && visible.size.height > 0. {
+            let Some(node) = self.renders.get(render.0) else {
+                return false;
+            };
+            if !node.participates_in_paint() {
+                return false;
+            }
+            let clips = match node.object.kind() {
+                RenderKind::Scroll { clip_behavior, .. } => *clip_behavior != incular_config::Clip::None,
+                RenderKind::SliverViewport { config } => config.clip_behavior != incular_config::Clip::None,
+                _ => false,
+            };
+            if clips {
+                let Some(clip) = self.render_world_transform(render)
+                    .try_transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, node.size))
+                    .and_then(|clip| visible.intersection(clip))
+                else {
+                    return false;
+                };
+                visible = clip;
+            }
+            if let Some(parent) = node.parent {
+                render = parent;
+            } else {
+                return visible.size.width > 0. && visible.size.height > 0.;
+            }
+        }
+        false
     }
 
     /// Returns the viewport-local approximate paint clip for a laid-out

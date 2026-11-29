@@ -520,3 +520,252 @@ fn upward_options_track_centered_field_and_overlap_it_in_the_shortest_window() {
     assert_eq!(rect(&runtime, "options"), source_rect(32., 0., 1856., 48.));
     assert_eq!(visible_choice_count(&runtime), 1);
 }
+
+#[test]
+fn scrolling_a_focused_field_offscreen_hides_options_and_restores_only_on_mobile() {
+    use std::time::Duration;
+
+    use incular_config::TargetPlatform;
+    use incular_core::time::Instant;
+    use incular_rendering::{DisplayList, PaintCommand};
+    use incular_widgets::{ScrollController, internal::RawPointerEvent};
+
+    let size = Size::new(800., 600.);
+    let viewport = source_rect(0., 0., 800., 600.);
+    const OPTION_INK: incular_core::Color = incular_core::Color::rgba(1, 17, 203, 239);
+    // Isolate actual option draws from other framework diagnostics.
+    let draws_options = |frame: &DisplayList| {
+        frame.commands().iter().any(
+            |command| matches!(command, PaintCommand::Rect { color, .. } if *color == OPTION_INK),
+        )
+    };
+    for (platform, should_restore) in [
+        (TargetPlatform::Linux, false),
+        (TargetPlatform::MacOs, false),
+        (TargetPlatform::Windows, false),
+        (TargetPlatform::Android, true),
+        (TargetPlatform::Ios, true),
+        (TargetPlatform::Fuchsia, true),
+    ] {
+        let scroll = ScrollController::new();
+        let autocomplete = raw(None, SCREEN_OPTIONS, |options| {
+            ListView::builder(options.len(), {
+                let values = options.to_vec();
+                move |index| {
+                    Widget::from(incular_widgets::ColoredBox::new(
+                        OPTION_INK,
+                        Text::new(values[index]),
+                    ))
+                }
+            })
+            .shrink_wrap(true)
+            .item_extent(48.)
+            .into()
+        });
+        let list = ListView::new([
+            Widget::from(SizedBox::new().height(1000.)),
+            Widget::from(autocomplete),
+            Widget::from(SizedBox::new().height(1000.)),
+        ])
+        .controller(scroll.clone());
+        let mut runtime = Runtime::new(WidgetsApp::new(list).into()).unwrap();
+        runtime.set_text_target_platform(platform);
+        runtime.set_environment(RuntimeEnvironment {
+            viewport: size,
+            ..RuntimeEnvironment::default()
+        });
+        let mut now = Instant::now();
+        let step = |runtime: &mut Runtime, now| {
+            runtime
+                .run_frame_at(Constraints::tight(size), now)
+                .unwrap()
+                .0
+        };
+        let onstage = |runtime: &Runtime, key: &str| {
+            runtime
+                .tree()
+                .element_with_key(&key.into())
+                .and_then(|element| runtime.tree().element_bounds(element))
+                .is_some_and(|bounds| bounds.intersects(viewport))
+        };
+        let initial = step(&mut runtime, now);
+        assert!(!onstage(&runtime, "field"));
+        assert!(!onstage(&runtime, "options"));
+        assert!(
+            !draws_options(&initial),
+            "a closed menu must start without option paint"
+        );
+
+        // scrollUntilVisible ends with Scrollable.ensureVisible, aligning
+        // the newly materialized field to the leading edge.
+        assert!(scroll.jump_to(1000.));
+        now += Duration::from_millis(20);
+        step(&mut runtime, now);
+        assert!(onstage(&runtime, "field"), "initial return on {platform:?}");
+        assert!(!onstage(&runtime, "options"));
+        let field_before = runtime.tree().element_with_key(&"field".into()).unwrap();
+        let field = rect(&runtime, "field");
+        let center = field.origin + Offset::new(field.size.width / 2., field.size.height / 2.);
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            now += Duration::from_millis(10);
+            runtime.handle_raw_pointer_event(
+                RawPointerEvent::new(
+                    1,
+                    1,
+                    PointerDeviceKind::Touch,
+                    if phase == PointerPhase::Down {
+                        PRIMARY_POINTER_BUTTON
+                    } else {
+                        0
+                    },
+                    center,
+                    phase,
+                    now,
+                )
+                .with_button(Some(PRIMARY_POINTER_BUTTON)),
+            );
+        }
+        now += Duration::from_millis(20);
+        let opened = step(&mut runtime, now);
+        let options = runtime
+            .tree()
+            .element_with_key(&"options".into())
+            .and_then(|id| runtime.tree().element_bounds(id));
+        let focus_now = runtime.focused_element().map(|id| {
+            (
+                id,
+                runtime.tree().element_bounds(id),
+                runtime.tree().text_controller(id).is_some(),
+            )
+        });
+        assert!(
+            onstage(&runtime, "options"),
+            "popup opens on {platform:?}; field={field:?}; options={options:?}; focus={focus_now:?}, original field id={field_before:?}, current field id={:?}",
+            runtime.tree().element_with_key(&"field".into())
+        );
+        assert!(draws_options(&opened), "open options must actually paint");
+
+        assert!(scroll.jump_to(0.));
+        now += Duration::from_millis(20);
+        let hidden = step(&mut runtime, now);
+        assert!(!onstage(&runtime, "field"));
+        assert!(!onstage(&runtime, "options"), "offscreen on {platform:?}");
+        assert!(!draws_options(&hidden), "offscreen options must not paint");
+        let mut focus_track = vec![runtime.focused_element()];
+
+        // Flutter's scrollUntilVisible uses a real touch drag, not a
+        // controller-only jump. Its initial down is outside the field.
+        for (phase, y) in [
+            (PointerPhase::Down, 550.),
+            (PointerPhase::Move, 525.),
+            (PointerPhase::Move, 400.),
+            (PointerPhase::Move, 275.),
+            (PointerPhase::Move, 150.),
+            (PointerPhase::Move, 25.),
+            (PointerPhase::Up, 25.),
+        ] {
+            now += Duration::from_millis(if phase == PointerPhase::Up { 150 } else { 20 });
+            runtime.handle_raw_pointer_event(
+                RawPointerEvent::new(
+                    2,
+                    1,
+                    PointerDeviceKind::Touch,
+                    if phase == PointerPhase::Up {
+                        0
+                    } else {
+                        PRIMARY_POINTER_BUTTON
+                    },
+                    Offset::new(400., y),
+                    phase,
+                    now,
+                )
+                .with_button((phase != PointerPhase::Move).then_some(PRIMARY_POINTER_BUTTON)),
+            );
+            step(&mut runtime, now);
+            focus_track.push(runtime.focused_element());
+        }
+        now += Duration::from_millis(500);
+        let returned = step(&mut runtime, now);
+        assert!(
+            onstage(&runtime, "field"),
+            "offset={} on {platform:?}",
+            scroll.offset()
+        );
+        assert_eq!(
+            onstage(&runtime, "options"),
+            should_restore,
+            "{platform:?}; open={focus_now:?}; away and drag focus={focus_track:?}; current={:?}; field={:?}",
+            runtime.focused_element(),
+            runtime.tree().element_with_key(&"field".into())
+        );
+        assert_eq!(
+            draws_options(&returned),
+            should_restore,
+            "paint on {platform:?}"
+        );
+
+        assert!(scroll.jump_to(scroll.max_offset()));
+        now += Duration::from_millis(20);
+        step(&mut runtime, now);
+        assert!(!onstage(&runtime, "field"));
+        assert!(!onstage(&runtime, "options"));
+    }
+}
+
+#[test]
+fn a_popup_hides_at_the_nested_viewport_edge_even_inside_the_window() {
+    use incular_config::TargetPlatform;
+    use incular_widgets::ScrollController;
+
+    let size = Size::new(800., 600.);
+    let scroll = ScrollController::new();
+    let autocomplete = raw(None, &["one"], |_| {
+        SizedBox::from_size(Size::new(200., 48.)).into()
+    });
+    let list = ListView::new([
+        Widget::from(SizedBox::new().height(300.)),
+        Widget::from(autocomplete),
+        Widget::from(SizedBox::new().height(500.)),
+    ])
+    .controller(scroll.clone());
+    let mut runtime = app(
+        Align::new(
+            Alignment::CENTER,
+            SizedBox::new().width(800.).height(240.).child(list),
+        ),
+        size,
+    );
+    runtime.set_text_target_platform(TargetPlatform::Android);
+    let show_at = |runtime: &mut Runtime, offset| {
+        assert!(scroll.jump_to(offset));
+        frame(runtime, size);
+    };
+    let options = |runtime: &Runtime| runtime.tree().element_with_key(&"options".into());
+    show_at(&mut runtime, 260.);
+    tap_field(&mut runtime);
+    frame(&mut runtime, size);
+    assert!(options(&runtime).is_some());
+    let focus = runtime.focused_element().unwrap();
+
+    show_at(&mut runtime, 329.);
+    let one_pixel = rect(&runtime, "field");
+    assert_eq!(one_pixel.origin.y + one_pixel.size.height, 181.);
+    assert!(
+        options(&runtime).is_some(),
+        "one visible pixel retains the popup"
+    );
+
+    show_at(&mut runtime, 330.);
+    let touching = rect(&runtime, "field");
+    assert_eq!(touching.origin.y + touching.size.height, 180.);
+    assert!(touching.intersects(source_rect(0., 0., size.width, size.height)));
+    assert!(
+        options(&runtime).is_none(),
+        "touching the viewport edge has no painted area"
+    );
+    assert_eq!(runtime.focused_element(), Some(focus));
+
+    show_at(&mut runtime, 260.);
+    assert!(options(&runtime).is_some());
+    assert_eq!(runtime.focused_element(), Some(focus));
+}

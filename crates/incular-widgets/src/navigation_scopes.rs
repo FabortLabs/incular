@@ -313,6 +313,15 @@ impl OverlayPortal {
         self
     }
 
+    /// Precludes detached paint and hits without losing the requested
+    /// visibility or focus. The geometry pass keeps tracking the anchor.
+    pub(crate) fn suspend_layout_overlay_outside_viewport(mut self) -> Self {
+        if let Some(slot) = self.layout_slot.as_mut() {
+            slot.suspend_outside_viewport = true;
+        }
+        self
+    }
+
     #[must_use]
     pub fn overlay_child(mut self, overlay: impl Into<Widget>) -> Self {
         self.overlay_child = Some(overlay.into());

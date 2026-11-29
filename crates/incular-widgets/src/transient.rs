@@ -600,6 +600,8 @@ pub(crate) struct OverlayLayoutGeometry {
     pub anchor_size: Size,
     pub anchor_transform: incular_core::Transform,
     pub anchor_projectable: bool,
+    /// The anchor has nonempty bounds in its current paint viewport.
+    pub anchor_in_paint_viewport: bool,
 }
 
 /// The geometry a layout-built overlay reads, written by the transient
@@ -608,6 +610,7 @@ pub(crate) struct OverlayLayoutGeometry {
 pub(crate) struct OverlayLayoutSlot {
     pub info: Rc<std::cell::Cell<Option<OverlayLayoutGeometry>>>,
     pub revision: Rc<std::cell::Cell<u64>>,
+    pub suspend_outside_viewport: bool,
 }
 
 impl OverlayLayoutSlot {
@@ -642,6 +645,15 @@ pub(crate) struct TransientPortalMarker {
     /// Set for an overlay built from its layout info: it fills the overlay
     /// and positions its own content, and only that content takes hits.
     pub layout_slot: Option<OverlayLayoutSlot>,
+}
+
+impl TransientPortalMarker {
+    pub(crate) fn suspended_outside_viewport(&self) -> bool {
+        self.layout_slot.as_ref().is_some_and(|slot| {
+            slot.suspend_outside_viewport
+                && slot.info.get().is_some_and(|info| !info.anchor_in_paint_viewport)
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
