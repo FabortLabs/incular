@@ -441,6 +441,7 @@ pub use scrolling::{
     ShowOnScreen, ShrinkWrappingViewport,
     SingleChildScrollView, Sliver, SliverAnimatedList, SliverAnimatedListController,
     SliverAnimatedOpacity, SliverChildBuilderDelegate, SliverChildDelegate,
+    KeyedSliver,
     SliverChildListDelegate, SliverConstrainedCrossAxis, SliverCrossAxisExpanded,
     SliverCrossAxisGroup, SliverEnsureSemantics, SliverFadeTransition, SliverFillRemaining,
     SliverFillViewport, SliverFixedExtentList, SliverFloatingHeader, SliverGrid,

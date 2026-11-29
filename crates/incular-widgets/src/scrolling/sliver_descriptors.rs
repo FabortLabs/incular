@@ -7,6 +7,23 @@ use incular_scroll::FixedExtentSliverMetrics;
 pub trait Sliver {
     fn build(&self, controller: &ScrollController) -> Widget;
 
+    /// Identity of this direct sliver, independently of its box descendants.
+    fn sliver_key(&self) -> Option<&WidgetKey> {
+        None
+    }
+
+    /// Gives this sliver an identity that a viewport can use as its center.
+    #[must_use]
+    fn with_key(self, key: impl Into<WidgetKey>) -> KeyedSliver<Self>
+    where
+        Self: Sized,
+    {
+        KeyedSliver {
+            key: key.into(),
+            sliver: self,
+        }
+    }
+
     /// Cross-axis groups use this flex when the sliver is wrapped in
     /// [`SliverCrossAxisExpanded`]. Ordinary slivers occupy one equal lane.
     fn cross_axis_flex(&self) -> Option<usize> {
@@ -39,6 +56,45 @@ pub trait Sliver {
         Box::new(BoxRenderSliver::new(
             self.build_with_config(controller, axis, reverse),
         ))
+    }
+}
+
+/// A key attached to an entire sliver, not to one of its box children.
+#[derive(Clone)]
+pub struct KeyedSliver<S> {
+    key: WidgetKey,
+    sliver: S,
+}
+
+impl<S: Sliver> Sliver for KeyedSliver<S> {
+    fn build(&self, controller: &ScrollController) -> Widget {
+        self.sliver.build(controller)
+    }
+
+    fn sliver_key(&self) -> Option<&WidgetKey> {
+        Some(&self.key)
+    }
+
+    fn cross_axis_flex(&self) -> Option<usize> {
+        self.sliver.cross_axis_flex()
+    }
+
+    fn build_with_config(
+        &self,
+        controller: &ScrollController,
+        axis: Axis,
+        reverse: bool,
+    ) -> Widget {
+        self.sliver.build_with_config(controller, axis, reverse)
+    }
+
+    fn create_render_sliver(
+        &self,
+        controller: &ScrollController,
+        axis: Axis,
+        reverse: bool,
+    ) -> Box<dyn RenderSliver> {
+        self.sliver.create_render_sliver(controller, axis, reverse)
     }
 }
 
@@ -502,6 +558,8 @@ pub struct CustomScrollView {
     /// Flutter `center`, by index: the sliver at scroll offset zero.
     #[builder(default)]
     center: usize,
+    #[builder(default, setter(transform = |key: impl Into<WidgetKey>| Some(key.into())))]
+    center_key: Option<WidgetKey>,
     /// Flutter `anchor`: where offset zero sits, as a fraction of the
     /// viewport from its leading edge.
     #[builder(default)]
@@ -534,6 +592,7 @@ impl CustomScrollView {
             cache_extent: ScrollCacheExtent::pixels(WidgetDefaults::DEFAULT.sliver_cache_extent),
             paint_order: SliverPaintOrder::FirstIsTop,
             center: 0,
+            center_key: None,
             anchor: 0.,
         }
     }
@@ -660,6 +719,15 @@ impl CustomScrollView {
     #[must_use]
     pub fn center(mut self, index: usize) -> Self {
         self.center = index;
+        self.center_key = None;
+        self
+    }
+
+    /// Names the zero-offset sliver by key, as in Flutter. The key must
+    /// identify exactly one direct sliver, not a box child inside that sliver.
+    #[must_use]
+    pub fn center_key(mut self, key: impl Into<WidgetKey>) -> Self {
+        self.center_key = Some(key.into());
         self
     }
 
@@ -715,8 +783,21 @@ fn custom_scroll_view_widget(value: CustomScrollView, ambient_horizontal_axis: b
     let controller = value.controller.unwrap_or_default();
     let axis = value.scroll_direction;
     let reverse = value.reverse;
+    let index = value.center_key.as_ref().map_or(value.center, |key| {
+        let mut matches = value
+            .slivers
+            .iter()
+            .enumerate()
+            .filter(|(_, sliver)| sliver.sliver_key() == Some(key));
+        let first = matches.next();
+        debug_assert!(
+            first.is_some() && matches.next().is_none(),
+            "Viewport center key {key:?} must identify exactly one direct sliver",
+        );
+        first.map_or(0, |(index, _)| index)
+    });
     let center = ViewportCenter {
-        index: value.center,
+        index,
         anchor: value.anchor,
     };
     let make_delegate =
@@ -913,6 +994,8 @@ pub struct Viewport {
     /// Flutter `Viewport.center`, by index.
     #[builder(default)]
     center: usize,
+    #[builder(default, setter(transform = |key: impl Into<WidgetKey>| Some(key.into())))]
+    center_key: Option<WidgetKey>,
     /// Flutter `Viewport.anchor`.
     #[builder(default)]
     anchor: f32,
@@ -953,6 +1036,7 @@ impl Viewport {
             reverse: false,
             paint_order: SliverPaintOrder::FirstIsTop,
             center: 0,
+            center_key: None,
             anchor: 0.,
         }
     }
@@ -998,6 +1082,15 @@ impl Viewport {
     #[must_use]
     pub fn center(mut self, index: usize) -> Self {
         self.center = index;
+        self.center_key = None;
+        self
+    }
+
+    /// Names the zero-offset sliver by key, as in Flutter. The key must
+    /// identify exactly one direct sliver, not a box child inside that sliver.
+    #[must_use]
+    pub fn center_key(mut self, key: impl Into<WidgetKey>) -> Self {
+        self.center_key = Some(key.into());
         self
     }
 
@@ -1016,7 +1109,7 @@ impl Viewport {
 
 impl From<Viewport> for Widget {
     fn from(value: Viewport) -> Self {
-        CustomScrollView::new(value.slivers)
+        let mut view = CustomScrollView::new(value.slivers)
             .scroll_direction(value.axis_direction)
             .reverse(value.reverse)
             .controller(value.controller.unwrap_or_default())
@@ -1026,8 +1119,9 @@ impl From<Viewport> for Widget {
             .anchor(value.anchor)
             // RenderViewport itself is not the opaque Scrollable surface.
             // Space between sliver children exposes the underlying hit path.
-            .hit_test_behavior(crate::gestures::HitTestBehavior::DeferToChild)
-            .into_viewport(false)
+            .hit_test_behavior(crate::gestures::HitTestBehavior::DeferToChild);
+        view.center_key = value.center_key;
+        view.into_viewport(false)
     }
 }
 

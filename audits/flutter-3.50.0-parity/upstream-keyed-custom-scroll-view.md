@@ -1,0 +1,19 @@
+# Keyed CustomScrollView center and anchor
+
+Pinned Flutter: `ab2912035e160d9cad6306df307576da6128ebdb`.
+
+The five original center/anchor registrations in `widgets/custom_scroll_view_test.dart` passed on the pinned Linux reference, including both registrations named `CustomScrollView.center`. The zero-area registration at line 169 was covered separately; see [zero-area scroll viewports](upstream-scroll-zero-area.md).
+
+Incular's existing numeric center could lay out either side of an index, but callers could not name a direct sliver by key. Both `CustomScrollView` and `Viewport` can now resolve an explicit key on every update, independently of the keys of box descendants. The original numeric API is unchanged. The direct key must match exactly one sliver in debug builds, as in Flutter's Viewport constructor.
+
+| Pinned registration | Native comparison |
+| --- | --- |
+| :10 center update 1 | Partial. A keyed outer layout builder retains the origin when its nested render sliver changes, and the previous box goes away. The native fixture rebuilds the scroll view's descriptor; it does not exercise Flutter's independent stateful element replacing its render sliver with the viewport configuration untouched. |
+| :49 center update 2 | Replace and reorder direct slivers from `a,b,c` to `c,d,a`; the center changes from `b` to `d`. Both updates settle and the new zero-offset box and both neighbours are checked. |
+| :78 center | At an 800×600 viewport, `a` and `b` are 800×100 at y=0 and y=100. |
+| :106 center | `a` is 800×100 at y=-100 offstage and `b` is at y=0. |
+| :137 anchor | With the center at `b` and anchor 1, `a` and `b` are 800×100 at y=500 and y=600, respectively. |
+
+The retained native tests also move an unchanged center key to a different index, use the raw Viewport builder, and reject ambiguous or descendant-only center keys. Sliver keys here select the viewport center; this is not a claim that arbitrary sliver-local state or unkeyed descendants survive every move.
+
+All 17 focused native tests passed across keyed centers, zero-area viewports, and legacy numeric-center anchor ranges.
