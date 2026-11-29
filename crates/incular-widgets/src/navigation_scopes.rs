@@ -155,6 +155,68 @@ impl PortalBinding {
     }
 }
 
+#[derive(Clone, Copy)]
+struct OverlayInsets {
+    padding: incular_config::EdgeInsets,
+    view_insets: incular_config::EdgeInsets,
+    view_padding: incular_config::EdgeInsets,
+}
+
+#[derive(Clone, Copy)]
+struct OverlayHosts {
+    nearest: OverlayInsets,
+    root: OverlayInsets,
+}
+
+/// Declares a contextual overlay host for descendant portals.
+///
+/// Portal content receives this host's safe-area and occlusion insets
+/// while retaining its declaration-site direction, locale and text scale.
+/// The view's transient compositor still owns the actual overlay surface.
+#[derive(Clone)]
+pub struct OverlayHost {
+    child: Widget,
+}
+
+impl OverlayHost {
+    #[must_use]
+    pub fn new(child: impl Into<Widget>) -> Self {
+        Self { child: child.into() }
+    }
+}
+
+impl From<OverlayHost> for Widget {
+    fn from(value: OverlayHost) -> Self {
+        crate::Builder::new(move |context| {
+            let nearest = OverlayInsets {
+                padding: context.media_query_padding().unwrap_or_default(),
+                view_insets: context.media_query_view_insets().unwrap_or_default(),
+                view_padding: context.media_query_view_padding().unwrap_or_default(),
+            };
+            let root = context.depend_on::<OverlayHosts>().map_or(nearest, |hosts| hosts.root);
+            Widget::environment_scope(OverlayHosts { nearest, root }, value.child.clone())
+        })
+        .into()
+    }
+}
+
+fn overlay_media_child(child: Widget, root_overlay: bool) -> Widget {
+    crate::Builder::new(move |context| {
+        let Some(hosts) = context.depend_on::<OverlayHosts>() else {
+            return child.clone();
+        };
+        let insets = if root_overlay { hosts.root } else { hosts.nearest };
+        let mut data = context.effective_media_query();
+        data.safe_insets = insets.padding;
+        data.view_insets = insets.view_insets;
+        data.view_padding = insets.view_padding;
+        crate::MediaQuery::with_text_scaler(
+            data, crate::MediaQuery::text_scaler_of(context), child.clone(),
+        )
+    })
+    .into()
+}
+
 /// A semantic portal for transient content.
 ///
 /// The retained portal keeps its anchor and transient content associated even
@@ -211,7 +273,7 @@ impl OverlayPortal {
     }
 
     /// Builds overlay content only while visible, in the declaration's
-    /// inherited context.
+    /// inherited context with insets from its target [`OverlayHost`].
     #[must_use]
     pub fn overlay_child_builder(
         self,
@@ -406,7 +468,10 @@ impl OverlayPortal {
             // independently and assigns its final offset after root layout.
             // An all-null Positioned is non-positioned (like Flutter's
             // StackParentData), so give the placeholder an explicit corner.
-            let popup: Widget = Positioned::new(popup).left(0.).top(0.).into();
+            let popup: Widget = Positioned::new(overlay_media_child(popup, value.root_overlay))
+                .left(0.)
+                .top(0.)
+                .into();
             let mut children = Vec::with_capacity(3);
             if let Some(barrier) = value.barrier_child {
                 children.push(barrier);

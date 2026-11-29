@@ -355,7 +355,7 @@ pub mod prelude {
         NavigatorPopHandler, NavigatorPopHandlerController, NestedScrollView,
         NoopAuxiliaryViewHost, NoopWindowChromeSink, NotificationDispatcher, NotificationListener,
         Offstage, Opacity, OptionsViewOpenDirection, OrderedTraversalPolicy, Orientation,
-        OrientationBuilder, OverflowBar, OverflowBox, OverlayPortal, OverlayPortalController,
+        OrientationBuilder, OverflowBar, OverflowBox, OverlayHost, OverlayPortal, OverlayPortalController,
         Padding, PageController, PageMetrics,
         PageMetricsUpdate, PageStorage, PageStorageBucket, PageStorageIdentifier, PageStorageKey,
         PageView, PanAxis, PathView, PerformanceOverlay, PersistentHeaderShowOnScreenConfiguration,

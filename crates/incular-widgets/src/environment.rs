@@ -101,7 +101,11 @@ impl MediaQuery {
         .into()
     }
 
-    fn with_text_scaler(mut data: MediaQueryData, scaler: TextScaler, child: Widget) -> Widget {
+    pub(crate) fn with_text_scaler(
+        mut data: MediaQueryData,
+        scaler: TextScaler,
+        child: Widget,
+    ) -> Widget {
         data.text_scale = scaler.factor();
         Self::new(
             data,

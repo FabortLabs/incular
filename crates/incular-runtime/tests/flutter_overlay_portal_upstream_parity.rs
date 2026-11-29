@@ -206,3 +206,131 @@ fn portal_child_hit_moves_to_its_new_position_on_the_next_frame() {
     host.tap(Offset::new(50.5, 50.5));
     assert_eq!(taps.get(), 2);
 }
+
+#[test]
+fn a_root_portal_reads_the_outer_overlay_insets_without_losing_its_local_inheritance() {
+    use incular_config::RuntimeEnvironment;
+    use incular_widgets::{MediaQuery, OverlayHost, OverlayPortalController};
+
+    let controller = OverlayPortalController::new();
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let shown = portal(SizedBox::shrink())
+        .controller(controller.clone())
+        .root_overlay(true)
+        .overlay_child_builder({
+            let seen = seen.clone();
+            move |context| {
+                seen.borrow_mut().push((
+                    context.media_query_padding(),
+                    context.media_query_size(),
+                    context.text_direction(),
+                ));
+                SizedBox::square(20.).into()
+            }
+        });
+    let inner = RuntimeEnvironment {
+        viewport: Size::new(400., 300.),
+        safe_insets: EdgeInsets::all(20.),
+        ..RuntimeEnvironment::default()
+    };
+    let outer = RuntimeEnvironment {
+        viewport: Size::new(800., 600.),
+        safe_insets: EdgeInsets::all(10.),
+        ..RuntimeEnvironment::default()
+    };
+    let mut host = Host::mount(
+        MediaQuery::new(
+            outer,
+            OverlayHost::new(MediaQuery::new(
+                inner,
+                OverlayHost::new(Directionality::new(TextDirection::Rtl, shown)),
+            )),
+        )
+        .into(),
+    );
+    assert!(seen.borrow().is_empty());
+    controller.show();
+    host.frame();
+    assert_eq!(
+        seen.borrow().last(),
+        Some(&(
+            Some(EdgeInsets::all(10.)),
+            Some(Size::new(400., 300.)),
+            Some(TextDirection::Rtl),
+        ))
+    );
+}
+
+#[test]
+fn the_nearest_overlay_supplies_all_three_insets_and_updates_an_open_portal() {
+    use incular_config::RuntimeEnvironment;
+    use incular_widgets::{MediaQuery, OverlayHost, OverlayPortalController};
+
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let controller = OverlayPortalController::new();
+    let declared = RuntimeEnvironment {
+        viewport: Size::new(800., 600.),
+        ..RuntimeEnvironment::default()
+    };
+    let body = MediaQuery::new(
+        declared.clone(),
+        portal(SizedBox::shrink())
+            .controller(controller.clone())
+            .overlay_child_builder({
+                let seen = seen.clone();
+                move |context| {
+                    seen.borrow_mut().push((
+                        context.media_query_padding(),
+                        context.media_query_view_insets(),
+                        context.media_query_view_padding(),
+                        context.media_query_size(),
+                    ));
+                    SizedBox::square(20.).into()
+                }
+            }),
+    );
+    let inset = Rc::new(Cell::new(300.));
+    let revision = Rc::new(Cell::new(0));
+    let safe = EdgeInsets::all(10.);
+    let view_padding = EdgeInsets {
+        top: 50.,
+        bottom: 20.,
+        ..EdgeInsets::default()
+    };
+    let root = Widget::stateful_builder(revision.clone(), {
+        let inset = inset.clone();
+        let body = Widget::from(body);
+        move |_| {
+            let mut outer = declared.clone();
+            outer.safe_insets = safe;
+            outer.view_insets = EdgeInsets {
+                bottom: inset.get(),
+                ..EdgeInsets::default()
+            };
+            outer.view_padding = view_padding;
+            MediaQuery::new(outer, OverlayHost::new(body.clone())).into()
+        }
+    });
+    let mut host = Host::mount(root);
+    controller.show();
+    host.frame();
+    let check = |bottom| {
+        assert_eq!(
+            seen.borrow().last(),
+            Some(&(
+                Some(safe),
+                Some(EdgeInsets {
+                    bottom,
+                    ..EdgeInsets::default()
+                }),
+                Some(view_padding),
+                Some(Size::new(800., 600.)),
+            ))
+        );
+    };
+    check(300.);
+    inset.set(120.);
+    revision.set(1);
+    host.frame();
+    check(120.);
+}

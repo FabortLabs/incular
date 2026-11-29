@@ -371,7 +371,7 @@ pub use navigation::{
     PopScopeController, RootRestorationScope, UnmanagedRestorationScope,
     current_page_storage_bucket, current_restoration_scope,
 };
-pub use navigation_scopes::{OverlayPortal, OverlayPortalController};
+pub use navigation_scopes::{OverlayHost, OverlayPortal, OverlayPortalController};
 pub use notification::{LayoutChangedNotification, NotificationDispatcher};
 pub use overscroll_indicator::{
     GlowingOverscrollIndicator, StretchEffect, StretchingOverscrollIndicator,
