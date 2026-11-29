@@ -16,7 +16,7 @@ import json
 import sys
 from pathlib import Path
 
-names = ("incular_config", "incular_core", "incular_runtime", "incular_text", "incular_widgets",
+names = ("incular_config", "incular_core", "incular_platform", "incular_runtime", "incular_text", "incular_widgets",
          "wasm_bindgen")
 libraries = {}
 paths = set()
@@ -35,12 +35,17 @@ for path in sorted(paths):
     print(f"-L\ndependency={path}")
 PY
 )
-(( ${#artifacts[@]} >= 12 ))
+(( ${#artifacts[@]} >= 14 ))
 INCULAR_FLUTTER_AHEM_PATH="${INCULAR_FLUTTER_AHEM_PATH:-$root/.tmp/flutter/packages/flutter_tools/static/Ahem.ttf}" \
 CARGO_MANIFEST_DIR="$here" CARGO_PKG_NAME=browser_editor_arrows_probe CARGO_PKG_VERSION=0.1.0 \
   rustc --edition 2024 --crate-type cdylib --target wasm32-unknown-unknown \
   -C debuginfo=0 -C opt-level=1 "${artifacts[@]}" "$here/probe.rs" -o "$scratch/raw.wasm"
 "${WASM_BINDGEN:-wasm-bindgen}" --target web --out-name browser_editor_arrows \
   --out-dir "$scratch" "$scratch/raw.wasm"
-cp -- "$here/index.html" "$here/../browser-platform/run.mjs" "$scratch/"
+fixture=index.html
+if [[ ${INCULAR_WEB_EDITOR_DELEGATION_PROBE:-0} == 1 ]]; then
+  fixture=delegation.html
+fi
+cp -- "$here/$fixture" "$scratch/index.html"
+cp -- "$here/../browser-platform/run.mjs" "$scratch/"
 INCULAR_TEST_WASM_MODULE=browser_editor_arrows node "$scratch/run.mjs" "$@"

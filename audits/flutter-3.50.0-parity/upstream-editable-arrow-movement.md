@@ -141,3 +141,34 @@ original :2227 to seed that same value, without counting it again or
 running the whole file. All 66 focused Incular Wasm observations
 passed, including adjacent macOS and composition coverage. No
 production code changed.
+
+## Keyboard shortcuts owned by the browser
+
+All 42 Chromium expansions of the fifteen pinned “Web does not accept”
+registrations at :1753–:2022 passed. These tests dispatch framework key
+events, not trusted browser-default editing. Flutter deliberately leaves
+plain movement, the tested unshifted Alt/Meta arrows, Select All, and
+clipboard chords to the browser. Its mock clipboard and controller do
+not change during that isolated framework dispatch.
+
+The matching Incular Wasm diagnostic explicitly uses the same
+framework boundary and a synthetic window clipboard. Directly sending
+those events to Incular moves or collapses the selection, selects
+0→72, or changes the synthetic clipboard or text, depending on the
+chord. All 42 observations show the ownership difference, with no
+unexpected focus loss. They are recorded as partial mismatches and
+add no paired credit. The ordinary 66-case browser replay still passes.
+
+The shipped Incular web host uses an invisible textarea containing one
+placeholder character; its regular keyboard route hands editing to the
+retained editor, and trusted system paste already has a separate host
+path. Turning off these actions at the runtime boundary would strand
+that placeholder, not give the browser a real editable value. This
+comparison does not say that real keyboard editing produces different
+user-visible results. Trusted DOM event-to-editor comparisons are
+still needed before changing that boundary.
+
+Replay the diagnostic with
+`INCULAR_WEB_EDITOR_DELEGATION_PROBE=1 bash native-probes/browser-editor-arrows/run.sh CHROME`.
+Its PASS marker means all 42 differences were observed, not that their
+behavior was paired.

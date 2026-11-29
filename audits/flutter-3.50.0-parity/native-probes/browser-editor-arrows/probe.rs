@@ -1,5 +1,6 @@
 use incular_config::Constraints;
 use incular_core::{Code, InputEvent, KeyboardEvent, KeyboardKey, Modifiers, NamedKey, Size};
+use incular_platform::TransferReadRequest;
 use incular_runtime::{Runtime, TextShortcutPlatform};
 use incular_text::{
     FlutterTextSelection, TextEditingController, TextEditingValue, TextRange, TextSelection,
@@ -43,6 +44,8 @@ impl EditorArrowProbe {
             });
         });
         let platform = match platform {
+            "android" | "fuchsia" => TextShortcutPlatform::Android,
+            "iOS" => TextShortcutPlatform::Ios,
             "linux" => TextShortcutPlatform::Linux,
             "macOS" => TextShortcutPlatform::MacOs,
             "windows" => TextShortcutPlatform::Windows,
@@ -92,22 +95,29 @@ impl EditorArrowProbe {
         alt: bool,
         meta: bool,
     ) {
-        assert_eq!(key, code);
+        let named = |expected, value, code| {
+            assert_eq!(key, expected);
+            (KeyboardKey::Named(value), code)
+        };
         let (key, code) = match code {
-            "ArrowUp" => (NamedKey::ArrowUp, Code::ArrowUp),
-            "ArrowDown" => (NamedKey::ArrowDown, Code::ArrowDown),
-            "ArrowLeft" => (NamedKey::ArrowLeft, Code::ArrowLeft),
-            "ArrowRight" => (NamedKey::ArrowRight, Code::ArrowRight),
-            "Home" => (NamedKey::Home, Code::Home),
-            "End" => (NamedKey::End, Code::End),
-            "PageUp" => (NamedKey::PageUp, Code::PageUp),
-            "PageDown" => (NamedKey::PageDown, Code::PageDown),
+            "ArrowUp" => named("ArrowUp", NamedKey::ArrowUp, Code::ArrowUp),
+            "ArrowDown" => named("ArrowDown", NamedKey::ArrowDown, Code::ArrowDown),
+            "ArrowLeft" => named("ArrowLeft", NamedKey::ArrowLeft, Code::ArrowLeft),
+            "ArrowRight" => named("ArrowRight", NamedKey::ArrowRight, Code::ArrowRight),
+            "Home" => named("Home", NamedKey::Home, Code::Home),
+            "End" => named("End", NamedKey::End, Code::End),
+            "PageUp" => named("PageUp", NamedKey::PageUp, Code::PageUp),
+            "PageDown" => named("PageDown", NamedKey::PageDown, Code::PageDown),
+            "KeyA" => (KeyboardKey::Character(key.into()), Code::KeyA),
+            "KeyC" => (KeyboardKey::Character(key.into()), Code::KeyC),
+            "KeyV" => (KeyboardKey::Character(key.into()), Code::KeyV),
+            "KeyX" => (KeyboardKey::Character(key.into()), Code::KeyX),
             _ => panic!("unexpected key"),
         };
         let mut event = if down {
-            KeyboardEvent::key_down(KeyboardKey::Named(key), code)
+            KeyboardEvent::key_down(key, code)
         } else {
-            KeyboardEvent::key_up(KeyboardKey::Named(key), code)
+            KeyboardEvent::key_up(key, code)
         };
         if shift {
             event.modifiers |= Modifiers::SHIFT;
@@ -123,6 +133,29 @@ impl EditorArrowProbe {
         }
         let _ = self.runtime.handle_input(InputEvent::Key(event));
         Self::frame_runtime(&mut self.runtime);
+    }
+
+    pub fn select(&mut self, base: i32, extent: i32) {
+        assert!(
+            self.controller
+                .set_flutter_selection_utf16(FlutterTextSelection::new(
+                    i64::from(base),
+                    i64::from(extent),
+                ))
+        );
+        Self::frame_runtime(&mut self.runtime);
+    }
+
+    pub fn seed_clipboard(&mut self, text: String) {
+        self.runtime.set_clipboard_text(text);
+    }
+
+    pub fn clipboard(&mut self) -> String {
+        self.runtime
+            .read_clipboard(TransferReadRequest::all())
+            .ok()
+            .and_then(|value| value.plain_text_value().ok().flatten())
+            .map_or_else(String::new, |value| value.to_string())
     }
 
     pub fn scroll_metrics(&self) -> Vec<f32> {

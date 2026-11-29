@@ -1,0 +1,98 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Incular editor framework shortcut ownership diagnostic</title>
+<canvas id="surface" tabindex="0" width="201" height="200"></canvas>
+<pre id="results">Running</pre>
+<script type="module">
+  import init, { EditorArrowProbe } from "./browser_editor_arrows.js";
+
+  const pane = document.getElementById("results");
+  const surface = document.getElementById("surface");
+  const text = "Now is the time for\nall good people\nto come to the aid\nof their country.";
+  const apple = ["macOS", "iOS"];
+  const others = ["android", "fuchsia", "linux", "windows"];
+  const observations = [];
+  let current;
+  let keyFailure;
+  for (const type of ["keydown", "keyup"]) {
+    surface.addEventListener(type, (event) => {
+      try {
+        current.key(event.key, event.code, type === "keydown",
+          event.shiftKey, event.ctrlKey, event.altKey, event.metaKey);
+      } catch (error) { keyFailure = error; }
+    });
+  }
+  const press = ({ key, code = key, altKey, ctrlKey, metaKey }) => {
+    keyFailure = null;
+    for (const type of ["keydown", "keyup"]) {
+      surface.dispatchEvent(new KeyboardEvent(type, { key, code, altKey, ctrlKey, metaKey }));
+    }
+    if (keyFailure) throw keyFailure;
+  };
+  const start = (platform, base, extent = base) => {
+    current = new EditorArrowProbe(platform, text, true, 10, base, false);
+    current.select(base, extent);
+    surface.focus();
+  };
+  const finish = (platform, line, mismatches) => {
+    if (!current.focused() || document.activeElement !== surface) throw Error("unexpected focus loss");
+    observations.push(`${platform} :${line} ${mismatches.length ? mismatches.join(", ") : "unchanged"}`);
+    current.free();
+  };
+  try {
+    await init();
+    for (const platform of apple) {
+      for (const [line, at, key, altKey] of [
+        [1753, 7, "ArrowLeft", true], [1768, 7, "ArrowRight", true],
+        [1783, 24, "ArrowLeft", false], [1798, 24, "ArrowRight", false],
+      ]) {
+        start(platform, at);
+        press({key, altKey, metaKey: !altKey});
+        finish(platform, line, [current.offsets()].filter(value => value !== `${at}:${at}`));
+      }
+      for (const [line, altKey] of [[1818, true], [1859, false]]) {
+        start(platform, 24, 43);
+        const changes = [];
+        for (const key of ["ArrowLeft", "ArrowRight"]) {
+          for (const [base, extent] of [[24, 43], [43, 24]]) {
+            current.select(base, extent);
+            press({ key, altKey, metaKey: !altKey });
+            if (current.offsets() !== `${base}:${extent}`) changes.push(current.offsets());
+          }
+        }
+        finish(platform, line, changes);
+      }
+    }
+
+    for (const platform of [...apple, ...others]) {
+      start(platform, 0);
+      const changes = [];
+      for (let mask = 0; mask < 8; mask += 1) {
+        press({ key: "ArrowDown", ctrlKey: !!(mask & 4), altKey: !!(mask & 2), metaKey: !!(mask & 1) });
+        if (current.offsets() !== "0:0") changes.push(current.offsets());
+      }
+      finish(platform, 1904, changes);
+
+      const metaKey = apple.includes(platform);
+      for (const [line, key, extent, seed] of metaKey
+        ? [[1941, "a", 0, "empty"], [1967, "c", 4, "empty"], [1995, "x", 4, "empty"], [2022, "v", 0, "some text"]]
+        : [[1927, "a", 0, "empty"], [1952, "c", 4, "empty"], [1979, "x", 4, "empty"], [2008, "v", 0, "some text"]]) {
+        start(platform, 0, extent);
+        current.seed_clipboard(seed);
+        press({ key, code: `Key${key.toUpperCase()}`, metaKey, ctrlKey: !metaKey });
+        const changes = [];
+        if (current.offsets() !== `0:${extent}`) changes.push(current.offsets());
+        if (current.text() !== text) changes.push("text changed");
+        if (current.clipboard() !== seed) changes.push("clipboard changed");
+        finish(platform, line, changes);
+      }
+    }
+    if (observations.length !== 42) throw Error("incomplete framework comparison");
+    // This diagnostic records differences, so PASS means all cases were observed.
+    pane.textContent = ["PASS", ...observations].join("\n");
+  } catch (error) {
+    pane.textContent = `FAIL: ${error}`;
+  } finally {
+    await fetch("/result", {method: "POST", body: pane.textContent});
+  }
+</script>
