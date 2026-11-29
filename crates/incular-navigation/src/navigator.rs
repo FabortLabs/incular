@@ -10,7 +10,7 @@ use std::{
 /// Delivers one effect callback in isolation: every callback runs even when
 /// an earlier one panics. Only the first panic is kept for resuming; later
 /// ones are dropped after their callbacks complete.
-fn deliver_isolated(pending: &mut Option<Box<dyn Any + Send>>, callback: impl FnOnce()) {
+pub(super) fn deliver_isolated(pending: &mut Option<Box<dyn Any + Send>>, callback: impl FnOnce()) {
     if let Err(payload) = catch_unwind(AssertUnwindSafe(callback)) {
         pending.get_or_insert(payload);
     }
@@ -19,7 +19,7 @@ fn deliver_isolated(pending: &mut Option<Box<dyn Any + Send>>, callback: impl Fn
 /// Resumes the first isolated panic, if any — unless already unwinding
 /// (notably disposal during an unwind), where resuming would abort the
 /// process: terminal marks stand and the panic is swallowed by necessity.
-fn resume_isolated(pending: Option<Box<dyn Any + Send>>) {
+pub(super) fn resume_isolated(pending: Option<Box<dyn Any + Send>>) {
     if let Some(payload) = pending
         && !std::thread::panicking()
     {

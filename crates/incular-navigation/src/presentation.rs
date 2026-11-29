@@ -160,50 +160,6 @@ impl RoutePresentation {
     }
 }
 
-/// A typed, retained completion channel for a route result.
-///
-/// The navigator remains synchronous and renderer-independent; applications
-/// retain this handle and complete it from their route action. No `Any` or
-/// untyped Dart `Object?` is needed.
-#[derive(Clone)]
-pub struct RouteResult<T> {
-    state: Rc<RefCell<Option<T>>>,
-}
-
-impl<T> Default for RouteResult<T> {
-    fn default() -> Self {
-        Self {
-            state: Rc::new(RefCell::new(None)),
-        }
-    }
-}
-
-impl<T> RouteResult<T> {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Completes the result once. Repeated completion is rejected.
-    pub fn complete(&self, value: T) -> Result<(), T> {
-        let mut slot = self.state.borrow_mut();
-        if slot.is_some() {
-            return Err(value);
-        }
-        *slot = Some(value);
-        Ok(())
-    }
-
-    #[must_use]
-    pub fn is_complete(&self) -> bool {
-        self.state.borrow().is_some()
-    }
-
-    #[must_use]
-    pub fn take(&self) -> Option<T> {
-        self.state.borrow_mut().take()
-    }
-}
 impl Page {
     #[must_use]
     pub fn new(name: impl Into<String>, child: impl Into<Widget>) -> Self {

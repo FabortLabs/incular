@@ -10,6 +10,7 @@ mod presentation;
 mod registry;
 mod route_data;
 mod route_observer;
+mod route_result;
 mod transition_delegate;
 
 pub use hero_controller::HeroController;
@@ -22,7 +23,7 @@ pub use presentation::{
     Overlay, OverlayEntry, OverlayEntryBuilder, OverlayEntryId, OverlayEntryLifecycleError,
     OverlayInsertError, OverlayInsertPosition, Page, PageDescriptorBuilder, PageRouteBuilder,
     PageRouteDescriptorBuilder, PageTransitionBuilder, Route, RouteAnimation, RouteBuilder,
-    RoutePresentation, RouteResult, RouteTransition,
+    RoutePresentation, RouteTransition,
 };
 pub use registry::RouteRegistry;
 pub use route_data::{
@@ -36,3 +37,5 @@ pub use transition_delegate::{
     DefaultTransitionDelegate, ExitingPageRoute, PageEntering, PageExiting, PageRouteRecord,
     PageTransition, PageTransitionDecisions, TransitionDelegate,
 };
+
+pub use route_result::RouteResult;

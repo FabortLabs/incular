@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- `RouteResult::wait` awaits one typed route result. Reading the value
+  no longer allows the route result to be completed twice.
+
 - Manual `OverlayEntry` handles report actual mount and unmount, with
   typed removal and disposal errors.
 

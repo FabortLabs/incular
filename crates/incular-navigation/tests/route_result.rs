@@ -1,0 +1,99 @@
+use incular_navigation::RouteResult;
+use std::{
+    future::Future,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    task::{Context, Poll, Wake, Waker},
+};
+
+#[derive(Default)]
+struct WakeCount(AtomicUsize);
+
+impl Wake for WakeCount {
+    fn wake(self: Arc<Self>) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+#[test]
+fn awaiting_a_route_result_wakes_pending_callers_and_keeps_completion_terminal() {
+    struct NotClone(&'static str);
+    let result = RouteResult::new();
+    let producer = result.clone();
+    let mut first = Box::pin(result.wait());
+    let mut second = Box::pin(result.wait());
+    let count = Arc::new(WakeCount::default());
+    let waker = Waker::from(count.clone());
+    let mut context = Context::from_waker(&waker);
+    assert!(matches!(first.as_mut().poll(&mut context), Poll::Pending));
+    assert!(matches!(second.as_mut().poll(&mut context), Poll::Pending));
+    assert_eq!(count.0.load(Ordering::Relaxed), 0);
+    assert!(producer.complete(NotClone("B")).is_ok());
+    assert_eq!(count.0.load(Ordering::Relaxed), 2);
+    match first.as_mut().poll(&mut context) {
+        Poll::Ready(Some(value)) => assert_eq!(value.0, "B"),
+        _ => panic!("the waiting caller did not receive the value"),
+    }
+    assert!(matches!(
+        second.as_mut().poll(&mut context),
+        Poll::Ready(None)
+    ));
+    assert!(producer.is_complete());
+    assert!(producer.complete(NotClone("duplicate")).is_err());
+}
+
+#[test]
+fn a_dropped_waiter_does_not_keep_its_task_or_consume_the_value() {
+    let result = RouteResult::new();
+    let mut abandoned = Box::pin(result.wait());
+    let count = Arc::new(WakeCount::default());
+    let waker = Waker::from(count.clone());
+    let mut context = Context::from_waker(&waker);
+    assert!(matches!(
+        abandoned.as_mut().poll(&mut context),
+        Poll::Pending
+    ));
+    drop(abandoned);
+    assert!(result.complete(42).is_ok());
+    assert_eq!(count.0.load(Ordering::Relaxed), 0);
+    assert_eq!(result.take(), Some(42));
+    assert_eq!(result.take(), None);
+    assert!(result.is_complete());
+}
+
+#[test]
+fn one_panicking_waker_does_not_strand_other_route_waiters() {
+    struct PanicWake;
+    impl Wake for PanicWake {
+        fn wake(self: Arc<Self>) {
+            panic!("broken executor callback");
+        }
+    }
+
+    let result = RouteResult::new();
+    let mut first = Box::pin(result.wait());
+    let mut second = Box::pin(result.wait());
+    let count = Arc::new(WakeCount::default());
+    let bad_waker = Waker::from(Arc::new(PanicWake));
+    let good_waker = Waker::from(count.clone());
+    let mut bad_context = Context::from_waker(&bad_waker);
+    let mut good_context = Context::from_waker(&good_waker);
+    assert!(matches!(
+        first.as_mut().poll(&mut bad_context),
+        Poll::Pending
+    ));
+    assert!(matches!(
+        second.as_mut().poll(&mut good_context),
+        Poll::Pending
+    ));
+    let completed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| result.complete(42)));
+    assert!(completed.is_err());
+    assert_eq!(count.0.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        second.as_mut().poll(&mut good_context),
+        Poll::Ready(Some(42))
+    );
+    assert!(result.is_complete());
+}
