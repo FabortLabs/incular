@@ -3538,6 +3538,14 @@ impl SliverOverlapAbsorber {
         }
     }
 
+    /// Uses the same overlap handle as the inner injector when a header
+    /// descriptor is rebuilt in response to scroll state.
+    #[must_use]
+    pub fn with_handle(mut self, handle: SliverOverlapHandle) -> Self {
+        self.handle = handle;
+        self
+    }
+
     /// Returns the handle consumed by an inner `SliverOverlapInjector`.
     #[must_use]
     pub fn handle(&self) -> SliverOverlapHandle {

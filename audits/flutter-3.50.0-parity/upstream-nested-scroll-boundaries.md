@@ -80,3 +80,17 @@ companion verifies the list was scrolling before the change, remains
 attached after the rebuild, and does not retain the old drag. Releasing
 the old touch and starting a new one moves the outer header by exactly
 50 px without prematurely scrolling the body.
+
+## Header extent during a fling
+
+Flutter :3002 passed for a pinned header changing its maximum extent
+from 340 to 80 px, then back, while a nested pair processes a fling.
+The native fixture keeps the same overlap handle across both rebuilds.
+When the gesture starts over the inner body, it verifies both releases
+leave live scroll activities and the outer position remains within its
+new extent after each resize.
+
+The case is still partial: starting the first fling over an expanded
+header, as Flutter's centered gesture does, does not yet produce an
+active nested fling in this fixture. Incular currently binds the
+inner position through a hit-tested body gesture or wheel route.

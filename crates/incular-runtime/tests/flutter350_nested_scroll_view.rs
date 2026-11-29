@@ -893,3 +893,86 @@ fn adding_an_inner_wrapper_during_an_active_drag_releases_the_old_viewport() {
     pointer(&mut runtime, time(590), PointerPhase::Up, 280.);
     runtime.run_frame_at(constraints, time(590)).unwrap();
 }
+
+#[test]
+fn a_nested_header_that_resizes_mid_fling_keeps_the_outer_position_in_range() {
+    use incular_scroll::{ScrollNotificationType, ScrollPhysics};
+    use incular_widgets::{
+        CustomScrollView, NotificationListener, SliverList, SliverOverlapAbsorber,
+        SliverOverlapHandle, SliverOverlapInjector, SliverResizingHeader,
+    };
+    use std::{cell::Cell, rc::Rc};
+
+    let outer = ScrollController::new();
+    let inner = ScrollController::new();
+    let direction = Rc::new(Cell::new(0_u64));
+    let handle = SliverOverlapHandle::new();
+    let body = CustomScrollView::new([
+        Box::new(SliverOverlapInjector::with_handle(handle.clone())) as Box<dyn Sliver>,
+        Box::new(SliverList::builder(40, |_| {
+            Widget::box_(Size::new(800., 56.), Color::WHITE)
+        })),
+    ])
+    .controller(inner.clone())
+    .physics(ScrollPhysics::clamping());
+    let nested = Widget::stateful_builder(direction.clone(), {
+        let outer = outer.clone();
+        let direction = direction.clone();
+        let body: Widget = body.into();
+        move |_| {
+            let extent = if direction.get() == 1 { 80. } else { 340. };
+            let header = SliverResizingHeader::new(
+                56.,
+                extent,
+                Widget::box_(Size::new(800., extent), Color::BLACK).with_key(HEADER),
+            );
+            let absorber = SliverOverlapAbsorber::new(header).with_handle(handle.clone());
+            NestedScrollView::new([Box::new(absorber) as Box<dyn Sliver>], body.clone())
+                .controller(outer.clone())
+                .physics(ScrollPhysics::clamping())
+                .into()
+        }
+    });
+    let listener = NotificationListener::new(nested).on_notification({
+        let direction = direction.clone();
+        move |notification| {
+            if notification.kind == ScrollNotificationType::UserScroll
+                && notification.delta != 0.
+            {
+                direction.set(u64::from(notification.delta > 0.));
+            }
+            false
+        }
+    });
+    let runtime = Runtime::new(Directionality::new(TextDirection::Ltr, listener).into()).unwrap();
+    let mut scene = BounceScene {
+        runtime,
+        outer,
+        inner,
+        start: Instant::now(),
+    };
+    scene.frame(0);
+    let initial_max = scene.outer.max_offset();
+    for (ms, y, delta, expected_direction) in [(10, 380., -400., 1), (1_000, 200., 400., 0)] {
+        let released = scene.fling(
+            scene.start + Duration::from_millis(ms),
+            y,
+            delta,
+            3_000.,
+        );
+        assert!(
+            scene.outer.is_scrolling() || scene.inner.is_scrolling(),
+            "direction {expected_direction} must launch a live scroll activity"
+        );
+        scene.frame_at(released);
+        scene.frame_at(released + Duration::from_millis(500));
+        assert_eq!(direction.get(), expected_direction);
+        let outer = &scene.outer;
+        assert!((outer.min_offset()..=outer.max_offset()).contains(&outer.offset()));
+        if expected_direction == 1 {
+            assert!(outer.max_offset() < initial_max, "the real header shrank");
+        } else {
+            assert_eq!(outer.max_offset(), initial_max, "the real header expanded");
+        }
+    }
+}
