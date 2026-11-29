@@ -5146,3 +5146,11 @@ packages/flutter/test/widgets/table_test.dart	490	Table widget - moving test	pai
 packages/flutter/test/widgets/table_test.dart	538	Table widget - keyed rows	paired-match	upstream-table-retention-and-layoutbuilder-baseline.md#keyed-row-moves-and-cell-ownership
 packages/flutter/test/widgets/table_test.dart	596	Table widget - global key reparenting	paired-match	upstream-table-retention-and-layoutbuilder-baseline.md#keyed-row-moves-and-cell-ownership
 packages/flutter/test/widgets/table_test.dart	109	Table widget can be detached and re-attached	paired-match	upstream-table-retention-and-layoutbuilder-baseline.md#row-decoration-retention-and-paint-order
+packages/flutter/test/widgets/editable_text_test.dart	11817	will not cause crash while the TextEditingValue is composing	paired-match	upstream-mounted-length-composition.md
+packages/flutter/test/widgets/editable_text_test.dart	11849	handles composing text correctly, continued	paired-match	upstream-mounted-length-composition.md
+packages/flutter/test/widgets/editable_text_test.dart	11885	enforced composing truncated	paired-match	upstream-mounted-length-composition.md
+packages/flutter/test/widgets/editable_text_test.dart	11929	default truncate behaviors with different platforms	paired-match	upstream-mounted-length-composition.md
+packages/flutter/test/widgets/editable_text_test.dart	11974	composing range removed if it's overflowed the truncated value's length	paired-match	upstream-mounted-length-composition.md
+packages/flutter/test/widgets/editable_text_test.dart	12009	composing range removed with different platforms	paired-match	upstream-mounted-length-composition.md
+packages/flutter/test/widgets/editable_text_test.dart	12043	composing range handled correctly when it's overflowed	paired-match	upstream-mounted-length-composition.md
+packages/flutter/test/widgets/editable_text_test.dart	12070	typing in the middle with different platforms.	paired-match	upstream-mounted-length-composition.md
