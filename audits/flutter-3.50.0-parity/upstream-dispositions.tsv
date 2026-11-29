@@ -5577,3 +5577,5 @@ packages/flutter/test/foundation/assertions_test.dart	317	User-thrown exceptions
 packages/flutter/test/widgets/list_view_correction_test.dart	9	ListView can handle shrinking top elements	paired-match	upstream-list-view-corrections.md#preserving-the-retained-window
 packages/flutter/test/widgets/list_view_correction_test.dart	70	ListView can handle shrinking top elements with cache extent	paired-match	upstream-list-view-corrections.md#preserving-the-retained-window
 packages/flutter/test/widgets/list_view_correction_test.dart	131	ListView can handle inserts at 0	paired-match	upstream-list-view-corrections.md#preserving-the-retained-window
+packages/flutter/test/widgets/listview_end_append_test.dart	10	ListView.builder() fixed itemExtent, scroll to end, append, scroll	paired-match	upstream-list-view-corrections.md#becoming-draggable-after-appending
+packages/flutter/test/widgets/listview_end_append_test.dart	40	ListView.builder() fixed itemExtent, scroll to end, append, scroll	paired-match	upstream-list-view-corrections.md#becoming-draggable-after-appending

@@ -32,3 +32,14 @@ sliver-padding corrections, and centered viewports. The additional
 `scroll_viewport_lists` baseline reports 60 passes and the same 39
 pre-existing failures with and without this change; those do not count
 as verified scenarios.
+
+## Becoming draggable after appending
+
+Both identically named cases in pinned `widgets/listview_end_append_test.dart`
+passed (:10 with an explicit 200-pixel extent, :40 with measured 200-pixel
+boxes). The native Runtime runs both forms. Three rows exactly fill the
+600-pixel viewport. After appending, the fourth row is still below the
+visible viewport, but becomes visible after a real touch from (0,300) to
+(0,100) using `DragStartBehavior::Down`. The result is checked while
+the touch is still held, as in the originals. Both Rust tests passed
+without a production change.
