@@ -20,3 +20,18 @@ controls. A completion is bound before observers can remove the new
 route. Retirement commits the owning lifetime before waking a pending
 caller and does not hold a navigator borrow during delivery. Regular
 retirement without a value completes the result with None.
+
+## Imperative replacement
+
+The unchanged original registrations :1870 and :1910 have identical
+names and behavior; the reference runner verified both reporter events.
+A real tap pushes /A and a caller begins waiting. Replacing /A by
+the live route ID immediately completes that caller with None and
+mounts /B as the current route. An additional native test replaces
+a lower entry by its anchor. Its completion fires while the top route,
+top lifetime and active-route observer state remain untouched. The
+replacement skips both transitions and the normal top-pop guard.
+
+All 93 focused core and three mounted native checks passed. Rust's
+preexisting guarded `replace` keeps its own behavior, independent of
+the Flutter-style imperative `replace_route` and `replace_route_below`.

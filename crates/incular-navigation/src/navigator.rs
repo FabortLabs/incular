@@ -56,7 +56,7 @@ pub enum NavigationEvent {
     /// An imperative removal, not a pop. `previous` was the route
     /// immediately below the removed one that remains in the stack.
     Removed { route: Route, previous: Option<Route> },
-    /// The active route was replaced in place.
+    /// A live route was replaced in place.
     Replaced { previous: Route, route: Route },
     /// The route presented by this navigator changed.
     ActiveRouteChanged {
@@ -1162,7 +1162,7 @@ impl Navigator {
     }
     /// Replaces the guarded top route. Returns `None` without replacing when
     /// a guard denies the operation or mutates the stack during its callback.
-    pub fn replace(&self, mut route: Route) -> Option<Route> {
+    pub fn replace(&self, route: Route) -> Option<Route> {
         let (candidate, guard, revision) = {
             let state = self.state.borrow();
             (
@@ -1178,44 +1178,86 @@ impl Navigator {
         if guard.is_some_and(|guard| guard(&candidate) == PopDecision::Deny) {
             return None;
         }
-        let (previous, previous_lifetime, route, cleanup) = {
+        self.replace_at(
+            route,
+            |state| {
+                (state.revision == revision
+                    && state.routes.last().map(|entry| entry.route.id) == Some(candidate.id))
+                .then(|| state.routes.len() - 1)
+            },
+            false,
+        )
+    }
+
+    /// Replaces a live route in place without consulting the pop guard or
+    /// running a push/reverse transition. Its pending result completes with
+    /// no value. Returns None if the target is no longer in this navigator.
+    pub fn replace_route(&self, old: RouteId, route: Route) -> Option<Route> {
+        self.replace_at(route, |state| route_index(state, old), true)
+    }
+
+    /// Replaces the route immediately below the live anchor, leaving the
+    /// anchor and the active route unchanged.
+    pub fn replace_route_below(&self, anchor: RouteId, route: Route) -> Option<Route> {
+        self.replace_at(
+            route,
+            |state| route_index(state, anchor)?.checked_sub(1),
+            true,
+        )
+    }
+
+    fn replace_at(
+        &self,
+        mut route: Route,
+        select: impl FnOnce(&NavigatorState) -> Option<usize>,
+        immediate: bool,
+    ) -> Option<Route> {
+        let (previous, previous_lifetime, previous_top, current_top, cleanup) = {
             let mut state = self.state.borrow_mut();
-            if state.revision != revision
-                || state.routes.last().map(|entry| entry.route.id) != Some(candidate.id)
-            {
-                return None;
-            }
-            let previous = state
-                .routes
-                .pop()
-                .expect("a non-empty guarded navigator must remain non-empty");
-            let cleanup = previous
-                .restorable
-                .as_ref()
-                .filter(|restorable| restorable.removes_scope_on_pop())
-                .and_then(|restorable| restorable.scope_key.clone())
-                .zip(state.route_scope_cleanup.clone());
+            let index = select(&state)?;
+            let previous_top = state.routes.last().map(|entry| entry.route.clone());
+            let cleanup = scope_cleanup(&state, &state.routes[index]);
             route.id = next_route_id(&mut state);
-            state.routes.push(RouteEntry {
-                route: route.clone(),
-                restorable: None,
-                key: None,
-                page_based: false,
-                lifetime: RouteLifetime::new(),
-            });
+            let previous = std::mem::replace(
+                &mut state.routes[index],
+                RouteEntry {
+                    route: route.clone(),
+                    restorable: None,
+                    key: None,
+                    page_based: false,
+                    lifetime: RouteLifetime::new(),
+                },
+            );
+            if immediate && state.records_page_transitions {
+                let below = index
+                    .checked_sub(1)
+                    .map(|index| state.routes[index].route.id);
+                state.page_transitions.record_immediate_replacement(
+                    previous.route.id,
+                    route.id,
+                    below,
+                );
+            }
             state.revision = state.revision.checked_add(1).expect("revision exhausted");
-            (previous.route, previous.lifetime, route, cleanup)
+            let current_top = state.routes.last().map(|entry| entry.route.clone());
+            (
+                previous.route,
+                previous.lifetime,
+                previous_top,
+                current_top,
+                cleanup,
+            )
         };
         let mut effects = CommitEffects::default();
         effects.cleanups.extend(cleanup);
         effects.lifetimes.push(previous_lifetime.into());
         effects.events.push(NavigationEvent::Replaced {
             previous: previous.clone(),
-            route: route.clone(),
+            route,
         });
         effects
             .events
-            .extend(Self::active_transition(Some(previous.clone()), Some(route)));
+            .extend(Self::active_transition(previous_top, current_top));
         self.dispatch_effects(effects);
         Some(previous)
     }

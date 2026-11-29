@@ -177,3 +177,36 @@ fn removing_the_route_below_a_new_top_completes_only_the_lower_caller() {
     );
     let _ = navigator.remove_route(root);
 }
+
+#[test]
+fn replacing_the_awaited_route_completes_it_with_no_value() {
+    let navigator = Navigator::new();
+    let captured = Rc::new(RefCell::new(None::<PendingRoute<String>>));
+    let root = navigator.push(page("/", {
+        let navigator = navigator.clone();
+        let captured = captured.clone();
+        move || *captured.borrow_mut() = Some(navigator.push_with_result(page("/A", || {})))
+    }));
+    let mut host = Host::new(&navigator);
+    host.frame();
+    host.tap("/");
+    host.frame();
+    let pending = captured.borrow_mut().take().expect("tap mounted /A");
+    let mut completion = Box::pin(pending.wait());
+    let mut context = Context::from_waker(Waker::noop());
+    assert_eq!(completion.as_mut().poll(&mut context), Poll::Pending);
+    let previous = navigator
+        .replace_route(pending.id(), page("/B", || {}))
+        .unwrap();
+    assert_eq!(previous.id, pending.id());
+    assert_eq!(completion.as_mut().poll(&mut context), Poll::Ready(None));
+    assert_eq!(navigator.current().unwrap().name, "/B");
+    host.frame();
+    assert!(
+        host.runtime
+            .tree()
+            .element_with_key(&Key::from("/B"))
+            .is_some()
+    );
+    let _ = navigator.remove_route(root);
+}

@@ -146,3 +146,57 @@ fn the_result_is_already_bound_when_a_push_observer_reenters_to_remove_the_route
         Poll::Ready(Some(42))
     );
 }
+
+#[test]
+fn immediate_replacement_below_the_top_ends_only_the_replaced_lifetime() {
+    use incular_navigation::{
+        NavigationEvent, Navigator, PageEntering, PageExiting, PopDecision, Route,
+    };
+    use incular_widgets::SizedBox;
+    use std::{cell::RefCell, rc::Rc};
+    let navigator = Navigator::new();
+    let make = |name| Route::new(name, SizedBox::shrink());
+    let root = navigator.push(make("/"));
+    let lower = navigator.push_with_result::<u32>(make("/A"));
+    let upper = navigator.push_with_result::<u32>(make("/B"));
+    let upper_lifetime = navigator.lifetime_of(upper.id()).unwrap();
+    let _ = navigator.take_page_transitions();
+    navigator.set_pop_guard(|_| PopDecision::Deny);
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let _subscription = navigator.observe({
+        let events = events.clone();
+        move |event| events.borrow_mut().push(event)
+    });
+
+    assert!(
+        navigator
+            .replace_route_below(root, make("invalid"))
+            .is_none()
+    );
+    assert!(
+        navigator
+            .replace_route_below(upper.id(), make("/C"))
+            .is_some()
+    );
+    let stack = navigator.routes();
+    let replacement = stack[1].id;
+    assert_eq!(
+        stack
+            .iter()
+            .map(|route| route.name.as_str())
+            .collect::<Vec<_>>(),
+        ["/", "/C", "/B"]
+    );
+    assert!(lower.is_complete());
+    assert!(!upper.is_complete() && upper_lifetime.is_live());
+    assert!(
+        matches!(&events.borrow()[..], [NavigationEvent::Replaced { previous, route }]
+        if previous.id == lower.id() && route.id == replacement)
+    );
+    let transitions = navigator.take_page_transitions();
+    assert_eq!(
+        transitions.exiting(lower.id()),
+        Some((PageExiting::Remove, Some(root)))
+    );
+    assert_eq!(transitions.entering(replacement), Some(PageEntering::Add));
+}
