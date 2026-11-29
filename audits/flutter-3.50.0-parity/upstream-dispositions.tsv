@@ -5683,3 +5683,8 @@ packages/flutter/test/widgets/ticker_mode_test.dart	221	TickerMode.forceFrames p
 packages/flutter/test/widgets/ticker_mode_test.dart	243	TickerMode.forceFrames propagates to TickerProviderStateMixin	paired-match	upstream-ticker-mode-force-frames.md
 packages/flutter/test/widgets/ticker_mode_test.dart	270	Nested TickerMode.forceFrames uses OR semantics	paired-match	upstream-ticker-mode-force-frames.md
 packages/flutter/test/widgets/ticker_mode_test.dart	386	TickerMode.valuesOf returns correct values	paired-match	upstream-ticker-mode-force-frames.md
+packages/flutter/test/widgets/ticker_mode_test.dart	317	TickerMode.merge preserves ambient enabled and overrides forceFrames	paired-match	upstream-ticker-mode-merge.md
+packages/flutter/test/widgets/ticker_mode_test.dart	336	TickerMode.merge respects AND semantics for enabled	paired-match	upstream-ticker-mode-merge.md
+packages/flutter/test/widgets/ticker_mode_test.dart	354	TickerMode.merge can disable when parent is enabled	paired-match	upstream-ticker-mode-merge.md
+packages/flutter/test/widgets/ticker_mode_test.dart	372	TickerMode.merge with no ancestor uses fallback values	paired-match	upstream-ticker-mode-merge.md
+packages/flutter/test/widgets/ticker_mode_test.dart	406	TickerMode.valuesOf returns fallback when no ancestor	paired-match	upstream-ticker-mode-merge.md

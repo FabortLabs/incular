@@ -268,3 +268,29 @@ fn a_force_frames_ticker_drives_frames_while_the_runtime_is_suspended() {
     assert_eq!(ticks.borrow().len(), 2);
     assert!(!runtime.frame_requested());
 }
+
+#[test]
+fn an_inherited_forced_ticker_drives_a_suspended_runtime_only_when_enabled() {
+    use incular_animation::AnimationController;
+    use incular_widgets::{SizedBox, TickerMode, Widget};
+
+    for enabled in [false, true] {
+        let controller = AnimationController::new(Duration::from_secs(1)).with_vsync();
+        let ticking = Widget::animation_ticker(controller.clone(), SizedBox::square(10.));
+        let root = TickerMode::new(enabled, TickerMode::merge(ticking).force_frames(true));
+        let mut runtime = Runtime::new(root.into()).unwrap();
+        let base = Instant::now();
+        runtime
+            .run_frame_at(Constraints::tight(SIZE), base)
+            .unwrap();
+        assert!(controller.ticker_force_frames());
+        set_lifecycle(&mut runtime, PlatformLifecycle::Suspended);
+
+        controller.forward(base);
+        assert_eq!(runtime.frame_requested(), enabled);
+        pump_if_requested(&mut runtime, base + Duration::from_millis(10));
+        pump_if_requested(&mut runtime, base + Duration::from_millis(20));
+        assert_eq!(controller.value() > 0., enabled);
+        controller.stop();
+    }
+}

@@ -285,3 +285,63 @@ fn values_of_keeps_enabled_and_force_frames_independent() {
         }
     );
 }
+
+fn assert_merged_mode(
+    ambient: Option<bool>,
+    local_enabled: Option<bool>,
+    local_force: Option<bool>,
+    enabled: bool,
+    forced: bool,
+) {
+    use incular_animation::scheduler;
+    use incular_widgets::TickerModeData;
+
+    let now = Instant::now();
+    let controller = AnimationController::new(Duration::from_secs(10)).with_vsync();
+    let child: Widget = TickerMode::merge(ticking(&controller))
+        .enabled(local_enabled.unwrap_or(true))
+        .force_frames(local_force.unwrap_or(false))
+        .into();
+    let scene = match ambient {
+        Some(ambient) => TickerMode::new(ambient, child).into(),
+        None => child,
+    };
+    let mut tree = mount(scene);
+    controller.forward(now);
+    pump_mode(&mut tree, now);
+    assert_eq!(controller.ticker_force_frames(), forced);
+    scheduler::begin_frame(now + Duration::from_millis(500));
+    scheduler::end_frame(now + Duration::from_millis(500));
+    assert_eq!(controller.value() > 0., enabled);
+
+    // A merge with no overrides is exactly the fallback when no scope exists.
+    let seen = Rc::new(Cell::new(None));
+    mount(Builder::new({
+        let seen = seen.clone();
+        move |context| {
+            seen.set(Some(TickerMode::values_of(context)));
+            Widget::box_(Size::new(1., 1.), Color::WHITE)
+        }
+    }));
+    assert_eq!(seen.get(), Some(TickerModeData::FALLBACK));
+}
+
+#[test]
+fn merge_force_frames_does_not_unmute_an_ambient_disabled_ticker() {
+    assert_merged_mode(Some(false), None, Some(true), false, true);
+}
+
+#[test]
+fn merge_enabled_true_cannot_overrule_a_disabled_ancestor() {
+    assert_merged_mode(Some(false), Some(true), None, false, false);
+}
+
+#[test]
+fn merge_can_locally_disable_a_ticker() {
+    assert_merged_mode(Some(true), Some(false), None, false, false);
+}
+
+#[test]
+fn merge_uses_fallback_without_an_ancestor() {
+    assert_merged_mode(None, None, Some(true), true, true);
+}
