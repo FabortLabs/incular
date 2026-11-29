@@ -39,3 +39,26 @@ keeps the opaque blue center, and remains black at (82,48). The
 production test accepts a six-level blue-channel tolerance and checks
 the other channels exactly. Nine retained layer mutation tests also
 passed. This authored probe adds no original registration credit.
+
+## Morphology groundwork: sample the actual texture
+
+The unchanged widget originals 'Image filter - dilate' and 'Image
+filter - erode' produced local 800×600 Flutter reference PNGs. Both
+previously stopped before the native frame because the subtree filter
+rejected those two operators. The two existing blur variants rendered
+but still disagree with the local reference (118,633 and 46,339 pixels
+differ by more than one channel level respectively).
+
+The authored `image_filter_morphology_texels_test.dart` probe isolates
+the footprint from widget geometry. The pinned Linux engine expands
+or shrinks a solid rectangle independently in X and Y. Radii
+(1.49, 0.51) select (1, 1) physical taps per side at scale 1, while
+(1.5, 0.5) selects (2, 1). Every retained pixel has the original RGBA.
+
+The production wgpu resampling shader now includes one directional
+extremum pass. A Vulkan readback checks max and min independently in
+both axes against a scalar pixel oracle, with shifted texture origins,
+transparent exterior, and differing premultiplied channel extrema.
+This commit validates the pass, not a mounted filter: stage wiring and
+the full original frame comparisons are still pending. No original
+case credit is added.

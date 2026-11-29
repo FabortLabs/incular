@@ -1157,3 +1157,69 @@ fn high_matrix_quality_matches_pinned_cubic_edge_pixels() {
         "cubic resampling cannot leak past source bounds"
     );
 }
+
+#[test]
+fn separable_morphology_reads_channel_extrema_in_device_texels() {
+    let Some((device, queue)) = device() else {
+        return;
+    };
+    let mut pixels = vec![0; 8 * 8 * 4];
+    for y in 0..8 {
+        for x in 0..8 {
+            let base = (y * 8 + x) * 4;
+            let color = match (x, y) {
+                (0, 0) => [0, 0, 120, 120],
+                (4, 3) => [50, 70, 0, 90],
+                (1..=3, 1..=5) => [80 + x as u8, 40, 20 + y as u8, 200],
+                _ => [0; 4],
+            };
+            pixels[base..base + 4].copy_from_slice(&color);
+        }
+    }
+    for (mode, dilate) in [(10, true), (11, false)] {
+        for axis in 0..=1 {
+            for offset in [0, 1] {
+                let radius = 2 - axis;
+                let mut params = [0u32; PARAM_WORDS];
+                params[axis] = (offset as f32).to_bits();
+                params[2..6].fill(8.0f32.to_bits());
+                params[6 + axis] = 1.0f32.to_bits();
+                params[8] = radius as u32;
+                params[9] = mode;
+                let actual = identity_pass(
+                    &device,
+                    &queue,
+                    built_in_shaders::RESAMPLE_SHADER,
+                    bytemuck::cast_slice(&params),
+                    &pixels,
+                );
+                let mut expected = vec![0; pixels.len()];
+                for y in 0..8 {
+                    for x in 0..8 {
+                        let mut extremum = [if dilate { 0 } else { 255 }; 4];
+                        for tap in -(radius as i32)..=radius as i32 {
+                            let mut p = [x, y];
+                            p[axis] += tap - offset;
+                            let color = if p.iter().all(|&v| (0..8).contains(&v)) {
+                                let index = ((p[1] * 8 + p[0]) * 4) as usize;
+                                pixels[index..index + 4].try_into().unwrap()
+                            } else {
+                                [0; 4]
+                            };
+                            for (out, sample) in extremum.iter_mut().zip(color) {
+                                *out = if dilate {
+                                    (*out).max(sample)
+                                } else {
+                                    (*out).min(sample)
+                                };
+                            }
+                        }
+                        let index = ((y * 8 + x) * 4) as usize;
+                        expected[index..index + 4].copy_from_slice(&extremum);
+                    }
+                }
+                assert_eq!(actual, expected, "mode={mode} axis={axis} offset={offset}");
+            }
+        }
+    }
+}
