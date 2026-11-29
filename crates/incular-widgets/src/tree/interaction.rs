@@ -1441,11 +1441,13 @@ impl WidgetTree {
                         .then_some(chain)
                     })
                     .unwrap_or_else(|| self.scrollable_viewport_chain(hit));
-                // Flutter `ScrollBehavior.dragDevices`: a viewport whose
-                // behavior does not drag-scroll for this device kind does
-                // not join the drag (by default the mouse does not).
-                chain.retain(|(viewport, ..)| {
-                    self.viewport_scroll_behavior(*viewport).accepts_drag(kind)
+                // A viewport that rejects this drag device, or explicitly
+                // disables user scrolling, cannot compete in the gesture
+                // arena. In particular, a custom sheet position must not
+                // claim the gesture and resize ahead of its list's physics.
+                chain.retain(|(viewport, _, _, _, physics)| {
+                    physics.scrollability != incular_scroll::Scrollability::Never
+                        && self.viewport_scroll_behavior(*viewport).accepts_drag(kind)
                 });
                 // A NestedScrollView body joins its coordinator (Flutter inner
                 // `PrimaryScrollController`).

@@ -5804,3 +5804,9 @@ dev/integration_tests/widget_preview_scaffold/test/dtd_services_test.dart	122	'c
 packages/flutter/test/rendering/debug_test.dart	15	Describe transform control test	paired-match	upstream-render-transform-diagnostics.md
 packages/flutter/test/rendering/debug_test.dart	26	transform property test	paired-match	upstream-render-transform-diagnostics.md
 packages/flutter/test/rendering/debug_test.dart	248	debugCheckHasBoundedAxis warns for vertical and horizontal axis	paired-match	upstream-render-transform-diagnostics.md#unbounded-viewport-axis-diagnostics
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	125	Scrolls correct amount when maxChildSize < 1.0	paired-match	upstream-draggable-sheet.md
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	143	Scrolls correct amount when maxChildSize == 1.0	paired-match	upstream-draggable-sheet.md
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	443	Does not snap away from initial child on build	paired-match	upstream-draggable-sheet.md
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1104	Can reuse a controller after the old controller is disposed	paired-match	upstream-draggable-sheet.md
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1296	Cannot attach a controller to multiple sheets	paired-match	upstream-draggable-sheet.md
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1619	DraggableScrollableSheet should respect NeverScrollableScrollPhysics	paired-match	upstream-draggable-sheet.md

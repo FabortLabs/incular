@@ -348,6 +348,11 @@ impl DraggableScrollableActuator {
     }
 }
 
+/// The controller already has a different live sheet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("a DraggableScrollableController cannot attach to multiple sheets")]
+pub struct DraggableControllerInUse;
+
 /// A controller for a mounted [`DraggableScrollableSheet`].
 #[derive(Clone, Default)]
 pub struct DraggableScrollableController {
@@ -420,8 +425,22 @@ impl DraggableScrollableController {
         })
     }
 
-    fn attach(&self, sheet: &Rc<RefCell<SheetState>>) {
+    fn check_attachment(
+        &self,
+        sheet: Option<&Rc<RefCell<SheetState>>>,
+    ) -> Result<(), DraggableControllerInUse> {
+        if let Some(attached) = self.upgrade_sheet()
+            && !sheet.is_some_and(|sheet| Rc::ptr_eq(&attached, sheet))
+        {
+            return Err(DraggableControllerInUse);
+        }
+        Ok(())
+    }
+
+    fn attach(&self, sheet: &Rc<RefCell<SheetState>>) -> Result<(), DraggableControllerInUse> {
+        self.check_attachment(Some(sheet))?;
         self.state.borrow_mut().sheet = Some(Rc::downgrade(sheet));
+        Ok(())
     }
 
     fn same_handle(&self, other: &Self) -> bool {
@@ -702,6 +721,14 @@ impl<T> DraggableScrollableSheet<T> {
         self
     }
 
+    /// Supplies the controller to attach when this sheet is mounted.
+    /// A controller belongs to at most one live sheet at a time.
+    #[must_use]
+    pub fn with_controller(mut self, controller: DraggableScrollableController) -> Self {
+        self.controller = controller;
+        self
+    }
+
     /// Returns the configured controller.
     #[must_use]
     pub fn controller(&self) -> DraggableScrollableController {
@@ -728,40 +755,58 @@ impl<T> DraggableScrollableSheet<T> {
     }
 
     /// Creates mounted state and the inner child value.
+    ///
+    /// # Panics
+    /// Panics if the controller is already attached to another live sheet.
+    /// Use [Self::try_mount] to handle this configuration error.
     #[must_use]
     pub fn mount(&self) -> (DraggableScrollableState, T) {
-        let state = DraggableScrollableState::new(
+        self.try_mount()
+            .expect("draggable sheet controller must be available")
+    }
+
+    /// Creates a headless mounted sheet, rejecting a controller already in use.
+    pub fn try_mount(&self) -> Result<(DraggableScrollableState, T), DraggableControllerInUse> {
+        let state = DraggableScrollableState::try_new(
             self.min_child_size,
             self.max_child_size,
             self.initial_child_size,
             self.should_close_on_min_extent,
             self.snap.clone(),
             self.controller.clone(),
-        );
+        )?;
         let child = (self.builder)(&state.inner_controller());
-        (state, child)
+        Ok((state, child))
     }
 }
 
 impl<T> DraggableSheetConfig<T> {
-    pub(crate) fn mount(&self) -> (DraggableScrollableState, T) {
-        let state = DraggableScrollableState::new(
+    pub(crate) fn mount(&self) -> Result<(DraggableScrollableState, T), DraggableControllerInUse> {
+        let state = DraggableScrollableState::try_new(
             self.min_child_size,
             self.max_child_size,
             self.initial_child_size,
             self.should_close_on_min_extent,
             self.snap.clone(),
             self.controller.clone(),
-        );
+        )?;
         let child = (self.builder)(&state.inner_controller());
-        (state, child)
+        Ok((state, child))
+    }
+
+    pub(crate) fn check_controller(
+        &self,
+        mounted: &DraggableScrollableState,
+    ) -> Result<(), DraggableControllerInUse> {
+        self.controller.check_attachment(Some(&mounted.state))
     }
 
     pub(crate) fn update_mounted_state(
         &self,
         state: &DraggableScrollableState,
         previous: Option<&Self>,
-    ) {
+    ) -> Result<(), DraggableControllerInUse> {
+        self.controller.attach(&state.state)?;
         if let Some(previous) = previous
             && !previous.controller.same_handle(&self.controller)
         {
@@ -789,8 +834,7 @@ impl<T> DraggableSheetConfig<T> {
         if mounted.snap != self.snap {
             mounted.snap = self.snap.clone();
         }
-        drop(mounted);
-        self.controller.attach(&state.state);
+        Ok(())
     }
 
     pub(crate) fn builder_ptr_eq(&self, other: &Self) -> bool {
@@ -841,6 +885,26 @@ impl DraggableScrollableState {
         snap: DraggableSnap,
         controller: DraggableScrollableController,
     ) -> Self {
+        Self::try_new(
+            min_child_size,
+            max_child_size,
+            initial_child_size,
+            should_close_on_min_extent,
+            snap,
+            controller,
+        )
+        .expect("draggable sheet controller must be available")
+    }
+
+    fn try_new(
+        min_child_size: f32,
+        max_child_size: f32,
+        initial_child_size: f32,
+        should_close_on_min_extent: bool,
+        snap: DraggableSnap,
+        controller: DraggableScrollableController,
+    ) -> Result<Self, DraggableControllerInUse> {
+        controller.check_attachment(None)?;
         let state = Rc::new(RefCell::new(SheetState {
             extent: DraggableSheetExtent::new(
                 min_child_size,
@@ -862,9 +926,9 @@ impl DraggableScrollableState {
             syncing_extent: false,
             layout_dirty: false,
         }));
-        controller.attach(&state);
+        controller.attach(&state)?;
         install_sheet_drive(&state);
-        Self { state }
+        Ok(Self { state })
     }
 
     /// Returns the inner list controller passed to the builder.
@@ -1267,6 +1331,11 @@ impl incular_scroll::ScrollDriveDelegate for SheetDrive {
         physics: ScrollPhysics,
         delta: f32,
     ) -> incular_scroll::ScrollDelta {
+        // The sheet supplies AlwaysScrollable as a fallback, not as an
+        // override of the builder's NeverScrollableScrollPhysics.
+        if physics.scrollability == incular_scroll::Scrollability::Never {
+            return controller.apply_physics(physics, delta);
+        }
         let Some(sheet) = self.sheet.upgrade() else {
             return controller.apply_physics(physics, delta);
         };

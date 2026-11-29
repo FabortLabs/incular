@@ -124,7 +124,7 @@ pub mod widget_previews;
 // sibling implementation crates.
 pub use advanced_scrolling::{
     CacheExtentStyle, ChangeReportingBehavior, ChildVicinity, DiagonalDragBehavior,
-    DraggableAnimationStep, DraggableExtentError, DraggableNotificationSubscription,
+    DraggableAnimationStep, DraggableControllerInUse, DraggableExtentError, DraggableNotificationSubscription,
     DraggableScrollableActuator, DraggableScrollableController, DraggableScrollableNotification,
     DraggableScrollableSheet, DraggableScrollableState, DraggableSheetDelta, DraggableSheetExtent,
     DraggableSizeAnimation, DraggableSnap, DraggableSnapTarget, FixedExtentScrollController,

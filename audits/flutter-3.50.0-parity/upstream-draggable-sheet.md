@@ -1,0 +1,29 @@
+# Draggable sheet geometry and controller ownership
+
+The pinned Flutter registrations at :125 and :143 verify that a 125 px
+upward touch drag grows a 150 px sheet to 275 px in an 800 × 600 viewport
+whether its maximum fraction is 0.6 or 1.0. The native test drives real
+runtime pointer samples and verifies the retained child bounds: top
+450 → 325 px, bottom fixed at 600 px. The original at :443 keeps the
+initial 0.7 fraction even with snap enabled. All six Flutter platform
+variants and the matching native platform matrix were exercised, with
+actual layout checked at multiple frame times.
+
+The public controller can now be supplied explicitly. It has one live
+sheet owner, so a second sheet is rejected without redirecting the handle.
+After disposal the same controller can attach to a replacement and a
+jump to 0.6 produces a 360 px child. The pinned :1104 and :1296 both
+passed, and native tests use mounted sheets instead of simulated
+controller ownership.
+
+Flutter :1619 verified that a drag with NeverScrollableScrollPhysics
+does not change the sheet; replacing the physics lets the next drag
+increase its height by 300 px. The native regression initially reproduced
+the bug: it grew from 150 px to 450 px while disabled. The touch gesture
+chain now excludes explicitly disabled positions, and the sheet delegate
+also respects that policy for an already routed sample. The retained
+fixture replaces the physics using the same attached controller, repeats
+the touch, and verifies both geometry and controller measurements.
+
+All five new runtime tests, 43 existing draggable-sheet checks, and 46
+nested-scroll runtime checks passed. No performance comparison is implied.

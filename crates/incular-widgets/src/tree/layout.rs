@@ -657,12 +657,19 @@ impl WidgetTree {
                 self.prepare_wheel_children(id, element_id, viewport_size)?;
             }
             RenderKind::DraggableScrollableSheet { config } => {
+                let invalid_controller = |error: crate::DraggableControllerInUse| {
+                    TreeError::InvalidWidgetConfiguration {
+                        widget: "DraggableScrollableSheet",
+                        reason: error.to_string(),
+                    }
+                };
                 let retained = self
                     .renders
                     .get(id.0)
                     .and_then(|render| render.draggable_sheet_state())
                     .map(|state| (state.state.clone(), state.mounted_config.clone()));
                 let state = if let Some((Some(state), mounted_config)) = retained {
+                    config.check_controller(&state).map_err(invalid_controller)?;
                     let builder_changed = mounted_config
                         .as_ref()
                         .is_none_or(|mounted| !mounted.builder_ptr_eq(config));
@@ -673,11 +680,13 @@ impl WidgetTree {
                             vec![(AdvancedChildKey::Sheet, child)],
                         )?;
                     }
-                    config.update_mounted_state(&state, mounted_config.as_deref());
+                    config
+                        .update_mounted_state(&state, mounted_config.as_deref())
+                        .map_err(invalid_controller)?;
                     self.draggable_sheet_state_live_mut(id).mounted_config = Some(config.clone());
                     state
                 } else {
-                    let (state, child) = config.mount();
+                    let (state, child) = config.mount().map_err(invalid_controller)?;
                     self.reconcile_advanced_children(
                         element_id,
                         vec![(AdvancedChildKey::Sheet, child)],

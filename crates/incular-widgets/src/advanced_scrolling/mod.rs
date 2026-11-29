@@ -14,7 +14,7 @@ pub mod wheel;
 pub(crate) use wheel::WheelSelectionReporter;
 
 pub use draggable::{
-    DraggableAnimationStep, DraggableExtentError, DraggableNotificationSubscription,
+    DraggableAnimationStep, DraggableControllerInUse, DraggableExtentError, DraggableNotificationSubscription,
     DraggableScrollableActuator, DraggableScrollableController, DraggableScrollableNotification,
     DraggableScrollableSheet, DraggableScrollableState, DraggableSheetDelta, DraggableSheetExtent,
     DraggableSizeAnimation, DraggableSnap, DraggableSnapTarget,
