@@ -70,3 +70,18 @@ changing the wheel's initial position.
 A zero-width, zero-height animated container produces a valid
 zero-size mounted viewport without throwing. Ten focused native
 tests and seven adjacent wheel controls passed.
+
+## Changing child ranges during input
+
+Pinned :407 passed. In the mounted native wheel, the exact child window
+moves [1,2,3] → [0,1] → [0,1,2] as the data shrinks and regrows.
+A real touch at x=10, outside the centered rows, expands the logical
+offset to item 4 and mounts [3,4]. Shrinking the delegate again while
+that pointer is still held clamps selection to item 1 and correctly
+rebuilds [0,1], before releasing the pointer.
+
+All six pinned and native variants for :368 verify that a 40,000 px
+high-speed fling toward the leading boundary cannot leave item 0
+in a builder with an unknown count but a finite range. This is the
+leading-boundary scenario in the original assertion, not proof
+of unknown-range trailing discovery. Six focused native tests passed.

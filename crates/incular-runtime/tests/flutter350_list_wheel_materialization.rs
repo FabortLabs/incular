@@ -168,3 +168,125 @@ fn replacing_wheel_builder_materializes_the_new_child_without_replacing_the_old_
     assert_eq!(mounted(&runtime, 3), [0, 1]);
     assert_eq!(runtime.tree().element_with_key(&row_key(0)), Some(first));
 }
+
+fn touch(
+    runtime: &mut Runtime,
+    when: Instant,
+    phase: incular_core::PointerPhase,
+    position: Offset,
+) {
+    use incular_core::{
+        InputEvent, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, PointerSampleMetadata,
+    };
+    let held = matches!(phase, PointerPhase::Down | PointerPhase::Move);
+    let _ = runtime.handle_input_at(
+        InputEvent::PointerWithMetadata {
+            pointer: 1,
+            device: 2,
+            kind: PointerDeviceKind::Touch,
+            position,
+            phase,
+            buttons: if held { PRIMARY_POINTER_BUTTON } else { 0 },
+            button: matches!(phase, PointerPhase::Down | PointerPhase::Up)
+                .then_some(PRIMARY_POINTER_BUTTON),
+            sample: PointerSampleMetadata::default(),
+        },
+        when,
+    );
+}
+
+#[test]
+fn shrinking_a_delegate_while_a_drag_is_held_reconciles_the_actual_wheel_window() {
+    use incular_core::PointerPhase;
+    let fixed = FixedExtentScrollController::new(2);
+    let scene = |size| {
+        let delegate = WheelChildDelegate::builder(Some(size), |index| Some(row(index, 400.)));
+        let view = ListWheelScrollView::new(fixed.controller(), 400., delegate);
+        Directionality::new(TextDirection::Ltr, view).into()
+    };
+    let mut runtime = Runtime::new(scene(5)).unwrap();
+    let start = Instant::now();
+    let ms = Duration::from_millis;
+
+    frame(&mut runtime, start);
+    assert_eq!(mounted(&runtime, 5), [1, 2, 3]);
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene(2)).unwrap();
+    frame(&mut runtime, start + ms(16));
+    assert_eq!(mounted(&runtime, 5), [0, 1]);
+    runtime.schedule_update(root, scene(5)).unwrap();
+    frame(&mut runtime, start + ms(32));
+    assert_eq!(mounted(&runtime, 5), [0, 1, 2]);
+
+    touch(
+        &mut runtime,
+        start + ms(40),
+        PointerPhase::Down,
+        Offset::new(10., 10.),
+    );
+    touch(
+        &mut runtime,
+        start + ms(56),
+        PointerPhase::Move,
+        Offset::new(10., -1_190.),
+    );
+    frame(&mut runtime, start + ms(56));
+    assert_eq!(mounted(&runtime, 5), [3, 4]);
+    assert_eq!(fixed.selected_item(400.), 4);
+    runtime.schedule_update(root, scene(2)).unwrap();
+    frame(&mut runtime, start + ms(72));
+    assert_eq!(mounted(&runtime, 5), [0, 1]);
+    assert_eq!(fixed.selected_item(400.), 1);
+    touch(
+        &mut runtime,
+        start + ms(88),
+        PointerPhase::Up,
+        Offset::new(10., -1_190.),
+    );
+}
+
+#[test]
+fn a_fast_fling_from_the_start_of_a_bounded_builder_does_not_leave_its_first_item() {
+    use incular_config::TargetPlatform::{Android, Fuchsia, Ios, Linux, MacOs, Windows};
+    use incular_core::PointerPhase;
+    use incular_widgets::{ScrollBehavior, ScrollConfiguration};
+
+    for platform in [Android, Fuchsia, Ios, Linux, MacOs, Windows] {
+        let fixed = FixedExtentScrollController::default();
+        let behavior = ScrollBehavior::new().platform(platform);
+        let delegate =
+            WheelChildDelegate::builder(None, |index| (index <= 5).then(|| row(index, 400.)));
+        let mut view = ListWheelScrollView::new(fixed.controller(), 400., delegate);
+        view.viewport_mut()
+            .set_physics(behavior.get_scroll_physics().fixed_extent_snapping(400.));
+        let view = ScrollConfiguration::new(view).behavior(behavior);
+        let mut runtime =
+            Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap();
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        frame(&mut runtime, start);
+        assert_eq!(mounted(&runtime, 6), [0, 1]);
+        assert_eq!(fixed.selected_item(400.), 0);
+        touch(
+            &mut runtime,
+            start + ms(10),
+            PointerPhase::Down,
+            Offset::new(400., 300.),
+        );
+        for step in 1..=50 {
+            touch(
+                &mut runtime,
+                start + ms(10 + step * 100),
+                PointerPhase::Move,
+                Offset::new(400., 300. + 800. * step as f32),
+            );
+        }
+        touch(
+            &mut runtime,
+            start + ms(5_011),
+            PointerPhase::Up,
+            Offset::new(400., 40_300.),
+        );
+        assert_eq!(fixed.selected_item(400.), 0, "{platform:?}");
+    }
+}
