@@ -517,9 +517,9 @@ fn overlay_scrollbar_cached_paint_updates_hit_geometry() {
 
 #[test]
 fn raw_scrollbar_geometry_covers_orientations() {
-    // Flutter 3.41.7 widgets/scrollbar.dart: `_kScrollbarThickness` is 6.0 and
+    // Flutter 3.50.0 widgets/scrollbar.dart: `_kScrollbarThickness` is 6.0 and
     // the thumb length is max(minLength 18.0, trackExtent * viewport / content).
-    // Vertical track 100: 100 * 100 / 500 = 20. Horizontal track 120: 120 * 100 / 500 = 24.
+    // Each position has content spanning five of its own viewport lengths.
     // The thumb is shown explicitly (thumbVisibility: true) so geometry is visible.
     for (orientation, track_origin, track_size, thumb_size) in [
         (
@@ -547,12 +547,17 @@ fn raw_scrollbar_geometry_covers_orientations() {
             Size::new(24., 6.),
         ),
     ] {
+        let axis = match orientation {
+            RawScrollbarOrientation::Bottom | RawScrollbarOrientation::Top => Axis::Horizontal,
+            _ => Axis::Vertical,
+        };
+        let viewport = axis.main_extent(track_size);
         let controller = ScrollController::new();
         controller
-            .try_set_metrics_context(Axis::Vertical, false)
+            .try_set_metrics_context(axis, false)
             .expect("free controller declares context");
         controller
-            .update_extents(500., 100.)
+            .update_extents(5. * viewport, viewport)
             .expect("free controller publishes");
         let mut bar = RawScrollbar::new(controller);
         bar.set_style(RawScrollbarStyle {
@@ -1871,8 +1876,8 @@ fn raw_press_during_open_activity_takes_over_silently() {
 #[test]
 fn raw_takeover_mid_drag_stays_silent_on_release() {
     // Another bracket taking over mid-drag retires the drag's token: the
-    // stale release emits nothing and the newer activity stays open.
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    // stale movement is ignored, release emits nothing, and the newer activity stays open.
+    use incular_scroll::ScrollNotificationType::{End, Start};
     let controller = ScrollController::new();
     controller
         .update_extents(500., 100.)
@@ -1890,11 +1895,12 @@ fn raw_takeover_mid_drag_stays_silent_on_release() {
     assert!(bar.pointer_down(size, Offset::new(116., 12.)));
     assert!(controller.end_activity());
     assert!(controller.begin_activity());
-    assert!(bar.pointer_move(size, Offset::new(116., 50.)));
+    assert!(!bar.pointer_move(size, Offset::new(116., 50.)));
+    assert_eq!(controller.offset(), 0., "the retired press cannot move the new activity");
     bar.pointer_up();
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, End, Start, Update],
+        &[Start, End, Start],
         "stale release adds no End"
     );
     assert!(!controller.begin_activity(), "newer bracket still open");
@@ -1904,9 +1910,9 @@ fn raw_takeover_mid_drag_stays_silent_on_release() {
 #[test]
 fn raw_reentrant_start_listener_takes_over_quietly() {
     // A Start listener taking ownership mid-press bumps the generation
-    // without emitting: the press's moves and release still bracket
-    // exactly once around it.
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    // without emitting. The retired pointer cannot move or finish that
+    // activity, but the listener's live handle can finish it once.
+    use incular_scroll::ScrollNotificationType::{End, Start};
     let controller = ScrollController::new();
     controller
         .update_extents(500., 100.)
@@ -1933,12 +1939,13 @@ fn raw_reentrant_start_listener_takes_over_quietly() {
     let size = Size::new(120., 100.);
     let mut bar = shown_bar(controller.clone());
     assert!(bar.pointer_down(size, Offset::new(116., 12.)));
-    assert!(bar.pointer_move(size, Offset::new(116., 50.)));
+    assert!(!bar.pointer_move(size, Offset::new(116., 50.)));
+    assert_eq!(controller.offset(), 0., "the retired press cannot move the new activity");
     bar.pointer_up();
     // The press token went stale at takeover, so release stayed silent;
     // the retained takeover token still owns the open bracket. (The
     // subscription stays: it only takes over once, on Start.)
-    assert_eq!(events.borrow().as_slice(), &[Start, Update]);
+    assert_eq!(events.borrow().as_slice(), &[Start]);
     let taken = taken_handle
         .borrow_mut()
         .take()
@@ -1946,7 +1953,7 @@ fn raw_reentrant_start_listener_takes_over_quietly() {
     assert!(!controller.begin_activity());
     assert!(taken.is_current(), "retained takeover is current");
     assert!(taken.finish());
-    assert_eq!(events.borrow().as_slice(), &[Start, Update, End]);
+    assert_eq!(events.borrow().as_slice(), &[Start, End]);
 }
 
 #[test]
