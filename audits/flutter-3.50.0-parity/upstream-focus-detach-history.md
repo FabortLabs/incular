@@ -147,3 +147,21 @@ at all. The mounted runtime now queues the scope's actual retained
 anchor with the same identity and enclosing-scope checks as an
 ordinary autofocus request. Twenty-five focused runtime controls and
 both authored pinned scenarios passed; no upstream count was added.
+
+## Reactivating a skipped autofocus during a keyed move
+
+A focus request can be skipped because the original scope already has
+an active child. The pinned authored test moves that same globally
+keyed element into another scope. An empty destination grants its
+primary focus and records the moved child. A destination with a
+remembered child does not steal the current focus. A normal rebuild
+does not revive a spent request, and a keyed move that turns autofocus
+off in the same update cannot queue the old request. Turning it on
+later still works.
+
+Incular previously retained the spent flag through the physical graft.
+The fix resets it only during actual GlobalKey reactivation, in the
+existing inherited-context walk, and resolves the current descriptor
+and scope after reconciliation. All four pinned authored scenarios,
+both original :1825/:1874 reparent controls, and 65 focused native
+checks passed. No new original registration was counted.

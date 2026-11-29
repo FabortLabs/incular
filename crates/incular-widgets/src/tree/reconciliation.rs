@@ -507,7 +507,7 @@ impl WidgetTree {
     /// boundary is added/removed or a scope changes the type it provides).
     /// Ordinary value updates never walk the subtree; they invalidate exact
     /// subscribers through the retained dependency tracker.
-    pub(super) fn rebind_inherited_subtree(&mut self, root: ElementId) {
+    pub(super) fn rebind_inherited_subtree(&mut self, root: ElementId, reactivated: bool) {
         let mut work = vec![root];
         while let Some(id) = work.pop() {
             let Some(element) = self.elements.get(id.0) else {
@@ -572,6 +572,9 @@ impl WidgetTree {
                     aux.indexed_visibility = None;
                 }
                 element.reset_layout_builder_state();
+            }
+            if reactivated {
+                self.note_reactivated_autofocus(id, &widget);
             }
             self.refresh_reparented_scroll_storage(id, render);
             self.sync_detector_navigation(id);
@@ -1494,8 +1497,10 @@ impl WidgetTree {
         if layer_structure_changed || visibility_changed {
             self.sync_render_children(id);
         }
-        if environment_topology_changed || (environment_value_changed && widget.has_implicit_keep_alive_scope()) {
-            self.rebind_inherited_subtree(id);
+        if environment_topology_changed
+            || (environment_value_changed && widget.has_implicit_keep_alive_scope())
+        {
+            self.rebind_inherited_subtree(id, false);
             if implicit_scope_changed && !widget.has_automatic_keep_alive_scope() {
                 self.apply_materialized_keep_alive(id, false, SliverKeepAliveSource::Automatic);
             }

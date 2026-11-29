@@ -139,7 +139,12 @@ fn widget_autofocus_node(widget: &Widget) -> Option<&incular_gestures::FocusNode
     }
 }
 
-pub(super) struct UpdatedAutofocus {
+pub(super) enum UpdatedAutofocus {
+    Declared(AutofocusRequest),
+    Reactivated(ElementId),
+}
+
+pub(super) struct AutofocusRequest {
     id: ElementId,
     node: incular_gestures::FocusNode,
     scope: Option<incular_gestures::FocusScopeNode>,
@@ -2646,6 +2651,21 @@ impl WidgetTree {
         }
     }
 
+    fn update_autofocus_request(&self, id: ElementId, widget: &Widget) -> Option<AutofocusRequest> {
+        let (target, node) =
+            if widget.semantic_properties().focus_scope_autofocus == ScopeAutofocus::Scope {
+                let anchor = self.focus_scope_anchor_at(id)?;
+                (anchor, self.focus_boundary_at(anchor)?.clone())
+            } else {
+                (id, widget_autofocus_node(widget)?.clone())
+            };
+        Some(AutofocusRequest {
+            id: target,
+            node,
+            scope: crate::FocusScope::maybe_of(self, target),
+        })
+    }
+
     pub(super) fn note_updated_autofocus(&mut self, id: ElementId, old: &Widget, widget: &Widget) {
         if self.hosted_focus_nodes.is_none()
             || widget_autofocus_node(old).is_some()
@@ -2653,30 +2673,33 @@ impl WidgetTree {
         {
             return;
         }
-        let (target, node) =
-            if widget.semantic_properties().focus_scope_autofocus == ScopeAutofocus::Scope {
-                let Some(anchor) = self.focus_scope_anchor_at(id) else {
-                    return;
-                };
-                let Some(node) = self.focus_boundary_at(anchor) else {
-                    return;
-                };
-                (anchor, node.clone())
-            } else {
-                let Some(node) = widget_autofocus_node(widget) else {
-                    return;
-                };
-                (id, node.clone())
-            };
+        let Some(request) = self.update_autofocus_request(id, widget) else {
+            return;
+        };
         let element = self.element_live_mut(id, "updated autofocus element must remain live");
-        if std::mem::replace(&mut element.did_autofocus, true) {
+        if !std::mem::replace(&mut element.did_autofocus, true) {
+            self.updated_autofocus
+                .push(UpdatedAutofocus::Declared(request));
+        }
+    }
+
+    /// Keyed grafts reactivate retained focus widgets. A regular rebuild
+    /// or an inherited context refresh must not reset this one-shot flag.
+    pub(super) fn note_reactivated_autofocus(&mut self, id: ElementId, widget: &Widget) {
+        if self.hosted_focus_nodes.is_none() {
             return;
         }
-        self.updated_autofocus.push(UpdatedAutofocus {
-            id: target,
-            node,
-            scope: crate::FocusScope::maybe_of(self, target),
-        });
+        let element = self.element_live_mut(id, "reactivated autofocus element must remain live");
+        let considered = std::mem::replace(&mut element.did_autofocus, false);
+        if considered
+            || widget_autofocus_node(widget).is_some()
+            || widget.semantic_properties().focus_scope_autofocus == ScopeAutofocus::Scope
+        {
+            // Build and parenting finish before we read the new descriptor.
+            // If the graft also turns autofocus off, there is no request.
+            self.updated_autofocus
+                .push(UpdatedAutofocus::Reactivated(id));
+        }
     }
 
     /// Drains this host's scope autofocus queue. Before rebuilding, only
@@ -2766,8 +2789,27 @@ impl WidgetTree {
     #[doc(hidden)]
     pub fn finish_updated_autofocus(&mut self, focused: Option<ElementId>) -> Option<ElementId> {
         let requests = std::mem::take(&mut self.updated_autofocus);
-        requests.into_iter().find_map(|request| {
-            (self.focus_boundary_at(request.id) == Some(&request.node)
+        let mut selected = None;
+        for request in requests {
+            let request = match request {
+                UpdatedAutofocus::Declared(request) => request,
+                UpdatedAutofocus::Reactivated(id) => {
+                    let Some(element) = self.elements.get(id.0) else {
+                        continue;
+                    };
+                    if element.did_autofocus {
+                        continue;
+                    }
+                    let Some(request) = self.update_autofocus_request(id, &element.widget) else {
+                        continue;
+                    };
+                    self.element_live_mut(id, "reactivated autofocus element must remain live")
+                        .did_autofocus = true;
+                    request
+                }
+            };
+            if selected.is_none()
+                && self.focus_boundary_at(request.id) == Some(&request.node)
                 && crate::FocusScope::maybe_of(self, request.id) == request.scope
                 && request.scope.as_ref().map_or_else(
                     || focused.is_none(),
@@ -2778,9 +2820,12 @@ impl WidgetTree {
                             })
                     },
                 )
-                && self.can_request_focus(request.id))
-            .then_some(request.id)
-        })
+                && self.can_request_focus(request.id)
+            {
+                selected = Some(request.id);
+            }
+        }
+        selected
     }
 
     /// Drains mount-time autofocus requests; detached, hidden or otherwise

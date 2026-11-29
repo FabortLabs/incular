@@ -160,7 +160,7 @@ impl WidgetTree {
             .parent = Some(parent);
         self.reparent_autofill_subtree(id);
         // Inherited values resolve from the new position.
-        self.rebind_inherited_subtree(id);
+        self.rebind_inherited_subtree(id, true);
         let render = self
             .element_live(id, "retaken element must remain live")
             .render;
