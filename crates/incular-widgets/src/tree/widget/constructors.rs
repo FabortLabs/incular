@@ -1285,6 +1285,17 @@ impl Widget {
         })
     }
 
+    /// True when this widget is a lookup-only ancestor boundary, not a
+    /// hard inherited environment reset.
+    #[must_use]
+    pub fn is_lookup_boundary(&self) -> bool {
+        matches!(
+            self.kind(),
+            WidgetKind::LayoutBuilder { environment: Some(scope), .. }
+                if scope.value.is::<crate::environment::LookupBoundaryScope>()
+        )
+    }
+
     /// Creates a transparent retained node that prevents descendants from
     /// reading typed environments installed above it.
     #[must_use]

@@ -159,3 +159,155 @@ fn changes_above_the_boundary_do_not_invalidate_a_local_read() {
     frame(&mut tree);
     assert_eq!(&*log.borrow(), &[None]);
 }
+
+fn keyed_box(key: u64, child: impl Into<Widget>) -> Widget {
+    Widget::from(SizedBox::new().height(10.).child(child))
+        .with_key(incular_widgets::internal::Key::Value(key))
+}
+
+fn keyed_boundary(key: u64, child: impl Into<Widget>) -> Widget {
+    Widget::from(LookupBoundary::new(child)).with_key(incular_widgets::internal::Key::Value(key))
+}
+
+#[test]
+fn ancestor_walk_includes_the_boundary_and_can_stop_before_it() {
+    use incular_widgets::internal::Key;
+    let walks = Rc::new(RefCell::new(None));
+    let target = Builder::new({
+        let walks = walks.clone();
+        move |context| {
+            let mut plain = Vec::new();
+            let mut bounded = Vec::new();
+            let mut early = Vec::new();
+            context.visit_ancestor_elements(|id, _| {
+                plain.push(id);
+                true
+            });
+            LookupBoundary::visit_ancestor_elements(context, |id, _| {
+                bounded.push(id);
+                true
+            });
+            LookupBoundary::visit_ancestor_elements(context, |id, widget| {
+                early.push(id);
+                widget.key() != Some(&Key::Value(3))
+            });
+            *walks.borrow_mut() = Some((plain, bounded, early));
+            SizedBox::shrink().into()
+        }
+    });
+    let scene = keyed_box(
+        0,
+        keyed_box(1, keyed_boundary(2, keyed_box(3, keyed_box(4, target)))),
+    );
+    let mut tree = WidgetTree::new();
+    tree.mount(scene).unwrap();
+    frame(&mut tree);
+    let ids = [4, 3, 2, 1, 0].map(|key| tree.element_with_key(&Key::Value(key)).unwrap());
+    let (plain, bounded, early) = walks.borrow_mut().take().unwrap();
+    assert_eq!(plain, ids);
+    assert_eq!(bounded, ids[..3]);
+    assert_eq!(early, ids[..2]);
+}
+
+#[test]
+fn only_direct_boundary_children_are_omitted_by_bounded_child_visits() {
+    use incular_widgets::internal::Key;
+    let leaf = SizedBox::shrink();
+    let scene = Column::new([
+        keyed_boundary(1, leaf.clone()),
+        keyed_box(2, keyed_boundary(4, leaf.clone())),
+        keyed_box(3, leaf),
+    ]);
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene.into()).unwrap();
+    frame(&mut tree);
+    let ids = [1, 2, 3].map(|key| tree.element_with_key(&Key::Value(key)).unwrap());
+    tree.with_element_context(root, |context| {
+        let (mut plain, mut bounded) = (Vec::new(), Vec::new());
+        context.visit_child_elements(|id, _| plain.push(id));
+        LookupBoundary::visit_child_elements(context, |id, _| bounded.push(id));
+        assert_eq!(plain, ids);
+        assert_eq!(bounded, ids[1..]);
+    })
+    .unwrap();
+}
+
+#[test]
+fn widget_search_finds_the_nearest_matching_node_or_boundary() {
+    use incular_widgets::internal::Key;
+    for (outer, boundary, inner) in [
+        (true, true, false),
+        (true, true, true),
+        (false, false, false),
+    ] {
+        let (outer_key, boundary_key, inner_key) = (11, 12, 13);
+        let target_id = Key::Value(14);
+        let leaf = Widget::from(SizedBox::shrink()).with_key(target_id.clone());
+        let inner = if inner {
+            keyed_box(inner_key, leaf)
+        } else {
+            leaf
+        };
+        let bounded = if boundary {
+            keyed_boundary(boundary_key, inner)
+        } else {
+            inner
+        };
+        let scene = if outer {
+            keyed_box(outer_key, bounded)
+        } else {
+            bounded
+        };
+        let mut tree = WidgetTree::new();
+        tree.mount(scene).unwrap();
+        frame(&mut tree);
+        let leaf = tree.element_with_key(&target_id).unwrap();
+        let id = |key| tree.element_with_key(&Key::Value(key));
+        tree.with_element_context(leaf, |context| {
+            let sized = |widget: &Widget| widget.debug_type_name() == "ConstrainedBox";
+            let plain = context.find_ancestor_widget(sized).map(|(id, _)| id);
+            let bounded = LookupBoundary::find_ancestor_widget(context, sized).map(|(id, _)| id);
+            assert_eq!(plain, id(inner_key).or(id(outer_key)));
+            assert_eq!(bounded, id(inner_key));
+            let plain_boundary = context.find_ancestor_widget(Widget::is_lookup_boundary);
+            let visible_boundary =
+                LookupBoundary::find_ancestor_widget(context, Widget::is_lookup_boundary);
+            assert_eq!(plain_boundary.map(|(id, _)| id), id(boundary_key));
+            assert_eq!(visible_boundary.map(|(id, _)| id), id(boundary_key));
+        })
+        .unwrap();
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn diagnostic_distinguishes_hidden_ancestors_from_visible_or_missing_ones() {
+    use incular_widgets::internal::Key;
+    for (has_boundary, outer, inner, expected) in [
+        (true, true, false, true),
+        (true, true, true, false),
+        (false, true, false, false),
+        (false, false, false, false),
+    ] {
+        let target = Widget::from(SizedBox::shrink()).with_key(Key::Value(21));
+        let inner = if inner { keyed_box(22, target) } else { target };
+        let fenced = if has_boundary {
+            keyed_boundary(23, inner)
+        } else {
+            inner
+        };
+        let scene = if outer { keyed_box(24, fenced) } else { fenced };
+        let mut tree = WidgetTree::new();
+        tree.mount(scene).unwrap();
+        frame(&mut tree);
+        let target = tree.element_with_key(&Key::Value(21)).unwrap();
+        let hidden = tree
+            .with_element_context(target, |context| {
+                LookupBoundary::debug_is_hiding_ancestor_widget(context, |widget| {
+                    widget.debug_type_name() == "ConstrainedBox"
+                })
+            })
+            .unwrap();
+        assert_eq!(hidden, expected);
+    }
+}

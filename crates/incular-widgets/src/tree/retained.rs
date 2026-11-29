@@ -1109,6 +1109,18 @@ impl WidgetTree {
     pub fn root(&self) -> Option<ElementId> {
         self.root
     }
+    /// Gives an inspector a borrowed context for a currently mounted
+    /// element, including completed child and ancestor relationships.
+    #[doc(hidden)]
+    pub fn with_element_context<R>(
+        &self,
+        id: ElementId,
+        inspect: impl FnOnce(&BuildContext<'_>) -> R,
+    ) -> Option<R> {
+        let context = BuildContext::for_element(self, id)?;
+        Some(inspect(&context))
+    }
+
     /// Finds the first mounted element whose widget carries exactly `key`.
     #[must_use]
     pub fn element_with_key(&self, key: &Key) -> Option<ElementId> {

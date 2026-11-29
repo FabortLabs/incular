@@ -5247,3 +5247,12 @@ packages/flutter/test/widgets/lookup_boundary_test.dart	275	ignores ancestor bou
 packages/flutter/test/widgets/lookup_boundary_test.dart	301	finds widget before boundary	paired-match	upstream-lookup-boundary.md
 packages/flutter/test/widgets/lookup_boundary_test.dart	334	does not creates dependency	paired-match	upstream-lookup-boundary.md
 packages/flutter/test/widgets/view_test.dart	58	cannot find View behind a LookupBoundary	paired-match	upstream-lookup-boundary.md
+packages/flutter/test/widgets/lookup_boundary_test.dart	462	respects boundary	paired-match	upstream-lookup-boundary.md#retained-element-traversal-and-widget-search
+packages/flutter/test/widgets/lookup_boundary_test.dart	497	finds right widget before boundary	paired-match	upstream-lookup-boundary.md#retained-element-traversal-and-widget-search
+packages/flutter/test/widgets/lookup_boundary_test.dart	531	works if nothing is found	paired-match	upstream-lookup-boundary.md#retained-element-traversal-and-widget-search
+packages/flutter/test/widgets/lookup_boundary_test.dart	1004	respects boundary	paired-match	upstream-lookup-boundary.md#retained-element-traversal-and-widget-search
+packages/flutter/test/widgets/lookup_boundary_test.dart	1072	respects boundary	paired-match	upstream-lookup-boundary.md#retained-element-traversal-and-widget-search
+packages/flutter/test/widgets/lookup_boundary_test.dart	1118	is hiding	paired-match	upstream-lookup-boundary.md#retained-element-traversal-and-widget-search
+packages/flutter/test/widgets/lookup_boundary_test.dart	1139	is not hiding entity within boundary	paired-match	upstream-lookup-boundary.md#retained-element-traversal-and-widget-search
+packages/flutter/test/widgets/lookup_boundary_test.dart	1164	is not hiding if no boundary exists	paired-match	upstream-lookup-boundary.md#retained-element-traversal-and-widget-search
+packages/flutter/test/widgets/lookup_boundary_test.dart	1181	is not hiding if no boundary and no entity exists	paired-match	upstream-lookup-boundary.md#retained-element-traversal-and-widget-search

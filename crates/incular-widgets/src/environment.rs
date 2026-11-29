@@ -1155,6 +1155,59 @@ impl LookupBoundary {
         context.depend_below_lookup_boundary()
     }
 
+    /// Visits ancestors up to and including the nearest lookup boundary.
+    /// Returning false stops sooner.
+    pub fn visit_ancestor_elements(
+        context: &BuildContext<'_>,
+        visitor: impl FnMut(crate::tree::ElementId, &Widget) -> bool,
+    ) {
+        context.visit_ancestors(true, visitor);
+    }
+
+    /// Visits only direct child elements that are not lookup boundaries.
+    pub fn visit_child_elements(
+        context: &BuildContext<'_>,
+        visitor: impl FnMut(crate::tree::ElementId, &Widget),
+    ) {
+        context.visit_children(true, visitor);
+    }
+
+    /// Finds the nearest matching ancestor, including the boundary itself
+    /// if it matches. This does not register a dependency.
+    pub fn find_ancestor_widget(
+        context: &BuildContext<'_>,
+        matches: impl FnMut(&Widget) -> bool,
+    ) -> Option<(crate::tree::ElementId, Widget)> {
+        context.find_ancestor(true, matches)
+    }
+
+    /// In debug builds, tells whether a lookup boundary hides the nearest
+    /// matching ancestor. A matching boundary is itself visible.
+    ///
+    /// # Panics
+    /// Panics when debug assertions are disabled.
+    #[must_use]
+    pub fn debug_is_hiding_ancestor_widget(
+        context: &BuildContext<'_>,
+        mut matches: impl FnMut(&Widget) -> bool,
+    ) -> bool {
+        assert!(
+            cfg!(debug_assertions),
+            "ancestor lookup diagnostic requires debug assertions"
+        );
+        let (mut crossed, mut hidden) = (false, false);
+        context.visit_ancestor_elements(|_, widget| {
+            if matches(widget) {
+                hidden = crossed;
+                false
+            } else {
+                crossed |= widget.is_lookup_boundary();
+                true
+            }
+        });
+        hidden
+    }
+
     /// In debug builds, tells whether a provider exists but is hidden by the
     /// nearest lookup boundary. An absent or unhidden provider returns false.
     #[must_use]

@@ -304,7 +304,14 @@ pub(crate) struct LayoutConfigurationFailure {
 /// operation. The reference cannot escape the callback that receives it.
 pub struct BuildContext<'a> {
     inner: &'a DependencyContext,
-    layout: Option<(&'a WidgetTree, ElementId)>,
+    location: Option<ContextLocation<'a>>,
+}
+
+#[derive(Clone, Copy)]
+struct ContextLocation<'a> {
+    tree: &'a WidgetTree,
+    element: ElementId,
+    in_layout_build: bool,
 }
 
 pub(crate) type LayoutBuilderCallback = dyn for<'a> Fn(&BuildContext<'a>, Constraints) -> Widget;
@@ -313,7 +320,7 @@ impl<'a> BuildContext<'a> {
     pub(super) fn new(inner: &'a DependencyContext) -> Self {
         Self {
             inner,
-            layout: None,
+            location: None,
         }
     }
 
@@ -324,7 +331,11 @@ impl<'a> BuildContext<'a> {
     ) -> Self {
         Self {
             inner,
-            layout: Some((tree, element)),
+            location: Some(ContextLocation {
+                tree,
+                element,
+                in_layout_build: true,
+            }),
         }
     }
 
@@ -337,8 +348,101 @@ impl<'a> BuildContext<'a> {
     /// This is a snapshot and does not register a dependency.
     #[must_use]
     pub fn previous_layout_size(&self, key: GlobalKey) -> Option<Size> {
-        let (tree, element) = self.layout?;
-        tree.previous_descendant_layout_size(element, key)
+        let location = self.location.filter(|location| location.in_layout_build)?;
+        location
+            .tree
+            .previous_descendant_layout_size(location.element, key)
+    }
+
+    pub(super) fn for_element(tree: &'a WidgetTree, element: ElementId) -> Option<Self> {
+        let inner = &tree.elements.get(element.0)?.build_context;
+        Some(Self {
+            inner,
+            location: Some(ContextLocation {
+                tree,
+                element,
+                in_layout_build: false,
+            }),
+        })
+    }
+
+    /// Visits still-mounted ancestors from nearest to farthest. Returning
+    /// false stops the walk. This does not subscribe to ancestor changes.
+    pub fn visit_ancestor_elements(&self, visitor: impl FnMut(ElementId, &Widget) -> bool) {
+        self.visit_ancestors(false, visitor);
+    }
+
+    pub(crate) fn visit_ancestors(
+        &self,
+        bounded: bool,
+        mut visitor: impl FnMut(ElementId, &Widget) -> bool,
+    ) {
+        let Some(ContextLocation { tree, element, .. }) = self.location else {
+            return;
+        };
+        let mut parent = tree.parent(element);
+        while let Some(id) = parent {
+            let Some(ancestor) = tree.elements.get(id.0) else {
+                break;
+            };
+            if !visitor(id, &ancestor.widget) || (bounded && ancestor.widget.is_lookup_boundary()) {
+                break;
+            }
+            parent = ancestor.parent;
+        }
+    }
+
+    /// Visits the current element's direct, still-mounted children in order.
+    /// A layout builder sees its previous children until reconciliation.
+    pub fn visit_child_elements(&self, visitor: impl FnMut(ElementId, &Widget)) {
+        self.visit_children(false, visitor);
+    }
+
+    pub(crate) fn visit_children(
+        &self,
+        bounded: bool,
+        mut visitor: impl FnMut(ElementId, &Widget),
+    ) {
+        let Some(ContextLocation { tree, element, .. }) = self.location else {
+            return;
+        };
+        let Some(children) = tree.children(element) else {
+            return;
+        };
+        for &id in children {
+            let Some(child) = tree.elements.get(id.0) else {
+                continue;
+            };
+            if !bounded || !child.widget.is_lookup_boundary() {
+                visitor(id, &child.widget);
+            }
+        }
+    }
+
+    /// Finds the nearest ancestor matching the predicate without subscribing
+    /// to any ancestor. Ordinary search traverses lookup boundaries.
+    pub fn find_ancestor_widget(
+        &self,
+        matches: impl FnMut(&Widget) -> bool,
+    ) -> Option<(ElementId, Widget)> {
+        self.find_ancestor(false, matches)
+    }
+
+    pub(crate) fn find_ancestor(
+        &self,
+        bounded: bool,
+        mut matches: impl FnMut(&Widget) -> bool,
+    ) -> Option<(ElementId, Widget)> {
+        let mut found = None;
+        self.visit_ancestors(bounded, |id, widget| {
+            if matches(widget) {
+                found = Some((id, widget.clone()));
+                false
+            } else {
+                true
+            }
+        });
+        found
     }
 
     pub(crate) fn consumer_id(&self) -> incular_core::ConsumerId {

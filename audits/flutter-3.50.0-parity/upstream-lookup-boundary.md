@@ -34,3 +34,29 @@ cargo test --locked -j 1 -p incular-widgets --test flutter350_lookup_boundary \
 cargo test --locked -j 1 -p incular-runtime --test flutter350_overlay_batch_insertion \
   lookup_boundary_hides_the_outer_overlay_but_not_a_nearer_host -- --test-threads=1
 ```
+
+## Retained element traversal and widget search
+
+Nine selected originals passed unchanged. Native checks walk the actual
+mounted element graph and compare retained IDs, not a path built out of
+test doubles.
+
+- :462, :497, :531: ordinary search crosses the fence, bounded search
+  stops there and can match the boundary itself. The closest matching
+  node below the fence wins, and no matching ancestor yields None.
+  The Dart fixture uses Container; the native graph uses real constrained
+  boxes with distinct keys because an unconstrained Rust SizedBox can
+  lower to its child without creating its own retained element.
+- :1004: the five-node ordinary walk returns all five elements. Bounded
+  walk includes the nearest fence but not ancestors beyond it, and a
+  visitor returning false earlier stops immediately.
+- :1072: the direct-child walk skips the first child because it is a
+  boundary. It keeps its next sibling that merely contains a boundary
+  and preserves the remaining sibling order.
+- :1118, :1139, :1164, :1181: debug search distinguishes a hidden match
+  from a visible one and from a genuinely missing match. The API is
+  guarded by debug assertions, as in Flutter.
+
+The focused native target and adjacent LayoutBuilder and View context
+targets passed (23 tests). Lifecycle-specific dependency notifications
+on reparenting remain a separate comparison.
