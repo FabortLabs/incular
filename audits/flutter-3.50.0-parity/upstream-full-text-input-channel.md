@@ -94,3 +94,27 @@ notifications, unchanged focus, and no redundant native IME editing
 command. Noncollapsed selections and composing ranges still require
 valid UTF-8 boundaries for the retained editor. The control is authored
 supplemental evidence, not an additional upstream registration.
+
+## Repairing an unset selection from an attached input client
+
+The authored pinned `editor_focused_unset_selection_test.dart`
+observes the actual platform editing-state correction. On Android
+an incoming unset selection collapses at the text end; the native
+desktop select-all default instead selects the whole text. Composition
+is retained only when the resulting selection fits inside its bounds.
+A valid host caret is not changed or echoed. The runtime previously
+projected the missing selection without normalizing its composition.
+
+The repair happens after the formatter sees the incoming composing
+range. The deferred-length case first accepts the sixth grapheme then
+clears the incompatible range, matching the pinned mounted editor.
+An existing accepted state returned by a rejecting formatter is left
+intact. The retained-controller replacement path still publishes its
+separate unset wire selection as before.
+
+Pinned `widgets/editable_text_test.dart:12276` also passed. The native
+fixture reaches the same active -1/-1 selection through a supported
+retained controller replacement instead of the Flutter test subclass.
+Real Android Delete down/up does not crash, lose focus, or delete from
+the wrong location; an ordinary Delete after setting a caret still
+edits. Forty-one focused native editing tests passed.

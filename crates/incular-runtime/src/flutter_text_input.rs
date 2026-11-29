@@ -309,6 +309,7 @@ pub(crate) struct FlutterFullEditingMetadata {
     pub(crate) affinity: TextAffinity,
     pub(crate) directional: bool,
     pub(crate) interior_units: Option<usize>,
+    pub(crate) unset_selection: bool,
 }
 
 fn decode_full_editing_state(
@@ -381,6 +382,7 @@ fn decode_full_editing_state(
             affinity,
             directional,
             interior_units,
+            unset_selection: (base, extent) == (-1, -1),
         },
     ))
 }

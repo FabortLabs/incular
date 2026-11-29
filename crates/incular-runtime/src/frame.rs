@@ -5808,9 +5808,17 @@ impl Runtime {
                 value.selection = TextSelection::collapsed(byte);
             }
             let before = controller.revisions();
-            controller.apply_platform_editing_value_with_interior_caret(
-                value.clone(), true, affinity, metadata.directional, metadata.interior_units,
-            );
+            if metadata.unset_selection {
+                controller.apply_focused_platform_value_with_unset_selection(value.clone());
+            } else {
+                controller.apply_platform_editing_value_with_interior_caret(
+                    value.clone(),
+                    true,
+                    affinity,
+                    metadata.directional,
+                    metadata.interior_units,
+                );
+            }
             // A formatter may reject a text change. Still publish the
             // corrected state to the IME in that case.
             had_preedit || text_changed || controller.revisions() != before

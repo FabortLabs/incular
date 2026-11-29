@@ -674,6 +674,7 @@ enum RangeSelectionChange {
 enum CommitSelection {
     Set,
     Reset,
+    FocusedPlatformUnset,
     Explicit {
         is_set: bool,
         affinity: TextAffinity,
@@ -1111,6 +1112,22 @@ impl TextEditingController {
                 is_directional: selection_is_directional,
                 interior_units,
             },
+        );
+    }
+
+    /// Applies an active Flutter client value whose UTF-16 selection is
+    /// unset. The incoming caret is projected to the end of its text;
+    /// normalization of the composing range follows input formatting.
+    #[doc(hidden)]
+    pub fn apply_focused_platform_value_with_unset_selection(&self, value: TextEditingValue) {
+        let changed =
+            self.with_value(|old| old.text != value.text || old.composing != value.composing);
+        self.commit_with_selection(
+            value,
+            changed,
+            true,
+            changed,
+            CommitSelection::FocusedPlatformUnset,
         );
     }
 
@@ -1698,12 +1715,20 @@ impl TextEditingController {
                     let state = self.inner.borrow();
                     (state.value.clone(), state.visual_revision)
                 };
+                let incoming_differs =
+                    matches!(selection, CommitSelection::FocusedPlatformUnset) && next != old;
                 for transform in transforms {
                     let _guard = incular_core::reactivity::ReadOnlyGuard::enter();
                     next = transform(&old, &next);
                     if self.inner.borrow().visual_revision != revision {
                         return;
                     }
+                }
+                if incoming_differs && next == old {
+                    // Returning the old value is a formatter rejection, not
+                    // an accepted incoming missing selection. Keep the old
+                    // range, affinity and any UTF-16-only caret untouched.
+                    return;
                 }
                 if original.is_some_and(|(text, selection)| {
                     text != next.text || selection != next.selection
@@ -1713,6 +1738,24 @@ impl TextEditingController {
             }
             next.selection = next.selection.clamp_to(&next.text);
             next.composing = next.composing.map(|range| range.clamp_to(&next.text));
+            if matches!(selection, CommitSelection::FocusedPlatformUnset)
+                && next.selection == TextSelection::collapsed(next.text.len())
+            {
+                // EditableText fixes the invalid caret after formatting.
+                // Its desktop or explicit select-all policy also applies here.
+                if self
+                    .inner
+                    .borrow()
+                    .focused_selection_policies
+                    .last()
+                    .is_some_and(|(_, select_all)| *select_all)
+                {
+                    next.selection = TextSelection::new(0, next.text.len());
+                }
+                next.composing = next.composing.filter(|range| {
+                    range.start <= next.selection.start() && next.selection.end() <= range.end
+                });
+            }
             next
         };
         let (listeners, text_changed) = {
@@ -1725,6 +1768,7 @@ impl TextEditingController {
                     (state.focused_selection_policies.is_empty(), TextAffinity::Downstream, false)
                 }
                 CommitSelection::Set => (false, state.caret_affinity, false),
+                CommitSelection::FocusedPlatformUnset => (false, TextAffinity::Downstream, false),
                 CommitSelection::Explicit {
                     is_set,
                     affinity,

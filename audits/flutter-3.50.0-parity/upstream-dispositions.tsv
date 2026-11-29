@@ -5154,3 +5154,4 @@ packages/flutter/test/widgets/editable_text_test.dart	11974	composing range remo
 packages/flutter/test/widgets/editable_text_test.dart	12009	composing range removed with different platforms	paired-match	upstream-mounted-length-composition.md
 packages/flutter/test/widgets/editable_text_test.dart	12043	composing range handled correctly when it's overflowed	paired-match	upstream-mounted-length-composition.md
 packages/flutter/test/widgets/editable_text_test.dart	12070	typing in the middle with different platforms.	paired-match	upstream-mounted-length-composition.md
+packages/flutter/test/widgets/editable_text_test.dart	12276	delete doesn't cause crash when selection is -1,-1	paired-match	upstream-full-text-input-channel.md#repairing-an-unset-selection-from-an-attached-input-client

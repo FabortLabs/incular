@@ -113,6 +113,9 @@ fn reversed_selections_and_composition_convert_to_bytes_without_echoing_the_host
     let node = FocusNode::new();
     let controller = TextEditingController::with_text("test3");
     let mut runtime = Runtime::new(field(&controller, &node, true).into()).unwrap();
+    // This case checks the collapsed-caret policy. Desktop select-all
+    // on an unset selection has its own exact mounted replay.
+    runtime.set_text_target_platform(incular_config::TargetPlatform::Android);
     frame(&mut runtime);
     let client = attached(&mut runtime);
     let state = json!({
