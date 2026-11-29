@@ -105,3 +105,56 @@ fn baseline_placeholder_can_complete_a_zero_area_layout() {
         Rect::from_origin_size(Offset::ZERO, Size::ZERO)
     );
 }
+
+// rendering/flex_test.dart:937, "Vertical Flex Baseline".
+#[test]
+fn dry_vertical_flex_uses_the_first_real_baseline_in_logical_child_order() {
+    use incular_text::TextBaseline;
+    use incular_widgets::{ConstrainedBox, Text};
+
+    let square = || Widget::from(SizedBox::square(100.));
+    let marked = || {
+        Widget::from(ConstrainedBox::new(
+            Constraints::tight(Size::new(100., 100.)),
+            Baseline::new(10., Text::new("A").text_direction(TextDirection::Ltr)),
+        ))
+    };
+    let scene = |alignment, direction| {
+        Flex::vertical([square(), marked(), square(), marked(), square()])
+            .text_direction(TextDirection::Ltr)
+            .main_axis_alignment(alignment)
+            .vertical_direction(direction)
+            .into()
+    };
+    let states = [
+        (MainAxisAlignment::Start, VerticalDirection::Down, 110.),
+        (MainAxisAlignment::End, VerticalDirection::Down, 210.),
+        (MainAxisAlignment::End, VerticalDirection::Up, 310.),
+        (MainAxisAlignment::Start, VerticalDirection::Up, 410.),
+    ];
+    let frame = Constraints::tight(Size::new(800., 600.));
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(states[0].0, states[0].1)).unwrap();
+    let render = tree.render_id(root).unwrap();
+
+    for (alignment, direction, expected) in states {
+        tree.update(root, scene(alignment, direction)).unwrap();
+        let previous_baseline = tree.baseline(render);
+        let previous_size = tree.render_size(render);
+        let layouts = tree.diagnostics().layouts;
+        for _ in 0..2 {
+            assert_eq!(
+                tree.dry_baseline(render, frame, TextBaseline::Alphabetic),
+                Some(expected),
+                "{alignment:?}, {direction:?}",
+            );
+        }
+        assert_eq!(tree.baseline(render), previous_baseline);
+        assert_eq!(tree.render_size(render), previous_size);
+        assert_eq!(tree.diagnostics().layouts, layouts);
+        tree.layout(frame).unwrap();
+        assert_eq!(tree.render_id(root), Some(render));
+        assert_eq!(tree.baseline(render), Some(expected));
+        assert_eq!(tree.render_size(render), Some(Size::new(800., 600.)));
+    }
+}

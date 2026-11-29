@@ -91,8 +91,12 @@ measure how far the parent moves it in real layout. A nested
 Column uses the first real child baseline in logical order,
 even when the vertical direction is reversed. The observed
 baselines are 110, 210, 310 and 410px across the pinned alignment
-sequence. The original registration remains partial because it
-also calls the Dart dry-baseline API directly.
+sequence. The native test now calls the dry-baseline API directly
+under the original 800×600 bounds, before each live layout, and
+compares both repeated dry measurements and the subsequent actual
+baseline. The query leaves the retained size, prior baseline, and
+layout count unchanged. Both pinned originals and the focused
+native dry-baseline and Flex intrinsic targets passed.
 
 A nested Row uses the highest real baseline after child
 placement, not simply the first raw child metric. The second
