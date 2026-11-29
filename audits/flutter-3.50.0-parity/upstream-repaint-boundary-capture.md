@@ -54,3 +54,20 @@ subtree-only observers after restoring primary-scene caches; the
 next window frame reuses its existing command buffer and notifies
 its own complete tree. These are authored lifecycle controls,
 not additional original registration credit.
+
+### Interior layer capture
+
+Pinned rendering/layers_test.dart :526 and :544 passed unchanged. The
+native comparison builds the same retained parent → child → interior
+offset chain, with a background sibling at the root and a grouped red
+picture to make incorrect cache ownership or placement visible. It
+captures the parent, submits a 10×10 interior snapshot asynchronously,
+and rasterizes the parent again before reading the pending snapshot.
+Every parent pixel is identical, including the offset exactly at (6, 4).
+Both asynchronous and blocking interior readback produce identical
+pixels, with red alpha 128 at local (0, 0) through (4, 3), no ancestor
+offset or sibling color, and full transparency outside the picture.
+The post-sync parent is likewise unchanged. A subsequent parent
+raster observes a real layer change without affecting the old
+snapshot. Five focused native tests passed with real WGPU Vulkan
+readback (software adapter, no GPU skips).

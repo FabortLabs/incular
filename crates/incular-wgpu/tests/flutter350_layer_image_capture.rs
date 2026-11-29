@@ -270,7 +270,9 @@ fn debug_opacity_bypass_preserves_exact_coverage_and_translated_pixels() {
     let viewport = Rect::from_origin_size(Offset::ZERO, Size::new(400., 300.));
     for (disabled, expected_alpha) in [(false, 128), (true, 255), (false, 128)] {
         tree.set_debug_disable_opacity_layers(disabled);
-        let scene = tree.record_offset_layer_for_image(root, viewport, 1.).unwrap();
+        let scene = tree
+            .record_offset_layer_for_image(root, viewport, 1.)
+            .unwrap();
         let image = renderer.capture_layer_image(&scene).unwrap();
         for (x, y) in [(140, 40), (180, 80), (239, 139)] {
             assert_eq!(pixel(&image, x, y), [255, 0, 0, expected_alpha]);
@@ -279,4 +281,79 @@ fn debug_opacity_bypass_preserves_exact_coverage_and_translated_pixels() {
             assert_eq!(pixel(&image, x, y), [0; 4]);
         }
     }
+}
+
+#[test]
+fn synchronous_and_async_interior_captures_leave_the_parent_scene_renderable() {
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for interior layer readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+
+    let mut tree = LayerTree::new();
+    let parent = tree.create_transform(Transform::IDENTITY);
+    let child = tree.create_transform(Transform::translation(Offset::new(4., 3.)));
+    let interior = tree.create_transform(Transform::translation(Offset::new(2., 1.)));
+    let opacity = tree.create_opacity(0.5);
+    let picture = |tree: &mut LayerTree, width, height, color| {
+        let rect = Rect::from_origin_size(Offset::ZERO, Size::new(width, height));
+        let mut list = DisplayList::new();
+        list.push(PaintCommand::Rect { rect, color });
+        tree.create_picture(list, rect)
+    };
+    let blue = picture(&mut tree, 24., 20., Color::rgba(0, 0, 255, 255));
+    let red = picture(&mut tree, 5., 4., Color::rgba(255, 0, 0, 255));
+    tree.set_children(parent, vec![blue, child]);
+    tree.set_children(child, vec![interior]);
+    tree.set_children(interior, vec![opacity]);
+    tree.set_children(opacity, vec![red]);
+    tree.set_root(parent);
+
+    let bounds = |width, height| Rect::from_origin_size(Offset::ZERO, Size::new(width, height));
+    let record_parent = |tree: &mut LayerTree| {
+        tree.record_offset_layer_for_image(parent, bounds(24., 20.), 1.)
+            .unwrap()
+    };
+    let record_interior = |tree: &mut LayerTree| {
+        tree.record_offset_layer_for_image(interior, bounds(10., 10.), 1.)
+            .unwrap()
+    };
+    let first_parent = renderer
+        .capture_layer_image(&record_parent(&mut tree))
+        .unwrap();
+    assert_eq!(pixel(&first_parent, 0, 0), [0, 0, 255, 255]);
+    assert_eq!(pixel(&first_parent, 5, 4), [0, 0, 255, 255]);
+    assert_ne!(pixel(&first_parent, 6, 4), [0, 0, 255, 255]);
+    assert_eq!(pixel(&first_parent, 11, 4), [0, 0, 255, 255]);
+
+    let async_scene = record_interior(&mut tree);
+    let pending_interior = renderer.capture_layer_image_async(&async_scene);
+    let after_async_submission = renderer
+        .capture_layer_image(&record_parent(&mut tree))
+        .unwrap();
+    assert_eq!(after_async_submission.rgba8, first_parent.rgba8);
+    let from_async = pollster::block_on(pending_interior).unwrap();
+    let from_sync = renderer
+        .capture_layer_image(&record_interior(&mut tree))
+        .unwrap();
+    assert_eq!((from_async.width, from_async.height), (10, 10));
+    assert_eq!(pixel(&from_async, 0, 0), [255, 0, 0, 128]);
+    assert_eq!(pixel(&from_async, 4, 3), [255, 0, 0, 128]);
+    assert_eq!(pixel(&from_async, 5, 3), [0, 0, 0, 0]);
+    assert_eq!(from_sync.rgba8, from_async.rgba8);
+
+    let after_sync = renderer
+        .capture_layer_image(&record_parent(&mut tree))
+        .unwrap();
+    assert_eq!(after_sync.rgba8, first_parent.rgba8);
+    tree.update_opacity(opacity, 0.);
+    let parent_after_edit = renderer
+        .capture_layer_image(&record_parent(&mut tree))
+        .unwrap();
+    assert_eq!(pixel(&parent_after_edit, 6, 4), [0, 0, 255, 255]);
+    assert_eq!(pixel(&from_async, 0, 0), [255, 0, 0, 128]);
 }
