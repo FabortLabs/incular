@@ -5700,3 +5700,6 @@ packages/flutter/test/widgets/ticker_mode_test.dart	497	Deprecated TickerMode.ge
 packages/flutter/test/widgets/scrollbar_test.dart	906	Scrollbar thumb cannot be dragged into overscroll if the physics do not allow	paired-match	upstream-scrollbar-thumb-boundaries.md
 packages/flutter/test/widgets/scrollbar_test.dart	953	Scrollbar thumb cannot be dragged into overscroll if the platform does not allow it	paired-match	upstream-scrollbar-thumb-boundaries.md
 packages/flutter/test/widgets/scrollbar_test.dart	1026	Scrollbar thumb can be dragged into overscroll if the platform allows it	paired-match	upstream-scrollbar-thumb-boundaries.md
+packages/flutter/test/widgets/scrollbar_test.dart	1098	RawScrollbar doesn't show when scroll the inner scrollable widget	paired-match	upstream-raw-scrollbar-hit-depth.md
+packages/flutter/test/widgets/scrollbar_test.dart	1159	Scrollbar hit test area adjusts for PointerDeviceKind	paired-match	upstream-raw-scrollbar-hit-depth.md
+packages/flutter/test/widgets/scrollbar_test.dart	1238	hit test	paired-match	upstream-raw-scrollbar-hit-depth.md

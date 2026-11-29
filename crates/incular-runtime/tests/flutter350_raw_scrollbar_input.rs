@@ -499,3 +499,166 @@ fn android_and_ios_thumb_drags_can_bounce_and_shrink_the_thumb_until_release() {
         );
     }
 }
+
+#[test]
+fn only_the_inner_thumb_paints_when_the_inner_viewport_moves() {
+    use incular_widgets::{Column, SizedBox};
+
+    let inner = ScrollController::new();
+    let outer = ScrollController::new();
+    let inner_ink = Color::rgba(34, 34, 34, 34);
+    let outer_ink = Color::rgba(17, 17, 17, 17);
+    let bar = |controller: ScrollController, ink: Color| {
+        let mut bar = RawScrollbar::new(controller);
+        bar.set_style(RawScrollbarStyle {
+            thumb_color: ink,
+            ..RawScrollbarStyle::default()
+        });
+        bar
+    };
+    let inner_widget = bar(inner.clone(), inner_ink).with_child(
+        SizedBox::new().height(300.).child(
+            SingleChildScrollView::new(SizedBox::new().width(800.).height(1000.))
+                .controller(inner.clone()),
+        ),
+    );
+    let outer_widget = bar(outer.clone(), outer_ink).with_child(
+        SingleChildScrollView::new(
+            SizedBox::new()
+                .height(1000.)
+                .child(Column::new([inner_widget])),
+        )
+        .controller(outer.clone()),
+    );
+    let root = Directionality::new(
+        TextDirection::Ltr,
+        ScrollConfiguration::new(outer_widget).behavior(ScrollBehavior::new().scrollbars(false)),
+    );
+    let mut scene = Scene {
+        runtime: Runtime::new(root.into()).unwrap(),
+        controller: outer,
+        at: Instant::now(),
+    };
+    let before = scene.frame(0);
+    let ink = |list: &DisplayList| {
+        list.commands()
+            .iter()
+            .filter_map(|command| match command {
+                PaintCommand::Rect { color, .. } if color.red == 17 || color.red == 34 => {
+                    Some(*color)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(ink(&before).is_empty());
+    // Flutter's WidgetTester splits a 25 px drag at its 20 px drag slop.
+    // The two sampled moves occur in the same instant, without a fling.
+    for (phase, y) in [
+        (PointerPhase::Down, 150.),
+        (PointerPhase::Move, 130.),
+        (PointerPhase::Move, 125.),
+        (PointerPhase::Up, 125.),
+    ] {
+        scene.pointer(100, phase, PointerDeviceKind::Touch, 400., y);
+    }
+    scene.frame(100);
+    let visible = scene.frame(600);
+    assert_eq!(inner.offset(), 5.);
+    assert_eq!(scene.controller.offset(), 0.);
+    assert_eq!(ink(&visible), [inner_ink]);
+}
+
+#[test]
+fn touch_can_grab_the_padded_thumb_but_the_same_mouse_drag_cannot() {
+    let mut scene = Scene::new(4000., true);
+    assert_eq!(thumb(&scene.frame(300)), Some(rect(0., 90.)));
+    scene.pointer(310, PointerPhase::Down, PointerDeviceKind::Touch, 790., 45.);
+    scene.frame(580);
+    scene.pointer(600, PointerPhase::Move, PointerDeviceKind::Touch, 790., 55.);
+    assert_eq!(thumb(&scene.frame(620)), Some(rect(10., 90.)));
+    assert!(scene.controller.offset() > 0.);
+    scene.pointer(650, PointerPhase::Move, PointerDeviceKind::Touch, 790., 45.);
+    scene.pointer(675, PointerPhase::Up, PointerDeviceKind::Touch, 790., 45.);
+    assert_eq!(thumb(&scene.frame(690)), Some(rect(0., 90.)));
+    assert_eq!(scene.controller.offset(), 0.);
+
+    for (ms, phase, y) in [
+        (700, PointerPhase::Down, 45.),
+        (725, PointerPhase::Move, 55.),
+        (750, PointerPhase::Up, 55.),
+    ] {
+        let _ = scene.runtime.handle_input_at(
+            InputEvent::PointerWithMetadata {
+                pointer: 3,
+                device: 1,
+                phase,
+                position: Offset::new(790., y),
+                kind: PointerDeviceKind::Mouse,
+                buttons: if phase == PointerPhase::Up {
+                    0
+                } else {
+                    PRIMARY_POINTER_BUTTON
+                },
+                button: (phase != PointerPhase::Move).then_some(PRIMARY_POINTER_BUTTON),
+                sample: PointerSampleMetadata::default(),
+            },
+            scene.at + Duration::from_millis(ms),
+        );
+        scene.frame(ms);
+    }
+    assert_eq!(scene.controller.offset(), 0.);
+    assert_eq!(thumb(&scene.frame(800)), Some(rect(0., 90.)));
+}
+
+#[test]
+fn taps_on_the_explicit_track_or_thumb_do_not_reach_the_content() {
+    use incular_widgets::{ColoredBox, GestureDetector, SizedBox};
+    use std::{cell::Cell, rc::Rc};
+
+    let controller = ScrollController::new();
+    let taps = Rc::new(Cell::new(0));
+    let view = SingleChildScrollView::new(
+        GestureDetector::new(
+            SizedBox::new()
+                .width(4000.)
+                .height(4000.)
+                .child(ColoredBox::empty(Color::TRANSPARENT)),
+        )
+        .on_tap({
+            let taps = taps.clone();
+            move || taps.set(taps.get() + 1)
+        }),
+    )
+    .controller(controller.clone());
+    let bar = RawScrollbar::new(controller.clone())
+        .thumb_visibility(true)
+        .track_visibility(true);
+    let mut scene = Scene {
+        runtime: Runtime::new(Directionality::new(TextDirection::Ltr, bar.with_child(view)).into())
+            .unwrap(),
+        controller,
+        at: Instant::now(),
+    };
+    scene.frame(0);
+    assert!(thumb(&scene.frame(300)).is_some());
+    let tap = |scene: &mut Scene, time, x, y| {
+        scene.pointer(time, PointerPhase::Down, PointerDeviceKind::Touch, x, y);
+        scene.pointer(time + 10, PointerPhase::Up, PointerDeviceKind::Touch, x, y);
+        scene.frame(time + 10);
+        scene.frame(time + 130);
+    };
+    tap(&mut scene, 310, 795., 550.);
+    assert_eq!(taps.get(), 0);
+    assert!(scene.controller.offset() > 0.);
+    tap(&mut scene, 450, 795., 10.);
+    assert_eq!(taps.get(), 0);
+
+    scene.controller.jump_to(0.);
+    assert_eq!(thumb(&scene.frame(590)), Some(rect(0., 90.)));
+    tap(&mut scene, 610, 795., 10.);
+    assert_eq!(taps.get(), 0);
+    assert_eq!(scene.controller.offset(), 0.);
+    tap(&mut scene, 750, 400., 300.);
+    assert_eq!(taps.get(), 1);
+}
