@@ -813,3 +813,126 @@ fn removing_an_always_visible_scrollbar_during_layout_skips_its_position_check()
     assert!(controller.has_clients());
     assert!(controller.jump_to(100.));
 }
+
+#[test]
+fn resizing_to_an_exact_fit_removes_scrollbar_ink_and_releases_input() {
+    use incular_widgets::{ColoredBox, GestureDetector, SizedBox};
+    use std::{cell::Cell, rc::Rc};
+
+    let controller = ScrollController::new();
+    let taps = Rc::new(Cell::new(0));
+    let build = |height, always_visible| {
+        let content = SizedBox::new()
+            .width(800.)
+            .height(height)
+            .child(ColoredBox::empty(Color::BLACK));
+        let detector = GestureDetector::new(content).on_tap({
+            let taps = taps.clone();
+            move || taps.set(taps.get() + 1)
+        });
+        let view = SingleChildScrollView::new(detector).controller(controller.clone());
+        RawScrollbar::new(controller.clone())
+            .thumb_visibility(always_visible)
+            .with_child(view)
+    };
+    let mut scene = Scene {
+        runtime: Runtime::new(build(700., true)).unwrap(),
+        controller: controller.clone(),
+        at: Instant::now(),
+    };
+    let root = scene.runtime.tree().root().unwrap();
+    scene.frame(0);
+    assert!(thumb(&scene.frame(300)).is_some());
+    assert_eq!(controller.max_offset(), 100.);
+
+    scene.runtime.schedule_update(root, build(600., true)).unwrap();
+    assert_eq!(thumb(&scene.frame(301)), None);
+    assert_eq!((controller.min_offset(), controller.max_offset()), (0., 0.));
+    scene.touch(310, PointerPhase::Down, 5.);
+    scene.touch(320, PointerPhase::Move, 10.);
+    scene.touch(330, PointerPhase::Up, 10.);
+    assert_eq!(thumb(&scene.frame(350)), None);
+    assert_eq!(controller.offset(), 0.);
+    assert_eq!(taps.get(), 1, "the now-empty edge no longer captures input");
+
+    scene.runtime.schedule_update(root, build(600., false)).unwrap();
+    assert_eq!(thumb(&scene.frame(355)), None);
+    scene.touch(360, PointerPhase::Down, 5.);
+    scene.touch(370, PointerPhase::Up, 5.);
+    scene.frame(380);
+    assert_eq!(taps.get(), 2);
+}
+
+#[test]
+fn enabling_an_interactive_thumb_and_replacing_its_controller_in_one_frame_is_valid() {
+    use incular_widgets::{Column, Expanded, GestureDetector};
+    use std::{cell::Cell, rc::Rc};
+
+    let inactive = ScrollController::new();
+    let active = ScrollController::new();
+    let revision = Rc::new(Cell::new(0));
+    let root = Widget::stateful_builder(revision.clone(), {
+        let (inactive, active) = (inactive.clone(), active.clone());
+        move |_| {
+            let enabled = revision.get() != 0;
+            let controller = if enabled { &active } else { &inactive };
+            let button = GestureDetector::new(Widget::box_(Size::new(200., 40.), Color::BLACK))
+                .on_tap({
+                    let revision = revision.clone();
+                    move || revision.set(1)
+                });
+            let view = SingleChildScrollView::new(Widget::box_(Size::new(100., 2000.), Color::WHITE))
+                .controller(controller.clone());
+            let mut bar = RawScrollbar::new(controller.clone());
+            bar.set_style(RawScrollbarStyle {
+                interactive: enabled,
+                thumb_visibility: Some(enabled),
+                ..Default::default()
+            });
+            let children = [button.into(), Widget::from(Expanded::new(bar.with_child(view)))];
+            Directionality::new(TextDirection::Ltr, Column::new(children)).into()
+        }
+    });
+    let mut scene = Scene {
+        runtime: Runtime::new(root).unwrap(),
+        controller: active.clone(),
+        at: Instant::now(),
+    };
+    assert_eq!(thumb(&scene.frame(0)), None);
+    assert!(inactive.has_clients());
+    assert!(!active.has_clients());
+    scene.pointer(10, PointerPhase::Down, PointerDeviceKind::Touch, 400., 20.);
+    scene.pointer(20, PointerPhase::Up, PointerDeviceKind::Touch, 400., 20.);
+    scene.frame(20);
+    assert!(thumb(&scene.frame(320)).is_some());
+    assert!(!inactive.has_clients());
+    assert!(active.has_clients());
+    assert_eq!(active.offset(), 0.);
+
+    // A complete 100 px viewport drag, split at the reference test slop.
+    for (phase, y) in [
+        (PointerPhase::Down, 320.),
+        (PointerPhase::Move, 300.),
+        (PointerPhase::Move, 220.),
+        (PointerPhase::Up, 220.),
+    ] {
+        scene.pointer(330, phase, PointerDeviceKind::Touch, 400., y);
+    }
+    scene.frame(330);
+    assert!(active.offset() > 0.);
+    assert_eq!(inactive.offset(), 0.);
+}
+
+#[test]
+fn even_a_subpixel_scroll_range_remains_interactive() {
+    let mut scene = Scene::new(600.125, true);
+    let bar = thumb(&scene.frame(300)).expect("a positive extent paints a scrollbar");
+    assert!(bar.size.height < 600.);
+    assert_eq!(scene.controller.max_offset(), 0.125);
+    scene.touch(310, PointerPhase::Down, 150.);
+    assert!(scene.controller.current_activity_id().is_some());
+    scene.touch(320, PointerPhase::Move, 150.25);
+    assert_eq!(scene.controller.offset(), 0.125);
+    scene.touch(330, PointerPhase::Up, 150.25);
+    assert!(scene.controller.current_activity_id().is_none());
+}

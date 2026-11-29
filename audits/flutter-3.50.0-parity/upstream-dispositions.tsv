@@ -5706,3 +5706,7 @@ packages/flutter/test/widgets/scrollbar_test.dart	1238	hit test	paired-match	ups
 packages/flutter/test/widgets/scrollbar_test.dart	1287	RawScrollbar.thumbVisibility asserts that a ScrollPosition is attached	paired-match	upstream-raw-scrollbar-attachment.md
 packages/flutter/test/widgets/scrollbar_test.dart	1324	RawScrollbar.thumbVisibility asserts that a ScrollPosition is attached	paired-match	upstream-raw-scrollbar-attachment.md
 packages/flutter/test/widgets/scrollbar_test.dart	2564	Skip the ScrollPosition check if the bar was unmounted	paired-match	upstream-raw-scrollbar-attachment.md
+packages/flutter/test/widgets/scrollbar_test.dart	2134	Do not crash when resize from scrollable to non-scrollable.	paired-match	upstream-raw-scrollbar-live-positions.md
+packages/flutter/test/widgets/scrollbar_test.dart	3467	Scrollbar gestures disabled when maxScrollExtent == minScrollExtent	paired-match	upstream-raw-scrollbar-live-positions.md
+packages/flutter/test/widgets/scrollbar_test.dart	3506	Scrollbar gestures enabled when maxScrollExtent > minScrollExtent by any amount	paired-match	upstream-raw-scrollbar-live-positions.md
+packages/flutter/test/widgets/scrollbar_test.dart	3690	RawScrollbar does not assert when dynamically assigning controller with thumbVisibility true	paired-match	upstream-raw-scrollbar-live-positions.md
