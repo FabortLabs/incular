@@ -25,7 +25,8 @@ renderer-independent boundary for persisted declarative state. The runtime owns
 the scope hierarchy, duplicate-ID checks, snapshot format, diagnostics, and
 asynchronous storage. Lower-level crates can read, replace, or remove raw
 `serde_json::Value` values through a supplied scope without depending on the
-runtime or serializing framework objects.
+runtime or serializing framework objects. `take_json` removes and returns
+the previous value, preserving stored JSON nulls separately from absence.
 
 A key is one stable path segment. Paths remain structured key vectors, so
 arbitrary key text is never ambiguously concatenated into a storage path.

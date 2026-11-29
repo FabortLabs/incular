@@ -687,19 +687,15 @@ impl RestorationManager {
         self.mark_dirty();
     }
 
-    pub(crate) fn remove(&self, path: &[RestorationKey]) -> bool {
+    pub(crate) fn take(&self, path: &[RestorationKey]) -> Option<Value> {
         let encoded = encode_path(path);
         let mut state = self.inner.state.borrow_mut();
-        let removed = state.snapshot.state.remove(&encoded).is_some();
-        if removed {
-            uncount_scope(&mut state.scope_counts, &encoded);
-            refresh_counts(&mut state);
-        }
+        let removed = state.snapshot.state.remove(&encoded)?;
+        uncount_scope(&mut state.scope_counts, &encoded);
+        refresh_counts(&mut state);
         drop(state);
-        if removed {
-            self.mark_dirty();
-        }
-        removed
+        self.mark_dirty();
+        Some(removed)
     }
 
     pub(crate) fn remove_scope(&self, path: &[RestorationKey]) -> usize {
@@ -1358,7 +1354,11 @@ impl RestorationBackend for RestorationManager {
     }
 
     fn remove_value(&self, path: &[RestorationKey]) {
-        let _ = self.remove(path);
+        let _ = self.take(path);
+    }
+
+    fn take_value(&self, path: &[RestorationKey]) -> Option<Value> {
+        self.take(path)
     }
 
     fn note_restoration_outcome(&self, restored: u64, invalid: u64) {

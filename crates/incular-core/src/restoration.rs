@@ -112,6 +112,14 @@ pub trait RestorationBackend {
     /// Removes a value at the fully-qualified path.
     fn remove_value(&self, path: &[RestorationKey]);
 
+    /// Removes a value and returns the previous contents, if present.
+    /// Backends with transactional storage can override this default.
+    fn take_value(&self, path: &[RestorationKey]) -> Option<Value> {
+        let value = self.read_value(path)?;
+        self.remove_value(path);
+        Some(value)
+    }
+
     /// Records restoration recovery outcomes observed outside the runtime
     /// (scroll offsets, type-incompatible values). The default implementation
     /// ignores them so test backends stay trivial; the runtime counts
@@ -217,6 +225,13 @@ impl RestorationScope {
     /// Removes the JSON value stored under a stable value key.
     pub fn remove(&self, key: &RestorationKey) {
         self.backend.remove_value(&self.value_path(key));
+    }
+
+    /// Removes and returns the JSON value stored under this key.
+    /// An explicit null is returned as `Some(Value::Null)`; an absent
+    /// key returns `None` and leaves the snapshot unchanged.
+    pub fn take_json(&self, key: &RestorationKey) -> Option<Value> {
+        self.backend.take_value(&self.value_path(key))
     }
 
     /// Forwards a recovery outcome to the backend. Scroll restoration and

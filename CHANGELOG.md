@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- `RestorationScope::take_json` returns the removed value, distinguishing a
+  stored JSON null from a missing key.
+
 - Mounted actions can opt into ancestor overrides and explicitly delegate to
   the overridden action. The same override order applies to shortcuts.
 - Generic Flutter text-input clients can receive host lifecycle and editing

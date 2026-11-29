@@ -21,6 +21,10 @@ corrupt, or incompatible snapshots fall back to defaults and count as stale.
 
 One [`RestorationKey`](/docs/api/application/restoration) is one path segment (`/` is content, not a separator).
 
+Use `RestorationScope::take_json(&key)` to remove a value and retrieve what was
+stored. An absent key returns `None` without scheduling a save. A stored JSON
+null returns `Some(Value::Null)`.
+
 A restorable counter — close and relaunch to see the value survive. Copy,
 paste, and run:
 

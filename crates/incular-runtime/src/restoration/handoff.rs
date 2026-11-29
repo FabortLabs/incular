@@ -189,15 +189,16 @@ impl RestorationBackend for HandoffStorage {
     }
 
     fn remove_value(&self, path: &[RestorationKey]) {
+        let _ = self.take_value(path);
+    }
+
+    fn take_value(&self, path: &[RestorationKey]) -> Option<Value> {
         let manager = match &mut *self.0.borrow_mut() {
-            Storage::Pending(values) => {
-                values.remove(&encode_path(path));
-                return;
-            }
-            Storage::Abandoned => return,
+            Storage::Pending(values) => return values.remove(&encode_path(path)),
+            Storage::Abandoned => return None,
             Storage::Live(manager) => manager.clone(),
         };
-        manager.remove(path);
+        manager.take(path)
     }
 
     fn note_restoration_outcome(&self, restored: u64, invalid: u64) {

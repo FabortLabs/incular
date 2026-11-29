@@ -364,3 +364,70 @@ fn the_shared_restoration_manager_reports_one_owned_lifetime() {
     assert_eq!(events[0].id, events[1].id);
     assert!(events.iter().all(|event| event.library == "services"));
 }
+
+#[test]
+fn child_values_return_removed_data_and_serialize_null_without_affecting_the_root() {
+    let mut fixture = Fixture::new();
+    fixture.frame();
+    let child = fixture.root.child(key("child1"));
+    let foo = key("foo");
+    let value3 = key("value3");
+    let value4 = key("value4");
+    let serialize = |fixture: &mut Fixture| {
+        assert!(fixture.app.flush_restoration());
+        fixture.frame();
+        fixture.drain_save();
+    };
+
+    assert_eq!(child.path().last(), Some(&key("child1")));
+    assert_eq!(child.get_json(&foo), Some(json!(22)));
+    assert_eq!(child.get_json(&key("bar")), None);
+    assert_eq!(fixture.root.get_json(&foo), None);
+    let baseline = fixture.handle.diagnostics();
+    assert_eq!(baseline.dirty_generation, baseline.persisted_generation);
+
+    child.set_json(&foo, json!(44));
+    assert_eq!(child.get_json(&foo), Some(json!(44)));
+    assert!(fixture.handle.diagnostics().dirty_generation > baseline.dirty_generation);
+    serialize(&mut fixture);
+    assert_eq!(
+        fixture.saved_state("application/child1/foo"),
+        Some(json!(44))
+    );
+
+    child.set_json(&value3, json!(true));
+    assert_eq!(child.get_json(&value3), Some(json!(true)));
+    serialize(&mut fixture);
+    assert_eq!(
+        fixture.saved_state("application/child1/value3"),
+        Some(json!(true))
+    );
+
+    assert_eq!(child.take_json(&foo), Some(json!(44)));
+    assert_eq!(child.get_json(&foo), None);
+    serialize(&mut fixture);
+    assert_eq!(fixture.saved_state("application/child1/foo"), None);
+    let before_missing = fixture.handle.diagnostics().save_requests;
+    assert_eq!(child.take_json(&value4), None);
+    assert_eq!(fixture.handle.diagnostics().save_requests, before_missing);
+
+    child.set_json(&value4, Value::Null);
+    assert_eq!(child.get_json(&value4), Some(Value::Null));
+    serialize(&mut fixture);
+    assert_eq!(
+        fixture.saved_state("application/child1/value4"),
+        Some(Value::Null)
+    );
+    assert_eq!(fixture.saved_state("application/value4"), None);
+
+    let mut reopened = Fixture::open(fixture.store.clone());
+    let restored = reopened.root.child(key("child1"));
+    assert_eq!(restored.take_json(&value4), Some(Value::Null));
+    assert_eq!(restored.take_json(&value4), None);
+    serialize(&mut reopened);
+    assert_eq!(reopened.saved_state("application/child1/value4"), None);
+    assert_eq!(
+        reopened.saved_state("application/child1/value3"),
+        Some(json!(true))
+    );
+}

@@ -85,6 +85,10 @@ fn second_scope_claim_can_be_made_before_previous_owner_releases_in_same_turn() 
     let mut second = handle.prepare_scope_handoff(&first_scope).unwrap();
     assert_eq!(second.scope().get_json(&key("foo")), None);
     second.scope().set_json(&key("bar"), json!(55));
+    let scratch = key("discard before handoff");
+    second.scope().set_json(&scratch, Value::Null);
+    assert_eq!(second.scope().take_json(&scratch), Some(Value::Null));
+    assert_eq!(second.scope().take_json(&scratch), None);
     assert_eq!(first_scope.get_json(&key("bar")), None);
     assert_eq!(handle.diagnostics().save_requests, before);
     assert_eq!(

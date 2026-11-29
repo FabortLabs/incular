@@ -44,3 +44,20 @@ disk. They remain partial because Incular keeps an empty `state` map
 in its versioned wire format and applications release descendant
 leases explicitly rather than through Dart bucket-object lifetime.
 Three original Flutter and 14 focused native tests passed.
+
+## Child scope values and removal
+
+Pinned `restoration_bucket_test.dart:65` and its root control :13
+passed. An Incular child scope now returns the previous JSON value
+when taking a key. The runtime test reads an existing child value,
+overwrites it, adds a boolean, takes the old value, and checks each
+actual save. Taking a missing key leaves the save counter unchanged.
+An explicit null survives restart and is still returned separately
+from absence. The equivalent staged handoff operation does not dirty
+the persisted store before the new scope is committed.
+
+This is still partial for :65: the application store uses a namespaced
+JSON document rather than Flutter's engine bucket map, and the child
+does not have Flutter's arbitrary debug-owner object. Sixteen focused
+runtime checks and the default core backend control passed. The
+existing unregistered-restorable regression is tracked separately.

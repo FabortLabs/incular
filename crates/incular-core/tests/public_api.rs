@@ -185,6 +185,20 @@ fn keys_validate_and_deserialize_through_the_same_rules() {
 }
 
 #[test]
+fn default_restoration_backend_can_take_null_without_confusing_it_with_absence() {
+    let backend = Rc::new(MemoryBackend::default());
+    let root = RestorationScope::root(backend);
+    let child = root.child(key("child"));
+    let value = key("value");
+
+    root.set_json(&value, json!(7));
+    child.set_json(&value, Value::Null);
+    assert_eq!(child.take_json(&value), Some(Value::Null));
+    assert_eq!(child.take_json(&value), None);
+    assert_eq!(root.get_json(&value), Some(json!(7)));
+}
+
+#[test]
 fn scopes_can_remove_an_opt_in_value() {
     let backend = Rc::new(MemoryBackend::default());
     let scope = RestorationScope::new(backend, [key("application")]);
