@@ -65,3 +65,19 @@ and 43 sheet controls passed.
 The exact upstream :1872 minimum-notification fixture passed on Flutter,
 but native bubbling at that observation point remains open. The paired
 count for this batch includes only :602.
+
+## Reconfiguring an attached sheet
+
+All six pinned variants of :632 passed. The native reproduction follows
+the same retained state through updated initial sizing (0.50 → 0.60),
+a capped user drag to 0.90, a tighter maximum of 0.80 that retains
+user ownership, and a subsequent drag to 0.60. Before the fix, enabling
+snap left this last 0.60 unchanged. After the fix, a post-layout
+callback uses the new geometry and moves it to 0.50; replacing the snap
+points moves it back to 0.60 on the frame clock. Both transitions are
+checked against the actual viewport and controller measurements.
+
+The callback coalesces configuration updates, targets only a still-live
+attached list, and only schedules movement after a user drag. Ownership
+tokens stop stale callbacks on later gestures or programmatic takeover.
+Ten focused runtime and 43 widget checks passed.

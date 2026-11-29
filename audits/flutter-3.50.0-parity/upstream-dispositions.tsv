@@ -5814,3 +5814,4 @@ packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1018	Can anim
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1263	Can get size and pixels	paired-match	upstream-draggable-sheet.md#programmatic-extent
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1548	DraggableScrollableSheet should not reset programmatic drag on rebuild	paired-match	upstream-draggable-sheet.md#programmatic-extent
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	602	Min and max are implicitly added to snapSizes	paired-match	upstream-draggable-sheet.md#touch-release-snapping
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	632	Changes to widget parameters are propagated	paired-match	upstream-draggable-sheet.md#reconfiguring-an-attached-sheet

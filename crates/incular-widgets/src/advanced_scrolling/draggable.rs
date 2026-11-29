@@ -11,7 +11,7 @@ use std::{
     collections::VecDeque,
     fmt,
     rc::{Rc, Weak},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use incular_animation::Curve;
@@ -888,8 +888,14 @@ impl<T> DraggableSheetConfig<T> {
         }
         mounted.extent.has_dragged = has_dragged;
         mounted.extent.has_changed = has_changed;
+        let resnap =
+            self.snap.enabled && (!mounted.snap.enabled || mounted.snap.sizes != self.snap.sizes);
         if mounted.snap != self.snap {
             mounted.snap = self.snap.clone();
+        }
+        drop(mounted);
+        if resnap {
+            state.queue_resnap();
         }
         Ok(())
     }
@@ -919,6 +925,7 @@ struct SheetState {
     extent_subscription: Option<incular_scroll::ScrollNotificationSubscription>,
     /// Physics of the running extent ballistic, for the handoff to the list.
     ballistic_physics: ScrollPhysics,
+    resnap_queued: bool,
     /// Set while the extent position is moved to follow the sheet.
     syncing_extent: bool,
     /// Set when a committed size has not been laid out yet.
@@ -980,6 +987,7 @@ impl DraggableScrollableState {
             extent_controller: ScrollController::new(),
             extent_subscription: None,
             ballistic_physics: ScrollPhysics::clamping(),
+            resnap_queued: false,
             syncing_extent: false,
             layout_dirty: false,
         }));
@@ -1075,6 +1083,55 @@ impl DraggableScrollableState {
         let generation = state.next_activity;
         state.activity = Some(SheetActivity { generation });
         generation
+    }
+
+    fn queue_resnap(&self) {
+        {
+            let mut state = self.state.borrow_mut();
+            if state.resnap_queued {
+                return;
+            }
+            state.resnap_queued = true;
+        }
+        let sheet = Rc::downgrade(&self.state);
+        incular_animation::add_post_frame_callback(move |_| {
+            let Some(sheet) = sheet.upgrade() else { return };
+            let state = DraggableScrollableState { state: sheet };
+            let (extent, motion) = {
+                let mut mounted = state.state.borrow_mut();
+                mounted.resnap_queued = false;
+                let extent = mounted.extent;
+                if !mounted.snap.enabled
+                    || !mounted.inner_controller.has_clients()
+                    || !extent.available_pixels.is_finite()
+                    || extent.available_pixels <= 0.
+                {
+                    return;
+                }
+                let tolerance = mounted.inner_controller.attached_physics().tolerance();
+                let Some(motion) = release_snap(extent, &mounted.snap, 0., tolerance) else {
+                    return;
+                };
+                mounted.extent_controller.abort_activity();
+                (extent, motion)
+            };
+            let generation = state.start_activity();
+            // Use the current geometry after layout. The next frame provides
+            // the new ticker's starting timestamp, not the previous layout.
+            tick_resnap(
+                DraggableSizeAnimation {
+                    state: Rc::downgrade(&state.state),
+                    from: extent.current_size,
+                    target: motion.target,
+                    duration: Duration::from_secs_f32(motion.seconds),
+                    elapsed: Duration::ZERO,
+                    generation,
+                    outcome: None,
+                    curve: Some(Curve::Linear),
+                },
+                None,
+            );
+        });
     }
 
     fn mark_programmatic_change(&self) {
@@ -1394,12 +1451,28 @@ fn install_sheet_drive(state: &Rc<RefCell<SheetState>>) {
     state.borrow_mut().extent_subscription = Some(subscription);
 }
 
+fn tick_resnap(mut animation: DraggableSizeAnimation, previous: Option<Instant>) {
+    incular_animation::schedule_frame_callback(move |now| {
+        let delta = previous.map_or(Duration::ZERO, |previous| {
+            now.saturating_duration_since(previous)
+        });
+        if animation.tick(delta) == DraggableAnimationStep::Active {
+            tick_resnap(animation, Some(now));
+        }
+    });
+}
+
+struct SnapMotion {
+    target: f32,
+    seconds: f32,
+}
+
 fn release_snap(
     extent: DraggableSheetExtent,
     snap: &DraggableSnap,
     velocity: f32,
     tolerance: incular_scroll::ScrollTolerance,
-) -> Option<(f32, f32)> {
+) -> Option<SnapMotion> {
     if velocity == 0. && !extent.has_dragged {
         return None;
     }
@@ -1429,7 +1502,7 @@ fn release_snap(
     };
     let target_pixels = extent.size_to_pixels(target);
     let distance = (target_pixels - extent.current_pixels()).abs();
-    if distance == 0. || (velocity == 0. && distance <= tolerance.distance) {
+    if velocity == 0. && distance <= tolerance.distance {
         return None;
     }
     let millis = snap.animation_duration.as_millis();
@@ -1439,7 +1512,10 @@ fn release_snap(
         // A slow released drag still snaps at least 1,600 logical px/s.
         distance / velocity.abs().max(1_600.)
     };
-    Some((target_pixels, duration))
+    Some(SnapMotion {
+        target,
+        seconds: duration,
+    })
 }
 
 impl incular_scroll::ScrollDriveDelegate for SheetDrive {
@@ -1531,13 +1607,19 @@ impl incular_scroll::ScrollDriveDelegate for SheetDrive {
         let _ = extent_controller.update_extents(range + 1., 1.);
         extent_controller.jump_to(position);
         sheet.borrow_mut().syncing_extent = false;
-        if let Some((target, duration)) = snap {
+        if let Some(motion) = snap {
+            let target = extent.size_to_pixels(motion.target) - min_pixels;
+            if target == position {
+                // A fling that ends exactly on an intermediate snap point
+                // must not start scrolling the inner list instead.
+                return Some(Vec::new());
+            }
             return Some(vec![(
                 extent_controller,
                 incular_scroll::FlingSimulation::curved(
                     position,
-                    target - min_pixels,
-                    duration,
+                    target,
+                    motion.seconds,
                     Curve::Linear,
                 ),
             )]);

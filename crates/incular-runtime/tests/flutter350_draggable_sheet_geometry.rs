@@ -391,3 +391,83 @@ fn releasing_between_snap_points_reaches_both_implied_extent_limits() {
         assert_eq!(bounds(&runtime, LIST), expected(450., 150.));
     }
 }
+
+#[test]
+fn changing_sheet_parameters_updates_geometry_and_resnaps_after_user_motion() {
+    use TargetPlatform::{Android, Fuchsia, Ios, Linux, MacOs, Windows};
+    for platform in [Android, Fuchsia, Ios, Linux, MacOs, Windows] {
+        let controller = DraggableScrollableController::new();
+        let scene = |initial, maximum, snap| {
+            let mut configured =
+                sheet(0.25, maximum, initial, false, None).with_controller(controller.clone());
+            if let Some(point) = snap {
+                configured = configured.snap([point], Duration::ZERO);
+            }
+            ScrollConfiguration::new(with_direction(configured))
+                .behavior(ScrollBehavior::new().platform(platform))
+                .into()
+        };
+        let mut runtime = Runtime::new(scene(0.5, 1., None)).unwrap();
+        let t = Instant::now();
+        let ms = Duration::from_millis;
+        frame(&mut runtime, t);
+        let root = runtime.tree().root().unwrap();
+        let check = |runtime: &Runtime, fraction: f32| {
+            let height = fraction * VIEW.height;
+            let actual = bounds(runtime, LIST);
+            assert!(
+                (actual.size.height - height).abs() < 0.001,
+                "{platform:?}: {actual:?}, expected {fraction}"
+            );
+            assert!((actual.origin.y - (VIEW.height - height)).abs() < 0.001);
+            assert!((controller.size().unwrap() - fraction).abs() < 0.00001);
+        };
+        check(&runtime, 0.5);
+        runtime.schedule_update(root, scene(0.6, 1., None)).unwrap();
+        frame(&mut runtime, t + ms(16));
+        check(&runtime, 0.6);
+        runtime
+            .schedule_update(root, scene(0.6, 0.9, None))
+            .unwrap();
+        frame(&mut runtime, t + ms(32));
+        check(&runtime, 0.6);
+
+        let row = bounds(&runtime, Key::Value(FIRST_ROW + 1));
+        drag(
+            &mut runtime,
+            t + ms(42),
+            Offset::new(20., row.origin.y + 12.5),
+            -360.,
+        );
+        check(&runtime, 0.9);
+        runtime
+            .schedule_update(root, scene(0.7, 0.8, None))
+            .unwrap();
+        frame(&mut runtime, t + ms(1_064));
+        check(&runtime, 0.8);
+
+        let row = bounds(&runtime, Key::Value(FIRST_ROW + 1));
+        drag(
+            &mut runtime,
+            t + ms(1_074),
+            Offset::new(20., row.origin.y + 12.5),
+            120.,
+        );
+        check(&runtime, 0.6);
+        runtime
+            .schedule_update(root, scene(0.5, 0.8, Some(0.5)))
+            .unwrap();
+        for tick in [2_096, 2_112, 2_176, 2_400] {
+            frame(&mut runtime, t + ms(tick));
+        }
+        check(&runtime, 0.5);
+
+        runtime
+            .schedule_update(root, scene(0.5, 0.8, Some(0.6)))
+            .unwrap();
+        for tick in [2_416, 2_432, 2_496, 2_720] {
+            frame(&mut runtime, t + ms(tick));
+        }
+        check(&runtime, 0.6);
+    }
+}
