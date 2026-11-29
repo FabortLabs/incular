@@ -83,11 +83,21 @@ pub struct PlatformViewFocusError {
     pub error: crate::PlatformOperationError,
 }
 
+/// A native host rejected creation before installing a view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlatformViewCreationError {
+    pub id: PlatformViewId,
+    pub error: crate::PlatformOperationError,
+}
+
 /// Events reported by a host that embeds native platform views.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlatformViewHostEvent {
     /// The host finished creating this previously requested view.
     Created(PlatformViewId),
+    /// The requested view was not installed. The host owns any cleanup
+    /// of native resources it provisionally allocated for this request.
+    CreationFailed(PlatformViewCreationError),
     /// The native view took input focus (`flutter/platform_views.viewFocused`).
     Focused(PlatformViewId),
     /// A host replied with an error to ClearFocus or SetTextInputClient.
@@ -103,6 +113,7 @@ impl PlatformViewHostEvent {
     pub const fn id(&self) -> PlatformViewId {
         match self {
             Self::Created(id) | Self::Focused(id) | Self::FocusFailed { id, .. } => *id,
+            Self::CreationFailed(report) => report.id,
         }
     }
 }

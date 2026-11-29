@@ -1,0 +1,38 @@
+# Embedded view creation failure at the host boundary
+
+The retained runtime previously had a successful `Created` completion only.
+On rejection it could not report why the controller never became ready, and
+continued queuing placements and accepting late focus events for that ID.
+
+The native view bridge now accepts a terminal `CreationFailed` completion,
+with the affected ID and original `PlatformOperationError`. The application
+can observe the error through the runtime or read it from the controller.
+Only a previously issued, pending request can fail. A duplicate or
+contradictory late completion cannot change either the failed controller
+or a sibling that already succeeded. No later placement, pointer, focus or
+dispose command is emitted for a view the host never installed. A host
+sending this completion owns cleanup of any resources it allocated while
+trying to create the view.
+
+The mounted native regression sends two actual create commands through a
+fixture host, including exact type, size, direction and creation payload.
+It rejects the unknown factory and accepts the registered sibling. It
+checks the exact error, callback order, late and duplicate callbacks, focus
+on the valid sibling, and subsequent layout and cleanup. All 49 focused
+platform-view runtime and hit-path tests passed. This is host-boundary
+evidence, not an Android or UIKit native compositor run.
+
+## Pinned original cases
+
+All five selected originals in `services/platform_views_test.dart` passed.
+The iOS unknown-type case (:594) pairs at the host boundary: a creation
+request that names an unregistered factory returns a platform error and
+does not create a view. The Android case (:20) also verifies a valid
+creation with the **same explicit ID** after registering the factory;
+Incular's process-unique controller IDs do not expose that retry, so it
+is partial. The Android and iOS duplicate-ID originals (:208, :625)
+remain unpaired. Ignoring a stale acknowledgement is not the same as
+testing the host-side rejection of a second Create with the same ID.
+The iOS double-dispose case (:662) is also unpaired: Flutter sends a
+second request that the fake host rejects; the portable Incular
+controller intentionally avoids that redundant disposal.

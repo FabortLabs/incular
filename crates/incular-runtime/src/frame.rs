@@ -33,10 +33,11 @@ use incular_core::{
 use incular_platform::{
     BackGestureEvent, Clipboard, ClipboardCapabilities, ClipboardError, ClipboardWriteReport,
     DataTransfer, ExternalDragEvent, ExternalDragResponse, HoverDeviceChange, HoverDeviceEvent,
-    KeyboardInputSource, MemoryClipboard, PlatformEvent, PlatformLifecycle, PlatformViewCommand, PlatformViewFocusError, PlatformViewHostEvent, PlatformViewId,
-    SystemUiOverlayStyle, TextInputAction, TextInputClientId, TextInputCommand,
-    TextInputConfiguration, TextInputState, TextInputType, TransferReadRequest, UndoDirection,
-    UndoManagerCommand, WindowId, WindowMetrics, WindowOperation, WindowOptions,
+    KeyboardInputSource, MemoryClipboard, PlatformEvent, PlatformLifecycle, PlatformViewCommand,
+    PlatformViewCreationError, PlatformViewFocusError, PlatformViewHostEvent, PlatformViewId,
+    SystemUiOverlayStyle, TextInputAction, TextInputClientId, TextInputCommand, TextInputConfiguration,
+    TextInputState, TextInputType, TransferReadRequest, UndoDirection, UndoManagerCommand, WindowId,
+    WindowMetrics, WindowOperation, WindowOptions,
 };
 use incular_rendering::DisplayList;
 use incular_semantics::{SemanticAction, SemanticNodeId};
@@ -428,6 +429,7 @@ pub struct Runtime {
     pub(crate) platform_views: std::collections::BTreeMap<PlatformViewId, PlatformViewRecord>,
     pub(crate) platform_view_commands: VecDeque<PlatformViewCommand>,
     platform_view_focus_error_observers: Vec<Rc<dyn Fn(&PlatformViewFocusError)>>,
+    platform_view_creation_error_observers: Vec<Rc<dyn Fn(&PlatformViewCreationError)>>,
     text_input_client: Option<MountedTextInputConnection>,
     last_text_input_client: Option<MountedTextInputConnection>,
     next_text_input_client: u64,
@@ -752,6 +754,7 @@ impl Runtime {
             platform_views: std::collections::BTreeMap::new(),
             platform_view_commands: VecDeque::new(),
             platform_view_focus_error_observers: Vec::new(),
+            platform_view_creation_error_observers: Vec::new(),
             text_input_client: None,
             last_text_input_client: None,
             next_text_input_client: 1,
@@ -1514,6 +1517,15 @@ impl Runtime {
         observer: impl Fn(&incular_widgets::TextEditingCallbackError) + 'static,
     ) {
         self.editing_error_observers.push(Rc::new(observer));
+    }
+
+    /// Observes a native host's terminal creation failure for an embedded view.
+    pub fn observe_platform_view_creation_error(
+        &mut self,
+        observer: impl Fn(&PlatformViewCreationError) + 'static,
+    ) {
+        self.platform_view_creation_error_observers
+            .push(Rc::new(observer));
     }
 
     /// Observes failures from a native embedded view's focus or text-client
@@ -6743,10 +6755,24 @@ impl Runtime {
         let Some(record) = self.platform_views.get(&event.id()) else {
             return;
         };
-        if record.controller.is_disposed() {
+        if record.controller.is_disposed() || record.controller.has_creation_failed() {
             return;
         }
         match event {
+            PlatformViewHostEvent::CreationFailed(report) => {
+                if !record.controller.reject_creation(report.error.clone()) {
+                    return;
+                }
+                let id = report.id;
+                self.platform_view_commands.retain(|command| command.id() != id);
+                if self.platform_view_creation_error_observers.is_empty() {
+                    tracing::error!(?id, error = %report.error, "platform view creation failed");
+                }
+                for observer in &self.platform_view_creation_error_observers {
+                    observer(&report);
+                }
+                self.request_frame();
+            }
             // A layout can collapse or hide the view while the host is
             // still creating it. Retain that acknowledgement for a remount.
             PlatformViewHostEvent::Created(_) => {
@@ -6800,7 +6826,7 @@ impl Runtime {
             record.mounted = false;
         }
         for placement in placements {
-            if placement.controller.is_disposed() {
+            if placement.controller.is_disposed() || placement.controller.has_creation_failed() {
                 continue;
             }
             let id = placement.controller.id();
@@ -6852,6 +6878,7 @@ impl Runtime {
                 visible: true,
             }) = record.placed
                 && !record.controller.is_disposed()
+                && !record.controller.has_creation_failed()
             {
                 let hidden = PlatformViewCommand::Place {
                     id,

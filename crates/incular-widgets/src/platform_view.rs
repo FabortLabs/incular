@@ -24,8 +24,8 @@ use incular_gestures::{
     GestureRecognizerFactoryWithHandlers, PointerEvent, RawPointerEvent,
 };
 use incular_platform::{
-    PlatformOperationErrorKind, PlatformViewCommand, PlatformViewFocusOperation, PlatformViewId,
-    PlatformViewPointerEvent, next_platform_view_id,
+    PlatformOperationError, PlatformOperationErrorKind, PlatformViewCommand,
+    PlatformViewFocusOperation, PlatformViewId, PlatformViewPointerEvent, next_platform_view_id,
 };
 
 use crate::{
@@ -54,6 +54,7 @@ struct ControllerState {
     layout_direction: Cell<TextDirection>,
     disposed: Cell<bool>,
     created: Cell<bool>,
+    creation_error: RefCell<Option<PlatformOperationError>>,
     create_without_layout: Cell<bool>,
     link_focus_protocol: Cell<bool>,
     on_created: RefCell<Option<PlatformViewCreatedCallback>>,
@@ -119,6 +120,7 @@ impl PlatformViewController {
                 layout_direction: Cell::new(layout_direction),
                 disposed: Cell::new(false),
                 created: Cell::new(false),
+                creation_error: RefCell::new(None),
                 create_without_layout: Cell::new(false),
                 link_focus_protocol: Cell::new(false),
                 on_created: RefCell::new(None),
@@ -159,6 +161,7 @@ impl PlatformViewController {
     pub fn awaiting_creation(&self) -> bool {
         !self.is_disposed()
             && !self.is_created()
+            && !self.has_creation_failed()
             && !self.state.create_without_layout.get()
             && matches!(
                 self.state.commands.borrow().front(),
@@ -198,14 +201,46 @@ impl PlatformViewController {
         !self.is_disposed() && self.state.created.get()
     }
 
-    /// Registers a one-shot creation listener. A completed or disposed
+    /// The host error if this controller's creation was rejected.
+    #[must_use]
+    pub fn creation_error(&self) -> Option<PlatformOperationError> {
+        self.state.creation_error.borrow().clone()
+    }
+
+    #[doc(hidden)]
+    pub fn has_creation_failed(&self) -> bool {
+        self.state.creation_error.borrow().is_some()
+    }
+
+    #[doc(hidden)]
+    pub fn reject_creation(&self, error: PlatformOperationError) -> bool {
+        if self.is_disposed() || self.is_created() || self.has_creation_failed() {
+            return false;
+        }
+        let mut commands = self.state.commands.borrow_mut();
+        if matches!(commands.front(), Some(PlatformViewCommand::Create { .. })) {
+            return false;
+        }
+        *self.state.creation_error.borrow_mut() = Some(error);
+        // Detach callbacks before they are dropped, so a captured value
+        // can inspect the terminal controller without a RefCell borrow.
+        let on_created = self.state.on_created.borrow_mut().take();
+        let listeners = std::mem::take(&mut *self.state.created_listeners.borrow_mut());
+        commands.clear();
+        drop(commands);
+        self.state.gestures.borrow_mut().clear();
+        drop((on_created, listeners));
+        true
+    }
+
+    /// Registers a one-shot creation listener. A created, rejected or disposed
     /// view cannot emit another acknowledgement. The returned ID can be
     /// used to remove a listener before delivery.
     pub fn add_on_platform_view_created_listener(
         &self,
         listener: impl Fn(PlatformViewId) + 'static,
     ) -> Option<u64> {
-        if self.is_disposed() || self.is_created() {
+        if self.is_disposed() || self.is_created() || self.has_creation_failed() {
             return None;
         }
         let id = self.state.next_created_listener.get();
@@ -227,7 +262,7 @@ impl PlatformViewController {
 
     #[doc(hidden)]
     pub fn acknowledge_creation(&self) {
-        if self.is_disposed() || self.state.created.replace(true) {
+        if self.is_disposed() || self.has_creation_failed() || self.state.created.replace(true) {
             return;
         }
         let on_created = self.state.on_created.borrow_mut().take();
@@ -286,7 +321,9 @@ impl PlatformViewController {
     /// Flutter `setLayoutDirection`. An unissued view starts in the new
     /// direction; only an already issued view needs a separate message.
     pub fn set_layout_direction(&self, direction: TextDirection) {
-        if self.state.layout_direction.replace(direction) == direction || self.state.disposed.get()
+        if self.state.layout_direction.replace(direction) == direction
+            || self.is_disposed()
+            || self.has_creation_failed()
         {
             return;
         }
@@ -320,7 +357,9 @@ impl PlatformViewController {
         self.state.on_created.borrow_mut().take();
         self.state.created_listeners.borrow_mut().clear();
         let mut commands = self.state.commands.borrow_mut();
-        if matches!(commands.front(), Some(PlatformViewCommand::Create { .. })) {
+        if self.has_creation_failed()
+            || matches!(commands.front(), Some(PlatformViewCommand::Create { .. }))
+        {
             commands.clear();
         } else {
             commands.push_back(PlatformViewCommand::Dispose { id: self.state.id });
@@ -335,7 +374,7 @@ impl PlatformViewController {
     }
 
     fn queue(&self, command: PlatformViewCommand) {
-        if !self.state.disposed.get() {
+        if !self.is_disposed() && !self.has_creation_failed() {
             self.state.commands.borrow_mut().push_back(command);
         }
     }
@@ -929,7 +968,11 @@ impl PlatformViewCreationParams {
     /// Transfers native focus into the framework. A native notification
     /// that focus was lost does not override the next framework target.
     pub fn on_focus_changed(&self, focused: bool) {
-        if focused && self.connection.live.get() {
+        if !focused || !self.connection.live.get() {
+            return;
+        }
+        let controller = self.connection.controller.borrow().upgrade();
+        if !controller.is_some_and(|state| PlatformViewController { state }.has_creation_failed()) {
             self.connection.focus.request_focus();
         }
     }

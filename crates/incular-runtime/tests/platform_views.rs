@@ -2137,3 +2137,150 @@ fn platform_controller_callbacks_are_ordered_cancellable_and_removed_on_dispose(
     assert_eq!(observed.borrow().as_slice(), [views[0].id(), views[1].id()]);
     assert!(runtime.take_platform_view_commands().is_empty());
 }
+
+#[test]
+fn a_factory_rejection_is_terminal_without_breaking_a_registered_sibling() {
+    use incular_platform::{
+        PlatformOperationError, PlatformOperationErrorKind, PlatformViewCreationError,
+        PlatformViewHostEvent,
+    };
+    use incular_widgets::{Column, FocusNode};
+    use std::{cell::RefCell, rc::Rc};
+
+    let rejected = PlatformViewController::new("not-registered", vec![7], TextDirection::Ltr);
+    let accepted = PlatformViewController::new("registered", vec![9], TextDirection::Rtl);
+    let views = [&rejected, &accepted];
+    let nodes = [FocusNode::new(), FocusNode::new()];
+    let created = Rc::new(RefCell::new(Vec::new()));
+    for view in views {
+        let created = created.clone();
+        assert!(
+            view.add_on_platform_view_created_listener(move |id| {
+                created.borrow_mut().push(id);
+            })
+            .is_some()
+        );
+    }
+    let report = PlatformViewCreationError {
+        id: rejected.id(),
+        error: PlatformOperationError::with_context(
+            PlatformOperationErrorKind::RejectedByPlatform,
+            "No native factory registered for not-registered",
+        ),
+    };
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let scene = Column::new(views.into_iter().zip(&nodes).map(|(view, node)| {
+        SizedBox::new()
+            .width(200.)
+            .height(100.)
+            .child(PlatformViewSurface::new(view.clone()).focus_node(node.clone()))
+    }));
+    let mut runtime = Runtime::new(scene.into()).unwrap();
+    runtime.observe_platform_view_creation_error({
+        let reports = reports.clone();
+        move |report| reports.borrow_mut().push(report.clone())
+    });
+    send_view_event(
+        &mut runtime,
+        PlatformViewHostEvent::CreationFailed(report.clone()),
+    );
+    assert!(reports.borrow().is_empty(), "no request has been issued");
+    runtime.run_frame(desktop_constraints()).unwrap();
+
+    let mut creations = Vec::new();
+    for command in runtime.take_platform_view_commands() {
+        if let PlatformViewCommand::Create {
+            id,
+            view_type,
+            creation_params,
+            layout_direction,
+            initial_layout,
+        } = command
+        {
+            creations.push((id, view_type.clone(), creation_params, layout_direction));
+            assert_eq!(initial_layout.unwrap().size, Size::new(200., 100.));
+            let response = if view_type == "registered" {
+                PlatformViewHostEvent::Created(id)
+            } else {
+                assert_eq!(view_type, "not-registered");
+                PlatformViewHostEvent::CreationFailed(report.clone())
+            };
+            send_view_event(&mut runtime, response);
+        }
+    }
+    assert_eq!(
+        creations,
+        [
+            (
+                rejected.id(),
+                "not-registered".to_owned(),
+                vec![7],
+                TextDirection::Ltr
+            ),
+            (
+                accepted.id(),
+                "registered".to_owned(),
+                vec![9],
+                TextDirection::Rtl
+            ),
+        ]
+    );
+    assert_eq!(*reports.borrow(), [report.clone()]);
+    assert_eq!(*created.borrow(), [accepted.id()]);
+    assert_eq!(rejected.creation_error(), Some(report.error.clone()));
+    assert_eq!(accepted.creation_error(), None);
+    assert!(!rejected.awaiting_creation() && !rejected.is_created());
+    assert!(accepted.is_created());
+
+    send_view_event(
+        &mut runtime,
+        PlatformViewHostEvent::CreationFailed(report.clone()),
+    );
+    send_view_event(&mut runtime, PlatformViewHostEvent::Created(rejected.id()));
+    send_view_event(
+        &mut runtime,
+        PlatformViewHostEvent::CreationFailed(PlatformViewCreationError {
+            id: accepted.id(),
+            error: report.error.clone(),
+        }),
+    );
+    assert!(accepted.is_created() && accepted.creation_error().is_none());
+    send_view_event(&mut runtime, PlatformViewHostEvent::Focused(accepted.id()));
+    send_view_event(&mut runtime, PlatformViewHostEvent::Focused(rejected.id()));
+    assert!(nodes[1].has_primary_focus());
+    assert!(!nodes[0].has_focus());
+    assert_eq!(*reports.borrow(), [report.clone()]);
+    assert_eq!(*created.borrow(), [accepted.id()]);
+    assert!(
+        rejected
+            .add_on_platform_view_created_listener(|_| unreachable!())
+            .is_none()
+    );
+
+    // A rejected request has no native target. Neither rebuilt placement,
+    // lifecycle cleanup nor direct pointer/focus traffic may target it.
+    rejected.dispatch_pointer_event(PlatformViewPointerEvent {
+        pointer: 1,
+        kind: PointerDeviceKind::Touch,
+        phase: PointerPhase::Down,
+        local_position: Offset::new(3., 4.),
+        buttons: 1,
+    });
+    rejected.clear_focus();
+    rejected.set_layout_direction(TextDirection::Rtl);
+    runtime
+        .run_frame(Constraints::tight(Size::new(600., 300.)))
+        .unwrap();
+    assert!(
+        runtime
+            .take_platform_view_commands()
+            .iter()
+            .all(|cmd| cmd.id() != rejected.id())
+    );
+    rejected.dispose();
+    accepted.dispose();
+    assert_eq!(
+        runtime.take_platform_view_commands(),
+        [PlatformViewCommand::Dispose { id: accepted.id() }],
+    );
+}

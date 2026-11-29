@@ -187,7 +187,7 @@ pub use android_view_motion::{
     AndroidViewPointerSample,
 };
 pub use platform_view::{
-    PlatformViewCommand, PlatformViewCompositing, PlatformViewFocusError,
+    PlatformViewCommand, PlatformViewCompositing, PlatformViewCreationError, PlatformViewFocusError,
     PlatformViewFocusOperation, PlatformViewHostEvent, PlatformViewId, PlatformViewPointerEvent,
     next_platform_view_id,
 };
