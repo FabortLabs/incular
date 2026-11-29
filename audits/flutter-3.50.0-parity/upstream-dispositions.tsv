@@ -5574,3 +5574,6 @@ packages/flutter/test/foundation/assertions_test.dart	11	debugPrintStack	paired-
 packages/flutter/test/foundation/assertions_test.dart	27	debugPrintStack	paired-match	upstream-foundation-error-details.md#live-stack-capture
 packages/flutter/test/foundation/assertions_test.dart	206	Malformed FlutterError objects	partial-match	upstream-foundation-error-details.md#typed-summaries-and-malformed-diagnostic-parts
 packages/flutter/test/foundation/assertions_test.dart	317	User-thrown exceptions have ErrorSummary properties	paired-match	upstream-foundation-error-details.md#typed-summaries-and-malformed-diagnostic-parts
+packages/flutter/test/widgets/list_view_correction_test.dart	9	ListView can handle shrinking top elements	paired-match	upstream-list-view-corrections.md#preserving-the-retained-window
+packages/flutter/test/widgets/list_view_correction_test.dart	70	ListView can handle shrinking top elements with cache extent	paired-match	upstream-list-view-corrections.md#preserving-the-retained-window
+packages/flutter/test/widgets/list_view_correction_test.dart	131	ListView can handle inserts at 0	paired-match	upstream-list-view-corrections.md#preserving-the-retained-window

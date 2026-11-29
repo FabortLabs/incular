@@ -744,6 +744,10 @@ pub(super) struct VariableExtentRenderSliver {
     /// retain their own estimates and reconciliation behavior.
     pub(super) sample_scroll_extent: bool,
     last_sampled_extent: Option<f64>,
+    /// A fully seeded ListView can preserve the physical origin of its
+    /// first retained row while newly declared extents change above it.
+    /// The bias is retired when a leading layout reaches index zero.
+    pub(super) known_static_bias: Option<f32>,
     /// Scratch list of kept-alive rows outside the window, reused per layout.
     kept: Vec<usize>,
     /// First child from the last materialized range, not a kept-alive child
@@ -779,6 +783,7 @@ impl VariableExtentRenderSliver {
             tight_main_extent: false,
             sample_scroll_extent: false,
             last_sampled_extent: None,
+            known_static_bias: None,
             kept: Vec::new(),
             leading_anchor: None,
             reentered_leading_range: None,
@@ -891,10 +896,31 @@ impl RenderSliver for VariableExtentRenderSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         let cache_start = (constraints.scroll_offset + constraints.cache_origin).max(0.);
         let cache_end = (cache_start + constraints.remaining_cache_extent).max(cache_start);
-        let range =
-            self.index
-                .flutter_child_range(cache_start, (cache_end - cache_start).max(0.), 0.);
-        if let Some(correction) = self.leading_offset_correction(&range, constraints.scroll_offset)
+        if let Some(bias) = self.known_static_bias
+            && ((bias > f32::EPSILON && cache_start < bias)
+                || (bias < -f32::EPSILON && cache_start <= f32::EPSILON))
+        {
+            // Reaching the start of a plain SliverList may leave no earlier
+            // child to cover this cache offset, or prepend rows past zero.
+            // Correct against the cache leading edge, not the visible edge.
+            self.known_static_bias = Some(0.);
+            let correction = if bias > 0. { -cache_start } else { -bias };
+            if correction != 0. {
+                return SliverLayout::empty(SliverGeometry {
+                    scroll_offset_correction: Some(correction),
+                    ..SliverGeometry::ZERO
+                });
+            }
+        }
+        let bias = self.known_static_bias.unwrap_or(0.);
+        let seek_start = (cache_start - bias).max(0.);
+        let seek_end = (cache_end - bias).max(seek_start);
+        let range = self
+            .index
+            .flutter_child_range(seek_start, seek_end - seek_start, 0.);
+        if self.known_static_bias.is_none()
+            && let Some(correction) =
+                self.leading_offset_correction(&range, constraints.scroll_offset)
         {
             return SliverLayout::empty(SliverGeometry {
                 scroll_offset_correction: Some(correction),
@@ -921,7 +947,8 @@ impl RenderSliver for VariableExtentRenderSliver {
         let mut children = Vec::with_capacity(kept.len() + range.len());
         for &index in &kept[..split] {
             let edges = self.index.offsets_for_range(index..index + 1);
-            let mut child = self.variable_child_layout(index, edges[0], edges[1], constraints);
+            let mut child =
+                self.variable_child_layout(index, edges[0] + bias, edges[1] + bias, constraints);
             child.placement = SliverChildPlacement::Parked;
             children.push(child);
         }
@@ -929,7 +956,7 @@ impl RenderSliver for VariableExtentRenderSliver {
         let offsets = self.index.offsets_for_range(range.clone());
         let first = range.start;
         if !range.is_empty() {
-            let offset = offsets[0];
+            let offset = offsets[0] + bias;
             if let Some(anchor) = &mut self.leading_anchor
                 && anchor.index == first
             {
@@ -983,14 +1010,20 @@ impl RenderSliver for VariableExtentRenderSliver {
             (trailing + (trailing - leading) / range.len() as f64 * (count - range.end) as f64)
                 as f32
         } else {
-            self.index.total_extent()
+            (self.index.total_extent() + bias).max(0.)
         };
         for (index, edges) in range.zip(offsets.windows(2)) {
-            children.push(self.variable_child_layout(index, edges[0], edges[1], constraints));
+            children.push(self.variable_child_layout(
+                index,
+                edges[0] + bias,
+                edges[1] + bias,
+                constraints,
+            ));
         }
         for &index in &kept[split..] {
             let edges = self.index.offsets_for_range(index..index + 1);
-            let mut child = self.variable_child_layout(index, edges[0], edges[1], constraints);
+            let mut child =
+                self.variable_child_layout(index, edges[0] + bias, edges[1] + bias, constraints);
             child.placement = SliverChildPlacement::Parked;
             children.push(child);
         }
@@ -1003,6 +1036,9 @@ impl RenderSliver for VariableExtentRenderSliver {
     }
 
     fn set_child_extent(&mut self, child: SliverChildId, extent: f32) -> bool {
+        if self.known_static_bias.is_some() {
+            return false;
+        }
         let Some(index) = child
             .0
             .checked_sub(1)
@@ -4084,6 +4120,25 @@ fn adopt_variable_extent_measurements(
             .filter(|anchor| anchor.index < fresh_len)
             .cloned();
     }
+    if let Some(bias) = &mut fresh.known_static_bias {
+        if preserve_anchor
+            && retained.known_static_bias.is_some()
+            && let Some(anchor) = fresh
+                .leading_anchor
+                .as_ref()
+                .filter(|anchor| anchor.index > 0)
+        {
+            let widget = (fresh.builder)(anchor.index);
+            if widget.key() == anchor.key.as_ref()
+                && std::mem::discriminant(widget.kind()) == anchor.kind
+            {
+                *bias = anchor.offset - fresh.index.offset_for_index(anchor.index);
+            }
+        }
+        // Every new extent is already known; an old measured slot would
+        // overwrite the new declaration instead of preserving only position.
+        return true;
+    }
     let mut adopted = false;
     let before = retained.index.metrics();
     let indices = retained.index.measured_indices();
@@ -4127,6 +4182,11 @@ fn variable_slot_for_child(
             .as_any_mut()
             .and_then(|any| any.downcast_mut::<VariableExtentRenderSliver>())
         {
+            // Fully declared rows already have exact extents, including
+            // uniform rows represented by the index's fallback extent.
+            if variable.known_static_bias.is_some() {
+                return None;
+            }
             return Some(VariableSlot {
                 index: variable.index.clone(),
                 local: usize::try_from(child.0.checked_sub(1)?).ok()?,

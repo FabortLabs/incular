@@ -838,26 +838,43 @@ fn list_view_widget(value: ListView) -> Widget {
         .unwrap_or_else(|| ListViewStrategy::Children(value.children));
     let mut sliver: Box<dyn RenderSliver> = match strategy {
         ListViewStrategy::Children(children) => {
-            // The explicit children already exist. Their unanimous tight
-            // main-axis extent is exact, not a lazy measurement estimate.
-            // Preserve an explicitly supplied extent, prototype, or builder.
-            let item_extent = if item_extent_builder.is_none() && prototype_item.is_none() {
-                item_extent
-                    .or_else(|| uniform_explicit_item_extent(&children, value.scroll_direction))
+            // A plain static ListView remains a variable sliver even if
+            // its declared sizes happen to be uniform in this build. Unlike
+            // itemExtent, those row sizes can change above a retained window.
+            let auto_seed =
+                item_extent.is_none() && item_extent_builder.is_none() && prototype_item.is_none();
+            let axis = value.scroll_direction;
+            let known_index = if auto_seed && !children.is_empty() {
+                if let Some(uniform) = uniform_explicit_item_extent(&children, axis) {
+                    Some(MeasuredExtentIndex::new(children.len(), uniform))
+                } else if children
+                    .iter()
+                    .all(|item| exact_explicit_extent(item, axis).is_some())
+                {
+                    Some(MeasuredExtentIndex::with_estimates(
+                        children.len(),
+                        DEFAULT_LAZY_ITEM_EXTENT,
+                        |index| {
+                            exact_explicit_extent(&children[index], axis)
+                                .expect("fully seeded list")
+                        },
+                    ))
+                } else {
+                    None
+                }
             } else {
-                item_extent
+                None
             };
             let children = Rc::new(children);
-            // Eager descriptors can supply exact extents for their tight
-            // rows without calling any lazy builders. This lets an initial
-            // deep jump see the known range before clamping its position.
-            let item_extent_builder = if item_extent.is_none()
-                && item_extent_builder.is_none()
-                && prototype_item.is_none()
-                && children.iter().any(|row| exact_explicit_extent(row, value.scroll_direction).is_some())
+            // Mixed rows can still seed their known sizes without measuring
+            // callbacks, but retain their ordinary lazy measurement protocol.
+            let item_extent_builder = if auto_seed
+                && known_index.is_none()
+                && children
+                    .iter()
+                    .any(|row| exact_explicit_extent(row, axis).is_some())
             {
                 let rows = children.clone();
-                let axis = value.scroll_direction;
                 Some(ListItemExtentBuilder::Indexed(Rc::new(move |index| {
                     exact_explicit_extent(&rows[index], axis).unwrap_or(f32::NAN)
                 })))
@@ -878,20 +895,30 @@ fn list_view_widget(value: ListView) -> Widget {
                     index.get(key).copied()
                 })
             };
-            build_list_render_sliver(
-                children.len(),
-                automatic_keep_alive_builder(
-                    Rc::new(move |index| children[index].clone()),
-                    automatic,
-                ),
-                item_extent,
-                item_extent_builder,
-                prototype_item,
-                Some(ListIndexLookup {
-                    index: find_child_index,
-                    include_active: false,
-                }),
-            )
+            let item_count = children.len();
+            let builder = automatic_keep_alive_builder(
+                Rc::new(move |index| children[index].clone()),
+                automatic,
+            );
+            let lookup = Some(ListIndexLookup {
+                index: find_child_index,
+                include_active: false,
+            });
+            if let Some(index) = known_index {
+                let mut sliver = VariableExtentRenderSliver::new(index, builder);
+                sliver.find_child_index = lookup;
+                sliver.known_static_bias = Some(0.);
+                Box::new(sliver)
+            } else {
+                build_list_render_sliver(
+                    item_count,
+                    builder,
+                    item_extent,
+                    item_extent_builder,
+                    prototype_item,
+                    lookup,
+                )
+            }
         }
         ListViewStrategy::Builder {
             item_count,
