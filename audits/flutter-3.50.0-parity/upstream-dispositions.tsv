@@ -5732,3 +5732,5 @@ packages/flutter/test/widgets/animated_list_test.dart	336	remove	paired-match	up
 packages/flutter/test/widgets/animated_list_test.dart	411	removeAll	paired-match	upstream-sliver-animated-list.md#batch-edits-and-composition
 packages/flutter/test/widgets/animated_list_test.dart	460	works in combination with other slivers	paired-match	upstream-sliver-animated-list.md#batch-edits-and-composition
 packages/flutter/test/widgets/animated_list_test.dart	579	AnimatedList.of() and maybeOf called with a context that does not contain AnimatedList	paired-match	upstream-animated-list-viewport.md#ancestor-state-lookup
+packages/flutter/test/widgets/animated_list_test.dart	11	SliverAnimatedList.builder respects findChildIndexCallback	paired-match	upstream-sliver-animated-list.md#keyed-child-lookup
+packages/flutter/test/widgets/animated_list_test.dart	510	passes correctly derived index of findChildIndexCallback to the inner SliverChildBuilderDelegate	paired-match	upstream-sliver-animated-list.md#keyed-child-lookup

@@ -4008,6 +4008,13 @@ fn adopt_indexed_keep_alives(
     probes: &mut u64,
 ) -> bool {
     if let (Some(fresh), Some(retained)) = (
+        fresh.as_any_mut().and_then(|any| any.downcast_mut::<super::sliver_lists::AnimatedExtentRenderSliver>()),
+        retained.as_any_mut().and_then(|any| any.downcast_mut::<super::sliver_lists::AnimatedExtentRenderSliver>()),
+    ) {
+        fresh.adopt_keyed_rows(retained);
+        return true;
+    }
+    if let (Some(fresh), Some(retained)) = (
         fresh.as_any_mut().and_then(|any| any.downcast_mut::<LayoutExtentRenderSliver>()),
         retained.as_any_mut().and_then(|any| any.downcast_mut::<LayoutExtentRenderSliver>()),
     ) {

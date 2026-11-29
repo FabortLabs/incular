@@ -1425,8 +1425,11 @@ impl SliverAnimatedListController {
     }
 }
 
-struct AnimatedExtentRenderSliver {
+pub(super) struct AnimatedExtentRenderSliver {
     controller: SliverAnimatedListController,
+    find_child_index: Option<FindChildIndex>,
+    previous_keyed_rows: Vec<(WidgetKey, Option<f32>)>,
+    remapped_positions: Vec<usize>,
     builder: SliverAnimatedItemBuilder,
     index: MeasuredExtentIndex,
     entries: Vec<AnimatedListEntrySnapshot>,
@@ -1444,6 +1447,7 @@ impl AnimatedExtentRenderSliver {
         controller: SliverAnimatedListController,
         builder: SliverAnimatedItemBuilder,
         estimated_extent: f32,
+        find_child_index: Option<FindChildIndex>,
     ) -> Self {
         let mut entries = Vec::new();
         controller.snapshot_into(&mut entries);
@@ -1455,6 +1459,9 @@ impl AnimatedExtentRenderSliver {
                 .map(|(position, entry)| (entry.id, position))
                 .collect(),
             controller,
+            find_child_index,
+            previous_keyed_rows: Vec::new(),
+            remapped_positions: Vec::new(),
             builder,
             entries,
             spare_entries: Vec::new(),
@@ -1466,11 +1473,55 @@ impl AnimatedExtentRenderSliver {
         }
     }
 
+    fn cached_keyed_rows(&self) -> Vec<(WidgetKey, Option<f32>)> {
+        self.positions.iter().filter_map(|&position| {
+            let entry = self.entries.get(position)?;
+            if entry.removing {
+                return None;
+            }
+            let key = self.widgets.get(&entry.id)?.1.key()?.clone();
+            Some((key, self.base_extents.get(&entry.id).copied()))
+        }).collect()
+    }
+
+    pub(super) fn adopt_keyed_rows(&mut self, retained: &Self) {
+        if self.find_child_index.is_some() {
+            self.previous_keyed_rows = retained.cached_keyed_rows();
+        }
+    }
+
+    fn remap_keyed_rows(&mut self, next: &[AnimatedListEntrySnapshot]) {
+        let Some(find_index) = self.find_child_index.clone() else { return; };
+        let mut previous = std::mem::take(&mut self.previous_keyed_rows);
+        previous.extend(self.cached_keyed_rows());
+        if previous.is_empty() {
+            return;
+        }
+        let live_slots: Vec<_> = next.iter().enumerate()
+            .filter(|(_, entry)| !entry.removing)
+            .map(|(position, entry)| (position, entry.id))
+            .collect();
+        for (key, extent) in previous {
+            if let Some((position, id)) =
+                find_index(&key).and_then(|index| live_slots.get(index).copied())
+            {
+                if let Some(extent) = extent {
+                    self.base_extents.insert(id, extent);
+                }
+                self.remapped_positions.push(position);
+            }
+        }
+        // Build the current logical item at each slot. The viewport's existing
+        // keyed reconciliation moves the retained elements, not their snapshots.
+        self.widgets.clear();
+    }
+
     fn sync_entries(&mut self) {
         let mut next = std::mem::take(&mut self.spare_entries);
         self.controller.snapshot_into(&mut next);
         let structure_revision = self.controller.structure_revision();
         if structure_revision != self.structure_revision {
+            self.remap_keyed_rows(&next);
             self.index = MeasuredExtentIndex::new(next.len(), self.estimated_extent);
             let live: std::collections::HashSet<u64> = next.iter().map(|entry| entry.id).collect();
             self.base_extents.retain(|id, _| live.contains(id));
@@ -1551,6 +1602,7 @@ impl RenderSliver for AnimatedExtentRenderSliver {
             (cache_end - cache_start).max(0.),
             0.,
         ));
+        positions.append(&mut self.remapped_positions);
         // A freshly inserted zero-size entry does not intersect an offset
         // interval mathematically, but it must still be retained so its size
         // transition can paint on the next frame.
@@ -1595,6 +1647,10 @@ impl RenderSliver for AnimatedExtentRenderSliver {
             children,
             absorbed_overlap: 0.,
         }
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
     }
 
     fn set_child_extent(&mut self, child: SliverChildId, extent: f32) -> bool {
@@ -1654,6 +1710,7 @@ struct SliverAnimatedItemBuilder {
 pub struct SliverAnimatedList {
     builder: SliverAnimatedItemBuilder,
     controller: SliverAnimatedListController,
+    find_child_index: Option<FindChildIndex>,
 }
 
 impl SliverAnimatedList {
@@ -1664,6 +1721,7 @@ impl SliverAnimatedList {
     {
         Self {
             controller: SliverAnimatedListController::new(item_count),
+            find_child_index: None,
             builder: SliverAnimatedItemBuilder {
                 build: Rc::new(move |i, _| builder(i).into()),
                 animated: false,
@@ -1687,6 +1745,7 @@ impl SliverAnimatedList {
     {
         Self {
             controller: SliverAnimatedListController::new(item_count),
+            find_child_index: None,
             builder: SliverAnimatedItemBuilder {
                 build: Rc::new(move |i, item| builder(i, item).into()),
                 animated: true,
@@ -1697,6 +1756,17 @@ impl SliverAnimatedList {
     #[must_use]
     pub fn controller(mut self, controller: SliverAnimatedListController) -> Self {
         self.controller = controller;
+        self
+    }
+
+    /// Maps a retained child key to its current logical list index.
+    /// Outgoing animation slots are excluded from this index space.
+    #[must_use]
+    pub fn find_child_index_callback(
+        mut self,
+        callback: impl Fn(&WidgetKey) -> Option<usize> + 'static,
+    ) -> Self {
+        self.find_child_index = Some(Rc::new(callback));
         self
     }
 
@@ -1729,6 +1799,7 @@ impl Sliver for SliverAnimatedList {
             self.controller.clone(),
             self.builder.clone(),
             DEFAULT_LAZY_ITEM_EXTENT,
+            self.find_child_index.clone(),
         ))
     }
 }

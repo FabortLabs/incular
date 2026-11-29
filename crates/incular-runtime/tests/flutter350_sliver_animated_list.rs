@@ -234,3 +234,91 @@ fn animation_corrections_respect_the_extent_of_preceding_slivers() {
     assert_eq!(bounds(&runtime, 9), None);
     assert_eq!(bounds(&runtime, 0).unwrap().origin.y, 200.);
 }
+
+#[test]
+fn a_replacement_delegate_looks_up_previously_materialized_keys() {
+    use std::cell::Cell;
+
+    let looked_up = Rc::new(Cell::new(0));
+    let build = |count| {
+        let child: Box<dyn Sliver> = Box::new(
+            SliverAnimatedList::animated(count, |i, _| row(i, 2000.)).find_child_index_callback({
+                let looked_up = looked_up.clone();
+                move |_| {
+                    looked_up.set(looked_up.get() + 1);
+                    None
+                }
+            }),
+        );
+        Directionality::new(TextDirection::Ltr, CustomScrollView::new([child])).into()
+    };
+    let mut runtime = Runtime::new(build(7)).unwrap();
+    let at = Instant::now();
+    frame(&mut runtime, at);
+    assert_eq!(looked_up.get(), 0);
+    assert!(bounds(&runtime, 0).is_some());
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, build(77)).unwrap();
+    frame(&mut runtime, at + Duration::from_millis(1));
+    assert!(looked_up.get() > 0);
+    assert!(bounds(&runtime, 0).is_some());
+}
+
+#[test]
+fn a_logical_key_lookup_keeps_live_row_identity_when_an_outgoing_slot_precedes_it() {
+    let ids = Rc::new(RefCell::new(vec![0, 1, 2, 3]));
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let controller = SliverAnimatedListController::new(4);
+    let mut runtime = mounted(
+        SliverAnimatedList::animated(4, {
+            let ids = ids.clone();
+            move |logical, _| row(ids.borrow()[logical], 100.)
+        })
+        .controller(controller.clone())
+        .find_child_index_callback({
+            let ids = ids.clone();
+            let seen = seen.clone();
+            move |key| {
+                let Key::Value(value) = key else { return None };
+                let item = (*value - 9000) as usize;
+                let logical = ids.borrow().iter().position(|&id| item == id);
+                seen.borrow_mut().push((item, logical));
+                logical
+            }
+        }),
+    );
+    let at = Instant::now();
+    frame(&mut runtime, at);
+    let element = |runtime: &Runtime, id: u64| {
+        runtime
+            .tree()
+            .element_with_key(&Key::Value(9000 + id))
+            .unwrap()
+    };
+    let before = [
+        element(&runtime, 1),
+        element(&runtime, 2),
+        element(&runtime, 3),
+    ];
+
+    assert!(controller.remove_at_with_builder_and_duration(
+        0,
+        at + Duration::from_millis(10),
+        Duration::from_millis(100),
+        |item| row(9, 100. * item.value),
+    ));
+    ids.replace(vec![3, 1, 2]);
+    frame(&mut runtime, at + Duration::from_millis(60));
+    assert!(seen.borrow().contains(&(3, Some(0))));
+    assert!(seen.borrow().contains(&(0, None)));
+    assert_eq!(bounds(&runtime, 9).unwrap().size.height, 50.);
+    assert_eq!(bounds(&runtime, 3).unwrap().origin.y, 50.);
+    assert_eq!(element(&runtime, 3), before[2]);
+
+    frame(&mut runtime, at + Duration::from_millis(111));
+    for (index, id) in [3, 1, 2].into_iter().enumerate() {
+        assert_eq!(bounds(&runtime, id).unwrap().origin.y, 100. * index as f32);
+        assert_eq!(element(&runtime, id as u64), before[id - 1]);
+    }
+    assert_eq!(bounds(&runtime, 9), None);
+}

@@ -28,3 +28,13 @@ removal builder while its animation runs. The native checks exercise
 live rows, three independent 50 px outgoing rows during a bulk removal,
 and correct offsets before, during, and after removal when two 100 px
 rows in a separate sliver precede the animated list.
+
+## Keyed child lookup
+
+The original :11 and grouped :510 passed on the pinned runner. A native
+viewport replacement does not call the key lookup on initial mount; it
+calls it for already materialized keys when the delegate is replaced.
+A separate native case reorders the live data while an earlier physical
+slot is still animating out. The callback maps live logical indices
+past the outgoing slot. The real row bounds move and the existing
+element identities survive, including after the removal finishes.
