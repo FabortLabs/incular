@@ -2,7 +2,7 @@ use incular_config::{Constraints, TextDirection};
 use incular_core::Size;
 use incular_platform::{TextInputClientId, TextInputCommand};
 use incular_runtime::{FlutterTextInputEditingError, Runtime, TextShortcutPlatform};
-use incular_text::{TextEditingController, TextRange, TextSelection};
+use incular_text::{TextEditingController, TextEditingValue, TextRange, TextSelection};
 use incular_widgets::{Column, EditableText, FocusNode, Widget};
 use serde_json::{Value, json};
 
@@ -595,8 +595,6 @@ fn programmatic_text_only_invokes_the_controller_listener_before_publication() {
 
 #[test]
 fn a_controllers_reentrant_numeric_listener_can_repair_a_host_edit_and_its_caret() {
-    use incular_text::TextEditingValue;
-
     let controller = TextEditingController::new();
     let listener = controller.clone();
     let _listener = controller.observe(move |value| {
@@ -623,6 +621,98 @@ fn a_controllers_reentrant_numeric_listener_can_repair_a_host_edit_and_its_caret
     }
     assert_eq!(controller.text(), "5.5555");
     assert_eq!(controller.selection(), TextSelection::collapsed(6));
+}
+
+#[test]
+fn controller_listener_changes_value_on_an_unfocused_editable_delegate() {
+    const MAX: f64 = 5.5555;
+    let controller = TextEditingController::new();
+    let listener = controller.clone();
+    let _listener = controller.observe(move |value| {
+        if value.text.trim().parse::<f64>().unwrap_or(0.) > MAX {
+            let limit = MAX.to_string();
+            let caret = limit.len();
+            listener.set_text(limit);
+            listener.set_selection(TextSelection::collapsed(caret));
+        }
+    });
+    let focus = FocusNode::new();
+    let mut runtime = Runtime::new(field(&controller, &focus, false).into()).unwrap();
+    frame(&mut runtime);
+    let target = runtime.tree().root().unwrap();
+    assert!(!focus.has_focus());
+    for text in ["1", "12"] {
+        assert!(runtime.update_editable_value(target, TextEditingValue::new(text)));
+        frame(&mut runtime);
+        assert!(!focus.has_focus());
+        assert!(runtime.take_text_input_commands().is_empty());
+    }
+    assert_eq!(controller.text(), "5.5555");
+    assert_eq!(controller.selection(), TextSelection::collapsed(6));
+}
+
+#[test]
+fn direct_edit_does_not_change_the_other_editors_attached_input_state() {
+    let (other, target) = (
+        TextEditingController::with_text("active"),
+        TextEditingController::with_text("old"),
+    );
+    let (other_focus, target_focus) = (FocusNode::new(), FocusNode::new());
+    let mut runtime = Runtime::new(
+        Column::new([
+            field(&other, &other_focus, true).into(),
+            Widget::from(field(&target, &target_focus, false)).with_key("direct-target"),
+        ])
+        .into(),
+    )
+    .unwrap();
+    frame(&mut runtime);
+    let _client = attached(&mut runtime);
+    let id = runtime
+        .tree()
+        .element_with_key(&"direct-target".into())
+        .unwrap();
+    assert!(runtime.update_editable_value(id, TextEditingValue::new("new")));
+    frame(&mut runtime);
+    assert_eq!(target.text(), "new");
+    assert_eq!(other.text(), "active");
+    assert!(!target_focus.has_focus() && other_focus.has_primary_focus());
+    assert!(
+        !runtime
+            .take_text_input_commands()
+            .iter()
+            .any(|command| matches!(
+                command,
+                TextInputCommand::Update { .. } | TextInputCommand::SetClient { .. }
+            ))
+    );
+}
+
+#[test]
+fn direct_edit_of_read_only_field_only_accepts_selection_where_supported() {
+    let controller = TextEditingController::with_text("abc");
+    let focus = FocusNode::new();
+    let mut runtime =
+        Runtime::new(field(&controller, &focus, false).read_only(true).into()).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Linux);
+    frame(&mut runtime);
+    let id = runtime.tree().root().unwrap();
+    let edit = TextEditingValue {
+        selection: TextSelection::new(0, 2),
+        composing: Some(TextRange::new(0, 2)),
+        ..TextEditingValue::new("xyz")
+    };
+    assert!(!runtime.update_editable_value(id, edit.clone()));
+    assert_eq!(controller.selection_if_set(), None);
+
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::MacOs);
+    assert!(runtime.update_editable_value(id, edit));
+    frame(&mut runtime);
+    assert_eq!(controller.text(), "abc");
+    assert_eq!(controller.selection(), TextSelection::new(0, 2));
+    assert_eq!(controller.value().composing, None);
+    assert!(!focus.has_focus());
+    assert!(runtime.take_text_input_commands().is_empty());
 }
 
 #[test]

@@ -294,11 +294,15 @@ not produce a second message. A programmatic text change bypasses the
 formatter and change callback and sends one full value ending in
 `listener`. The native assertions compare the complete wire value.
 
-Pinned :11115 ran. An actual native input edit with a mounted client
-also reaches a reentrant numeric controller listener and ends at
-`5.5555` with caret 6. This remains partial because the original
-invokes the widget delegate without acquiring focus, not through an
-attached client. All 11 focused full-value input checks passed.
+Pinned :11115 pairs through the mounted editable delegate. It receives
+`1` and `12` without focus, and the reentrant controller listener sets
+the text and then the caret separately. The final value is `5.5555`
+with selection collapsed at 6, with no focus or keyboard request.
+This path shares the whole-value editing transaction with attached
+input, but does not replace another editor's published host state.
+An additional check verifies that read-only targets follow the
+platform's input-connection policy and never accept replacement text.
+The unchanged upstream case and all 25 native full-input checks passed.
 
 ## Clear and empty text updates
 

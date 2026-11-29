@@ -4221,16 +4221,9 @@ impl Runtime {
                 )
             })
         });
-        // macOS selectors and the web need a connection even for
-        // read-only selection and traversal; other native targets do not.
         let snapshot = self
             .focused
-            .filter(|&id| {
-                self.tree.text_field_is_editable(id)
-                    || ((cfg!(target_arch = "wasm32")
-                        || self.text_shortcut_platform == TextShortcutPlatform::MacOs)
-                        && self.tree.text_field_is_read_only(id))
-            })
+            .filter(|&id| self.can_attach_text_input(id))
             .and_then(|id| self.tree.text_field_ime_snapshot(id, !unchanged));
         let Some((target, snapshot)) = self.focused.zip(snapshot) else {
             if let Some(MountedTextInputConnection { client, .. }) = self.text_input_client.take() {
@@ -5771,11 +5764,67 @@ impl Runtime {
         self.frame_requested = true;
     }
 
-    /// Flutter `EditableTextState.updateEditingValue`: applies the input
-    /// method's whole editing state to the focused field as one user edit.
+    fn can_attach_text_input(&self, target: ElementId) -> bool {
+        // macOS selectors and the web need a connection even for
+        // read-only selection and traversal; other native targets do not.
+        self.tree.text_field_is_editable(target)
+            || ((cfg!(target_arch = "wasm32")
+                || self.text_shortcut_platform == TextShortcutPlatform::MacOs)
+                && self.tree.text_field_is_read_only(target))
+    }
+
+    /// Delivers a whole editor value directly to a mounted editable, even
+    /// when it has no focus or input connection (as with autofill). Unlike
+    /// [Self::user_update_editable_value], this never requests focus.
+    /// The selection and composing offsets are Rust string byte offsets.
+    /// Returns false for a stale, non-editor or input-ineligible target.
+    pub fn update_editable_value(
+        &mut self,
+        target: ElementId,
+        mut value: incular_text::TextEditingValue,
+    ) -> bool {
+        if !self.can_attach_text_input(target) {
+            return false;
+        }
+        let Some(controller) = self.tree.text_controller(target) else {
+            return false;
+        };
+        if self.tree.text_field_is_read_only(target) {
+            value = controller.with_value(|old| incular_text::TextEditingValue {
+                selection: value.selection,
+                ..old.clone()
+            });
+        }
+        value.selection = value.selection.clamp_to(&value.text);
+        value.composing = value.composing.map(|range| range.clamp_to(&value.text));
+        let had_preedit = self
+            .ime_composition
+            .as_ref()
+            .is_some_and(|owner| owner.field == target);
+        if had_preedit {
+            self.cancel_ime_composition();
+        }
+        self.apply_editor_input_value(
+            ImeCompositionOwner {
+                field: target,
+                controller,
+            },
+            value,
+            Some(crate::flutter_text_input::FlutterFullEditingMetadata {
+                affinity: incular_text::TextAffinity::Downstream,
+                directional: false,
+                interior_units: None,
+                unset_selection: false,
+            }),
+            false,
+            had_preedit,
+        );
+        true
+    }
+
+    /// Routes an input method's whole editing state to the focused field.
     /// The state becomes the last one the platform knows, so the next
-    /// [`TextInputCommand::Update`] goes out only when an input formatter
-    /// changed it.
+    /// [`TextInputCommand::Update`] goes out only when local editing changed it.
     pub fn handle_text_editing_state(&mut self, state: TextInputState) {
         self.handle_text_editing_state_with_metadata(state, None, false);
     }
@@ -5792,13 +5841,24 @@ impl Runtime {
         let Some(owner) = self.ime_focused_target() else {
             return;
         };
-        let controller = owner.controller;
         let mut value = incular_text::TextEditingValue::new(state.text);
         value.selection =
             TextSelection::new(state.selection_start, state.selection_end).clamp_to(&value.text);
         value.composing = state
             .composing
             .map(|(start, end)| incular_text::TextRange::new(start, end).clamp_to(&value.text));
+        self.apply_editor_input_value(owner, value, metadata, scribble_in_progress, had_preedit);
+    }
+
+    fn apply_editor_input_value(
+        &mut self,
+        owner: ImeCompositionOwner,
+        mut value: incular_text::TextEditingValue,
+        metadata: Option<crate::flutter_text_input::FlutterFullEditingMetadata>,
+        scribble_in_progress: bool,
+        had_preedit: bool,
+    ) {
+        let controller = owner.controller;
         // Flutter `updateEditingValue`: a change of text or composing range hides
         // the toolbar; a selection-only change does not.
         let text_changed = controller.with_value(|current| {
@@ -5857,7 +5917,10 @@ impl Runtime {
         if text_changed {
             self.hide_text_field_overlays(owner.field);
         }
-        if self.text_input_client.is_some() {
+        if self
+            .text_input_client
+            .is_some_and(|client| client.target == owner.field)
+        {
             self.text_input_state = Some(TextInputState {
                 selection_start: value.selection.base,
                 selection_end: value.selection.extent,

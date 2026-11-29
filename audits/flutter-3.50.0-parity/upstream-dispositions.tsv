@@ -3709,7 +3709,7 @@ packages/flutter/test/widgets/editable_text_test.dart	4643	Changing controller u
 packages/flutter/test/widgets/editable_text_test.dart	10290	input from text input plugin	paired-match	upstream-text-input-reattach.md#controller-listeners-publish-only-the-final-edit
 packages/flutter/test/widgets/editable_text_test.dart	10322	input from text selection menu	paired-match	upstream-text-input-reattach.md#controller-listeners-publish-only-the-final-edit
 packages/flutter/test/widgets/editable_text_test.dart	10349	input from controller	paired-match	upstream-text-input-reattach.md#controller-listeners-publish-only-the-final-edit
-packages/flutter/test/widgets/editable_text_test.dart	11115	controller listener changes value	partial-match	upstream-text-input-reattach.md#controller-listeners-publish-only-the-final-edit
+packages/flutter/test/widgets/editable_text_test.dart	11115	controller listener changes value	paired-match	upstream-text-input-reattach.md#controller-listeners-publish-only-the-final-edit
 packages/flutter/test/widgets/editable_text_test.dart	10977	TextEditingController.text set to empty string clears field	paired-match	upstream-text-input-reattach.md#clear-and-empty-text-updates
 packages/flutter/test/widgets/editable_text_test.dart	11013	TextEditingController.clear() behavior test	paired-match	upstream-text-input-reattach.md#clear-and-empty-text-updates
 packages/flutter/test/widgets/editable_text_test.dart	10812	Send text input state to engine when the input formatter rejects user input	paired-match	upstream-text-input-reattach.md#corrected-input-and-a-retired-client
