@@ -155,3 +155,15 @@ reports a typed layout error before arranging invalid children.
 Inserting a suitable entry recovers the same host on the next frame.
 All four pinned originals and fourteen focused native overlay cases
 passed.
+
+## A mounted overlay wrapping a child
+
+Pinned :1738, :1762 and :1927 pair. Replacing the wrapped base
+from "Hello World" to "Bye, bye" keeps its actual overlay state:
+inserting through the originally captured state paints a new
+entry on top after the update. The default unbounded version with a
+Center and the explicit content-sized version with finite loose
+constraints both produce 123×456 from the child. The host keeps its
+per-mount state and its managed base identity across builds.
+Three pinned originals, sixteen targeted native overlay tests, and
+the no-default public facade check passed.

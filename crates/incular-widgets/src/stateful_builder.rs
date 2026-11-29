@@ -128,3 +128,26 @@ impl Widget {
         )
     }
 }
+
+struct MountedValue<T>(T);
+
+impl<T: 'static> RetainedState for MountedValue<T> {
+    fn rebind_revision(&self, _: Rc<Cell<u64>>) {}
+}
+
+impl Widget {
+    /// Allocates one value for this retained element, not for the reusable
+    /// declaration. A compatible update may replace the builder without
+    /// replacing its value.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_mounted_value<T: 'static>(
+        init: impl Fn() -> T + 'static,
+        build: impl for<'a> Fn(&T, &BuildContext<'a>) -> Self + 'static,
+    ) -> Self {
+        Self::mount_scoped_builder(
+            move |_| MountedValue(init()),
+            move |value, context| build(&value.0, context),
+        )
+    }
+}

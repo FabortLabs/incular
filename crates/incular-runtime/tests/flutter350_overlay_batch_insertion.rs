@@ -891,3 +891,92 @@ fn an_overlay_without_a_suitable_sizing_entry_reports_the_invalid_configuration(
         );
     }
 }
+
+#[test]
+fn wrapping_replaces_the_base_child_without_replacing_the_overlay_state() {
+    use incular_widgets::{Center, Directionality, Positioned, Text, TextDirection};
+
+    let captured = Rc::new(RefCell::new(None::<Overlay>));
+    let scene = |label: &'static str| {
+        let captured = captured.clone();
+        let child = Center::new(Builder::new(move |context| {
+            *captured.borrow_mut() = Overlay::maybe_of(context);
+            Widget::from(Text::new(label)).with_key(label)
+        }));
+        Directionality::new(TextDirection::Ltr, Overlay::wrap(child)).into()
+    };
+    let mut runtime = Runtime::new(scene("Hello World")).unwrap();
+    frame(&mut runtime);
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&Key::from("Hello World"))
+            .is_some()
+    );
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&Key::from("Bye, bye"))
+            .is_none()
+    );
+    let existing = captured.borrow().as_ref().unwrap().clone();
+
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), scene("Bye, bye"))
+        .unwrap();
+    frame(&mut runtime);
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&Key::from("Hello World"))
+            .is_none()
+    );
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&Key::from("Bye, bye"))
+            .is_some()
+    );
+    let effect = OverlayEntry::new(
+        Positioned::new(Widget::box_(Size::new(10., 10.), INSERTED))
+            .left(0.)
+            .top(0.)
+            .width(10.)
+            .height(10.),
+    );
+    existing.insert(effect.clone());
+    assert_eq!(frame(&mut runtime), [INSERTED]);
+    assert!(effect.mounted());
+}
+
+#[test]
+fn a_wrapped_overlay_sizes_from_its_child_when_unbounded_or_explicitly_requested() {
+    use incular_widgets::{Center, Clip, ConstrainedBox, SizedBox, UnconstrainedBox};
+
+    for always in [false, true] {
+        let base = SizedBox::from_dimensions(Some(123.), Some(456.), None::<Widget>);
+        let key = Key::from("wrapped size");
+        let wrapped = if always {
+            Overlay::wrap_with_sizing(base, Clip::HardEdge, true)
+        } else {
+            Overlay::wrap(Center::new(base))
+        };
+        let host = wrapped.with_key(key.clone());
+        let contents = if always {
+            Widget::from(ConstrainedBox::new(
+                Constraints::loose(Size::new(800., 600.)),
+                host,
+            ))
+        } else {
+            host
+        };
+        let mut runtime = Runtime::new(UnconstrainedBox::new(contents).into()).unwrap();
+        frame(&mut runtime);
+        let id = runtime.tree().element_with_key(&key).unwrap();
+        assert_eq!(
+            runtime.tree().element_bounds(id).unwrap().size,
+            Size::new(123., 456.),
+            "always_size_to_content={always}"
+        );
+    }
+}

@@ -5228,3 +5228,6 @@ packages/flutter/test/widgets/overlay_test.dart	1843	Overlay throws if unconstra
 packages/flutter/test/widgets/overlay_test.dart	1862	Overlay throws if unconstrained and only positioned child	paired-match	upstream-overlay-entry-ownership.md#invalid-sizing-reports-and-recovery
 packages/flutter/test/widgets/overlay_test.dart	1895	Overlay throws if unconstrained and no canSizeOverlay child	paired-match	upstream-overlay-entry-ownership.md#invalid-sizing-reports-and-recovery
 packages/flutter/test/widgets/overlay_test.dart	1949	Overlay with alwaysSizeToContent throws without sizing child	paired-match	upstream-overlay-entry-ownership.md#invalid-sizing-reports-and-recovery
+packages/flutter/test/widgets/overlay_test.dart	1738	Overlay.wrap	paired-match	upstream-overlay-entry-ownership.md#a-mounted-overlay-wrapping-a-child
+packages/flutter/test/widgets/overlay_test.dart	1762	Overlay.wrap is sized by child in an unconstrained environment	paired-match	upstream-overlay-entry-ownership.md#a-mounted-overlay-wrapping-a-child
+packages/flutter/test/widgets/overlay_test.dart	1927	Overlay.wrap with alwaysSizeToContent is sized by child in loose constraint environment	paired-match	upstream-overlay-entry-ownership.md#a-mounted-overlay-wrapping-a-child

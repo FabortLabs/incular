@@ -82,6 +82,11 @@ sides, alignment, flip/shift/constrain policy, and dismissal reasons.
 
 ## Manual overlay entries
 
+Use `Overlay::wrap(child)` if the host should own the overlay state.
+Changes to the wrapped child retain that state. Use
+`Overlay::wrap_with_sizing(child, clip, true)` to size the overlay
+from its content even with finite loose constraints.
+
 Mount `overlay.host()` in a bounded area to display its entries. The
 host clips paint to its bounds with HardEdge. Use
 `overlay.host_with_clip(mode)` to change the clipping mode. An entry builder can find the nearest

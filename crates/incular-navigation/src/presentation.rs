@@ -1055,11 +1055,51 @@ impl BottomSheet {
 pub struct Overlay {
     store: Rc<OverlayStore>,
 }
+struct WrappedOverlay {
+    overlay: Overlay,
+    base: OverlayEntry,
+}
+
 impl Overlay {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
+    /// Wraps a child in an owned overlay. Its base can size the host in an
+    /// unbounded area, and replacing the child retains the overlay state.
+    #[must_use]
+    pub fn wrap(child: impl Into<Widget>) -> Widget {
+        Self::wrap_with_sizing(child, incular_widgets::Clip::HardEdge, false)
+    }
+
+    /// Like [Self::wrap], with explicit clipping and optional content sizing
+    /// even when both incoming axes have finite maximums.
+    #[must_use]
+    pub fn wrap_with_sizing(
+        child: impl Into<Widget>,
+        clip: incular_widgets::Clip,
+        always_size_to_content: bool,
+    ) -> Widget {
+        let child = child.into();
+        Widget::with_mounted_value(
+            || {
+                let base = OverlayEntry::new(incular_widgets::SizedBox::shrink());
+                base.set_can_size_overlay(true);
+                WrappedOverlay {
+                    overlay: Self::new(),
+                    base,
+                }
+            },
+            move |state, _| {
+                let mut base = state.base.clone();
+                base.child = child.clone();
+                state
+                    .overlay
+                    .host_configured(clip, always_size_to_content, Some(base))
+            },
+        )
+    }
+
     /// Mounts this overlay's entries within the available bounds. Entry
     /// identity remains stable as groups are inserted or rearranged.
     #[must_use]
@@ -1081,13 +1121,25 @@ impl Overlay {
         clip: incular_widgets::Clip,
         always_size_to_content: bool,
     ) -> Widget {
+        self.host_configured(clip, always_size_to_content, None)
+    }
+
+    fn host_configured(
+        &self,
+        clip: incular_widgets::Clip,
+        always_size_to_content: bool,
+        base: Option<OverlayEntry>,
+    ) -> Widget {
         use incular_widgets::{
             Alignment, Clip, ClipRect, LayoutBuilder, Positioned, Stack, StackFit,
         };
 
         let overlay = self.clone();
         let content = LayoutBuilder::new(move |_, constraints| {
-            let visible = overlay.entries();
+            let mut visible = overlay.entries();
+            if let Some(base) = &base {
+                visible.insert(0, base.clone());
+            }
             let first = visible
                 .iter()
                 .rposition(OverlayEntry::is_opaque)
