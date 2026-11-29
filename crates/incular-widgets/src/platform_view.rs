@@ -56,12 +56,19 @@ struct ControllerState {
     created: Cell<bool>,
     creation_error: RefCell<Option<PlatformOperationError>>,
     create_without_layout: Cell<bool>,
-    link_focus_protocol: Cell<bool>,
+    focus_protocol: Cell<PlatformFocusProtocol>,
     on_created: RefCell<Option<PlatformViewCreatedCallback>>,
     created_listeners: RefCell<BTreeMap<u64, PlatformViewCreatedCallback>>,
     next_created_listener: Cell<u64>,
     commands: RefCell<VecDeque<PlatformViewCommand>>,
     gestures: RefCell<BTreeMap<u64, PlatformPointer>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PlatformFocusProtocol {
+    Android,
+    Darwin,
+    Link,
 }
 
 #[derive(Default)]
@@ -122,7 +129,7 @@ impl PlatformViewController {
                 created: Cell::new(false),
                 creation_error: RefCell::new(None),
                 create_without_layout: Cell::new(false),
-                link_focus_protocol: Cell::new(false),
+                focus_protocol: Cell::new(PlatformFocusProtocol::Android),
                 on_created: RefCell::new(None),
                 created_listeners: RefCell::new(BTreeMap::new()),
                 next_created_listener: Cell::new(0),
@@ -199,6 +206,11 @@ impl PlatformViewController {
     #[must_use]
     pub fn is_created(&self) -> bool {
         !self.is_disposed() && self.state.created.get()
+    }
+
+    #[doc(hidden)]
+    pub fn may_present_before_creation(&self) -> bool {
+        self.state.focus_protocol.get() != PlatformFocusProtocol::Darwin
     }
 
     /// The host error if this controller's creation was rejected.
@@ -282,7 +294,7 @@ impl PlatformViewController {
         }
         if focused {
             self.queue(PlatformViewCommand::SetTextInputClient { id: self.id() });
-        } else {
+        } else if self.state.focus_protocol.get() != PlatformFocusProtocol::Darwin {
             self.clear_focus();
         }
     }
@@ -293,14 +305,18 @@ impl PlatformViewController {
         operation: PlatformViewFocusOperation,
         kind: PlatformOperationErrorKind,
     ) -> Option<&'static str> {
-        let link = self.state.link_focus_protocol.get();
-        if !link && kind == PlatformOperationErrorKind::Unsupported {
+        let protocol = self.state.focus_protocol.get();
+        if protocol == PlatformFocusProtocol::Android
+            && kind == PlatformOperationErrorKind::Unsupported
+        {
             // AndroidView ignores the equivalent MissingPluginException.
             return None;
         }
         Some(match operation {
             PlatformViewFocusOperation::ClearFocus => "while clearing the platform view focus",
-            PlatformViewFocusOperation::SetTextInputClient if link => {
+            PlatformViewFocusOperation::SetTextInputClient
+                if protocol == PlatformFocusProtocol::Link =>
+            {
                 "while handling framework focus changed on platform view"
             }
             PlatformViewFocusOperation::SetTextInputClient => {
@@ -801,10 +817,8 @@ impl From<PlatformViewSurface> for Widget {
     }
 }
 
-/// A widget owning the lifecycle of an Android platform view. Hosts without
-/// a native platform view adapter leave its layout area empty.
 #[derive(Clone)]
-pub struct AndroidView {
+struct OwnedPlatformView {
     view_type: String,
     creation_params: Vec<u8>,
     layout_direction: Option<TextDirection>,
@@ -813,11 +827,11 @@ pub struct AndroidView {
     on_platform_view_created: Option<PlatformViewCreatedCallback>,
 }
 
-impl AndroidView {
+impl OwnedPlatformView {
     /// Creates a declaration for the host's registered view type. A mounted
     /// declaration uses ambient Directionality unless overridden explicitly.
     #[must_use]
-    pub fn new(view_type: impl Into<String>) -> Self {
+    fn new(view_type: impl Into<String>) -> Self {
         Self {
             view_type: view_type.into(),
             creation_params: Vec::new(),
@@ -828,49 +842,21 @@ impl AndroidView {
         }
     }
 
-    /// Supplies the encoded bytes that the native view's factory expects.
-    #[must_use]
-    pub fn creation_params(mut self, encoded: impl Into<Vec<u8>>) -> Self {
-        self.creation_params = encoded.into();
-        self
-    }
-
-    #[must_use]
-    pub fn layout_direction(mut self, direction: TextDirection) -> Self {
-        self.layout_direction = Some(direction);
-        self
-    }
-
-    #[must_use]
-    pub fn hit_test_behavior(mut self, behavior: PlatformViewHitTestBehavior) -> Self {
-        self.hit_test_behavior = behavior;
-        self
-    }
-
-    #[must_use]
-    pub fn gesture_recognizers<I, F>(mut self, factories: I) -> Self
-    where
-        I: IntoIterator<Item = F>,
-        F: Into<ErasedGestureRecognizerFactory>,
-    {
-        self.gesture_recognizers = factories.into_iter().map(Into::into).collect();
-        self
-    }
-
-    /// Called once for this view ID, after the host confirms creation.
-    #[must_use]
-    pub fn on_platform_view_created(mut self, callback: impl Fn(PlatformViewId) + 'static) -> Self {
-        self.on_platform_view_created = Some(Rc::new(callback));
-        self
-    }
 }
 
-struct AndroidViewMount {
+// Distinct mount types keep a platform-widget replacement from accidentally
+// inheriting the old view's controller and focus node.
+const ANDROID_VIEW: u8 = 0;
+const UIKIT_VIEW: u8 = 1;
+const APPKIT_VIEW: u8 = 2;
+
+struct OwnedPlatformViewMount<const KIND: u8> {
     controller: RefCell<Option<PlatformViewController>>,
-    focus: FocusNode,
+    focus: RefCell<FocusNode>,
+    creation_changed: Option<DependencySource>,
 }
 
-impl crate::tree::RetainedState for AndroidViewMount {
+impl<const KIND: u8> crate::tree::RetainedState for OwnedPlatformViewMount<KIND> {
     const DISPOSE_ON_UNMOUNT: bool = true;
 
     fn dispose(&self) {
@@ -882,12 +868,14 @@ impl crate::tree::RetainedState for AndroidViewMount {
     fn rebind_revision(&self, _: Rc<Cell<u64>>) {}
 }
 
-impl From<AndroidView> for Widget {
-    fn from(value: AndroidView) -> Self {
+impl OwnedPlatformView {
+    fn into_widget<const KIND: u8>(self) -> Widget {
+        let value = self;
         Widget::mount_scoped_builder(
-            |_| AndroidViewMount {
+            |_| OwnedPlatformViewMount::<KIND> {
                 controller: RefCell::new(None),
-                focus: FocusNode::new(),
+                focus: RefCell::new(FocusNode::new()),
+                creation_changed: (KIND != ANDROID_VIEW).then(DependencySource::default),
             },
             move |mounted, context| {
                 let direction = value
@@ -901,6 +889,9 @@ impl From<AndroidView> for Widget {
                     if let Some(old) = active.take() {
                         old.dispose();
                     }
+                    if KIND != ANDROID_VIEW {
+                        *mounted.focus.borrow_mut() = FocusNode::new();
+                    }
                 }
                 let controller = active.get_or_insert_with(|| {
                     let controller = PlatformViewController::new(
@@ -908,13 +899,36 @@ impl From<AndroidView> for Widget {
                         value.creation_params.clone(),
                         direction,
                     );
-                    *controller.state.on_created.borrow_mut() =
-                        value.on_platform_view_created.clone();
+                    let on_created = value.on_platform_view_created.clone();
+                    if let Some(changed) = mounted.creation_changed.clone() {
+                        controller.state.focus_protocol.set(PlatformFocusProtocol::Darwin);
+                        controller.create_without_layout();
+                        *controller.state.on_created.borrow_mut() = Some(Rc::new(move |id| {
+                            changed.notify();
+                            if let Some(on_created) = &on_created {
+                                on_created(id);
+                            }
+                        }));
+                    } else {
+                        *controller.state.on_created.borrow_mut() = on_created;
+                    }
                     controller
                 });
                 controller.set_layout_direction(direction);
+                if let Some(changed) = &mounted.creation_changed {
+                    changed.track();
+                    if !controller.is_created() {
+                        return MetaData::new(PlatformViewMarker {
+                            controller: controller.clone(),
+                            focus_node: None,
+                            presentation: false,
+                        })
+                        .child(SizedBox::expand())
+                        .into();
+                    }
+                }
                 PlatformViewSurface::new(controller.clone())
-                    .focus_node(mounted.focus.clone())
+                    .focus_node(mounted.focus.borrow().clone())
                     .hit_test_behavior(value.hit_test_behavior)
                     .gesture_recognizers(value.gesture_recognizers.iter().cloned())
                     .into()
@@ -922,6 +936,86 @@ impl From<AndroidView> for Widget {
         )
     }
 }
+
+macro_rules! owned_platform_widget {
+    ($(#[$meta:meta])* $name:ident, $kind:ident) => {
+        $(#[$meta])*
+        #[derive(Clone)]
+        pub struct $name(OwnedPlatformView);
+
+        impl $name {
+            /// Creates a declaration for the host's registered view type.
+            #[must_use]
+            pub fn new(view_type: impl Into<String>) -> Self {
+                Self(OwnedPlatformView::new(view_type))
+            }
+
+            /// Supplies the encoded bytes expected by the view's factory.
+            #[must_use]
+            pub fn creation_params(mut self, encoded: impl Into<Vec<u8>>) -> Self {
+                self.0.creation_params = encoded.into();
+                self
+            }
+
+            /// Overrides the layout direction inherited from the widget tree.
+            #[must_use]
+            pub fn layout_direction(mut self, direction: TextDirection) -> Self {
+                self.0.layout_direction = Some(direction);
+                self
+            }
+
+            #[must_use]
+            pub fn hit_test_behavior(mut self, behavior: PlatformViewHitTestBehavior) -> Self {
+                self.0.hit_test_behavior = behavior;
+                self
+            }
+
+            #[must_use]
+            pub fn gesture_recognizers<I, F>(mut self, factories: I) -> Self
+            where
+                I: IntoIterator<Item = F>,
+                F: Into<ErasedGestureRecognizerFactory>,
+            {
+                self.0.gesture_recognizers = factories.into_iter().map(Into::into).collect();
+                self
+            }
+
+            /// Called once for this view ID, after the host confirms creation.
+            #[must_use]
+            pub fn on_platform_view_created(
+                mut self,
+                callback: impl Fn(PlatformViewId) + 'static,
+            ) -> Self {
+                self.0.on_platform_view_created = Some(Rc::new(callback));
+                self
+            }
+        }
+
+        impl From<$name> for Widget {
+            fn from(value: $name) -> Self {
+                value.0.into_widget::<$kind>()
+            }
+        }
+    };
+}
+
+owned_platform_widget!(
+    /// Owns an Android platform view. Creation waits for nonempty layout.
+    /// Hosts without an adapter leave the reserved area empty.
+    AndroidView, ANDROID_VIEW
+);
+
+owned_platform_widget!(
+    /// Owns a UIKit view. The host can create it before layout, and the
+    /// widget owns the focus node for its mounted lifetime.
+    UiKitView, UIKIT_VIEW
+);
+
+owned_platform_widget!(
+    /// Owns an AppKit view, including its pre-layout creation and retained
+    /// focus node. A host adapter displays the native view.
+    AppKitView, APPKIT_VIEW
+);
 
 /// The reserved identity and lifecycle callbacks supplied to a
 /// [`PlatformViewLink`] controller factory.
@@ -1089,7 +1183,7 @@ impl From<PlatformViewLink> for Widget {
                         id,
                         "PlatformViewLink controller must use its reserved ID"
                     );
-                    controller.state.link_focus_protocol.set(true);
+                    controller.state.focus_protocol.set(PlatformFocusProtocol::Link);
                     *connection.controller.borrow_mut() = Rc::downgrade(&controller.state);
                     if connection.ready.get() {
                         controller.acknowledge_creation();

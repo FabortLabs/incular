@@ -6072,3 +6072,10 @@ packages/flutter/test/widgets/editable_text_test.dart	7972	keyboard text selecti
 packages/flutter/test/widgets/editable_text_test.dart	13179	ignore key event from web platform	partial-mismatch	upstream-editable-web-action-ownership.md
 packages/flutter/test/widgets/navigator_test.dart	5227	Send semantic event to move a11y focus to the last focused item when pop next page	partial-match	upstream-navigator-accessibility-focus.md
 packages/flutter/test/widgets/navigator_test.dart	6432	Navigator focus restoration reports error to FlutterError	partial-match	upstream-navigator-accessibility-focus.md#explicit-ios-embedder-binding
+packages/flutter/test/widgets/platform_view_test.dart	50	Focus change reports error when channel fails	paired-match	upstream-darwin-platform-view-focus.md
+packages/flutter/test/widgets/platform_view_test.dart	2310	UiKitView can take input focus	paired-match	upstream-darwin-platform-view-focus.md
+packages/flutter/test/widgets/platform_view_test.dart	2360	UiKitView sends TextInput.setPlatformViewClient when focused	paired-match	upstream-darwin-platform-view-focus.md
+packages/flutter/test/widgets/platform_view_test.dart	2399	FocusNode is disposed on UIView dispose	partial-match	upstream-darwin-platform-view-focus.md
+packages/flutter/test/widgets/platform_view_test.dart	3186	AppKitView can take input focus	paired-match	upstream-darwin-platform-view-focus.md
+packages/flutter/test/widgets/platform_view_test.dart	3236	AppKitView sends TextInput.setPlatformViewClient when focused	paired-match	upstream-darwin-platform-view-focus.md
+packages/flutter/test/widgets/platform_view_test.dart	3275	FocusNode is disposed on UIView dispose	partial-match	upstream-darwin-platform-view-focus.md

@@ -7028,14 +7028,20 @@ impl Runtime {
                 continue;
             }
             let id = placement.controller.id();
-            let place = placement.initial_layout.map(|_| PlatformViewCommand::Place {
-                id,
-                bounds: placement.bounds,
-                visible_bounds: placement
-                    .visible_bounds
-                    .unwrap_or(Rect::from_origin_size(placement.bounds.origin, Size::ZERO)),
-                visible: placement.visible_bounds.is_some(),
-            });
+            let place = placement
+                .initial_layout
+                .filter(|_| {
+                    placement.controller.is_created()
+                        || placement.controller.may_present_before_creation()
+                })
+                .map(|_| PlatformViewCommand::Place {
+                    id,
+                    bounds: placement.bounds,
+                    visible_bounds: placement
+                        .visible_bounds
+                        .unwrap_or(Rect::from_origin_size(placement.bounds.origin, Size::ZERO)),
+                    visible: placement.visible_bounds.is_some(),
+                });
             let record = self
                 .platform_views
                 .entry(id)
