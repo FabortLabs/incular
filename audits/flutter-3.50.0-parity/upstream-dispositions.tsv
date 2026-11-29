@@ -5629,3 +5629,4 @@ packages/flutter/test/services/raw_keyboard_test.dart	2622	Code points with more
 packages/flutter/test/services/raw_keyboard_test.dart	2670	data.toString	paired-match	upstream-raw-key-diagnostics.md
 packages/flutter/test/services/raw_keyboard_test.dart	2859	Code points with more than three Unicode scalar values are not allowed	paired-match	upstream-raw-key-diagnostics.md
 packages/flutter/test/services/raw_keyboard_test.dart	2922	data.toString	paired-match	upstream-raw-key-diagnostics.md
+packages/flutter/test/services/raw_keyboard_test.dart	859	RawKeyboard asserts if no keys are in keysPressed after receiving a key down event	paired-match	upstream-raw-key-reconciliation-error.md

@@ -4901,6 +4901,9 @@ impl Runtime {
     }
 
     fn dispatch_flutter_raw_only(&mut self, raw: &incular_widgets::RawKeyEvent) -> bool {
+        if !self.accept_supplied_raw(raw) {
+            return true;
+        }
         self.adopt_external_focus_change();
         self.notify_raw_key_routes(raw.portable(), incular_widgets::RawKeyDelivery::Supplied(raw));
         let handled = match self.key_message_route {
@@ -4995,14 +4998,25 @@ impl Runtime {
         hardware.handled
     }
 
+    fn accept_supplied_raw(&mut self, raw: &incular_widgets::RawKeyEvent) -> bool {
+        match self.legacy_raw_keyboard.observe_checked(raw) {
+            Ok(()) => true,
+            Err(error) => {
+                if let Some(debug) = &self.keyboard_event_debug_listener {
+                    debug(&error.to_string());
+                } else {
+                    tracing::warn!(%error, "discarding malformed legacy key packet");
+                }
+                false
+            }
+        }
+    }
+
     fn notify_raw_key_routes(
-        &mut self,
+        &self,
         event: &KeyboardEvent,
         raw_delivery: incular_widgets::RawKeyDelivery<'_>,
     ) {
-        if let incular_widgets::RawKeyDelivery::Supplied(raw) = raw_delivery {
-            self.legacy_raw_keyboard.observe(raw);
-        }
         self.tree.notify_raw_keyboard_observers_with_report(
             self.focused, event, raw_delivery, |error| self.report_raw_keyboard_error(error),
         );
@@ -5037,9 +5051,21 @@ impl Runtime {
         &mut self,
         event: KeyboardEvent,
         source: KeyboardInputSource,
-        message_source: KeyMessageSource<'_>,
+        mut message_source: KeyMessageSource<'_>,
     ) -> bool {
         use incular_widgets::{RawKeyDelivery, RawKeyPlatformData};
+        if let RawKeyDelivery::Supplied(raw) = message_source.raw_delivery()
+            && !self.accept_supplied_raw(raw)
+        {
+            message_source = match message_source {
+                KeyMessageSource::Raw(_) => return true,
+                KeyMessageSource::Paired(_) => KeyMessageSource::Typed,
+                KeyMessageSource::FlutterBatch { before, last_synthesized, .. } => {
+                    KeyMessageSource::FlutterBatch { before, raw: None, last_synthesized }
+                }
+                other => other,
+            };
+        }
         let raw_delivery = message_source.raw_delivery();
         let virtual_android = matches!(
             raw_delivery,

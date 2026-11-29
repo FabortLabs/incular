@@ -92,7 +92,7 @@ pub use incular_widgets::RawKeyboardListenerError;
 pub use flutter_key_transit::{
     FlutterEngineKeyData, FlutterEngineKeyEvent, FlutterKeyTransit, FlutterKeyTransitMode,
 };
-pub use raw_keyboard::{LegacyRawKeyboardState, RawKeyboardSubscription};
+pub use raw_keyboard::{LegacyRawKeyboardError, LegacyRawKeyboardState, RawKeyboardSubscription};
 pub use global_shortcuts::{
     GlobalShortcutCompletionStatus, GlobalShortcutRegistration, GlobalShortcutRegistrationRequest,
     GlobalShortcutRequestId, GlobalShortcutService, GlobalShortcutUnregistrationRequest,

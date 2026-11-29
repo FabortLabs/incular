@@ -8,9 +8,11 @@ use incular_core::{
 };
 use incular_runtime::{
     FlutterEngineKeyData as Data, FlutterEngineKeyEvent, FlutterKeyTransit, FlutterKeyTransitMode,
-    KeyMessage, RawKeyboardSubscription, Runtime,
+    KeyMessage, LegacyRawKeyboardError, LegacyRawKeyboardState, RawKeyboardSubscription, Runtime,
 };
-use incular_widgets::{Focus, KeyEventResult, RawKeyEvent, SizedBox, WebRawKeyData};
+use incular_widgets::{
+    Focus, KeyEventResult, RawKeyEvent, SizedBox, WebRawKeyData, WindowsRawKeyData,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Event {
@@ -293,4 +295,168 @@ fn a_windows_ime_only_down_and_matching_release_do_not_flush_the_waiting_batch()
             Event::FocusRaw(Code::KeyA, KeyState::Down),
         ]
     );
+}
+
+fn contradictory_windows_shift() -> RawKeyEvent {
+    WindowsRawKeyData {
+        key_code: 16,
+        scan_code: 42,
+        ..WindowsRawKeyData::default()
+    }
+    .into_event(KeyState::Down, false)
+}
+
+#[test]
+fn a_modifier_down_with_no_keys_after_reconciliation_is_rejected_before_routing() {
+    const ERROR: &str = "Attempted to send a key down event when no keys are in keysPressed";
+    let windows = contradictory_windows_shift();
+    let browser = WebRawKeyData {
+        code: "ShiftLeft".into(),
+        ..WebRawKeyData::default()
+    }
+    .into_event(KeyState::Down, false, false);
+    let mut pressed = LegacyRawKeyboardState::default();
+    for raw in [&windows, &browser] {
+        let error = pressed.observe_checked(raw).unwrap_err();
+        assert_eq!(error, LegacyRawKeyboardError::EmptyPressedKeysOnKeyDown);
+        assert_eq!(error.to_string(), ERROR);
+        assert!(pressed.logical_keys_pressed().is_empty());
+    }
+
+    let mut scene = Scene::new();
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    scene.runtime.set_keyboard_event_debug_listener({
+        let reports = reports.clone();
+        move |message| {
+            if message == ERROR {
+                reports.borrow_mut().push(message.to_owned());
+            }
+        }
+    });
+    assert!(scene.runtime.dispatch_key_message(KeyMessage::Raw(windows)));
+    assert!(
+        scene
+            .runtime
+            .dispatch_key_message(KeyMessage::FlutterBatch {
+                typed: Vec::new(),
+                raw: Some(browser),
+            })
+    );
+    assert!(scene.log.take().is_empty());
+    assert!(
+        !scene
+            .runtime
+            .hardware_keyboard()
+            .is_physical_key_pressed(Code::ShiftLeft)
+    );
+    assert!(
+        scene
+            .runtime
+            .legacy_raw_keyboard()
+            .logical_keys_pressed()
+            .is_empty()
+    );
+    assert_eq!(reports.take(), [ERROR, ERROR]);
+
+    let valid = WindowsRawKeyData {
+        key_code: 16,
+        scan_code: 54,
+        modifiers: WindowsRawKeyData::SHIFT | WindowsRawKeyData::RIGHT_SHIFT,
+        ..WindowsRawKeyData::default()
+    }
+    .into_event(KeyState::Down, false);
+    scene.runtime.dispatch_key_message(KeyMessage::Raw(valid));
+    assert!(
+        scene
+            .log
+            .take()
+            .contains(&Event::Raw(Code::ShiftRight, KeyState::Down))
+    );
+    assert!(
+        scene
+            .runtime
+            .hardware_keyboard()
+            .is_physical_key_pressed(Code::ShiftRight)
+    );
+    assert!(reports.take().is_empty());
+
+    let mut custom = Scene::new();
+    let custom_calls = Rc::new(RefCell::new(0));
+    custom.runtime.set_key_message_handler({
+        let custom_calls = custom_calls.clone();
+        move |_| {
+            *custom_calls.borrow_mut() += 1;
+            false
+        }
+    });
+    assert!(
+        custom
+            .runtime
+            .dispatch_key_message(KeyMessage::Raw(contradictory_windows_shift()))
+    );
+    assert_eq!(*custom_calls.borrow(), 0);
+    assert!(custom.log.take().is_empty());
+}
+
+#[test]
+fn malformed_raw_half_is_removed_without_dropping_typed_events_or_their_origin() {
+    for engine_batch in [false, true] {
+        let mut scene = Scene::new();
+        let routes = Rc::new(RefCell::new(Vec::new()));
+        scene.runtime.set_key_message_handler({
+            let routes = routes.clone();
+            move |message| {
+                routes.borrow_mut().push(message.clone());
+                false
+            }
+        });
+        let key_a = KeyboardEvent::key_down(KeyboardKey::Character("a".into()), Code::KeyA);
+        let key_b = KeyboardEvent::key_down(KeyboardKey::Character("b".into()), Code::KeyB);
+        let message = if engine_batch {
+            KeyMessage::FlutterBatch {
+                typed: vec![
+                    FlutterEngineKeyEvent::new(key_b, true),
+                    FlutterEngineKeyEvent::new(key_a, false),
+                ],
+                raw: Some(contradictory_windows_shift()),
+            }
+        } else {
+            KeyMessage::TypedAndRaw {
+                typed: key_a,
+                raw: contradictory_windows_shift(),
+            }
+        };
+        scene.runtime.dispatch_key_message(message);
+
+        let mut expected = Vec::new();
+        if engine_batch {
+            expected.push(Event::Hardware(
+                Code::KeyB,
+                KeyState::Down,
+                HardwareKeyOrigin::EngineSynthesized,
+            ));
+        }
+        expected.push(Event::Hardware(
+            Code::KeyA,
+            KeyState::Down,
+            HardwareKeyOrigin::Supplied,
+        ));
+        assert_eq!(scene.log.take(), expected);
+        match routes.take().as_slice() {
+            [KeyMessage::FlutterBatch { typed, raw: None }] if engine_batch => {
+                assert_eq!(typed.len(), 2);
+                assert!(typed[0].synthesized);
+                assert!(!typed[1].synthesized);
+            }
+            [KeyMessage::Typed(event)] if !engine_batch => assert_eq!(event.code, Code::KeyA),
+            routes => panic!("unexpected custom routes: {routes:?}"),
+        }
+        assert!(
+            scene
+                .runtime
+                .legacy_raw_keyboard()
+                .logical_keys_pressed()
+                .is_empty()
+        );
+    }
 }

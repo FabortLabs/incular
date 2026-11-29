@@ -91,6 +91,13 @@ pub struct LegacyRawKeyboardState {
     filter: LegacyRawPacketFilter,
 }
 
+/// A supplied legacy packet contradicted its own reconciled pressed state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum LegacyRawKeyboardError {
+    #[error("Attempted to send a key down event when no keys are in keysPressed")]
+    EmptyPressedKeysOnKeyDown,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct LegacyRawPacketFilter {
     skipped_by_physical: BTreeSet<u64>,
@@ -154,12 +161,16 @@ impl LegacyRawKeyboardState {
         true
     }
 
-    pub(crate) fn observe(&mut self, event: &RawKeyEvent) {
+    /// Reconciles a platform packet with the pressed state. Returns an error
+    /// if a down leaves no keys pressed; the reconciled state is retained.
+    pub fn observe_checked(&mut self, event: &RawKeyEvent) -> Result<(), LegacyRawKeyboardError> {
         use LogicalKeyboardKey as L;
         use PhysicalKeyboardKey as P;
         use RawKeyboardModifier as M;
         use RawKeyboardSide as S;
-        let Some(data) = event.data() else { return };
+        let Some(data) = event.data() else {
+            return Ok(());
+        };
         let (physical, logical) = match data {
             RawKeyPlatformData::Android(data) => {
                 (data.flutter_physical_key_id(), data.flutter_logical_key())
@@ -179,7 +190,7 @@ impl LegacyRawKeyboardState {
             RawKeyPlatformData::Windows(data) => {
                 (data.flutter_physical_key_id(), data.flutter_logical_key())
             }
-            _ => return,
+            _ => return Ok(()),
         };
         if event.is_key_down() {
             self.pressed.insert(physical, logical);
@@ -344,6 +355,10 @@ impl LegacyRawKeyboardState {
                 self.pressed.entry(physical).or_insert(logical);
             }
         }
+        if event.is_key_down() && self.pressed.is_empty() {
+            return Err(LegacyRawKeyboardError::EmptyPressedKeysOnKeyDown);
+        }
+        Ok(())
     }
 
     /// Project only known modifiers: unfamiliar legacy physical IDs
