@@ -620,6 +620,7 @@ pub struct TextFieldSpec {
     pub(crate) text_direction: Option<TextDirection>,
     pub(crate) locale: Option<incular_config::Locale>,
     pub(crate) paragraph_layout: bool,
+    pub(crate) infer_autocorrect: bool,
     pub(crate) traits: incular_platform::TextInputTraits,
     pub(crate) scroll_padding: incular_config::EdgeInsets,
     pub(crate) cursor_opacity_animates: bool,
@@ -640,6 +641,21 @@ pub struct TextFieldSpec {
 }
 
 impl TextFieldSpec {
+    /// Flutter `EditableText._inferAutocorrect` using the active target, not
+    /// the architecture on which this tree happened to be compiled.
+    pub(super) fn autocorrect_for(&self, target: incular_config::TargetPlatform) -> bool {
+        if !self.infer_autocorrect {
+            return self.traits.autocorrect;
+        }
+        cfg!(target_arch = "wasm32")
+            || target != incular_config::TargetPlatform::Ios
+            || !self.traits.autofill_hints.as_ref().is_some_and(|hints| {
+                hints.iter().any(|hint| {
+                    matches!(hint.as_str(), "username" | "password" | "newPassword")
+                })
+            })
+    }
+
     pub(crate) fn effective_mouse_cursor(&self) -> crate::MouseCursor {
         self.mouse_cursor.unwrap_or(if self.enabled {
             crate::MouseCursor::Text

@@ -864,6 +864,7 @@ impl PartialEq for TextFieldSpec {
             && self.text_direction == other.text_direction
             && self.locale == other.locale
             && self.paragraph_layout == other.paragraph_layout
+            && self.infer_autocorrect == other.infer_autocorrect
             && self.traits == other.traits
             && self.scroll_padding == other.scroll_padding
             && self.cursor_opacity_animates == other.cursor_opacity_animates

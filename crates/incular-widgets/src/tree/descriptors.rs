@@ -2529,18 +2529,6 @@ impl EditableText {
     }
 }
 
-/// Flutter's `EditableText._inferAutocorrect`.
-fn infer_autocorrect(autofill_hints: Option<&[String]>) -> bool {
-    let Some(hints) = autofill_hints.filter(|hints| !hints.is_empty()) else {
-        return true;
-    };
-    // `username`, `password` and `newPassword` are password related hints;
-    // iOS flashes its password bar while autocorrect is on.
-    !(cfg!(target_os = "ios")
-        && hints
-            .iter()
-            .any(|hint| matches!(hint.as_str(), "username" | "password" | "newPassword")))
-}
 fn input_formatters_should_run(
     old: &incular_text::TextEditingValue,
     next: &incular_text::TextEditingValue,
@@ -2713,10 +2701,9 @@ impl From<EditableText> for Widget {
             text_direction: value.text_direction,
             locale: value.locale,
             paragraph_layout: value.paragraph_layout,
+            infer_autocorrect: value.autocorrect.is_none(),
             traits: incular_platform::TextInputTraits {
-                autocorrect: value
-                    .autocorrect
-                    .unwrap_or_else(|| infer_autocorrect(value.autofill_hints.as_deref())),
+                autocorrect: value.autocorrect.unwrap_or(true),
                 smart_dashes_type: value.smart_dashes_type.unwrap_or(if value.obscure_text {
                     crate::SmartDashesType::Disabled
                 } else {

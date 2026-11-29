@@ -5657,3 +5657,6 @@ packages/flutter/test/widgets/image_test.dart	1154	Image invokes frameBuilder wi
 packages/flutter/test/widgets/image_test.dart	1186	Image state handles frameBuilder update	paired-match	upstream-image-frame-builder.md
 packages/flutter/test/widgets/image_test.dart	1025	Image contributes semantics	paired-match	upstream-image-semantic-identity.md
 packages/flutter/test/widgets/image_test.dart	1058	Image can exclude semantics	paired-match	upstream-image-semantic-identity.md
+packages/flutter/test/widgets/editable_text_test.dart	4562	iOS autocorrect value is inferred from AutofillHints - username	paired-match	upstream-ios-credential-autocorrect.md
+packages/flutter/test/widgets/editable_text_test.dart	4589	iOS autocorrect value is inferred from AutofillHints - password	paired-match	upstream-ios-credential-autocorrect.md
+packages/flutter/test/widgets/editable_text_test.dart	4616	iOS autocorrect value is inferred from AutofillHints - newPassword	paired-match	upstream-ios-credential-autocorrect.md

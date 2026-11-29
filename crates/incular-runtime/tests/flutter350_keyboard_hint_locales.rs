@@ -98,3 +98,112 @@ fn flutter_wire_distinguishes_language_tags_empty_and_null() {
         );
     }
 }
+
+fn credential_editor(
+    controller: &TextEditingController,
+    focus: &FocusNode,
+    hints: &[&str],
+    explicit: Option<bool>,
+) -> EditableText {
+    let input = editor(controller, focus, None).autofill_hints(Some(hints.iter().copied()));
+    if let Some(value) = explicit {
+        input.autocorrect(value)
+    } else {
+        input
+    }
+}
+
+fn platform_autocorrect(commands: &[TextInputCommand]) -> bool {
+    commands
+        .iter()
+        .find_map(|command| match command {
+            TextInputCommand::SetClient { configuration, .. } => {
+                Some(configuration.traits.autocorrect)
+            }
+            _ => None,
+        })
+        .expect("the live editor must send its configuration")
+}
+
+fn assert_ios_credential_autocorrect(hint: &str) {
+    let focus = FocusNode::new();
+    let field = credential_editor(&TextEditingController::new(), &focus, &[hint], None);
+    let mut runtime = Runtime::new(field.into()).unwrap();
+    runtime.set_text_target_platform(incular_config::TargetPlatform::Ios);
+    frame(&mut runtime);
+    focus.request_focus();
+    frame(&mut runtime);
+    assert!(!platform_autocorrect(&runtime.take_text_input_commands()));
+}
+
+#[test]
+fn ios_keyboard_defaults_autocorrect_off_for_username() {
+    assert_ios_credential_autocorrect("username");
+}
+
+#[test]
+fn ios_keyboard_defaults_autocorrect_off_for_password() {
+    assert_ios_credential_autocorrect("password");
+}
+
+#[test]
+fn ios_keyboard_defaults_autocorrect_off_for_new_password() {
+    assert_ios_credential_autocorrect("newPassword");
+}
+
+#[test]
+fn only_credential_hints_affect_the_ios_default_and_an_explicit_value_wins() {
+    use incular_config::TargetPlatform as Target;
+
+    for (target, hints, explicit, expected) in [
+        (Target::Ios, &["email", "username"][..], None, false),
+        (Target::Ios, &["newUsername"][..], None, true),
+        (Target::Ios, &[][..], None, true),
+        (Target::Ios, &["password"][..], Some(true), true),
+        (Target::Ios, &["email"][..], Some(false), false),
+        (Target::MacOs, &["password"][..], None, true),
+        (Target::Android, &["username"][..], None, true),
+    ] {
+        let focus = FocusNode::new();
+        let field = credential_editor(&TextEditingController::new(), &focus, hints, explicit);
+        let mut runtime = Runtime::new(field.into()).unwrap();
+        runtime.set_text_target_platform(target);
+        frame(&mut runtime);
+        focus.request_focus();
+        frame(&mut runtime);
+        assert_eq!(
+            platform_autocorrect(&runtime.take_text_input_commands()),
+            expected,
+            "{target:?}, {hints:?}, {explicit:?}"
+        );
+    }
+}
+
+#[test]
+fn retargeting_a_focused_editor_refreshes_autocorrect_without_showing_the_keyboard() {
+    use incular_config::TargetPlatform as Target;
+
+    let focus = FocusNode::new();
+    let field = credential_editor(&TextEditingController::new(), &focus, &["username"], None);
+    let mut runtime = Runtime::new(field.into()).unwrap();
+    runtime.set_text_target_platform(Target::MacOs);
+    frame(&mut runtime);
+    focus.request_focus();
+    frame(&mut runtime);
+    let retained = runtime.focused_element().unwrap();
+    assert!(platform_autocorrect(&runtime.take_text_input_commands()));
+
+    for (platform, enabled) in [(Target::Ios, false), (Target::MacOs, true)] {
+        runtime.set_text_target_platform(platform);
+        assert!(runtime.frame_requested());
+        frame(&mut runtime);
+        let commands = runtime.take_text_input_commands();
+        assert_eq!(platform_autocorrect(&commands), enabled);
+        assert_eq!(runtime.focused_element(), Some(retained));
+        assert!(
+            !commands
+                .iter()
+                .any(|command| matches!(command, TextInputCommand::Show { .. }))
+        );
+    }
+}

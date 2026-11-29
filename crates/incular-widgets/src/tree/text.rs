@@ -156,11 +156,18 @@ impl WidgetTree {
     #[doc(hidden)]
     pub fn set_editable_target_platform(&mut self, target: incular_config::TargetPlatform) -> bool {
         use incular_config::TargetPlatform;
-        let caret_changed = self.editable_target_platform.is_apple() != target.is_apple();
-        let fragment_mode_changed = (self.editable_target_platform == TargetPlatform::MacOs)
+        let previous = self.editable_target_platform;
+        let caret_changed = previous.is_apple() != target.is_apple();
+        let fragment_mode_changed = (previous == TargetPlatform::MacOs)
             != (target == TargetPlatform::MacOs);
+        let autocorrect_changed = !cfg!(target_arch = "wasm32")
+            && (previous == TargetPlatform::Ios) != (target == TargetPlatform::Ios)
+            && self.elements.iter().any(|(_, element)| {
+                matches!(element.widget.kind(), WidgetKind::TextField(spec)
+                    if spec.autocorrect_for(previous) != spec.autocorrect_for(target))
+            });
         self.editable_target_platform = target;
-        let mut changed = caret_changed && self.repaint_editable_carets();
+        let mut changed = (caret_changed && self.repaint_editable_carets()) || autocorrect_changed;
         if fragment_mode_changed {
             let rich_fields: Vec<_> = self
                 .renders
@@ -4619,7 +4626,10 @@ impl WidgetTree {
                 .semantic_properties()
                 .text_input_action
                 .unwrap_or_default(),
-            traits: spec.traits.clone(),
+            traits: incular_platform::TextInputTraits {
+                autocorrect: spec.autocorrect_for(self.editable_target_platform),
+                ..spec.traits.clone()
+            },
             bounds,
             caret_rect,
         })
