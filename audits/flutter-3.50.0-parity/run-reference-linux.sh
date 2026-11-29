@@ -7,6 +7,7 @@ usage() {
     '       bash run-reference-linux.sh web-raw-keyboard services/raw_keyboard_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-text-input services/text_input_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-editable widgets/editable_text_test.dart "Exact full test name" [...]' \
+    '       bash run-reference-linux.sh web-editable-shortcuts widgets/editable_text_shortcuts_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-semantics widgets/semantics_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-basic widgets/basic_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-selectable widgets/selectable_region_test.dart "Exact full test name" [...]' \
@@ -38,7 +39,7 @@ case "$mode" in
     [[ "$test_file" =~ ^[a-z0-9_]+_test\.dart$ ]] || usage
     fixture="$audit/reference-probes/test/$test_file"
     ;;
-  upstream|web-raw-keyboard|web-text-input|web-editable|web-semantics|web-basic|web-selectable|web-focus|web-paragraph|web-scaffold|tooling|scaffold|scaffold-probe)
+  upstream|web-raw-keyboard|web-text-input|web-editable|web-editable-shortcuts|web-semantics|web-basic|web-selectable|web-focus|web-paragraph|web-scaffold|tooling|scaffold|scaffold-probe)
     (( $# >= 1 && $# <= 5 )) || usage
     if [[ "$mode" == tooling ]]; then
       [[ "$test_file" =~ ^([a-z0-9_]+/)*[a-z0-9_]+_test\.dart$ ]] || usage
@@ -66,6 +67,7 @@ case "$mode" in
       if [[ "$mode" == web-raw-keyboard && "$test_file" != services/raw_keyboard_test.dart ]] ||
          [[ "$mode" == web-text-input && "$test_file" != services/text_input_test.dart ]] ||
          [[ "$mode" == web-editable && "$test_file" != widgets/editable_text_test.dart ]] ||
+         [[ "$mode" == web-editable-shortcuts && "$test_file" != widgets/editable_text_shortcuts_test.dart ]] ||
          [[ "$mode" == web-semantics && "$test_file" != widgets/semantics_test.dart ]] ||
          [[ "$mode" == web-basic && "$test_file" != widgets/basic_test.dart ]] ||
          [[ "$mode" == web-selectable && "$test_file" != widgets/selectable_region_test.dart ]] ||
@@ -151,6 +153,8 @@ PY
       cp -- "$fixture" "$destination/"
     elif [[ "$mode" == web-text-input ]]; then
       cp "$fixture" "$source_root/services/text_input_utils.dart" "$destination/"
+    elif [[ "$mode" == web-editable-shortcuts ]]; then
+      cp "$fixture" "$source_root/widgets/"{clipboard_utils,keyboard_utils}.dart "$destination/"
     elif [[ "$mode" == web-editable ]]; then
       cp "$fixture" "$source_root/widgets/"{clipboard_utils,editable_text_tester,editable_text_utils,live_text_utils,semantics_tester}.dart "$destination/"
     elif [[ "$mode" == web-selectable ]]; then

@@ -54,3 +54,27 @@ passes 4→82→78→2 with the expected affinities. Native comparisons run
 with the pinned font registered separately on each test thread and
 with the ordinary fallback font at the same measured height. The
 baseline search avoids skipping an extra line at a rounded boundary.
+
+## Browser selection with Shift and arrows
+
+The pinned web-only originals
+`widgets/editable_text_shortcuts_test.dart:2041,2058,2075,2095,2115,2132,2149,2168,2187,2207`
+run in headless Chromium with the Linux, macOS and Windows shortcut
+maps (30 expansions). The Incular probe instantiates the actual
+Wasm runtime in Chromium, registers the web host's Inter face, and
+delivers browser keyboard events through a small test bridge to a
+focused, laid-out editor. Both sides check exact selection offsets,
+unchanged text and focus.
+
+With selection enabled, Shift extends one character or visual line
+without moving the anchor. The platform's Alt/Meta modifiers extend to
+the line or document edge as appropriate. Previously, Incular also
+extended the range with interactive selection explicitly disabled
+(5→4 and 5→6). It now moves the caret to 4 or 6 without selecting.
+The native regression also covers collapsing an existing reversed
+selection when the flag is disabled.
+
+The browser fixture compares the framework's keyboard behavior, not
+browser-native text controls or GPU raster output. The engine and
+renderer choice are unchanged. Both focused Rust targets passed
+(31 tests).

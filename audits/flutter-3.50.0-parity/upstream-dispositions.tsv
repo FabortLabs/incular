@@ -5334,3 +5334,13 @@ packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1438	run can be 
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1461	run can be interrupted by selection changes	paired-match	upstream-editable-arrow-movement.md#vertical-arrows-and-page-movement
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1491	long run with fractional text height	paired-match	upstream-editable-arrow-movement.md#vertical-arrows-and-page-movement
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	1520	does not create invalid selection	paired-match	upstream-editable-arrow-movement.md#vertical-arrows-and-page-movement
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2041	select up	paired-match	upstream-editable-arrow-movement.md#browser-selection-with-shift-and-arrows
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2058	select down	paired-match	upstream-editable-arrow-movement.md#browser-selection-with-shift-and-arrows
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2075	select all up	paired-match	upstream-editable-arrow-movement.md#browser-selection-with-shift-and-arrows
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2095	select all down	paired-match	upstream-editable-arrow-movement.md#browser-selection-with-shift-and-arrows
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2115	select left	paired-match	upstream-editable-arrow-movement.md#browser-selection-with-shift-and-arrows
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2132	select right	paired-match	upstream-editable-arrow-movement.md#browser-selection-with-shift-and-arrows
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2149	select left should not expand selection if selection is disabled	paired-match	upstream-editable-arrow-movement.md#browser-selection-with-shift-and-arrows
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2168	select right should not expand selection if selection is disabled	paired-match	upstream-editable-arrow-movement.md#browser-selection-with-shift-and-arrows
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2187	select all left	paired-match	upstream-editable-arrow-movement.md#browser-selection-with-shift-and-arrows
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2207	select all right	paired-match	upstream-editable-arrow-movement.md#browser-selection-with-shift-and-arrows

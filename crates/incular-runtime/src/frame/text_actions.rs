@@ -803,6 +803,9 @@ impl Runtime {
                 true
             }
             ExtendByCharacter { forward, collapse } => {
+                // Flutter still runs caret movement when interactive
+                // selection is off, but Shift cannot create a range.
+                let collapse = collapse || !self.tree.text_field_keyboard_selection_enabled(field);
                 if !selection.is_collapsed() && collapse {
                     controller.set_selection(TextSelection::collapsed(if forward {
                         selection.end()

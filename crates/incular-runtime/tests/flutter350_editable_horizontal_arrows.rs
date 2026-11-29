@@ -54,6 +54,14 @@ fn mount(
     platform: TextShortcutPlatform,
     initial: FlutterTextSelection,
 ) -> (Runtime, TextEditingController) {
+    mount_with_selection_policy(platform, initial, true)
+}
+
+fn mount_with_selection_policy(
+    platform: TextShortcutPlatform,
+    initial: FlutterTextSelection,
+    interactive: bool,
+) -> (Runtime, TextEditingController) {
     let controller = TextEditingController::with_text(TEXT);
     assert!(controller.set_flutter_selection_utf16(initial));
     let editor = EditableText::new(controller.clone())
@@ -61,6 +69,7 @@ fn mount(
         .style(original_style())
         .cursor_width(0.)
         .multiline(true)
+        .enable_interactive_selection(interactive)
         .autofocus(true);
     let mut runtime = Runtime::new(editor.into()).unwrap();
     runtime.set_text_shortcut_platform(platform);
@@ -210,4 +219,29 @@ fn macos_alt_and_meta_arrows_respect_the_same_word_and_visual_line_edges() {
         Modifiers::ALT,
         Modifiers::META,
     );
+}
+
+#[test]
+fn disabled_selection_keeps_shift_arrow_navigation_but_never_extends_the_range() {
+    for &platform in ALL {
+        for (initial, expected_left, expected_right) in [
+            (select(5, 5), select(4, 4), select(6, 6)),
+            (select(7, 4), select(4, 4), select(7, 7)),
+        ] {
+            let (mut runtime, controller) = mount_with_selection_policy(platform, initial, false);
+            let focus = runtime.focused_element();
+            for (right, expected) in [(false, expected_left), (true, expected_right)] {
+                assert!(controller.set_flutter_selection_utf16(initial));
+                render(&mut runtime);
+                arrow(&mut runtime, right, Modifiers::SHIFT);
+                assert_eq!(runtime.focused_element(), focus);
+                assert_eq!(controller.text(), TEXT);
+                assert_eq!(
+                    controller.flutter_selection(),
+                    expected,
+                    "{platform:?} {right}"
+                );
+            }
+        }
+    }
 }

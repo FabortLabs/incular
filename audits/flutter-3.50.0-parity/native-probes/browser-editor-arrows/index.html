@@ -1,0 +1,73 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Incular web editor arrow parity</title>
+<canvas id="surface" tabindex="0" width="201" height="200"></canvas>
+<pre id="results">Running</pre>
+<script type="module">
+  import init, { EditorArrowProbe } from "./browser_editor_arrows.js";
+
+  const output = document.getElementById("results");
+  const surface = document.getElementById("surface");
+  const vertical = "1\n2\n3\n4\n5\n6\n7\n8\n9";
+  const horizontal = "testing";
+  const cases = [
+    [2041, "ArrowUp", vertical, true, false, "5:3"],
+    [2058, "ArrowDown", vertical, true, false, "5:7"],
+    [2075, "ArrowUp", vertical, true, true, "5:0"],
+    [2095, "ArrowDown", vertical, true, true, "5:17"],
+    [2115, "ArrowLeft", horizontal, true, false, "5:4"],
+    [2132, "ArrowRight", horizontal, true, false, "5:6"],
+    [2149, "ArrowLeft", horizontal, false, false, "4:4"],
+    [2168, "ArrowRight", horizontal, false, false, "6:6"],
+    [2187, "ArrowLeft", horizontal, true, true, "5:0"],
+    [2207, "ArrowRight", horizontal, true, true, "5:7"],
+  ];
+
+  let probe;
+  let keyError;
+  const forward = (event) => {
+    try {
+      probe.key(event.key, event.code, event.type === "keydown",
+        event.shiftKey, event.altKey, event.metaKey);
+    } catch (error) {
+      keyError = String(error);
+    }
+  };
+  surface.addEventListener("keydown", forward);
+  surface.addEventListener("keyup", forward);
+  try {
+    await init();
+    const observations = [];
+    const mismatches = [];
+    for (const platform of ["linux", "macOS", "windows"]) {
+      for (const [line, key, text, interactive, full, expected] of cases) {
+        probe = new EditorArrowProbe(platform, text, interactive);
+        surface.focus();
+        keyError = null;
+        const init = {
+          key, code: key, shiftKey: true, cancelable: true,
+          metaKey: full && platform === "macOS",
+          altKey: full && platform !== "macOS",
+        };
+        for (const type of ["keydown", "keyup"]) {
+          surface.dispatchEvent(new KeyboardEvent(type, init));
+        }
+        const actual = probe.offsets();
+        const description = `${platform} :${line} ${key} → ${actual}`;
+        observations.push(description);
+        if (keyError || actual !== expected || probe.text() !== text
+          || !probe.focused() || document.activeElement !== surface) {
+          mismatches.push(`${description}, expected ${expected}: ${keyError ?? "state mismatch"}`);
+        }
+        probe.free();
+      }
+    }
+    output.textContent = [
+      mismatches.length ? "FAIL" : "PASS", ...observations, ...mismatches,
+    ].join("\n");
+  } catch (error) {
+    output.textContent = `FAIL: ${error}`;
+  } finally {
+    await fetch("/result", {method: "POST", body: output.textContent});
+  }
+</script>
