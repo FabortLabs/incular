@@ -662,3 +662,105 @@ fn taps_on_the_explicit_track_or_thumb_do_not_reach_the_content() {
     tap(&mut scene, 750, 400., 300.);
     assert_eq!(taps.get(), 1);
 }
+
+#[test]
+#[cfg(debug_assertions)]
+fn an_always_visible_thumb_reports_an_unattached_controller_after_layout() {
+    use incular_widgets::internal::TreeError;
+
+    let supplied = ScrollController::new();
+    let independent = ScrollController::new();
+    let view = SingleChildScrollView::new(Widget::box_(Size::new(50., 1000.), Color::WHITE))
+        .controller(independent.clone());
+    let bar = RawScrollbar::new(supplied.clone())
+        .thumb_visibility(true)
+        .with_child(view);
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, bar).into()).unwrap();
+    let Err(TreeError::InvalidWidgetConfiguration { widget, reason }) =
+        runtime.run_frame_at(Constraints::tight(SIZE), Instant::now())
+    else {
+        panic!("expected the debug-frame scrollbar attachment diagnostic");
+    };
+
+    assert_eq!(widget, "RawScrollbar");
+    assert!(reason.contains("The Scrollbar's ScrollController has no ScrollPosition attached."));
+    assert!(independent.has_clients());
+    assert!(!supplied.has_clients());
+}
+
+#[test]
+fn a_position_attached_later_in_layout_and_explicit_host_metrics_are_supported() {
+    use incular_widgets::{Column, SizedBox};
+
+    let controller = ScrollController::new();
+    let bar = RawScrollbar::new(controller.clone())
+        .thumb_visibility(true)
+        .with_child(SizedBox::new().width(800.).height(300.));
+    let viewport = SizedBox::new().height(300.).child(
+        SingleChildScrollView::new(Widget::box_(Size::new(800., 300.), Color::WHITE))
+            .controller(controller.clone()),
+    );
+    let mut runtime =
+        Runtime::new(Directionality::new(TextDirection::Ltr, Column::new([bar, viewport.into()])).into())
+            .unwrap();
+
+    assert!(!controller.has_clients());
+    runtime
+        .run_frame_at(Constraints::tight(SIZE), Instant::now())
+        .unwrap();
+    assert!(controller.has_clients());
+    assert_eq!(controller.max_offset(), 0., "an attached position needs no scroll range");
+
+    let host = ScrollController::new();
+    host.update_extents(1200., 600.).unwrap();
+    let bar = RawScrollbar::new(host.clone())
+        .thumb_visibility(true)
+        .with_child(Widget::box_(SIZE, Color::WHITE));
+    let mut scene = Scene {
+        runtime: Runtime::new(Directionality::new(TextDirection::Ltr, bar).into()).unwrap(),
+        controller: host,
+        at: Instant::now(),
+    };
+    scene.frame(0);
+    assert_eq!(thumb(&scene.frame(300)), Some(rect(0., 300.)));
+    assert!(!scene.controller.has_clients());
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn a_detached_position_does_not_validate_an_always_visible_scrollbar() {
+    use incular_widgets::internal::TreeError;
+
+    let controller = ScrollController::new();
+    let build = |attached: bool, always_visible: bool| {
+        let box_ = Widget::box_(Size::new(800., 1200.), Color::WHITE);
+        let bar = RawScrollbar::new(controller.clone()).thumb_visibility(always_visible);
+        if attached {
+            bar.with_child(SingleChildScrollView::new(box_).controller(controller.clone()))
+        } else {
+            bar.with_child(box_)
+        }
+    };
+    let mut runtime = Runtime::new(build(true, true)).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let at = Instant::now();
+    let frame = |runtime: &mut Runtime, ms| {
+        runtime.run_frame_at(Constraints::tight(SIZE), at + Duration::from_millis(ms))
+    };
+
+    frame(&mut runtime, 0).unwrap();
+    assert!(controller.has_clients());
+    runtime.schedule_update(root, build(false, false)).unwrap();
+    frame(&mut runtime, 300).unwrap();
+    assert!(!controller.has_clients());
+    assert_eq!(controller.viewport_extent(), 600., "the old metrics are cached");
+
+    runtime.schedule_update(root, build(false, true)).unwrap();
+    assert!(matches!(
+        frame(&mut runtime, 301),
+        Err(TreeError::InvalidWidgetConfiguration {
+            widget: "RawScrollbar",
+            ..
+        })
+    ));
+}

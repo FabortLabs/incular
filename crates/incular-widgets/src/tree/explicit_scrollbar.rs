@@ -29,6 +29,36 @@ fn movement_squared(start: Offset, point: Offset) -> f32 {
 }
 
 impl WidgetTree {
+    /// Check after layout has attached scroll positions, including deferred
+    /// builders and later siblings. This check is for an explicitly
+    /// always-visible thumb, not a scrollbar hidden at rest.
+    #[cfg(debug_assertions)]
+    pub(super) fn validate_visible_scrollbar_positions(&self) -> Result<(), super::TreeError> {
+        for element in &self.tracked.raw_scrollbars {
+            let Some(render) = self.render_id(*element) else {
+                continue;
+            };
+            let Some(node) = self.renders.get(render.0).filter(|node| !node.parked) else {
+                continue;
+            };
+            let Some(bar) = node
+                .raw_scrollbar_state()
+                .and_then(|state| state.scrollbar.as_ref())
+            else {
+                continue;
+            };
+            if bar.style().thumb_visibility == Some(true)
+                && !bar.controller().has_scrollbar_position()
+            {
+                return Err(super::TreeError::InvalidWidgetConfiguration {
+                    widget: "RawScrollbar",
+                    reason: "The Scrollbar's ScrollController has no ScrollPosition attached. Use the same ScrollController for the scrollbar and its scroll view.".into(),
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// The retained foreground of an ancestor paints on top of every
     /// scrollbar on its child path. Sibling overlays outside the hit path
     /// must not steal the event.

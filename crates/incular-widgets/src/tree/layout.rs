@@ -378,6 +378,8 @@ impl WidgetTree {
         // Builders have materialized: a global-keyed element nobody took
         // over in this frame is gone.
         self.finalize_parked_global_elements();
+        #[cfg(debug_assertions)]
+        self.validate_visible_scrollbar_positions()?;
         self.refresh_selection_states();
         self.refresh_notification_listeners();
         self.refresh_focus_geometry(false);

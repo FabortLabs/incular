@@ -1035,6 +1035,7 @@ impl ScrollController {
         state: &mut ScrollState,
         update: ViewportMetricsUpdate,
     ) -> ExtentPublication {
+        state.externally_published_metrics = state.metric_attachment.is_none();
         let old_offset = state.offset;
         let old_content = state.content_extent;
         let old_viewport = state.viewport_extent;

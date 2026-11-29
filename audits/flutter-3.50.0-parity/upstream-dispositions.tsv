@@ -5703,3 +5703,5 @@ packages/flutter/test/widgets/scrollbar_test.dart	1026	Scrollbar thumb can be dr
 packages/flutter/test/widgets/scrollbar_test.dart	1098	RawScrollbar doesn't show when scroll the inner scrollable widget	paired-match	upstream-raw-scrollbar-hit-depth.md
 packages/flutter/test/widgets/scrollbar_test.dart	1159	Scrollbar hit test area adjusts for PointerDeviceKind	paired-match	upstream-raw-scrollbar-hit-depth.md
 packages/flutter/test/widgets/scrollbar_test.dart	1238	hit test	paired-match	upstream-raw-scrollbar-hit-depth.md
+packages/flutter/test/widgets/scrollbar_test.dart	1287	RawScrollbar.thumbVisibility asserts that a ScrollPosition is attached	paired-match	upstream-raw-scrollbar-attachment.md
+packages/flutter/test/widgets/scrollbar_test.dart	1324	RawScrollbar.thumbVisibility asserts that a ScrollPosition is attached	paired-match	upstream-raw-scrollbar-attachment.md

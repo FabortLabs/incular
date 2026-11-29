@@ -192,6 +192,8 @@ pub(crate) struct ScrollState {
     /// scrollbar readers, and coordination handles never touch it. No
     /// global registry: one slot per controller.
     pub(crate) metric_attachment: Option<StoredAttachment>,
+    /// An external host explicitly published geometry without a widget lease.
+    pub(crate) externally_published_metrics: bool,
     pub(crate) restoration: Option<ScrollRestoration>,
     pub(crate) pending_restored_offset: Option<f32>,
     pub(crate) pending_jump_offset: Option<f32>,
@@ -589,6 +591,15 @@ impl ScrollController {
         self.state.borrow().metric_attachment.is_some()
     }
 
+    /// Whether a scrollbar has a current position source. Unlike
+    /// `has_clients`, this also accepts explicitly published host geometry.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_scrollbar_position(&self) -> bool {
+        let state = self.state.borrow();
+        state.metric_attachment.is_some() || state.externally_published_metrics
+    }
+
     /// Whether the active metric writer is a PageView rather than a
     /// different scrollable reusing this underlying controller.
     #[doc(hidden)]
@@ -664,6 +675,7 @@ impl ScrollController {
         }
         let stored = StoredAttachment::mint(owner.tree(), page_position);
         state.metric_attachment = Some(stored);
+        state.externally_published_metrics = false;
         Ok(MetricAttachment::new(self.clone(), stored))
     }
 
