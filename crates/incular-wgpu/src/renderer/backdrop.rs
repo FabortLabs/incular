@@ -10,6 +10,7 @@
 
 use super::backdrop_cache::BackdropPlan;
 use super::effects::BlurJob;
+use super::effects::bounded_source_params;
 use super::*;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
@@ -93,7 +94,7 @@ impl WgpuRenderer {
                                     else {
                                         return Ok(Vec::new());
                                     };
-                                    Some(BackdropBlurBounds {
+                                    Some(BlurMaskBounds {
                                         local_from_device,
                                         rect,
                                     })
@@ -521,44 +522,5 @@ impl WgpuRenderer {
         );
         self.add_effect_cache_bytes(bytes);
         Ok(())
-    }
-}
-
-fn bounded_source_params(
-    bounds: BackdropBlurBounds,
-    source_origin: [f32; 2],
-    source_size: [f32; 2],
-    output_size: [f32; 2],
-) -> GpuBlurParams {
-    let [a, b, c, d, e, f] = bounds
-        .local_from_device
-        .coefficients()
-        .map(|value| value as f32);
-    let rect = bounds.rect;
-    let mut weights = [0.; BLUR_WEIGHT_SLOTS];
-    weights[..12].copy_from_slice(&[
-        a,
-        b,
-        c,
-        d,
-        e,
-        f,
-        0.,
-        0.,
-        rect.origin.x,
-        rect.origin.y,
-        rect.origin.x + rect.size.width,
-        rect.origin.y + rect.size.height,
-    ]);
-    GpuBlurParams {
-        source_origin,
-        source_size,
-        output_size,
-        direction: [1., 1.],
-        radius: 0,
-        mode: 5,
-        sampling_mode: 0,
-        _padding: 0,
-        weights,
     }
 }

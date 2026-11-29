@@ -1030,6 +1030,16 @@ impl ImageFilter {
         })
     }
 
+    /// Restricts the samples to a local rectangle and normalizes their alpha.
+    #[must_use]
+    pub fn bounded_blur(sigma_x: f32, sigma_y: f32, bounds: Rect) -> Self {
+        Self::SampledBlur(crate::SampledBlur {
+            blur: GaussianBlur::new(sigma_x, sigma_y),
+            tile_mode: crate::TileMode::Decal,
+            bounds: Some(bounds),
+        })
+    }
+
     #[must_use]
     pub fn matrix(transform: incular_core::Transform) -> Self {
         Self::Matrix(transform)

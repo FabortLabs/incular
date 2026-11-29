@@ -1079,6 +1079,7 @@ pub enum RenderKind {
         sigma_x: f32,
         sigma_y: f32,
         tile_mode: incular_rendering::TileMode,
+        sample_bounds: Option<Rect>,
         controller: Option<BlurController>,
     },
     Morphology {

@@ -1966,6 +1966,7 @@ impl Widget {
             sigma,
             None,
             incular_rendering::TileMode::Decal,
+            None,
             true,
             child,
         )
@@ -1977,6 +1978,7 @@ impl Widget {
             sigma_y,
             None,
             incular_rendering::TileMode::Decal,
+            None,
             true,
             child,
         )
@@ -1989,6 +1991,7 @@ impl Widget {
             sigma,
             Some(controller),
             incular_rendering::TileMode::Decal,
+            None,
             true,
             child,
         )
@@ -1999,6 +2002,7 @@ impl Widget {
         sigma_y: f32,
         controller: Option<BlurController>,
         tile_mode: incular_rendering::TileMode,
+        sample_bounds: Option<Rect>,
         enabled: bool,
         child: Self,
     ) -> Self {
@@ -2009,6 +2013,7 @@ impl Widget {
                 sigma_y: normalize_sigma(sigma_y),
                 controller,
                 tile_mode,
+                sample_bounds,
                 enabled,
                 child,
             },

@@ -4,8 +4,8 @@ use incular_config::Alignment;
 use incular_core::Color;
 use incular_image::{ImageHandle, ImageInfo};
 use incular_rendering::{
-    BlendMode, ColorFilter, FilterQuality, ImageFilter, ImageFilterTarget, Morphology,
-    MorphologyOp, UnsupportedImageFilter,
+    BlendMode, ColorFilter, FilterQuality, ImageFilter, Morphology, MorphologyOp,
+    UnsupportedImageFilter,
 };
 use typed_builder::TypedBuilder;
 
@@ -379,20 +379,11 @@ pub struct ImageFiltered {
 }
 
 impl ImageFiltered {
-    /// Flutter `ImageFiltered(imageFilter: filter)`. Blur stages with
-    /// explicit source bounds remain unsupported on isolated subtrees.
+    /// Flutter `ImageFiltered(imageFilter: filter)`.
     pub fn new(
         filter: ImageFilter,
         child: impl Into<Widget>,
     ) -> Result<Self, UnsupportedImageFilter> {
-        if let Some(stage) = filter.stages().into_iter().find(
-            |stage| matches!(stage, ImageFilter::SampledBlur(sampled) if sampled.bounds.is_some()),
-        ) {
-            return Err(UnsupportedImageFilter {
-                filter: stage,
-                target: ImageFilterTarget::Subtree,
-            });
-        }
         Ok(Self {
             sigma: 0.0,
             controller: None,
@@ -457,6 +448,7 @@ impl From<ImageFiltered> for Widget {
                         blur.sigma_y,
                         None,
                         incular_rendering::TileMode::Decal,
+                        None,
                         value.enabled,
                         child,
                     ),
@@ -465,6 +457,7 @@ impl From<ImageFiltered> for Widget {
                         sampled.blur.sigma_y,
                         None,
                         sampled.tile_mode,
+                        sampled.bounds,
                         value.enabled,
                         child,
                     ),
@@ -510,6 +503,7 @@ impl From<ImageFiltered> for Widget {
             sigma,
             value.controller,
             incular_rendering::TileMode::Decal,
+            None,
             value.enabled,
             value.child,
         )

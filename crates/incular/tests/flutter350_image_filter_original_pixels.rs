@@ -378,3 +378,74 @@ fn a_blurred_subtree_keeps_source_pixels_just_outside_its_parent_clip() {
         assert_eq!(alpha, expected, "{mode:?}");
     }
 }
+
+#[test]
+fn bounded_child_blur_masks_neighbouring_color_before_normalizing_alpha() {
+    use incular_core::Rect;
+
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
+    for sigma in [0., 1.] {
+        let size = Size::new(4., 6.);
+        let child = Stack::new([
+            Positioned::new(Widget::box_(size, Color::from_argb32(0x80ff0000)))
+                .left(0.)
+                .top(0.)
+                .width(4.)
+                .height(6.),
+            Positioned::new(Widget::box_(size, Color::from_argb32(0xff0000ff)))
+                .left(4.)
+                .top(0.)
+                .width(4.)
+                .height(6.),
+        ]);
+        let filter =
+            ImageFilter::bounded_blur(sigma, 0., Rect::from_origin_size(Offset::ZERO, size));
+        let filtered = ImageFiltered::new(filter, child).unwrap();
+        let root = Directionality::new(
+            TextDirection::Ltr,
+            Stack::new([Positioned::new(filtered)
+                .left(8.)
+                .top(7.)
+                .width(8.)
+                .height(6.)]),
+        );
+        let mut tree = WidgetTree::new();
+        let boundary = tree.mount(RepaintBoundary::new(root).into()).unwrap();
+        tree.layout(Constraints::tight(Size::new(24., 20.)))
+            .unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        let capture = tree
+            .record_repaint_boundary_for_image(boundary, 1.)
+            .unwrap();
+        let frame = renderer.capture_layer_image(&capture).unwrap();
+        assert_eq!((frame.width, frame.height), (24, 20));
+        let samples = (4..21)
+            .map(|x| {
+                let offset = (10 * 24 + x) * 4;
+                u32::from_be_bytes(frame.rgba8[offset..offset + 4].try_into().unwrap())
+            })
+            .collect::<Vec<_>>();
+        if sigma == 0. {
+            assert_eq!(
+                samples,
+                [
+                    0, 0, 0, 0, 0xff000080, 0xff000080, 0xff000080, 0xff000080, 0x0000ffff,
+                    0x0000ffff, 0x0000ffff, 0x0000ffff, 0, 0, 0, 0, 0,
+                ],
+            );
+        } else {
+            const RED: u32 = 0xff0000ff;
+            // Coverage where the pinned engine definitely has a signal.
+            assert!(samples[3..10].iter().all(|pixel| *pixel == RED));
+            // The bounded source may not leak blue. If there is any
+            // contributing weight, its result is fully opaque red.
+            assert!(samples.iter().all(|pixel| *pixel == 0 || *pixel == RED));
+            assert_eq!(samples[0], 0);
+            assert!(samples[11..].iter().all(|pixel| *pixel == 0));
+        }
+    }
+}

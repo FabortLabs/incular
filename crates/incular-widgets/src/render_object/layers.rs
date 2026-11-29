@@ -491,11 +491,13 @@ impl RenderLayers {
                 sigma_x,
                 sigma_y,
                 tile_mode,
+                sample_bounds,
                 enabled: true,
                 ..
             } => {
                 let layer = compositor.create_blur(GaussianBlur::new(*sigma_x, *sigma_y));
                 compositor.update_blur_tile_mode(layer, *tile_mode);
+                compositor.update_blur_sample_bounds(layer, *sample_bounds);
                 compositor.set_children(root, vec![layer]);
                 LayerAttachment::Blur { layer }
             }
@@ -1074,11 +1076,13 @@ impl RenderLayers {
                     sigma_x,
                     sigma_y,
                     tile_mode,
+                    sample_bounds,
                     ..
                 },
             ) => {
                 compositor.update_blur(*layer, GaussianBlur::new(*sigma_x, *sigma_y));
                 compositor.update_blur_tile_mode(*layer, *tile_mode);
+                compositor.update_blur_sample_bounds(*layer, *sample_bounds);
             }
             (LayerAttachment::Morphology { layer }, RenderKind::Morphology { filter }) => {
                 compositor.update_morphology(*layer, *filter);

@@ -174,9 +174,8 @@ would change the tile period.
 
 Changing the edge mode invalidates downstream isolation while
 retaining the generation of the unfiltered source. This is authored
-coverage; no additional original registration is counted. Bounded
-subtree blur and exact behavior on the large-sigma downsampling path
-are still open.
+coverage; no additional original registration is counted. That test does not establish large-sigma
+behavior over an entire output frame.
 
 ### A clip must not remove a source whose blur reaches inside
 
@@ -209,3 +208,25 @@ and the zero, 1, and 16 sigma controls. All 384 stripe pixels and
 the native counter confirms that the sigma-16 path was exercised.
 Both focused production-shader downsampling tests also passed.
 This does not evaluate large kernels' entire active-axis response.
+
+### A sampling rectangle on an isolated blur
+
+The pinned engine has distinct bounded-blur paths. Its
+`display_list/skia/dl_sk_conversions.cc` does not pass the sampling
+rectangle into its blur. Also, the pinned `ImageFilter::filter` in
+`lib/ui/painting/image_filter.cc` reconstructs dynamic tile-mode
+filters without their rectangle when it substitutes a different tile
+mode. The bounded probe therefore supplies explicit decal and checks
+both Flutter tester modes (`--enable-impeller` for the bounded path;
+the normal software tester records the fallback). Incular continues
+to render with wgpu only.
+
+`ImageFilter::bounded_blur` now executes the sampled restriction
+before the Gaussian convolutions and normalizes by the contributing
+alpha. With a half-alpha red strip next to opaque blue, zero sigma
+leaves both original colors and alpha unchanged. At sigma 1 the
+bounded wgpu filter excludes all blue and makes every nonempty pixel
+opaque red. It matches the pinned bounded core at x=7 through 13.
+The wgpu halo occupies x=5 through 14 in this scene, so edge support
+is still partial. The seven mounted filter tests, retained slot size
+checks and production bounded-mask shader readback passed.

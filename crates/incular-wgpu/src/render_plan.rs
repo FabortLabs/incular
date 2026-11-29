@@ -197,7 +197,7 @@ pub(crate) enum BackdropStage {
     Blur {
         blur: GaussianBlur,
         tile_mode: incular_painting::TileMode,
-        bounds: Option<BackdropBlurBounds>,
+        bounds: Option<BlurMaskBounds>,
     },
     /// Each output device pixel shows its input at this transform of its
     /// position.
@@ -210,7 +210,7 @@ pub(crate) enum BackdropStage {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct BackdropBlurBounds {
+pub(crate) struct BlurMaskBounds {
     /// Inverse of the filter's local-to-target transform, including DPR.
     pub(crate) local_from_device: Transform,
     pub(crate) rect: Rect,

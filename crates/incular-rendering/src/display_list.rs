@@ -93,6 +93,13 @@ impl SurfacePartitionId {
     }
 }
 
+/// Local sampling restriction for a bounded child blur.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlurSampleBounds {
+    pub rect: Rect,
+    pub stage: Arc<Transform>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum PaintCommand {
     /// Begins a retained subtree that may be detached to another presentation
@@ -184,6 +191,7 @@ pub enum PaintCommand {
         layer: LayerId,
         blur: GaussianBlur,
         tile_mode: crate::TileMode,
+        sample_bounds: Option<BlurSampleBounds>,
         generation: u64,
         bounds: Rect,
     },

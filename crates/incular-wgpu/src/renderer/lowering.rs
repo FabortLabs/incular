@@ -525,6 +525,7 @@ impl WgpuRenderer {
                     layer,
                     blur,
                     tile_mode,
+                    sample_bounds,
                     generation,
                     bounds,
                 } => {
@@ -553,6 +554,7 @@ impl WgpuRenderer {
                         },
                         blur,
                         *tile_mode,
+                        sample_bounds.as_ref(),
                     )? {
                         batches.push(batch);
                     }

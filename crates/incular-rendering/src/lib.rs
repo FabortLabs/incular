@@ -29,8 +29,8 @@ pub use compositor::{
     resolve_linked_follower_world_transform,
 };
 pub use display_list::{
-    BackdropKey, Canvas, ClipCoverage, ClipIsolation, DisplayList, ImageSampling, PaintCommand,
-    SurfacePartitionId, UnbalancedCanvas,
+    BackdropKey, BlurSampleBounds, Canvas, ClipCoverage, ClipIsolation, DisplayList, ImageSampling,
+    PaintCommand, SurfacePartitionId, UnbalancedCanvas,
 };
 pub use effects::{
     BlendMode, ColorFilter, ColorFilterStage, ColorMatrix, DropShadowEffect, Effect, EffectChain,

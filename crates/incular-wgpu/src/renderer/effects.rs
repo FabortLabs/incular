@@ -217,6 +217,7 @@ impl WgpuRenderer {
         group: LayerGroup<'_>,
         blur: GaussianBlur,
         tile_mode: incular_painting::TileMode,
+        sample_bounds: Option<&incular_painting::BlurSampleBounds>,
     ) -> Result<Option<DrawBatch>, RendererError> {
         let LayerGroup {
             scale,
@@ -238,6 +239,7 @@ impl WgpuRenderer {
             source,
             false,
             tile_mode,
+            sample_bounds,
         )?
         else {
             return Ok(None);
@@ -481,6 +483,7 @@ impl WgpuRenderer {
                 source,
                 true,
                 incular_painting::TileMode::Decal,
+                None,
             )?
             else {
                 return Ok(Vec::new());
@@ -527,6 +530,7 @@ impl WgpuRenderer {
         source: CachedSource,
         for_shadow: bool,
         tile_mode: incular_painting::TileMode,
+        sample_bounds: Option<&incular_painting::BlurSampleBounds>,
     ) -> Result<Option<CachedEffect>, RendererError> {
         self.render_blur(
             scale,
@@ -537,6 +541,7 @@ impl WgpuRenderer {
             source,
             for_shadow,
             tile_mode,
+            sample_bounds,
         )
     }
 
@@ -595,6 +600,7 @@ impl WgpuRenderer {
         source: CachedSource,
         for_shadow: bool,
         tile_mode: incular_painting::TileMode,
+        sample_bounds: Option<&incular_painting::BlurSampleBounds>,
     ) -> Result<Option<CachedEffect>, RendererError> {
         let Some(CachedEffect {
             origin: effect_origin,
@@ -608,6 +614,38 @@ impl WgpuRenderer {
         let sigma_y_physical = normalize_sigma(blur.sigma_y * scale);
         let downsample_factor =
             choose_blur_downsample_factor(sigma_x_physical.max(sigma_y_physical));
+        let physical_source = [source.width as f32, source.height as f32];
+        let bounded = if let Some(bounds) = sample_bounds {
+            let Some(local_from_world) = bounds.stage.inverse() else {
+                return Ok(None);
+            };
+            let local_from_device = local_from_world
+                .then(Transform::translation(source.origin))
+                .then(Transform::scale(1. / scale));
+            Some(bounded_source_params(
+                BlurMaskBounds {
+                    local_from_device,
+                    rect: bounds.rect,
+                },
+                [0.; 2],
+                physical_source,
+                physical_source,
+            ))
+        } else {
+            None
+        };
+        let tile_mode = if bounded.is_some() {
+            incular_painting::TileMode::Decal
+        } else {
+            tile_mode
+        };
+        let mut matrix_bits = [0; 20];
+        if let Some(params) = &bounded {
+            for (bits, weight) in matrix_bits.iter_mut().zip(params.weights) {
+                *bits = weight.to_bits();
+            }
+        }
+        let stage_bits = [tile_mode as u32, u32::from(bounded.is_some()), 0, 0, 0, 0];
         let frame = self.counters.frames;
         if let Some(entry) = self.effect_cache.get_mut(&layer)
             && entry.source_generation == generation
@@ -617,7 +655,8 @@ impl WgpuRenderer {
             && entry.sigma_x_bits == sigma_x_physical.to_bits()
             && entry.sigma_y_bits == sigma_y_physical.to_bits()
             && entry.downsample_factor == downsample_factor
-            && entry.stage_bits[0] == tile_mode as u32
+            && entry.stage_bits == stage_bits
+            && entry.matrix_bits == matrix_bits
             && entry.target.format == self.window_gpu.config.format
             && entry.device_generation == self.device_generation
         {
@@ -658,20 +697,42 @@ impl WgpuRenderer {
         } else {
             effect
         };
+        let mut passes = self.begin_effect_passes("incular blur passes");
+        let masked = if let Some(params) = &bounded {
+            let target = self.take_effect_temp(source.width, source.height);
+            if let Err(error) = self.record_effect_pass(
+                &mut passes,
+                &source_view,
+                &target.color_view,
+                params,
+                false,
+            ) {
+                self.submit_effect_passes(passes);
+                self.recycle_effect_temp(target);
+                return Err(error);
+            }
+            Some(target)
+        } else {
+            None
+        };
         let job = BlurJob {
-            source: &source_view,
+            source: masked
+                .as_ref()
+                .map_or(&source_view, |target| &target.color_view),
             source_origin,
-            source_size: [source.width as f32, source.height as f32],
+            source_size: physical_source,
             input,
             output: effect,
             sigma: [sigma_x_physical, sigma_y_physical],
             tile_mode,
-            opaque_normalization: false,
+            opaque_normalization: masked.is_some(),
             downsample_factor,
         };
-        let mut passes = self.begin_effect_passes("incular blur passes");
         let blurred = self.encode_blur(&mut passes, &job);
         self.submit_effect_passes(passes);
+        if let Some(masked) = masked {
+            self.recycle_effect_temp(masked);
+        }
         let (final_target, temps) = blurred?;
         for temp in temps {
             self.recycle_effect_temp(temp);
@@ -686,10 +747,9 @@ impl WgpuRenderer {
             [sigma_x_physical, sigma_y_physical],
             downsample_factor,
         );
-        self.effect_cache
-            .get_mut(&layer)
-            .expect("stored blur")
-            .stage_bits[0] = tile_mode as u32;
+        let entry = self.effect_cache.get_mut(&layer).expect("stored blur");
+        entry.stage_bits = stage_bits;
+        entry.matrix_bits = matrix_bits;
         Ok(Some(CachedEffect {
             origin: effect_origin,
             width,
@@ -1228,4 +1288,43 @@ fn stage_bits(filter: ColorFilter) -> [u32; 6] {
     let ([stage, mode], color) = filter.stage().encoded();
     let [r, g, b, a] = color.map(f32::to_bits);
     [stage, mode, r, g, b, a]
+}
+
+pub(super) fn bounded_source_params(
+    bounds: BlurMaskBounds,
+    source_origin: [f32; 2],
+    source_size: [f32; 2],
+    output_size: [f32; 2],
+) -> GpuBlurParams {
+    let [a, b, c, d, e, f] = bounds
+        .local_from_device
+        .coefficients()
+        .map(|value| value as f32);
+    let rect = bounds.rect;
+    let mut weights = [0.; BLUR_WEIGHT_SLOTS];
+    weights[..12].copy_from_slice(&[
+        a,
+        b,
+        c,
+        d,
+        e,
+        f,
+        0.,
+        0.,
+        rect.origin.x,
+        rect.origin.y,
+        rect.origin.x + rect.size.width,
+        rect.origin.y + rect.size.height,
+    ]);
+    GpuBlurParams {
+        source_origin,
+        source_size,
+        output_size,
+        direction: [1., 1.],
+        radius: 0,
+        mode: 5,
+        sampling_mode: 0,
+        _padding: 0,
+        weights,
+    }
 }

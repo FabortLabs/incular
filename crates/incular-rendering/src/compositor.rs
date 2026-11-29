@@ -498,6 +498,7 @@ pub enum LayerKind {
     Blur {
         blur: GaussianBlur,
         tile_mode: crate::TileMode,
+        sample_bounds: Option<Rect>,
     },
     Morphology {
         filter: Morphology,
@@ -1010,6 +1011,7 @@ impl LayerTree {
         self.insert(LayerKind::Blur {
             blur: GaussianBlur::new(blur.sigma_x, blur.sigma_y),
             tile_mode: crate::TileMode::Decal,
+            sample_bounds: None,
         })
     }
     /// Creates an isolated dilation or erosion group.
@@ -1791,6 +1793,25 @@ impl LayerTree {
             return false;
         }
         *current = tile_mode;
+        self.scene_dirty = true;
+        true
+    }
+    /// Changes a bounded blur's sampling rectangle, without changing layout.
+    pub fn update_blur_sample_bounds(&mut self, id: LayerId, bounds: Option<Rect>) -> bool {
+        let Some(layer) = self.layers.get_mut(id.0) else {
+            return false;
+        };
+        let LayerKind::Blur {
+            sample_bounds: current,
+            ..
+        } = &mut layer.kind
+        else {
+            return false;
+        };
+        if *current == bounds {
+            return false;
+        }
+        *current = bounds;
         self.scene_dirty = true;
         true
     }
@@ -2735,14 +2756,23 @@ impl LayerTree {
                 }
                 out.push(PaintCommand::PopOpacity);
             }
-            LayerKind::Blur { blur, tile_mode } => {
+            LayerKind::Blur {
+                blur,
+                tile_mode,
+                sample_bounds,
+            } => {
                 let bounds = self
                     .effect_source_bounds(id, world_transform)
                     .unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, Size::ZERO));
+                let sample_bounds = sample_bounds.map(|rect| crate::BlurSampleBounds {
+                    rect,
+                    stage: self.matrix_stage(id, world_transform),
+                });
                 out.push(PaintCommand::PushBlur {
                     layer: id,
                     blur,
                     tile_mode,
+                    sample_bounds,
                     generation: self.subtree_generation(id),
                     bounds,
                 });
@@ -3251,11 +3281,29 @@ impl LayerTree {
             }
             if let Some(child_layer) = self.layers.get(child.0) {
                 match &child_layer.kind {
-                    LayerKind::Blur { blur, tile_mode } => {
+                    LayerKind::Blur {
+                        blur,
+                        tile_mode,
+                        sample_bounds,
+                    } => {
                         value = value.rotate_left(13)
                             ^ u64::from(blur.sigma_x.to_bits())
                             ^ u64::from(blur.sigma_y.to_bits()).rotate_left(17)
                             ^ (*tile_mode as u64).rotate_left(41);
+                        if let Some(rect) = sample_bounds {
+                            value ^= 0x45a_13c1_4a0b_7d2b;
+                            for (i, v) in [
+                                rect.origin.x,
+                                rect.origin.y,
+                                rect.size.width,
+                                rect.size.height,
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            {
+                                value ^= u64::from(v.to_bits()).rotate_left(i as u32 * 13 + 5);
+                            }
+                        }
                     }
                     LayerKind::Morphology { filter } => {
                         value = value.rotate_left(13)
