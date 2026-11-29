@@ -437,3 +437,72 @@ fn an_explicit_outer_controller_keeps_header_motion_separate_from_body_selection
         assert_eq!(observed.get(), Some(200.));
     }
 }
+
+#[test]
+fn a_bouncing_inner_body_brings_its_second_row_back_after_release() {
+    use incular_config::TargetPlatform;
+    use incular_widgets::{ScrollBehavior, ScrollConfiguration, SliverResizingHeader};
+
+    const SECOND: Key = Key::Value(6_100);
+    for platform in [TargetPlatform::Ios, TargetPlatform::MacOs] {
+        let outer = ScrollController::new();
+        let inner = ScrollController::new();
+        let header: Box<dyn Sliver> = Box::new(SliverResizingHeader::new(
+            104.,
+            200.,
+            Widget::box_(Size::new(800., 200.), Color::WHITE).with_key(HEADER),
+        ));
+        let rows = [
+            Widget::box_(Size::new(800., 300.), Color::WHITE),
+            Widget::box_(Size::new(800., 200.), Color::BLACK).with_key(SECOND),
+            Widget::box_(Size::new(800., 100.), Color::WHITE),
+            Widget::box_(Size::new(800., 50.), Color::WHITE),
+        ];
+        let body = ListView::new(rows).controller(inner.clone());
+        let view = ScrollConfiguration::new(
+            NestedScrollView::new([header], body).controller(outer.clone()),
+        )
+        .behavior(ScrollBehavior::new().platform(platform).scrollbars(false));
+        let mut runtime =
+            Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let constraints = Constraints::tight(SIZE);
+        let visible = |runtime: &Runtime| {
+            let tree = runtime.tree();
+            tree.element_with_key(&SECOND)
+                .and_then(|element| tree.element_bounds(element))
+                .is_some_and(|bounds| bounds.intersects(Rect::from_origin_size(Offset::ZERO, SIZE)))
+        };
+        runtime.run_frame_at(constraints, at(0)).unwrap();
+        assert!(visible(&runtime));
+        let header = runtime.tree().element_with_key(&HEADER).unwrap();
+        assert_eq!(
+            runtime.tree().element_bounds(header).unwrap().size.height,
+            200.
+        );
+
+        pointer(&mut runtime, at(500), PointerPhase::Down, 350.);
+        pointer(&mut runtime, at(516), PointerPhase::Move, 550.);
+        runtime.run_frame_at(constraints, at(516)).unwrap();
+        assert_eq!(outer.offset(), 0., "{platform:?}");
+        assert!(inner.offset() < 0., "{platform:?}");
+        assert!(!visible(&runtime), "{platform:?}: {}", inner.offset());
+        runtime.run_frame_at(constraints, at(1516)).unwrap();
+        assert!(
+            !visible(&runtime),
+            "{platform:?}: the held pan cannot spring back"
+        );
+        pointer(&mut runtime, at(1520), PointerPhase::Up, 550.);
+        for frame in 0..250 {
+            runtime
+                .run_frame_at(constraints, at(1520 + 16 * frame))
+                .unwrap();
+            if !runtime.frame_requested() {
+                break;
+            }
+        }
+        assert_eq!((outer.offset(), inner.offset()), (0., 0.), "{platform:?}");
+        assert!(visible(&runtime), "{platform:?}");
+    }
+}

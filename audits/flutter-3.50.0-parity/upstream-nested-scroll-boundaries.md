@@ -49,3 +49,12 @@ returns a new spring simulation through an overridden factory. The
 native value-type policies do not expose that arbitrary factory. This
 registration remains open, rather than treating a built-in spring as
 equivalent.
+
+## Bouncing body
+
+The original :657 passed in both iOS and macOS policy variants.
+A real 200 px drag holds a nested body beyond its leading extent,
+keeping its second row outside the viewport for one second while
+the finger is down. Releasing settles both controllers exactly at
+zero and restores the visible row. The native case uses the original
+body row heights and a 200 px neutral resizing header.
