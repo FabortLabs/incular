@@ -15,6 +15,18 @@ impl Default for WidgetTree {
     }
 }
 
+pub(super) struct DetachedOverlayCompositor {
+    pub(super) root: incular_rendering::LayerId,
+    pub(super) popup_layers: HashMap<ElementId, (ElementId, incular_rendering::LayerId)>,
+}
+
+pub(super) struct DetachedOverlayRoot {
+    pub(super) stack: ElementId,
+    pub(super) popup: ElementId,
+    pub(super) parent_world: CoreTransform,
+    pub(super) parked: bool,
+}
+
 impl WidgetTree {
     #[must_use]
     pub fn new() -> Self {
@@ -113,6 +125,7 @@ impl WidgetTree {
             native_transient_presentations: HashSet::new(),
             layout_overlay_popups: FastHashSet::default(),
             view_space_overlay_roots: FastHashSet::default(),
+            detached_overlay_compositor: None,
             recursion_diagnostics: RecursionDiagnostics::new(),
             tracked: TrackedElements::default(),
             hosted_focus_nodes: None,
@@ -805,6 +818,49 @@ impl WidgetTree {
             callback(reason);
         }
         count
+    }
+
+    /// Returns open popup roots that cannot be reached by walking the
+    /// visible sliver's render children. Their anchors remain logically
+    /// mounted. Nested popups within such a root are already reachable
+    /// from that popup and must not be promoted again.
+    pub(super) fn detached_overlay_roots(&self) -> Vec<DetachedOverlayRoot> {
+        if self.tracked.transient_portals.is_empty() || self.tracked.sliver_viewports.is_empty() {
+            return Vec::new();
+        }
+        let entries = self.ordered_transient_portal_entries();
+        let popup_roots: HashSet<_> = entries.iter().map(|entry| entry.5).collect();
+        let mut detached = Vec::new();
+        for (_, _, _, stack, _, popup) in &entries {
+            let Some(render) = self.render_id(*stack) else { continue };
+            let mut ancestor = Some(*stack);
+            let mut parked = false;
+            let mut cache_only = false;
+            while let Some(id) = ancestor {
+                let Some(element) = self.elements.get(id.0) else { break };
+                if id != *stack && popup_roots.contains(&id) {
+                    // An enclosing popup owns the compositor traversal
+                    // above this point. A parked inner sliver below it
+                    // can still strand this popup independently.
+                    break;
+                }
+                if let Some(node) = self.renders.get(element.render.0) {
+                    parked |= node.parked;
+                    cache_only |= node.sliver_cache_only;
+                }
+                ancestor = element.parent;
+            }
+            if parked || cache_only {
+                detached.push(DetachedOverlayRoot {
+                    stack: *stack,
+                    popup: *popup,
+                    parent_world: self.render_world_transform(render)
+                        .then(self.child_content_transform(render)),
+                    parked,
+                });
+            }
+        }
+        detached
     }
 
     pub(super) fn sync_transient_surface_partitions(

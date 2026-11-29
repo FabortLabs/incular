@@ -595,6 +595,39 @@ impl WidgetTree {
         visits.clear();
         builds.clear();
         edges.clear();
+        // A parked anchor drops out of the scroll branch's semantics, but
+        // its popup is still visible and belongs to the overlay, not to
+        // the offstage row. Keep explicit exclusion boundaries intact.
+        for entry in self.detached_overlay_roots().into_iter().filter(|entry| entry.parked).rev() {
+            let mut ancestor = Some(entry.stack);
+            let mut excluded = false;
+            while let Some(id) = ancestor {
+                let Some(widget) = self.elements.get(id.0) else { break };
+                if semantics_hidden(widget) {
+                    excluded = true;
+                    break;
+                }
+                ancestor = widget.parent;
+            }
+            if !excluded {
+                visits.push(SemanticVisit {
+                    element: entry.popup,
+                    parent: TOP_LEVEL,
+                    collection: None,
+                    locale_scope: None,
+                    inherited_tags: None,
+                    force_content: true,
+                    force_bounds: true,
+                    subtree_focus_blocked: false,
+                    parent_text_merge: SemanticTextMerge::None,
+                    merges_focus_labels: false,
+                    parent_world: entry.parent_world,
+                    viewport_clip: None,
+                    semantic_bounds_clip: None,
+                    sliver_window: None,
+                });
+            }
+        }
         visits.push(SemanticVisit {
             element: root,
             parent: TOP_LEVEL,

@@ -468,6 +468,64 @@ impl WidgetTree {
         self.compositor.record_offset_layer_for_image(layer, bounds, pixel_ratio)
     }
 
+    fn release_closed_detached_overlay_layers(
+        &mut self,
+        detached: &[super::retained::DetachedOverlayRoot],
+    ) {
+        let Some(mut host) = self.detached_overlay_compositor.take() else { return };
+        host.popup_layers.retain(|popup, (stack, layer)| {
+            if detached.iter().any(|candidate| candidate.popup == *popup) {
+                return true;
+            }
+            self.compositor.remove(*layer);
+            if self.elements.get(stack.0).is_some() {
+                // Once visible again, the logical stack owns this layer.
+                self.sync_render_children(*stack);
+            }
+            false
+        });
+        if detached.is_empty() {
+            self.compositor.set_children(host.root, Vec::new());
+            if let Some(root) = self.root.and_then(|id| self.render_id(id)) {
+                self.compositor.set_root(self.render_live(root, "live view root").object.layers.root);
+            }
+            self.compositor.remove(host.root);
+        } else {
+            self.detached_overlay_compositor = Some(host);
+        }
+    }
+
+    fn compose_detached_overlay_layers(
+        &mut self,
+        root: RenderObjectId,
+        detached: &[super::retained::DetachedOverlayRoot],
+    ) {
+        if detached.is_empty() {
+            return;
+        }
+        let mut host = self.detached_overlay_compositor.take().unwrap_or_else(|| {
+            Box::new(super::retained::DetachedOverlayCompositor {
+                root: self.compositor.create_transform(incular_core::Transform::IDENTITY),
+                popup_layers: std::collections::HashMap::new(),
+            })
+        });
+        let mut children = vec![self.render_live(root, "live view root").object.layers.root];
+        for entry in detached {
+            let Some(popup) = self.render_id(entry.popup) else { continue };
+            self.paint_render(popup);
+            let layer = self.render_live(popup, "live detached overlay").object.layers.root;
+            let (_, parent) = *host.popup_layers.entry(entry.popup).or_insert_with(|| {
+                (entry.stack, self.compositor.create_transform(entry.parent_world))
+            });
+            self.compositor.update_transform(parent, entry.parent_world);
+            self.compositor.set_children(parent, vec![layer]);
+            children.push(parent);
+        }
+        self.compositor.set_children(host.root, children);
+        self.compositor.set_root(host.root);
+        self.detached_overlay_compositor = Some(host);
+    }
+
     #[must_use]
     pub fn paint(&mut self) -> DisplayList {
         let phase_guard = self.guard_phase_root(FramePhase::Paint);
@@ -476,8 +534,11 @@ impl WidgetTree {
         self.flush_proxy_repaints();
         #[cfg(debug_assertions)]
         self.sync_debug_focus_boxes();
+        let detached = self.detached_overlay_roots();
+        self.release_closed_detached_overlay_layers(&detached);
         if let Some(root) = self.root.and_then(|id| self.render_id(id)) {
             self.paint_render(root);
+            self.compose_detached_overlay_layers(root, &detached);
         }
         #[cfg(debug_assertions)]
         self.finish_image_paint_diagnostics();

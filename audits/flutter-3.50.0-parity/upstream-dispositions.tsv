@@ -5671,3 +5671,5 @@ packages/flutter/test/widgets/editable_text_test.dart	5632	password briefly show
 packages/flutter/test/widgets/overlay_portal_test.dart	157	OverlayPortal overlayChild located in root Overlay receives MediaQuery properties from root Overlay context	paired-match	upstream-overlay-media-insets.md
 packages/flutter/test/widgets/overlay_portal_test.dart	218	OverlayPortal overlayChild receives MediaQuery properties from Overlay context	paired-match	upstream-overlay-media-insets.md
 packages/flutter/test/widgets/overlay_portal_test.dart	3348	toggling an overlay child does not leave a parentless attached semantics node	paired-match	upstream-overlay-semantics-toggling.md
+packages/flutter/test/widgets/overlay_portal_test.dart	3215	OverlayPortal's semantics node is hidden	paired-match	upstream-overlay-offscreen-retention.md
+packages/flutter/test/widgets/overlay_portal_test.dart	3269	OverlayPortal's semantics node is dropped but the element is kept alive	paired-match	upstream-overlay-offscreen-retention.md

@@ -407,3 +407,163 @@ fn toggling_one_portal_twice_keeps_the_siblings_semantics_attached() {
         check(&host, false);
     }
 }
+
+#[test]
+fn a_kept_alive_offscreen_portal_loses_only_its_anchor_semantics_and_paint() {
+    use incular_widgets::OverlayPortalController;
+    use incular_rendering::PaintCommand;
+    use incular_text::TextStyle;
+    use incular_widgets::internal::Key;
+    use incular_widgets::{
+        GlobalKey, KeepAlive, ListView, OverlayHost, Positioned, ScrollController, Semantics,
+        Stack, Text,
+    };
+
+    let anchor = GlobalKey::new();
+    let popup = GlobalKey::new();
+    let visibility = OverlayPortalController::new();
+    let taps = Rc::new(Cell::new(0));
+    visibility.show();
+    let a = Color::rgba(190, 30, 40, 255);
+    let b = Color::rgba(20, 40, 190, 255);
+    let text = |label, color| Text::new(label).style(TextStyle::new().size(10.).color(color));
+    let opening = portal(Widget::from(text("A", a)).with_key(anchor))
+        .controller(visibility.clone())
+        .overlay_child_layout_builder({
+            let taps = taps.clone();
+            move |_, _| {
+                let text = GestureDetector::new(text("B", b)).on_tap({
+                    let taps = taps.clone();
+                    move || taps.set(taps.get() + 1)
+                });
+                Stack::new([Positioned::new(Widget::from(text).with_key(popup))
+                    .left(0.)
+                    .top(0.)])
+                .into()
+            }
+        });
+    let item = KeepAlive::new(
+        true,
+        Semantics::new(opening)
+            .container(true)
+            .explicit_child_nodes(true),
+    );
+    let controller = ScrollController::new().with_initial_scroll_offset(10.);
+    let list = ListView::new([
+        Widget::from(SizedBox::new().height(600.)),
+        Widget::from(item),
+    ])
+    .controller(controller.clone())
+    .cache_extent(0.)
+    .add_automatic_keep_alives(false);
+    let mut host =
+        Host::mount(Directionality::new(TextDirection::Ltr, OverlayHost::new(list)).into());
+    host.runtime.set_platform_semantics_enabled(true);
+    host.frame();
+    let ids = |host: &Host| {
+        let tree = host.runtime.tree();
+        [anchor, popup].map(|key| {
+            tree.element_with_key(&Key::Global(key))
+                .expect("mounted portal child")
+        })
+    };
+    let semantics = |host: &Host, label| {
+        host.runtime
+            .tree()
+            .semantics()
+            .iter()
+            .any(|(_, node)| node.label.as_deref() == Some(label))
+    };
+    let before = ids(&host);
+    assert!(semantics(&host, "A"));
+    assert!(semantics(&host, "B"));
+
+    controller.jump_to(0.);
+    host.frame();
+    assert_eq!(
+        ids(&host),
+        before,
+        "no remount or collection of the retained anchor or popup"
+    );
+    let list = host.runtime.tree_mut().paint();
+    let glyph_colors: Vec<_> = list
+        .commands()
+        .iter()
+        .filter_map(|command| match command {
+            PaintCommand::GlyphRun { color, .. } => Some(*color),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        glyph_colors,
+        [b],
+        "only the visible overlay should be painted"
+    );
+    assert!(!semantics(&host, "A"));
+    assert!(semantics(&host, "B"));
+    host.tap(Offset::new(2., 2.));
+    assert_eq!(taps.get(), 1, "the detached popup still receives pointers");
+
+    controller.jump_to(10.);
+    host.frame();
+    assert_eq!(ids(&host), before);
+    assert!(semantics(&host, "A") && semantics(&host, "B"));
+    let painted = host.runtime.tree_mut().paint();
+    assert_eq!(
+        painted.commands().iter().filter(|command| {
+            matches!(command, PaintCommand::GlyphRun { color, .. } if *color == b)
+        }).count(),
+        1, "reattachment paints the popup only once"
+    );
+    visibility.hide();
+    host.frame();
+    assert!(semantics(&host, "A") && !semantics(&host, "B"));
+    assert!(host.runtime.transient_surfaces().is_empty());
+}
+
+#[test]
+fn a_cache_only_anchor_and_its_popup_keep_their_own_semantic_extents() {
+    use incular_widgets::{ListView, OverlayHost, Positioned, Semantics, Stack};
+
+    let a = Semantics::new(SizedBox::new().height(10.)).label("A");
+    let popup = portal(a)
+        .overlay_child_layout_builder(|_, _| {
+            let label = Semantics::new(SizedBox::square(10.)).label("B");
+            Stack::new([Positioned::new(label).left(0.).top(0.)]).into()
+        })
+        .show(true);
+    let list = ListView::new([
+        Widget::from(SizedBox::new().height(600.)),
+        Widget::from(
+            Semantics::new(popup)
+                .container(true)
+                .explicit_child_nodes(true),
+        ),
+    ])
+    .cache_extent(50.);
+    let mut host =
+        Host::mount(Directionality::new(TextDirection::Ltr, OverlayHost::new(list)).into());
+    host.runtime.set_platform_semantics_enabled(true);
+    host.frame();
+
+    let semantics = host.runtime.tree().semantics();
+    let node = |label| {
+        let mut nodes = semantics
+            .iter()
+            .filter(|(_, node)| node.label.as_deref() == Some(label));
+        let node = nodes
+            .next()
+            .expect("semantic node for cached anchor or popup")
+            .1;
+        assert!(nodes.next().is_none());
+        node
+    };
+    let a = node("A");
+    let b = node("B");
+    assert_eq!(a.bounds.size, Size::new(800., 10.));
+    assert_eq!(
+        b.bounds,
+        Rect::from_origin_size(Offset::ZERO, Size::new(10., 10.))
+    );
+    assert!(!b.state.hidden);
+}
