@@ -5561,3 +5561,5 @@ packages/flutter/test/foundation/assertions_test.dart	20	should show message of 
 packages/flutter/test/foundation/assertions_test.dart	53	FlutterErrorDetails.toString	paired-match	upstream-foundation-error-details.md
 packages/flutter/test/foundation/assertions_test.dart	109	FlutterErrorDetails.toStringShort	paired-match	upstream-foundation-error-details.md
 packages/flutter/test/foundation/assertions_test.dart	123	FlutterError default constructor	paired-match	upstream-foundation-error-details.md
+packages/flutter/test/foundation/assertions_test.dart	341	Identifies user fault	paired-match	upstream-foundation-error-details.md#assertion-stack-attribution
+packages/flutter/test/foundation/assertions_test.dart	372	Identifies our fault	partial-match	upstream-foundation-error-details.md#assertion-stack-attribution

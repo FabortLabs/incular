@@ -116,3 +116,46 @@ fn the_default_error_constructor_preserves_summary_detail_and_blank_lines() {
         assert_eq!(error.to_string(), message);
     }
 }
+
+#[test]
+fn an_application_frame_after_one_framework_frame_does_not_add_a_framework_hint() {
+    let stack = include_str!("fixtures/flutter350_application_fault_trace.txt");
+    let details = FlutterErrorDetails::assertion("Test assertion").stack(stack);
+    let diagnostics = details.to_diagnostics_node();
+    let items = diagnostics.properties();
+    assert_eq!(items.len(), 4);
+    assert_eq!(items[2].node_type(), "ErrorSpacer");
+    assert_eq!(items[3].node_type(), "DiagnosticsStackTrace");
+    assert_eq!(items[3].to_json(Default::default(), &())["value"], stack);
+    let formatted = details.to_string();
+    assert!(
+        formatted
+            .contains("\nThe following assertion was thrown:\nAssertion failed: Test assertion\n")
+    );
+    assert!(formatted.contains("When the exception was thrown, this was the stack:\n"));
+    assert!(formatted.contains("_MyHomePageState.build"));
+    assert!(!formatted.contains("please report this assertion"));
+}
+
+#[test]
+fn two_initial_framework_frames_add_a_report_hint_before_the_retained_stack() {
+    let stack = include_str!("fixtures/flutter350_framework_fault_trace.txt");
+    let details = FlutterErrorDetails::assertion("Test assertion").stack(stack);
+    let diagnostics = details.to_diagnostics_node();
+    let items = diagnostics.properties();
+    assert_eq!(items.len(), 6);
+    assert_eq!(items[2].node_type(), "ErrorSpacer");
+    assert_eq!(items[3].node_type(), "ErrorHint");
+    assert_eq!(items[4].node_type(), "ErrorSpacer");
+    assert_eq!(items[5].node_type(), "DiagnosticsStackTrace");
+    assert_eq!(items[5].to_json(Default::default(), &())["value"], stack);
+    let formatted = details.to_string();
+    let hint = formatted
+        .find("please report this assertion")
+        .expect("report hint");
+    let trace = formatted
+        .find("When the exception was thrown")
+        .expect("stack heading");
+    assert!(hint < trace);
+    assert!(formatted.contains("https://github.com/FabortLabs/incular/issues/new"));
+}

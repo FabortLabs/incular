@@ -2,7 +2,10 @@
 
 use std::{fmt, rc::Rc};
 
-use crate::{DiagnosticLevel, DiagnosticsNode, DiagnosticsProperty, DiagnosticsTreeStyle};
+use crate::{
+    DiagnosticLevel, DiagnosticStack, DiagnosticsNode, DiagnosticsProperty, DiagnosticsTreeStyle,
+    StackFrame,
+};
 
 /// One levelled line or paragraph in a framework error report.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -138,6 +141,8 @@ impl std::error::Error for FlutterError {}
 #[derive(Clone)]
 pub struct FlutterErrorDetails {
     message: String,
+    is_assertion: bool,
+    stack: Option<String>,
     library: Option<String>,
     context: Option<ErrorDescription>,
     information: Option<Rc<dyn Fn() -> Vec<ErrorDiagnostic>>>,
@@ -148,10 +153,29 @@ impl FlutterErrorDetails {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            is_assertion: false,
+            stack: None,
             library: None,
             context: None,
             information: None,
         }
+    }
+
+    /// Creates a report for a violated assertion instead of a plain message.
+    #[must_use]
+    pub fn assertion(message: impl fmt::Display) -> Self {
+        Self {
+            is_assertion: true,
+            ..Self::new(format!("Assertion failed: {message}"))
+        }
+    }
+
+    /// Supplies the raw stack. The report retains it and filters its display
+    /// separately from attribution, which looks at the unfiltered frames.
+    #[must_use]
+    pub fn stack(mut self, stack: impl Into<String>) -> Self {
+        self.stack = Some(stack.into());
+        self
     }
 
     #[must_use]
@@ -190,16 +214,49 @@ impl FlutterErrorDetails {
             .context
             .as_ref()
             .map_or_else(String::new, |value| format!(" {value}"));
+        let kind = if self.is_assertion {
+            "assertion"
+        } else {
+            "message"
+        };
         let mut properties = vec![
             ErrorDiagnostic::new(
-                format!("The following message was thrown{context}:"),
+                format!("The following {kind} was thrown{context}:"),
                 DiagnosticLevel::Info,
             )
             .to_diagnostics_node(),
             ErrorDiagnostic::new(&self.message, DiagnosticLevel::Summary).to_diagnostics_node(),
         ];
+        let spacer =
+            || DiagnosticsNode::new("", "ErrorSpacer").style(DiagnosticsTreeStyle::SingleLine);
+        if let Some(stack) = &self.stack {
+            if self.is_assertion && framework_origin(stack) {
+                properties.push(spacer());
+                properties.push(DiagnosticsNode::new(
+                    concat!(
+                        "Either the assertion indicates an error in the framework itself, or we should ",
+                        "provide substantially more information in this error message to help you determine ",
+                        "and fix the underlying cause.\n",
+                        "In either case, please report this assertion by filing a bug on GitHub:\n",
+                        "  https://github.com/FabortLabs/incular/issues/new"
+                    ),
+                    "ErrorHint",
+                ).style(DiagnosticsTreeStyle::SingleLine));
+            }
+            properties.push(spacer());
+            let trace = DiagnosticStack::default().format_diagnostic_block(
+                "When the exception was thrown, this was the stack",
+                Some(stack),
+                true,
+            );
+            properties.push(
+                DiagnosticsNode::new(trace.trim_end(), "DiagnosticsStackTrace")
+                    .style(DiagnosticsTreeStyle::SingleLine)
+                    .with_detail("value", serde_json::Value::String(stack.clone())),
+            );
+        }
         if let Some(collect) = &self.information {
-            properties.push(ErrorDiagnostic::new("", DiagnosticLevel::Info).to_diagnostics_node());
+            properties.push(spacer());
             properties.extend(collect().iter().map(ErrorDiagnostic::to_diagnostics_node));
         }
         DiagnosticsNode::new(
@@ -209,6 +266,23 @@ impl FlutterErrorDetails {
         .style(DiagnosticsTreeStyle::Error)
         .with_properties(properties)
     }
+}
+
+/// The first two frames after language plumbing must both be framework
+/// code. A direct application call into one framework frame does not
+/// warrant telling the caller to file a framework bug.
+fn framework_origin(stack: &str) -> bool {
+    let parsed = StackFrame::from_stack_string(stack);
+    let mut frames = parsed
+        .iter()
+        .skip_while(|frame| frame.package_scheme == "dart");
+    let from_framework = |frame: &StackFrame<'_>| {
+        frame.package == "flutter"
+            || frame.package == "incular"
+            || frame.package.starts_with("incular_")
+            || frame.package.starts_with("incular-")
+    };
+    frames.next().is_some_and(from_framework) && frames.next().is_some_and(from_framework)
 }
 
 impl fmt::Display for FlutterErrorDetails {
