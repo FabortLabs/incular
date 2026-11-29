@@ -2972,7 +2972,7 @@ impl WidgetTree {
                 self.scroll_attachments.insert(element, vec![attachment]);
                 if page_position.is_none() {
                     self.bind_scroll_storage(element, controller, true);
-                    self.bind_first_nested_body_position(element, controller);
+                    self.register_nested_body_position(element, controller);
                 }
                 self.announce_viewport_attachments(element);
                 Ok(())
@@ -2981,9 +2981,9 @@ impl WidgetTree {
         }
     }
 
-    /// The body scope seeds the position for drags that begin over the
-    /// outer header. A later hit-tested vertical body can still replace it.
-    fn bind_first_nested_body_position(&self, element: ElementId, controller: &ScrollController) {
+    /// Retain all mounted vertical bodies for outer controller commands;
+    /// the first live body also seeds header-originated gestures.
+    fn register_nested_body_position(&self, element: ElementId, controller: &ScrollController) {
         let Some(element) = self.elements.get(element.0) else {
             return;
         };
@@ -2993,9 +2993,7 @@ impl WidgetTree {
         else {
             return;
         };
-        if controller.nested_outer_coordinator().is_some()
-            || coordinator.inner().is_some_and(|inner| inner.has_clients())
-        {
+        if controller.has_drive_delegate() && coordinator.inner().as_ref() != Some(controller) {
             return;
         }
         let Some(render) = self.renders.get(element.render.0) else {
@@ -3006,8 +3004,35 @@ impl WidgetTree {
             RenderKind::SliverViewport { config } => config.axis,
             _ => return,
         };
-        if axis == Axis::Vertical {
-            coordinator.bind_inner(controller);
+        if axis != Axis::Vertical {
+            return;
+        }
+        // A nested vertical scrollable inside one body is not another
+        // primary position of the outer view. Horizontal page wrappers do
+        // not introduce a competing vertical position.
+        let outer = coordinator.outer();
+        let mut ancestor = element.parent;
+        while let Some(parent) = ancestor.and_then(|id| self.elements.get(id.0)) {
+            let Some(render) = self.renders.get(parent.render.0) else {
+                return;
+            };
+            match render.object.kind() {
+                RenderKind::Scroll { controller: position, axis: Axis::Vertical, .. } => {
+                    if outer.as_ref() == Some(position) {
+                        coordinator.mount_body_position(controller);
+                    }
+                    return;
+                }
+                RenderKind::SliverViewport { config } if config.axis == Axis::Vertical => {
+                    if outer.as_ref() == Some(&config.controller) {
+                        coordinator.mount_body_position(controller);
+                    }
+                    return;
+                }
+                RenderKind::ListWheelScrollView { .. } => return,
+                _ => {}
+            }
+            ancestor = parent.parent;
         }
     }
 
@@ -3058,7 +3083,7 @@ impl WidgetTree {
         drop(storage);
         if let Some(controller) = controller {
             self.bind_scroll_storage(element, &controller, true);
-            self.bind_first_nested_body_position(element, &controller);
+            self.register_nested_body_position(element, &controller);
         }
         self.announce_viewport_attachments(element);
     }

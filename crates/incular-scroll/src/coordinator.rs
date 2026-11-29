@@ -152,6 +152,7 @@ impl WeakController {
 struct NestedState {
     outer: Option<WeakController>,
     inner: Option<WeakController>,
+    mounted_bodies: Vec<WeakController>,
     float_header_slivers: bool,
 }
 
@@ -249,6 +250,34 @@ impl NestedScrollViewCoordinator {
         state.drive_delegate = Some(Rc::new(self.clone()));
     }
 
+    /// Records a mounted vertical body separately from the selected input
+    /// target. An outer command reaches every attached primary position.
+    #[doc(hidden)]
+    pub fn mount_body_position(&self, inner: &ScrollController) {
+        {
+            let mut state = self.state.borrow_mut();
+            state.mounted_bodies.retain(|body| {
+                body.upgrade().is_some_and(|controller| controller.has_clients())
+            });
+            if !state.mounted_bodies.iter().any(|body| body.is(inner)) {
+                state.mounted_bodies.push(WeakController::new(inner));
+            }
+        }
+        if self.inner().is_none_or(|current| !current.has_clients()) {
+            self.bind_inner(inner);
+        }
+    }
+
+    pub(crate) fn mounted_inner_positions(&self) -> Vec<ScrollController> {
+        self.state
+            .borrow()
+            .mounted_bodies
+            .iter()
+            .filter_map(WeakController::upgrade)
+            .filter(ScrollController::has_clients)
+            .collect()
+    }
+
     /// Makes `inner` this view's inner position (Flutter's inner
     /// `PrimaryScrollController`). A controller another delegate drives
     /// (for example a draggable sheet's list) keeps that delegate.
@@ -284,6 +313,7 @@ impl NestedScrollViewCoordinator {
         let mut state = self.state.borrow_mut();
         state.inner = None;
         state.outer = None;
+        state.mounted_bodies.clear();
     }
 
     /// Removes this coordinator's delegate from `controller`, leaving any

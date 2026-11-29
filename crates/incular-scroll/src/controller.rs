@@ -732,6 +732,27 @@ impl ScrollController {
         if !offset.is_finite() {
             return false;
         }
+        if let Some(coordinator) = self.nested_outer_coordinator()
+            && self.has_clients()
+        {
+            let bodies = coordinator.mounted_inner_positions();
+            self.end_activity();
+            for body in &bodies {
+                body.end_activity();
+            }
+            let mut moved = self.jump_to_position(offset.clamp(self.min_offset(), self.max_offset()));
+            for body in bodies {
+                if body.has_clients() {
+                    moved |= body.jump_to_position(body.min_offset());
+                }
+            }
+            return moved;
+        }
+        self.jump_to_position(offset)
+    }
+
+    /// Changes just this position, without re-entering a nested coordinator.
+    fn jump_to_position(&self, offset: f32) -> bool {
         // A jump replaces animations and springs that have not started yet.
         let (bracket_open, replaced) = {
             let mut state = self.state.borrow_mut();

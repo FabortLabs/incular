@@ -1283,3 +1283,41 @@ fn a_child_keeps_receiving_taps_while_a_nested_end_spring_recedes() {
     tap_nested_row(&mut scene, end + Duration::from_millis(2_900), 14);
     assert_eq!(*taps.borrow(), vec![14; 7]);
 }
+
+#[test]
+fn an_outer_jump_resets_every_mounted_inner_position() {
+    use incular_widgets::{Expanded, Row, SizedBox};
+
+    let outer = ScrollController::new();
+    let left = ScrollController::new();
+    let right = ScrollController::new();
+    let embedded = ScrollController::new();
+    let left_body = ListView::new([
+        Widget::from(SizedBox::new().height(180.).child(
+            ListView::new([Widget::box_(Size::new(400., 600.), Color::BLACK)])
+                .controller(embedded.clone()),
+        )),
+        Widget::box_(Size::new(400., 1200.), Color::WHITE),
+    ])
+    .controller(left.clone());
+    let right_body = ListView::new([Widget::box_(Size::new(400., 1600.), Color::WHITE)])
+        .controller(right.clone());
+    let body = Row::new([
+        Widget::from(Expanded::new(left_body)),
+        Widget::from(Expanded::new(right_body)),
+    ]);
+    let mut runtime = Runtime::new(tree(&outer, body.into(), 120., None)).unwrap();
+    let start = Instant::now();
+    runtime
+        .run_frame_at(Constraints::tight(SIZE), start)
+        .unwrap();
+    assert!(left.has_clients() && right.has_clients() && embedded.has_clients());
+    assert!(left.apply_layout_correction_by(70.));
+    assert!(right.apply_layout_correction_by(140.));
+    assert!(embedded.apply_layout_correction_by(45.));
+    assert_eq!((left.offset(), right.offset(), embedded.offset()), (70., 140., 45.));
+
+    assert!(outer.jump_to(60.));
+    assert_eq!((outer.offset(), left.offset(), right.offset()), (60., 0., 0.));
+    assert_eq!(embedded.offset(), 45., "not a primary position of the outer view");
+}
