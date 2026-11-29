@@ -564,22 +564,21 @@ impl WheelProjection {
             size.width * 0.5 * (-self.off_axis_fraction * 2.0 + 1.0),
             size.height * 0.5,
         );
-        let centered = WheelMatrix::translation(center.x, center.y, 0.0)
+        if use_magnifier && centered_item {
+            // The magnified strip is flat, not a zoom of the cylinder.
+            // Applying even a zero-angle camera shears the full 3D matrix.
+            return WheelMatrix::translation(center.x, center.y, 0.0)
+                .multiply(WheelMatrix::scale(magnification))
+                .multiply(WheelMatrix::translation(-center.x, -center.y, 0.0));
+        }
+        WheelMatrix::translation(center.x, center.y, 0.0)
             .multiply(WheelMatrix::cylindrical_projection(
                 self.radius(size),
                 angle,
                 self.perspective,
                 false,
             ))
-            .multiply(WheelMatrix::translation(-center.x, -center.y, 0.0));
-        if use_magnifier && centered_item {
-            WheelMatrix::translation(center.x, center.y, 0.0)
-                .multiply(WheelMatrix::scale(magnification))
-                .multiply(WheelMatrix::translation(-center.x, -center.y, 0.0))
-                .multiply(centered)
-        } else {
-            centered
-        }
+            .multiply(WheelMatrix::translation(-center.x, -center.y, 0.0))
     }
 }
 

@@ -303,3 +303,21 @@ double-precision half-open interval and excludes only exact boundary
 contact. The actual recorded pictures now match. Thirty-two focused
 native wheel checks passed. This authored edge case does not change
 the original registration count.
+
+### Numerical paint matrices
+
+Pinned originals :865, :930 and :1085 pass. The native mathematical
+path now reproduces all 16 entries of the centered cylinder; all entries
+also match across the four scroll, diameter and perspective situations
+and the 0.5 off-axis cylinder. The centered magnifier previously composed
+a flat zoom over the zero-angle camera, leaving e.g. -0.9 in matrix
+slot 9 instead of zero. It now emits the reference's separate affine
+matrix for the 1.5× flat zoom and -150 px Y shift, projecting the
+center-plane sample at (400, 300) to (600, 300) with W = 1. The native
+test observes this matrix on the laid-out row, not merely a preset.
+These are partial matches only: the cylinder cases evaluate the actual
+projection helper at the reference inputs, not the mounted controller
+sequence, and the retained painted transform, clipped magnifier band
+and projected pointer routing are not yet wired through wgpu.
+Twenty-four focused native numerical, wheel and signed-geometry
+checks passed. None of these three cases advances the numerator yet.
