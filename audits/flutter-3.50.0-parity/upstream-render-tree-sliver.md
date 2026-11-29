@@ -8,7 +8,7 @@ The old implementation painted all seven rows. Cache-only rows now keep their la
 
 Two authored Flutter fixtures compare exact row positions with a 20-pixel uniform height and independently supplied heights of 30 and 10. Before the fix the native first row remained 40 pixels high even with a smaller declared extent. Fixed extents now seed the position index with their real value. The estimate no longer overrides smaller callback-supplied values. These authored fixtures do not count as original registrations.
 
-The file's basic layout is only partially compared by these geometry controls: the exact stock row text, toggle icon, and all three built-in indentation sequences were not mirrored. See the animation section below for the partial comparisons.
+The original basic layout is now paired with the stock-row controls below. See the animation section for the remaining partial comparisons.
 
 Thirty focused native tests passed across tree rendering, other advanced slivers, accessibility cache, sliver opacity, and render reattachment.
 
@@ -25,3 +25,9 @@ The pinned authored reference and retained native display list agree on the sing
 ## Controller changes without an animation ticker
 
 The pinned authored controller fixture confirms that nonanimated expansion schedules one layout, places the new child at y=40, ignores a repeated expansion of the already-open node, and schedules another layout for bulk collapse. Incular previously changed the tree model but left the idle host without a frame request. The runtime now sees that a mounted viewport has a newer delegate revision even if it has no running animation and no pending widget build. The signal also survives a controller mutation during a post-frame callback. The native test verifies the unrelated runtime stays idle, and that the owner goes idle again after acknowledging the new revision. All 12 focused native cases passed, including keyed/numeric viewport center regressions. The authored fixture adds no original case credit.
+
+## Stock rows and disclosure controls
+
+`TreeSliver::from_nodes` supplies the Widgets library's stock presentation without depending on a design system. It reserves the same 30-pixel leading slot, 8-pixel gap and 8-pixel padding, inherits the label style, and provides a rotating 14-pixel Unicode disclosure glyph for branches. The existing custom row builder remains available.
+
+The exact :134 case now pairs all default, no-indent, 50-pixel-indent and 100-pixel callback extent layouts. With the pinned Ahem test face and the 48-pixel, weight-900, double-underlined label style, the native label bounds agree with the original. The retained display list records both branch glyphs and the visible labels in order; the fourth root is not painted when it starts at y=600. Native pointer downs and ups toggle the branch from its leading arrow but not from the label. All three focused runtime tests passed with the pinned font loaded. This does not claim that the two complete animated originals have been paired or that GPU raster pixels were compared.

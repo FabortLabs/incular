@@ -684,6 +684,51 @@ impl<T: 'static> TreeSliver<T> {
     }
 }
 
+impl<T: std::fmt::Display + 'static> TreeSliver<T> {
+    /// Builds Flutter's standard tree rows without a custom row builder.
+    /// Branches have a rotating disclosure arrow; every row reserves the
+    /// same leading space and displays its node's formatted content.
+    #[must_use]
+    pub fn from_nodes(roots: Vec<TreeSliverNode<T>>) -> Self {
+        let controller = TreeSliverController::new();
+        Self::new(roots, {
+            let controller = controller.clone();
+            move |node, _| {
+                let mut leading = SizedBox::square(30.);
+                if !node.children().is_empty() {
+                    let duration = controller
+                        .with_state(|state| state.duration)
+                        .unwrap_or(DEFAULT_TREE_ANIMATION_DURATION);
+                    let symbol = crate::RichText::new(
+                        crate::TextSpan::new("►").style(crate::TextStyle::new().font_size(14.)),
+                    );
+                    let arrow = crate::AnimatedRotation::new(
+                        if node.is_expanded() { 0.25 } else { 0. },
+                        duration,
+                        crate::ExcludeSemantics::new(symbol),
+                    );
+                    let id = node.id();
+                    let trigger = controller.clone();
+                    leading = leading.child(crate::Center::new(
+                        crate::GestureDetector::new(arrow).on_tap(move || {
+                            trigger.toggle_node(id);
+                        }),
+                    ));
+                }
+                let label = crate::Text::new(node.content().to_string());
+                let row = crate::Row::new([
+                    Widget::from(leading),
+                    SizedBox::new().width(8.).into(),
+                    label.into(),
+                ])
+                .cross_axis_alignment(incular_config::CrossAxisAlignment::Center);
+                crate::Padding::all(8., row)
+            }
+        })
+        .with_controller(controller)
+    }
+}
+
 impl<T: 'static> Sliver for TreeSliver<T> {
     fn build(&self, controller: &ScrollController) -> Widget {
         CustomScrollView::new(vec![Box::new(self.clone()) as Box<dyn Sliver>])
