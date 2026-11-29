@@ -118,8 +118,14 @@ mod tweens;
 mod undo_history_controller;
 mod util;
 mod utilities;
+mod widget_state;
 pub mod widget_previews;
 pub use undo_history_controller::{UndoHistoryController, UndoHistoryValue};
+pub use widget_state::{
+    WidgetState, WidgetStateBorderSide, WidgetStateColor, WidgetStateDiagnostic,
+    WidgetStateMouseCursor, WidgetStateOutlinedBorder, WidgetStateProperty, WidgetStatePropertyAll,
+    WidgetStateTextStyle, WidgetStates, WidgetStatesConstraint,
+};
 
 // Re-export only the Flutter Widgets vocabulary.  Retained-tree IDs,
 // renderer diagnostics, and Incular-only helpers stay private to this crate;

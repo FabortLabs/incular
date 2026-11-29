@@ -6102,3 +6102,11 @@ packages/flutter/test/widgets/undo_history_test.dart	531	handlePlatformUndo shou
 packages/flutter/test/widgets/undo_history_test.dart	623	UndoHistoryController notifies onUndo listeners onUndo	paired-match	upstream-undo-history-controller.md
 packages/flutter/test/widgets/undo_history_test.dart	643	UndoHistoryController notifies onRedo listeners onRedo	paired-match	upstream-undo-history-controller.md
 packages/flutter/test/widgets/undo_history_test.dart	663	UndoHistoryController notifies listeners on value change	paired-match	upstream-undo-history-controller.md
+packages/flutter/test/widgets/widget_state_property_test.dart	9	WidgetStateProperty.resolveWith()	paired-match	upstream-widget-state-property.md
+packages/flutter/test/widgets/widget_state_property_test.dart	22	WidgetStateProperty.map()	paired-match	upstream-widget-state-property.md
+packages/flutter/test/widgets/widget_state_property_test.dart	38	WidgetStateProperty.all()	paired-match	upstream-widget-state-property.md
+packages/flutter/test/widgets/widget_state_property_test.dart	49	WidgetStatePropertyAll	paired-match	upstream-widget-state-property.md
+packages/flutter/test/widgets/widget_state_property_test.dart	61	toString formats correctly	paired-match	upstream-widget-state-property.md
+packages/flutter/test/widgets/widget_state_property_test.dart	71	Can interpolate between two WidgetStateProperty's	paired-match	upstream-widget-state-property.md
+packages/flutter/test/widgets/widget_state_property_test.dart	107	WidgetStateBorderSide.lerp()	paired-match	upstream-widget-state-property.md
+packages/flutter/test/widgets/widget_state_property_test.dart	135	.fromMap() constructors perform accurate equality checks	partial-match	upstream-widget-state-property.md
