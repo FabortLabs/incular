@@ -172,3 +172,21 @@ Replay the diagnostic with
 `INCULAR_WEB_EDITOR_DELEGATION_PROBE=1 bash native-probes/browser-editor-arrows/run.sh CHROME`.
 Its PASS marker means all 42 differences were observed, not that their
 behavior was paired.
+
+## Modified navigation with interactive selection off
+
+The authored `editor_disabled_movement_test.dart` compares nine
+modified physical shortcuts on Linux, macOS and Windows without
+interactive selection. On the same three lines, the word, line,
+vertical, paragraph, document and page actions all move a caret
+without expanding a selection. The exact offsets are
+12, 14, 9, 17, 22, 4, 18, 26 and 22 from origin 13, with upstream
+affinity at the line end and at the macOS document end only.
+
+The mounted native test reproduced new ranges before the fix.
+Now all directional commands use the editor's selection policy,
+including Apple expansion and reversal actions. Ordinary actions
+still retain their existing anchors when selection is enabled.
+All 27 platform/chord combinations, 31 focused Rust tests and
+66 adjacent Chromium Wasm observations passed. This authored
+comparison adds no original-registration credit.

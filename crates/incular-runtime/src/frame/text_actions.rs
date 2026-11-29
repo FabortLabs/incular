@@ -653,6 +653,8 @@ impl Runtime {
             ExtendVerticallyToAdjacentPage, Paste, Redo, ScrollPage, ScrollToDocumentBoundary,
             SelectAll, TransposeCharacters, Undo,
         };
+        let selection_enabled = self.tree.text_field_keyboard_selection_enabled(field);
+        let extends_selection = |collapse: bool| selection_enabled && !collapse;
         let value = controller.value();
         // Flutter Web leaves caret movement to the active composition.
         // This also covers committed composing ranges from an editing
@@ -674,7 +676,7 @@ impl Runtime {
                     | ExtendVerticallyToAdjacentPage { .. }
                     | ScrollToDocumentBoundary { .. }
             )
-            && self.tree.text_field_keyboard_selection_enabled(field)
+            && selection_enabled
         {
             return false;
         }
@@ -722,7 +724,7 @@ impl Runtime {
                 true
             }
             SelectAll => {
-                if !self.tree.text_field_keyboard_selection_enabled(field) {
+                if !selection_enabled {
                     return false;
                 }
                 controller.select_all();
@@ -827,10 +829,7 @@ impl Runtime {
                 true
             }
             ExtendByCharacter { forward, collapse } => {
-                // Flutter still runs caret movement when interactive
-                // selection is off, but Shift cannot create a range.
-                let collapse = collapse || !self.tree.text_field_keyboard_selection_enabled(field);
-                if !selection.is_collapsed() && collapse {
+                if !selection.is_collapsed() && !extends_selection(collapse) {
                     controller.set_selection(TextSelection::collapsed(if forward {
                         selection.end()
                     } else {
@@ -841,43 +840,53 @@ impl Runtime {
                         || by_character(selection.extent, forward),
                         |(_, range)| if forward { range.end } else { range.start },
                     );
-                    controller.move_cursor(target, !collapse);
+                    controller.move_cursor(target, extends_selection(collapse));
                 } else if forward {
                     // Flutter's `DirectionalCaretMovementIntent`s move in the
                     // logical order of the string, whatever its writing
                     // direction: Right is forward, even in right-to-left text.
-                    controller.move_right(!collapse);
+                    controller.move_right(extends_selection(collapse));
                 } else {
-                    controller.move_left(!collapse);
+                    controller.move_left(extends_selection(collapse));
                 }
                 true
             }
             ExtendToNextWordBoundary { forward, collapse } => {
                 let target = word.move_beyond(text, selection.extent, forward);
-                controller.move_cursor(target, !collapse);
+                controller.move_cursor(target, extends_selection(collapse));
                 true
             }
             ExtendToNextParagraphBoundary { forward, collapse } => {
                 let target =
                     TextBoundaryKind::Paragraph.move_beyond(text, selection.extent, forward);
-                controller.move_cursor(target, !collapse);
+                controller.move_cursor(target, extends_selection(collapse));
                 true
             }
             ExtendToDocumentBoundary { forward, collapse } => {
                 let target =
                     TextBoundaryKind::Document.move_beyond(text, selection.extent, forward);
-                controller.move_cursor(target, !collapse);
+                controller.move_cursor(target, extends_selection(collapse));
                 true
             }
             ExtendToNextWordBoundaryOrCaretLocation { forward } => {
                 let target = word.move_beyond(text, selection.extent, forward);
-                Self::extend_or_collapse_at_reversal(controller, selection, target);
+                Self::extend_or_collapse_at_reversal(
+                    controller,
+                    selection,
+                    target,
+                    selection_enabled,
+                );
                 true
             }
             ExtendToNextParagraphBoundaryOrCaretLocation { forward } => {
                 let target =
                     TextBoundaryKind::Paragraph.move_beyond(text, selection.extent, forward);
-                Self::extend_or_collapse_at_reversal(controller, selection, target);
+                Self::extend_or_collapse_at_reversal(
+                    controller,
+                    selection,
+                    target,
+                    selection_enabled,
+                );
                 true
             }
             ExtendToLineBreak {
@@ -895,7 +904,7 @@ impl Runtime {
                     continues_at_wrap,
                     obscured,
                 );
-                controller.move_cursor_with_affinity(target, affinity, !collapse);
+                controller.move_cursor_with_affinity(target, affinity, extends_selection(collapse));
                 true
             }
             ExpandToLineBreak { forward } => {
@@ -908,9 +917,13 @@ impl Runtime {
                 };
                 let (target, affinity) = self
                     .line_boundary_at(field, controller, from, affinity, forward, false, obscured);
-                let expanded = expand_to(selection, target, selection.is_collapsed());
-                if expanded != selection {
-                    controller.set_selection_with_affinity(expanded, affinity);
+                if selection_enabled {
+                    let expanded = expand_to(selection, target, selection.is_collapsed());
+                    if expanded != selection {
+                        controller.set_selection_with_affinity(expanded, affinity);
+                    }
+                } else {
+                    controller.move_cursor_with_affinity(target, affinity, false);
                 }
                 true
             }
@@ -923,29 +936,43 @@ impl Runtime {
                 } else {
                     TextAffinity::Downstream
                 };
-                let expanded = expand_to(selection, target, true);
-                if expanded != selection {
-                    controller.set_selection_with_affinity(expanded, affinity);
+                if selection_enabled {
+                    let expanded = expand_to(selection, target, true);
+                    if expanded != selection {
+                        controller.set_selection_with_affinity(expanded, affinity);
+                    }
+                } else {
+                    controller.move_cursor_with_affinity(target, affinity, false);
                 }
                 true
             }
             ExtendVerticallyToAdjacentLine { forward, collapse } => {
-                if !self
-                    .tree
-                    .text_field_move_vertical_shortcut(field, forward, false, !collapse)
-                {
+                if !self.tree.text_field_move_vertical_shortcut(
+                    field,
+                    forward,
+                    false,
+                    extends_selection(collapse),
+                ) {
                     // No adjacent line (a single-line field, or the first or
                     // last line): the caret goes to the document edge.
-                    controller.move_cursor(if forward { text.len() } else { 0 }, !collapse);
+                    controller.move_cursor(
+                        if forward { text.len() } else { 0 },
+                        extends_selection(collapse),
+                    );
                 }
                 true
             }
             ExtendVerticallyToAdjacentPage { forward, collapse } => {
-                if !self
-                    .tree
-                    .text_field_move_vertical_shortcut(field, forward, true, !collapse)
-                {
-                    controller.move_cursor(if forward { text.len() } else { 0 }, !collapse);
+                if !self.tree.text_field_move_vertical_shortcut(
+                    field,
+                    forward,
+                    true,
+                    extends_selection(collapse),
+                ) {
+                    controller.move_cursor(
+                        if forward { text.len() } else { 0 },
+                        extends_selection(collapse),
+                    );
                 }
                 true
             }
@@ -1151,12 +1178,13 @@ impl Runtime {
         controller: &TextEditingController,
         selection: TextSelection,
         target: usize,
+        extend: bool,
     ) {
         let base = selection.base as i64;
         if (base - selection.extent as i64) * (base - target as i64) < 0 {
             controller.set_selection(TextSelection::collapsed(selection.base));
         } else {
-            controller.move_cursor(target, true);
+            controller.move_cursor(target, extend);
         }
     }
 
