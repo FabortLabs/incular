@@ -236,6 +236,16 @@ pub(crate) struct PlatformViewMarker {
     pub(crate) focus_node: Option<FocusNode>,
 }
 
+pub(crate) fn platform_view_marker(kind: &crate::WidgetKind) -> Option<&PlatformViewMarker> {
+    let crate::WidgetKind::RawInput { kind, .. } = kind else {
+        return None;
+    };
+    let crate::raw_input::RawInputKind::MetaData { data, .. } = kind.as_ref() else {
+        return None;
+    };
+    data.downcast_ref()
+}
+
 /// Flutter's `PlatformViewSurface`: takes the biggest size its constraints
 /// allow (`sizedByParent`, `constraints.biggest`), paints nothing, and
 /// hit tests according to `hit_test_behavior`. The default platform contender
@@ -556,15 +566,23 @@ impl From<PlatformViewSurface> for Widget {
             controller: controller.clone(),
             focus_node: focus_node.clone(),
         };
-        let wrap_focus = |child: Widget| match focus_node {
-            Some(node) => Focus::new(child)
-                .node(node)
-                .on_focus_change({
-                    let controller = controller.clone();
-                    move |focused| controller.framework_focus_changed(focused)
-                })
-                .into(),
-            None => child,
+        let wrap_surface = |child: Widget| {
+            // Keep this exact boundary stable when the native host later
+            // attaches its own accessibility subtree to it.
+            let mut semantics =
+                crate::ExplicitSemantics::new(incular_semantics::Role::GenericContainer);
+            semantics.state.container = true;
+            let child = child.semantics(semantics);
+            match focus_node {
+                Some(node) => Focus::new(child)
+                    .node(node)
+                    .on_focus_change({
+                        let controller = controller.clone();
+                        move |focused| controller.framework_focus_changed(focused)
+                    })
+                    .into(),
+                None => child,
+            }
         };
         let area = SizedBox::new().width(f32::INFINITY).height(f32::INFINITY);
         let behavior = match surface.hit_test_behavior {
@@ -573,7 +591,7 @@ impl From<PlatformViewSurface> for Widget {
             // No listener: the area takes no pointers, so what is behind
             // it receives them.
             PlatformViewHitTestBehavior::Transparent => {
-                return wrap_focus(MetaData::new(marker).child(area).into());
+                return wrap_surface(MetaData::new(marker).child(area).into());
             }
         };
         let listener = Listener::new(area)
@@ -606,7 +624,7 @@ impl From<PlatformViewSurface> for Widget {
             .behavior(behavior)
             .exclude_from_semantics(true)
             .gesture(recognizer);
-        wrap_focus(
+        wrap_surface(
             MetaData::new(marker)
                 .behavior(behavior)
                 .child(surface)

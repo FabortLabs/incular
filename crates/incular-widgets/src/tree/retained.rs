@@ -1571,13 +1571,7 @@ impl WidgetTree {
             .iter()
             .filter_map(|&id| {
                 let element = self.elements.get(id.0)?;
-                let WidgetKind::RawInput { kind, .. } = element.widget.kind() else {
-                    return None;
-                };
-                let crate::raw_input::RawInputKind::MetaData { data, .. } = &**kind else {
-                    return None;
-                };
-                let marker = data.downcast_ref::<crate::platform_view::PlatformViewMarker>()?;
+                let marker = crate::platform_view::platform_view_marker(element.widget.kind())?;
                 // Creation waits for the box's local layout, not its
                 // transformed/visible screen area. A clipped view may have
                 // a real size before becoming visible.

@@ -428,6 +428,23 @@ impl WidgetTree {
         }
     }
 
+    /// Invalidates the retained semantic boundary when the host view
+    /// becomes available or is disposed, without marking layout or paint.
+    #[doc(hidden)]
+    pub fn mark_platform_view_semantics(&mut self, id: incular_platform::PlatformViewId) {
+        if !self.semantics_enabled {
+            return;
+        }
+        let render = self.tracked.platform_views.iter().find_map(|element| {
+            let entry = self.elements.get(element.0)?;
+            let marker = crate::platform_view::platform_view_marker(entry.widget.kind())?;
+            (marker.controller.id() == id).then_some(entry.render)
+        });
+        if let Some(render) = render {
+            self.mark_render_semantics(render, SemanticsDirty::Node);
+        }
+    }
+
     fn geometry_stamp(&self) -> (u64, u64, u64) {
         (
             self.diagnostics.layouts,
@@ -2144,6 +2161,12 @@ impl WidgetTree {
         }
         let this_parent = if let Some(role) = role {
             let mut state = state;
+            if let Some(view) = crate::platform_view::platform_view_marker(entry.widget.kind())
+                && view.controller.is_created()
+            {
+                state.platform_view_id = Some(view.controller.id().0);
+                state.hit_test_behavior = SemanticsHitTestBehavior::Transparent;
+            }
             if let Some(tags) = inherited_tags.as_deref() {
                 tags.apply(&mut state);
             }

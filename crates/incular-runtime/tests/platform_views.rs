@@ -1019,3 +1019,79 @@ fn a_creation_acknowledged_during_zero_height_layout_survives_expansion() {
         [PlatformViewCommand::SetTextInputClient { id: view.id() }]
     );
 }
+
+#[test]
+fn embedded_semantics_reserves_a_stable_leaf_before_creation() {
+    use incular_accessibility::MobileAccessibilityProjection;
+    use incular_config::Alignment;
+    use incular_core::Transform;
+    use incular_platform::PlatformViewHostEvent;
+    use incular_semantics::SemanticsHitTestBehavior;
+    use incular_widgets::{Align, Semantics};
+
+    let view = native_view();
+    let scene = Semantics::new(Align::new(
+        Alignment::BOTTOM_RIGHT,
+        SizedBox::new()
+            .width(200.)
+            .height(100.)
+            .child(PlatformViewSurface::new(view.clone())),
+    ))
+    .container(true);
+    let mut runtime = Runtime::new(scene.into()).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    let _ = runtime.take_platform_view_commands();
+
+    let bounds = rect(600., 500., 200., 100.);
+    let matching_leaf = |runtime: &Runtime, platform_view_id| {
+        let tree = runtime.tree().semantics();
+        let root = tree
+            .node(tree.root().expect("outer semantic boundary"))
+            .unwrap();
+        let leaf = root
+            .children
+            .iter()
+            .filter_map(|&id| tree.node(id))
+            .find(|node| node.bounds == bounds)
+            .expect("embedded platform view must have its own semantic boundary before creation");
+        assert!(leaf.state.container);
+        assert_eq!(leaf.state.platform_view_id, platform_view_id);
+        assert_eq!(
+            leaf.state.hit_test_behavior,
+            if platform_view_id.is_some() {
+                SemanticsHitTestBehavior::Transparent
+            } else {
+                SemanticsHitTestBehavior::Defer
+            }
+        );
+        assert!(leaf.children.is_empty());
+        let element = runtime.tree().element_for_semantic_node(leaf.id).unwrap();
+        assert_eq!(
+            runtime.tree().element_layout_size(element),
+            Some(Size::new(200., 100.))
+        );
+        let (transform, local_size) = runtime.tree().element_geometry(element).unwrap();
+        assert_eq!(transform, Transform::translation(Offset::new(600., 500.)));
+        assert_eq!(local_size, Size::new(200., 100.));
+        leaf.id
+    };
+    let before = matching_leaf(&runtime, None);
+    let mut projection = MobileAccessibilityProjection::new();
+    let first_update = projection.sync(runtime.tree().semantics()).unwrap();
+    let native_id = projection.native_node_id(before).unwrap();
+    assert!(first_update.nodes.iter().any(|node| {
+        node.native_id == native_id && node.semantic.state.platform_view_id.is_none()
+    }));
+    let layouts = runtime.tree().diagnostics().layouts;
+    send_view_event(&mut runtime, PlatformViewHostEvent::Created(view.id()));
+    assert_eq!(matching_leaf(&runtime, Some(view.id().0)), before);
+    assert_eq!(runtime.tree().diagnostics().layouts, layouts);
+    let updated = projection.sync(runtime.tree().semantics()).unwrap();
+    assert!(updated.removed.is_empty());
+    assert!(updated.nodes.iter().any(|node| {
+        node.native_id == native_id && node.semantic.state.platform_view_id == Some(view.id().0)
+    }));
+    view.dispose();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert_eq!(matching_leaf(&runtime, None), before);
+}

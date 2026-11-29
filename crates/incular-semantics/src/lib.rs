@@ -629,6 +629,9 @@ pub struct SemanticState {
     pub blocked_user_actions: BlockedSemanticActions,
     /// Preferred hit policy for platforms supporting semantic overlays.
     pub hit_test_behavior: SemanticsHitTestBehavior,
+    /// The host's embedded view identifier, if an acknowledged native
+    /// subtree is represented by this framework semantic boundary.
+    pub platform_view_id: Option<u64>,
     /// Lets a layout-only semantic group traverse its popup descendants
     /// outside its anchor geometry. Ordinary semantic parents still clip
     /// point-action lookup to their own box.
@@ -848,6 +851,7 @@ impl Default for SemanticState {
             accessibility_focus_block_type: AccessibilityFocusBlockType::None,
             blocked_user_actions: BlockedSemanticActions::default(),
             hit_test_behavior: SemanticsHitTestBehavior::Defer,
+            platform_view_id: None,
             hit_test_children_outside_bounds: false,
             selected: false,
             has_selected_state: false,

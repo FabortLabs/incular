@@ -6464,6 +6464,7 @@ impl Runtime {
         let semantics_span = profiling::PhaseSpan::start();
         self.sync_semantics_activation();
         self.sync_semantic_clipboard();
+        self.sync_platform_view_semantics();
         self.tree.try_update_semantics()?;
         let semantics = semantics_span.elapsed_us();
         drop(_semantics_guard);
@@ -6674,6 +6675,7 @@ fn us_since_instant(started: incular_core::time::Instant) -> u32 {
 pub(crate) struct PlatformViewRecord {
     controller: incular_widgets::PlatformViewController,
     focus_node: Option<incular_widgets::FocusNode>,
+    semantic_created: bool,
     /// The last `Place` command sent.
     placed: Option<PlatformViewCommand>,
     /// Whether the view was in the tree at the last frame.
@@ -6691,7 +6693,12 @@ impl Runtime {
         match event {
             // A layout can collapse or hide the view while the host is
             // still creating it. Retain that acknowledgement for a remount.
-            PlatformViewHostEvent::Created(_) => record.controller.acknowledge_creation(),
+            PlatformViewHostEvent::Created(_) => {
+                if !record.controller.is_created() {
+                    record.controller.acknowledge_creation();
+                    self.request_frame();
+                }
+            }
             PlatformViewHostEvent::Focused(_) => {
                 if record.mounted
                     && let Some(node) = &record.focus_node
@@ -6700,6 +6707,16 @@ impl Runtime {
                     node.request_focus();
                     self.request_frame();
                 }
+            }
+        }
+    }
+
+    fn sync_platform_view_semantics(&mut self) {
+        for (&id, record) in &mut self.platform_views {
+            let created = record.controller.is_created();
+            if record.semantic_created != created {
+                record.semantic_created = created;
+                self.tree.mark_platform_view_semantics(id);
             }
         }
     }
@@ -6729,6 +6746,7 @@ impl Runtime {
                 .or_insert_with(|| PlatformViewRecord {
                     controller: placement.controller.clone(),
                     focus_node: None,
+                    semantic_created: false,
                     placed: None,
                     mounted: true,
                 });

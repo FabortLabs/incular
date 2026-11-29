@@ -122,3 +122,22 @@ boundary also keeps live creation acknowledgements across a temporary
 zero-height layout. Thirty-four focused mounted runtime and ordinary
 text-input checks passed. These are mock-host protocol results, not
 Android IME or real embedded view integration.
+
+## Native view semantics keep their leaf and geometry through creation
+
+Pinned AndroidView `widgets/platform_view_test.dart:1035` passed. The native
+baseline had no semantic boundary for the mounted view. The retained
+platform surface now reserves a childless leaf before creation. For a
+200×100 view bottom-right in an 800×600 window, its local size and
+(600,500) transform match Flutter, and its projected bounds are
+(600,500,200,100). Initially the leaf has no native platform view ID.
+The creation acknowledgement publishes the ID on the same leaf, switches
+semantic hit testing to transparent, and does not run layout. The
+normalized mobile accessibility projection sends the new ID on the same
+native-facing node, with no removal. Disposing the original view clears
+the ID if the surface is still mounted.
+
+Forty focused mounted view, hit-path and semantics-activation cases
+passed. The projection payload is verified; attaching a real Android,
+UIKit or AppKit accessibility subtree is still not implemented by the
+stock host.
