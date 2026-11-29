@@ -141,6 +141,12 @@ building or painting a second widget tree; unsupported sessions leave it in the
 same in-view overlay. Barrier content stays in the owning view and is never
 mistaken for popup geometry.
 
+Use one `OverlayPortalController` per mounted portal, even across views. A
+controller can queue a show before mount; another show raises its existing
+in-view popup among controlled siblings. Removing the portal releases the
+controller and clears the old popup's visibility. A detached controller can
+then queue a new show.
+
 Transient geometry is view-local logical geometry. Moving/resizing the native
 host therefore does not contribute to root content sizing, and paint overflow
 from a popup cannot grow a `WindowSizePolicy::Content` top-level. Placement,

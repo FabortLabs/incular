@@ -285,11 +285,12 @@ pub enum TreeError {
     /// reports the same as a duplicate `GlobalKey` in the widget tree.
     #[error("duplicate global key {key:?} in one build")]
     DuplicateGlobalKey { key: Key },
-    /// One controller cannot drive two mounted overlay portals in a view.
+    /// One controller cannot drive two mounted overlay portals, even in distinct views.
     #[error(
-        "Failed to attach OverlayPortalController at {attempted:?}. It is already attached to {owner:?}."
+        "Failed to attach OverlayPortalController at {attempted:?}. It is already attached to {owner:?} in widget tree {owner_tree}."
     )]
     DuplicateOverlayPortalController {
+        owner_tree: u64,
         owner: ElementId,
         attempted: ElementId,
     },
@@ -1841,6 +1842,7 @@ pub struct WidgetTree {
     automatic_keep_alives: crate::advanced_slivers::AutomaticKeepAliveQueue,
     inherited_consumers: FastHashMap<ConsumerId, (ElementId, InheritedDependencyKind)>,
     environment: RuntimeEnvironment,
+    overlay_portal_leases: FastHashMap<ElementId, crate::navigation_scopes::PortalControllerLease>,
     transient_placements:
         HashMap<crate::transient::TransientSurfaceId, crate::transient::RetainedTransientPlacement>,
     native_transient_bounds: Option<Rect>,

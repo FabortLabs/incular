@@ -3224,6 +3224,7 @@ impl WidgetTree {
                     self.external_drop_target_unmounted(id);
                     self.input.mounted_tap_contacts.remove(&id);
                     self.scroll_storage.remove(&id);
+                    self.overlay_portal_leases.remove(&id);
                     if let Some(leases) = self.scroll_attachments.remove(&id) {
                         detached.extend(leases);
                     }

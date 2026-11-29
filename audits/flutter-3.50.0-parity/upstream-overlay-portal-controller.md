@@ -46,3 +46,20 @@ All seven focused native tests passed. The three pinned originals
 (:581, :1899, :1955) passed. :1955 remains partial: Incular verifies
 reparenting and the resulting active popup within one view, not
 attachment transfer between two distinct overlay hosts.
+
+## Retained ownership across views and lazy mounting
+
+A retained ownership lease rejects a controller already attached in a
+different view. Dropping the rejected view does not affect the original
+popup. The owner releases the lease on unmount or tree teardown, and its
+old show state does not follow the controller to a new portal. A fresh
+show queued while detached is used at the next mount. A pinned authored
+probe independently verifies Flutter's removal, remount, and detached
+show sequence. It does not count as an upstream registration.
+
+The pinned :810 original and the mounted Incular test both verify that a
+hidden portal cannot evaluate a builder which would fail if called. The
+native test additionally shows the portal, checks its actual paint, and
+checks it stops building and painting after hiding. All nine focused native
+cases passed. Controller swap while retaining a visible portal and transfer
+between distinct overlay hosts remain separate cases.

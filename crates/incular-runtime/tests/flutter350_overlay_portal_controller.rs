@@ -249,7 +249,7 @@ fn duplicate_live_controller_owners_are_rejected_even_while_hidden() {
         .expect("duplicate live controllers are invalid");
     let message = error.to_string();
     assert!(matches!(error,
-        TreeError::DuplicateOverlayPortalController { owner, attempted } if owner != attempted
+        TreeError::DuplicateOverlayPortalController { owner, attempted, .. } if owner != attempted
     ));
     let (attach, owned) = (
         message.find("Failed to attach").unwrap(),
@@ -294,4 +294,83 @@ fn show_pending_before_global_reparent_remains_attached_to_the_new_location() {
             .is_some()
     );
     assert_eq!(runtime.transient_surfaces().len(), 1);
+}
+
+#[test]
+fn controller_ownership_cannot_be_stolen_by_another_view_and_releases_on_removal() {
+    use incular_widgets::internal::TreeError;
+
+    let controller = OverlayPortalController::new();
+    let widget = || {
+        Widget::from(
+            OverlayPortal::new(SizedBox::square(10.))
+                .controller(controller.clone())
+                .overlay_child(Widget::box_(Size::new(20., 20.), FIRST)),
+        )
+    };
+    let size = Size::new(200., 100.);
+    let mut original = Runtime::new(Column::new([widget()]).into()).unwrap();
+    controller.show();
+    assert_eq!(order(&frame(&mut original, size)), [FIRST]);
+
+    let mut other = Runtime::new(widget()).unwrap();
+    let error = other
+        .run_frame(Constraints::tight(size))
+        .err()
+        .expect("a different view cannot steal a mounted controller");
+    assert!(
+        matches!(error, TreeError::DuplicateOverlayPortalController { owner_tree, .. }
+        if owner_tree == original.tree().tree_id())
+    );
+    drop(other);
+    assert!(controller.is_showing());
+    assert_eq!(order(&frame(&mut original, size)), [FIRST]);
+
+    original
+        .schedule_update(
+            original.tree().root().unwrap(),
+            Column::new([SizedBox::shrink()]).into(),
+        )
+        .unwrap();
+    assert!(order(&frame(&mut original, size)).is_empty());
+    assert!(!controller.is_showing());
+
+    let mut replacement = Runtime::new(widget()).unwrap();
+    assert!(order(&frame(&mut replacement, size)).is_empty());
+    controller.show();
+    assert_eq!(order(&frame(&mut replacement, size)), [FIRST]);
+
+    drop(replacement);
+    assert!(!controller.is_showing());
+    controller.show();
+    let mut next = Runtime::new(widget()).unwrap();
+    assert_eq!(order(&frame(&mut next, size)), [FIRST]);
+}
+
+#[test]
+fn a_hidden_popup_builder_never_runs_until_show() {
+    use std::cell::Cell;
+
+    let controller = OverlayPortalController::new();
+    let shown = Rc::new(Cell::new(false));
+    let portal = OverlayPortal::new(SizedBox::shrink())
+        .controller(controller.clone())
+        .overlay_child_builder({
+            let shown = shown.clone();
+            move |_| {
+                assert!(shown.get(), "hidden portal should not build popup content");
+                Widget::box_(Size::new(20., 20.), FIRST)
+            }
+        });
+    let mut runtime = Runtime::new(portal.into()).unwrap();
+    let size = Size::new(200., 100.);
+    assert!(order(&frame(&mut runtime, size)).is_empty());
+    assert!(runtime.transient_surfaces().is_empty());
+
+    shown.set(true);
+    controller.show();
+    assert_eq!(order(&frame(&mut runtime, size)), [FIRST]);
+    shown.set(false);
+    controller.hide();
+    assert!(order(&frame(&mut runtime, size)).is_empty());
 }

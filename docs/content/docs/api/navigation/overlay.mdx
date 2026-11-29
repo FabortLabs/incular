@@ -8,6 +8,13 @@ Semantic owner for menus, tooltips, and popovers. The popup child is a
 renderer-neutral surface partition a desktop backend may detach into a native
 popup.
 
+Attach an `OverlayPortalController` with `.controller(controller.clone())`
+to show and hide the popup without rebuilding its parent. A controller can
+queue a show before mounting and can raise a visible in-view popup by calling
+`show()` again. Use one controller per mounted portal, even in different
+views. Removing the portal clears its visibility; a later show can be queued
+while the controller is detached.
+
 ## Props
 
 <TypeTable

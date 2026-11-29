@@ -530,6 +530,10 @@ a version and date when publishing.
 
 ### Fixed
 
+- `OverlayPortalController` rejects a second mounted owner even across views.
+  Removing its owner clears the old visibility without preventing a later
+  detached show from opening a new portal.
+
 - Single-axis drag detectors keep one gesture across multiple contacts
   instead of restarting, ending, or canceling on the wrong finger.
 

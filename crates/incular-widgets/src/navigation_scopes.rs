@@ -4,6 +4,7 @@ use crate::{
     Positioned, TransientDismissPolicy, TransientDismissReason, TransientPlacement,
     TransientPresentation, TransientRole, Widget,
     transient::{TransientPlacementOverride, TransientPortalMarker},
+    tree::ElementId,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -15,6 +16,38 @@ thread_local! {
 struct OverlayPortalVisibility {
     revision: Rc<Cell<u64>>,
     order: Cell<Option<u64>>,
+    owner: Cell<Option<PortalOwner>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PortalOwner {
+    pub(crate) tree: u64,
+    pub(crate) element: ElementId,
+}
+
+/// Owned only by the live retained tree, never by a cloned declaration.
+pub(crate) struct PortalControllerLease {
+    controller: OverlayPortalController,
+    owner: PortalOwner,
+}
+
+impl PortalControllerLease {
+    pub(crate) fn matches(&self, controller: &OverlayPortalController) -> bool {
+        Rc::ptr_eq(&self.controller.0, &controller.0)
+    }
+}
+
+impl Drop for PortalControllerLease {
+    fn drop(&mut self) {
+        let state = &self.controller.0;
+        debug_assert!(state.owner.get() == Some(self.owner));
+        state.owner.set(None);
+        // A show belongs to the portal that was removed. A later
+        // declaration starts hidden unless show is called while detached.
+        if state.order.take().is_some() {
+            state.revision.set(state.revision.get().wrapping_add(1));
+        }
+    }
 }
 
 /// Opens or hides one retained OverlayPortal without rebuilding its parent.
@@ -48,6 +81,20 @@ impl OverlayPortalController {
     #[must_use]
     pub fn is_showing(&self) -> bool {
         self.0.order.get().is_some()
+    }
+
+    pub(crate) fn try_attach(
+        &self,
+        owner: PortalOwner,
+    ) -> Result<PortalControllerLease, PortalOwner> {
+        if let Some(existing) = self.0.owner.get() {
+            return Err(existing);
+        }
+        self.0.owner.set(Some(owner));
+        Ok(PortalControllerLease {
+            controller: self.clone(),
+            owner,
+        })
     }
 
     fn invalidate(&self) {
@@ -259,13 +306,17 @@ impl From<OverlayPortal> for Widget {
             let order = controller.0.order.get();
             let mut value = value.clone();
             value.show_overlay = order.is_some();
-            OverlayPortal::build(value, order, Some(Rc::as_ptr(&controller.0).addr()))
+            OverlayPortal::build(value, order, Some(controller.clone()))
         })
     }
 }
 
 impl OverlayPortal {
-    fn build(value: Self, show_order: Option<u64>, controller_identity: Option<usize>) -> Widget {
+    fn build(
+        value: Self,
+        show_order: Option<u64>,
+        controller: Option<OverlayPortalController>,
+    ) -> Widget {
         let popup = value
             .overlay_child
             .clone()
@@ -315,7 +366,7 @@ impl OverlayPortal {
                 tooltip_timer: value.tooltip_timer,
                 show: true,
                 show_order,
-                controller_identity,
+                controller,
                 anchor_child_index,
                 popup_child_index,
                 layout_slot: value.layout_slot,
@@ -347,7 +398,7 @@ impl OverlayPortal {
                 tooltip_timer: value.tooltip_timer,
                 show: false,
                 show_order: None,
-                controller_identity,
+                controller,
                 anchor_child_index: 0,
                 popup_child_index: 0,
                 layout_slot: None,

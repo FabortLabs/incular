@@ -105,6 +105,7 @@ impl WidgetTree {
             automatic_keep_alives,
             inherited_consumers: FastHashMap::default(),
             environment,
+            overlay_portal_leases: FastHashMap::default(),
             transient_placements: HashMap::new(),
             native_transient_bounds: None,
             native_transient_presentations: HashSet::new(),
@@ -312,26 +313,44 @@ impl WidgetTree {
         true
     }
 
-    fn validate_overlay_portal_controllers(&self) -> Result<(), TreeError> {
-        let mut owners = None;
+    fn attach_overlay_portal_controllers(&mut self) -> Result<(), TreeError> {
+        use crate::navigation_scopes::PortalOwner;
+        use std::collections::hash_map::Entry;
+
+        fn controller(element: &Element) -> Option<&crate::OverlayPortalController> {
+            element
+                .environment_override
+                .as_ref()?
+                .value
+                .downcast_ref::<TransientPortalMarker>()?
+                .controller
+                .as_ref()
+        }
+
+        // A rebuilt marker can switch controllers without unmounting. Release
+        // it before claiming any new markers, independent of iteration order.
+        self.overlay_portal_leases.retain(|id, lease| {
+            self.elements
+                .get(id.0)
+                .and_then(controller)
+                .is_some_and(|controller| lease.matches(controller))
+        });
         for &id in &self.tracked.transient_portals {
-            let controller = self.elements.get(id.0).and_then(|element| {
-                element
-                    .environment_override
-                    .as_ref()?
-                    .value
-                    .downcast_ref::<TransientPortalMarker>()?
-                    .controller_identity
-            });
-            if let Some(controller) = controller
-                && let Some(owner) = owners
-                    .get_or_insert_with(HashMap::new)
-                    .insert(controller, id)
-            {
-                return Err(TreeError::DuplicateOverlayPortalController {
-                    owner,
-                    attempted: id,
-                });
+            let Some(controller) = self.elements.get(id.0).and_then(controller) else {
+                continue;
+            };
+            if let Entry::Vacant(slot) = self.overlay_portal_leases.entry(id) {
+                let lease = controller
+                    .try_attach(PortalOwner {
+                        tree: self.tree_id,
+                        element: id,
+                    })
+                    .map_err(|owner| TreeError::DuplicateOverlayPortalController {
+                        owner_tree: owner.tree,
+                        owner: owner.element,
+                        attempted: id,
+                    })?;
+                slot.insert(lease);
             }
         }
         Ok(())
@@ -341,7 +360,7 @@ impl WidgetTree {
         &mut self,
         constraints: Constraints,
     ) -> Result<(), TreeError> {
-        self.validate_overlay_portal_controllers()?;
+        self.attach_overlay_portal_controllers()?;
         let entries = self.transient_portal_entries();
         let active = entries.iter().map(|entry| entry.0).collect::<HashSet<_>>();
         self.transient_placements
