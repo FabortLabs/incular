@@ -73,3 +73,20 @@ embedder ID would not be equivalent.
 cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_platform_view_host_placement -- --test-threads=1
 ```
+
+## Remaining Android-specific service transport
+
+The remaining eight pinned service registrations were executed
+and passed. The three composition queries (:173, :184, :197)
+distinguish default surface, surface falling back to hybrid, and
+hybrid-only creation. The portable Incular host bridge has no
+equivalent negotiation or native compositor, so none are paired.
+
+The four service reject cases (:747, :779, :806, :832) verify
+different channel contracts, including the distinct hybrid
+`platform_views_2` command. The host bridge does not expose either
+Android rejectGesture wire format. The motion-event diagnostic
+(:681) also stays open: the portable Pointer record carries
+local coordinates and phases, not the Android MotionEvent
+envelope's timing, tool geometry, and nested string diagnostics.
+These genuine gaps are now reference-run, not counted as native.
