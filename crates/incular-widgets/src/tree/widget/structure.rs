@@ -243,9 +243,14 @@ impl std::fmt::Debug for WidgetKind {
                 .field("mode", mode)
                 .field("child", child)
                 .finish(),
-            Self::Baseline { baseline, child } => f
+            Self::Baseline {
+                baseline,
+                baseline_type,
+                child,
+            } => f
                 .debug_struct("Baseline")
                 .field("baseline", baseline)
+                .field("baseline_type", baseline_type)
                 .field("child", child)
                 .finish(),
             Self::RepaintBoundary { child, enabled } => f
@@ -1322,13 +1327,15 @@ impl PartialEq for WidgetKind {
             (
                 Self::Baseline {
                     baseline: a,
+                    baseline_type: at,
                     child: b,
                 },
                 Self::Baseline {
                     baseline: c,
+                    baseline_type: ct,
                     child: d,
                 },
-            ) => a == c && b == d,
+            ) => a == c && at == ct && b == d,
             (
                 Self::Image {
                     image: a,

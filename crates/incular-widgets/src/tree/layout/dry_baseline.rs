@@ -194,8 +194,22 @@ impl WidgetTree {
                     baseline.map(|baseline| baseline + padding.top),
                 ))
             }
-            RenderKind::Baseline { baseline } => {
-                let (size, child_baseline) = child(constraints.loosen())?;
+            RenderKind::Baseline {
+                baseline,
+                baseline_type,
+            } => {
+                let (size, child_baseline) = node.children.first().map_or(
+                    Some((constraints.loosen().smallest(), None)),
+                    |&child| {
+                        with_recursive_tree_stack(|| {
+                            self.dry_size_and_selected_baseline(
+                                child,
+                                constraints.loosen(),
+                                Some(*baseline_type),
+                            )
+                        })
+                    },
+                )?;
                 let layout = incular_layout::layout_baseline(
                     constraints,
                     incular_layout::BaselineChild {

@@ -75,3 +75,46 @@ fn align_and_sized_box_track_a_zero_area_physical_view() {
         }
     }
 }
+
+#[test]
+fn baseline_driven_by_physical_view_metrics_survives_zero_area() {
+    use incular_text::TextBaseline;
+    use incular_widgets::{Baseline, internal::RenderKind};
+
+    let key = Key::Value(180);
+    let baseline = Widget::from(
+        Baseline::new(180., Placeholder::new()).baseline_type(TextBaseline::Alphabetic),
+    )
+    .with_key(key.clone());
+    let scene = Directionality::new(TextDirection::Ltr, Center::new(baseline));
+    let mut runtime = Runtime::new(scene.into()).unwrap();
+    let mut identity = None;
+    for (width, height, expected) in [
+        (0, 0, Size::ZERO),
+        (800, 600, Size::new(800., 180.)),
+        (0, 0, Size::ZERO),
+    ] {
+        runtime.handle_platform_event(PlatformEvent::Metrics(WindowMetrics::new(
+            PhysicalSize::new(width, height),
+            1.,
+        )));
+        runtime
+            .run_frame(Constraints::tight(runtime.environment().viewport))
+            .unwrap();
+        let tree = runtime.tree();
+        let element = tree.element_with_key(&key).unwrap();
+        let render = tree.render_id(element).unwrap();
+        assert_eq!(
+            *identity.get_or_insert((element, render)),
+            (element, render)
+        );
+        assert!(matches!(
+            tree.render_object_kind(render),
+            Some(RenderKind::Baseline {
+                baseline: 180.,
+                baseline_type: TextBaseline::Alphabetic
+            })
+        ));
+        assert_eq!(tree.element_bounds(element).unwrap().size, expected);
+    }
+}

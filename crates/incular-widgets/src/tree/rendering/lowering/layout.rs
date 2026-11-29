@@ -104,8 +104,13 @@ pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> Rend
             height_factor: *height_factor,
             alignment: resolve_box_alignment(*alignment, context),
         },
-        WidgetKind::Baseline { baseline, .. } => RenderKind::Baseline {
+        WidgetKind::Baseline {
+            baseline,
+            baseline_type,
+            ..
+        } => RenderKind::Baseline {
             baseline: *baseline,
+            baseline_type: *baseline_type,
         },
         WidgetKind::RepaintBoundary { enabled, .. } => enabled
             .map_or(RenderKind::RepaintBoundary, |enabled| {

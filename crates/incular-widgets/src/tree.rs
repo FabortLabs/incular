@@ -849,6 +849,7 @@ pub enum RenderKind {
     },
     Baseline {
         baseline: f32,
+        baseline_type: incular_text::TextBaseline,
     },
     RepaintBoundary,
     ConditionalRepaintBoundary {

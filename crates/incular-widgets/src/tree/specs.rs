@@ -931,6 +931,7 @@ pub(crate) enum WidgetKind {
     },
     Baseline {
         baseline: f32,
+        baseline_type: incular_text::TextBaseline,
         child: Widget,
     },
     RepaintBoundary {

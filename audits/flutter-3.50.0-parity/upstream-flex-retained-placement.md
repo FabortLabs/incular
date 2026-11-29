@@ -149,3 +149,16 @@ geometry, since the original never asserts logo painting. Removing
 that child restores 114 px in the retained runtime. All three tests
 in the focused Flex baseline target passed with
 `INCULAR_FLUTTER_TEST_FONT_PATH` set to the extracted pinned face.
+
+
+## Baseline in a zero-area view
+
+The exact `widgets/baseline_test.dart:115` and the LayoutBuilder
+baseline control both passed. The native runtime drives physical
+view metrics to zero, then to 800×600, then back to zero. One retained
+Baseline with an explicit alphabetic selector sees sizes 0×0,
+800×180, and 0×0 for its Placeholder child. A direct native check
+also selects each policy on a real paragraph and compares dry size
+and baseline with actual layout. The selector never invents a
+baseline for a child that lacks one. All 24 focused native tests
+passed, including seven zero-area runtime cases.

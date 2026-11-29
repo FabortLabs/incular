@@ -495,22 +495,26 @@ impl WidgetTree {
                     )
                 }
             }
-            RenderKind::Baseline { baseline } => {
+            RenderKind::Baseline {
+                baseline,
+                baseline_type,
+            } => {
                 if let Some(&child) = children.first() {
                     self.layout_render(child, constraints.loosen())?;
                     let child = self.render_live(child, "retained render must remain live");
+                    let selected = child.selected_baseline(baseline_type);
                     let result = incular_layout::layout_baseline(
                         constraints,
                         incular_layout::BaselineChild {
                             size: child.size,
-                            baseline: child.baseline,
+                            baseline: selected,
                         },
                         baseline,
                     );
                     let offset = result.children[0].offset;
                     // The bottom-edge fallback positions a child without
                     // inventing an actual baseline for its ancestors.
-                    let actual_baseline = child.baseline.map(|local| local + offset.y);
+                    let actual_baseline = selected.map(|local| local + offset.y);
                     self.render_live_mut(id, "baseline render must remain live")
                         .baseline = actual_baseline;
                     (result.size, ChildOffsets::One(offset))

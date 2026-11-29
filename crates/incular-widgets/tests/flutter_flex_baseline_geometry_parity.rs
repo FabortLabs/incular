@@ -214,3 +214,34 @@ fn selected_row_baselines_keep_real_paragraph_metrics_and_baselineless_children(
         );
     }
 }
+
+#[test]
+fn baseline_type_is_applied_to_the_live_child_and_its_dry_size() {
+    use incular_text::TextBaseline;
+    use incular_widgets::Text;
+
+    let child = |policy| {
+        Baseline::builder()
+            .baseline(180.)
+            .baseline_type(policy)
+            .child(Text::new("A").text_direction(TextDirection::Ltr))
+            .build()
+            .into()
+    };
+    let frame = Constraints::loose(Size::new(800., 600.));
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(child(TextBaseline::Alphabetic)).unwrap();
+    let render = tree.render_id(root).unwrap();
+    let mut prior = None;
+    for policy in [TextBaseline::Alphabetic, TextBaseline::Ideographic] {
+        tree.update(root, child(policy)).unwrap();
+        let size = tree.dry_layout_size(render, frame).unwrap();
+        assert!(size.height >= 180.);
+        assert_eq!(tree.dry_baseline(render, frame, policy), Some(180.));
+        tree.layout(frame).unwrap();
+        assert_eq!(tree.render_size(render), Some(size));
+        assert_eq!(tree.baseline(render), Some(180.));
+        assert_eq!(tree.render_id(root), Some(render));
+        assert_eq!(*prior.get_or_insert(size), size);
+    }
+}
