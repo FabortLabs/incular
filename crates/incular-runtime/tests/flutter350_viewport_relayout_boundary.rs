@@ -2,12 +2,12 @@
 
 use std::{cell::Cell, rc::Rc};
 
-use incular_config::Constraints;
+use incular_config::{Constraints, TextDirection};
 use incular_core::{Offset, Size, time::Instant};
 use incular_runtime::Runtime;
 use incular_widgets::{
-    CustomSingleChildLayout, ScrollController, SingleChildLayoutDelegate, SizedBox, Sliver,
-    SliverToBoxAdapter, Viewport, Widget,
+    CustomSingleChildLayout, Directionality, KeepAlive, ListView, ScrollController,
+    SingleChildLayoutDelegate, SizedBox, Sliver, SliverToBoxAdapter, Viewport, Widget,
 };
 
 const SURFACE: Size = Size {
@@ -110,11 +110,64 @@ fn changing_viewport_child_offset_anchor_and_direction_updates_geometry() {
 }
 
 #[test]
-#[ignore = "known parity gap: the tight viewport dirties the parent layout"]
 fn changing_viewport_child_offset_anchor_and_direction_does_not_relayout_tight_parent() {
     let layout_counts = viewport_updates()
         .into_iter()
         .map(|(_, layouts)| layouts)
         .collect::<Vec<_>>();
     assert_eq!(layout_counts, [1; 6]);
+}
+
+#[test]
+fn a_boundary_dirtied_while_its_row_is_parked_lays_out_when_the_row_returns() {
+    let outside = ScrollController::new();
+    let inside = ScrollController::new();
+    let height = Rc::new(Cell::new(300.));
+    let inner = {
+        let inside = inside.clone();
+        let height = height.clone();
+        move || viewport(&inside, height.get(), 0., false).with_key("inner")
+    };
+    let list = ListView::builder(8, {
+        let inner = inner.clone();
+        move |index| -> Widget {
+            if index == 0 {
+                KeepAlive::new(true, SizedBox::from_size(SURFACE).child(inner())).into()
+            } else {
+                SizedBox::from_size(SURFACE).into()
+            }
+        }
+    })
+    .item_extent(SURFACE.height)
+    .cache_extent(0.)
+    .controller(outside.clone());
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, list).into()).unwrap();
+    let start = Instant::now();
+    let pump = |runtime: &mut Runtime| {
+        runtime
+            .run_frame_at(Constraints::tight(SURFACE), start)
+            .unwrap();
+    };
+    let box_height = |runtime: &Runtime| {
+        let tree = runtime.tree();
+        let id = tree.element_with_key(&"box".into()).unwrap();
+        tree.element_layout_size(id).unwrap().height
+    };
+    pump(&mut runtime);
+    let id = runtime.tree().element_with_key(&"inner".into()).unwrap();
+    assert_eq!(box_height(&runtime), 300.);
+
+    assert!(outside.jump_to(1_200.));
+    pump(&mut runtime);
+    assert_eq!(runtime.tree().element_with_key(&"inner".into()), Some(id));
+
+    height.set(180.);
+    runtime.schedule_update(id, inner()).unwrap();
+    pump(&mut runtime);
+    assert_eq!(box_height(&runtime), 300., "parked rows stay out of layout");
+
+    assert!(outside.jump_to(0.));
+    pump(&mut runtime);
+    assert_eq!(runtime.tree().element_with_key(&"inner".into()), Some(id));
+    assert_eq!(box_height(&runtime), 180.);
 }

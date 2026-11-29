@@ -76,6 +76,7 @@ impl WidgetTree {
             text_keyboard_platform: incular_platform::autofill::AutofillKeyboardPlatform::current(),
             dry_shape_refreshed_fonts: Cell::new(false),
             render_measurements: RefCell::default(),
+            pending_layout_boundaries: FastHashSet::default(),
             compositor: LayerTree::new(),
             compositor_initialized: false,
             custom_painter_repaints: None,
@@ -177,11 +178,14 @@ impl WidgetTree {
     }
 
     /// Whether a value a build read (an inherited value or another tracked
-    /// dependency such as a `UiFuture`) changed since the last layout or
-    /// mounted automatic keep-alive parent data needs to be applied.
+    /// dependency such as a `UiFuture`) changed since the last layout, a
+    /// local layout boundary is dirty, or automatic keep-alive parent data
+    /// needs to be applied.
     #[must_use]
     pub fn has_dirty_dependencies(&self) -> bool {
-        self.dependency_root.has_dirty_consumers() || !self.automatic_keep_alives.is_empty()
+        self.dependency_root.has_dirty_consumers()
+            || !self.automatic_keep_alives.is_empty()
+            || !self.pending_layout_boundaries.is_empty()
     }
 
     /// Whether a mounted sliver's external controller changed after its last

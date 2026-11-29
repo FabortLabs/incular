@@ -28,19 +28,28 @@ actual scroll bounds and lets the existing spring settle it instead. The
 lower-level regression also verifies that the content change publishes a
 metrics notification, not an artificial scroll update.
 
-The remaining performance assertion is deliberately separate and opt-in.
-Flutter calls its parent layout once; Incular currently calls the native
-parent delegate on all six passes. Tracking independent layout work
-without replaying the parent is still open. This registration is only a
-partial match and adds no paired credit.
+Before the second fix Incular also called its parent layout delegate on
+all six passes, versus just the initial pass in Flutter. A mounted
+expanding viewport with retained tight constraints now queues its own
+layout instead of dirtying the parent. Root constraint changes still run
+first, and isolated layout is ordered parent-first. Dirtied parked rows
+stay out of layout until they return: a native nested keep-alive test
+holds a row's old 300-pixel geometry offscreen, then updates it to 180
+pixels on return with the same viewport identity.
+
+The native tests now match all six original centers and the full
+`[1, 1, 1, 1, 1, 1]` parent layout trace. The registration is paired
+on that observable behavior. This does not assert a public fixed-offset
+constructor: the native test controls application time to isolate each
+layout from ballistic advancement. Ninety-three focused runtime tests
+passed across the boundary, clips, nested scrolling, layout builders,
+retention and geometry.
 
 ```sh
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream \
   rendering/slivers_layout_test.dart 'RenderViewport basic test - impact of layout'
 cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_viewport_relayout_boundary -- --test-threads=1
-cargo test --locked --offline -j1 -p incular-runtime \
-  --test flutter350_viewport_relayout_boundary -- --ignored --test-threads=1
 cargo test --locked --offline -j1 -p incular-scroll \
   --test jump_and_pages -- --test-threads=1
 ```

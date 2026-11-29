@@ -1820,6 +1820,8 @@ pub struct WidgetTree {
     text_keyboard_platform: incular_platform::autofill::AutofillKeyboardPlatform,
     dry_shape_refreshed_fonts: Cell<bool>,
     render_measurements: RefCell<FastHashMap<RenderObjectId, RenderMeasurementMemo>>,
+    /// Layout dirtiness stopped at a retained, size-independent boundary.
+    pending_layout_boundaries: FastHashSet<RenderObjectId>,
     default_spell_check_provider: Option<crate::DefaultSpellCheckProvider>,
     compositor: LayerTree,
     compositor_initialized: bool,

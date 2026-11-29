@@ -426,6 +426,7 @@ impl WidgetTree {
         if let Some(root) = self.root.and_then(|id| self.render_id(id)) {
             let mut overlap_epoch = crate::scrolling::overlap_layout_epoch();
             self.layout_render(root, constraints)?;
+            self.flush_layout_boundaries(root)?;
             // An absorber publishes during layout. Its injector may be
             // inside a retained body whose constraints did not change and
             // whose cached layout therefore ran before seeing the producer.
@@ -437,11 +438,16 @@ impl WidgetTree {
                 }
                 overlap_epoch = next;
                 self.refresh_sliver_ranges();
-                if !self.renders.get(root.0).is_some_and(|node| node.dirty.contains(DirtyFlags::LAYOUT)) {
+                if !self.renders.get(root.0).is_some_and(|node| node.dirty.contains(DirtyFlags::LAYOUT))
+                    && self.pending_layout_boundaries.is_empty()
+                {
                     break;
                 }
                 self.layout_render(root, constraints)?;
+                self.flush_layout_boundaries(root)?;
             }
+        } else {
+            self.pending_layout_boundaries.clear();
         }
         self.resolve_transient_placements(constraints)?;
         // New descendants can request retention during their first build.
@@ -455,6 +461,55 @@ impl WidgetTree {
         self.refresh_notification_listeners();
         self.refresh_focus_geometry(false);
         Ok(())
+    }
+
+    fn flush_layout_boundaries(&mut self, root: RenderObjectId) -> Result<(), TreeError> {
+        if self.pending_layout_boundaries.is_empty() {
+            return Ok(());
+        }
+        let mut ordered: Vec<_> = self.pending_layout_boundaries.iter().copied().collect();
+        ordered.sort_by_cached_key(|id| self.layout_boundary_depth(*id, root).unwrap_or(usize::MAX));
+        for id in ordered {
+            if !self.pending_layout_boundaries.remove(&id) {
+                // An ancestor's layout already reached this boundary.
+                continue;
+            }
+            if self.layout_boundary_depth(id, root).is_none() {
+                // A kept-alive sliver child can go off-screen after this
+                // work was queued. Preserve dirtiness up to that parked row
+                // so it reaches the boundary when it is laid out again.
+                let mut current = id;
+                while let Some(node) = self.renders.get_mut(current.0) {
+                    node.dirty.insert(DirtyFlags::LAYOUT);
+                    self.render_measurements.get_mut().remove(&current);
+                    let Some(parent) = node.parent.filter(|_| !node.parked) else {
+                        break;
+                    };
+                    current = parent;
+                }
+                continue;
+            }
+            if let Some(constraints) = self.renders.get(id.0).and_then(|node| node.constraints) {
+                if let Err(error) = self.layout_render(id, constraints) {
+                    self.pending_layout_boundaries.insert(id);
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn layout_boundary_depth(&self, mut id: RenderObjectId, root: RenderObjectId) -> Option<usize> {
+        let mut depth = 0;
+        while id != root {
+            let node = self.renders.get(id.0)?;
+            if node.parked {
+                return None;
+            }
+            id = node.parent?;
+            depth += 1;
+        }
+        Some(depth)
     }
 
     /// Whether a host font change is waiting for the transient frame phase.
@@ -1816,6 +1871,20 @@ impl WidgetTree {
             }
             let node = self.render_live_mut(render, "dirty propagation render must remain live");
             node.dirty.insert(flags);
+            if propagate_layout
+                && needs_layout
+                && node.parent.is_some()
+                && matches!(node.object.kind(), RenderKind::SliverViewport { config } if !config.shrink_wrap)
+                && node.constraints.is_some_and(|bounds| {
+                    bounds.min_width() == bounds.max_width()
+                        && bounds.min_height() == bounds.max_height()
+                })
+            {
+                // An expanding viewport under tight constraints cannot
+                // change the parent's size or child placement.
+                self.pending_layout_boundaries.insert(render);
+                break;
+            }
             current = if propagate_layout && needs_layout {
                 node.parent
             } else {
@@ -2114,6 +2183,9 @@ impl WidgetTree {
                 node.object.layers.has_box_semantic_clip(&kind),
             )
         };
+        if !self.pending_layout_boundaries.is_empty() {
+            self.pending_layout_boundaries.remove(&id);
+        }
         self.render_live_mut(id, "retained render must remain live")
             .dirty
             .insert(DirtyFlags::PAINT);
