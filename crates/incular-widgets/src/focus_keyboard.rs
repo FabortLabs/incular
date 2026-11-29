@@ -310,6 +310,40 @@ impl Focus {
         Self::maybe_of(tree, element, scope_ok).expect("no enclosing Focus boundary")
     }
 
+    /// Resolves the nearest enclosing `Focus` or `FocusScope` during a build.
+    ///
+    /// Like Flutter's `Focus.maybeOf`, this stops at the first scope even
+    /// when `scope_ok` is false. A dependent lookup rebuilds this consumer
+    /// when that boundary is replaced or its node reports a focus change.
+    /// A nondependent lookup does not subscribe on its own.
+    #[must_use]
+    pub fn maybe_of_context(
+        context: &crate::BuildContext<'_>,
+        scope_ok: bool,
+        create_dependency: bool,
+    ) -> Option<FocusNode> {
+        use crate::tree::InheritedFocusNode;
+        let boundary: InheritedFocusNode = if create_dependency {
+            context.depend_on()
+        } else {
+            context.find()
+        }?;
+        let node = boundary.0;
+        if create_dependency {
+            // Read under the same reactive scope as the inherited lookup.
+            // Even an excluded scope is the boundary observed by Flutter.
+            let _ = node.has_focus();
+        }
+        (scope_ok || node.scope_owner().is_none()).then_some(node)
+    }
+
+    /// Whether the nearest enclosing `Focus` has focus. Stops at an
+    /// enclosing `FocusScope` and subscribes this build to focus changes.
+    #[must_use]
+    pub fn is_at(context: &crate::BuildContext<'_>) -> bool {
+        Self::maybe_of_context(context, false, true).is_some_and(|node| node.has_focus())
+    }
+
     /// Controls whether focus can be requested by user interaction or programmatic focus.
     #[must_use]
     pub fn can_request_focus(mut self, can_request: bool) -> Self {

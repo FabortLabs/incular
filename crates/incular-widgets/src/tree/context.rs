@@ -291,6 +291,10 @@ impl WidgetTree {
     }
 }
 
+/// Nearest declared Focus/FocusScope boundary for build-time lookup.
+#[derive(Clone)]
+pub(crate) struct InheritedFocusNode(pub incular_gestures::FocusNode);
+
 /// A borrowed view of the retained inherited environment for one live build
 /// operation. The reference cannot escape the callback that receives it.
 pub struct BuildContext<'a> {

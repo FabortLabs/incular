@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- A Builder can follow its enclosing focus node with `Focus::is_at` or
+  look up the node using `Focus::maybe_of_context`.
+
 - `Listener::on_routed_pointer` exposes the hit-test transform alongside
   the existing raw coordinates. A held contact keeps its original transform;
   a fresh hover or wheel signal uses the current layout.

@@ -95,6 +95,7 @@ use crate::selection::{
 
 mod autofill;
 mod context;
+pub(crate) use context::InheritedFocusNode;
 mod departing;
 mod explicit_scrollbar;
 mod descriptors;

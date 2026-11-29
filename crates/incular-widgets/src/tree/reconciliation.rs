@@ -153,7 +153,34 @@ fn element_environment(
             {
                 return (Some(previous.clone()), false);
             }
-            return (Some(InheritedScopeValue::new(MountedActionScope::new(scope.clone()))), false);
+            return (
+                Some(InheritedScopeValue::new(MountedActionScope::new(
+                    scope.clone(),
+                ))),
+                false,
+            );
+        }
+        WidgetKind::Gesture { callbacks, .. }
+            if callbacks.annotates_focus && callbacks.focus_node.is_some() =>
+        {
+            use super::context::InheritedFocusNode;
+            let node = callbacks
+                .focus_node
+                .as_ref()
+                .expect("focus node was matched");
+            return if let Some(previous) = previous
+                && previous
+                    .value
+                    .downcast_ref::<InheritedFocusNode>()
+                    .is_some_and(|previous| &previous.0 == node)
+            {
+                (Some(previous.clone()), false)
+            } else {
+                (
+                    Some(InheritedScopeValue::new(InheritedFocusNode(node.clone()))),
+                    false,
+                )
+            };
         }
         WidgetKind::SelectionArea { controller, .. } => {
             // The region provides status to descendants without introducing
