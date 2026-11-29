@@ -151,3 +151,64 @@ fn a_positioned_child_without_a_boundary_does_not_clamp_even_large_rectangles() 
         assert_eq!(boundary.nearest_position_within_boundary(input), input);
     }
 }
+
+#[test]
+fn a_rotated_boundary_uses_its_transformed_diagonal_not_its_hull() {
+    use incular_widgets::{Center, Transform, internal::Key};
+
+    let delegates = Rc::new(RefCell::new(None));
+    let key = Key::Value(345);
+    let measured = {
+        let delegates = delegates.clone();
+        let key = key.clone();
+        Builder::new(move |context| {
+            *delegates.borrow_mut() = Some((
+                DragBoundary::for_rect_of(context, true),
+                DragBoundary::for_rect_of(context, false),
+            ));
+            Widget::box_(Size::new(100., 80.), Color::WHITE).with_key(key.clone())
+        })
+    };
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        Center::new(Transform::rotation(
+            std::f32::consts::FRAC_PI_4,
+            DragBoundary::new(measured),
+        ))
+        .into(),
+    )
+    .unwrap();
+    tree.layout(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    let _ = tree.paint();
+    tree.update_compositor(Instant::now()).unwrap();
+    let (global, local) = delegates.borrow_mut().take().unwrap();
+
+    let child = tree.element_with_key(&key).unwrap();
+    let start = tree
+        .element_local_to_global(child, Offset::ZERO, None)
+        .unwrap();
+    let end = tree
+        .element_local_to_global(child, Offset::new(100., 80.), None)
+        .unwrap();
+    let diagonal = rect(
+        start.x.min(end.x),
+        start.y.min(end.y),
+        (end.x - start.x).abs(),
+        (end.y - start.y).abs(),
+    );
+    assert!((diagonal.size.width - 20. * std::f32::consts::FRAC_1_SQRT_2).abs() < 0.001);
+    assert!((diagonal.size.height - 180. * std::f32::consts::FRAC_1_SQRT_2).abs() < 0.001);
+    assert_eq!(global.boundary(), Some(diagonal));
+    let clamped = global.nearest_position_within_boundary(rect(-1000., -1000., 5., 5.));
+    assert_eq!(clamped.origin, diagonal.origin);
+    assert_eq!(
+        global.try_nearest_position_within_boundary(rect(0., 0., 20., 20.)),
+        None
+    );
+    assert!(local.is_within_boundary(&rect(10., 10., 20., 20.)));
+    assert_eq!(
+        local.nearest_position_within_boundary(rect(10., 10., 20., 20.)),
+        rect(10., 10., 20., 20.)
+    );
+}
