@@ -1569,6 +1569,12 @@ impl SliverFillViewport {
         self
     }
 
+    /// Whether fractional pages are centered at the two ends.
+    #[must_use]
+    pub const fn pads_ends(&self) -> bool {
+        self.pad_ends
+    }
+
     /// Sets Flutter's `padEnds` (default true).
     #[must_use]
     pub fn pad_ends(mut self, pad_ends: bool) -> Self {

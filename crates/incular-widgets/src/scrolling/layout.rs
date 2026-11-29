@@ -2203,6 +2203,10 @@ impl RenderSliver for ViewportExtentRenderSliver {
         }
     }
 
+    fn viewport_pads_ends(&self) -> Option<bool> {
+        Some(self.pad_ends)
+    }
+
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         let viewport_extent =
             fill_viewport_extent(constraints.viewport_main_axis_extent, self.fallback_extent);
@@ -4454,6 +4458,12 @@ impl SliverViewportDelegate for SequenceViewportDelegate {
 
     fn sliver_count(&self) -> usize {
         self.sequence.borrow().children.len()
+    }
+
+    fn sliver_pads_ends(&self, index: usize) -> Option<bool> {
+        let sequence = self.sequence.try_borrow().ok()?;
+        let sliver = sequence.children.get(index)?.try_borrow().ok()?;
+        sliver.viewport_pads_ends()
     }
 
     fn child_count(&self) -> Option<usize> {

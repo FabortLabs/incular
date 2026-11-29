@@ -5,8 +5,8 @@ All eleven pinned originals selected here pass. Rust boundary target passes 3/3;
 ## Boundary geometry
 
 - :1173 now matches the actual viewport paint coverage; see the dedicated recheck below.
-- :1207 partial: the default half-fraction page starts at x=200 with end insets, then x=0 when padEnds(false) is repumped. This is actual geometry corresponding to Dart's inspected SliverFillViewport property.
-- :1223 partial: the nearest f32 width to 392.72727272727275 allows initial page 152 and a jump to final page 365 of 366 without exceptions. This does not certify the exact f64 arithmetic path.
+- :1207 and :1223 now pair for the observed configuration and the original
+  no-exception regression; see the empty/end-padding recheck below.
 - :1304 matches. Controller attach and detach callbacks fire exactly once on mount and explicit removal, respectively.
 
 ## Retained controllers
@@ -154,3 +154,24 @@ AntiAlias. An additional native control checks that save-layer
 coverage requests isolation and that disabling clipping emits none.
 All three focused PageView boundary cases passed. This compares the
 retained paint command boundary, not exact edge rasterization pixels.
+
+## Empty end padding and fractional width
+
+The pinned :1207 and :1223 originals passed. A typed retained
+fill-viewport query verifies that `padEnds` is true by default and
+false after an explicit override, even on the same viewport with
+zero materialized pages. The ordinary nonempty half-page fixture
+still shifts its painted start from x=200 to x=0.
+
+At the nearest representable Incular width to 392.72727272727275
+and at the single-precision value on either side, all 366-page
+fixtures mount page 152, jump to page 365 and lay it out at the
+specified width without an exception. This pairs the original
+failure-mode check, not the exact f64 arithmetic of Flutter.
+
+The supplemental pinned clip control and native control both
+distinguish an empty viewport and a short unpadded half page from
+a full page exactly at the paint boundary. Only the full page
+retains the conservative clip. All five boundary and nine implicit
+cache tests passed, with no additional credit for the authored
+control.

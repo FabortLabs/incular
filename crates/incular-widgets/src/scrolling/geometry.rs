@@ -222,6 +222,12 @@ pub trait RenderSliver {
         None
     }
 
+    /// The end-padding option on a fill-viewport sliver, if applicable.
+    #[doc(hidden)]
+    fn viewport_pads_ends(&self) -> Option<bool> {
+        None
+    }
+
     /// Records the exact extent measured by the retained child tree.
     fn set_child_extent(&mut self, _child: SliverChildId, _extent: f32) -> bool {
         false
@@ -365,6 +371,9 @@ pub(crate) trait SliverViewportDelegate {
     ) -> Option<Rect>;
     fn revision(&self) -> u64;
     fn sliver_count(&self) -> usize;
+    fn sliver_pads_ends(&self, _index: usize) -> Option<bool> {
+        None
+    }
     fn child_count(&self) -> Option<usize>;
     fn tick(&self, now: Instant) -> bool;
     fn is_animating(&self) -> bool;
@@ -496,6 +505,14 @@ impl SliverViewportConfig {
     #[must_use]
     pub const fn clip_behavior(&self) -> Clip {
         self.clip_behavior
+    }
+
+    /// Reads the retained fill-viewport end-padding option without requiring
+    /// any pages to have been materialized.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn sliver_pads_ends(&self, index: usize) -> Option<bool> {
+        self.delegate.sliver_pads_ends(index)
     }
 
     /// The sliver's overlap-adjusted clip, if it differs from the viewport bounds.

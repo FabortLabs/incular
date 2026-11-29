@@ -4,9 +4,9 @@ use incular_core::{Color, Rect, Size};
 use incular_rendering::{ClipCoverage, CornerRadii, PaintCommand};
 use incular_runtime::Runtime;
 use incular_widgets::{
-    Center, Container, Directionality, PageController, PageView, SizedBox, Text, TextDirection,
-    Widget,
-    internal::{Key, RenderKind},
+    Center, Container, Directionality, PageController, PageView, SizedBox, SliverFillViewport,
+    Text, TextDirection, Widget,
+    internal::{ElementId, Key, RenderKind},
 };
 
 const VIEW: Key = Key::Value(80);
@@ -23,6 +23,33 @@ fn update(r: &mut Runtime, w: Widget) {
     let root = r.tree().root().unwrap();
     r.schedule_update(root, w).unwrap();
 }
+// The public PageView is a stateful wrapper; locate the actual viewport
+// render object, including when there are zero pages.
+fn actual_viewport(r: &Runtime) -> ElementId {
+    let tree = r.tree();
+    let mut pending = vec![tree.element_with_key(&VIEW).unwrap()];
+    loop {
+        let node = pending
+            .pop()
+            .expect("retained PageView descendant viewport");
+        if let Some(render) = tree.render_id(node)
+            && matches!(
+                tree.render_object_kind(render),
+                Some(RenderKind::SliverViewport { .. })
+            )
+        {
+            return node;
+        }
+        pending.extend(
+            tree.children(node)
+                .unwrap_or_default()
+                .iter()
+                .rev()
+                .copied(),
+        );
+    }
+}
+
 #[test]
 fn page_view_forwards_the_retained_clip_mode_to_actual_paint_coverage() {
     let build = |setting: Option<Clip>| {
@@ -47,27 +74,11 @@ fn page_view_forwards_the_retained_clip_mode_to_actual_paint_coverage() {
         }
         let list = frame(&mut r);
         let tree = r.tree();
-        // PageView's keyed stateful wrapper is not the viewport render
-        // object; find the actual descendant as Flutter's test does.
-        let mut pending = vec![tree.element_with_key(&VIEW).unwrap()];
-        let (render, config) = loop {
-            let node = pending
-                .pop()
-                .expect("retained PageView descendant viewport");
-            if let Some(render) = tree.render_id(node)
-                && let Some(RenderKind::SliverViewport { config }) = tree.render_object_kind(render)
-            {
-                break (render, config);
-            }
-            pending.extend(
-                tree.children(node)
-                    .unwrap_or_default()
-                    .iter()
-                    .rev()
-                    .copied(),
-            );
-        };
+        let render = r.tree().render_id(actual_viewport(&r)).unwrap();
         assert_eq!(*same_render.get_or_insert(render), render);
+        let RenderKind::SliverViewport { config } = tree.render_object_kind(render).unwrap() else {
+            unreachable!("actual viewport lookup only returns retained viewports");
+        };
         let mode = setting.unwrap_or(Clip::HardEdge);
         assert_eq!(config.clip_behavior(), mode);
 
@@ -126,20 +137,92 @@ fn page_view_propagates_default_and_disabled_fractional_end_padding() {
     assert_eq!([initial, x(&r)], [200., 0.]);
 }
 #[test]
-fn fractional_width_jump_to_last_of_366_pages_does_not_throw() {
-    let c = PageController::new().with_initial_page(152);
-    let v = PageView::builder(366, |i| {
-        Widget::from(SizedBox::new()).with_key(Key::Value(i as u64))
-    })
-    .controller(c.clone());
-    let scene = Center::new(
-        SizedBox::new()
-            .width(392.72727272727275f64 as f32)
-            .child(dir(v)),
+fn pad_ends_default_and_override_reach_the_inner_sliver_even_with_no_pages() {
+    let build = |pad_ends: Option<bool>| {
+        let v = PageView::new(std::iter::empty::<Widget>());
+        let v = if let Some(pad) = pad_ends {
+            v.pad_ends(pad)
+        } else {
+            v
+        };
+        assert_eq!(v.pads_ends(), pad_ends.unwrap_or(true));
+        dir(Widget::from(v).with_key(VIEW))
+    };
+    assert!(SliverFillViewport::new(std::iter::empty::<Widget>()).pads_ends());
+    assert!(
+        !SliverFillViewport::new(std::iter::empty::<Widget>())
+            .pad_ends(false)
+            .pads_ends()
     );
-    let mut r = Runtime::new(scene.into()).unwrap();
-    let _ = frame(&mut r);
-    assert!(c.jump_to_page(365));
-    let _ = frame(&mut r);
-    assert!(r.tree().element_with_key(&Key::Value(365)).is_some());
+
+    let mut r = Runtime::new(build(None)).unwrap();
+    let mut original = None;
+    for pad in [true, false] {
+        if !pad {
+            update(&mut r, build(Some(false)));
+        }
+        let _ = frame(&mut r);
+        let render = r.tree().render_id(actual_viewport(&r)).unwrap();
+        assert_eq!(*original.get_or_insert(render), render);
+        let Some(RenderKind::SliverViewport { config }) = r.tree().render_object_kind(render)
+        else {
+            unreachable!("actual viewport lookup only returns retained viewports");
+        };
+        assert_eq!(config.sliver_pads_ends(0), Some(pad));
+        assert_eq!(config.sliver_pads_ends(1), None);
+    }
+}
+
+#[test]
+fn an_empty_viewport_or_short_page_does_not_get_a_conservative_clip() {
+    for (count, fraction, pad_ends, expected_clip) in [
+        (0, 1., true, false),
+        (1, 0.5, false, false),
+        (1, 1., true, true),
+    ] {
+        let view = PageView::builder(count, |_| Widget::box_(Size::new(100., 100.), Color::WHITE))
+            .viewport_fraction(fraction)
+            .pad_ends(pad_ends);
+        let mut r = Runtime::new(dir(view)).unwrap();
+        let list = frame(&mut r);
+        assert_eq!(
+            list.commands()
+                .iter()
+                .any(|command| matches!(command, PaintCommand::PushClip { .. })),
+            expected_clip,
+            "pages {count}, fraction {fraction}, padding {pad_ends}",
+        );
+    }
+}
+
+#[test]
+fn fractional_width_jump_to_last_of_366_pages_does_not_throw() {
+    let nearest = 392.72727272727275f64 as f32;
+    for width in [nearest.next_down(), nearest, nearest.next_up()] {
+        let c = PageController::new().with_initial_page(152);
+        let view = PageView::builder(366, |index| {
+            Widget::from(SizedBox::new()).with_key(Key::Value(index as u64))
+        })
+        .controller(c.clone());
+        let scene = Center::new(SizedBox::new().width(width).child(dir(view)));
+        let mut r = Runtime::new(scene.into()).unwrap();
+        let _ = frame(&mut r);
+        assert!(r.tree().element_with_key(&Key::Value(152)).is_some());
+        assert!(
+            (c.page().unwrap() - 152.).abs() <= 0.0001,
+            "initial width {width}"
+        );
+
+        assert!(c.jump_to_page(365));
+        let _ = frame(&mut r);
+        let tree = r.tree();
+        let last = tree
+            .element_with_key(&Key::Value(365))
+            .expect("last page mounted");
+        assert_eq!(tree.element_bounds(last).unwrap().size.width, width);
+        assert!(
+            (c.page().unwrap() - 365.).abs() <= 0.0001,
+            "final width {width}"
+        );
+    }
 }
