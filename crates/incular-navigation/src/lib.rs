@@ -19,9 +19,10 @@ pub use navigator::{
 };
 pub use presentation::{
     BottomSheet, BottomSheetBuilder, Dialog, DialogBuilder, ModalBarrier, ModalBarrierBuilder,
-    Overlay, OverlayEntry, OverlayEntryBuilder, OverlayEntryId, OverlayInsertError, Page,
-    PageDescriptorBuilder, PageRouteBuilder, PageRouteDescriptorBuilder, PageTransitionBuilder,
-    Route, RouteAnimation, RouteBuilder, RoutePresentation, RouteResult, RouteTransition,
+    Overlay, OverlayEntry, OverlayEntryBuilder, OverlayEntryId, OverlayInsertError,
+    OverlayInsertPosition, Page, PageDescriptorBuilder, PageRouteBuilder,
+    PageRouteDescriptorBuilder, PageTransitionBuilder, Route, RouteAnimation, RouteBuilder,
+    RoutePresentation, RouteResult, RouteTransition,
 };
 pub use registry::RouteRegistry;
 pub use route_data::{

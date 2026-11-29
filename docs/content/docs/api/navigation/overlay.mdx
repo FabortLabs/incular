@@ -87,7 +87,9 @@ entry does not give it a new identity. Remove it before inserting it
 into another overlay, or construct a new entry if both should exist.
 Use `try_insert`, `try_insert_above`, or `try_insert_below` to handle
 an already-owned entry without panicking. A rejected insertion does
-not alter either overlay.
+not alter either overlay. Use `try_insert_all` with an
+`OverlayInsertPosition` to insert a group in one update. Any ownership,
+duplicate-entry, or anchor error leaves all ownership and ordering unchanged.
 
 Related: [`Navigator`](/docs/api/navigation/navigator),
 [`Stack`](/docs/api/layout-widgets/stack).

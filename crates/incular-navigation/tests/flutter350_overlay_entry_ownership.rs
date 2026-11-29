@@ -100,3 +100,33 @@ fn the_last_overlay_handle_releases_its_entry_without_an_ownership_cycle() {
     drop(alias);
     assert_eq!(target.try_insert(entry.clone()), Ok(entry.id()));
 }
+
+#[test]
+fn invalid_batch_never_claims_the_detached_entry() {
+    use incular_navigation::OverlayInsertPosition;
+
+    let target = Overlay::new();
+    let other = Overlay::new();
+    let candidate = OverlayEntry::new(page());
+    let candidate_id = candidate.id();
+    assert_eq!(
+        target.try_insert_all(
+            OverlayInsertPosition::Top,
+            [candidate.clone(), candidate.clone()]
+        ),
+        Err(OverlayInsertError::DuplicateInBatch),
+    );
+    assert!(target.entries().is_empty());
+
+    let other_id = other.insert(OverlayEntry::new(page()));
+    assert_eq!(
+        target.try_insert_all(OverlayInsertPosition::Below(other_id), [candidate.clone()]),
+        Err(OverlayInsertError::MissingAnchor),
+    );
+    assert!(target.entries().is_empty());
+    assert_eq!(other.try_insert(candidate.clone()), Ok(candidate_id));
+    assert_eq!(
+        target.try_insert_all(OverlayInsertPosition::Top, []),
+        Ok(())
+    );
+}

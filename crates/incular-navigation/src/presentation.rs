@@ -711,16 +711,24 @@ impl OverlayEntryIdentity {
         })
     }
 
-    fn claim(&self, target: &Rc<OverlayEntries>) -> Result<(), OverlayInsertError> {
-        let mut owner = self.owner.borrow_mut();
-        if let Some(current) = owner.upgrade() {
+    fn validate_owner(&self, target: &Rc<OverlayEntries>) -> Result<(), OverlayInsertError> {
+        if let Some(current) = self.owner.borrow().upgrade() {
             return Err(if Rc::ptr_eq(&current, target) {
                 OverlayInsertError::AlreadyInTarget
             } else {
                 OverlayInsertError::AlreadyInDifferentOverlay
             });
         }
-        *owner = Rc::downgrade(target);
+        Ok(())
+    }
+
+    fn attach(&self, target: &Rc<OverlayEntries>) {
+        *self.owner.borrow_mut() = Rc::downgrade(target);
+    }
+
+    fn claim(&self, target: &Rc<OverlayEntries>) -> Result<(), OverlayInsertError> {
+        self.validate_owner(target)?;
+        self.attach(target);
         Ok(())
     }
 
@@ -729,13 +737,40 @@ impl OverlayEntryIdentity {
     }
 }
 
-/// Why an overlay rejected insertion of an already attached entry.
+/// Where a group of entries is inserted in the painter-ordered overlay.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OverlayInsertPosition {
+    #[default]
+    Top,
+    Above(OverlayEntryId),
+    Below(OverlayEntryId),
+}
+
+impl OverlayInsertPosition {
+    fn index(self, entries: &[OverlayEntry]) -> Option<usize> {
+        match self {
+            Self::Top => Some(entries.len()),
+            Self::Above(anchor) => entries
+                .iter()
+                .position(|entry| entry.id() == anchor)
+                .map(|i| i + 1),
+            Self::Below(anchor) => entries.iter().position(|entry| entry.id() == anchor),
+        }
+    }
+}
+
+/// Why an overlay rejected an insertion without editing its entries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum OverlayInsertError {
     #[error("The specified entry is already present in the target Overlay.")]
     AlreadyInTarget,
     #[error("The specified entry is already present in a different Overlay.")]
     AlreadyInDifferentOverlay,
+    #[error("The supplied anchor is not present in the target Overlay.")]
+    MissingAnchor,
+    #[error("The same OverlayEntry appears more than once in the insertion batch.")]
+    DuplicateInBatch,
 }
 
 /// An entry in painter-ordered overlay state.
@@ -928,6 +963,40 @@ impl Overlay {
         self.changes.notify();
         Ok(Some(id))
     }
+    /// Inserts the group in its iterator order at `position`, without
+    /// changing any entry or notifying dependents unless every entry and
+    /// the optional anchor validate. An empty group is a no-op.
+    pub fn try_insert_all(
+        &self,
+        position: OverlayInsertPosition,
+        entries: impl IntoIterator<Item = OverlayEntry>,
+    ) -> Result<(), OverlayInsertError> {
+        use std::collections::HashSet;
+
+        let incoming: Vec<_> = entries.into_iter().collect();
+        let mut existing = self.entries.borrow_mut();
+        let index = position
+            .index(&existing)
+            .ok_or(OverlayInsertError::MissingAnchor)?;
+        if incoming.is_empty() {
+            return Ok(());
+        }
+        let mut seen = HashSet::with_capacity(incoming.len());
+        for entry in &incoming {
+            entry.identity.validate_owner(&self.entries)?;
+            if !seen.insert(entry.id()) {
+                return Err(OverlayInsertError::DuplicateInBatch);
+            }
+        }
+        for entry in &incoming {
+            entry.identity.attach(&self.entries);
+        }
+        existing.splice(index..index, incoming);
+        drop(existing);
+        self.changes.notify();
+        Ok(())
+    }
+
     /// Flutter `OverlayEntry.remove`: removes the entry with `id`, wherever
     /// it sits, and leaves the others in place. Returns the removed entry.
     pub fn remove(&self, id: OverlayEntryId) -> Option<OverlayEntry> {

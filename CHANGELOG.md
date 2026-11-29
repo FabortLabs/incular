@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- `Overlay::try_insert_all` inserts an ordered group at the top or
+  beside an existing entry without partially applying an invalid group.
+
 - A Builder can follow its enclosing focus node with `Focus::is_at` or
   look up the node using `Focus::maybe_of_context`.
 

@@ -16,3 +16,23 @@ This registration is partial. The Rust collection is an independent
 reactive value, not Flutter's disposed mounted OverlayState. The Rust
 diagnostics distinguish the two ownership failures but do not include
 Dart's full widget diagnostics on a disposed host.
+
+## Atomic batch insertion
+
+All three pinned originals (:379, :438, :497) passed. The native overlay
+now inserts an ordered group at the top or immediately above or below
+a live entry. Preflight checks the anchor, all owners and repeated
+identities before attaching a single entry. Rejection leaves the visible
+order, render identities and ownership intact.
+
+The mounted native host verifies the display-list paint order and actual
+pointer target in all three placements. It keeps the original base
+element. Three authored pinned Flutter probes verify the same retained
+base and topmost pointer target. The native store tests check atomic
+failure for an attached entry, a repeated identity, and a missing
+anchor. An empty group is a no-op. One mounted native test with all
+three placements and three native ownership tests passed.
+
+The originals remain partial: their precise forced builder visitation
+order is not the retained Rust host's contract. Rust can preserve an
+unchanged entry without running its builder again.
