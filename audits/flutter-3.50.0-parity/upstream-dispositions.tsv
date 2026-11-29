@@ -5736,3 +5736,7 @@ packages/flutter/test/widgets/animated_list_test.dart	11	SliverAnimatedList.buil
 packages/flutter/test/widgets/animated_list_test.dart	510	passes correctly derived index of findChildIndexCallback to the inner SliverChildBuilderDelegate	paired-match	upstream-sliver-animated-list.md#keyed-child-lookup
 packages/flutter/test/widgets/animated_list_test.dart	750	AnimatedList.separated	paired-match	upstream-animated-list-separated.md
 packages/flutter/test/widgets/animated_list_test.dart	1208	AnimatedList.separated can remove the last item while another item is still animating out	paired-match	upstream-animated-list-separated.md
+packages/flutter/test/widgets/nested_scroll_view_test.dart	141	NestedScrollView respects clipBehavior	paired-match	upstream-nested-scroll-boundaries.md
+packages/flutter/test/widgets/nested_scroll_view_test.dart	1260	Scrolling by less than the outer extent does not scroll the inner body	paired-match	upstream-nested-scroll-boundaries.md
+packages/flutter/test/widgets/nested_scroll_view_test.dart	1288	Scrolling by exactly the outer extent does not scroll the inner body	paired-match	upstream-nested-scroll-boundaries.md
+packages/flutter/test/widgets/nested_scroll_view_test.dart	1316	Scrolling by greater than the outer extent scrolls the inner body	paired-match	upstream-nested-scroll-boundaries.md

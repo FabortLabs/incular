@@ -932,6 +932,8 @@ pub struct NestedScrollView {
     /// Flutter `NestedScrollView.floatHeaderSlivers`.
     #[builder(default)]
     float_header_slivers: bool,
+    #[builder(default = WidgetDefaults::DEFAULT.scroll_clip_behavior)]
+    clip_behavior: Clip,
 }
 
 impl NestedScrollView {
@@ -945,6 +947,7 @@ impl NestedScrollView {
             header_slivers: header_slivers.into_iter().collect(),
             body: body.into(),
             float_header_slivers: false,
+            clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
         }
     }
 
@@ -964,6 +967,13 @@ impl NestedScrollView {
         self.float_header_slivers = float;
         self
     }
+    /// Sets how the outer viewport clips overflowing ink.
+    #[must_use]
+    pub fn clip_behavior(mut self, behavior: Clip) -> Self {
+        self.clip_behavior = behavior;
+        self
+    }
+
 }
 
 impl From<NestedScrollView> for Widget {
@@ -981,7 +991,10 @@ impl From<NestedScrollView> for Widget {
         // Flutter `NestedScrollView._buildSlivers`: the body fills the
         // remaining viewport as a scroll body.
         slivers.push(Box::new(SliverFillRemaining::new(value.body)) as Box<dyn Sliver>);
-        CustomScrollView::new(slivers).controller(controller).into()
+        CustomScrollView::new(slivers)
+            .controller(controller)
+            .clip_behavior(value.clip_behavior)
+            .into()
     }
 }
 
