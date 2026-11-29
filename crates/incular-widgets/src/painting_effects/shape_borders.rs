@@ -1809,7 +1809,11 @@ impl ShapeBorder for StarBorder {
 
     fn lerp_from(&self, other: Option<&dyn ShapeBorder>, t: f32) -> Option<Rc<dyn ShapeBorder>> {
         let Some(other) = other else {
-            return self.scaled(t);
+            return match t {
+                0. => None,
+                1. => Some(Rc::new(*self)),
+                _ => self.scaled(t),
+            };
         };
         if let Some(star) = other.star_geometry() {
             return Some(Rc::new(incular_core::Lerp::lerp(&star, self, t)));
@@ -1819,7 +1823,11 @@ impl ShapeBorder for StarBorder {
 
     fn lerp_to(&self, other: Option<&dyn ShapeBorder>, t: f32) -> Option<Rc<dyn ShapeBorder>> {
         let Some(other) = other else {
-            return self.scaled(1. - t);
+            return match t {
+                0. => Some(Rc::new(*self)),
+                1. => None,
+                _ => self.scaled(1. - t),
+            };
         };
         if let Some(star) = other.star_geometry() {
             return Some(Rc::new(incular_core::Lerp::lerp(self, &star, t)));

@@ -60,3 +60,15 @@ with identical RGB. No interior tolerance changes. All three
 focused native tests passed, using the Vulkan backend on SwiftShader.
 This is a comparison against locally regenerated pinned originals,
 not a claim that Skia Gold's stored baselines were fetched.
+
+## Missing endpoint stays absent
+
+The authored pinned `star_outline_transition_boundaries_test.dart`
+checks direct interpolation from and to no border. A zero-progress
+arrival and a finished departure return no shape, not a zero-width
+polygon. At the two present endpoints a regular polygon retains its
+original value rather than becoming a star with a derived inner ratio.
+At halfway its 6 px side becomes 3 px without changing the six points
+or rotation. Incular's direct StarBorder hooks now match; the first
+absence assertion failed before the repair. Seven focused native shape
+tests passed. This authored comparison adds no original registration.

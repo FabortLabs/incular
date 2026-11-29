@@ -143,3 +143,30 @@ fn stadium_and_rounded_rectangle_morphs_follow_every_flutter_stage() {
         }
     }
 }
+
+#[test]
+fn null_star_lerp_endpoints_are_absent_and_the_polygon_endpoint_stays_a_polygon() {
+    let polygon = StarBorder::polygon()
+        .points(6.)
+        .rotation(30.)
+        .side(BorderSide::solid(Color::from_argb32(0xff205090), 6.));
+    assert!(polygon.lerp_from(None, 0.).is_none());
+    assert!(polygon.lerp_to(None, 1.).is_none());
+    assert_eq!(
+        polygon.lerp_from(None, 1.).unwrap().star_geometry(),
+        Some(polygon)
+    );
+    assert_eq!(
+        polygon.lerp_to(None, 0.).unwrap().star_geometry(),
+        Some(polygon)
+    );
+
+    let halfway_in = polygon.lerp_from(None, 0.5).unwrap();
+    let halfway_out = polygon.lerp_to(None, 0.5).unwrap();
+    assert!(halfway_in == halfway_out);
+    let mid = halfway_in.star_geometry().unwrap();
+    assert_ne!(mid, polygon);
+    close(mid.side.width, 3.);
+    close(mid.point_count(), 6.);
+    close(mid.rotation_degrees(), 30.);
+}
