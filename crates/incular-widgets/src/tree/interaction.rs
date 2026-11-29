@@ -3864,6 +3864,7 @@ impl WidgetTree {
             // node that ticks it, as Flutter's widget ticker providers do.
             if controller.has_vsync() {
                 controller.set_ticker_muted(muted);
+                controller.set_ticker_force_frames(self.animation_forces_frames(element));
             }
             if muted {
                 continue;
@@ -3998,13 +3999,27 @@ impl WidgetTree {
                 && let Some(mode) = scope
                     .value
                     .downcast_ref::<crate::environment::TickerModeScope>()
-                && !mode.0
+                && !mode.enabled
             {
                 return true;
             }
             let Some(parent) = element.parent else {
                 return false;
             };
+            id = parent;
+        }
+        false
+    }
+
+    fn animation_forces_frames(&self, mut id: ElementId) -> bool {
+        while let Some(element) = self.elements.get(id.0) {
+            if let WidgetKind::LayoutBuilder { environment: Some(scope), .. } = element.widget.kind()
+                && scope.value.downcast_ref::<crate::environment::TickerModeScope>()
+                    .is_some_and(|mode| mode.force_frames)
+            {
+                return true;
+            }
+            let Some(parent) = element.parent else { return false };
             id = parent;
         }
         false
@@ -4253,6 +4268,7 @@ impl WidgetTree {
                     // self-ticking controller before the next frame ticks it.
                     if controller.has_vsync() {
                         controller.set_ticker_muted(!ticking!());
+                        controller.set_ticker_force_frames(self.animation_forces_frames(element));
                     }
                     if ticking!() {
                         if let Some(reverse) = repeat {

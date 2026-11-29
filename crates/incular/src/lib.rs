@@ -402,7 +402,7 @@ pub mod prelude {
         TableBorder, TableCellVerticalAlignment, TableColumnWidth, TableRow, TableRowLengthError,
         TapRegion, TapRegionCallbacks,
         TapRegionGroupId, TapRegionSurface, Text, TextFieldTapRegion, TextInputActionHint,
-        TextInputTypeHint, TickerMode, TileMode, Title, TitleController, TitleData, TitleError,
+        TextInputTypeHint, TickerMode, TickerModeData, TileMode, Title, TitleController, TitleData, TitleError,
         ToolbarOptions, TooltipAnimationBuilder, TooltipComponentBuilder, TooltipDurations, TooltipPositionContext,
         TooltipPositionDelegate, TooltipTriggerMode,
         TooltipVisibility, Transform, TransformationController, TraversalDirection, TraversalEdgeBehavior, TreeRowAnimation, TreeSliver,

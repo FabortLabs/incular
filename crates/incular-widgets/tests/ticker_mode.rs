@@ -117,3 +117,171 @@ fn a_vsync_controller_follows_the_enclosing_ticker_mode() {
         controller.value()
     );
 }
+
+fn pump_mode(tree: &mut WidgetTree, now: Instant) {
+    tree.layout(Constraints::tight(Size::new(100., 100.)))
+        .unwrap();
+    tree.update_compositor(now).unwrap();
+}
+
+#[test]
+fn nested_ticker_modes_allow_exactly_the_enclosing_enabled_ticks() {
+    use incular_widgets::{Row, TextDirection};
+
+    let controllers =
+        std::array::from_fn::<_, 2, _>(|_| AnimationController::new(Duration::from_secs(100)));
+    let ticks = std::array::from_fn::<_, 2, _>(|_| Rc::new(Cell::new(0)));
+    let start = Instant::now();
+    for (controller, ticks) in controllers.iter().zip(&ticks) {
+        controller.add_listener({
+            let ticks = ticks.clone();
+            move |_| ticks.set(ticks.get() + 1)
+        });
+        controller.forward(start);
+    }
+    let child = controllers.each_ref().map(ticking);
+    let scene = |outer, inner| {
+        TickerMode::new(
+            outer,
+            Row::new([
+                child[0].clone(),
+                TickerMode::new(inner, child[1].clone()).into(),
+            ])
+            .text_direction(TextDirection::Rtl),
+        )
+        .into()
+    };
+    let mut tree = mount(scene(false, true));
+    let root = tree.root().unwrap();
+    let mut seconds = 0;
+    for (outer, inner, expected) in [
+        (false, true, [0, 0]),
+        (true, false, [4, 0]),
+        (true, true, [4, 4]),
+        (false, false, [0, 0]),
+    ] {
+        tree.update(root, scene(outer, inner)).unwrap();
+        pump_mode(&mut tree, start + Duration::from_secs(seconds));
+        for counter in &ticks {
+            counter.set(0);
+        }
+        for _ in 0..4 {
+            seconds += 1;
+            tree.tick_animations(start + Duration::from_secs(seconds));
+        }
+        assert_eq!(ticks.each_ref().map(|count| count.get()), expected);
+    }
+}
+
+fn assert_force_frames_propagates_without_rebuilding(count: usize) {
+    use incular_widgets::{Column, TickerModeData};
+
+    let controllers: Vec<_> = (0..count)
+        .map(|_| AnimationController::new(Duration::from_secs(10)).with_vsync())
+        .collect();
+    let builds = Rc::new(Cell::new(0));
+    let seen = Rc::new(Cell::new(TickerModeData::FALLBACK));
+    let steady = Column::new([
+        Widget::from(Builder::new({
+            let builds = builds.clone();
+            let controllers = controllers.clone();
+            move |_| {
+                builds.set(builds.get() + 1);
+                Column::new(controllers.iter().map(ticking)).into()
+            }
+        })),
+        Widget::from(Builder::new({
+            let seen = seen.clone();
+            move |context| {
+                seen.set(TickerMode::values_of(context));
+                Widget::box_(Size::new(1., 1.), Color::WHITE)
+            }
+        })),
+    ]);
+    let child: Widget = steady.into();
+    let configure = |force_frames| {
+        TickerMode::new(true, child.clone())
+            .force_frames(force_frames)
+            .into()
+    };
+    let mut tree = mount(configure(false));
+    let root = tree.root().unwrap();
+    let now = Instant::now();
+    for force_frames in [false, true, false] {
+        tree.update(root, configure(force_frames)).unwrap();
+        pump_mode(&mut tree, now);
+        assert_eq!(builds.get(), 1);
+        for controller in &controllers {
+            assert_eq!(controller.ticker_force_frames(), force_frames);
+        }
+        assert_eq!(
+            seen.get(),
+            TickerModeData {
+                enabled: true,
+                force_frames
+            }
+        );
+    }
+}
+
+#[test]
+fn one_retained_vsync_ticker_inherits_force_frames_without_a_build() {
+    assert_force_frames_propagates_without_rebuilding(1);
+}
+
+#[test]
+fn multiple_retained_vsync_tickers_inherit_force_frames_without_a_build() {
+    assert_force_frames_propagates_without_rebuilding(2);
+}
+
+#[test]
+fn nearest_and_outer_force_frames_combine_with_or() {
+    use incular_widgets::Column;
+
+    let [outer, inner] =
+        [(); 2].map(|_| AnimationController::new(Duration::from_secs(10)).with_vsync());
+    let scene = |outer_force, inner_force| {
+        TickerMode::new(
+            true,
+            Column::new([
+                ticking(&outer),
+                TickerMode::new(true, ticking(&inner))
+                    .force_frames(inner_force)
+                    .into(),
+            ]),
+        )
+        .force_frames(outer_force)
+        .into()
+    };
+    let mut tree = mount(scene(false, false));
+    let root = tree.root().unwrap();
+    let now = Instant::now();
+    for (outer_force, inner_force) in [(false, false), (true, false), (false, true), (true, true)] {
+        tree.update(root, scene(outer_force, inner_force)).unwrap();
+        pump_mode(&mut tree, now);
+        assert_eq!(outer.ticker_force_frames(), outer_force);
+        assert_eq!(inner.ticker_force_frames(), outer_force || inner_force);
+    }
+}
+
+#[test]
+fn values_of_keeps_enabled_and_force_frames_independent() {
+    use incular_widgets::TickerModeData;
+
+    let seen = Rc::new(Cell::new(TickerModeData::FALLBACK));
+    let probe = Builder::new({
+        let seen = seen.clone();
+        move |context| {
+            seen.set(TickerMode::values_of(context));
+            Widget::box_(Size::new(1., 1.), Color::WHITE)
+        }
+    });
+    mount(TickerMode::new(false, probe).force_frames(true));
+    assert_eq!(
+        seen.get(),
+        TickerModeData {
+            enabled: false,
+            force_frames: true
+        }
+    );
+}

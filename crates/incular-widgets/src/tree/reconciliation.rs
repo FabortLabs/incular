@@ -135,7 +135,7 @@ fn element_environment(
             ..
         } => {
             use crate::environment::TickerModeScope;
-            let mode = TickerModeScope(*visible || hidden.animation);
+            let mode = TickerModeScope::visibility(*visible || hidden.animation);
             return if let Some(previous) = previous
                 && previous.value.downcast_ref::<TickerModeScope>() == Some(&mode)
             {

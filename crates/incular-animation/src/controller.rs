@@ -833,6 +833,19 @@ impl AnimationController {
         }
     }
 
+    /// Whether this controller's scheduler ticker asks for forced frames.
+    #[must_use]
+    pub fn ticker_force_frames(&self) -> bool {
+        self.inner.borrow().ticker.as_ref().is_some_and(Ticker::force_frames)
+    }
+
+    /// Applies the enclosing widget ticker policy without restarting the run.
+    pub fn set_ticker_force_frames(&self, force_frames: bool) {
+        if let Some(ticker) = &self.inner.borrow().ticker {
+            ticker.set_force_frames(force_frames);
+        }
+    }
+
     /// Flutter's `animateWith`: from the next [`Self::tick`], the value
     /// follows `simulation` (clamped to the bounds) until it is done, which
     /// completes the animation.

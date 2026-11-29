@@ -5678,3 +5678,8 @@ packages/flutter/test/widgets/overlay_portal_test.dart	992	works in a LayoutBuil
 packages/flutter/test/widgets/overlay_portal_test.dart	1039	works in a LayoutBuilder 3	paired-match	upstream-overlay-deferred-layout.md
 packages/flutter/test/widgets/overlay_portal_test.dart	1124	widget is laid out before overlay child	partial-match	upstream-overlay-deferred-layout.md
 packages/flutter/test/widgets/overlay_portal_test.dart	1391	Adding/Removing OverlayPortal in LayoutBuilder during layout	paired-match	upstream-overlay-deferred-layout.md
+packages/flutter/test/widgets/ticker_mode_test.dart	11	Nested TickerMode cannot turn tickers back on	paired-match	upstream-ticker-mode-force-frames.md
+packages/flutter/test/widgets/ticker_mode_test.dart	221	TickerMode.forceFrames propagates to SingleTickerProviderStateMixin	paired-match	upstream-ticker-mode-force-frames.md
+packages/flutter/test/widgets/ticker_mode_test.dart	243	TickerMode.forceFrames propagates to TickerProviderStateMixin	paired-match	upstream-ticker-mode-force-frames.md
+packages/flutter/test/widgets/ticker_mode_test.dart	270	Nested TickerMode.forceFrames uses OR semantics	paired-match	upstream-ticker-mode-force-frames.md
+packages/flutter/test/widgets/ticker_mode_test.dart	386	TickerMode.valuesOf returns correct values	paired-match	upstream-ticker-mode-force-frames.md

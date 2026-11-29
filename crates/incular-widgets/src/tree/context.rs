@@ -220,7 +220,7 @@ pub(super) fn install_scope_aspects(context: &DependencyContext, scope: &Inherit
         );
         context.set_erased(
             TypeId::of::<crate::environment::TickerModeScope>(),
-            Rc::new(crate::environment::TickerModeScope(scope.ticks_enabled)),
+            Rc::new(crate::environment::TickerModeScope::visibility(scope.ticks_enabled)),
         );
     }
 }
@@ -249,7 +249,7 @@ pub(super) fn update_scope_aspects(
         if previous.ticks_enabled != next.ticks_enabled {
             context.set_erased(
                 TypeId::of::<crate::environment::TickerModeScope>(),
-                Rc::new(crate::environment::TickerModeScope(next.ticks_enabled)),
+                Rc::new(crate::environment::TickerModeScope::visibility(next.ticks_enabled)),
             );
         }
     }
@@ -644,7 +644,13 @@ impl<'a> BuildContext<'a> {
 
     pub(crate) fn ticker_mode_enabled(&self) -> bool {
         self.inner
-            .all_inherited_filtered::<crate::environment::TickerModeScope, _>(|scope| scope.0)
+            .all_inherited_filtered::<crate::environment::TickerModeScope, _>(|scope| scope.enabled)
+    }
+
+    pub(crate) fn ticker_mode_force_frames(&self) -> bool {
+        !self.inner.all_inherited_filtered::<crate::environment::TickerModeScope, _>(
+            |scope| !scope.force_frames,
+        )
     }
 
     /// The window's operating-system sound service, when mounted in a runtime.

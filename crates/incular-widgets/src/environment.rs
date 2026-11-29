@@ -932,13 +932,32 @@ impl From<PrimaryScrollController> for Widget {
     }
 }
 
-/// Flutter's `TickerMode`: enables or disables the animation tickers of its
-/// subtree. A disabled subtree's controllers keep time but stop ticking, so
-/// they jump to the current value when enabled again. Nested modes combine:
-/// a subtree ticks only if every enclosing mode is enabled.
+/// Effective scheduling policy of a widget subtree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TickerModeData {
+    pub enabled: bool,
+    pub force_frames: bool,
+}
+
+impl TickerModeData {
+    /// The values outside any TickerMode scope.
+    pub const FALLBACK: Self = Self { enabled: true, force_frames: false };
+}
+
+impl Default for TickerModeData {
+    fn default() -> Self {
+        Self::FALLBACK
+    }
+}
+
+/// Flutter's `TickerMode`: controls the scheduling of tickers in its
+/// subtree. Disabled tickers keep time but stop ticking. Enabled values
+/// combine with AND; force-frames values combine with OR.
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
 pub struct TickerMode {
     enabled: bool,
+    #[builder(default)]
+    force_frames: bool,
     #[builder(setter(into))]
     child: Widget,
 }
@@ -946,10 +965,20 @@ pub struct TickerMode {
 impl TickerMode {
     #[must_use]
     pub fn new(enabled: bool, child: impl Into<Widget>) -> Self {
-        Self {
-            enabled,
-            child: child.into(),
-        }
+        Self { enabled, force_frames: false, child: child.into() }
+    }
+
+    /// Starts with the enclosing policy; optionally add a local constraint
+    /// with [Self::enabled] or [Self::force_frames].
+    #[must_use]
+    pub fn merge(child: impl Into<Widget>) -> Self {
+        Self::new(true, child)
+    }
+
+    #[must_use]
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
     }
 
     #[must_use]
@@ -957,23 +986,49 @@ impl TickerMode {
         self.enabled
     }
 
-    /// Flutter `TickerMode.of`: whether tickers under `context` are enabled.
-    /// Controllers created with `with_vsync` follow it through
-    /// `set_ticker_muted(!TickerMode::of(context))`.
+    /// Requests frames even on a suspended app when an active descendant
+    /// ticker needs them. This cannot unmute a disabled ticker.
+    #[must_use]
+    pub fn force_frames(mut self, force_frames: bool) -> Self {
+        self.force_frames = force_frames;
+        self
+    }
+
+    /// Whether tickers under `context` are enabled.
     #[must_use]
     pub fn of(context: &BuildContext<'_>) -> bool {
         context.ticker_mode_enabled()
     }
+
+    /// Reads both effective values without requiring a local TickerMode.
+    #[must_use]
+    pub fn values_of(context: &BuildContext<'_>) -> TickerModeData {
+        TickerModeData {
+            enabled: context.ticker_mode_enabled(),
+            force_frames: context.ticker_mode_force_frames(),
+        }
+    }
 }
 
-/// The local ticker gate published by an explicit TickerMode or Visibility.
-/// A descendant can only tick when every gate is enabled.
+/// A local gate, inherited through explicit TickerMode or Visibility.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TickerModeScope(pub(crate) bool);
+pub(crate) struct TickerModeScope {
+    pub(crate) enabled: bool,
+    pub(crate) force_frames: bool,
+}
+
+impl TickerModeScope {
+    pub(crate) const fn visibility(enabled: bool) -> Self {
+        Self { enabled, force_frames: false }
+    }
+}
 
 impl From<TickerMode> for Widget {
     fn from(value: TickerMode) -> Self {
-        Widget::environment_scope(TickerModeScope(value.enabled), value.child)
+        Widget::environment_scope(
+            TickerModeScope { enabled: value.enabled, force_frames: value.force_frames },
+            value.child,
+        )
     }
 }
 
