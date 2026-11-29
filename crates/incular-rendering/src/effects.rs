@@ -989,6 +989,9 @@ pub enum BlurProfile {
     Gaussian,
     /// Coverage-mask filtering for the inner and outer shadow styles.
     CoverageMask,
+    /// Hard rectangular coverage whose normal or solid shadow may use the
+    /// analytic rectangular mask instead of raster convolution.
+    RectangleMask,
 }
 
 /// Flutter's `ui.ImageFilter` as a renderer-neutral value: the filter forms

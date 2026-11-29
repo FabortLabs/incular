@@ -2330,3 +2330,33 @@ fn changing_a_blur_kernel_reuses_its_source_but_invalidates_the_parent_texture()
         (new_parent, new_source, new_profile)
     );
 }
+
+#[test]
+fn rectangular_shadow_optimization_is_not_used_through_a_nontranslation() {
+    let mut tree = LayerTree::new();
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(40., 40.));
+    let mut paint = DisplayList::new();
+    paint.push(PaintCommand::Rect {
+        rect: bounds,
+        color: Color::BLACK,
+    });
+    let picture = tree.create_picture(paint, bounds);
+    let blur = tree.create_blur_with_profile(GaussianBlur::uniform(4.), BlurProfile::RectangleMask);
+    let transform = tree.create_transform(Transform::translation(Offset::new(3., 2.)));
+    tree.set_children(blur, vec![picture]);
+    tree.set_children(transform, vec![blur]);
+    tree.set_root(transform);
+
+    let profile = |list: &DisplayList| {
+        list.commands()
+            .iter()
+            .find_map(|command| match command {
+                PaintCommand::PushBlur { profile, .. } => Some(*profile),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(profile(&tree.flatten()), BlurProfile::RectangleMask);
+    assert!(tree.update_transform(transform, Transform::scale(1.5)));
+    assert_eq!(profile(&tree.flatten()), BlurProfile::Gaussian);
+}

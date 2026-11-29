@@ -800,19 +800,23 @@ fn decorated_with_source(
                             context: &crate::BuildContext<'_>,
                             constraints: incular_config::Constraints| {
         let size = constraints.biggest();
+        let rect = Rect::from_origin_size(Offset::ZERO, size);
+        let rectangular = !decoration.box_shadow.is_empty()
+            && decoration.shape == BoxShape::Rectangle
+            && decoration
+                .rounded_box(rect)
+                .is_some_and(|rrect| rrect.radii.is_zero());
         // Shadows plus at most three layers pushed below: background, image, border.
         let mut layers = Vec::with_capacity(decoration.box_shadow.len() + 3);
-        layers.extend(
-            decoration
-                .box_shadow
-                .iter()
-                .map(|shadow| {
-                    super::box_shadow_values::styled_shadow(size, shadow, |paint| {
-                        decoration.paint_shadow(size, paint)
-                    })
-                }),
-        );
-        let rect = Rect::from_origin_size(Offset::ZERO, size);
+        layers.extend(decoration.box_shadow.iter().map(|shadow| {
+            // A shifted or spread shadow may share its offscreen extent
+            // with unpainted layout pixels. Do not treat that allocation
+            // as the mask until the exact rectangle is carried separately.
+            let fills_source = rectangular && shadow.paint_bounds(rect) == rect;
+            super::box_shadow_values::styled_shadow(size, shadow, fills_source, |paint| {
+                decoration.paint_shadow(size, paint)
+            })
+        }));
         let aligned = cache.and_then(|cache| {
             let direction = context.text_direction().unwrap_or(TextDirection::Ltr);
             cache.resolve(&source, rect, direction)

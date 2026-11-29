@@ -2008,11 +2008,15 @@ impl Widget {
         )
     }
 
-    pub(crate) fn coverage_mask_blur(sigma: f32, child: Self) -> Self {
+    pub(crate) fn shadow_mask_blur(
+        sigma: f32,
+        profile: incular_rendering::BlurProfile,
+        child: Self,
+    ) -> Self {
         Self::blur_stage_with_profile(
             [sigma; 2],
             None,
-            incular_rendering::BlurProfile::CoverageMask,
+            profile,
             incular_rendering::TileMode::Decal,
             None,
             true,

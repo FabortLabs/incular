@@ -5404,10 +5404,10 @@ packages/flutter/test/widgets/editable_text_test.dart	5869	copying with a11y wor
 packages/flutter/test/widgets/editable_text_test.dart	5697	are exposed	partial-match	upstream-raw-editor-semantics.md#semantic-paste-checks-availability-without-reading-before-the-action
 packages/flutter/test/widgets/editable_text_test.dart	5794	can copy/cut/paste with a11y	partial-match	upstream-raw-editor-semantics.md#semantic-paste-checks-availability-without-reading-before-the-action
 packages/flutter/test/widgets/editable_text_test.dart	18110	web avoids the paste permissions prompt by not calling hasStrings	paired-match	upstream-raw-editor-semantics.md#browser-toolbar-does-not-preflight-clipboard-permission
-packages/flutter/test/painting/box_painter_test.dart	189	BoxShadow BoxStyle.solid	partial-match	upstream-box-shadow-edges.md#complete-original-50px-captures
+packages/flutter/test/painting/box_painter_test.dart	189	BoxShadow BoxStyle.solid	paired-match	upstream-box-shadow-edges.md#sharp-normal-and-solid-rectangles
 packages/flutter/test/painting/box_painter_test.dart	218	BoxShadow BoxStyle.outer	paired-match	upstream-box-shadow-edges.md#discrete-coverage-masks-for-small-inner-and-outer-shadows
 packages/flutter/test/painting/box_painter_test.dart	247	BoxShadow BoxStyle.inner	paired-match	upstream-box-shadow-edges.md#discrete-coverage-masks-for-small-inner-and-outer-shadows
-packages/flutter/test/painting/box_painter_test.dart	276	BoxShadow BoxStyle.normal	partial-match	upstream-box-shadow-edges.md#complete-original-50px-captures
+packages/flutter/test/painting/box_painter_test.dart	276	BoxShadow BoxStyle.normal	paired-match	upstream-box-shadow-edges.md#sharp-normal-and-solid-rectangles
 packages/flutter/test/rendering/view_chrome_style_test.dart	48	statusBarColor isn't set for unannotated view	paired-match	upstream-system-chrome-comparisons.md#renderview-selects-android-navigation-style-at-the-physical-edge
 packages/flutter/test/rendering/view_chrome_style_test.dart	55	statusBarColor is set for annotated view	paired-match	upstream-system-chrome-comparisons.md#renderview-selects-android-navigation-style-at-the-physical-edge
 packages/flutter/test/rendering/view_chrome_style_test.dart	112	systemNavigationBarColor isn't set for non Android device	paired-match	upstream-system-chrome-comparisons.md#renderview-selects-android-navigation-style-at-the-physical-edge

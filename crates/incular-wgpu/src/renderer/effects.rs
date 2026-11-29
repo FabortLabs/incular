@@ -587,9 +587,39 @@ impl WgpuRenderer {
         };
         let sigma_x_physical = normalize_sigma(blur.sigma_x * scale);
         let sigma_y_physical = normalize_sigma(blur.sigma_y * scale);
-        let downsample_factor =
-            choose_blur_downsample_factor(sigma_x_physical.max(sigma_y_physical));
         let physical_source = [source.width as f32, source.height as f32];
+        let profile = if profile == BlurProfile::RectangleMask {
+            let sigma = sigma_x_physical;
+            let source_is_pixel_aligned = source_bounds.origin == source.origin
+                && source_bounds.size.width * scale == physical_source[0]
+                && source_bounds.size.height * scale == physical_source[1];
+            if source_is_pixel_aligned
+                && sigma == sigma_y_physical
+                && (2. ..=128.).contains(&sigma)
+                && sample_bounds.is_none()
+                && tile_mode == incular_painting::TileMode::Decal
+            {
+                let pad = (6. * sigma).ceil() as u32 / 2;
+                // The fast mask needs a center strip beyond both blur
+                // edges. Smaller rectangles use the discrete coverage plan.
+                if source.width.min(source.height) >= 2 * pad + 3
+                    || coverage_mask_window(sigma).is_some()
+                {
+                    BlurProfile::RectangleMask
+                } else {
+                    BlurProfile::CoverageMask
+                }
+            } else {
+                BlurProfile::Gaussian
+            }
+        } else {
+            profile
+        };
+        let downsample_factor = if profile == BlurProfile::RectangleMask {
+            1
+        } else {
+            choose_blur_downsample_factor(sigma_x_physical.max(sigma_y_physical))
+        };
         let bounded = if let Some(bounds) = sample_bounds {
             let Some(local_from_world) = bounds.stage.inverse() else {
                 return Ok(None);
@@ -810,6 +840,19 @@ impl WgpuRenderer {
         let sampling_mode = sampling_code(tile_mode);
         let final_target = self.take_effect_temp(output.width, output.height);
         self.counters.blur_output_texels += output.area();
+        if profile == BlurProfile::RectangleMask {
+            let params = rectangle_mask_params(
+                [
+                    source_origin[0] - output.x as f32,
+                    source_origin[1] - output.y as f32,
+                ],
+                source_size,
+                [output.width as f32, output.height as f32],
+                sigma[0],
+            );
+            self.record_effect_pass(passes, source, &final_target.color_view, &params, false)?;
+            return Ok((final_target, Vec::new()));
+        }
         if factor <= 1 {
             let kernel_x = self.blur_kernel(sigma[0], 1, profile);
             let kernel_y = self.blur_kernel(sigma[1], 1, profile);
@@ -1044,7 +1087,7 @@ impl WgpuRenderer {
     ) -> BlurKernel {
         let window = match profile {
             BlurProfile::CoverageMask => coverage_mask_window(sigma),
-            BlurProfile::Gaussian => None,
+            BlurProfile::Gaussian | BlurProfile::RectangleMask => None,
         };
         let sigma = quantize_blur_sigma(sigma);
         let key = BlurKernelKey {
@@ -1190,7 +1233,7 @@ fn coverage_mask_window(sigma: f32) -> Option<usize> {
     (support / 2 <= MAX_BLUR_RADIUS).then_some(window)
 }
 
-fn coverage_mask_weights(window: usize) -> Vec<f32> {
+fn coverage_mask_impulse(window: usize) -> Vec<u32> {
     let mut impulse = vec![1u32];
     for width in [window, window, window | 1] {
         let mut sum = 0u32;
@@ -1204,11 +1247,60 @@ fn coverage_mask_weights(window: usize) -> Vec<f32> {
             })
             .collect();
     }
-    let total = (window * window * (window | 1)) as f32;
     impulse
+}
+
+fn coverage_mask_weights(window: usize) -> Vec<f32> {
+    let total = (window * window * (window | 1)) as f32;
+    coverage_mask_impulse(window)
         .into_iter()
         .map(|weight| weight as f32 / total)
         .collect()
+}
+
+/// A uniform pixel-aligned rectangle can produce its complete coverage in
+/// one pass. A small rectangle computes the covered fraction of a discrete
+/// kernel from cumulative sums instead of taking one texture sample per tap.
+fn rectangle_mask_params(
+    source_origin: [f32; 2],
+    source_size: [f32; 2],
+    output_size: [f32; 2],
+    sigma: f32,
+) -> GpuBlurParams {
+    const ANALYTIC_RECTANGLE_MASK: u32 = 12;
+    const DISCRETE_RECTANGLE_MASK: u32 = 13;
+    let profile_size = (6. * sigma).ceil() as u32;
+    if source_size[0].min(source_size[1]) as u32 >= 2 * (profile_size / 2) + 3 {
+        return resample_params(
+            source_origin,
+            source_size,
+            output_size,
+            [sigma, profile_size as f32],
+            ANALYTIC_RECTANGLE_MASK,
+            0,
+        );
+    }
+
+    let window = coverage_mask_window(sigma).expect("discrete rectangle kernel fits");
+    let impulse = coverage_mask_impulse(window);
+    let total = (window * window * (window | 1)) as u64;
+    let reciprocal = ((1u64 << 32) + total / 2) / total;
+    // Load two exact 16-bit halves through the float uniform.
+    let mut params = resample_params(
+        source_origin,
+        source_size,
+        output_size,
+        [(reciprocal & 0xffff) as f32, (reciprocal >> 16) as f32],
+        DISCRETE_RECTANGLE_MASK,
+        0,
+    );
+    params.radius = (impulse.len() / 2) as u32;
+    let mut prefix = 0;
+    for (slot, weight) in params.weights[1..].iter_mut().zip(impulse) {
+        prefix += weight;
+        *slot = prefix as f32;
+    }
+    params
 }
 
 fn pair_kernel_weights(full: &[f32]) -> BlurKernel {

@@ -133,3 +133,24 @@ the prior Gaussian filter. Narrow normal and solid still have their
 previous differences; neither is counted here. Both renderers were
 compared at device pixel ratio 1; no system Skia renderer was added
 to Incular.
+
+### Sharp normal and solid rectangles
+
+The two remaining small originals (:276 normal and :189 solid) now
+match all 2,500 pixels each. Both full pinned captures are embedded
+in the same production Vulkan regression. For the normal 20×20
+mask the fast rectangle path uses quantized axial coverage from
+the [continuous three-box integral](https://skia.googlesource.com/skia/%2B/d2b9e48baf1697760afc1dc8ea3ad40110b8cacc/src/core/SkBlurMask.cpp);
+for the smaller solid 10×10 mask it uses a discrete prefix of the
+three-box kernel and exact fixed-point horizontal/vertical rounding.
+The solid mask still unions its opaque original before shadow tinting.
+Both supported rectangles now need only one filtering pass.
+
+The optimization requires a uniform square-corner mask filling its
+pixel-aligned source and no nontranslation transform. In the first
+trial, trusting the allocation for offset/spread shadows also counted
+unpainted layout space as mask coverage. Those shapes now explicitly
+keep the established path until the painted mask is carried separately.
+The four wide comparisons retain their prior exact counts and maximum
+channel deltas. The focused wgpu regressions check all four small
+frames, the earlier offset mask measurements, and wide readback.

@@ -154,7 +154,7 @@ fn capture_original_wide_radius_box_shadows() {
 }
 
 #[test]
-fn small_coverage_mask_shadows_match_the_pinned_flutter_pixels() {
+fn all_small_shadow_styles_match_the_pinned_flutter_pixels() {
     let directory =
         std::env::var_os("INCULAR_NARROW_SHADOW_CAPTURE_DIR").map(std::path::PathBuf::from);
     const VIEW: Size = Size {
@@ -180,18 +180,20 @@ fn small_coverage_mask_shadows_match_the_pinned_flutter_pixels() {
         ("inner", BlurStyle::Inner, 20., 4.),
         ("normal", BlurStyle::Normal, 20., 4.),
     ] {
-        let reference: Option<&[u8]> = match style {
-            BlurStyle::Inner => Some(include_bytes!(
+        let reference: &[u8] = match style {
+            BlurStyle::Inner => include_bytes!(
                 "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/box-shadow-inner-50x50.rgba"
-            )),
-            BlurStyle::Outer => Some(include_bytes!(
+            ),
+            BlurStyle::Outer => include_bytes!(
                 "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/box-shadow-outer-50x50.rgba"
-            )),
-            _ => None,
+            ),
+            BlurStyle::Normal => include_bytes!(
+                "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/box-shadow-normal-50x50.rgba"
+            ),
+            BlurStyle::Solid => include_bytes!(
+                "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/box-shadow-solid-50x50.rgba"
+            ),
         };
-        if directory.is_none() && reference.is_none() {
-            continue;
-        }
         let shadow = BoxShadow {
             blur_style: style,
             ..BoxShadow::new(Color::BLACK, Offset::ZERO, blur, 0.)
@@ -224,7 +226,7 @@ fn small_coverage_mask_shadows_match_the_pinned_flutter_pixels() {
             )
             .unwrap();
         }
-        if let Some(reference) = reference {
+        {
             assert_eq!(pixels.rgba8.len(), reference.len());
             let mismatch = pixels
                 .rgba8

@@ -183,6 +183,64 @@ fn morphology(centre: vec2<f32>, axis: u32, dilate: bool) -> vec4<f32> {
   return value;
 }
 
+// Tail integral of a continuous three-box profile. The rectangle fast
+// mask quantizes each axial coverage before multiplying the two bytes.
+fn rect_mask_tail(value: f32) -> f32 {
+  let x = abs(value);
+  var tail = 0.;
+  if (x <= 0.5) {
+    tail = 0.5 - 0.75 * x + x * x * x / 3.;
+  } else if (x < 1.5) {
+    let edge = 1.5 - x;
+    tail = edge * edge * edge / 6.;
+  }
+  return select(tail, 1. - tail, value < 0.);
+}
+
+fn rect_mask_axis(pixel: f32, origin: f32, size: f32) -> u32 {
+  let profile_size = u32(params.direction.y);
+  let padding = f32(profile_size / 2u);
+  let extent = size + 2. * padding;
+  let local = floor(pixel - origin + padding);
+  if (local < 0. || local >= extent) {
+    return 0u;
+  }
+  let inner = extent - f32(profile_size) - f32((profile_size & 0xfffffffeu) - 1u);
+  let index = max(0., floor((abs(2. * local + 1. - extent) - inner) * 0.5));
+  if (index == 0.) {
+    return 255u;
+  }
+  let x = (padding - index - 0.5) / (2. * params.direction.x);
+  return 255u - u32(255. * rect_mask_tail(x));
+}
+
+fn rect_mask_prefix(index: u32) -> u32 {
+  return u32(params.weights[index / 4u][index % 4u]);
+}
+
+fn rect_discrete_mass(pixel: f32, origin: f32, size: f32) -> u32 {
+  let local = i32(floor(pixel - origin));
+  let r = i32(params.radius);
+  let n = 2 * r + 1;
+  let first = u32(clamp(r - local, 0, n));
+  let after = u32(clamp(r + i32(size) - local, 0, n));
+  return rect_mask_prefix(after) - rect_mask_prefix(first);
+}
+
+fn rect_mask_byte(numerator: u32) -> u32 {
+  // Rounded high word of a fixed-point product. Work in 16-bit parts
+  // because the WebGPU shader cannot depend on 64-bit integer support.
+  let a0 = numerator & 0xffffu;
+  let a1 = numerator >> 16u;
+  let b0 = u32(params.direction.x);
+  let b1 = u32(params.direction.y);
+  let low = a0 * b0;
+  let mid0 = a0 * b1;
+  let mid1 = a1 * b0;
+  let carry = ((low >> 16u) + (mid0 & 0xffffu) + (mid1 & 0xffffu) + 0x8000u) >> 16u;
+  return a1 * b1 + (mid0 >> 16u) + (mid1 >> 16u) + carry;
+}
+
 @fragment fn fs_main(input: Out) -> @location(0) vec4<f32> {
   if (params.mode == 10u || params.mode == 11u) {
     return morphology(
@@ -255,6 +313,21 @@ fn morphology(centre: vec2<f32>, axis: u32, dilate: bool) -> vec4<f32> {
       }
     }
     return sum / ((end.x - start.x) * (end.y - start.y));
+  }
+  if (params.mode == 12u || params.mode == 13u) {
+    let xy = input.position.xy;
+    var raw = 0u;
+    if (params.mode == 12u) {
+      let horizontal = rect_mask_axis(xy.x, params.source_origin.x, params.source_size.x);
+      let vertical = rect_mask_axis(xy.y, params.source_origin.y, params.source_size.y);
+      raw = (horizontal * vertical + 127u) / 255u;
+    } else {
+      let horizontal = rect_discrete_mass(xy.x, params.source_origin.x, params.source_size.x);
+      let vertical = rect_discrete_mass(xy.y, params.source_origin.y, params.source_size.y);
+      raw = rect_mask_byte(rect_mask_byte(255u * horizontal) * vertical);
+    }
+    let color = textureLoad(source, vec2<i32>(params.source_size * 0.5), 0);
+    return color * (f32(raw) / 255.);
   }
   if (params.mode == 9u) {
     let size = vec2<u32>(params.source_size);

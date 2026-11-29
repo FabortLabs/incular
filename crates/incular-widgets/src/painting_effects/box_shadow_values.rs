@@ -124,15 +124,26 @@ impl fmt::Display for BoxShadow {
 pub(super) fn styled_shadow(
     size: Size,
     shadow: &BoxShadow,
+    rectangular: bool,
     paint: impl FnOnce(&BoxShadow) -> DisplayList,
 ) -> Widget {
+    use incular_rendering::BlurProfile;
     let sigma = crate::utilities::banner_shadow_sigma(shadow.blur_radius);
     if sigma <= f32::EPSILON {
         // A zero-sigma Flutter blur does not install a mask filter.
         return CustomPaint::new(size, paint(shadow)).into();
     }
+    let profile = match shadow.blur_style {
+        BlurStyle::Inner | BlurStyle::Outer => BlurProfile::CoverageMask,
+        BlurStyle::Normal | BlurStyle::Solid if rectangular => BlurProfile::RectangleMask,
+        _ => BlurProfile::Gaussian,
+    };
     if shadow.blur_style == BlurStyle::Normal {
-        return Widget::blur(sigma, CustomPaint::new(size, paint(shadow)).into());
+        return Widget::shadow_mask_blur(
+            sigma,
+            profile,
+            CustomPaint::new(size, paint(shadow)).into(),
+        );
     }
     let opaque = BoxShadow {
         color: Color {
@@ -142,10 +153,7 @@ pub(super) fn styled_shadow(
         ..*shadow
     };
     let shape: Widget = CustomPaint::new(size, paint(&opaque)).into();
-    let blurred = match shadow.blur_style {
-        BlurStyle::Inner | BlurStyle::Outer => Widget::coverage_mask_blur(sigma, shape.clone()),
-        BlurStyle::Normal | BlurStyle::Solid => Widget::blur(sigma, shape.clone()),
-    };
+    let blurred = Widget::shadow_mask_blur(sigma, profile, shape.clone());
     let children = match shadow.blur_style {
         BlurStyle::Outer => [blurred, Widget::blend(BlendMode::DstOut, shape)],
         // The blur is the source for SrcIn. Its bounds cover the full blur
