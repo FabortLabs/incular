@@ -234,6 +234,7 @@ pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> Rend
             default_vertical_alignment,
             text_direction,
             text_baseline,
+            row_decoration_slots,
             ..
         } => RenderKind::Table {
             columns: *columns,
@@ -245,6 +246,7 @@ pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> Rend
             default_vertical_alignment: *default_vertical_alignment,
             text_direction: resolve_layout_direction(*text_direction, context),
             text_baseline: *text_baseline,
+            row_decoration_slots: row_decoration_slots.clone(),
         },
         WidgetKind::Stack {
             alignment,

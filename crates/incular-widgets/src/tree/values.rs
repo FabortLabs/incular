@@ -162,6 +162,8 @@ pub enum Key {
     #[doc(hidden)]
     GridCell(usize),
     #[doc(hidden)]
+    TableDecoration(usize),
+    #[doc(hidden)]
     SwitcherEntry(u64),
     #[doc(hidden)]
     VisibilityRetention(u8),
@@ -234,6 +236,10 @@ impl std::hash::Hash for Key {
             Key::GridCell(index) => {
                 state.write_usize(*index);
                 state.write_u8(0x43);
+            }
+            Key::TableDecoration(index) => {
+                state.write_usize(*index);
+                state.write_u8(0x54);
             }
             Key::Global(key) => {
                 state.write_u64(key.0);

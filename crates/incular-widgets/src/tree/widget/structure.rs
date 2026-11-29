@@ -397,6 +397,7 @@ impl std::fmt::Debug for WidgetKind {
                 text_baseline,
                 border,
                 explicit_row_keys,
+                row_decoration_slots,
                 children,
             } => f
                 .debug_struct("Table")
@@ -410,6 +411,7 @@ impl std::fmt::Debug for WidgetKind {
                 .field("text_baseline", text_baseline)
                 .field("border", border)
                 .field("explicit_row_keys", explicit_row_keys)
+                .field("row_decoration_slots", row_decoration_slots)
                 .field("children", children)
                 .finish(),
             Self::CustomLayout { delegate, children } => f
@@ -1138,6 +1140,7 @@ impl PartialEq for WidgetKind {
                     text_baseline: tba,
                     border: ba,
                     explicit_row_keys: row_a,
+                    row_decoration_slots: decor_a,
                     children: d,
                 },
                 Self::Table {
@@ -1151,6 +1154,7 @@ impl PartialEq for WidgetKind {
                     text_baseline: tbb,
                     border: bb,
                     explicit_row_keys: row_b,
+                    row_decoration_slots: decor_b,
                     children: h,
                 },
             ) => {
@@ -1164,6 +1168,7 @@ impl PartialEq for WidgetKind {
                     && tba == tbb
                     && ba == bb
                     && row_a == row_b
+                    && decor_a == decor_b
                     && d == h
             }
             (

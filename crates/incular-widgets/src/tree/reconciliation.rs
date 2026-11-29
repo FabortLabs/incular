@@ -1565,21 +1565,31 @@ impl WidgetTree {
                 WidgetKind::Table {
                     columns: before,
                     explicit_row_keys: old_keys,
+                    row_decoration_slots: old_slots,
                     ..
                 },
                 WidgetKind::Table {
                     columns: after,
                     explicit_row_keys: new_keys,
+                    row_decoration_slots: new_slots,
                     ..
                 },
-            ) if before != after || old_keys.is_some() || new_keys.is_some() => self
-                .reconcile_table_rows(
+            ) if before != after || old_keys.is_some() || new_keys.is_some() => {
+                let (old_decorations, old_cells) =
+                    previous.split_at(old_slots.as_ref().map_or(0, |slots| slots.len()));
+                let (new_decorations, new_cells) =
+                    desired.split_at(new_slots.as_ref().map_or(0, |slots| slots.len()));
+                let mut reconciled =
+                    self.reconcile_children(id, old_decorations, new_decorations, false)?;
+                reconciled.extend(self.reconcile_table_rows(
                     id,
-                    &previous,
+                    old_cells,
                     (*before, old_keys.as_deref().map(Vec::as_slice)),
-                    &desired,
+                    new_cells,
                     (*after, new_keys.as_deref().map(Vec::as_slice)),
-                )?,
+                )?);
+                reconciled
+            }
             _ => self.reconcile_children(id, &previous, &desired, true)?,
         };
         let missing_table_graft = matches!(
@@ -3404,6 +3414,7 @@ impl WidgetTree {
         if let WidgetKind::Table {
             columns,
             explicit_row_keys: Some(keys),
+            row_decoration_slots,
             children,
             ..
         } = widget.kind()
@@ -3419,7 +3430,10 @@ impl WidgetTree {
             }
             // Local cell keys are siblings only within a row. Global keys
             // still go through the tree-wide validation and graft registry.
-            for row in children.chunks((*columns).max(1)) {
+            let (decorations, cells) =
+                children.split_at(row_decoration_slots.as_ref().map_or(0, |slots| slots.len()));
+            self.check_keys_borrowed(parent, decorations.iter())?;
+            for row in cells.chunks((*columns).max(1)) {
                 self.check_keys_borrowed(parent, row.iter())?;
             }
             Ok(())

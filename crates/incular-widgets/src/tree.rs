@@ -875,6 +875,7 @@ pub enum RenderKind {
         default_vertical_alignment: incular_layout::TableCellVerticalAlignment,
         text_direction: TextDirection,
         text_baseline: Option<incular_text::TextBaseline>,
+        row_decoration_slots: Option<Rc<Vec<usize>>>,
     },
     Stack {
         stack: incular_layout::Stack,

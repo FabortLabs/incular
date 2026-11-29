@@ -1027,6 +1027,7 @@ pub(crate) enum WidgetKind {
         default_vertical_alignment: incular_layout::TableCellVerticalAlignment,
         text_direction: Option<TextDirection>,
         text_baseline: Option<incular_text::TextBaseline>,
+        row_decoration_slots: Option<Rc<Vec<usize>>>,
         explicit_row_keys: Option<Rc<Vec<Option<incular_core::KeyHandle>>>>,
         children: Vec<Widget>,
     },

@@ -144,6 +144,7 @@ impl WidgetTree {
                 default_column_width,
                 default_vertical_alignment,
                 text_direction,
+                row_decoration_slots,
                 ..
             } => {
                 let config = incular_layout::Table {
@@ -155,7 +156,8 @@ impl WidgetTree {
                     default_vertical_alignment: *default_vertical_alignment,
                     text_direction: *text_direction,
                 };
-                self.dry_table_intrinsic_extent(&node.children, &config, axis, kind, cross)
+                let count = row_decoration_slots.as_ref().map_or(0, |slots| slots.len());
+                self.dry_table_intrinsic_extent(&node.children[count..], &config, axis, kind, cross)
             }
             RenderKind::Text { .. } => match axis {
                 Axis::Horizontal => self.dry_paragraph_intrinsic_width(node, kind),

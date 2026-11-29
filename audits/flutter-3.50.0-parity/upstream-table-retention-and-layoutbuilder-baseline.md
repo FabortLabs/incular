@@ -138,3 +138,22 @@ have their own reconciliation scopes; otherwise their measured
 geometry is unchanged relative to the flat constructor. The
 flat constructor still supports a ragged tail. Nine runtime and
 30 adjacent retained table, semantics and global-key cases passed.
+
+## Row decoration retention and paint order
+
+Pinned `widgets/table_test.dart:109` passed. The native decorated table
+can reparent through another Center without replacing its table render
+object or losing its row background. The authored pinned
+`table_row_decoration_ownership_test.dart` and native replay also agree
+on the exact colored rectangles behind the two rows, actual cell paint
+on top, their new positions after reordering and reparenting, and no
+stale red background once that decoration is removed.
+
+A row uses the existing box decoration painter. Its background is
+measured from the real table width and row height, but never participates
+as a cell in the table's intrinsic widths, height, focus, pointer hit
+testing or semantic row/cell counts. The native control compares the same
+plain and decorated semantic table and sends a real tap to the cell.
+Nine runtime and 25 adjacent retained row, semantics and border tests
+passed. The exact fixture checks solid fills, not every BoxDecoration
+option or the separate ShapeDecoration type.

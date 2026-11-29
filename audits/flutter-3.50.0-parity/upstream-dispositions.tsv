@@ -5145,3 +5145,4 @@ packages/flutter/test/widgets/table_test.dart	854	Do not crash if a child that h
 packages/flutter/test/widgets/table_test.dart	490	Table widget - moving test	paired-match	upstream-table-retention-and-layoutbuilder-baseline.md#keyed-row-moves-and-cell-ownership
 packages/flutter/test/widgets/table_test.dart	538	Table widget - keyed rows	paired-match	upstream-table-retention-and-layoutbuilder-baseline.md#keyed-row-moves-and-cell-ownership
 packages/flutter/test/widgets/table_test.dart	596	Table widget - global key reparenting	paired-match	upstream-table-retention-and-layoutbuilder-baseline.md#keyed-row-moves-and-cell-ownership
+packages/flutter/test/widgets/table_test.dart	109	Table widget can be detached and re-attached	paired-match	upstream-table-retention-and-layoutbuilder-baseline.md#row-decoration-retention-and-paint-order

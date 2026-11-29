@@ -44,6 +44,7 @@ impl WidgetTree {
             columns,
             text_direction,
             row_spacing,
+            ref row_decoration_slots,
             ..
         } = *render.object.kind()
         else {
@@ -57,9 +58,11 @@ impl WidgetTree {
                 .scrollable_viewport_chain(table)
                 .into_iter()
                 .any(|(_, _, _, _, physics)| physics.allows_implicit_scrolling());
+        let decorations = row_decoration_slots.as_ref().map_or(0, |slots| slots.len());
+        let cell_elements = &entry.children[decorations..];
         let mut slots = FastHashMap::default();
-        let mut cells = Vec::with_capacity(entry.children.len());
-        for &id in &entry.children {
+        let mut cells = Vec::with_capacity(cell_elements.len());
+        for &id in cell_elements {
             let node = self.element_live(id, "table cell stays mounted");
             let render = self.render_live(node.render, "table cell render stays mounted");
             slots.insert(id, cells.len());

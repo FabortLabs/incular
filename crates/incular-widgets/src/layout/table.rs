@@ -19,6 +19,8 @@ use crate::{TableBorder, TextDirection, Widget, WidgetKind, macros::widget_from_
 pub struct TableRow {
     #[builder(default, setter(strip_option, into))]
     key: Option<KeyHandle>,
+    #[builder(default, setter(strip_option))]
+    decoration: Option<crate::BoxDecoration>,
     #[builder(default, setter(into))]
     children: Vec<Widget>,
 }
@@ -28,6 +30,7 @@ impl TableRow {
     pub fn new(children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
         Self {
             key: None,
+            decoration: None,
             children: children.into_iter().map(Into::into).collect(),
         }
     }
@@ -37,6 +40,13 @@ impl TableRow {
     #[must_use]
     pub fn with_key(mut self, key: impl LocalKey) -> Self {
         self.key = Some(KeyHandle::new(key));
+        self
+    }
+
+    /// Paints a box decoration beneath all cells of this row.
+    #[must_use]
+    pub fn decoration(mut self, decoration: crate::BoxDecoration) -> Self {
+        self.decoration = Some(decoration);
         self
     }
 
@@ -98,6 +108,8 @@ pub struct Table {
     border: Option<Rc<TableBorder>>,
     #[builder(default, setter(skip))]
     explicit_row_keys: Option<Rc<Vec<Option<KeyHandle>>>>,
+    #[builder(default, setter(skip))]
+    row_decoration_slots: Option<Rc<Vec<usize>>>,
     #[builder(default, setter(into))]
     children: Vec<Widget>,
 }
@@ -131,12 +143,27 @@ impl Table {
         rows: impl IntoIterator<Item = TableRow>,
     ) -> Result<Self, TableRowLengthError> {
         let mut rows = rows.into_iter();
-        let Some(TableRow { key, mut children }) = rows.next() else {
+        let Some(TableRow {
+            key,
+            decoration,
+            mut children,
+        }) = rows.next()
+        else {
             return Ok(Self::default());
         };
         let columns = children.len();
         let mut row_keys = vec![key];
-        for (index, TableRow { key, children: row }) in rows.enumerate() {
+        let mut row_decorations = Vec::new();
+        row_decorations.extend(decoration.map(|decoration| (0, decoration)));
+        for (
+            index,
+            TableRow {
+                key,
+                decoration,
+                children: row,
+            },
+        ) in rows.enumerate()
+        {
             if row.len() != columns {
                 return Err(TableRowLengthError {
                     row: index + 1,
@@ -145,14 +172,38 @@ impl Table {
                 });
             }
             row_keys.push(key);
+            row_decorations.extend(decoration.map(|decoration| (index + 1, decoration)));
             children.extend(row);
         }
         if columns == 0 {
             return Ok(Self::default());
         }
+        let row_decoration_slots = if row_decorations.is_empty() {
+            None
+        } else {
+            // A visual-only sibling uses the existing retained box painter,
+            // including image loading, shadows and directional decoration.
+            // Layout positions it from measured rows; putting it first makes
+            // all decorations paint behind the cells rather than interleaving.
+            let mut slots = Vec::with_capacity(row_decorations.len());
+            let mut painted = Vec::with_capacity(row_decorations.len() + children.len());
+            for (row, decoration) in row_decorations {
+                slots.push(row);
+                let background =
+                    crate::DecoratedBox::new(crate::SizedBox::shrink()).decoration(decoration);
+                let visual = crate::ExcludeSemantics::new(crate::IgnorePointer::new(background));
+                painted.push(
+                    Widget::from(visual).with_key(crate::internal::Key::TableDecoration(row)),
+                );
+            }
+            painted.append(&mut children);
+            children = painted;
+            Some(Rc::new(slots))
+        };
         Ok(Self {
             columns,
             explicit_row_keys: Some(Rc::new(row_keys)),
+            row_decoration_slots,
             children,
             ..Self::default()
         })
@@ -220,5 +271,6 @@ widget_from_kind!(Table => Table {
     text_baseline,
     border,
     explicit_row_keys,
+    row_decoration_slots,
     children
 });

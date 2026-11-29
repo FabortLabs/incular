@@ -362,8 +362,13 @@ impl WidgetTree {
                 default_vertical_alignment,
                 text_direction,
                 text_baseline,
+                ref row_decoration_slots,
                 ..
             } => {
+                let slots = row_decoration_slots
+                    .as_deref()
+                    .map_or(&[][..], Vec::as_slice);
+                let (decorations, children) = children.split_at(slots.len());
                 let config = incular_layout::Table {
                     columns,
                     column_spacing,
@@ -519,14 +524,38 @@ impl WidgetTree {
                     // move a row divider.
                     self.mark_render_dirty(id, DirtyFlags::PAINT, false);
                 }
-                (
-                    result.size,
-                    result
-                        .children
-                        .into_iter()
-                        .map(|cell| cell.offset)
-                        .collect(),
-                )
+                let mut decoration_offsets = Vec::with_capacity(decorations.len());
+                if !decorations.is_empty() {
+                    let mut next = slots
+                        .iter()
+                        .copied()
+                        .zip(decorations.iter().copied())
+                        .peekable();
+                    let mut y = 0.;
+                    for (row, cells) in cells.chunks(columns_count).enumerate() {
+                        let height = incular_layout::table_row_metrics(
+                            cells.iter().copied(),
+                            default_vertical_alignment,
+                        )
+                        .0;
+                        if next.peek().is_some_and(|(slot, _)| *slot == row) {
+                            let (_, decoration) = next.next().expect("row decoration slot");
+                            // Unlike the table border, each row background
+                            // is constrained to the actual table box width.
+                            self.layout_render(
+                                decoration,
+                                Constraints::tight(Size::new(result.size.width, height)),
+                            )?;
+                            decoration_offsets.push(Offset::new(0., y));
+                        }
+                        y += height + row_spacing.max(0.);
+                    }
+                }
+                let offsets = decoration_offsets
+                    .into_iter()
+                    .chain(result.children.into_iter().map(|cell| cell.offset))
+                    .collect();
+                (result.size, offsets)
             }
             RenderKind::Stack { .. } | RenderKind::IndexedStack { .. } => {
                 // Both stacks lay out every child. Plain Stack reports the
