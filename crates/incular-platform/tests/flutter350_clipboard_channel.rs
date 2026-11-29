@@ -83,3 +83,16 @@ fn clipboard_backend_conversion_preserves_the_structured_host_error() {
         ClipboardError::Backend(message) if message.contains("did not contain text")
     ));
 }
+
+#[test]
+fn utf16_clipboard_requests_escape_unpaired_code_units_and_json_syntax() {
+    let request = Clipboard::set_data_utf16_request(&[0xde00, b'"' as u16, 10]).unwrap();
+    assert_eq!(
+        request,
+        br#"{"method":"Clipboard.setData","args":{"text":"\ude00\u0022\u000a"}}"#
+    );
+    assert_eq!(
+        Clipboard::set_data_utf16_request(&[0xd83d, 0xde00]).unwrap(),
+        Clipboard::set_data_request("😀").unwrap()
+    );
+}

@@ -233,7 +233,7 @@ impl Runtime {
         if !self.text_field_copy_allowed(field, &controller) {
             return false;
         }
-        self.write_editor_clipboard(field, EditorClipboardOperation::Copy, controller.selected_text());
+        self.copy_editor_clipboard(field, &controller);
         if cause == SelectionChangedCause::Toolbar {
             self.tree.text_field_bring_position_into_view(
                 field,
@@ -408,13 +408,38 @@ impl Runtime {
         true
     }
 
+    fn copy_editor_clipboard(&mut self, field: ElementId, controller: &TextEditingController) {
+        if controller.projected_flutter_selection().is_some() {
+            let written = self
+                .clipboard
+                .write_text_utf16(&controller.selected_text_utf16());
+            self.finish_editor_clipboard_write(field, EditorClipboardOperation::Copy, written);
+        } else {
+            self.write_editor_clipboard(
+                field,
+                EditorClipboardOperation::Copy,
+                controller.selected_text(),
+            );
+        }
+    }
+
     pub(super) fn write_editor_clipboard(
         &mut self,
         field: ElementId,
         operation: EditorClipboardOperation,
         text: String,
     ) {
-        let write = self.clipboard.write(DataTransfer::plain_text(text)).and_then(|report| {
+        let written = self.clipboard.write(DataTransfer::plain_text(text));
+        self.finish_editor_clipboard_write(field, operation, written);
+    }
+
+    fn finish_editor_clipboard_write(
+        &mut self,
+        field: ElementId,
+        operation: EditorClipboardOperation,
+        written: Result<incular_platform::ClipboardWriteReport, ClipboardError>,
+    ) {
+        let write = written.and_then(|report| {
             if report.written.contains(&TransferFormat::PlainText) {
                 Ok(())
             } else {
@@ -704,7 +729,7 @@ impl Runtime {
                 if !self.text_field_copy_allowed(field, controller) {
                     return false;
                 }
-                self.write_editor_clipboard(field, EditorClipboardOperation::Copy, controller.selected_text());
+                self.copy_editor_clipboard(field, controller);
                 true
             }
             Cut => {

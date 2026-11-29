@@ -1576,3 +1576,125 @@ fn a_user_keyboard_edit_renders_a_partial_family_emoji_with_selection_handles() 
     assert!(handles.start.anchor.y.is_finite() && end.anchor.y.is_finite());
     assert!(builder_used.borrow().iter().any(|value| *value == handles));
 }
+
+#[test]
+fn copying_utf16_subranges_does_not_include_unselected_surrogate_halves() {
+    use incular_core::{Code, InputEvent, KeyboardEvent, KeyboardKey, Modifiers};
+    use incular_platform::{
+        Clipboard, ClipboardCapabilities, ClipboardError, ClipboardWriteReport, DataTransfer,
+        FlutterClipboardCodec, MemoryClipboard, TransferReadRequest,
+    };
+    use std::{cell::RefCell, rc::Rc};
+
+    #[derive(Default)]
+    struct Utf16Clipboard {
+        fallback: MemoryClipboard,
+        payloads: Rc<RefCell<Vec<Vec<u8>>>>,
+    }
+
+    impl Clipboard for Utf16Clipboard {
+        fn capabilities(&self) -> ClipboardCapabilities {
+            self.fallback.capabilities()
+        }
+
+        fn read(&mut self, request: TransferReadRequest) -> Result<DataTransfer, ClipboardError> {
+            self.fallback.read(request)
+        }
+
+        fn write(
+            &mut self,
+            transfer: DataTransfer,
+        ) -> Result<ClipboardWriteReport, ClipboardError> {
+            self.fallback.write(transfer)
+        }
+
+        fn write_text_utf16(
+            &mut self,
+            units: &[u16],
+        ) -> Result<ClipboardWriteReport, ClipboardError> {
+            self.payloads
+                .borrow_mut()
+                .push(FlutterClipboardCodec::set_data_utf16_request(units)?);
+            self.fallback.write_text_utf16(units)
+        }
+    }
+    use incular_text::SelectionChangedCause;
+
+    const TEXT: &str = "a😀b";
+    let text = TextEditingController::with_text(TEXT);
+    let focus = FocusNode::new();
+    let mut runtime = Runtime::new(field(&text, &focus, true).into()).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Linux);
+    let clipboard = Utf16Clipboard::default();
+    let payloads = clipboard.payloads.clone();
+    runtime.set_clipboard(Box::new(clipboard));
+    frame(&mut runtime);
+    let client = attached(&mut runtime);
+    let target = runtime.focused_element().unwrap();
+
+    let cases = [
+        (2, 4, "\u{fffd}b", Some(r"\ude00\u0062")),
+        (4, 2, "\u{fffd}b", Some(r"\ude00\u0062")),
+        (0, 2, "a\u{fffd}", Some(r"\u0061\ud83d")),
+        (2, 0, "a\u{fffd}", Some(r"\u0061\ud83d")),
+        (1, 3, "😀", None),
+        (3, 1, "😀", None),
+        (0, 1, "a", None),
+    ];
+    for (base, extent, expected, escaped) in cases {
+        let packet = update(
+            json!(client.get()),
+            json!({
+                "text": TEXT, "selectionBase": base, "selectionExtent": extent,
+            }),
+        );
+        assert_eq!(
+            runtime
+                .handle_flutter_text_input_editing_call(&packet)
+                .unwrap(),
+            Some(true)
+        );
+        frame(&mut runtime);
+
+        for shortcut in [true, false] {
+            runtime.set_clipboard_text("not copied");
+            if shortcut {
+                let letter = KeyboardKey::Character("c".into());
+                let mut down = KeyboardEvent::key_down(letter.clone(), Code::KeyC);
+                let mut up = KeyboardEvent::key_up(letter, Code::KeyC);
+                down.modifiers = Modifiers::CONTROL;
+                up.modifiers = Modifiers::CONTROL;
+                for event in [down, up] {
+                    let _ = runtime.handle_input(InputEvent::Key(event));
+                }
+            } else {
+                assert!(runtime.copy_text_selection(target, SelectionChangedCause::Toolbar));
+            }
+            frame(&mut runtime);
+            let actual = runtime
+                .read_clipboard(TransferReadRequest::all())
+                .unwrap()
+                .plain_text_value()
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                actual.as_ref(),
+                expected,
+                "selection {base}→{extent}; shortcut {shortcut}"
+            );
+            let raw = payloads.take();
+            if let Some(escaped) = escaped {
+                let request = format!(
+                    "{{\"method\":\"Clipboard.setData\",\"args\":{{\"text\":\"{escaped}\"}}}}"
+                );
+                assert_eq!(raw, [request.into_bytes()]);
+            } else {
+                assert!(raw.is_empty(), "ordinary copy stays on the UTF-8 transport");
+            }
+            assert_eq!(text.text(), TEXT);
+            let raw = text.flutter_selection();
+            assert_eq!((raw.base_offset, raw.extent_offset), (base, extent));
+            assert!(focus.has_primary_focus());
+        }
+    }
+}

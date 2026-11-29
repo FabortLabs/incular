@@ -1,5 +1,7 @@
 //! JSON methods for Flutter-compatible clipboard host adapters.
 
+use std::fmt::Write as _;
+
 use serde_json::{Value, json};
 
 use crate::message_codecs::{JsonMethodCodec, JsonMethodCodecError, MethodCall};
@@ -54,6 +56,24 @@ impl FlutterClipboardCodec {
 
     pub fn set_data_request(text: &str) -> Result<Vec<u8>, ClipboardChannelError> {
         request("Clipboard.setData", json!({ "text": text }))
+    }
+
+    /// Sends the selected code units to a Flutter JSON clipboard host
+    /// without replacing unpaired surrogates. Compatible UTF-16 hosts
+    /// decode the escaped units; Rust's ordinary JSON `String` cannot
+    /// represent them.
+    pub fn set_data_utf16_request(text: &[u16]) -> Result<Vec<u8>, ClipboardChannelError> {
+        if let Ok(text) = String::from_utf16(text) {
+            return Self::set_data_request(&text);
+        }
+        let mut encoded = String::from("{\"method\":\"Clipboard.setData\",\"args\":{\"text\":\"");
+        // Escape every unit in this exceptional path, including quotes
+        // and controls, so a source code unit is never JSON syntax.
+        for unit in text {
+            write!(&mut encoded, "\\u{unit:04x}").expect("writing into a String cannot fail");
+        }
+        encoded.push_str("\"}}");
+        Ok(encoded.into_bytes())
     }
 
     pub fn has_strings_request() -> Result<Vec<u8>, ClipboardChannelError> {

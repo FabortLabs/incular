@@ -636,6 +636,13 @@ pub trait Clipboard {
 
     fn write(&mut self, transfer: DataTransfer) -> Result<ClipboardWriteReport, ClipboardError>;
 
+    /// Writes a plain-text selection with exact UTF-16 boundaries. Hosts
+    /// able to transport lone surrogates may override this; UTF-8 hosts
+    /// replace only the unpaired units, never expanding the selection.
+    fn write_text_utf16(&mut self, text: &[u16]) -> Result<ClipboardWriteReport, ClipboardError> {
+        self.write(DataTransfer::plain_text(String::from_utf16_lossy(text)))
+    }
+
     /// Starts a fresh plain-text read for a user-initiated Paste action on
     /// hosts whose system clipboard is asynchronous. Return false to let
     /// the caller use the synchronous read instead. A host taking this

@@ -127,3 +127,26 @@ retained controller replacement instead of the Flutter test subclass.
 Real Android Delete down/up does not crash, lose focus, or delete from
 the wrong location; an ordinary Delete after setting a caret still
 edits. Forty-one focused native editing tests passed.
+
+## Copying a selection that divides a surrogate pair
+
+The pinned authored `editor_partial_utf16_copy_test.dart` measures
+the actual platform-channel clipboard call. In `a😀b`, the raw
+selection 2→4 and its reverse copy UTF-16 units `de00 0062`;
+0→2 and its reverse copy `0061 d83d`. Whole-scalar and plain
+ASCII controls are unchanged. Both Ctrl+C and toolbar Copy preserve
+the text, exact selection and focus.
+
+Before the fix Incular copied `😀b` for 2→4, including an unselected
+half of the character. The controller now returns the selected raw
+units, and a UTF-16 clipboard host can send them with
+`FlutterClipboardCodec::set_data_utf16_request`. The Rust fixture
+verifies the exact JSON output and a pinned Flutter codec control
+decodes those same escape sequences back to the original code units.
+Plain UTF-8 hosts replace only the unpaired unit with U+FFFD;
+they cannot transport an invalid Unicode string. Ordinary selections
+continue to use the existing UTF-8 path.
+
+All 37 focused native tests and both pinned authored tests passed.
+No original registration was credited, and Cut and Paste behavior
+were not changed.

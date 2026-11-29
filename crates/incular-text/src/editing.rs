@@ -1466,6 +1466,28 @@ impl TextEditingController {
         self.with_value(|value| value.text[value.selection.range().as_range()].to_owned())
     }
 
+    /// The exact selected UTF-16 code units. A Flutter selection endpoint
+    /// may divide a surrogate pair, so the result need not be a valid
+    /// Unicode string. Use `selected_text` for the native byte projection.
+    #[must_use]
+    pub fn selected_text_utf16(&self) -> Vec<u16> {
+        self.changes.track();
+        let state = self.inner.borrow();
+        let value = &state.value;
+        let range = value.selection.range();
+        let units = value.text[range.as_range()].encode_utf16();
+        match state.flutter_selection_projection {
+            Some(FlutterSelectionProjection::Range { base, extent }) => {
+                let prefix = value.text[..range.start].encode_utf16().count();
+                units
+                    .skip(base.min(extent) - prefix)
+                    .take(base.abs_diff(extent))
+                    .collect()
+            }
+            _ => units.collect(),
+        }
+    }
+
     /// Sets transient IME preedit text without changing committed content.
     pub fn set_preedit(&self, text: impl Into<String>, selection: Option<TextRange>) {
         incular_core::reactivity::assert_mutation_allowed();
