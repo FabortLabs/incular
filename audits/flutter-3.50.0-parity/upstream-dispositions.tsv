@@ -5928,3 +5928,4 @@ packages/flutter/test/painting/image_provider_network_image_test.dart	217	Notifi
 packages/flutter/test/painting/image_provider_network_image_test.dart	257	NetworkImage is evicted from cache on SocketException	paired-match	upstream-network-image.md
 packages/flutter/test/painting/image_provider_network_image_test.dart	291	Network image with same arguments uses cache	paired-match	upstream-network-image.md
 packages/flutter/test/painting/image_provider_network_image_test.dart	336	Network image sets tag	paired-match	upstream-network-image.md
+packages/flutter/test/widgets/editable_text_cursor_test.dart	1135	password briefly does not show last character when disabled by system	partial-match	upstream-editable-system-password-masking.md

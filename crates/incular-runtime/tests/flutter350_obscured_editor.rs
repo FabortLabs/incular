@@ -278,3 +278,82 @@ fn touching_the_middle_utf16_bullet_preserves_the_caret_but_edits_whole_scalars(
     assert_eq!(selection(), 6);
     assert!(controller.interior_flutter_caret().is_none());
 }
+
+#[test]
+fn a_platform_password_edit_remains_masked_through_each_caret_tick() {
+    use std::time::Duration;
+
+    use incular_core::time::Instant;
+    use incular_platform::{PlatformEvent, TextInputState};
+    use incular_rendering::PaintCommand;
+    use incular_widgets::FocusNode;
+
+    let bounds = Constraints::tight(Size::new(240., 50.));
+    for platform in [TextShortcutPlatform::Ios, TextShortcutPlatform::Android] {
+        let create = |obscuring| {
+            let controller = TextEditingController::new();
+            let focus = FocusNode::new();
+            let widget = EditableText::new(controller.clone())
+                .focus_node(focus.clone())
+                .text_direction(TextDirection::Ltr)
+                .obscure_text(obscuring);
+            let mut runtime = Runtime::new(widget.into()).unwrap();
+            runtime.set_text_shortcut_platform(platform);
+            focus.request_focus();
+            (runtime, controller, focus)
+        };
+        let (mut native, controller, focus) = create(true);
+        let (mut plain, _, _) = create(false);
+        let start = Instant::now();
+        let glyphs = |runtime: &mut Runtime, now| {
+            runtime
+                .run_frame_at(bounds, now)
+                .unwrap()
+                .0
+                .commands()
+                .iter()
+                .filter_map(|command| match command {
+                    PaintCommand::GlyphRun { run, .. } => {
+                        Some(run.glyphs.iter().map(|glyph| glyph.id))
+                    }
+                    _ => None,
+                })
+                .flatten()
+                .collect::<Vec<_>>()
+        };
+        let set = |runtime: &mut Runtime, text: &str| {
+            let _ =
+                runtime.handle_platform_event(PlatformEvent::TextEditingState(TextInputState {
+                    text: text.into(),
+                    selection_start: text.len(),
+                    selection_end: text.len(),
+                    composing: None,
+                }));
+        };
+        assert!(glyphs(&mut native, start).is_empty());
+        assert!(glyphs(&mut plain, start).is_empty());
+        let target = native.focused_element().unwrap();
+        set(&mut plain, "A");
+        let plain_glyph = glyphs(&mut plain, start);
+        assert_eq!(plain_glyph.len(), 1);
+
+        set(&mut native, "AA");
+        let first = glyphs(&mut native, start);
+        assert_eq!(first.len(), 2);
+        let bullet = first[0];
+        assert_eq!(first, [bullet; 2]);
+        assert_ne!(bullet, plain_glyph[0]);
+        set(&mut native, "AAA");
+        for tick in [0, 500, 1000, 1500, 2000] {
+            assert_eq!(
+                glyphs(&mut native, start + Duration::from_millis(tick)),
+                [bullet; 3],
+                "{platform:?} @ {tick}ms"
+            );
+            assert_eq!(native.focused_element(), Some(target));
+            assert!(focus.has_primary_focus());
+            assert_eq!(controller.text(), "AAA");
+            assert_eq!(controller.selection(), TextSelection::collapsed(3));
+        }
+    }
+}
