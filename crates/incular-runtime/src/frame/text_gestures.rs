@@ -2117,6 +2117,9 @@ impl Runtime {
     }
 
     pub(super) fn hide_text_field_toolbar_only(&mut self, field: ElementId) {
+        if self.editable_toolbar_scroll.is_some_and(|scroll| scroll.field == field) {
+            self.editable_toolbar_scroll = None;
+        }
         if let Some(menu) = self.tree.text_field_toolbar_state(field) {
             // toggleToolbar(false) and hideToolbar(false) leave the handles.
             self.frame_requested |= menu.hide();
@@ -2801,6 +2804,15 @@ impl Runtime {
             self.text_field_context_menu_items(field, clipboard_presence),
         );
         self.frame_requested |= shown;
+        if shown
+            && matches!(
+                self.text_shortcut_platform,
+                TextShortcutPlatform::Android | TextShortcutPlatform::Ios
+            )
+            && let Some(offset) = self.tree.text_field_scroll_offset(field)
+        {
+            self.editable_toolbar_scroll = Some(EditableToolbarScroll { field, offset });
+        }
         if query && let Some(presentation) = menu.editable_presentation() {
             let dispatcher = self.dispatcher();
             self.clipboard
@@ -2998,7 +3010,44 @@ pub(crate) struct EditableToolbarRestore {
     after_drag: bool,
 }
 
+/// Last painted viewport offset while a mobile toolbar is open. A
+/// controller jump has no pointer drag for the runtime to observe.
+#[derive(Clone, Copy)]
+pub(crate) struct EditableToolbarScroll {
+    field: ElementId,
+    offset: Offset,
+}
+
 impl Runtime {
+    pub(super) fn sync_editable_toolbar_viewport(&mut self) -> bool {
+        let Some(previous) = self.editable_toolbar_scroll else {
+            return false;
+        };
+        let field = previous.field;
+        let current = self
+            .tree
+            .text_field_toolbar_state(field)
+            .filter(|menu| menu.is_showing())
+            .and_then(|_| self.tree.text_field_scroll_offset(field))
+            .filter(|_| {
+                self.focused == Some(field)
+                    && matches!(
+                        self.text_shortcut_platform,
+                        TextShortcutPlatform::Android | TextShortcutPlatform::Ios
+                    )
+            });
+        self.editable_toolbar_scroll = current.map(|offset| EditableToolbarScroll { field, offset });
+        if current.is_none_or(|current| current == previous.offset)
+            || self.tree.editable_toolbar_selection_is_visible(field)
+        {
+            return false;
+        }
+        // A later controller jump back does not reopen this menu; the
+        // touch-drag restoration path owns its separate gesture lease.
+        self.hide_text_field_toolbar_only(field);
+        true
+    }
+
     pub(super) fn begin_editable_scroll_drag(
         &mut self,
         field: ElementId,

@@ -391,6 +391,7 @@ pub struct Runtime {
     pub(crate) text_handle_drag: Option<text_gestures::TextHandleDrag>,
     editable_scroll_drag: Option<text_gestures::EditableScrollDrag>,
     editable_toolbar_restore: Option<text_gestures::EditableToolbarRestore>,
+    editable_toolbar_scroll: Option<text_gestures::EditableToolbarScroll>,
     /// Modifier keys held, from the latest key event (`HardwareKeyboard`).
     pub(crate) keyboard_modifiers: incular_core::Modifiers,
     hardware_keyboard: incular_core::HardwareKeyboardState,
@@ -727,6 +728,7 @@ impl Runtime {
             text_handle_drag: None,
             editable_scroll_drag: None,
             editable_toolbar_restore: None,
+            editable_toolbar_scroll: None,
             keyboard_modifiers: incular_core::Modifiers::empty(),
             hardware_keyboard: incular_core::HardwareKeyboardState::default(),
             hardware_key_handlers: incular_core::HardwareKeyHandlers::default(),
@@ -6518,6 +6520,10 @@ impl Runtime {
                 updated += 1;
             }
         }
+        // A controller jump is already reflected in the laid-out editor's
+        // scroll offset. Invalidate its portal before draining builders so
+        // stale toolbar paint cannot flash in the first scrolled frame.
+        let editor_toolbar_hidden_before_layout = self.sync_editable_toolbar_viewport();
         loop {
             while let Some((root, node)) = { self.reactive.borrow_mut().take_node() } {
                 if let Some(node) = node.upgrade() {
@@ -6632,6 +6638,8 @@ impl Runtime {
         } else {
             None
         };
+        let editor_toolbar_hidden = self.sync_editable_toolbar_viewport()
+            | editor_toolbar_hidden_before_layout;
         let floating_caret_live = self.sample_floating_caret(now);
         let selection_handles_live = self.sync_text_selection_handles(now)
             | self.sync_selectable_region_handles(now);
@@ -6683,6 +6691,7 @@ impl Runtime {
             || self.selection_edge_scroll.is_some()
             || platform_view_semantics_dirty
             || editor_toolbar_restored
+            || editor_toolbar_hidden
             || caret_revealed
             || gesture_timers_live
             || tooltip_timers_live
