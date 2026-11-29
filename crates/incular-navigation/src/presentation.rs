@@ -1,6 +1,10 @@
 use incular_core::reactivity::DependencySource;
 use incular_core::time::Instant;
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell,
+    rc::{Rc, Weak},
+    time::Duration,
+};
 
 use incular_core::Color;
 use incular_widgets::internal::{OpacityController, RouteHeroes, TranslationController};
@@ -692,6 +696,48 @@ impl OverlayEntryId {
     }
 }
 
+type OverlayEntries = RefCell<Vec<OverlayEntry>>;
+
+struct OverlayEntryIdentity {
+    id: OverlayEntryId,
+    owner: RefCell<Weak<OverlayEntries>>,
+}
+
+impl OverlayEntryIdentity {
+    fn new() -> Rc<Self> {
+        Rc::new(Self {
+            id: OverlayEntryId::next(),
+            owner: RefCell::default(),
+        })
+    }
+
+    fn claim(&self, target: &Rc<OverlayEntries>) -> Result<(), OverlayInsertError> {
+        let mut owner = self.owner.borrow_mut();
+        if let Some(current) = owner.upgrade() {
+            return Err(if Rc::ptr_eq(&current, target) {
+                OverlayInsertError::AlreadyInTarget
+            } else {
+                OverlayInsertError::AlreadyInDifferentOverlay
+            });
+        }
+        *owner = Rc::downgrade(target);
+        Ok(())
+    }
+
+    fn release(&self) {
+        *self.owner.borrow_mut() = Weak::new();
+    }
+}
+
+/// Why an overlay rejected insertion of an already attached entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum OverlayInsertError {
+    #[error("The specified entry is already present in the target Overlay.")]
+    AlreadyInTarget,
+    #[error("The specified entry is already present in a different Overlay.")]
+    AlreadyInDifferentOverlay,
+}
+
 /// An entry in painter-ordered overlay state.
 #[derive(Clone, TypedBuilder)]
 pub struct OverlayEntry {
@@ -699,8 +745,8 @@ pub struct OverlayEntry {
     pub child: Widget,
     #[builder(default, setter(strip_option))]
     pub barrier: Option<ModalBarrier>,
-    #[builder(default = OverlayEntryId::next(), setter(skip))]
-    id: OverlayEntryId,
+    #[builder(default = OverlayEntryIdentity::new(), setter(skip))]
+    identity: Rc<OverlayEntryIdentity>,
 }
 impl OverlayEntry {
     #[must_use]
@@ -708,7 +754,7 @@ impl OverlayEntry {
         Self {
             child: child.into(),
             barrier: None,
-            id: OverlayEntryId::next(),
+            identity: OverlayEntryIdentity::new(),
         }
     }
 
@@ -716,7 +762,7 @@ impl OverlayEntry {
     /// insertion.
     #[must_use]
     pub fn id(&self) -> OverlayEntryId {
-        self.id
+        self.identity.id
     }
     #[must_use]
     pub fn modal(mut self, barrier: ModalBarrier) -> Self {
@@ -797,7 +843,7 @@ impl BottomSheet {
 /// its overlay for a rebuild).
 #[derive(Clone, Default)]
 pub struct Overlay {
-    entries: Rc<RefCell<Vec<OverlayEntry>>>,
+    entries: Rc<OverlayEntries>,
     changes: DependencySource,
 }
 impl Overlay {
@@ -806,55 +852,89 @@ impl Overlay {
         Self::default()
     }
     /// Appends `entry` on top and returns its identity.
+    ///
+    /// Panics when the entry is already owned. Use [Self::try_insert] to
+    /// handle that error without panicking.
     pub fn insert(&self, entry: OverlayEntry) -> OverlayEntryId {
-        let id = entry.id;
+        self.try_insert(entry)
+            .unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    /// Appends a detached entry. A rejected insertion changes neither
+    /// collection and does not notify either collection's dependents.
+    pub fn try_insert(&self, entry: OverlayEntry) -> Result<OverlayEntryId, OverlayInsertError> {
+        entry.identity.claim(&self.entries)?;
+        let id = entry.id();
         self.entries.borrow_mut().push(entry);
         self.changes.notify();
-        id
+        Ok(id)
     }
-    /// Flutter `OverlayState.insert(entry, above:)`: places `entry` directly
-    /// above `anchor`. Returns `None`, inserting nothing, when `anchor` is
-    /// absent.
+
+    /// Places `entry` above `anchor`. Returns `None` if the anchor is
+    /// absent. Panics if the anchor exists and the entry is already owned.
     pub fn insert_above(
         &self,
         anchor: OverlayEntryId,
         entry: OverlayEntry,
     ) -> Option<OverlayEntryId> {
-        self.insert_relative(anchor, entry, 1)
+        self.try_insert_above(anchor, entry)
+            .unwrap_or_else(|error| panic!("{error}"))
     }
-    /// Flutter `OverlayState.insert(entry, below:)`: places `entry` directly
-    /// below `anchor`. Returns `None`, inserting nothing, when `anchor` is
-    /// absent.
+
+    /// Places `entry` below `anchor`. Returns `None` if the anchor is
+    /// absent. Panics if the anchor exists and the entry is already owned.
     pub fn insert_below(
         &self,
         anchor: OverlayEntryId,
         entry: OverlayEntry,
     ) -> Option<OverlayEntryId> {
-        self.insert_relative(anchor, entry, 0)
+        self.try_insert_below(anchor, entry)
+            .unwrap_or_else(|error| panic!("{error}"))
     }
-    fn insert_relative(
+
+    pub fn try_insert_above(
+        &self,
+        anchor: OverlayEntryId,
+        entry: OverlayEntry,
+    ) -> Result<Option<OverlayEntryId>, OverlayInsertError> {
+        self.try_insert_relative(anchor, entry, 1)
+    }
+
+    pub fn try_insert_below(
+        &self,
+        anchor: OverlayEntryId,
+        entry: OverlayEntry,
+    ) -> Result<Option<OverlayEntryId>, OverlayInsertError> {
+        self.try_insert_relative(anchor, entry, 0)
+    }
+
+    fn try_insert_relative(
         &self,
         anchor: OverlayEntryId,
         entry: OverlayEntry,
         offset: usize,
-    ) -> Option<OverlayEntryId> {
+    ) -> Result<Option<OverlayEntryId>, OverlayInsertError> {
         let mut entries = self.entries.borrow_mut();
-        let index = entries
+        let Some(index) = entries
             .iter()
-            .position(|candidate| candidate.id == anchor)?
-            + offset;
-        let id = entry.id;
-        entries.insert(index, entry);
+            .position(|candidate| candidate.id() == anchor)
+        else {
+            return Ok(None);
+        };
+        entry.identity.claim(&self.entries)?;
+        let id = entry.id();
+        entries.insert(index + offset, entry);
         drop(entries);
         self.changes.notify();
-        Some(id)
+        Ok(Some(id))
     }
     /// Flutter `OverlayEntry.remove`: removes the entry with `id`, wherever
     /// it sits, and leaves the others in place. Returns the removed entry.
     pub fn remove(&self, id: OverlayEntryId) -> Option<OverlayEntry> {
         let mut entries = self.entries.borrow_mut();
-        let index = entries.iter().position(|entry| entry.id == id)?;
+        let index = entries.iter().position(|entry| entry.id() == id)?;
         let removed = entries.remove(index);
+        removed.identity.release();
         drop(entries);
         self.changes.notify();
         Some(removed)
@@ -867,7 +947,8 @@ impl Overlay {
     }
     pub fn remove_top(&self) -> Option<OverlayEntry> {
         let removed = self.entries.borrow_mut().pop();
-        if removed.is_some() {
+        if let Some(entry) = &removed {
+            entry.identity.release();
             self.changes.notify();
         }
         removed

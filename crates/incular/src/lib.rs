@@ -152,8 +152,8 @@ pub mod prelude {
     pub use incular_navigation::{
         BackDispatchReport, BackDispatcher, BottomSheet, Dialog, HeroController, ModalBarrier,
         NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigationEvent, NavigationRestoreReport, Navigator,
-        NavigatorObserver, NavigatorSnapshot, Overlay, OverlayEntry, Page, PageRouteBuilder,
-        PopDecision, PopResult, RestorableNavigationError, RestorableRoute,
+        NavigatorObserver, NavigatorSnapshot, Overlay, OverlayEntry, OverlayInsertError, Page,
+        PageRouteBuilder, PopDecision, PopResult, RestorableNavigationError, RestorableRoute,
         RestorableRouteBuildError, RestorableRouteId, RestorableRouteIdError,
         RestorableRouteRegistrationError, Route, RouteLifetime, RouteLifetimeSubscription,
         RoutePresentation, RouteRegistry, RouteResult, RouteScopeKey, RouteScopeKeyError,

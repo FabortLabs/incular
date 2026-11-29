@@ -80,5 +80,14 @@ fn main() {
 See [`TransientPlacement`](/docs/api/navigation/transient-placement) for
 sides, alignment, flip/shift/constrain policy, and dismissal reasons.
 
+## Manual overlay entries
+
+A manual `OverlayEntry` belongs to one `Overlay` at a time. Cloning an
+entry does not give it a new identity. Remove it before inserting it
+into another overlay, or construct a new entry if both should exist.
+Use `try_insert`, `try_insert_above`, or `try_insert_below` to handle
+an already-owned entry without panicking. A rejected insertion does
+not alter either overlay.
+
 Related: [`Navigator`](/docs/api/navigation/navigator),
 [`Stack`](/docs/api/layout-widgets/stack).
