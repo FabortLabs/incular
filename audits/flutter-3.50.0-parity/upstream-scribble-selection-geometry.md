@@ -86,3 +86,22 @@ drag is active, then sees the changed boxes on the same client and
 no repeat on the settled frame. Caret and composing updates are
 separate from this gate. Five native handwriting and four toolbar
 scroll tests passed. Fling direction remains outside this check.
+
+## Transient inline boxes in text layout
+
+The authored pinned `editor_scribble_placeholder_layout_test.dart`
+captures the visible layout of short, 14 px LTR editable text in an 800 px
+view. A one-line field reserves a 100 px box. A multiline field uses a
+zero-width placeholder followed by a viewport-width box, with breakable
+space hanging at the end of that line. The next letter begins at x=0,
+y=28, not x=14. The authored reference verifies the actual caret and
+space rectangles too, independently of the two original span checks.
+
+Incular's text-engine tests now lay out actual temporary boxes and keep
+every exposed byte range in the original source. They cover an accented
+letter and supplementary character beside the insertion, and an isolated
+inline row followed by a breakable space. The isolated row previously
+leaked Parley's empty-glyph sentinel into the caret range. Six focused
+text-engine cases passed. This paragraph-level comparison does not cover
+right-to-left whitespace, host presentation, or physical Apple Pencil
+input, and on its own does not raise the paired upstream count.

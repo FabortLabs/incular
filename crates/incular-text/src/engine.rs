@@ -2068,7 +2068,7 @@ impl TextEngine {
         // Placeholders shape as zero-width characters at their own byte
         // offsets; their inline boxes carry the advance and height.
         // Each box's Parley id is its position in `self.placeholders`.
-        let boxes: Vec<InlineBox> = if runs.is_empty() {
+        let boxes: Vec<InlineBox> = if self.placeholders.is_empty() {
             Vec::new()
         } else {
             placeholders_in(text, &self.placeholders)
@@ -2176,11 +2176,11 @@ impl TextEngine {
             },
             self.generation,
         );
-        // The shaped pool keys on one style, so a styled paragraph never
-        // reuses or retains a pooled shaping.
+        // The shaped pool keys on one style and plain text, so styled
+        // paragraphs and inline boxes never share a pooled shaping.
         // A paragraph with a synthetic shaping boundary is not equivalent
         // to the same text typed as one ordinary shaping run.
-        let pooled = runs.is_empty() && shaping_boundary.is_none();
+        let pooled = runs.is_empty() && self.placeholders.is_empty() && shaping_boundary.is_none();
         let reused = if pooled {
             self.shaped.take(&shaping_key)
         } else {
@@ -2339,6 +2339,17 @@ impl TextEngine {
                 })
                 .collect();
             line_boxes.sort_by(|a, b| a.rect.origin.x.total_cmp(&b.rect.origin.x));
+            let range = if range.start > range.end && !line_boxes.is_empty() {
+                // Parley has no glyph byte range on a line made entirely of
+                // boxes. Use the actual object replacement characters in
+                // source order, not the empty-line sentinel.
+                let start = line_boxes.iter().map(|slot| slot.index).min().unwrap();
+                let end = line_boxes.iter().map(|slot| slot.index).max().unwrap()
+                    + PLACEHOLDER_CHAR.len_utf8();
+                start..end
+            } else {
+                range
+            };
             let mut precise_advance: f64 = precise_end.map_or(0., |end| {
                 line_boxes.iter().filter(|placed| placed.index < end)
                     .map(|placed| f64::from(placed.rect.size.width)).sum()
