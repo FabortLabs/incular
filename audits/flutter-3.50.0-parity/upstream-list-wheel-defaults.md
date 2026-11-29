@@ -420,3 +420,21 @@ The case keeps the same retained wheel across its configuration
 updates. Both new targeted tests passed along with 25 attachment
 and metric tests, 19 wheel defaults, and 7 signed-wheel controls.
 The separate authored pixels-and-spring check adds no numerator.
+
+## Original placeholder image comparisons
+
+Pinned originals :841 and :903 passed unchanged. A second isolated
+run captured their unmodified test fixtures to PNG, and the native
+harness captured the corresponding mounted RepaintBoundary using
+real WGPU Vulkan. The rendered 800×600 extents agree exactly:
+magnified (0, 250)–(800, 552) and curved (0, 48)–(800, 552).
+Neither capture is missing a reference opaque pixel entirely, nor
+has an extra opaque pixel entirely outside reference coverage.
+
+Stroke coverage is not yet equivalent. The magnified case has
+42,630 of 52,994 drawn-union pixels differing by more than one
+premultiplied 8-bit unit, and the curved case has 69,514 of 90,831.
+For example, on y=301 the Flutter center diagonals occupy x=336–463,
+while the native filtered pixels reach x=315–484. The strict
+`replay-original-wheel-goldens-linux.sh` comparison is intentionally
+red for these originals; they do not increase the verified count.
