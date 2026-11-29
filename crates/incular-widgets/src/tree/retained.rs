@@ -317,7 +317,7 @@ impl WidgetTree {
         use crate::navigation_scopes::PortalOwner;
         use std::collections::hash_map::Entry;
 
-        fn controller(element: &Element) -> Option<&crate::OverlayPortalController> {
+        fn controller(element: &Element) -> Option<&crate::navigation_scopes::PortalBinding> {
             element
                 .environment_override
                 .as_ref()?
@@ -333,7 +333,7 @@ impl WidgetTree {
             self.elements
                 .get(id.0)
                 .and_then(controller)
-                .is_some_and(|controller| lease.matches(controller))
+                .is_some_and(|binding| lease.matches(&binding.controller))
         });
         for &id in &self.tracked.transient_portals {
             let Some(controller) = self.elements.get(id.0).and_then(controller) else {

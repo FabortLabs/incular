@@ -4,9 +4,12 @@ use crate::{
     Positioned, TransientDismissPolicy, TransientDismissReason, TransientPlacement,
     TransientPresentation, TransientRole, Widget,
     transient::{TransientPlacementOverride, TransientPortalMarker},
-    tree::ElementId,
+    tree::{ElementId, RetainedState},
 };
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::{Rc, Weak},
+};
 
 thread_local! {
     static NEXT_PORTAL_SHOW: Cell<u64> = const { Cell::new(1) };
@@ -14,9 +17,39 @@ thread_local! {
 
 #[derive(Default)]
 struct OverlayPortalVisibility {
-    revision: Rc<Cell<u64>>,
+    pending_order: Cell<Option<u64>>,
+    target: RefCell<Option<PortalAttachment>>,
+}
+
+struct PortalAttachment {
+    owner: PortalOwner,
+    state: Weak<MountedOverlayPortal>,
+}
+
+struct MountedOverlayPortal {
     order: Cell<Option<u64>>,
-    owner: Cell<Option<PortalOwner>>,
+    revision: RefCell<Rc<Cell<u64>>>,
+}
+
+impl RetainedState for MountedOverlayPortal {
+    fn rebind_revision(&self, revision: Rc<Cell<u64>>) {
+        self.revision.replace(revision);
+    }
+}
+
+impl MountedOverlayPortal {
+    fn invalidate(&self) {
+        let revision = self.revision.borrow();
+        revision.set(revision.get().wrapping_add(1));
+        incular_animation::scheduler::schedule_frame();
+    }
+}
+
+/// Controller declaration and the mount-scoped visibility it will drive.
+#[derive(Clone)]
+pub(crate) struct PortalBinding {
+    pub(crate) controller: OverlayPortalController,
+    state: Rc<MountedOverlayPortal>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -39,14 +72,10 @@ impl PortalControllerLease {
 
 impl Drop for PortalControllerLease {
     fn drop(&mut self) {
-        let state = &self.controller.0;
-        debug_assert!(state.owner.get() == Some(self.owner));
-        state.owner.set(None);
-        // A show belongs to the portal that was removed. A later
-        // declaration starts hidden unless show is called while detached.
-        if state.order.take().is_some() {
-            state.revision.set(state.revision.get().wrapping_add(1));
-        }
+        let attachment = self.controller.0.target.borrow_mut().take();
+        debug_assert!(attachment.is_some_and(|attachment| attachment.owner == self.owner));
+        // An attached show belongs to the mounted portal. Detaching does
+        // not copy it back as a pending show on the controller.
     }
 }
 
@@ -68,39 +97,61 @@ impl OverlayPortalController {
             next.set(order.wrapping_add(1));
             order
         });
-        self.0.order.set(Some(order));
-        self.invalidate();
+        if let Some(state) = self.mounted() {
+            state.order.set(Some(order));
+            state.invalidate();
+        } else {
+            self.0.pending_order.set(Some(order));
+            incular_animation::scheduler::schedule_frame();
+        }
     }
 
     pub fn hide(&self) {
-        if self.0.order.replace(None).is_some() {
-            self.invalidate();
+        if let Some(state) = self.mounted() {
+            if state.order.take().is_some() {
+                state.invalidate();
+            }
+        } else if self.0.pending_order.take().is_some() {
+            incular_animation::scheduler::schedule_frame();
         }
     }
 
     #[must_use]
     pub fn is_showing(&self) -> bool {
-        self.0.order.get().is_some()
+        self.mounted().map_or_else(
+            || self.0.pending_order.get().is_some(),
+            |state| state.order.get().is_some(),
+        )
     }
 
+    fn mounted(&self) -> Option<Rc<MountedOverlayPortal>> {
+        self.0.target.borrow().as_ref()?.state.upgrade()
+    }
+}
+
+impl PortalBinding {
     pub(crate) fn try_attach(
         &self,
         owner: PortalOwner,
     ) -> Result<PortalControllerLease, PortalOwner> {
-        if let Some(existing) = self.0.owner.get() {
-            return Err(existing);
+        let mut target = self.controller.0.target.borrow_mut();
+        if let Some(existing) = target.as_ref() {
+            return Err(existing.owner);
         }
-        self.0.owner.set(Some(owner));
+        self.state.order.set(
+            self.state
+                .order
+                .get()
+                .max(self.controller.0.pending_order.take()),
+        );
+        *target = Some(PortalAttachment {
+            owner,
+            state: Rc::downgrade(&self.state),
+        });
         Ok(PortalControllerLease {
-            controller: self.clone(),
+            controller: self.controller.clone(),
             owner,
         })
-    }
-
-    fn invalidate(&self) {
-        let revision = &self.0.revision;
-        revision.set(revision.get().wrapping_add(1));
-        incular_animation::scheduler::schedule_frame();
     }
 }
 
@@ -150,7 +201,9 @@ impl OverlayPortal {
     }
 
     /// Uses this controller for visibility and show ordering instead of the
-    /// declarative `show` flag. Use one controller per mounted portal.
+    /// declarative `show` flag. Replacing it keeps the mounted popup and
+    /// its stacking order unless the replacement queued a more recent show.
+    /// Use one controller per mounted portal.
     #[must_use]
     pub fn controller(mut self, controller: OverlayPortalController) -> Self {
         self.controller = Some(controller);
@@ -302,21 +355,32 @@ impl From<OverlayPortal> for Widget {
         let Some(controller) = value.controller.take() else {
             return OverlayPortal::build(value, None, None);
         };
-        Widget::stateful_builder(controller.0.revision.clone(), move |_| {
-            let order = controller.0.order.get();
-            let mut value = value.clone();
-            value.show_overlay = order.is_some();
-            OverlayPortal::build(value, order, Some(controller.clone()))
-        })
+        Widget::mount_scoped_builder(
+            |revision| MountedOverlayPortal {
+                order: Cell::new(None),
+                revision: RefCell::new(revision),
+            },
+            move |state, _| {
+                // Preview the attachment's result before reconciliation so
+                // the visible child's element is never temporarily removed.
+                let order = state.order.get().max(controller.0.pending_order.get());
+                let mut value = value.clone();
+                value.show_overlay = order.is_some();
+                OverlayPortal::build(
+                    value,
+                    order,
+                    Some(PortalBinding {
+                        controller: controller.clone(),
+                        state: state.clone(),
+                    }),
+                )
+            },
+        )
     }
 }
 
 impl OverlayPortal {
-    fn build(
-        value: Self,
-        show_order: Option<u64>,
-        controller: Option<OverlayPortalController>,
-    ) -> Widget {
+    fn build(value: Self, show_order: Option<u64>, controller: Option<PortalBinding>) -> Widget {
         let popup = value
             .overlay_child
             .clone()

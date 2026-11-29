@@ -374,3 +374,81 @@ fn a_hidden_popup_builder_never_runs_until_show() {
     controller.hide();
     assert!(order(&frame(&mut runtime, size)).is_empty());
 }
+
+#[test]
+fn controller_replacement_preserves_visible_popup_and_uses_the_latest_show_order() {
+    let original = OverlayPortalController::new();
+    let sibling = OverlayPortalController::new();
+    let replacement = OverlayPortalController::new();
+    original.show();
+    sibling.show();
+    let taps = Rc::new(RefCell::new(Vec::new()));
+    let scene = |controller: OverlayPortalController| {
+        let portal = |controller, color, key: &'static str| {
+            let taps = taps.clone();
+            let child: Widget = GestureDetector::new(Widget::box_(Size::new(40., 30.), color))
+                .on_tap(move || taps.borrow_mut().push(key))
+                .into();
+            OverlayPortal::new(SizedBox::square(10.))
+                .controller(controller)
+                .anchor_point(Offset::new(25., 25.))
+                .dismiss_policy(TransientDismissPolicy::tooltip())
+                .overlay_child(child.with_key(key))
+        };
+        Widget::from(Column::new([
+            portal(controller, FIRST, "changed popup"),
+            portal(sibling.clone(), SECOND, "sibling popup"),
+        ]))
+    };
+    let mut runtime = Runtime::new(scene(original.clone())).unwrap();
+    let bounds = Size::new(200., 200.);
+    assert_eq!(order(&frame(&mut runtime, bounds)), [FIRST, SECOND]);
+    let root = runtime.tree().root().unwrap();
+    let popup = Key::from("changed popup");
+    let retained = runtime.tree().element_with_key(&popup).unwrap();
+    let hit = |runtime: &mut Runtime, expected| {
+        let point = runtime.tree().element_bounds(retained).unwrap().origin + Offset::new(8., 8.);
+        pointer(runtime, point);
+        assert_eq!(taps.borrow_mut().pop(), Some(expected));
+    };
+    hit(&mut runtime, "sibling popup");
+
+    // Flutter retains the portal's show and its paint slot, not the old
+    // controller's attachment. A fresh controller starts with no pending show.
+    runtime
+        .schedule_update(root, scene(replacement.clone()))
+        .unwrap();
+    assert_eq!(order(&frame(&mut runtime, bounds)), [FIRST, SECOND]);
+    assert_eq!(runtime.tree().element_with_key(&popup), Some(retained));
+    assert!(!original.is_showing());
+    assert!(replacement.is_showing());
+    hit(&mut runtime, "sibling popup");
+    original.show();
+    assert_eq!(order(&frame(&mut runtime, bounds)), [FIRST, SECOND]);
+
+    // A detached show later than the portal's current order raises it on swap.
+    runtime
+        .schedule_update(root, scene(original.clone()))
+        .unwrap();
+    assert_eq!(order(&frame(&mut runtime, bounds)), [SECOND, FIRST]);
+    assert_eq!(runtime.tree().element_with_key(&popup), Some(retained));
+    assert!(!replacement.is_showing());
+    assert!(original.is_showing());
+    hit(&mut runtime, "changed popup");
+
+    // An older detached show must not undo the current portal order.
+    replacement.show();
+    sibling.show();
+    original.show();
+    assert_eq!(order(&frame(&mut runtime, bounds)), [SECOND, FIRST]);
+    runtime
+        .schedule_update(root, scene(replacement.clone()))
+        .unwrap();
+    assert_eq!(order(&frame(&mut runtime, bounds)), [SECOND, FIRST]);
+    assert_eq!(runtime.tree().element_with_key(&popup), Some(retained));
+
+    hit(&mut runtime, "changed popup");
+    replacement.hide();
+    assert_eq!(order(&frame(&mut runtime, bounds)), [SECOND]);
+    assert!(runtime.tree().element_with_key(&popup).is_none());
+}

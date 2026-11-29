@@ -13,7 +13,10 @@ to show and hide the popup without rebuilding its parent. A controller can
 queue a show before mounting and can raise a visible in-view popup by calling
 `show()` again. Use one controller per mounted portal, even in different
 views. Removing the portal clears its visibility; a later show can be queued
-while the controller is detached.
+while the controller is detached. Replacing the controller on the same
+mounted portal preserves its popup and its stacking order, unless the new
+controller queued a more recent show. The old controller no longer drives
+that popup.
 
 ## Props
 

@@ -541,6 +541,10 @@ a version and date when publishing.
 
 ### Fixed
 
+- Replacing a mounted overlay portal's controller keeps its popup state and
+  stacking order. A newer show queued on the replacement raises the popup
+  without remounting it.
+
 - Removing or replacing a restoration child scope preserves the parent's
   saved value if it has the same name as the child.
 

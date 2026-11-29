@@ -61,5 +61,22 @@ The pinned :810 original and the mounted Incular test both verify that a
 hidden portal cannot evaluate a builder which would fail if called. The
 native test additionally shows the portal, checks its actual paint, and
 checks it stops building and painting after hiding. All nine focused native
-cases passed. Controller swap while retaining a visible portal and transfer
-between distinct overlay hosts remain separate cases.
+cases passed. Transfer between distinct overlay hosts remains a separate
+case.
+
+## Replacing the controller of one mounted portal
+
+Before the fix, replacing a visible portal's controller with a fresh one
+removed its popup. A mount now owns its visible order; a detached controller
+owns only its queued show. A replacement keeps the existing order unless it
+queued a newer show. The old controller is detached and can no longer change
+the mounted popup. Native tests verify retained popup element identity, both
+siblings' actual paint and hit ordering, isolation of the old controller, and
+dismissal through the replacement. All ten focused portal tests passed.
+
+The authored pinned probe verifies the fresh-controller swap and a swap with
+an older pending show, including element identity and the actual pointer hit.
+On a swap with a newer pending show, pinned Flutter 3.50.0 instead throws
+`cachedLocation._zOrderIndex == zOrderIndex`. Incular intentionally keeps
+the popup mounted and raises it in that case. The probe is not an original
+test registration and does not change the paired total.
