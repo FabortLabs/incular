@@ -27,3 +27,25 @@ the signal stops a driven scroll on the hit path at its current offset,
 rather than allowing it to continue toward its old target. Active
 ballistic ancestors are considered without single-winner wheel
 resolution, and an out-of-range position can settle with zero velocity.
+
+## Explicit controller and scroll policy
+
+Pinned :727 and :869 passed with their native companions. The outer
+controller starts at offset 50 with a 150 px header, jumps to 0 with a
+200 px header, and drives a 100 ms linear scroll through offset 25 and
+175 px at the halfway frame. At the outer limit (200), selecting each of
+four independent non-Material bodies keeps that outer offset, attaches
+the selected body's position at zero, and exposes its actual first row.
+The position listener observes the driven offsets.
+
+An outer never-scrollable policy prevents touch input from moving a
+floating header. A clamping policy in the same scene gives the positive
+control and moves it. The descriptor forwards the optional policy to
+its retained outer viewport; this is not an override of an independently
+configured body's physics.
+
+Pinned :837 also ran successfully, but its custom Dart physics subclass
+returns a new spring simulation through an overridden factory. The
+native value-type policies do not expose that arbitrary factory. This
+registration remains open, rather than treating a built-in spring as
+equivalent.

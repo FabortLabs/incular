@@ -934,6 +934,8 @@ pub struct NestedScrollView {
     float_header_slivers: bool,
     #[builder(default = WidgetDefaults::DEFAULT.scroll_clip_behavior)]
     clip_behavior: Clip,
+    #[builder(default, setter(strip_option))]
+    physics: Option<ScrollPhysics>,
 }
 
 impl NestedScrollView {
@@ -948,6 +950,7 @@ impl NestedScrollView {
             body: body.into(),
             float_header_slivers: false,
             clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
+            physics: None,
         }
     }
 
@@ -967,6 +970,14 @@ impl NestedScrollView {
         self.float_header_slivers = float;
         self
     }
+    /// Overrides the outer viewport's physics. An inner scrollable can
+    /// still specify its own policy.
+    #[must_use]
+    pub fn physics(mut self, physics: ScrollPhysics) -> Self {
+        self.physics = Some(physics);
+        self
+    }
+
     /// Sets how the outer viewport clips overflowing ink.
     #[must_use]
     pub fn clip_behavior(mut self, behavior: Clip) -> Self {
@@ -991,10 +1002,13 @@ impl From<NestedScrollView> for Widget {
         // Flutter `NestedScrollView._buildSlivers`: the body fills the
         // remaining viewport as a scroll body.
         slivers.push(Box::new(SliverFillRemaining::new(value.body)) as Box<dyn Sliver>);
-        CustomScrollView::new(slivers)
+        let mut viewport = CustomScrollView::new(slivers)
             .controller(controller)
-            .clip_behavior(value.clip_behavior)
-            .into()
+            .clip_behavior(value.clip_behavior);
+        if let Some(physics) = value.physics {
+            viewport = viewport.physics(physics);
+        }
+        viewport.into()
     }
 }
 

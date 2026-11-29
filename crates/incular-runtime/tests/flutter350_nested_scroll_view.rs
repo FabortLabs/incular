@@ -281,3 +281,159 @@ fn inertia_cancel_stops_an_active_scroll_without_adding_a_delta() {
     assert_eq!(controller.offset(), moving);
     assert!(!controller.is_scrolling());
 }
+
+#[test]
+fn never_scrollable_physics_prevents_header_motion() {
+    use incular_scroll::ScrollPhysics;
+    use incular_widgets::{SliverHeaderScrollBehavior, SliverResizingHeader};
+
+    for allow_user in [false, true] {
+        let controller = ScrollController::new();
+        let header: Box<dyn Sliver> = Box::new(
+            SliverResizingHeader::new(
+                56.,
+                56.,
+                Widget::box_(Size::new(800., 56.), Color::WHITE).with_key(HEADER),
+            )
+            .scroll_behavior(SliverHeaderScrollBehavior::Floating),
+        );
+        let physics = if allow_user {
+            ScrollPhysics::CLAMPING
+        } else {
+            ScrollPhysics::CLAMPING.never_scrollable()
+        };
+        let view = NestedScrollView::new([header], Widget::box_(SIZE, Color::WHITE))
+            .controller(controller.clone())
+            .physics(physics);
+        let mut runtime =
+            Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap();
+        let at = Instant::now();
+        let constraints = Constraints::tight(SIZE);
+        runtime.run_frame_at(constraints, at).unwrap();
+        assert!(controller.has_clients());
+        let header = runtime.tree().element_with_key(&HEADER).unwrap();
+        let first = runtime.tree().element_bounds(header).unwrap();
+        pointer(
+            &mut runtime,
+            at + Duration::from_millis(10),
+            PointerPhase::Down,
+            28.,
+        );
+        pointer(
+            &mut runtime,
+            at + Duration::from_millis(26),
+            PointerPhase::Move,
+            8.,
+        );
+        pointer(
+            &mut runtime,
+            at + Duration::from_millis(36),
+            PointerPhase::Move,
+            -172.,
+        );
+        runtime
+            .run_frame_at(constraints, at + Duration::from_millis(36))
+            .unwrap();
+        if allow_user {
+            assert!(controller.offset() > 0.);
+        } else {
+            assert_eq!(controller.offset(), 0.);
+            assert_eq!(runtime.tree().element_bounds(header).unwrap(), first);
+        }
+        pointer(
+            &mut runtime,
+            at + Duration::from_millis(536),
+            PointerPhase::Up,
+            -172.,
+        );
+    }
+}
+
+#[test]
+fn an_explicit_outer_controller_keeps_header_motion_separate_from_body_selection() {
+    use incular_animation::Curve;
+    use incular_widgets::{SliverHeaderScrollBehavior, SliverResizingHeader};
+    use std::{cell::Cell, rc::Rc};
+
+    let outer = ScrollController::new().with_initial_scroll_offset(50.);
+    let observed = Rc::new(Cell::new(None));
+    let _updates = outer.add_position_listener({
+        let observed = observed.clone();
+        let outer = outer.clone();
+        move || observed.set(Some(outer.offset()))
+    });
+    let selection = Rc::new(Cell::new(0));
+    let inners: [ScrollController; 4] = std::array::from_fn(|_| ScrollController::new());
+    let body = Widget::stateful_builder(selection.clone(), {
+        let selection = selection.clone();
+        let inners = inners.clone();
+        move |_| {
+            let tab = selection.get() as usize;
+            ListView::builder(40, move |index| {
+                Widget::box_(Size::new(800., 60.), Color::WHITE)
+                    .with_key(Key::Value(5_000 + 100 * tab as u64 + index as u64))
+            })
+            .item_extent(60.)
+            .controller(inners[tab].clone())
+            .into()
+        }
+    });
+    let header: Box<dyn Sliver> = Box::new(
+        SliverResizingHeader::new(
+            104.,
+            200.,
+            Widget::box_(Size::new(800., 200.), Color::WHITE).with_key(HEADER),
+        )
+        .scroll_behavior(SliverHeaderScrollBehavior::Scroll),
+    );
+    let view = NestedScrollView::new([header], body).controller(outer.clone());
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap();
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let constraints = Constraints::tight(SIZE);
+    let height = |runtime: &Runtime| {
+        let tree = runtime.tree();
+        tree.element_bounds(tree.element_with_key(&HEADER).unwrap())
+            .unwrap()
+            .size
+            .height
+    };
+    runtime.run_frame_at(constraints, at(0)).unwrap();
+    assert_eq!(
+        (outer.min_offset(), outer.offset(), outer.max_offset()),
+        (0., 50., 200.)
+    );
+    assert_eq!(height(&runtime), 150.);
+
+    assert!(outer.jump_to(0.));
+    runtime.run_frame_at(constraints, at(10)).unwrap();
+    assert_eq!(observed.get(), Some(0.));
+    assert_eq!(height(&runtime), 200.);
+    assert!(outer.animate_to(50., Duration::from_millis(100), Curve::Linear));
+    for (ms, offset, expected_height) in [(20, 0., 200.), (70, 25., 175.), (120, 50., 150.)] {
+        runtime.run_frame_at(constraints, at(ms)).unwrap();
+        assert_eq!(observed.get(), Some(offset));
+        assert_eq!(height(&runtime), expected_height);
+    }
+
+    assert!(outer.jump_to(200.));
+    for tab in 0..4 {
+        selection.set(tab as u64);
+        runtime
+            .run_frame_at(constraints, at(150 + 16 * tab as u64))
+            .unwrap();
+        let tree = runtime.tree();
+        let first = tree
+            .element_with_key(&Key::Value(5_000 + 100 * tab as u64))
+            .unwrap();
+        assert!(
+            tree.element_bounds(first)
+                .unwrap()
+                .intersects(Rect::from_origin_size(Offset::ZERO, SIZE))
+        );
+        assert!(inners[tab].has_clients());
+        assert_eq!(inners[tab].offset(), 0.);
+        assert_eq!(outer.offset(), 200.);
+        assert_eq!(observed.get(), Some(200.));
+    }
+}
