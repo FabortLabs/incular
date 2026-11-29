@@ -2397,3 +2397,33 @@ fn a_nested_header_uses_the_custom_ballistic_sample_even_on_a_stationary_release
         assert!(after.origin.y + after.size.height / 2. < before.origin.y + before.size.height / 2.);
     }
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn overlap_handle_reports_one_creation_and_one_disposal_across_its_clones() {
+    use incular_core::memory::allocations::{MemoryAllocations, ObjectEventKind};
+    use incular_widgets::SliverOverlapHandle;
+    use std::{cell::RefCell, rc::Rc};
+
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let _observer = MemoryAllocations::current().add_listener({
+        let events = events.clone();
+        move |event| {
+            if event.class_name == "SliverOverlapAbsorberHandle" {
+                events.borrow_mut().push(event);
+            }
+        }
+    });
+    let handle = SliverOverlapHandle::new();
+    assert_eq!(events.borrow().len(), 1);
+    assert_eq!(events.borrow()[0].kind, ObjectEventKind::Created);
+    assert_eq!(events.borrow()[0].library, "widgets");
+    let clone = handle.clone();
+    drop(handle);
+    assert_eq!(events.borrow().len(), 1);
+    drop(clone);
+    let events = events.borrow();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[1].kind, ObjectEventKind::Disposed);
+    assert_eq!(events[0].id, events[1].id);
+}

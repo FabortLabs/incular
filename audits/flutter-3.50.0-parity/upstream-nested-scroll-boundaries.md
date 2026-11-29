@@ -276,3 +276,11 @@ The native value policy now accepts a metrics-aware ballistic factory
 and distinguishes a caller's absolute first sample from the ordinary
 no-motion arming tick. Returning no simulation is also an override.
 The normal built-in scroll physics remains unchanged.
+
+### Handle lifetime diagnostics
+
+Pinned :3565 passes the allocation event pair. In a native debug run
+the shared overlap handle emits one creation and one disposal with
+the same identity. Cloning the handle does not emit a new creation;
+dropping a non-final clone does not emit disposal. No extra lifetime
+tracking is kept in release builds.

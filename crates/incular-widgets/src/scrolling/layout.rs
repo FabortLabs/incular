@@ -3359,24 +3359,49 @@ impl RenderSliver for NestedLayoutBuilderRenderSliver {
 }
 
 /// Shared overlap state between an outer absorber and an inner injector.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct SliverOverlapHandle {
-    extent: Rc<Cell<Option<f32>>>,
+    state: Rc<SliverOverlapState>,
+}
+
+struct SliverOverlapState {
+    extent: Cell<Option<f32>>,
+    #[cfg(debug_assertions)]
+    _allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
+}
+
+impl Default for SliverOverlapHandle {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl SliverOverlapHandle {
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        #[cfg(debug_assertions)]
+        let allocation = {
+            use incular_core::memory::allocations::{MemoryAllocations, ObjectLifetime};
+            MemoryAllocations::current().has_listeners().then(|| {
+                ObjectLifetime::new("widgets", "SliverOverlapAbsorberHandle")
+            })
+        };
+        Self {
+            state: Rc::new(SliverOverlapState {
+                extent: Cell::new(None),
+                #[cfg(debug_assertions)]
+                _allocation: allocation,
+            }),
+        }
     }
 
     #[must_use]
     pub fn extent(&self) -> f32 {
-        self.extent.get().unwrap_or(0.)
+        self.state.extent.get().unwrap_or(0.)
     }
 
     pub(super) fn set_extent(&self, extent: f32) {
-        self.extent.set(Some(extent.max(0.)));
+        self.state.extent.set(Some(extent.max(0.)));
     }
 }
 
@@ -3469,7 +3494,7 @@ pub(super) struct OverlapInjectorRenderSliver {
 
 impl RenderSliver for OverlapInjectorRenderSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
-        let extent = self.handle.extent.get().expect(
+        let extent = self.handle.state.extent.get().expect(
             "SliverOverlapInjector has found no absorbed extent to inject. The SliverOverlapAbsorber must be laid out before its matching injector.",
         );
         let remaining = constraints.remaining_paint_extent.max(0.);
