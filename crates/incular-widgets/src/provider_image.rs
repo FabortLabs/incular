@@ -11,9 +11,10 @@ use std::{
     sync::Arc,
 };
 
-use incular_core::Size;
+use incular_core::{Size, reactivity::DependencySource};
 use incular_image::{
-    AnyImageProvider, ImageChunkEvent, ImageConfiguration, ImageError, ImageHandle, ImageInfo,
+    AnyImageProvider, ImageChunkEvent, ImageChunkSubscription, ImageConfiguration, ImageError,
+    ImageHandle, ImageInfo,
     ImageLoadState, ImagePlayback, ImagePlaybackKeepAlive, ImagePlaybackSubscription,
     ImageProvider, ImageResizeOptions, ImageStream, ResizeImage,
 };
@@ -325,12 +326,24 @@ pub(crate) fn local_image_configuration(
     configuration.normalized()
 }
 
+#[derive(Default)]
+struct ChunkProgress {
+    latest: Cell<Option<ImageChunkEvent>>,
+    changed: DependencySource,
+}
+
+struct ChunkBinding {
+    progress: Rc<ChunkProgress>,
+    _subscription: ImageChunkSubscription,
+}
+
 /// `_ImageState`.
 #[derive(Default)]
 struct ProviderImageState {
     /// The provider and configuration of the current stream.
     resolved: RefCell<Option<(AnyImageProvider, ImageConfiguration, ImageResizeOptions)>>,
     stream: RefCell<Option<ImageStream>>,
+    chunk_binding: RefCell<Option<ChunkBinding>>,
     /// `_imageInfo`: the image last shown, kept across providers when the
     /// playback is gapless.
     image: RefCell<Option<ImageHandle>>,
@@ -391,6 +404,7 @@ impl ProviderImageState {
         }
         self.frame.set(None);
         self.synchronous.set(false);
+        self.stop_observing_chunks();
         // `_resolveImage` wraps the provider in a `ScrollAwareImageProvider`.
         // A new resolution disposes the previous context, so a deferred
         // resolution of a replaced provider never starts.
@@ -418,6 +432,31 @@ impl ProviderImageState {
         next
     }
 
+    fn stop_observing_chunks(&self) {
+        let binding = self.chunk_binding.borrow_mut().take();
+        drop(binding);
+    }
+
+    fn loading_progress(&self, stream: &ImageStream) -> Option<ImageChunkEvent> {
+        let mut binding = self.chunk_binding.borrow_mut();
+        let active = binding.get_or_insert_with(|| {
+            let progress = Rc::new(ChunkProgress::default());
+            let subscription = stream.listen_chunks({
+                let progress = progress.clone();
+                move |event| {
+                    progress.latest.set(Some(event));
+                    progress.changed.notify();
+                }
+            });
+            ChunkBinding {
+                progress,
+                _subscription: subscription,
+            }
+        });
+        active.progress.changed.track();
+        active.progress.latest.get()
+    }
+
     fn build(
         &self,
         config: &ProviderImage,
@@ -428,9 +467,19 @@ impl ProviderImageState {
         if config.error_builder.is_some() {
             stream.suppress_unhandled_errors();
         }
-        let (progress, error) = match stream.state() {
-            ImageLoadState::Loading(progress) => (progress, None),
+        // Decoded frames and errors always matter. Download events only
+        // wake a widget with a loading builder, and old events are not
+        // replayed when it installs that builder on an existing stream.
+        let (progress, error) = match stream.frame_state() {
+            ImageLoadState::Loading(_) if config.loading_builder.is_some() => {
+                (self.loading_progress(&stream), None)
+            }
+            ImageLoadState::Loading(_) => {
+                self.stop_observing_chunks();
+                (None, None)
+            }
             ImageLoadState::Ready(image) => {
+                self.stop_observing_chunks();
                 // `_handleImageFrame`.
                 let first =
                     self.frame.get().is_none() || self.image.borrow().as_ref() != Some(&image);
@@ -441,7 +490,10 @@ impl ProviderImageState {
                 }
                 (None, None)
             }
-            ImageLoadState::Failed(error) => (None, Some(error)),
+            ImageLoadState::Failed(error) => {
+                self.stop_observing_chunks();
+                (None, Some(error))
+            }
         };
         if let (Some(error), Some(builder)) = (&error, &config.error_builder) {
             return builder(context, error);

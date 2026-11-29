@@ -1,0 +1,246 @@
+//! Mounted image loading builders, frame scheduling, and subscription changes.
+
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+use incular_config::{Constraints, EdgeInsets, TextDirection};
+use incular_core::Size;
+use incular_image::{ImageError, ImageHandle};
+use incular_rendering::{DisplayList, PaintCommand};
+use incular_runtime::Runtime;
+use incular_widgets::internal::Key;
+use incular_widgets::{
+    Center, Directionality, GlobalKey, Image, ImageChunkEvent, ImageConfiguration, ImageProvider,
+    ImageStream, ImageStreamCompleter, Padding, Text, Widget,
+};
+
+type Progress = Rc<RefCell<Vec<Option<ImageChunkEvent>>>>;
+
+#[derive(Clone, Debug)]
+struct Feed {
+    stream: ImageStream,
+    resolves: Rc<Cell<usize>>,
+}
+
+impl PartialEq for Feed {
+    fn eq(&self, other: &Self) -> bool {
+        self.stream == other.stream
+    }
+}
+
+impl Eq for Feed {}
+
+impl ImageProvider for Feed {
+    fn load(&self) -> Result<ImageHandle, ImageError> {
+        unreachable!("fixture uses the actual retained stream")
+    }
+
+    fn resolve(&self, _: &ImageConfiguration) -> ImageStream {
+        self.resolves.set(self.resolves.get() + 1);
+        self.stream.clone()
+    }
+}
+
+fn feed() -> (Feed, ImageStreamCompleter) {
+    let (stream, completer) = ImageStream::loading();
+    (
+        Feed {
+            stream,
+            resolves: Rc::default(),
+        },
+        completer,
+    )
+}
+
+fn frame(runtime: &mut Runtime) -> DisplayList {
+    runtime
+        .run_frame(Constraints::tight(Size::new(240., 160.)))
+        .unwrap()
+        .0
+}
+
+fn has_image(list: &DisplayList) -> bool {
+    list.commands()
+        .iter()
+        .any(|cmd| matches!(cmd, PaintCommand::Image { .. }))
+}
+
+fn chunk(bytes: u64) -> ImageChunkEvent {
+    ImageChunkEvent::new(bytes, Some(100))
+}
+
+fn complete(completer: &ImageStreamCompleter) {
+    assert!(completer.complete(ImageHandle::from_rgba8(10, 10, vec![255; 400]).unwrap()));
+}
+
+fn scene(feed: &Feed, key: GlobalKey, builder: Option<(Progress, GlobalKey)>) -> Widget {
+    let image = Image::provider(feed.clone()).exclude_from_semantics(true);
+    let image = match builder {
+        Some((log, placeholder)) => image.loading_builder(move |_, child, progress| {
+            log.borrow_mut().push(progress);
+            match progress {
+                Some(event) => Widget::from(Directionality::new(
+                    TextDirection::Ltr,
+                    Text::new(format!(
+                        "loading {} / {}",
+                        event.cumulative_bytes_loaded,
+                        event.expected_total_bytes.unwrap_or_default()
+                    )),
+                ))
+                .with_key(placeholder),
+                None => child,
+            }
+        }),
+        None => image,
+    };
+    Widget::from(image).with_key(key)
+}
+
+#[test]
+fn each_chunk_schedules_a_frame_and_the_loaded_frame_replaces_progress() {
+    let (source, completer) = feed();
+    let (image, placeholder) = (GlobalKey::new(), GlobalKey::new());
+    let log = Progress::default();
+    let mut runtime =
+        Runtime::new(scene(&source, image, Some((log.clone(), placeholder)))).unwrap();
+    assert!(!has_image(&frame(&mut runtime)));
+    assert_eq!(*log.borrow(), [None]);
+    assert!(!runtime.frame_requested());
+    for bytes in [10, 30] {
+        assert!(completer.report_chunk(chunk(bytes)));
+        assert!(runtime.frame_requested());
+        assert!(!has_image(&frame(&mut runtime)));
+        assert!(
+            runtime
+                .tree()
+                .element_with_key(&Key::Global(placeholder))
+                .is_some()
+        );
+    }
+    complete(&completer);
+    assert!(has_image(&frame(&mut runtime)));
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&Key::Global(placeholder))
+            .is_none()
+    );
+    assert_eq!(
+        *log.borrow(),
+        [None, Some(chunk(10)), Some(chunk(30)), None]
+    );
+}
+
+#[test]
+fn chunks_do_not_schedule_frames_when_no_loading_builder_is_registered() {
+    let (source, completer) = feed();
+    let mut runtime = Runtime::new(scene(&source, GlobalKey::new(), None)).unwrap();
+    assert!(!has_image(&frame(&mut runtime)));
+    assert!(!runtime.frame_requested());
+    assert!(!source.stream.has_chunk_listeners());
+
+    assert!(completer.report_chunk(chunk(10)));
+    assert!(!runtime.frame_requested());
+    complete(&completer);
+    assert!(runtime.frame_requested());
+    assert!(has_image(&frame(&mut runtime)));
+    assert!(!completer.report_chunk(chunk(10)));
+    assert!(!runtime.frame_requested());
+}
+
+#[test]
+fn loading_builder_wraps_the_result_of_the_frame_builder() {
+    let (source, completer) = feed();
+    let (inner, outer) = (GlobalKey::new(), GlobalKey::new());
+    let image = Image::provider(source)
+        .exclude_from_semantics(true)
+        .frame_builder(move |_, child, _, _| {
+            Widget::from(Padding::new(EdgeInsets::all(1.), child)).with_key(inner)
+        })
+        .loading_builder(move |_, child, _| Widget::from(Center::new(child)).with_key(outer));
+    let mut runtime = Runtime::new(image.into()).unwrap();
+    let assert_structure = |runtime: &Runtime| {
+        let tree = runtime.tree();
+        let inner = tree.element_with_key(&Key::Global(inner)).unwrap();
+        let outer = tree.element_with_key(&Key::Global(outer)).unwrap();
+        assert_eq!(tree.parent(inner), Some(outer));
+    };
+    frame(&mut runtime);
+    assert_structure(&runtime);
+    completer.report_chunk(chunk(10));
+    frame(&mut runtime);
+    assert_structure(&runtime);
+    complete(&completer);
+    assert!(has_image(&frame(&mut runtime)));
+    assert_structure(&runtime);
+}
+
+fn assert_loading_builder_change(install: bool) {
+    let (source, completer) = feed();
+    let (image, placeholder) = (GlobalKey::new(), GlobalKey::new());
+    let log = Progress::default();
+    let builder = |present: bool| present.then(|| (log.clone(), placeholder));
+    let mut runtime = Runtime::new(scene(&source, image, builder(!install))).unwrap();
+    frame(&mut runtime);
+    let mounted = runtime
+        .tree()
+        .element_with_key(&Key::Global(image))
+        .unwrap();
+
+    assert!(completer.report_chunk(chunk(10)));
+    assert_eq!(runtime.frame_requested(), !install);
+    if !install {
+        frame(&mut runtime);
+    }
+    runtime
+        .schedule_update(mounted, scene(&source, image, builder(install)))
+        .unwrap();
+    frame(&mut runtime);
+    assert_eq!(
+        runtime.tree().element_with_key(&Key::Global(image)),
+        Some(mounted)
+    );
+    assert_eq!(source.resolves.get(), 1);
+    assert_eq!(source.stream.has_chunk_listeners(), install);
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&Key::Global(placeholder))
+            .is_none()
+    );
+    if install {
+        // Installing the listener does not replay a previously ignored chunk.
+        assert_eq!(*log.borrow(), [None]);
+    }
+    let prior = log.borrow().len();
+    assert!(completer.report_chunk(chunk(10)));
+    assert_eq!(
+        runtime.frame_requested(),
+        install,
+        "equal chunks are still events"
+    );
+    if install {
+        frame(&mut runtime);
+        assert!(
+            runtime
+                .tree()
+                .element_with_key(&Key::Global(placeholder))
+                .is_some()
+        );
+        assert_eq!(log.borrow()[prior], Some(chunk(10)));
+    } else {
+        assert_eq!(log.borrow().len(), prior);
+    }
+}
+
+#[test]
+fn adding_a_loading_builder_enables_new_progress_on_the_same_stream() {
+    assert_loading_builder_change(true);
+}
+
+#[test]
+fn removing_a_loading_builder_detaches_progress_without_reloading() {
+    assert_loading_builder_change(false);
+}
