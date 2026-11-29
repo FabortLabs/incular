@@ -82,12 +82,15 @@ The debug comparison at :394 first lays out zero padding, then
 verifies that replacing it with negative edges triggers the specific
 SliverPadding assertion rather than silently clamping.
 
-The direct padding render control for :419 compares the trailing
-extent after switching through all four directions, then again
-at a scroll offset of 99,999.9. It is partial because Incular derives
-the result from live geometry and child constraints rather than
-exposing the original Flutter RenderSliver getter. Three originals
-and four focused Rust targets (23 tests) passed.
+The paired :419 test now queries the padding's actual before/after
+edges on an otherwise empty mounted viewport, rather than deriving
+them from unrelated geometry. It switches up, down, right, left,
+then checks left at an out-of-view offset of 99,999.9. The after
+edges stay 2, 8, 4, 1, 1, with the same retained viewport and no
+dummy materialized child. A direct render control verifies absence
+before layout and the separate reverse-growth direction rules.
+Both selected Flutter registrations and 16 focused native padding
+tests passed; :191's hit-path entry remains a separate check.
 
 ## Three-sliver placements across the full scroll sample
 

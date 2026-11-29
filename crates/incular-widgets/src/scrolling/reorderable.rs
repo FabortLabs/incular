@@ -583,6 +583,7 @@ impl From<ReorderableList> for Widget {
                 inner: RefCell::new(render_sliver),
                 padding: padding.into(),
                 safe_padding: None,
+                resolved_main_axis: None,
             });
         }
         let inherit = value

@@ -915,6 +915,7 @@ fn list_view_widget(value: ListView) -> Widget {
             inner: RefCell::new(sliver),
             padding: padding.into(),
             safe_padding: None,
+            resolved_main_axis: None,
         });
     }
     let semantic_child_count = sliver.child_count();
@@ -1346,6 +1347,7 @@ fn grid_view_widget(value: GridView) -> Widget {
             inner: RefCell::new(sliver),
             padding: padding.into(),
             safe_padding: None,
+            resolved_main_axis: None,
         });
     }
     let semantic_child_count = sliver.child_count();

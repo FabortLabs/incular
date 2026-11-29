@@ -178,11 +178,34 @@ impl SliverLayout {
     }
 }
 
+/// Main-axis insets resolved by a padding sliver's most recent layout.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SliverPaddingExtents {
+    pub before: f32,
+    pub after: f32,
+}
+
 /// Retained sliver protocol. Implementations receive viewport constraints and
 /// return geometry plus only the children needed for the current paint/cache
 /// interval. This is the analogue of Flutter's `RenderSliver` contract.
 pub trait RenderSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout;
+
+    /// Resolved insets for a padding sliver, in its direction of growth.
+    /// Before layout and for slivers without their own padding this is absent.
+    fn padding_extents(&self) -> Option<SliverPaddingExtents> {
+        None
+    }
+
+    /// Flutter RenderSliverPadding.beforePadding, when applicable.
+    fn before_padding(&self) -> Option<f32> {
+        self.padding_extents().map(|padding| padding.before)
+    }
+
+    /// Flutter RenderSliverPadding.afterPadding, when applicable.
+    fn after_padding(&self) -> Option<f32> {
+        self.padding_extents().map(|padding| padding.after)
+    }
 
     /// An explicit cross-axis extent reported by the most recent layout.
     /// When absent, consumers keep the incoming cross-axis extent.
@@ -372,6 +395,9 @@ pub(crate) trait SliverViewportDelegate {
     fn revision(&self) -> u64;
     fn sliver_count(&self) -> usize;
     fn sliver_pads_ends(&self, _index: usize) -> Option<bool> {
+        None
+    }
+    fn sliver_padding_extents(&self, _index: usize) -> Option<SliverPaddingExtents> {
         None
     }
     fn child_count(&self) -> Option<usize>;

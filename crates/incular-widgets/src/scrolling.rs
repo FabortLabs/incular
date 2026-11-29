@@ -134,7 +134,8 @@ pub use geometry::SliverKeepAliveSource;
 pub use grid_geometry::{SliverGridGeometry, SliverGridRegularTileLayout};
 pub use geometry::{
     RenderSliver, ScrollCacheExtent, SliverChildId, SliverChildLayout, SliverChildPlacement,
-    SliverLayout, SliverPaintOrder, SliverScrollDependency, SliverViewportConfig,
+    SliverLayout, SliverPaddingExtents, SliverPaintOrder, SliverScrollDependency,
+    SliverViewportConfig,
 };
 pub(crate) use geometry::{
     SliverAxisResolution, SliverKeyboardDismissal, SliverRevealGeometry, SliverViewportDelegate, SliverViewportLayout,

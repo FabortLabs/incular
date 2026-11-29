@@ -2804,9 +2804,14 @@ pub(super) struct PaddingRenderSliver {
     pub(super) inner: RefCell<Box<dyn RenderSliver>>,
     pub(super) padding: crate::EdgeInsetsGeometry,
     pub(super) safe_padding: Option<(EdgeInsets, incular_config::MediaQueryEdges)>,
+    pub(super) resolved_main_axis: Option<SliverPaddingExtents>,
 }
 
 impl RenderSliver for PaddingRenderSliver {
+    fn padding_extents(&self) -> Option<SliverPaddingExtents> {
+        self.resolved_main_axis
+    }
+
     fn reveal_child(
         &mut self,
         child: SliverChildId,
@@ -2865,6 +2870,7 @@ impl RenderSliver for PaddingRenderSliver {
         } else {
             (physical_start, physical_end)
         };
+        self.resolved_main_axis = Some(SliverPaddingExtents { before, after });
         let total_padding = before + after;
         let paint_offset = |from: f32, to: f32| {
             let start = from.max(constraints.scroll_offset);
@@ -4487,6 +4493,12 @@ impl SliverViewportDelegate for SequenceViewportDelegate {
         let sequence = self.sequence.try_borrow().ok()?;
         let sliver = sequence.children.get(index)?.try_borrow().ok()?;
         sliver.viewport_pads_ends()
+    }
+
+    fn sliver_padding_extents(&self, index: usize) -> Option<SliverPaddingExtents> {
+        let sequence = self.sequence.try_borrow().ok()?;
+        let sliver = sequence.children.get(index)?.try_borrow().ok()?;
+        sliver.padding_extents()
     }
 
     fn child_count(&self) -> Option<usize> {

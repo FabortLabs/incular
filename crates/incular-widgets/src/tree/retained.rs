@@ -1378,6 +1378,21 @@ impl WidgetTree {
         Some((child, *entry.sliver_child_ids().get(slot)?))
     }
 
+    /// The actual before/after padding of a top-level viewport sliver in
+    /// its last layout, including a childless or offscreen padding sliver.
+    #[must_use]
+    pub fn sliver_padding_extents(
+        &self,
+        viewport: ElementId,
+        index: usize,
+    ) -> Option<crate::SliverPaddingExtents> {
+        let render = self.render_id(viewport)?;
+        let RenderKind::SliverViewport { config } = self.render_object_kind(render)? else {
+            return None;
+        };
+        config.delegate.sliver_padding_extents(index)
+    }
+
     /// Looks up geometry from the viewport's last laid-out sliver run
     /// rather than inferring an obstruction from currently painted pixels.
     pub(crate) fn sliver_reveal_geometry(

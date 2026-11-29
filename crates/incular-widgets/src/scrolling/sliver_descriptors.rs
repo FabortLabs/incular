@@ -288,6 +288,7 @@ impl Sliver for SliverPadding {
             )),
             padding: self.padding,
             safe_padding: None,
+            resolved_main_axis: None,
         })
     }
 }
@@ -2444,6 +2445,7 @@ impl Sliver for SliverSafeArea {
             inner: RefCell::new(inner),
             padding: crate::EdgeInsetsGeometry::Physical(EdgeInsets::ZERO),
             safe_padding: Some((self.minimum, self.edges)),
+            resolved_main_axis: None,
         })
     }
 }

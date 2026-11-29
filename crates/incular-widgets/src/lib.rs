@@ -335,6 +335,7 @@ pub use incular_text::{FlutterTextEditingValue, FlutterTextSelection};
 pub use indexed_semantics::IndexedSemantics;
 #[doc(hidden)]
 pub use scrolling::SliverKeepAliveSource;
+pub use scrolling::SliverPaddingExtents;
 pub use scrolling::{ClipOverlapBehavior, SliverClipRRect, SliverClipRect};
 pub use inherited_data::{
     CapturedThemes, InheritedModel, InheritedModelData, InheritedNotifier, SharedAppData,

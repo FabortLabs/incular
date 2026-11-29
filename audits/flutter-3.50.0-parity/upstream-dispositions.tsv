@@ -1197,7 +1197,7 @@ packages/flutter/test/widgets/slivers_padding_test.dart	646	SliverPadding passes
 packages/flutter/test/widgets/slivers_padding_test.dart	505	SliverPadding propagates geometry offset corrections	paired-match	upstream-sliver-padding.md#retained-anchor-repair-and-touch-input-comparison
 packages/flutter/test/widgets/slivers_padding_test.dart	348	Viewport+SliverPadding changing padding	paired-match	upstream-sliver-padding.md#replacing-padding-and-changing-direction
 packages/flutter/test/widgets/slivers_padding_test.dart	394	Viewport+SliverPadding changing padding to negative asserts	paired-match	upstream-sliver-padding.md#replacing-padding-and-changing-direction
-packages/flutter/test/widgets/slivers_padding_test.dart	419	Viewport+SliverPadding changing direction	partial-match	upstream-sliver-padding.md#replacing-padding-and-changing-direction
+packages/flutter/test/widgets/slivers_padding_test.dart	419	Viewport+SliverPadding changing direction	paired-match	upstream-sliver-padding.md#replacing-padding-and-changing-direction
 packages/flutter/test/widgets/slivers_padding_test.dart	65	Viewport+SliverPadding basic test (VISUAL)	paired-match	upstream-sliver-padding.md#three-sliver-placements-across-the-full-scroll-sample
 packages/flutter/test/widgets/slivers_padding_test.dart	107	Viewport+SliverPadding basic test (LTR)	paired-match	upstream-sliver-padding.md#three-sliver-placements-across-the-full-scroll-sample
 packages/flutter/test/widgets/slivers_padding_test.dart	149	Viewport+SliverPadding basic test (RTL)	paired-match	upstream-sliver-padding.md#three-sliver-placements-across-the-full-scroll-sample
