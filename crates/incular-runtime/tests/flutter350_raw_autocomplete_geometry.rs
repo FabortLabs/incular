@@ -350,3 +350,173 @@ fn a_scaled_field_scales_its_popup_and_hit_geometry() {
 fn a_quarter_turned_field_rotates_its_popup_and_hit_geometry() {
     check_transformed_anchor(true);
 }
+
+const SCREEN_OPTIONS: &[&str] = &[
+    "aardvark",
+    "bobcat",
+    "chameleon",
+    "dingo",
+    "elephant",
+    "flamingo",
+    "goose",
+    "hippopotamus",
+    "iguana",
+    "jaguar",
+    "koala",
+    "lemur",
+    "mouse",
+    "northern white rhinoceros",
+];
+
+fn resizable_popup(size: Size, up: bool) -> Runtime {
+    use incular_widgets::Padding;
+
+    let menu = raw(
+        Some(if up {
+            OptionsViewOpenDirection::Up
+        } else {
+            OptionsViewOpenDirection::Down
+        }),
+        SCREEN_OPTIONS,
+        |options| {
+            Widget::from(
+                ListView::builder(options.len(), {
+                    let options = options.to_vec();
+                    move |index| Widget::from(Text::new(options[index])).with_key(index as u64)
+                })
+                .padding(EdgeInsets::ZERO)
+                .item_extent(48.)
+                .shrink_wrap(true),
+            )
+        },
+    )
+    .field_view_builder(|_, controller, focus, _| {
+        Widget::from(
+            SizedBox::new().width(f32::INFINITY).height(24.).child(
+                EditableText::new(controller.clone())
+                    .focus_node(focus.clone())
+                    .text_direction(TextDirection::Ltr),
+            ),
+        )
+        .with_key("field")
+    });
+    app(
+        Padding::symmetric(
+            32.,
+            0.,
+            Align::new(
+                if up {
+                    Alignment::CENTER
+                } else {
+                    Alignment::TOP_LEFT
+                },
+                menu,
+            ),
+        ),
+        size,
+    )
+}
+
+fn resize_popup(runtime: &mut Runtime, width: f32, height: f32) {
+    let size = Size::new(width, height);
+    let mut environment = runtime.environment();
+    environment.viewport = size;
+    runtime.set_environment(environment);
+    frame(runtime, size);
+}
+
+fn source_rect(left: f32, top: f32, width: f32, height: f32) -> Rect {
+    Rect::from_origin_size(Offset::new(left, top), Size::new(width, height))
+}
+
+fn visible_choice_count(runtime: &Runtime) -> usize {
+    let menu = rect(runtime, "options");
+    (0..SCREEN_OPTIONS.len())
+        .filter(|index| {
+            let key = (*index as u64).into();
+            runtime
+                .tree()
+                .element_with_key(&key)
+                .and_then(|id| runtime.tree().element_bounds(id))
+                .is_some_and(|row| row.intersects(menu))
+        })
+        .count()
+}
+
+#[test]
+fn landscape_to_portrait_preserves_the_top_anchor_and_all_fourteen_rows() {
+    let mut runtime = resizable_popup(Size::new(1920., 1080.), false);
+    tap_field(&mut runtime);
+    frame(&mut runtime, Size::new(1920., 1080.));
+    assert_eq!(rect(&runtime, "field"), source_rect(32., 0., 1856., 24.));
+    assert_eq!(
+        rect(&runtime, "options"),
+        source_rect(32., 24., 1856., 672.)
+    );
+    assert_eq!(visible_choice_count(&runtime), 14);
+
+    resize_popup(&mut runtime, 1070., 1770.);
+    assert_eq!(rect(&runtime, "field"), source_rect(32., 0., 1006., 24.));
+    assert_eq!(
+        rect(&runtime, "options"),
+        source_rect(32., 24., 1006., 672.)
+    );
+    assert_eq!(visible_choice_count(&runtime), 14);
+}
+
+#[test]
+fn portrait_to_landscape_caps_downward_options_at_the_window_bottom() {
+    let mut runtime = resizable_popup(Size::new(1070., 1770.), false);
+    tap_field(&mut runtime);
+    frame(&mut runtime, Size::new(1070., 1770.));
+    assert_eq!(visible_choice_count(&runtime), 14);
+    assert_eq!(
+        rect(&runtime, "options"),
+        source_rect(32., 24., 1006., 672.)
+    );
+
+    resize_popup(&mut runtime, 1920., 580.);
+    assert_eq!(rect(&runtime, "field"), source_rect(32., 0., 1856., 24.));
+    assert_eq!(
+        rect(&runtime, "options"),
+        source_rect(32., 24., 1856., 556.)
+    );
+    assert_eq!(visible_choice_count(&runtime), 12);
+}
+
+#[test]
+fn tiny_downward_window_overlaps_the_field_to_keep_a_whole_option() {
+    let mut runtime = resizable_popup(Size::new(1070., 1770.), false);
+    tap_field(&mut runtime);
+    frame(&mut runtime, Size::new(1070., 1770.));
+    resize_popup(&mut runtime, 1920., 580.);
+    assert_eq!(visible_choice_count(&runtime), 12);
+
+    resize_popup(&mut runtime, 1920., 48.);
+    assert_eq!(rect(&runtime, "field"), source_rect(32., 0., 1856., 24.));
+    assert_eq!(rect(&runtime, "options"), source_rect(32., 0., 1856., 48.));
+    assert_eq!(visible_choice_count(&runtime), 1);
+}
+
+#[test]
+fn upward_options_track_centered_field_and_overlap_it_in_the_shortest_window() {
+    let mut runtime = resizable_popup(Size::new(1070., 1770.), true);
+    tap_field(&mut runtime);
+    frame(&mut runtime, Size::new(1070., 1770.));
+    assert_eq!(rect(&runtime, "field"), source_rect(32., 873., 1006., 24.));
+    assert_eq!(
+        rect(&runtime, "options"),
+        source_rect(32., 201., 1006., 672.)
+    );
+    assert_eq!(visible_choice_count(&runtime), 14);
+
+    resize_popup(&mut runtime, 1920., 580.);
+    assert_eq!(rect(&runtime, "field"), source_rect(32., 278., 1856., 24.));
+    assert_eq!(rect(&runtime, "options"), source_rect(32., 0., 1856., 278.));
+    assert_eq!(visible_choice_count(&runtime), 6);
+
+    resize_popup(&mut runtime, 1920., 90.);
+    assert_eq!(rect(&runtime, "field"), source_rect(32., 33., 1856., 24.));
+    assert_eq!(rect(&runtime, "options"), source_rect(32., 0., 1856., 48.));
+    assert_eq!(visible_choice_count(&runtime), 1);
+}

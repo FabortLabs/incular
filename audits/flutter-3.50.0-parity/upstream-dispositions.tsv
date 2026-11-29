@@ -5939,3 +5939,7 @@ packages/flutter/test/widgets/autocomplete_test.dart	1724	can jump to ends with 
 packages/flutter/test/widgets/autocomplete_test.dart	1815	can navigate with page up/down keys	paired-match	upstream-raw-autocomplete-field-lifecycle.md#keyboard-navigation-and-selection
 packages/flutter/test/widgets/autocomplete_test.dart	2067	optionsViewBuilders can use AutocompleteHighlightedOption to highlight selected option	paired-match	upstream-raw-autocomplete-field-lifecycle.md#keyboard-navigation-and-selection
 packages/flutter/test/widgets/autocomplete_test.dart	2172	floating menu goes away on select	paired-match	upstream-raw-autocomplete-field-lifecycle.md#keyboard-navigation-and-selection
+packages/flutter/test/widgets/autocomplete_test.dart	2452	options when screen changes landscape to portrait	paired-match	upstream-raw-autocomplete-window-geometry.md
+packages/flutter/test/widgets/autocomplete_test.dart	2521	options when screen changes portrait to landscape and overflows	paired-match	upstream-raw-autocomplete-window-geometry.md
+packages/flutter/test/widgets/autocomplete_test.dart	2596	screen changes portrait to landscape and overflows	paired-match	upstream-raw-autocomplete-window-geometry.md
+packages/flutter/test/widgets/autocomplete_test.dart	2691	when opening up screen changes portrait to landscape and overflows	paired-match	upstream-raw-autocomplete-window-geometry.md
