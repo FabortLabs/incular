@@ -11,6 +11,15 @@ use crate::overscroll_indicator::ScrollOverscrollIndicator;
 use crate::scroll_behavior::OverscrollStyle;
 use crate::scrolling::SliverKeepAliveSource;
 
+// A raw ListWheelViewport only lays out rows; the scroll-view wrapper
+// delivers the scroll position's notifications.
+fn wheel_notification_controller(kind: &RenderKind) -> Option<&ScrollController> {
+    match kind {
+        RenderKind::ListWheelScrollView { config } => Some(config.scroll_interaction().0),
+        _ => None,
+    }
+}
+
 /// Semantics-only reactive sources use the same retained render consumer,
 /// so neither rebuild nor measurement is scheduled when an inset changes.
 fn keyboard_dismiss_controller(kind: &RenderKind) -> Option<&ScrollController> {
@@ -577,7 +586,7 @@ impl WidgetTree {
             }
             let (new_kind, insets) =
                 render_context.build(|context| render_configuration(&widget, context));
-            self.check_keyboard_dismiss_listener_change(render, &new_kind);
+            self.check_scroll_notification_source_change(render, &new_kind);
             self.update_semantic_bounds_insets(render, insets);
             let invalidation = self
                 .render_live_mut(render, "rebound render must remain live")
@@ -1074,7 +1083,7 @@ impl WidgetTree {
                     };
                     let (new_kind, insets) =
                         context.build(|context| render_configuration(&widget, context));
-                    self.check_keyboard_dismiss_listener_change(render, &new_kind);
+                    self.check_scroll_notification_source_change(render, &new_kind);
                     self.update_semantic_bounds_insets(render, insets);
                     let invalidation = self
                         .render_live_mut(render, "inherited render must remain live")
@@ -1378,7 +1387,7 @@ impl WidgetTree {
             .shared_kind();
         let (new_kind, insets) =
             render_context.build(|context| render_configuration(widget, context));
-        self.check_keyboard_dismiss_listener_change(render, &new_kind);
+        self.check_scroll_notification_source_change(render, &new_kind);
         self.update_semantic_bounds_insets(render, insets);
         carry_replaced_transition(&old_kind, &new_kind);
         // A rebuilt viewport descriptor starts with fresh sliver estimates.
@@ -2719,12 +2728,14 @@ impl WidgetTree {
         }
     }
 
-    fn check_keyboard_dismiss_listener_change(&mut self, render: RenderObjectId, next: &RenderKind) {
+    fn check_scroll_notification_source_change(&mut self, render: RenderObjectId, next: &RenderKind) {
         let previous = self
             .render_live(render, "updated render must remain live")
             .object
             .kind();
-        if keyboard_dismiss_controller(previous) != keyboard_dismiss_controller(next) {
+        if keyboard_dismiss_controller(previous) != keyboard_dismiss_controller(next)
+            || wheel_notification_controller(previous) != wheel_notification_controller(next)
+        {
             self.tracked.notification_subscriptions_dirty = true;
         }
     }
@@ -3415,7 +3426,11 @@ impl WidgetTree {
             let Some(element) = self.elements.get(current.0) else {
                 continue;
             };
-            let next_depth = if let Some(controller) = self.scroll_controller_for_element(current) {
+            let controller = self.scroll_controller_for_element(current).or_else(|| {
+                let render = self.renders.get(element.render.0)?;
+                wheel_notification_controller(render.object.kind()).cloned()
+            });
+            let next_depth = if let Some(controller) = controller {
                 if !out.iter().any(|(existing, _)| *existing == controller) {
                     out.push((controller, depth));
                 }

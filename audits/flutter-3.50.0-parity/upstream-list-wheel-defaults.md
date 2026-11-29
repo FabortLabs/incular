@@ -110,3 +110,24 @@ bug; it now reports the discovered limit in both the layout result and
 the controller before returning, without emitting a premature selection.
 Nine materialization, ten wheel configuration, seven adjacent runtime,
 and seventeen wheel scroll tests passed.
+
+## Fixed-extent fling notifications
+
+Pinned :1591 and both :1640 platform variants passed. The retained
+wheel previously never bubbled its controller's updates to an
+ancestor NotificationListener. With that route connected, the
+initial layout also emitted a spurious update from zero to the
+configured starting item. The wheel now routes ordinary scroll
+updates, but geometry corrections during layout do not masquerade
+as movement. The listener is rebound on controller replacement;
+explicit jump requests are not suppressed.
+
+Mounted native tests replay all 50 timed touch deltas and observe
+50 actual update notifications. The slow fling passes through
+40,050 px, then returns to item 40 within 0.2 px of 40,000 after the
+reference's one-second frame. The iOS and macOS policies pass
+through 4,556.8267 px and settle at item 49 within 0.3 px of 4,900.
+Both tests observe additional notifications during settlement.
+The slow case retains Flutter's plain spring tolerance rather
+than forcing an exact pixel after every possible frame cadence.
+Two new tests and 19 adjacent native wheel checks passed.

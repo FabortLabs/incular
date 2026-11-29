@@ -96,6 +96,7 @@ pub(crate) struct ExtentPublication {
     pub(crate) old_content: f32,
     pub(crate) old_viewport: f32,
     pub(crate) old_offset: f32,
+    notify_offset_change: bool,
 }
 
 /// The default clamping policy used by native desktop/mobile views.
@@ -1090,6 +1091,10 @@ impl ScrollController {
     ) -> ExtentPublication {
         state.externally_published_metrics = state.metric_attachment.is_none();
         let old_offset = state.offset;
+        // Fixed-extent positioning during layout uses correctPixels, not a
+        // scroll update. A deferred explicit jump is still a scroll request.
+        let notify_offset_change =
+            update.fixed_item_extent.is_none() || state.pending_jump_offset.is_some();
         let old_content = state.content_extent;
         let old_viewport = state.viewport_extent;
         let old_min_offset = state.min_offset;
@@ -1294,6 +1299,7 @@ impl ScrollController {
             old_content,
             old_viewport,
             old_offset,
+            notify_offset_change,
         }
     }
 
@@ -1311,7 +1317,9 @@ impl ScrollController {
         {
             self.dispatch_notification(ScrollNotificationType::Metrics, 0., 0.);
         }
-        if (next_offset - publication.old_offset).abs() > f32::EPSILON {
+        if publication.notify_offset_change
+            && (next_offset - publication.old_offset).abs() > f32::EPSILON
+        {
             self.dispatch_notification(
                 ScrollNotificationType::Update,
                 next_offset - publication.old_offset,
