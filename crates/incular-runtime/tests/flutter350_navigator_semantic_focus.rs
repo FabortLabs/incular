@@ -67,7 +67,17 @@ fn map(values: [(&str, MessageValue); 3]) -> MessageValue {
     )
 }
 
-fn verify_route_return(web: bool, replace: bool, fail: bool) {
+#[derive(Clone, Copy)]
+enum HostPolicy {
+    Ios,
+    Web,
+    Android,
+    AndroidDetached,
+}
+
+fn verify_route_return(policy: HostPolicy, replace: bool, fail: bool) {
+    let web = matches!(policy, HostPolicy::Web);
+    let android = matches!(policy, HostPolicy::Android | HostPolicy::AndroidDetached);
     let remembered_item_gains = Rc::new(Cell::new(0));
     let gains = remembered_item_gains.clone();
     let keyboard_focus = incular_widgets::FocusNode::new();
@@ -86,7 +96,11 @@ fn verify_route_return(web: bool, replace: bool, fail: bool) {
     let navigator = Navigator::new();
     navigator.push(PageRouteBuilder::new("/", first).build());
     let mut runtime = Runtime::new(Stack::new(Vec::<Widget>::new()).into()).unwrap();
-    runtime.set_text_target_platform(TargetPlatform::Ios);
+    runtime.set_text_target_platform(if android {
+        TargetPlatform::Android
+    } else {
+        TargetPlatform::Ios
+    });
     runtime.set_browser_text_input(web);
     runtime.set_platform_semantics_enabled(true);
     let outlet = Rc::new(RefCell::new(RouteOutlet::new(
@@ -96,44 +110,51 @@ fn verify_route_return(web: bool, replace: bool, fail: bool) {
     let messages = Messages::default();
     let reports = Rc::new(RefCell::new(Vec::new()));
     let accessibility = AccessibilityFocus::default();
-    outlet
-        .borrow_mut()
-        .bind_ios_accessibility_focus(&accessibility, {
-            let mut service = SemanticsService::new(Host {
-                messages: messages.clone(),
-                fail,
-            });
-            service.set_node_error_reporter({
-                let reports = reports.clone();
-                move |report| {
-                    let SemanticsMessageError::Send(source) = report.error else {
-                        panic!("the reported error must preserve the host failure");
-                    };
-                    reports.borrow_mut().push((
-                        report.node_id,
-                        report.library,
-                        report.context,
-                        source.to_string(),
-                    ));
-                }
-            });
-            let service = RefCell::new(service);
-            let weak_outlet = Rc::downgrade(&outlet);
+    let send = {
+        let mut service = SemanticsService::new(Host {
+            messages: messages.clone(),
+            fail,
+        });
+        service.set_node_error_reporter({
             let reports = reports.clone();
-            move |id| {
-                assert!(weak_outlet.upgrade().unwrap().try_borrow_mut().is_ok());
-                let mut service = service.borrow_mut();
-                let mut result = std::pin::pin!(service.restore_route_focus(id));
-                let mut cx = Context::from_waker(Waker::noop());
-                if fail {
-                    assert!(result.as_mut().poll(&mut cx).is_pending());
-                    assert!(reports.borrow().is_empty());
-                    assert!(matches!(result.as_mut().poll(&mut cx), Poll::Ready(Err(_))));
-                } else {
-                    assert!(matches!(result.as_mut().poll(&mut cx), Poll::Ready(Ok(()))));
-                }
+            move |report| {
+                let SemanticsMessageError::Send(source) = report.error else {
+                    panic!("the reported error must preserve the host failure");
+                };
+                reports.borrow_mut().push((
+                    report.node_id,
+                    report.library,
+                    report.context,
+                    source.to_string(),
+                ));
             }
         });
+        let service = RefCell::new(service);
+        let weak_outlet = Rc::downgrade(&outlet);
+        let reports = reports.clone();
+        move |id| {
+            assert!(weak_outlet.upgrade().unwrap().try_borrow_mut().is_ok());
+            let mut service = service.borrow_mut();
+            let mut result = std::pin::pin!(service.restore_route_focus(id));
+            let mut cx = Context::from_waker(Waker::noop());
+            if fail {
+                assert!(result.as_mut().poll(&mut cx).is_pending());
+                assert!(reports.borrow().is_empty());
+                assert!(matches!(result.as_mut().poll(&mut cx), Poll::Ready(Err(_))));
+            } else {
+                assert!(matches!(result.as_mut().poll(&mut cx), Poll::Ready(Ok(()))));
+            }
+        }
+    };
+    if android {
+        outlet
+            .borrow_mut()
+            .bind_android_accessibility_focus(&accessibility, send);
+    } else {
+        outlet
+            .borrow_mut()
+            .bind_ios_accessibility_focus(&accessibility, send);
+    }
     let report = |id| {
         let bytes = StandardMessageCodec::encode_message(&map([
             ("type", MessageValue::String("didGainFocus".into())),
@@ -200,6 +221,15 @@ fn verify_route_return(web: bool, replace: bool, fail: bool) {
         messages.borrow().is_empty(),
         "do not send while the dialog exits"
     );
+    if android {
+        std::thread::sleep(Duration::from_millis(320));
+        runtime.process_runtime_work();
+        assert!(
+            messages.borrow().is_empty(),
+            "the delay does not start at pop"
+        );
+    }
+    let disposal = Instant::now();
     present(&mut runtime, 900);
     assert!(find_label(&runtime, "Dialog subtree").is_none());
     if replace {
@@ -213,7 +243,28 @@ fn verify_route_return(web: bool, replace: bool, fail: bool) {
     // a second DidGain notification. It must be sent to the accessibility
     // host, which may independently acknowledge focus later.
     assert_eq!(remembered_item_gains.get(), 1);
-    assert_eq!(messages.borrow().len(), usize::from(!web));
+    assert_eq!(messages.borrow().len(), usize::from(!web && !android));
+    if matches!(policy, HostPolicy::AndroidDetached) {
+        outlet.borrow_mut().unbind_accessibility_focus();
+        std::thread::sleep(Duration::from_millis(340));
+        runtime.process_runtime_work();
+        assert!(
+            messages.borrow().is_empty(),
+            "a detached host cannot receive delayed focus"
+        );
+        return;
+    }
+    if android {
+        while messages.borrow().is_empty() {
+            assert!(
+                disposal.elapsed() < Duration::from_secs(5),
+                "host was not woken"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+            runtime.process_runtime_work();
+        }
+        assert!(disposal.elapsed() >= Duration::from_millis(300));
+    }
     present(&mut runtime, 901);
     if web {
         assert!(messages.borrow().is_empty());
@@ -247,20 +298,30 @@ fn verify_route_return(web: bool, replace: bool, fail: bool) {
 
 #[test]
 fn ios_pop_restores_the_saved_semantic_node_after_dialog_disposal() {
-    verify_route_return(false, false, false);
+    verify_route_return(HostPolicy::Ios, false, false);
 }
 
 #[test]
 fn browser_pop_does_not_send_a_native_focus_request() {
-    verify_route_return(true, false, false);
+    verify_route_return(HostPolicy::Web, false, false);
 }
 
 #[test]
 fn route_replacement_does_not_restore_through_the_uncovered_route() {
-    verify_route_return(false, true, false);
+    verify_route_return(HostPolicy::Ios, true, false);
 }
 
 #[test]
 fn ios_focus_restore_reports_the_asynchronous_transport_error_once() {
-    verify_route_return(false, false, true);
+    verify_route_return(HostPolicy::Ios, false, true);
+}
+
+#[test]
+fn android_waits_an_additional_300_ms_and_does_not_require_a_frame_to_deliver() {
+    verify_route_return(HostPolicy::Android, false, false);
+}
+
+#[test]
+fn detaching_the_android_host_drops_its_pending_focus_request() {
+    verify_route_return(HostPolicy::AndroidDetached, false, false);
 }

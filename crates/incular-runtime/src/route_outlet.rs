@@ -70,7 +70,7 @@ use super::{
 };
 use crate::{
     RouteTaskBinding,
-    route_accessibility::{FocusDelivery, RouteAccessibility},
+    route_accessibility::{ANDROID_REFOCUS_DELAY, FocusDelivery, RouteAccessibility},
     route_focus::RouteFocusState,
 };
 
@@ -784,7 +784,29 @@ impl RouteOutlet {
         focus: &incular_platform::AccessibilityFocus,
         request_focus: impl Fn(i64) + 'static,
     ) {
-        self.accessibility = Some(RouteAccessibility::new(&self.navigator, focus, request_focus));
+        self.accessibility = Some(RouteAccessibility::new(
+            &self.navigator,
+            focus,
+            std::time::Duration::ZERO,
+            request_focus,
+        ));
+    }
+
+    /// Connects an Android screen-reader host. Like iOS, the request waits
+    /// for route disposal; it then waits 300 ms for Android system focus
+    /// to settle. The timer wakes at its deadline rather than requesting
+    /// animation frames while waiting.
+    pub fn bind_android_accessibility_focus(
+        &mut self,
+        focus: &incular_platform::AccessibilityFocus,
+        request_focus: impl Fn(i64) + 'static,
+    ) {
+        self.accessibility = Some(RouteAccessibility::new(
+            &self.navigator,
+            focus,
+            ANDROID_REFOCUS_DELAY,
+            request_focus,
+        ));
     }
 
     /// Drops this outlet's focus reports and any unissued return request.
@@ -1546,8 +1568,8 @@ impl RouteOutlet {
         // wipes anything flagged mid-frame. Quiet frames schedule
         // nothing; errors never reach here.
         outlet.borrow().flag_stale_frames(runtime);
-        for (send, node) in focus_deliveries {
-            send(node);
+        for delivery in focus_deliveries {
+            delivery.deliver(runtime);
         }
         Ok(output)
     }

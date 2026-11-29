@@ -60,4 +60,18 @@ and inject one asynchronous rejection. No second semantic-gain or
 keyboard-focus notification stands in for the return request.
 Both registrations remain partial for the default shipping app:
 the built-in UIKit shell does not automatically wire this adapter to
-VoiceOver, and the Android-specific delay still needs its own bridge.
+VoiceOver.
+
+## Android delay
+
+A separate pinned Flutter probe exercises a real zero-duration route:
+the previous focus is not requested at disposal or 299 ms later, and
+the exact node-5 envelope is sent at 300 ms. Incular's explicit Android
+bridge begins its 300 ms delay only after the closing route stops being
+presented. The mounted regression lets more than 300 ms elapse with
+the route still exiting and confirms no send, then verifies delivery
+after disposal without another render frame. Unbinding the embedder
+while the timer is outstanding suppresses delivery to the old host.
+This uses a window-owned timer, not animation-frame polling. Android
+device integration is still separate; this authored case adds no
+paired-registration credit.

@@ -3,14 +3,53 @@
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
-    rc::Rc,
+    rc::{Rc, Weak},
+    time::Duration,
 };
 
 use incular_core::reactivity::Subscription;
 use incular_navigation::{NavigationEvent, Navigator, NavigatorObserver, RouteId};
 use incular_platform::AccessibilityFocus;
 
-pub(crate) type FocusDelivery = (Rc<dyn Fn(i64)>, i64);
+use crate::Runtime;
+
+/// Android waits for its system refocus to finish before requesting the
+/// previous target. Flutter starts this delay after the route disposes.
+pub(crate) const ANDROID_REFOCUS_DELAY: Duration = Duration::from_millis(300);
+
+pub(crate) struct FocusDelivery {
+    sender: Weak<dyn Fn(i64)>,
+    node: i64,
+    delay: Duration,
+}
+
+impl FocusDelivery {
+    pub(crate) fn deliver(self, runtime: &mut Runtime) {
+        let Self {
+            sender,
+            node,
+            delay,
+        } = self;
+        if delay.is_zero() {
+            if let Some(send) = sender.upgrade() {
+                send(node);
+            }
+            return;
+        }
+        runtime.spawner().spawn_into_in(
+            &runtime.window_task_scope(),
+            crate::executor::sleep(delay),
+            move |result, runtime| {
+                if result.is_ok()
+                    && !runtime.browser_text_input
+                    && let Some(send) = sender.upgrade()
+                {
+                    send(node);
+                }
+            },
+        );
+    }
+}
 
 #[derive(Default)]
 struct State {
@@ -23,6 +62,7 @@ struct State {
 pub(crate) struct RouteAccessibility {
     state: Rc<RefCell<State>>,
     send: Rc<dyn Fn(i64)>,
+    delay: Duration,
     _focus: Subscription,
     _navigation: NavigatorObserver,
 }
@@ -31,6 +71,7 @@ impl RouteAccessibility {
     pub(crate) fn new(
         navigator: &Navigator,
         focus: &AccessibilityFocus,
+        delay: Duration,
         send: impl Fn(i64) + 'static,
     ) -> Self {
         let state = Rc::new(RefCell::new(State::default()));
@@ -78,6 +119,7 @@ impl RouteAccessibility {
         Self {
             state,
             send: Rc::new(send),
+            delay,
             _focus: listener,
             _navigation: navigation,
         }
@@ -108,6 +150,10 @@ impl RouteAccessibility {
             return None;
         }
         state.pending = None;
-        Some((self.send.clone(), *state.by_route.get(&incoming)?))
+        Some(FocusDelivery {
+            sender: Rc::downgrade(&self.send),
+            node: *state.by_route.get(&incoming)?,
+            delay: self.delay,
+        })
     }
 }
