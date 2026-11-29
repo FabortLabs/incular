@@ -213,3 +213,13 @@ the visible middle frame of a collapse/grow/collapse sequence.
 The native counterpart checks the actual stroke disappears,
 returns, and disappears again on the same retained render object.
 Twenty-five focused native layout, clip and semantics checks passed.
+
+## Overconstraint detection with all six alignments
+
+Pinned :237, :261, :285, :309, :333 and :357 passed. For each
+alignment the mounted native Flex fits three 50 px children and
+two 50 px spaces in 300 px without reporting an overflow. At
+100 px spacing, it keeps exact child geometry and reports a real
+50 px bottom overflow. The debug failure is surfaced as Incular's
+typed paint diagnostic rather than a Dart test-binding exception.
+All six focused native cases passed.

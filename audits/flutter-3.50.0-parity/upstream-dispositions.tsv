@@ -5869,3 +5869,9 @@ packages/flutter/test/widgets/flex_test.dart	35	Can hit test flex children of st
 packages/flutter/test/widgets/flex_test.dart	196	Default Flex.spacing value	paired-match	upstream-flex-retained-placement.md#positioned-touch-spacing-changes-and-empty-overflow-paint
 packages/flutter/test/widgets/flex_test.dart	203	Can update Flex.spacing value	paired-match	upstream-flex-retained-placement.md#positioned-touch-spacing-changes-and-empty-overflow-paint
 packages/flutter/test/widgets/flex_test.dart	381	Flex does not crash at zero area	paired-match	upstream-flex-retained-placement.md#positioned-touch-spacing-changes-and-empty-overflow-paint
+packages/flutter/test/widgets/flex_test.dart	237	Overconstrained Flex with MainAxisAlignment.start and spacing	paired-match	upstream-flex-retained-placement.md#overconstraint-detection-with-all-six-alignments
+packages/flutter/test/widgets/flex_test.dart	261	Overconstrained Flex with MainAxisAlignment.end and spacing	paired-match	upstream-flex-retained-placement.md#overconstraint-detection-with-all-six-alignments
+packages/flutter/test/widgets/flex_test.dart	285	Overconstrained Flex with MainAxisAlignment.center and spacing	paired-match	upstream-flex-retained-placement.md#overconstraint-detection-with-all-six-alignments
+packages/flutter/test/widgets/flex_test.dart	309	Overconstrained Flex with MainAxisAlignment.spaceAround and spacing	paired-match	upstream-flex-retained-placement.md#overconstraint-detection-with-all-six-alignments
+packages/flutter/test/widgets/flex_test.dart	333	Overconstrained Flex with MainAxisAlignment.spaceEvenly and spacing	paired-match	upstream-flex-retained-placement.md#overconstraint-detection-with-all-six-alignments
+packages/flutter/test/widgets/flex_test.dart	357	Overconstrained Flex with MainAxisAlignment.spaceBetween and spacing	paired-match	upstream-flex-retained-placement.md#overconstraint-detection-with-all-six-alignments
