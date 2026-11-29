@@ -5601,3 +5601,11 @@ packages/flutter/test/widgets/autocomplete_test.dart	1284	can prevent options fr
 packages/flutter/test/widgets/autocomplete_test.dart	3821	RawAutocomplete does not crash when hiding non-displayed overlay	paired-match	upstream-raw-autocomplete.md#focus-filtering-and-re-selection
 packages/flutter/test/widgets/autocomplete_test.dart	3867	Same option in RawAutocomplete should be selectable again after text is cleared	paired-match	upstream-raw-autocomplete.md#focus-filtering-and-re-selection
 packages/flutter/test/widgets/autocomplete_test.dart	3953	TAB from field skips the options overlay and advances to the next focusable sibling	paired-match	upstream-raw-autocomplete.md#focus-filtering-and-re-selection
+packages/flutter/test/widgets/autocomplete_test.dart	886	unset (default behavior): open downward	paired-match	upstream-raw-autocomplete.md#placement-safe-areas-and-retained-width
+packages/flutter/test/widgets/autocomplete_test.dart	921	down: open downward	paired-match	upstream-raw-autocomplete.md#placement-safe-areas-and-retained-width
+packages/flutter/test/widgets/autocomplete_test.dart	958	up: open upward	paired-match	upstream-raw-autocomplete.md#placement-safe-areas-and-retained-width
+packages/flutter/test/widgets/autocomplete_test.dart	994	auto: open in the direction with more space	paired-match	upstream-raw-autocomplete.md#placement-safe-areas-and-retained-width
+packages/flutter/test/widgets/autocomplete_test.dart	2227	options width matches field width after rebuilding	paired-match	upstream-raw-autocomplete.md#placement-safe-areas-and-retained-width
+packages/flutter/test/widgets/autocomplete_test.dart	2305	options width matches field width after changing	paired-match	upstream-raw-autocomplete.md#placement-safe-areas-and-retained-width
+packages/flutter/test/widgets/autocomplete_test.dart	3711	Options view is constrained by MediaQuery bottom padding and view insets	paired-match	upstream-raw-autocomplete.md#placement-safe-areas-and-retained-width
+packages/flutter/test/widgets/autocomplete_test.dart	3776	Options view is constrained by MediaQuery top padding	paired-match	upstream-raw-autocomplete.md#placement-safe-areas-and-retained-width

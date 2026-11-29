@@ -24,3 +24,24 @@ the next field. The options subtree is now excluded from ordinary
 focus, matching Flutter. The field's keyboard highlight handling and
 the options' pointer handlers remain operational. All five focused
 autocomplete tests and 17 adjacent form/editor tests passed.
+
+## Placement, safe areas, and retained width
+
+The mounted native fixture checks default downward placement (:886),
+explicit downward and upward placement (:921, :958), and the automatic
+side chosen from available height (:994). Moving the same focused field
+from the top to the bottom flips its already-open suggestions.
+Default and explicit Down meet the field's bottom edge; Up meets its
+top edge. `OptionsViewOpenDirection` exposes those three choices.
+
+The options use the live top/bottom safe-area padding and keyboard
+insets from MediaQuery. In the lower placement test (:3711), the
+available height shrinks by 50 pixels for padding and by another 70
+pixels with the keyboard open. In the upper placement (:3776), 100
+pixels of top padding reduces the height by 100. The checks update the
+runtime view with the popup still mounted.
+
+At :2227 and :2305, widths change from 100 to 200 after both an
+outer rebuild and a rebuild owned only by the field. The live field
+and options identities remain in place and both widths change on the
+next frame. All 13 focused native geometry and focus tests passed.

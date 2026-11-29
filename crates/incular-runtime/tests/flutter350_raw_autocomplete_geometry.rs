@@ -1,0 +1,280 @@
+//! RawAutocomplete anchors, open direction, and live media-query bounds.
+use std::{cell::Cell, rc::Rc};
+
+use incular_config::{Alignment, Constraints, EdgeInsets, RuntimeEnvironment, TextDirection};
+use incular_core::{
+    InputEvent, Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, Rect, Size,
+};
+use incular_runtime::Runtime;
+use incular_widgets::{
+    Align, Column, EditableText, ListView, OptionsViewOpenDirection, RawAutocomplete, SizedBox,
+    Text, Widget, WidgetsApp,
+};
+
+fn raw(
+    direction: Option<OptionsViewOpenDirection>,
+    options: &'static [&'static str],
+    options_view: impl Fn(&[&'static str]) -> Widget + 'static,
+) -> RawAutocomplete<&'static str> {
+    let autocomplete = RawAutocomplete::new(options.iter().copied(), |option| (*option).to_owned())
+        .field_view_builder(|_, controller, focus, _| {
+            Widget::from(
+                EditableText::new(controller.clone())
+                    .focus_node(focus.clone())
+                    .text_direction(TextDirection::Ltr)
+                    .size(Size::new(200., 30.)),
+            )
+            .with_key("field")
+        })
+        .options_view_builder(move |_, _, options| options_view(options).with_key("options"));
+    if let Some(direction) = direction {
+        autocomplete.options_view_open_direction(direction)
+    } else {
+        autocomplete
+    }
+}
+
+fn frame(runtime: &mut Runtime, size: Size) {
+    runtime.run_frame(Constraints::tight(size)).unwrap();
+}
+
+fn app(widget: impl Into<Widget>, size: Size) -> Runtime {
+    let mut runtime = Runtime::new(WidgetsApp::new(widget).into()).unwrap();
+    runtime.set_environment(RuntimeEnvironment {
+        viewport: size,
+        ..RuntimeEnvironment::default()
+    });
+    frame(&mut runtime, size);
+    runtime
+}
+
+fn rect(runtime: &Runtime, key: &str) -> Rect {
+    let tree = runtime.tree();
+    let element = tree
+        .element_with_key(&key.into())
+        .unwrap_or_else(|| panic!("missing {key}"));
+    tree.element_bounds(element).unwrap()
+}
+
+fn tap_field(runtime: &mut Runtime) {
+    let bounds = rect(runtime, "field");
+    let position = bounds.origin + Offset::new(bounds.size.width / 2., bounds.size.height / 2.);
+    for phase in [PointerPhase::Down, PointerPhase::Up] {
+        let _ = runtime.handle_input(InputEvent::PointerWithMetadata {
+            pointer: 1,
+            device: 3,
+            kind: PointerDeviceKind::Mouse,
+            buttons: if phase == PointerPhase::Up {
+                0
+            } else {
+                PRIMARY_POINTER_BUTTON
+            },
+            button: Some(PRIMARY_POINTER_BUTTON),
+            phase,
+            position,
+            sample: Default::default(),
+        });
+    }
+}
+
+fn bottom(rect: Rect) -> Offset {
+    rect.origin + Offset::new(0., rect.size.height)
+}
+
+fn simple_direction(direction: Option<OptionsViewOpenDirection>, up: bool) {
+    let size = Size::new(800., 600.);
+    let mut runtime = app(
+        Align::new(
+            Alignment::CENTER,
+            raw(direction, &["a"], |_| Text::new("a").into()),
+        ),
+        size,
+    );
+    tap_field(&mut runtime);
+    frame(&mut runtime, size);
+    let field = rect(&runtime, "field");
+    let options = rect(&runtime, "options");
+    if up {
+        assert_eq!(bottom(options), field.origin);
+    } else {
+        assert_eq!(options.origin, bottom(field));
+    }
+}
+
+#[test]
+fn the_default_placement_starts_at_the_fields_bottom_edge() {
+    simple_direction(None, false);
+}
+
+#[test]
+fn explicit_down_placement_starts_at_the_fields_bottom_edge() {
+    simple_direction(Some(OptionsViewOpenDirection::Down), false);
+}
+
+#[test]
+fn explicit_up_placement_ends_at_the_fields_top_edge() {
+    simple_direction(Some(OptionsViewOpenDirection::Up), true);
+}
+
+#[test]
+fn automatic_placement_flips_when_the_retained_field_moves_to_the_bottom() {
+    let size = Size::new(800., 600.);
+    let revision = Rc::new(Cell::new(0));
+    let scene = Widget::stateful_builder(revision.clone(), {
+        let revision = revision.clone();
+        move |_| {
+            let alignment = if revision.get() == 0 {
+                Alignment::TOP_CENTER
+            } else {
+                Alignment::BOTTOM_CENTER
+            };
+            Align::new(
+                alignment,
+                raw(
+                    Some(OptionsViewOpenDirection::MostSpace),
+                    &["a", "b", "c"],
+                    |values| ListView::new(values.iter().copied().map(Text::new)).into(),
+                ),
+            )
+            .into()
+        }
+    });
+    let mut runtime = app(scene, size);
+    tap_field(&mut runtime);
+    frame(&mut runtime, size);
+    let first = rect(&runtime, "field");
+    assert_eq!(rect(&runtime, "options").origin, bottom(first));
+
+    revision.set(1);
+    frame(&mut runtime, size);
+    let after = rect(&runtime, "field");
+    assert!(after.origin.y > first.origin.y);
+    assert_eq!(bottom(rect(&runtime, "options")), after.origin);
+}
+
+fn placeholder(direction: Option<OptionsViewOpenDirection>) -> Runtime {
+    let size = Size::new(2400., 1800.);
+    app(
+        Column::new([
+            Widget::from(SizedBox::new().height(200.)),
+            raw(direction, &["abcd"], |_| SizedBox::expand().into()).into(),
+            SizedBox::new().height(200.).into(),
+        ]),
+        size,
+    )
+}
+
+#[test]
+fn bottom_padding_and_keyboard_inset_both_shrink_the_visible_options() {
+    let size = Size::new(2400., 1800.);
+    let mut runtime = placeholder(None);
+    tap_field(&mut runtime);
+    let _ = runtime.handle_input(InputEvent::Text("a".into()));
+    frame(&mut runtime, size);
+    let initial = rect(&runtime, "options").size.height;
+    let mut env = runtime.environment();
+    env.safe_insets = EdgeInsets::only(0., 0., 0., 50.);
+    assert!(runtime.set_environment(env.clone()));
+    frame(&mut runtime, size);
+    assert_eq!(rect(&runtime, "options").size.height, initial - 50.);
+
+    env.view_insets = EdgeInsets::only(0., 0., 0., 70.);
+    assert!(runtime.set_environment(env));
+    frame(&mut runtime, size);
+    tap_field(&mut runtime);
+    let _ = runtime.handle_input(InputEvent::Text("bc".into()));
+    frame(&mut runtime, size);
+    assert_eq!(rect(&runtime, "options").size.height, initial - 120.);
+}
+
+#[test]
+fn top_safe_padding_shrinks_an_upward_options_view() {
+    let size = Size::new(2400., 1800.);
+    let mut runtime = placeholder(Some(OptionsViewOpenDirection::Up));
+    tap_field(&mut runtime);
+    let _ = runtime.handle_input(InputEvent::Text("a".into()));
+    frame(&mut runtime, size);
+    let initial = rect(&runtime, "options").size.height;
+    let mut env = runtime.environment();
+    env.safe_insets = EdgeInsets::only(0., 100., 0., 0.);
+    assert!(runtime.set_environment(env));
+    frame(&mut runtime, size);
+    assert_eq!(rect(&runtime, "options").size.height, initial - 100.);
+}
+
+fn check_retained_width(field_only: bool) {
+    let size = Size::new(800., 600.);
+    let revision = Rc::new(Cell::new(0));
+    let width = |revision: &Cell<u64>| if revision.get() == 0 { 100. } else { 200. };
+    let body = if field_only {
+        Widget::from(
+            raw(None, &["a"], |_| SizedBox::expand().into()).field_view_builder({
+                let revision = revision.clone();
+                move |_, controller, focus, _| {
+                    let controller = controller.clone();
+                    let focus = focus.clone();
+                    let revision = revision.clone();
+                    Widget::stateful_builder(revision.clone(), move |_| {
+                        SizedBox::new()
+                            .width(width(&revision))
+                            .child(
+                                Widget::from(
+                                    EditableText::new(controller.clone())
+                                        .focus_node(focus.clone())
+                                        .text_direction(TextDirection::Ltr)
+                                        .size(Size::new(200., 30.)),
+                                )
+                                .with_key("field"),
+                            )
+                            .into()
+                    })
+                }
+            }),
+        )
+    } else {
+        let revision = revision.clone();
+        Widget::stateful_builder(revision.clone(), move |_| {
+            SizedBox::new()
+                .width(width(&revision))
+                .child(raw(None, &["a"], |_| SizedBox::expand().into()))
+                .into()
+        })
+    };
+    let mut runtime = app(
+        Align::new(
+            Alignment::TOP_LEFT,
+            incular_widgets::Padding::new(EdgeInsets::symmetric(32., 0.), body),
+        ),
+        size,
+    );
+    assert_eq!(rect(&runtime, "field").size.width, 100.);
+    assert!(runtime.tree().element_with_key(&"options".into()).is_none());
+    tap_field(&mut runtime);
+    frame(&mut runtime, size);
+    let field = runtime.tree().element_with_key(&"field".into()).unwrap();
+    let options = runtime.tree().element_with_key(&"options".into()).unwrap();
+    assert_eq!(rect(&runtime, "options").size.width, 100.);
+
+    revision.set(1);
+    frame(&mut runtime, size);
+    assert_eq!(
+        runtime.tree().element_with_key(&"field".into()),
+        Some(field)
+    );
+    assert_eq!(
+        runtime.tree().element_with_key(&"options".into()),
+        Some(options)
+    );
+    assert_eq!(rect(&runtime, "field").size.width, 200.);
+    assert_eq!(rect(&runtime, "options").size.width, 200.);
+}
+
+#[test]
+fn options_width_follows_a_rebuild_around_the_retained_autocomplete() {
+    check_retained_width(false);
+}
+
+#[test]
+fn options_width_follows_a_rebuild_local_to_the_field() {
+    check_retained_width(true);
+}

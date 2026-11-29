@@ -970,6 +970,16 @@ type SelectedCallback<T> = Rc<dyn Fn(&T)>;
 /// Flutter `RawAutocomplete._pageSize`: options a page key moves.
 const AUTOCOMPLETE_PAGE_SIZE: usize = 4;
 
+/// Where a RawAutocomplete places its options relative to the editor.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OptionsViewOpenDirection {
+    Up,
+    #[default]
+    Down,
+    /// Uses the side with more available height; ties open downward.
+    MostSpace,
+}
+
 /// Flutter's `RawAutocomplete` (`widgets/autocomplete.dart`): a text field
 /// whose options, built from the field's value, show in an overlay under the
 /// field while it has focus. Arrow keys move the highlighted option (page
@@ -984,6 +994,7 @@ pub struct RawAutocomplete<T: Clone + 'static> {
     child: Option<Widget>,
     options_builder: Option<AutocompleteOptionsBuilder<T>>,
     options_view_builder: Option<AutocompleteOptionsViewBuilder<T>>,
+    options_view_open_direction: OptionsViewOpenDirection,
     field_view_builder: Option<AutocompleteFieldViewBuilder>,
     controller: Option<TextEditingController>,
     focus_node: Option<crate::FocusNode>,
@@ -1004,6 +1015,7 @@ impl<T: Clone + 'static> RawAutocomplete<T> {
             child: None,
             options_builder: None,
             options_view_builder: None,
+            options_view_open_direction: OptionsViewOpenDirection::default(),
             field_view_builder: None,
             controller: None,
             focus_node: None,
@@ -1038,6 +1050,13 @@ impl<T: Clone + 'static> RawAutocomplete<T> {
         + 'static,
     ) -> Self {
         self.options_view_builder = Some(Rc::new(builder));
+        self
+    }
+
+    /// Flutter `optionsViewOpenDirection`; defaults to downward.
+    #[must_use]
+    pub fn options_view_open_direction(mut self, direction: OptionsViewOpenDirection) -> Self {
+        self.options_view_open_direction = direction;
         self
     }
 
@@ -1330,6 +1349,7 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                 if showing && let Some(view) = config.options_view_builder.clone() {
                     let options = Rc::clone(&state.options.borrow());
                     let highlighted = state.highlighted.get();
+                    let direction = config.options_view_open_direction;
                     let dismiss = weak.clone();
                     portal = portal
                         .on_dismiss(move |_| {
@@ -1339,13 +1359,30 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                                 state.bump();
                             }
                         })
-                        .overlay_child_layout_builder(move |_, info| {
-                            // `_buildOptionsView` opening down: the field's
-                            // width, from its bottom edge.
+                        .overlay_child_layout_builder(move |context, info| {
+                            const MIN_OPTIONS_HEIGHT: f32 = 48.;
                             let anchor = info.anchor_rect;
-                            let below = (info.overlay_size.height
-                                - (anchor.origin.y + anchor.size.height))
-                                .max(48.);
+                            let padding = context.media_query_padding().unwrap_or_default();
+                            let insets = context.media_query_view_insets().unwrap_or_default();
+                            let top = padding.top + insets.top;
+                            let bottom = info.overlay_size.height - padding.bottom - insets.bottom;
+                            let above = anchor.origin.y - top;
+                            let below = bottom - (anchor.origin.y + anchor.size.height);
+                            let opens_up = match direction {
+                                OptionsViewOpenDirection::Up => true,
+                                OptionsViewOpenDirection::Down => false,
+                                OptionsViewOpenDirection::MostSpace => above > below,
+                            };
+                            let available = if opens_up { above } else { below };
+                            let height = available.max(MIN_OPTIONS_HEIGHT);
+                            // Keep the minimum usable height on the screen,
+                            // even if the menu must overlap the field.
+                            let y = if opens_up { top } else { bottom - height };
+                            let alignment = if opens_up {
+                                incular_config::AlignmentDirectional::BOTTOM_START
+                            } else {
+                                incular_config::AlignmentDirectional::TOP_START
+                            };
                             // The view builds below the highlight scope, so
                             // `AutocompleteHighlightedOption::of` reads it.
                             let (view, select, options) =
@@ -1358,11 +1395,11 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                             );
                             crate::Stack::new([crate::Positioned::builder()
                                 .left(anchor.origin.x)
-                                .top(anchor.origin.y + anchor.size.height)
+                                .top(y)
                                 .width(anchor.size.width)
-                                .height(below)
+                                .height(height)
                                 .child(crate::Align::new(
-                                    incular_config::Alignment::TOP_LEFT,
+                                    alignment,
                                     // Options use the field's arrow-key
                                     // selection, not ambient Tab traversal.
                                     crate::TextFieldTapRegion::new(crate::ExcludeFocus::new(
