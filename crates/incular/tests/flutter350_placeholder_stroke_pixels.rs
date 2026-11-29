@@ -1,0 +1,77 @@
+#![cfg(all(feature = "vulkan", target_os = "linux"))]
+
+use std::sync::Arc;
+
+use incular_config::Constraints;
+use incular_core::{Color, Offset, Size, time::Instant};
+use incular_rendering::{Canvas, DisplayList, Path, Stroke};
+use incular_wgpu::WgpuRenderer;
+use incular_widgets::{
+    CustomPaint, CustomPainter, Placeholder, RepaintBoundary, Widget, internal::WidgetTree,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct OneDiagonal;
+
+impl CustomPainter for OneDiagonal {
+    fn paint(&self, size: Size) -> DisplayList {
+        let mut path = Path::builder();
+        path.move_to(Offset::ZERO)
+            .line_to(Offset::new(size.width, size.height));
+        let mut canvas = Canvas::default();
+        canvas.stroke_path(
+            Arc::new(path.build()),
+            Color::from_argb32(0xff455a64),
+            Stroke {
+                width: 2.,
+                ..Stroke::default()
+            },
+        );
+        canvas.finish()
+    }
+
+    fn should_repaint(&self, _: &Self) -> bool {
+        false
+    }
+}
+
+#[test]
+fn placeholder_stroke_crossings_do_not_change_an_isolated_diagonal_span() {
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = io.block_on(WgpuRenderer::new_headless()).unwrap();
+    let swatches = [
+        Widget::from(CustomPaint::from_painter_filling(OneDiagonal)),
+        Widget::from(Placeholder::new()),
+    ]
+    .map(|widget| {
+        let mut tree = WidgetTree::new();
+        let boundary = tree.mount(RepaintBoundary::new(widget).into()).unwrap();
+        tree.layout(Constraints::tight(Size::new(160., 120.)))
+            .unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        let scene = tree
+            .record_repaint_boundary_for_image(boundary, 1.)
+            .unwrap();
+        let image = renderer.capture_layer_image(&scene).unwrap();
+        (27..34)
+            .flat_map(|y| (37..44).map(move |x| (y * 160 + x) * 4 + 3))
+            .map(|i| image.rgba8[i])
+            .collect::<Vec<_>>()
+    });
+    for (pixel, (&isolated, &crossed)) in swatches[0].iter().zip(&swatches[1]).enumerate() {
+        assert!(
+            isolated.abs_diff(crossed) <= 6,
+            "distant contour crossing changed alpha at pixel {pixel}: {isolated} -> {crossed}",
+        );
+    }
+    for (pixel, expected_alpha) in [(9, 159), (31, 165), (17, 214), (40, 245)] {
+        let actual = swatches[1][pixel];
+        assert!(
+            actual.abs_diff(expected_alpha) <= 16,
+            "pinned Flutter coverage at pixel {pixel}: {expected_alpha}, native: {actual}",
+        );
+    }
+}

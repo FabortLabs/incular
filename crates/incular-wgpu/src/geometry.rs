@@ -80,7 +80,11 @@ pub fn tessellate_path(
     fill_rule: incular_painting::FillRule,
     stroke: Option<incular_painting::Stroke>,
 ) -> Option<PathMesh> {
-    let resolve_fill_boundary = stroke.is_none();
+    let boundary = if stroke.is_some() {
+        AABoundary::CenteredStroke
+    } else {
+        AABoundary::OutsetFill
+    };
     let (outline, fill_rule) = match stroke {
         Some(stroke) => (
             Cow::Owned(stroke_outline(path.bez_path(), stroke)?),
@@ -88,7 +92,7 @@ pub fn tessellate_path(
         ),
         None => (Cow::Borrowed(path.bez_path()), fill_rule),
     };
-    tessellate_outline(&outline, fill_rule, resolve_fill_boundary)
+    tessellate_outline(&outline, fill_rule, boundary)
 }
 
 pub(crate) fn tessellate_hairline(
@@ -106,7 +110,7 @@ pub(crate) fn tessellate_hairline(
             ..stroke
         },
     )?;
-    let mut mesh = tessellate_outline(&outline, FillRule::NonZero, false)?;
+    let mut mesh = tessellate_outline(&outline, FillRule::NonZero, AABoundary::DirectHairline)?;
     // Compute the antialias fringe in device space too: an average
     // affine scale is not enough for one-pixel coverage under shear.
     // Cache back in path space so gradients and scrolling keep working.
@@ -121,17 +125,25 @@ pub(crate) fn tessellate_hairline(
     Some(mesh)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AABoundary {
+    OutsetFill,
+    CenteredStroke,
+    DirectHairline,
+}
+
 fn tessellate_outline(
     outline: &BezPath,
     fill_rule: FillRule,
-    resolve_fill_boundary: bool,
+    boundary: AABoundary,
 ) -> Option<PathMesh> {
     let even_odd = fill_rule == FillRule::EvenOdd;
     let contours = flatten_contours(outline);
     if contours.is_empty() {
         return None;
     }
-    let compare_two_sides = resolve_fill_boundary && contours.len() > 1;
+    let resolve_boundary = boundary != AABoundary::DirectHairline;
+    let compare_two_sides = resolve_boundary && contours.len() > 1;
     let needs_resolved_boundary = Cell::new(false);
     let miters: Vec<Vec<[f32; 2]>> = contours
         .iter()
@@ -168,7 +180,7 @@ fn tessellate_outline(
             &mut lyon_tessellation::BuffersBuilder::new(
                 &mut interior,
                 |mut vertex: lyon_tessellation::FillVertex| {
-                    if resolve_fill_boundary
+                    if resolve_boundary
                         && !needs_resolved_boundary.get()
                         && vertex.sources().nth(1).is_some()
                     {
@@ -191,7 +203,10 @@ fn tessellate_outline(
         return None;
     }
     if needs_resolved_boundary.get() {
-        return Some(tessellated_boundary_mesh(interior));
+        return Some(tessellated_boundary_mesh(
+            interior,
+            boundary == AABoundary::CenteredStroke,
+        ));
     }
     let fringe: usize = contours.iter().map(Vec::len).sum();
     let vertex_count = interior.vertices.len() + 2 * fringe;
@@ -236,9 +251,13 @@ fn tessellate_outline(
 /// Extruding the input contour at those crossings uses arbitrarily mixed
 /// normals and can move opaque triangles outside the fill. Use the actual
 /// exposed triangle edges instead for intersecting or redundant fills.
-/// Strokes keep their centered fringe so thin and hairline widths stay
-/// independent of the topology of Kurbo's stroke expansion.
-fn tessellated_boundary_mesh(interior: VertexBuffers<([f32; 2], [f32; 2]), u32>) -> PathMesh {
+/// A regular stroke keeps its centered fringe on those exposed edges;
+/// otherwise moving an interior vertex along an unrelated contour's
+/// normal makes even remote, unoccluded spans unexpectedly opaque.
+fn tessellated_boundary_mesh(
+    interior: VertexBuffers<([f32; 2], [f32; 2]), u32>,
+    center_fringe: bool,
+) -> PathMesh {
     let point_at = |i: u32| {
         let [x, y] = interior.vertices[i as usize].0;
         Point::new(f64::from(x), f64::from(y))
@@ -295,10 +314,11 @@ fn tessellated_boundary_mesh(interior: VertexBuffers<([f32; 2], [f32; 2]), u32>)
             }
         };
         miters.push([x, y]);
-        // Insetting intersecting wedges can collapse a thin valid
-        // span or reverse its triangles. Preserve the resolved filled
-        // core and put the half-pixel AA strip outside it on this path.
-        mesh.push(point_at(i as u32), [0.; 2], 1.);
+        // Arbitrarily thin filled wedges can collapse when inset. Keep
+        // the old outset-only AA for fills; strokes center the AA strip
+        // on their outline so overlapping segments don't gain weight.
+        let inner = if center_fringe { [-x, -y] } else { [0.; 2] };
+        mesh.push(point_at(i as u32), inner, 1.);
     }
     let mut outer_vertices = vec![None; joins.len()];
     mesh.indices = interior.indices;

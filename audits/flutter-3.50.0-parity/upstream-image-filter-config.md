@@ -101,3 +101,20 @@ All four originals are partial. Their extents match, but differences
 remain, especially along the antialiased Placeholder diagonals.
 The captures establish where to investigate next, not whether a
 particular discrepancy first arose in the stroke or in sampling.
+
+### After fixing antialiasing on intersecting strokes
+
+The mounted Placeholder diagonal probe isolated an opaque-fringe error
+in the source path, before the filters run. Fixing the resolved wgpu
+stroke boundary changed these complete original comparisons:
+
+| Original | Identical pixels of 480,000 | Visible pixels off by >1 channel level | Max alpha delta |
+| --- | ---: | ---: | ---: |
+| Blur | 378,171 | 21,100 | 2 |
+| Blur with offset | 430,133 | 39,939 | 10 |
+| Dilate | 475,652 | 4,348 | 24 |
+| Erode | 475,229 | 4,770 | 18 |
+
+The severe edge discrepancies dropped, but the count over one level
+increased for the offset blur and slightly for erosion. None of these
+four originals earns full match credit yet.
