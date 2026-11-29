@@ -2433,6 +2433,13 @@ impl WidgetTree {
             let context = BuildContext::new(context);
             builder(&context, constraints)
         });
+        if let Some(error) = child.environment_value::<super::context::LayoutConfigurationFailure>()
+        {
+            return Err(TreeError::InvalidWidgetConfiguration {
+                widget: error.widget,
+                reason: error.reason.to_owned(),
+            });
+        }
         self.replace_layout_builder_child(element_id, child, previous_child_count)?;
         let element = self.element_live_mut(element_id, "layout-builder element must remain live");
         let auxiliary = element.auxiliary_state_mut();

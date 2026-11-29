@@ -143,3 +143,15 @@ positioned wrappers keep their keys between natural and fill modes.
 The pinned original and thirteen focused native overlay tests passed.
 This section covers successful sizing with an eligible child, not the
 separate diagnostic paths for an invalid configuration.
+
+## Invalid sizing reports and recovery
+
+Pinned :1843, :1862, :1895 and :1949 pair. An unbounded host with
+no entry, only a positioned entry, or only an ineligible child
+reports the original missing sizing-child summary. A bounded host
+that explicitly sizes to its content reports the corresponding
+content-sizing error without an eligible entry. The retained host
+reports a typed layout error before arranging invalid children.
+Inserting a suitable entry recovers the same host on the next frame.
+All four pinned originals and fourteen focused native overlay cases
+passed.

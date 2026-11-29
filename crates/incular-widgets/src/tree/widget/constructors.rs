@@ -2058,6 +2058,14 @@ impl Widget {
             semantics: None,
         })
     }
+    /// Returns a typed layout error instead of building invalid geometry.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn layout_configuration_failure(widget: &'static str, reason: &'static str) -> Self {
+        let failure = crate::tree::context::LayoutConfigurationFailure { widget, reason };
+        Self::environment_scope(failure, crate::SizedBox::shrink().into())
+    }
+
     /// Detects a statically known Positioned root for overlay sizing.
     /// Ordinary transparent scopes preserve the child's parent data.
     #[doc(hidden)]

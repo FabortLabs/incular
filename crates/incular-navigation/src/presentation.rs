@@ -1105,6 +1105,14 @@ impl Overlay {
             } else {
                 None
             };
+            if measure_content && sizing_entry.is_none() {
+                let reason = if always_size_to_content {
+                    "Overlay was asked to size itself to content but does not have a suitable child."
+                } else {
+                    "Overlay was given infinite constraints and cannot be sized by a suitable child."
+                };
+                return Widget::layout_configuration_failure("Overlay", reason);
+            }
             let entries = visible
                 .into_iter()
                 .enumerate()
@@ -1146,12 +1154,11 @@ impl Overlay {
                     // Keep the Positioned wrapper even on the sizing entry.
                     // All-null parent data participates in natural sizing;
                     // fill stretches every other entry after size is known.
-                    let positioned: Widget =
-                        if sizing || (sizing_entry.is_none() && measure_content) {
-                            Positioned::new(content).into()
-                        } else {
-                            Positioned::fill(content).into()
-                        };
+                    let positioned: Widget = if sizing {
+                        Positioned::new(content).into()
+                    } else {
+                        Positioned::fill(content).into()
+                    };
                     Some(positioned.with_key(id.0))
                 });
             ClipRect::new(

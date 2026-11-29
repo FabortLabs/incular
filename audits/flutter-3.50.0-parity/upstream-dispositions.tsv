@@ -5224,3 +5224,7 @@ packages/flutter/test/widgets/overlay_test.dart	1543	dispose works	paired-match	
 packages/flutter/test/widgets/overlay_test.dart	1550	delayed dispose	paired-match	upstream-overlay-entry-ownership.md#entry-mount-lifecycle
 packages/flutter/test/widgets/overlay_test.dart	1575	asserts when remove is called twice	paired-match	upstream-overlay-entry-ownership.md#entry-mount-lifecycle
 packages/flutter/test/widgets/overlay_test.dart	1777	Overlay is sized by child in an unconstrained environment	paired-match	upstream-overlay-entry-ownership.md#sizing-a-manual-host-from-its-content
+packages/flutter/test/widgets/overlay_test.dart	1843	Overlay throws if unconstrained and has no child	paired-match	upstream-overlay-entry-ownership.md#invalid-sizing-reports-and-recovery
+packages/flutter/test/widgets/overlay_test.dart	1862	Overlay throws if unconstrained and only positioned child	paired-match	upstream-overlay-entry-ownership.md#invalid-sizing-reports-and-recovery
+packages/flutter/test/widgets/overlay_test.dart	1895	Overlay throws if unconstrained and no canSizeOverlay child	paired-match	upstream-overlay-entry-ownership.md#invalid-sizing-reports-and-recovery
+packages/flutter/test/widgets/overlay_test.dart	1949	Overlay with alwaysSizeToContent throws without sizing child	paired-match	upstream-overlay-entry-ownership.md#invalid-sizing-reports-and-recovery

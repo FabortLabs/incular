@@ -834,3 +834,60 @@ fn the_topmost_visible_sizing_entry_sets_an_unbounded_manual_hosts_size() {
             .is_none()
     );
 }
+
+#[test]
+fn an_overlay_without_a_suitable_sizing_entry_reports_the_invalid_configuration() {
+    use incular_widgets::{Clip, Positioned, SizedBox, UnconstrainedBox, internal::TreeError};
+
+    for scenario in [
+        "no child",
+        "only positioned",
+        "ineligible child",
+        "always size",
+    ] {
+        let overlay = Overlay::new();
+        let denied = match scenario {
+            "no child" => None,
+            "only positioned" => {
+                let entry = OverlayEntry::new(Positioned::new(SizedBox::square(10.)).left(0.));
+                entry.set_can_size_overlay(true);
+                Some(entry)
+            }
+            "ineligible child" | "always size" => Some(OverlayEntry::new(SizedBox::square(10.))),
+            _ => unreachable!(),
+        };
+        if let Some(entry) = denied {
+            overlay.insert(entry);
+        }
+        let always = scenario == "always size";
+        let host = overlay.host_with_sizing(Clip::HardEdge, always);
+        let scene = if always {
+            host
+        } else {
+            UnconstrainedBox::new(host).into()
+        };
+        let mut runtime = Runtime::new(scene).unwrap();
+        let viewport = Constraints::tight(Size::new(800., 600.));
+        let error = runtime
+            .run_frame(viewport)
+            .err()
+            .expect("invalid overlay must report an error");
+        let summary = if always {
+            "Overlay was asked to size itself to content but does not have a suitable child."
+        } else {
+            "Overlay was given infinite constraints and cannot be sized by a suitable child."
+        };
+        assert!(matches!(error, TreeError::InvalidWidgetConfiguration {
+            widget: "Overlay", reason
+        } if reason == summary));
+
+        let fix = OverlayEntry::new(SizedBox::square(40.));
+        fix.set_can_size_overlay(true);
+        overlay.insert(fix.clone());
+        runtime.run_frame(viewport).unwrap();
+        assert!(
+            fix.mounted(),
+            "repair should recover the same host: {scenario}"
+        );
+    }
+}

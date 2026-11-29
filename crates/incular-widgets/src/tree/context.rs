@@ -295,6 +295,11 @@ impl WidgetTree {
 #[derive(Clone)]
 pub(crate) struct InheritedFocusNode(pub incular_gestures::FocusNode);
 
+pub(crate) struct LayoutConfigurationFailure {
+    pub(crate) widget: &'static str,
+    pub(crate) reason: &'static str,
+}
+
 /// A borrowed view of the retained inherited environment for one live build
 /// operation. The reference cannot escape the callback that receives it.
 pub struct BuildContext<'a> {
