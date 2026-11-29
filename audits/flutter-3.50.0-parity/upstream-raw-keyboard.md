@@ -138,3 +138,21 @@ The comparison includes Linux's sideless Shift/Control masks, the
 platform-dependent Fn/F12 sequence, releasing Shift before A, and
 the final empty set. This verifies framework packet behavior, not
 physical hardware delivery on each OS.
+
+## Exact Web side inference and remapping
+
+Pinned Chromium ran the four original Web registrations at :488, :825,
+:960 and :989. The native raw ingress replay verifies the same DOM
+packets: a physical CapsLock remapped to Backspace remains pressed as
+Backspace; sideless Shift, Alt, Control and Meta resolve to the left on
+Web; and AltRight can report either AltGraph or Alt without requiring
+the contradictory modifier flag. The raw observer receives the original
+physical code and logical identity once. This is a browser framework
+test plus native packet replay, not a claim about physical keyboard
+drivers.
+
+The pinned Linux GLFW :786 counterpart resolves those same sideless
+families to both sides. The original GLFW and GTK payload equality
+registrations (:2687, :2939) also agree with the native value comparison:
+numeric fields and the Linux toolkit participate in equality. All ten
+focused native dispatch and modifier controls passed.

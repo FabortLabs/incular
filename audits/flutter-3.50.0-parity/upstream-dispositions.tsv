@@ -5189,3 +5189,10 @@ packages/flutter/test/services/raw_keyboard_test.dart	20	The correct character i
 packages/flutter/test/services/raw_keyboard_test.dart	36	No character is produced for non-printables	paired-match	upstream-raw-keyboard.md#cross-platform-character-delivery-and-pressed-key-sequences
 packages/flutter/test/services/raw_keyboard_test.dart	56	keysPressed is maintained	paired-match	upstream-raw-keyboard.md#cross-platform-character-delivery-and-pressed-key-sequences
 packages/flutter/test/services/raw_keyboard_test.dart	150	keysPressed is correct when modifier is released before key	paired-match	upstream-raw-keyboard.md#cross-platform-character-delivery-and-pressed-key-sequences
+packages/flutter/test/services/raw_keyboard_test.dart	488	CapsLock should not be release when remapped on Web	paired-match	upstream-raw-keyboard.md#exact-web-side-inference-and-remapping
+packages/flutter/test/services/raw_keyboard_test.dart	786	sided modifiers without a side set return all sides on Linux GLFW	paired-match	upstream-raw-keyboard.md#exact-web-side-inference-and-remapping
+packages/flutter/test/services/raw_keyboard_test.dart	825	sided modifiers without a side set return left sides on web	paired-match	upstream-raw-keyboard.md#exact-web-side-inference-and-remapping
+packages/flutter/test/services/raw_keyboard_test.dart	960	Allows inconsistent modifier for Web - Alt graph	paired-match	upstream-raw-keyboard.md#exact-web-side-inference-and-remapping
+packages/flutter/test/services/raw_keyboard_test.dart	989	Allows inconsistent modifier for Web - Alt right	paired-match	upstream-raw-keyboard.md#exact-web-side-inference-and-remapping
+packages/flutter/test/services/raw_keyboard_test.dart	2687	data.equality	paired-match	upstream-raw-keyboard.md#exact-web-side-inference-and-remapping
+packages/flutter/test/services/raw_keyboard_test.dart	2939	data.equality	paired-match	upstream-raw-keyboard.md#exact-web-side-inference-and-remapping
