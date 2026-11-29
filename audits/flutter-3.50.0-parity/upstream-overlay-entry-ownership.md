@@ -112,3 +112,19 @@ host on the same side of the boundary and verifies its child receives
 that inner state, not the original outer one. Both focused cases passed.
 This is the optional lookup contract, not Flutter's verbose required
 lookup failure diagnostics.
+
+## Entry mount lifecycle
+
+Pinned :1490, :1522, :1543, :1550 and :1575 pair. Insertion/removal
+change the store immediately, but listeners follow the actual retained
+mount. Two insert/remove cycles produce true/false/true/false after
+the corresponding frames, and never before. A final false still
+arrives if a detached entry is disposed before its element unmounts.
+Disposal while attached, double removal by the entry handle, and
+adding a listener after disposal return typed errors. New listeners
+are rejected on disposed entry handles even before the final frame.
+
+Observation is mount-scoped and not an inferred list length. A clone
+shares the same entry lifecycle. The native host's regular retained,
+opaque, clip and rearrangement tests still pass. All five pinned
+originals, twelve mounted tests and four ownership controls passed.

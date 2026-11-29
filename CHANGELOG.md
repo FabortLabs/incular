@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- Manual `OverlayEntry` handles report actual mount and unmount, with
+  typed removal and disposal errors.
+
 - `Overlay::host` mounts a bounded clipping overlay and exposes its
   state to entry builders through `Overlay::maybe_of`.
 

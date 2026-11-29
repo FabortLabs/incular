@@ -1,7 +1,7 @@
 //! Flutter's inline stateful builder, with a mount-scoped invalidation handle.
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     rc::{Rc, Weak},
 };
 
@@ -78,6 +78,53 @@ impl From<StatefulBuilder> for Widget {
                 state.changes.track();
                 (value.0)(context, StateSetter(Rc::downgrade(state)))
             },
+        )
+    }
+}
+
+type MountedCallback = Rc<dyn Fn(bool)>;
+
+struct ObservedMount(RefCell<Option<MountedCallback>>);
+
+impl ObservedMount {
+    fn finish(&self) {
+        let observer = self.0.borrow_mut().take();
+        if let Some(observer) = observer {
+            observer(false);
+        }
+    }
+}
+
+impl RetainedState for ObservedMount {
+    const DISPOSE_ON_UNMOUNT: bool = true;
+
+    fn dispose(&self) {
+        self.finish();
+    }
+
+    fn rebind_revision(&self, _: Rc<Cell<u64>>) {}
+}
+
+impl Drop for ObservedMount {
+    fn drop(&mut self) {
+        self.finish();
+    }
+}
+
+impl Widget {
+    /// Observes actual mount and unmount of this retained declaration.
+    /// Used by state handles that can exist before any element is mounted.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn observe_retained_mount(self, observer: impl Fn(bool) + 'static) -> Self {
+        let observer: MountedCallback = Rc::new(observer);
+        Self::mount_scoped_builder(
+            move |_| {
+                let mounted = ObservedMount(RefCell::new(Some(observer.clone())));
+                observer(true);
+                mounted
+            },
+            move |_, _| self.clone(),
         )
     }
 }

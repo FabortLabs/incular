@@ -5218,3 +5218,8 @@ packages/flutter/test/widgets/overlay_test.dart	1087	OverlayEntries do not rebui
 packages/flutter/test/widgets/overlay_test.dart	1159	entries below opaque entries are ignored for hit testing	paired-match	upstream-overlay-entry-ownership.md#covered-entries-that-maintain-state
 packages/flutter/test/widgets/overlay_test.dart	1256	Semantics of entries below opaque entries are ignored	paired-match	upstream-overlay-entry-ownership.md#covered-entries-that-maintain-state
 packages/flutter/test/widgets/overlay_test.dart	1600	hides Overlay from Overlay.maybeOf	paired-match	upstream-overlay-entry-ownership.md#lookup-boundaries
+packages/flutter/test/widgets/overlay_test.dart	1490	mounted state can be listened	paired-match	upstream-overlay-entry-ownership.md#entry-mount-lifecycle
+packages/flutter/test/widgets/overlay_test.dart	1522	throw if disposed before removal	paired-match	upstream-overlay-entry-ownership.md#entry-mount-lifecycle
+packages/flutter/test/widgets/overlay_test.dart	1543	dispose works	paired-match	upstream-overlay-entry-ownership.md#entry-mount-lifecycle
+packages/flutter/test/widgets/overlay_test.dart	1550	delayed dispose	paired-match	upstream-overlay-entry-ownership.md#entry-mount-lifecycle
+packages/flutter/test/widgets/overlay_test.dart	1575	asserts when remove is called twice	paired-match	upstream-overlay-entry-ownership.md#entry-mount-lifecycle

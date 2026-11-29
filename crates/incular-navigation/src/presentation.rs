@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use incular_core::Color;
+use incular_core::{ChangeNotifier, ChangeNotifierSubscription, Color};
 use incular_widgets::internal::{OpacityController, RouteHeroes, TranslationController};
 use incular_widgets::{
     AnimationController, DoubleAnimation, FadeTransition, ProxyAnimation, SlideTransition, Widget,
@@ -707,6 +707,10 @@ struct OverlayEntryIdentity {
     owner: RefCell<Weak<OverlayStore>>,
     opaque: Cell<bool>,
     maintain_state: Cell<bool>,
+    mounts: Cell<usize>,
+    disposed: Cell<bool>,
+    dispatch_depth: Cell<usize>,
+    mount_notifier: RefCell<Option<ChangeNotifier>>,
 }
 
 impl OverlayEntryIdentity {
@@ -716,10 +720,17 @@ impl OverlayEntryIdentity {
             owner: RefCell::default(),
             opaque: Cell::new(false),
             maintain_state: Cell::new(false),
+            mounts: Cell::new(0),
+            disposed: Cell::new(false),
+            dispatch_depth: Cell::new(0),
+            mount_notifier: RefCell::new(None),
         })
     }
 
     fn validate_owner(&self, target: &Rc<OverlayStore>) -> Result<(), OverlayInsertError> {
+        if self.disposed.get() {
+            return Err(OverlayInsertError::DisposedEntry);
+        }
         if let Some(current) = self.owner.borrow().upgrade() {
             return Err(if Rc::ptr_eq(&current, target) {
                 OverlayInsertError::AlreadyInTarget
@@ -744,6 +755,38 @@ impl OverlayEntryIdentity {
         let owner = self.owner.borrow().upgrade();
         if let Some(owner) = owner {
             owner.changes.notify();
+        }
+    }
+
+    fn note_mount(&self, mounted: bool) {
+        let before = self.mounts.get();
+        let after = if mounted { before + 1 } else { before - 1 };
+        self.mounts.set(after);
+        if (before == 0) != (after == 0) {
+            let notifier = self.mount_notifier.borrow().clone();
+            if let Some(notifier) = notifier {
+                let depth = self.dispatch_depth.get();
+                self.dispatch_depth.set(depth + 1);
+                let failures = notifier.notify_listeners_collecting_panics();
+                self.dispatch_depth.set(depth);
+                self.finish_dispose();
+                if !std::thread::panicking()
+                    && let Some(error) = failures.into_iter().next()
+                {
+                    std::panic::resume_unwind(error);
+                }
+                return;
+            }
+        }
+        self.finish_dispose();
+    }
+
+    fn finish_dispose(&self) {
+        if self.disposed.get() && self.mounts.get() == 0 && self.dispatch_depth.get() == 0 {
+            let notifier = self.mount_notifier.borrow_mut().take();
+            if let Some(notifier) = notifier {
+                notifier.dispose();
+            }
         }
     }
 
@@ -786,6 +829,20 @@ pub enum OverlayInsertError {
     MissingAnchor,
     #[error("The same OverlayEntry appears more than once in the insertion batch.")]
     DuplicateInBatch,
+    #[error("The OverlayEntry has already been disposed.")]
+    DisposedEntry,
+}
+
+/// An invalid operation on a manual overlay entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum OverlayEntryLifecycleError {
+    #[error("Remove this OverlayEntry before disposing it.")]
+    StillAttached,
+    #[error("The OverlayEntry has already been disposed.")]
+    AlreadyDisposed,
+    #[error("An OverlayEntry should be removed only once.")]
+    NotAttached,
 }
 
 /// An entry in painter-ordered overlay state.
@@ -814,6 +871,65 @@ impl OverlayEntry {
     pub fn id(&self) -> OverlayEntryId {
         self.identity.id
     }
+    /// Whether at least one host has actually mounted this entry.
+    /// Inserting or removing the entry does not change this until rebuild.
+    #[must_use]
+    pub fn mounted(&self) -> bool {
+        self.identity.mounts.get() != 0
+    }
+
+    /// Observes actual mounting and unmounting. Keep the returned
+    /// subscription alive for as long as updates are needed.
+    pub fn add_mount_listener(
+        &self,
+        listener: impl Fn(bool) + 'static,
+    ) -> Result<ChangeNotifierSubscription, OverlayEntryLifecycleError> {
+        if self.identity.disposed.get() {
+            return Err(OverlayEntryLifecycleError::AlreadyDisposed);
+        }
+        let notifier = self
+            .identity
+            .mount_notifier
+            .borrow_mut()
+            .get_or_insert_with(ChangeNotifier::new)
+            .clone();
+        let identity = Rc::downgrade(&self.identity);
+        Ok(notifier.add_listener(move || {
+            if let Some(identity) = identity.upgrade() {
+                listener(identity.mounts.get() != 0);
+            }
+        }))
+    }
+
+    /// Removes this entry from its current overlay. Calling this again
+    /// without re-inserting the entry is an error.
+    pub fn try_remove(&self) -> Result<(), OverlayEntryLifecycleError> {
+        let store = self
+            .identity
+            .owner
+            .borrow()
+            .upgrade()
+            .ok_or(OverlayEntryLifecycleError::NotAttached)?;
+        Overlay { store }
+            .remove(self.id())
+            .map(|_| ())
+            .ok_or(OverlayEntryLifecycleError::NotAttached)
+    }
+
+    /// Closes this detached entry. If its element has not unmounted yet,
+    /// existing listeners still receive the final unmount notification.
+    pub fn try_dispose(&self) -> Result<(), OverlayEntryLifecycleError> {
+        if self.identity.disposed.get() {
+            return Err(OverlayEntryLifecycleError::AlreadyDisposed);
+        }
+        if self.identity.owner.borrow().upgrade().is_some() {
+            return Err(OverlayEntryLifecycleError::StillAttached);
+        }
+        self.identity.disposed.set(true);
+        self.identity.finish_dispose();
+        Ok(())
+    }
+
     /// Whether this entry obscures the entries behind it in a mounted host.
     #[must_use]
     pub fn is_opaque(&self) -> bool {
@@ -956,6 +1072,7 @@ impl Overlay {
                         return None;
                     }
                     let id = entry.id();
+                    let identity = entry.identity.clone();
                     let children = if let Some(barrier) = entry.barrier {
                         let owner = overlay.clone();
                         let mut veil = incular_widgets::ModalBarrier::new()
@@ -976,7 +1093,12 @@ impl Overlay {
                         .fit(StackFit::Expand)
                         .clip_behavior(Clip::None)
                         .into();
-                    Some(entry.overlay_entry_visibility(shown).with_key(id.0))
+                    Some(
+                        entry
+                            .overlay_entry_visibility(shown)
+                            .observe_retained_mount(move |mounted| identity.note_mount(mounted))
+                            .with_key(id.0),
+                    )
                 });
             ClipRect::new(
                 Stack::new(entries)

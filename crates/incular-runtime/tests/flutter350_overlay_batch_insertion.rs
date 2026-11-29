@@ -657,3 +657,99 @@ fn lookup_boundary_hides_the_outer_overlay_but_not_a_nearer_host() {
     assert!(outer_inside.get());
     assert_eq!(inner_found.get(), Some(inner));
 }
+
+#[test]
+fn mount_notifications_follow_the_retained_frame_and_can_repeat_after_removal() {
+    let overlay = Overlay::new();
+    let mut runtime = Runtime::new(overlay.host()).unwrap();
+    frame(&mut runtime);
+    let tested = OverlayEntry::new(Widget::box_(Size::new(10., 10.), BASE));
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let _observe = tested
+        .add_mount_listener({
+            let seen = seen.clone();
+            move |mounted| seen.borrow_mut().push(mounted)
+        })
+        .unwrap();
+
+    for cycle in 0..2 {
+        overlay.insert(tested.clone());
+        assert!(!tested.mounted());
+        assert_eq!(seen.borrow().len(), cycle * 2);
+        frame(&mut runtime);
+        assert!(tested.mounted());
+        assert_eq!(seen.borrow().last().copied(), Some(true));
+
+        tested.try_remove().unwrap();
+        assert!(tested.mounted());
+        assert_eq!(seen.borrow().len(), cycle * 2 + 1);
+        frame(&mut runtime);
+        assert!(!tested.mounted());
+        assert_eq!(seen.borrow().last().copied(), Some(false));
+    }
+    assert_eq!(&*seen.borrow(), &[true, false, true, false]);
+    tested.try_dispose().unwrap();
+}
+
+#[test]
+fn earlier_listeners_receive_final_unmount_after_detaching_and_disposing() {
+    use incular_navigation::OverlayEntryLifecycleError;
+
+    let overlay = Overlay::new();
+    let tested = OverlayEntry::new(Widget::box_(Size::new(10., 10.), BASE));
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let _observe = tested
+        .add_mount_listener({
+            let seen = seen.clone();
+            move |mounted| seen.borrow_mut().push(mounted)
+        })
+        .unwrap();
+    overlay.insert(tested.clone());
+    assert_eq!(
+        tested.try_dispose(),
+        Err(OverlayEntryLifecycleError::StillAttached)
+    );
+    let mut runtime = Runtime::new(overlay.host()).unwrap();
+    frame(&mut runtime);
+    assert_eq!(&*seen.borrow(), &[true]);
+
+    tested.try_remove().unwrap();
+    assert_eq!(
+        tested.try_remove(),
+        Err(OverlayEntryLifecycleError::NotAttached)
+    );
+    tested.try_dispose().unwrap();
+    assert!(
+        tested.mounted(),
+        "the old frame still owns the actual mount"
+    );
+    assert_eq!(&*seen.borrow(), &[true]);
+    frame(&mut runtime);
+    assert_eq!(&*seen.borrow(), &[true, false]);
+    assert!(!tested.mounted());
+    assert!(matches!(
+        tested.add_mount_listener(|_| panic!("disposed entry must not subscribe")),
+        Err(OverlayEntryLifecycleError::AlreadyDisposed)
+    ));
+    assert_eq!(
+        overlay.try_insert(tested),
+        Err(OverlayInsertError::DisposedEntry)
+    );
+}
+
+#[test]
+fn a_detached_entry_can_be_disposed_without_mounted_state() {
+    use incular_navigation::OverlayEntryLifecycleError;
+
+    let entry = OverlayEntry::new(Widget::box_(Size::new(10., 10.), BASE));
+    assert!(!entry.mounted());
+    entry.try_dispose().unwrap();
+    assert!(matches!(
+        entry.add_mount_listener(|_| {}),
+        Err(OverlayEntryLifecycleError::AlreadyDisposed)
+    ));
+    assert_eq!(
+        entry.try_dispose(),
+        Err(OverlayEntryLifecycleError::AlreadyDisposed)
+    );
+}

@@ -91,6 +91,12 @@ draws only part of the host. Covered entries unmount by default.
 Use `entry.set_maintain_state(true)` to keep the entry and its child
 state mounted without laying it out or making it interactive.
 
+Use `entry.mounted()` or keep the subscription from
+`entry.add_mount_listener(|mounted| ...)` to observe the actual host
+attachment. Entry mutations change the store before the next frame.
+`entry.try_remove()` releases its owner. Dispose only after removal;
+existing listeners receive any final unmount that is still pending.
+
 A manual `OverlayEntry` belongs to one `Overlay` at a time. Cloning an
 entry does not give it a new identity. Remove it before inserting it
 into another overlay, or construct a new entry if both should exist.
