@@ -32,3 +32,15 @@ remains open because there is no routed send to fail. A fix needs a
 per-route capture, delivery after committed disposal and semantic
 publication, and distinct iOS and Android host timing. Do not
 replace that with moving keyboard focus or calling the gain handler.
+
+## Incoming channel
+
+The platform binding now decodes the pinned StandardMessageCodec
+`didGainFocus` notification and updates an observable node ID scoped
+to that binding. Both the Flutter reference probe and the Incular
+test see exactly `[5, 8]` for reports 5, 5, an outgoing `focus`
+envelope, and then 8. Losing focus is not a Flutter framework
+notification on this channel and does not erase 5. Incular also
+checks malformed packets leave the current ID intact. This is
+incoming transport coverage; the Navigator still needs to consume it
+and connect the return request to a host surface.

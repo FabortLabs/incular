@@ -4,6 +4,7 @@
 use std::future::Future;
 
 use incular_config::TextDirection;
+use incular_core::{ValueNotifier, reactivity::Subscription};
 
 use crate::message_codecs::{MessageCodecError, MessageValue, StandardMessageCodec};
 
@@ -90,6 +91,95 @@ impl SemanticsEvent {
         }
         Ok(StandardMessageCodec::encode_message(&Map(envelope))?
             .expect("a non-null accessibility map always encodes"))
+    }
+}
+
+/// An incoming platform notification that assistive technology focused a node.
+///
+/// It is independent of keyboard focus and of the outgoing
+/// [`SemanticsEvent::Focus`] request. The ID belongs to the embedder's
+/// current semantic projection, not a widget, element or input-focus node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct AccessibilityFocusNotice {
+    pub node_id: i64,
+}
+
+/// Invalid input on the Flutter-compatible accessibility channel.
+#[derive(Debug, thiserror::Error)]
+pub enum AccessibilityFocusMessageError {
+    #[error(transparent)]
+    Codec(#[from] MessageCodecError),
+    #[error("accessibility message must be a map with a string type")]
+    InvalidMessage,
+    #[error("didGainFocus message must have an integer nodeId")]
+    InvalidNodeId,
+}
+
+impl AccessibilityFocusNotice {
+    /// Decodes the `flutter/accessibility` notification. Other well-formed
+    /// message types do not change the recorded assistive-technology focus.
+    pub fn decode(bytes: &[u8]) -> Result<Option<Self>, AccessibilityFocusMessageError> {
+        use MessageValue::{Int, Map, String};
+
+        let Map(fields) = StandardMessageCodec::decode_message(Some(bytes))? else {
+            return Err(AccessibilityFocusMessageError::InvalidMessage);
+        };
+        // StandardMessageCodec's Dart Map assignment makes the last value
+        // win when an incoming payload repeats a field.
+        let lookup = |name: &str| {
+            fields
+                .iter()
+                .rev()
+                .find_map(|(k, v)| matches!(k, String(key) if key == name).then_some(v))
+        };
+        let Some(String(kind)) = lookup("type") else {
+            return Err(AccessibilityFocusMessageError::InvalidMessage);
+        };
+        if kind != "didGainFocus" {
+            return Ok(None);
+        }
+        let Some(Int(node_id)) = lookup("nodeId") else {
+            return Err(AccessibilityFocusMessageError::InvalidNodeId);
+        };
+        Ok(Some(Self { node_id: *node_id }))
+    }
+}
+
+/// The last platform accessibility focus reported to one framework binding.
+/// Keep a distinct instance per binding; a node ID is not process-global.
+#[derive(Clone)]
+pub struct AccessibilityFocus {
+    node_id: ValueNotifier<Option<i64>>,
+}
+
+impl Default for AccessibilityFocus {
+    fn default() -> Self {
+        Self {
+            node_id: ValueNotifier::new(None),
+        }
+    }
+}
+
+impl AccessibilityFocus {
+    #[must_use]
+    pub fn node_id(&self) -> Option<i64> {
+        self.node_id.value()
+    }
+
+    /// Notifies synchronously on a changed ID; identical reports do not
+    /// retrigger route capture.
+    pub fn add_listener(&self, listener: impl Fn() + 'static) -> Subscription {
+        self.node_id.add_listener(listener)
+    }
+
+    pub fn report(&self, notice: AccessibilityFocusNotice) -> bool {
+        self.node_id.set_value(Some(notice.node_id))
+    }
+
+    /// Receives a raw platform message. Returns whether focus changed;
+    /// unrelated messages do not erase the last known node.
+    pub fn handle_message(&self, bytes: &[u8]) -> Result<bool, AccessibilityFocusMessageError> {
+        Ok(AccessibilityFocusNotice::decode(bytes)?.is_some_and(|notice| self.report(notice)))
     }
 }
 

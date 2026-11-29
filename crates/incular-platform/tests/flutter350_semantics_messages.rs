@@ -9,6 +9,7 @@ use std::{
 
 use incular_config::TextDirection;
 use incular_platform::{
+    AccessibilityFocus, AccessibilityFocusMessageError, AccessibilityFocusNotice,
     AccessibilityMessenger, Assertiveness, SemanticsAnnouncement, SemanticsEvent,
     SemanticsMessageError, SemanticsService,
     message_codecs::{MessageValue as Msg, StandardMessageCodec},
@@ -51,6 +52,97 @@ fn immediate<T>(future: impl Future<Output = T>) -> T {
         Poll::Ready(result) => result,
         Poll::Pending => panic!("capture replies immediately"),
     }
+}
+
+#[test]
+fn only_the_platform_gain_notification_decodes_as_accessibility_focus() {
+    let decode = |message| {
+        let bytes = StandardMessageCodec::encode_message(&message)
+            .unwrap()
+            .unwrap();
+        AccessibilityFocusNotice::decode(&bytes)
+    };
+    for node_id in [0, 5, i64::from(i32::MAX) + 1] {
+        assert_eq!(
+            decode(keyed([
+                ("type", Msg::String("didGainFocus".into())),
+                ("nodeId", Msg::Int(node_id)),
+            ]))
+            .unwrap(),
+            Some(AccessibilityFocusNotice { node_id }),
+        );
+    }
+    let request = SemanticsEvent::Focus.encode(Some(5)).unwrap();
+    assert_eq!(AccessibilityFocusNotice::decode(&request).unwrap(), None);
+    assert_eq!(
+        decode(keyed([("type", Msg::String("didLoseFocus".into()))])).unwrap(),
+        None,
+    );
+    for bad_id in [Msg::Null, Msg::Float(5.), Msg::String("5".into())] {
+        assert!(matches!(
+            decode(keyed([
+                ("type", Msg::String("didGainFocus".into())),
+                ("nodeId", bad_id),
+            ])),
+            Err(AccessibilityFocusMessageError::InvalidNodeId),
+        ));
+    }
+    assert!(matches!(
+        decode(keyed([("type", Msg::String("didGainFocus".into()))])),
+        Err(AccessibilityFocusMessageError::InvalidNodeId),
+    ));
+    assert!(matches!(
+        decode(keyed([("type", Msg::Int(5))])),
+        Err(AccessibilityFocusMessageError::InvalidMessage),
+    ));
+    assert!(matches!(
+        AccessibilityFocusNotice::decode(&[0xff]),
+        Err(AccessibilityFocusMessageError::Codec(_)),
+    ));
+    assert_eq!(
+        decode(keyed([
+            ("type", Msg::String("didGainFocus".into())),
+            ("nodeId", Msg::Int(5)),
+            ("nodeId", Msg::Int(7)),
+        ]))
+        .unwrap(),
+        Some(AccessibilityFocusNotice { node_id: 7 }),
+    );
+}
+
+#[test]
+fn incoming_focus_listeners_see_only_changes_in_their_binding() {
+    let binding = AccessibilityFocus::default();
+    let independent = AccessibilityFocus::default();
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let _sub = binding.add_listener({
+        let focus = binding.clone();
+        let calls = calls.clone();
+        move || calls.borrow_mut().push(focus.node_id().unwrap())
+    });
+    let receive = |node_id| {
+        let data = keyed([
+            ("type", Msg::String("didGainFocus".into())),
+            ("nodeId", Msg::Int(node_id)),
+        ]);
+        let bytes = StandardMessageCodec::encode_message(&data)
+            .unwrap()
+            .unwrap();
+        binding.handle_message(&bytes).unwrap()
+    };
+    assert_eq!(binding.node_id(), None);
+    assert!(receive(5));
+    assert!(!receive(5));
+    assert!(
+        !binding
+            .handle_message(&SemanticsEvent::Focus.encode(Some(3)).unwrap())
+            .unwrap()
+    );
+    assert!(binding.handle_message(&[0xff]).is_err());
+    assert_eq!(binding.node_id(), Some(5));
+    assert!(receive(8));
+    assert_eq!(*calls.borrow(), [5, 8]);
+    assert_eq!(independent.node_id(), None);
 }
 
 #[test]
