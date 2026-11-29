@@ -5273,3 +5273,11 @@ packages/flutter/test/widgets/lookup_boundary_test.dart	1272	is hiding	paired-ma
 packages/flutter/test/widgets/lookup_boundary_test.dart	1292	is not hiding entity within boundary	paired-match	upstream-lookup-boundary.md#mounted-state-and-render-object-search
 packages/flutter/test/widgets/lookup_boundary_test.dart	1315	is not hiding if no boundary exists	paired-match	upstream-lookup-boundary.md#mounted-state-and-render-object-search
 packages/flutter/test/widgets/lookup_boundary_test.dart	1333	is not hiding if no boundary and no entity exists	paired-match	upstream-lookup-boundary.md#mounted-state-and-render-object-search
+packages/flutter/test/widgets/lookup_boundary_test.dart	127	causes didChangeDependencies to be called on move even if dependency was not fulfilled due to boundary	paired-match	upstream-lookup-boundary.md#dependency-effects-on-retained-moves
+packages/flutter/test/widgets/lookup_boundary_test.dart	197	causes didChangeDependencies to be called on move even if dependency was non-existent	paired-match	upstream-lookup-boundary.md#dependency-effects-on-retained-moves
+packages/flutter/test/widgets/lookup_boundary_test.dart	358	does not cause didChangeDependencies to be called on move when found	paired-match	upstream-lookup-boundary.md#dependency-effects-on-retained-moves
+packages/flutter/test/widgets/lookup_boundary_test.dart	420	does not cause didChangeDependencies to be called on move when nothing was found	paired-match	upstream-lookup-boundary.md#dependency-effects-on-retained-moves
+packages/flutter/test/widgets/lookup_boundary_test.dart	548	does not establish a dependency	paired-match	upstream-lookup-boundary.md#dependency-effects-on-retained-moves
+packages/flutter/test/widgets/lookup_boundary_test.dart	679	does not establish a dependency	paired-match	upstream-lookup-boundary.md#dependency-effects-on-retained-moves
+packages/flutter/test/widgets/lookup_boundary_test.dart	812	does not establish a dependency	paired-match	upstream-lookup-boundary.md#dependency-effects-on-retained-moves
+packages/flutter/test/widgets/lookup_boundary_test.dart	949	does not establish a dependency	paired-match	upstream-lookup-boundary.md#dependency-effects-on-retained-moves

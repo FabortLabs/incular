@@ -584,6 +584,16 @@ impl WidgetTree {
                 .object
                 .update_kind(new_kind);
             if let Some(element) = self.elements.get_mut(id.0) {
+                if let Some(effect) = element
+                    .auxiliary_state
+                    .as_mut()
+                    .and_then(|auxiliary| auxiliary.dependency_effect.as_mut())
+                {
+                    effect.pending |= effect.context.dependency_count() != 0;
+                    effect.context.clear_dependencies();
+                    effect.context =
+                        build_context.for_related_consumer(effect.context.consumer_id());
+                }
                 element.build_context = build_context;
                 element.render_context = render_context;
                 if let Some(scope) = new_implicit {
@@ -1039,6 +1049,22 @@ impl WidgetTree {
                     // measure differently. Invalidate the enclosing sliver
                     // now; scrolling and measurement never enter this drain.
                     self.invalidate_enclosing_sliver_measurement(id);
+                }
+                InheritedDependencyKind::Effect => {
+                    if let Some(element) = self.elements.get_mut(id.0)
+                        && let Some(effect) = element
+                            .auxiliary_state
+                            .as_mut()
+                            .and_then(|auxiliary| auxiliary.dependency_effect.as_mut())
+                    {
+                        effect.pending = true;
+                        element.reset_layout_builder_state();
+                        self.mark_render_dirty(
+                            render,
+                            DirtyFlags::LAYOUT | DirtyFlags::PAINT,
+                            true,
+                        );
+                    }
                 }
                 InheritedDependencyKind::Render => {
                     let (widget, context) = {
@@ -2426,6 +2452,7 @@ impl WidgetTree {
             // invalidation from ever looping.
             self.invalidate_enclosing_sliver_measurement(element_id);
         }
+        self.run_dependency_effect(element_id);
         let child = build_context.build(|context| {
             if let Some(failure) = failure {
                 return failure.widget();
@@ -2446,6 +2473,51 @@ impl WidgetTree {
         auxiliary.layout_builder_constraints = Some(constraints);
         auxiliary.layout_builder_revision = revision_value;
         Ok(())
+    }
+
+    fn run_dependency_effect(&mut self, id: ElementId) {
+        use crate::stateful_builder::DependencyEffectCallback;
+        let Some(element) = self.elements.get_mut(id.0) else {
+            return;
+        };
+        let effect = element
+            .environment_override
+            .as_ref()
+            .and_then(|scope| scope.value.downcast_ref::<Rc<DependencyEffectCallback>>())
+            .cloned();
+        let Some(effect) = effect else {
+            let previous = element
+                .auxiliary_state
+                .as_mut()
+                .and_then(|auxiliary| auxiliary.dependency_effect.take());
+            if let Some(previous) = previous {
+                self.inherited_consumers
+                    .remove(&previous.context.consumer_id());
+                previous.context.clear_dependencies();
+            }
+            return;
+        };
+        let build = element.build_context.clone();
+        let state = element
+            .auxiliary_state_mut()
+            .dependency_effect
+            .get_or_insert_with(|| {
+                let consumer = ConsumerId::new();
+                self.inherited_consumers
+                    .insert(consumer, (id, InheritedDependencyKind::Effect));
+                Box::new(DependencyEffectState {
+                    context: build.for_related_consumer(consumer),
+                    pending: true,
+                })
+            });
+        if !std::mem::take(&mut state.pending) {
+            return;
+        }
+        let context = state.context.clone();
+        context.build(|inner| {
+            let context = BuildContext::for_layout_builder(inner, self, id);
+            effect(&context);
+        });
     }
 
     pub(super) fn replace_layout_builder_child(
@@ -3344,6 +3416,15 @@ impl WidgetTree {
                     element.render_context.clear_dependencies();
                     self.inherited_consumers.remove(&build_consumer);
                     self.inherited_consumers.remove(&render_consumer);
+                    if let Some(effect) = element
+                        .auxiliary_state
+                        .as_ref()
+                        .and_then(|auxiliary| auxiliary.dependency_effect.as_ref())
+                    {
+                        effect.context.clear_dependencies();
+                        self.inherited_consumers
+                            .remove(&effect.context.consumer_id());
+                    }
                     match element.widget.kind() {
                         WidgetKind::SelectionListener {
                             notifier, delegate, ..

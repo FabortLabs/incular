@@ -85,3 +85,28 @@ All 26 focused native checks across lookup, layout-builder and View
 targets passed. These search operations do not subscribe. The
 remaining originals in this file also assert a state lifecycle callback
 count during reparenting; they are not included here.
+
+## Dependency effects on retained moves
+
+The final eight exact originals passed. All 42 registrations in
+`widgets/lookup_boundary_test.dart` now have pinned and native evidence.
+
+- :127 and :197: a globally keyed effect subscribes even when its bounded
+  inherited lookup has no visible value. A real retained move invokes it
+  again without recreating the element. The visible value later appears
+  as 4 (behind a boundary) or 6 (formerly absent). A value change hidden
+  above the fence does not trigger it.
+- :358 and :420: the same moves do not rerun an effect that only reads
+  the retained provider without subscribing. This holds both when a
+  boundary hid a provider and when no provider existed at all.
+- :548, :679, :812, :949: visible widget, nearest state, root state and
+  render-object results use their actual retained identities. Missing
+  types also leave no dependency. Reparenting a globally keyed
+  observer does not run its lifecycle effect again.
+
+The native equivalent is `DependencyEffect`, an opt-in mounted
+lifecycle callback with its own subscription scope. Ordinary child
+rebuilds do not clear those subscriptions or run the effect. A retained
+move rebinds its dependencies to the new ancestry, and unmount tears
+them down. All 30 focused native lookup, global-key and inherited-context
+checks passed.

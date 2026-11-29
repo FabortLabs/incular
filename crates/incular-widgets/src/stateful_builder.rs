@@ -82,6 +82,37 @@ impl From<StatefulBuilder> for Widget {
     }
 }
 
+pub(crate) type DependencyEffectCallback = dyn for<'a> Fn(&BuildContext<'a>);
+
+/// Runs a callback when a mounted widget first resolves its dependencies and
+/// whenever a dependency it read changes. A retained move also invokes the
+/// effect if it subscribed to a dependency, even when a requested scope was
+/// missing. Non-subscribing lookup and ordinary layout do not trigger it.
+#[derive(Clone)]
+pub struct DependencyEffect {
+    callback: Rc<DependencyEffectCallback>,
+    child: Widget,
+}
+
+impl DependencyEffect {
+    #[must_use]
+    pub fn new(
+        child: impl Into<Widget>,
+        callback: impl for<'a> Fn(&BuildContext<'a>) + 'static,
+    ) -> Self {
+        Self {
+            callback: Rc::new(callback),
+            child: child.into(),
+        }
+    }
+}
+
+impl From<DependencyEffect> for Widget {
+    fn from(effect: DependencyEffect) -> Self {
+        Widget::environment_scope(effect.callback, effect.child)
+    }
+}
+
 type MountedCallback = Rc<dyn Fn(bool)>;
 
 struct ObservedMount(RefCell<Option<MountedCallback>>);

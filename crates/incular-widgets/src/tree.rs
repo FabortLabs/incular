@@ -467,9 +467,15 @@ struct ElementAuxiliaryState {
     spell_check_refresh_on_enable: bool,
     layout_builder_constraints: Option<Constraints>,
     layout_builder_revision: u64,
+    dependency_effect: Option<Box<DependencyEffectState>>,
     preview_layout_failure: Option<crate::widget_previews::PreviewLayoutFailure>,
     indexed_visibility: Option<Box<IndexedVisibilityBinding>>,
     implicit_keep_alive: Option<crate::advanced_slivers::ImplicitAutomaticKeepAlive>,
+}
+
+struct DependencyEffectState {
+    context: DependencyContext,
+    pending: bool,
 }
 
 impl Element {
@@ -2307,4 +2313,5 @@ impl TrackedElements {
 enum InheritedDependencyKind {
     Build,
     Render,
+    Effect,
 }

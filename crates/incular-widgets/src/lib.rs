@@ -472,7 +472,7 @@ pub use size_changed::{SizeChangedLayoutNotification, SizeChangedLayoutNotifier}
 pub use spell_check::{
     DefaultSpellCheckProvider, SpellCheckConfiguration, build_text_span_with_spell_check_suggestions,
 };
-pub use stateful_builder::{MountedState, StateSetter, StatefulBuilder};
+pub use stateful_builder::{DependencyEffect, MountedState, StateSetter, StatefulBuilder};
 pub use text_selection_gestures::{
     TextSelectionGestureCallbacks, TextSelectionGestureDetector, TextSelectionGestureDetectorBuilder,
 };

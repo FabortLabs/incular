@@ -2,7 +2,9 @@
 use incular_config::Constraints;
 use incular_core::Size;
 use incular_widgets::internal::WidgetTree;
-use incular_widgets::{Builder, Column, InheritedProvider, LookupBoundary, SizedBox, Widget};
+use incular_widgets::{
+    Builder, Column, GlobalKey, InheritedProvider, LookupBoundary, SizedBox, Widget,
+};
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -476,4 +478,134 @@ fn state_and_render_diagnostics_distinguish_hidden_matches_from_missing_matches(
             .unwrap();
         assert_eq!(hidden, (expected, expected));
     }
+}
+
+#[test]
+fn tracked_missing_values_run_again_on_global_moves_but_plain_reads_do_not() {
+    use incular_widgets::{DependencyEffect, Padding, internal::Key};
+    for behind_boundary in [true, false] {
+        for subscribe in [true, false] {
+            let log = Rc::new(RefCell::new(Vec::new()));
+            let key = GlobalKey::new();
+            let observer = Widget::from(DependencyEffect::new(SizedBox::shrink(), {
+                let log = log.clone();
+                move |context| {
+                    let value = if subscribe {
+                        LookupBoundary::depend_on::<Scope>(context)
+                    } else {
+                        LookupBoundary::provider::<Scope>(context).map(|scope| *scope.value())
+                    };
+                    log.borrow_mut().push(value);
+                }
+            }))
+            .with_key(Key::from(key));
+            let mut tree = WidgetTree::new();
+            let shape = |outer: Option<u32>, inner: Option<u32>, moved| {
+                let child = inner.map_or_else(
+                    || observer.clone(),
+                    |value| Widget::environment_scope(Scope(value), observer.clone()),
+                );
+                let child = if behind_boundary {
+                    Widget::from(LookupBoundary::new(child))
+                } else {
+                    child
+                };
+                let child = outer.map_or_else(
+                    || child.clone(),
+                    |value| Widget::environment_scope(Scope(value), child.clone()),
+                );
+                let child = if moved {
+                    Widget::from(Padding::zero(child))
+                } else {
+                    child
+                };
+                Widget::from(Padding::zero(child))
+            };
+            let first = behind_boundary.then_some(1);
+            let root = tree.mount(shape(first, None, false)).unwrap();
+            frame(&mut tree);
+            let id = tree.element_with_key(&key.into()).unwrap();
+            assert_eq!(&*log.borrow(), &[None]);
+            if behind_boundary {
+                tree.update(root, shape(Some(2), None, false)).unwrap();
+                frame(&mut tree);
+                assert_eq!(&*log.borrow(), &[None]);
+            }
+            tree.update(root, shape(behind_boundary.then_some(2), None, true))
+                .unwrap();
+            frame(&mut tree);
+            assert_eq!(tree.element_with_key(&key.into()), Some(id));
+            let expected: &[_] = if subscribe { &[None, None] } else { &[None] };
+            assert_eq!(&*log.borrow(), expected);
+            let value = if behind_boundary { 4 } else { 6 };
+            tree.update(
+                root,
+                if behind_boundary {
+                    shape(Some(2), Some(value), true)
+                } else {
+                    shape(Some(value), None, true)
+                },
+            )
+            .unwrap();
+            frame(&mut tree);
+            assert_eq!(tree.element_with_key(&key.into()), Some(id));
+            let expected: &[_] = if subscribe {
+                &[None, None, Some(Scope(value))]
+            } else {
+                &[None]
+            };
+            assert_eq!(&*log.borrow(), expected);
+        }
+    }
+}
+
+#[test]
+fn state_widget_and_render_queries_do_not_schedule_a_dependency_effect_on_reparent() {
+    use incular_widgets::{
+        DependencyEffect, Padding,
+        internal::{Key, RenderKind},
+    };
+    let seen = Rc::new(RefCell::new(0));
+    let states = Rc::new(RefCell::new(Vec::new()));
+    let effect = Widget::from(DependencyEffect::new(SizedBox::shrink(), {
+        let seen = seen.clone();
+        move |context| {
+            *seen.borrow_mut() += 1;
+            let padded = |widget: &Widget| widget.debug_type_name() == "Padding";
+            let any_padding = |kind: &RenderKind| matches!(kind, RenderKind::Padding { .. });
+            let plain_widget = context.find_ancestor_widget(padded).map(|(id, _)| id);
+            let bounded_widget =
+                LookupBoundary::find_ancestor_widget(context, padded).map(|(id, _)| id);
+            assert!(plain_widget.is_some());
+            assert_eq!(plain_widget, bounded_widget);
+            assert!(LookupBoundary::find_ancestor_widget(context, |_| false).is_none());
+            let plain = context.find_ancestor_state::<AppState>().unwrap();
+            let local = LookupBoundary::find_ancestor_state::<AppState>(context).unwrap();
+            assert!(plain.same_state(&local));
+            let plain = context.find_root_ancestor_state::<AppState>().unwrap();
+            let local = LookupBoundary::find_root_ancestor_state::<AppState>(context).unwrap();
+            assert!(plain.same_state(&local));
+            assert!(LookupBoundary::find_ancestor_state::<String>(context).is_none());
+            assert!(LookupBoundary::find_root_ancestor_state::<String>(context).is_none());
+            let plain = context.find_ancestor_render_object(any_padding);
+            let local = LookupBoundary::find_ancestor_render_object(context, any_padding);
+            assert!(plain.is_some());
+            assert_eq!(plain, local);
+            assert!(LookupBoundary::find_ancestor_render_object(context, |_| false).is_none());
+        }
+    }))
+    .with_key(Key::from(GlobalKey::new()));
+    let key = effect.key().unwrap().clone();
+    let subtree: Widget =
+        LookupBoundary::new(Padding::zero(mounted_box(8, &states, effect))).into();
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(Padding::zero(subtree.clone()).into()).unwrap();
+    frame(&mut tree);
+    assert_eq!(*seen.borrow(), 1);
+    let retained = tree.element_with_key(&key).unwrap();
+    tree.update(root, Padding::zero(Padding::zero(subtree)).into())
+        .unwrap();
+    frame(&mut tree);
+    assert_eq!(tree.element_with_key(&key), Some(retained));
+    assert_eq!(*seen.borrow(), 1);
 }
