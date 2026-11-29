@@ -207,3 +207,30 @@ fn web_payload_equality_and_diagnostics_keep_all_five_fields() {
         assert!(diagnostic.contains(field));
     }
 }
+
+#[test]
+fn keyboard_illumination_without_a_chrome_code_does_not_become_a_web_hid_key() {
+    let invalid = packet("KbdIllumDown", "Unidentified", 0, 0, 0);
+    let id = invalid.flutter_physical_key_id();
+    assert!(
+        id > L::WEB_PLANE,
+        "unknown input must not alias a known USB usage"
+    );
+    assert_eq!(
+        invalid
+            .into_event(KeyState::Down, false, false)
+            .physical_key(),
+        Code::Unidentified
+    );
+    let known = packet("KeyA", "a", 0, 0, 0x41);
+    assert_eq!(
+        known.flutter_physical_key_id(),
+        u64::from(P::KEY_A.usb_hid_usage())
+    );
+    assert_eq!(
+        known
+            .into_event(KeyState::Down, false, false)
+            .physical_key(),
+        Code::KeyA
+    );
+}

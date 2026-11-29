@@ -587,3 +587,39 @@ fn scalar_write_equality_matches_the_flutter_vm_without_deep_comparing_compounds
         }
     }
 }
+
+#[test]
+fn standard_restoration_values_keep_nested_non_string_keys_through_flush() {
+    let session = FlutterRestorationSession::new(None, None);
+    let root = session.root();
+    let values = [
+        ("null", V::Null),
+        ("count", V::Int(147823)),
+        ("fraction", V::Float(12.43)),
+        ("label", V::String("Hello World".into())),
+        ("numbers", V::List(vec![V::Int(12), V::Int(13), V::Int(14)])),
+        ("keys", map([("v1", V::Int(10)), ("v2", V::Int(23))])),
+        (
+            "nested",
+            map([
+                ("hello", V::List(vec![V::Int(12), V::Int(12), V::Int(12)])),
+                (
+                    "world",
+                    V::Map(vec![
+                        (V::Int(1), V::Bool(true)),
+                        (V::Int(2), V::Bool(false)),
+                        (V::Int(4), V::Bool(true)),
+                    ]),
+                ),
+            ]),
+        ),
+    ];
+    for (key, value) in &values {
+        assert!(root.write(*key, value.clone()).unwrap());
+    }
+    let decoded = flush(&session);
+    let fields = field(&decoded, "v").unwrap();
+    for (key, value) in &values {
+        assert_eq!(field(fields, key), Some(value));
+    }
+}

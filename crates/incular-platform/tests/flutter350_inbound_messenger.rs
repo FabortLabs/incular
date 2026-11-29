@@ -193,7 +193,12 @@ fn shrinking_drops_oldest_reentrantly_and_preserves_empty_and_null_payloads() {
 fn control(method: &str, name: &str, second: &[u8], extra: bool) -> Vec<u8> {
     let mut bytes = vec![7, u8::try_from(method.len()).unwrap()];
     bytes.extend_from_slice(method.as_bytes());
-    bytes.extend([12, if extra { 3 } else { 2 }, 7, u8::try_from(name.len()).unwrap()]);
+    bytes.extend([
+        12,
+        if extra { 3 } else { 2 },
+        7,
+        u8::try_from(name.len()).unwrap(),
+    ]);
     bytes.extend_from_slice(name.as_bytes());
     bytes.extend_from_slice(second);
     if extra {
@@ -233,7 +238,9 @@ fn channel_control_resize_applies_both_wire_formats_and_replies_once() {
         });
     }
     assert!(dropped.borrow().is_empty());
-    messenger.handle_control_message(b"resize\rcustom\r1").unwrap();
+    messenger
+        .handle_control_message(b"resize\rcustom\r1")
+        .unwrap();
     assert_eq!(*dropped.borrow(), [1, 2]);
     let received = Rc::new(RefCell::new(Vec::new()));
     messenger.set_message_handler("custom", {
@@ -262,7 +269,9 @@ fn channel_control_overflow_changes_only_the_warning_and_not_the_null_reply() {
         let warnings = warnings.clone();
         move |channel, capacity| warnings.borrow_mut().push((channel.to_owned(), capacity))
     });
-    messenger.handle_control_message(&control("overflow", "custom", &[1], false)).unwrap();
+    messenger
+        .handle_control_message(&control("overflow", "custom", &[1], false))
+        .unwrap();
     let push = |id| {
         let dropped = dropped.clone();
         messenger.push("custom", None, move |reply| {
@@ -274,7 +283,9 @@ fn channel_control_overflow_changes_only_the_warning_and_not_the_null_reply() {
     push(2);
     assert!(warnings.borrow().is_empty());
     assert_eq!(*dropped.borrow(), [1]);
-    messenger.handle_control_message(&control("overflow", "custom", &[2], false)).unwrap();
+    messenger
+        .handle_control_message(&control("overflow", "custom", &[2], false))
+        .unwrap();
     push(3);
     assert_eq!(*warnings.borrow(), [("custom".to_owned(), 1)]);
     assert_eq!(*dropped.borrow(), [1, 2]);
@@ -293,7 +304,11 @@ fn channel_control_overflow_changes_only_the_warning_and_not_the_null_reply() {
     );
     push(4);
     assert_eq!(warnings.borrow().len(), 2);
-    assert_eq!(*dropped.borrow(), [1, 2, 3], "invalid commands mutate no capacity");
+    assert_eq!(
+        *dropped.borrow(),
+        [1, 2, 3],
+        "invalid commands mutate no capacity"
+    );
 }
 
 #[test]
@@ -320,4 +335,45 @@ fn control_reply_is_sent_even_if_a_dropped_message_callback_panics() {
     assert_eq!(acknowledged.get(), 1);
     messenger.set_message_handler("custom", |_, _| panic!("the queue should be empty"));
     tasks.run_all();
+}
+
+#[test]
+fn method_handler_registration_needs_only_its_explicit_messenger() {
+    use incular_platform::message_codecs::{JsonMethodCodec, MethodCall};
+    use incular_platform::{FlutterJsonMethodChannel, FlutterJsonMethodResult};
+    use serde_json::json;
+
+    let tasks = Microtasks::default();
+    let inbound = tasks.messenger();
+    let channel = FlutterJsonMethodChannel::new("mock");
+    channel.clear_method_call_handler(&inbound);
+    let replied = Rc::new(RefCell::new(None));
+    inbound.push(
+        "mock",
+        Some(
+            JsonMethodCodec::encode_method_call(&MethodCall {
+                method: "probe".into(),
+                arguments: json!(5),
+            })
+            .unwrap(),
+        ),
+        {
+            let replied = replied.clone();
+            move |bytes| *replied.borrow_mut() = bytes
+        },
+    );
+    tasks.run_all();
+    assert!(replied.borrow().is_none());
+
+    channel.set_method_call_handler(&inbound, |call, reply| {
+        assert_eq!(call.method, "probe");
+        assert_eq!(call.arguments, json!(5));
+        reply(FlutterJsonMethodResult::Success(json!(8))).unwrap();
+    });
+    tasks.run_all();
+    let payload = replied.borrow();
+    assert_eq!(
+        JsonMethodCodec::decode_envelope(payload.as_deref().unwrap()).unwrap(),
+        json!(8)
+    );
 }
