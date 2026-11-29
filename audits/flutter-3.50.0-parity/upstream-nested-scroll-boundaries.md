@@ -58,3 +58,16 @@ keeping its second row outside the viewport for one second while
 the finger is down. Releasing settles both controllers exactly at
 zero and restores the visible row. The native case uses the original
 body row heights and a 200 px neutral resizing header.
+
+The separate originals at :600 and :626 both passed in iOS and macOS
+policy variants. Native fling sampling checks the second row moves
+out of the viewport; catching the motion holds its displaced offset
+across a five-second wait and the next short movement. Reversing
+quickly after a released bounce keeps the header at 200 px and still
+leaves the first row displaced after the sampled 20 ms.
+
+The inner nested ballistic map had clamped even a bouncing simulation
+and ended it on the first sampled edge. It now follows the inner
+position's bouncing policy, letting the spring advance through the
+overscroll and settle. Outer projection and clamping policies still
+stop on their configured edges.

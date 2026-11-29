@@ -469,6 +469,7 @@ impl ScrollDriveDelegate for NestedScrollViewCoordinator {
         if let Some(simulation) =
             resolve(&inner).ballistic_simulation(pixels, velocity, outer_min, combined_max)
         {
+            let allow_overscroll = simulation.may_overscroll();
             runs.push((
                 inner.clone(),
                 simulation.mapped(NestedMap::Inner {
@@ -476,6 +477,7 @@ impl ScrollDriveDelegate for NestedScrollViewCoordinator {
                     outer_max,
                     inner_min,
                     inner_max,
+                    allow_overscroll,
                     direction,
                 }),
             ));
@@ -507,6 +509,7 @@ pub(crate) fn clamped_ballistic(
         outer_max: min,
         inner_min: min,
         inner_max: max,
+        allow_overscroll: false,
         direction: velocity.signum(),
     }))
 }

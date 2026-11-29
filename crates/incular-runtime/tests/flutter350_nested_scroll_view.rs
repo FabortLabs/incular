@@ -438,13 +438,19 @@ fn an_explicit_outer_controller_keeps_header_motion_separate_from_body_selection
     }
 }
 
-#[test]
-fn a_bouncing_inner_body_brings_its_second_row_back_after_release() {
-    use incular_config::TargetPlatform;
-    use incular_widgets::{ScrollBehavior, ScrollConfiguration, SliverResizingHeader};
+const FIRST_BOUNCE: Key = Key::Value(6_099);
+const SECOND_BOUNCE: Key = Key::Value(6_100);
 
-    const SECOND: Key = Key::Value(6_100);
-    for platform in [TargetPlatform::Ios, TargetPlatform::MacOs] {
+struct BounceScene {
+    runtime: Runtime,
+    outer: ScrollController,
+    inner: ScrollController,
+    start: Instant,
+}
+
+impl BounceScene {
+    fn new(platform: incular_config::TargetPlatform) -> Self {
+        use incular_widgets::{ScrollBehavior, ScrollConfiguration, SliverResizingHeader};
         let outer = ScrollController::new();
         let inner = ScrollController::new();
         let header: Box<dyn Sliver> = Box::new(SliverResizingHeader::new(
@@ -453,8 +459,8 @@ fn a_bouncing_inner_body_brings_its_second_row_back_after_release() {
             Widget::box_(Size::new(800., 200.), Color::WHITE).with_key(HEADER),
         ));
         let rows = [
-            Widget::box_(Size::new(800., 300.), Color::WHITE),
-            Widget::box_(Size::new(800., 200.), Color::BLACK).with_key(SECOND),
+            Widget::box_(Size::new(800., 300.), Color::WHITE).with_key(FIRST_BOUNCE),
+            Widget::box_(Size::new(800., 200.), Color::BLACK).with_key(SECOND_BOUNCE),
             Widget::box_(Size::new(800., 100.), Color::WHITE),
             Widget::box_(Size::new(800., 50.), Color::WHITE),
         ];
@@ -463,46 +469,180 @@ fn a_bouncing_inner_body_brings_its_second_row_back_after_release() {
             NestedScrollView::new([header], body).controller(outer.clone()),
         )
         .behavior(ScrollBehavior::new().platform(platform).scrollbars(false));
-        let mut runtime =
-            Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap();
-        let start = Instant::now();
-        let at = |ms| start + Duration::from_millis(ms);
-        let constraints = Constraints::tight(SIZE);
-        let visible = |runtime: &Runtime| {
-            let tree = runtime.tree();
-            tree.element_with_key(&SECOND)
-                .and_then(|element| tree.element_bounds(element))
-                .is_some_and(|bounds| bounds.intersects(Rect::from_origin_size(Offset::ZERO, SIZE)))
+        let runtime = Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap();
+        let mut scene = Self {
+            runtime,
+            outer,
+            inner,
+            start: Instant::now(),
         };
-        runtime.run_frame_at(constraints, at(0)).unwrap();
-        assert!(visible(&runtime));
-        let header = runtime.tree().element_with_key(&HEADER).unwrap();
-        assert_eq!(
-            runtime.tree().element_bounds(header).unwrap().size.height,
-            200.
-        );
+        scene.frame(0);
+        scene
+    }
 
-        pointer(&mut runtime, at(500), PointerPhase::Down, 350.);
-        pointer(&mut runtime, at(516), PointerPhase::Move, 550.);
-        runtime.run_frame_at(constraints, at(516)).unwrap();
-        assert_eq!(outer.offset(), 0., "{platform:?}");
-        assert!(inner.offset() < 0., "{platform:?}");
-        assert!(!visible(&runtime), "{platform:?}: {}", inner.offset());
-        runtime.run_frame_at(constraints, at(1516)).unwrap();
+    fn frame_at(&mut self, at: Instant) {
+        self.runtime
+            .run_frame_at(Constraints::tight(SIZE), at)
+            .unwrap();
+    }
+
+    fn frame(&mut self, ms: u64) {
+        self.frame_at(self.start + Duration::from_millis(ms));
+    }
+
+    fn touch(&mut self, ms: u64, phase: PointerPhase, y: f32) {
+        pointer(
+            &mut self.runtime,
+            self.start + Duration::from_millis(ms),
+            phase,
+            y,
+        );
+    }
+
+    fn bounds(&self, key: &Key) -> Option<Rect> {
+        let tree = self.runtime.tree();
+        tree.element_with_key(key)
+            .and_then(|element| tree.element_bounds(element))
+    }
+
+    fn second_visible(&self) -> bool {
+        self.bounds(&SECOND_BOUNCE)
+            .is_some_and(|bounds| bounds.intersects(Rect::from_origin_size(Offset::ZERO, SIZE)))
+    }
+
+    fn fling(&mut self, start: Instant, y: f32, displacement: f32, speed: f32) -> Instant {
+        // WidgetTester.flingFrom samples 50 equal movement intervals.
+        let step = Duration::from_secs_f32(displacement.abs() / (50. * speed));
+        pointer(&mut self.runtime, start, PointerPhase::Down, y);
+        let mut since_frame = Duration::ZERO;
+        for sample in 0..=50 {
+            let at = start + step * sample;
+            pointer(
+                &mut self.runtime,
+                at,
+                PointerPhase::Move,
+                y + displacement * sample as f32 / 50.,
+            );
+            since_frame += step;
+            if since_frame > Duration::from_millis(16) {
+                self.frame_at(at);
+                since_frame = Duration::ZERO;
+            }
+        }
+        let end = start + step * 51;
+        pointer(&mut self.runtime, end, PointerPhase::Up, y + displacement);
+        end
+    }
+}
+
+#[test]
+fn a_bouncing_inner_body_brings_its_second_row_back_after_release() {
+    use incular_config::TargetPlatform;
+    for platform in [TargetPlatform::Ios, TargetPlatform::MacOs] {
+        let mut scene = BounceScene::new(platform);
+        assert!(scene.second_visible());
+        assert_eq!(scene.bounds(&HEADER).unwrap().size.height, 200.);
+
+        scene.touch(500, PointerPhase::Down, 350.);
+        scene.touch(516, PointerPhase::Move, 550.);
+        scene.frame(516);
+        assert_eq!(scene.outer.offset(), 0., "{platform:?}");
+        assert!(scene.inner.offset() < 0., "{platform:?}");
         assert!(
-            !visible(&runtime),
+            !scene.second_visible(),
+            "{platform:?}: {}",
+            scene.inner.offset()
+        );
+        scene.frame(1516);
+        assert!(
+            !scene.second_visible(),
             "{platform:?}: the held pan cannot spring back"
         );
-        pointer(&mut runtime, at(1520), PointerPhase::Up, 550.);
+        scene.touch(1520, PointerPhase::Up, 550.);
         for frame in 0..250 {
-            runtime
-                .run_frame_at(constraints, at(1520 + 16 * frame))
-                .unwrap();
-            if !runtime.frame_requested() {
+            scene.frame(1520 + 16 * frame);
+            if !scene.runtime.frame_requested() {
                 break;
             }
         }
-        assert_eq!((outer.offset(), inner.offset()), (0., 0.), "{platform:?}");
-        assert!(visible(&runtime), "{platform:?}");
+        assert_eq!(
+            (scene.outer.offset(), scene.inner.offset()),
+            (0., 0.),
+            "{platform:?}"
+        );
+        assert!(scene.second_visible(), "{platform:?}");
+    }
+}
+
+#[test]
+fn catching_a_nested_spring_with_a_fast_upward_fling_keeps_the_header_expanded() {
+    use incular_config::TargetPlatform;
+
+    for (platform, distance) in [(TargetPlatform::Ios, 200.), (TargetPlatform::MacOs, 400.)] {
+        let mut scene = BounceScene::new(platform);
+        assert!(scene.second_visible());
+        scene.frame(250);
+        let first = scene.bounds(&FIRST_BOUNCE).unwrap();
+        let center = first.origin.y + first.size.height / 2.;
+        scene.touch(300, PointerPhase::Down, center);
+        scene.touch(320, PointerPhase::Move, center + distance);
+        scene.touch(330, PointerPhase::Up, center + distance);
+        scene.frame(330);
+        assert_eq!(scene.bounds(&HEADER).unwrap().size.height, 200.);
+        let end = scene.fling(
+            scene.start + Duration::from_millis(330),
+            center,
+            -80.,
+            50000.,
+        );
+        scene.frame_at(end + Duration::from_millis(20));
+        assert!(
+            scene.bounds(&FIRST_BOUNCE).unwrap().origin.y > first.origin.y,
+            "{platform:?}"
+        );
+        assert_eq!(scene.bounds(&HEADER).unwrap().size.height, 200.);
+    }
+}
+
+#[test]
+fn catching_an_overscrolled_fling_holds_the_displaced_body_until_the_next_motion() {
+    use incular_config::TargetPlatform;
+
+    for (platform, speed) in [
+        (TargetPlatform::Ios, 5000.),
+        (TargetPlatform::MacOs, 15000.),
+    ] {
+        let mut scene = BounceScene::new(platform);
+        assert!(scene.second_visible());
+        scene.frame(250);
+        let first = scene.bounds(&FIRST_BOUNCE).unwrap();
+        let center = first.origin.y + first.size.height / 2.;
+        let end = scene.fling(
+            scene.start + Duration::from_millis(250),
+            center,
+            200.,
+            speed,
+        );
+        for delay in [10, 20, 30] {
+            scene.frame_at(end + Duration::from_millis(delay));
+        }
+        assert!(!scene.second_visible(), "{platform:?}");
+        let hold = end + Duration::from_millis(30);
+        pointer(&mut scene.runtime, hold, PointerPhase::Down, center);
+        let previous = scene.inner.offset();
+        scene.frame_at(hold + Duration::from_millis(5000));
+        assert_eq!(scene.inner.offset(), previous, "{platform:?}");
+        assert!(!scene.second_visible(), "{platform:?}");
+        pointer(
+            &mut scene.runtime,
+            hold + Duration::from_millis(5000),
+            PointerPhase::Move,
+            center + 50.,
+        );
+        scene.frame_at(hold + Duration::from_millis(5010));
+        scene.frame_at(hold + Duration::from_millis(5020));
+        assert!(!scene.second_visible(), "{platform:?}");
+        scene.frame_at(hold + Duration::from_millis(6020));
+        assert!(!scene.second_visible(), "{platform:?}");
     }
 }

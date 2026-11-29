@@ -823,7 +823,8 @@ impl FlingSimulation {
     /// scroll extents (bouncing physics and the springs back from them).
     #[must_use]
     pub fn may_overscroll(&self) -> bool {
-        self.map.is_none() && matches!(self.model, FlingModel::Bouncing(_) | FlingModel::Spring(_))
+        matches!(self.model, FlingModel::Bouncing(_) | FlingModel::Spring(_))
+            && matches!(self.map, None | Some(NestedMap::Inner { allow_overscroll: true, .. }))
     }
 }
 
@@ -845,13 +846,14 @@ pub(crate) enum NestedMap {
         direction: f32,
     },
     /// Flutter `_NestedScrollCoordinator.nestOffset` followed by the inner
-    /// position's clamping `setPixels`: the inner position takes what lies
-    /// beyond the outer extents, within its own extents.
+    /// position's own boundary conditions. Bouncing positions can retain
+    /// displacement beyond their extent until their simulation settles.
     Inner {
         outer_min: f32,
         outer_max: f32,
         inner_min: f32,
         inner_max: f32,
+        allow_overscroll: bool,
         direction: f32,
     },
 }
@@ -885,6 +887,7 @@ impl NestedMap {
                 outer_max,
                 inner_min,
                 inner_max,
+                allow_overscroll,
                 ..
             } => {
                 let nested = if raw < outer_min {
@@ -894,7 +897,11 @@ impl NestedMap {
                 } else {
                     inner_min
                 };
-                nested.clamp(inner_min, inner_max.max(inner_min))
+                if allow_overscroll {
+                    nested
+                } else {
+                    nested.clamp(inner_min, inner_max.max(inner_min))
+                }
             }
         }
     }
@@ -914,8 +921,12 @@ impl NestedMap {
                 outer_max,
                 inner_min,
                 inner_max,
+                allow_overscroll,
                 direction,
             } => {
+                if allow_overscroll {
+                    return false;
+                }
                 let nested = if raw < outer_min {
                     raw - outer_min + inner_min
                 } else if raw > outer_max {
