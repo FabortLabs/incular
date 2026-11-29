@@ -14,6 +14,7 @@ mod paint;
 mod paths;
 mod rsuperellipse;
 mod selection;
+mod viewport_constraints;
 
 pub use backdrop::{
     BackdropCaptures, BackdropSample, backdrop_filter_is_active, backdrop_image_filter_executable,
@@ -56,6 +57,7 @@ pub use paint::{
 pub use paths::{Path, PathBuilder, PathId};
 pub use rsuperellipse::rounded_superellipse_contains;
 pub use selection::{SelectionResult, SelectionUtils};
+pub use viewport_constraints::{ViewportConstraintError, debug_check_has_bounded_axis};
 
 // Double-precision geometry utilities; retained rendering still uses affine transforms.
 pub use incular_core::{
