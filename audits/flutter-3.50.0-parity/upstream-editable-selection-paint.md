@@ -94,3 +94,26 @@ variant keeps the default width Tight. Actual highlighted rectangles are
 The native fixture records the same color and rectangles in both whole
 and segmented paragraph layout. All 25 targeted native checks passed.
 This covers the selection geometry, not the original platform Goldens.
+
+### Original Linux selection frame at device ratio 3
+
+`replay-original-editable-selection-linux.sh` copies the unchanged
+pinned EditableText case and its local helpers, regenerates the
+Linux variant's original 2400×1800 image, and reads the mounted
+wgpu image. The harness uses the embedded `FlutterTest` face from the
+pinned engine, not Ahem. They have the same full-em glyph advance
+but different alphabetic baselines (0.75 em and 0.8 em respectively).
+An Ahem control explained the initial two-device-pixel shift and
+was not an Incular layout defect.
+
+With the correct face, the centered 800×56 editor is placed at y=272
+logical, and both yellow highlights have matching geometry. Yellow
+coverage bounds are (0,847)–(546,984) in both images. In the full-width
+editor band y=700..1119, 1,006,950 of 1,008,000 pixels are identical,
+840 differ by more than one channel level, and 210 differ by just
+one level. The larger differences are confined to the first and
+last rows of rasterized black glyphs; the intermixed highlight seam
+has alpha 207 rather than 208 across its shared width.
+The full image also contains a Flutter test-app debug banner.
+The original entry remains partial; the replay preserves both
+the full-image stats and the separate editor-band stats.
