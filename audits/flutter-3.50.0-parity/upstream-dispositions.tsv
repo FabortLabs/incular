@@ -5969,3 +5969,9 @@ packages/flutter/test/widgets/mouse_region_test.dart	1937	RenderMouseRegion's de
 packages/flutter/test/painting/image_provider_test.dart	184	ImageProvider toStrings	paired-match	upstream-image-provider-display.md
 packages/flutter/test/painting/gradient_test.dart	1102	'$gradient'	partial-mismatch	upstream-gradient-transform-goldens.md
 packages/flutter/test/painting/gradient_test.dart	1110	'$gradient'	partial-mismatch	upstream-gradient-transform-goldens.md
+packages/flutter/test/widgets/scrollable_selection_test.dart	106	mouse can select multiple widgets	paired-match	upstream-scrollable-selection-mouse.md
+packages/flutter/test/widgets/scrollable_selection_test.dart	155	mouse can select multiple widgets - horizontal	paired-match	upstream-scrollable-selection-mouse.md
+packages/flutter/test/widgets/scrollable_selection_test.dart	197	mouse can select multiple widgets on double-click drag	paired-match	upstream-scrollable-selection-mouse.md
+packages/flutter/test/widgets/scrollable_selection_test.dart	254	mouse can select multiple widgets on double-click drag - horizontal	paired-match	upstream-scrollable-selection-mouse.md
+packages/flutter/test/widgets/scrollable_selection_test.dart	304	mouse can select multiple widgets on triple-click drag	paired-match	upstream-scrollable-selection-mouse.md
+packages/flutter/test/widgets/scrollable_selection_test.dart	376	mouse can select multiple widgets on triple-click drag - horizontal	paired-match	upstream-scrollable-selection-mouse.md
