@@ -152,3 +152,52 @@ fn capture_original_wide_radius_box_shadows() {
         std::fs::write(directory.join(format!("incular_{name}.rgba")), pixels.rgba8).unwrap();
     }
 }
+
+#[test]
+fn capture_original_narrow_radius_box_shadows() {
+    let Some(directory) = std::env::var_os("INCULAR_NARROW_SHADOW_CAPTURE_DIR") else {
+        return;
+    };
+    const VIEW: Size = Size {
+        width: 50.,
+        height: 50.,
+    };
+    let directory = std::path::PathBuf::from(directory);
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = executor.block_on(WgpuRenderer::new_headless()).unwrap();
+    for (name, style, extent, blur) in [
+        ("solid", BlurStyle::Solid, 10., 3.),
+        ("outer", BlurStyle::Outer, 20., 8.),
+        ("inner", BlurStyle::Inner, 20., 4.),
+        ("normal", BlurStyle::Normal, 20., 4.),
+    ] {
+        let shadow = BoxShadow {
+            blur_style: style,
+            ..BoxShadow::new(Color::BLACK, Offset::ZERO, blur, 0.)
+        };
+        let face = DecoratedBox::new(SizedBox::expand())
+            .decoration(BoxDecoration::new().box_shadow([shadow]));
+        let origin = (VIEW.width - extent) / 2.;
+        let position = Positioned::new(face)
+            .left(origin)
+            .top(origin)
+            .width(extent)
+            .height(extent);
+        let backdrop = Widget::box_(VIEW, Color::WHITE);
+        let scene =
+            RepaintBoundary::new(Stack::new([backdrop, position.into()]).clip_behavior(Clip::None));
+        let mut tree = WidgetTree::new();
+        let boundary = tree.mount(scene.into()).unwrap();
+        tree.layout(Constraints::tight(VIEW)).unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        let image = tree
+            .record_repaint_boundary_for_image(boundary, 1.)
+            .unwrap();
+        let pixels = renderer.capture_layer_image(&image).unwrap();
+        assert_eq!((pixels.width, pixels.height), (50, 50));
+        std::fs::write(directory.join(format!("incular_{name}.rgba")), pixels.rgba8).unwrap();
+    }
+}

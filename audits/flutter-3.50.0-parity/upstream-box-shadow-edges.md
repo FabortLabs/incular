@@ -81,3 +81,26 @@ Skia Gold images.
 All four are partial matches. The full frames support the earlier
 edge conclusions but also bound the remaining Gaussian and blending
 differences; no original case earns extra verification credit.
+
+### Complete original 50px captures
+
+Pinned original registrations :189, :218, :247 and :276 were run
+unchanged with local golden output. The narrow replay uses a white
+50×50 repaint boundary, the original centered black mask (10×10
+solid, 20×20 otherwise), and blur radii 3/8/4/4 for solid/outer/inner/
+normal. The native frames were captured through production
+wgpu/Vulkan on SwiftShader, not inferred from draw commands.
+
+| Style | Identical pixels of 2,500 | Pixels differing by more than one channel level | Maximum channel delta |
+| --- | ---: | ---: | ---: |
+| Normal | 1,656 | 420 | 5 |
+| Outer | 1,380 | 292 | 3 |
+| Solid | 2,260 | 76 | 2 |
+| Inner | 2,116 | 348 | 12 |
+
+All four are partial. The darkest remaining mismatch is the inner
+profile at (18,18), pinned gray 39 versus native gray 51. These are
+full local engine comparisons, not validation against remote Gold.
+The replay takes `narrow`; the default still replays the wide cases.
+A headless host without its own Vulkan driver can provide one through
+`VK_DRIVER_FILES`.

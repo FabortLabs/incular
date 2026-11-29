@@ -5404,3 +5404,7 @@ packages/flutter/test/widgets/editable_text_test.dart	5869	copying with a11y wor
 packages/flutter/test/widgets/editable_text_test.dart	5697	are exposed	partial-match	upstream-raw-editor-semantics.md#semantic-paste-checks-availability-without-reading-before-the-action
 packages/flutter/test/widgets/editable_text_test.dart	5794	can copy/cut/paste with a11y	partial-match	upstream-raw-editor-semantics.md#semantic-paste-checks-availability-without-reading-before-the-action
 packages/flutter/test/widgets/editable_text_test.dart	18110	web avoids the paste permissions prompt by not calling hasStrings	paired-match	upstream-raw-editor-semantics.md#browser-toolbar-does-not-preflight-clipboard-permission
+packages/flutter/test/painting/box_painter_test.dart	189	BoxShadow BoxStyle.solid	partial-match	upstream-box-shadow-edges.md#complete-original-50px-captures
+packages/flutter/test/painting/box_painter_test.dart	218	BoxShadow BoxStyle.outer	partial-match	upstream-box-shadow-edges.md#complete-original-50px-captures
+packages/flutter/test/painting/box_painter_test.dart	247	BoxShadow BoxStyle.inner	partial-match	upstream-box-shadow-edges.md#complete-original-50px-captures
+packages/flutter/test/painting/box_painter_test.dart	276	BoxShadow BoxStyle.normal	partial-match	upstream-box-shadow-edges.md#complete-original-50px-captures
