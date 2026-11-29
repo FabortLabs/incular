@@ -98,8 +98,8 @@ struct NavigatorObserverEntry {
 /// Effects owned by one committed stack mutation.
 ///
 /// Collected while the state borrow is held, dispatched after it ends:
-/// scope cleanups first, then route-lifetime endings, then observer events
-/// in commit order. Reentrant navigation inside a cleanup, lifetime
+/// scope cleanups first, then route-lifetime endings, page removal, and
+/// observer events in commit order. Reentrant navigation inside a cleanup, lifetime
 /// callback, or observer completes as a nested commit; nested effects
 /// dispatch before the outer dispatch continues, so committed transitions
 /// are never reordered. Events own route snapshots, so a retired value
@@ -109,6 +109,7 @@ struct NavigatorObserverEntry {
 struct CommitEffects {
     cleanups: Vec<(RouteScopeKey, RouteScopeCleanup)>,
     lifetimes: Vec<RouteRetirement>,
+    page_removal: Option<(Page, PageRemovalCallback)>,
     events: Vec<NavigationEvent>,
 }
 
@@ -395,6 +396,30 @@ struct RouteEntry {
     lifetime: RouteLifetime,
 }
 
+type PageRemovalCallback = Rc<dyn Fn(Page)>;
+
+impl RouteEntry {
+    fn page_removal(
+        &self,
+        callback: Option<&PageRemovalCallback>,
+    ) -> Option<(Page, PageRemovalCallback)> {
+        let callback = callback.filter(|_| self.page_based)?.clone();
+        let route = &self.route;
+        Some((
+            Page {
+                name: route.name.clone(),
+                child: route.child.clone(),
+                key: self.key.clone(),
+                presentation: route.presentation.clone(),
+                transition: route.transition.clone(),
+                request_focus: route.request_focus,
+                directional_traversal_edge_behavior: route.directional_traversal_edge_behavior,
+            },
+            callback,
+        ))
+    }
+}
+
 /// Match compatible edges before matching the remaining pages by key.
 /// Incular has one concrete Page type, so compatibility here is equal keys.
 /// A keyed imperative push remains claimable, but only the top claimant
@@ -470,6 +495,7 @@ struct NavigatorState {
     request_focus: Option<bool>,
     clip_behavior: Option<Clip>,
     observers: Vec<std::rc::Weak<NavigatorObserverEntry>>,
+    on_did_remove_page: Option<PageRemovalCallback>,
     /// Flutter `Navigator.transitionDelegate`; `None` uses
     /// [`crate::DefaultTransitionDelegate`].
     transition_delegate: Option<Rc<dyn TransitionDelegate>>,
@@ -580,6 +606,24 @@ impl Navigator {
     pub fn new() -> Self {
         Self::default()
     }
+    /// Sets the callback for a declarative page popped or replaced through
+    /// the imperative navigator API. It receives the last configuration of
+    /// the retired page, before the exit animation finishes. Updating the
+    /// page list itself does not call this callback.
+    ///
+    /// The callback may amend the application's declarative source of
+    /// truth. It runs after the stack commit, with no navigator borrow held.
+    pub fn set_on_did_remove_page(&self, callback: impl Fn(Page) + 'static) {
+        let retired = self.state.borrow_mut().on_did_remove_page.replace(Rc::new(callback));
+        drop(retired);
+    }
+
+    /// Clears the declarative page removal callback.
+    pub fn clear_on_did_remove_page(&self) {
+        let retired = self.state.borrow_mut().on_did_remove_page.take();
+        drop(retired);
+    }
+
     /// Registers a lifecycle callback for this navigator.
     ///
     /// The returned token owns the subscription. This avoids globally
@@ -616,8 +660,8 @@ impl Navigator {
     }
 
     /// Dispatches one commit's effects after its borrow ends: scope
-    /// cleanups, then lifetime endings, then observer events. All callbacks
-    /// run isolated, so every removed route ends and every mandatory
+    /// cleanups, then lifetime endings, page removal, and observer events.
+    /// All callbacks run isolated, so every removed route ends and every mandatory
     /// cancellation fires even when an earlier callback panics; the first
     /// panic resumes after delivery (swallowed only while unwinding).
     /// Reentrant navigation inside any callback completes as a nested
@@ -635,6 +679,9 @@ impl Navigator {
                     .lifetime
                     .end_with_result(retired.result, retired.pop_local_history)
             });
+        }
+        if let Some((page, callback)) = effects.page_removal {
+            deliver_isolated(&mut pending, move || callback(page));
         }
         for event in effects.events {
             self.notify(event, &mut pending);
@@ -1327,7 +1374,7 @@ impl Navigator {
         if guard.is_some_and(|guard| guard(&candidate) == PopDecision::Deny) {
             return PopResult::Blocked;
         }
-        let (route, lifetime, cleanup) = {
+        let (route, lifetime, cleanup, page_removal) = {
             let mut state = self.state.borrow_mut();
             if state.revision != revision
                 || state.routes.last().map(|entry| entry.route.id) != Some(candidate.id)
@@ -1355,10 +1402,12 @@ impl Navigator {
                 .filter(|route| route.removes_scope_on_pop())
                 .and_then(|route| route.scope_key.clone())
                 .zip(state.route_scope_cleanup.clone());
-            (entry.route, entry.lifetime, cleanup)
+            let page_removal = entry.page_removal(state.on_did_remove_page.as_ref());
+            (entry.route, entry.lifetime, cleanup, page_removal)
         };
         let current = self.current();
         let mut effects = CommitEffects::default();
+        effects.page_removal = page_removal;
         effects.cleanups.extend(cleanup);
         effects.lifetimes.push(RouteRetirement {
             lifetime,
@@ -1438,7 +1487,7 @@ impl Navigator {
         immediate: bool,
         (key, restorable): (Option<PageKey>, Option<RestorableRoute>),
     ) -> Option<(Route, RouteId)> {
-        let (previous, previous_lifetime, previous_top, current_top, cleanup) = {
+        let (previous, previous_lifetime, previous_top, current_top, cleanup, page_removal) = {
             let mut state = self.state.borrow_mut();
             let index = select(&state)?;
             let previous_top = state.routes.last().map(|entry| entry.route.clone());
@@ -1466,15 +1515,18 @@ impl Navigator {
             }
             state.revision = state.revision.checked_add(1).expect("revision exhausted");
             let current_top = state.routes.last().map(|entry| entry.route.clone());
+            let page_removal = previous.page_removal(state.on_did_remove_page.as_ref());
             (
                 previous.route,
                 previous.lifetime,
                 previous_top,
                 current_top,
                 cleanup,
+                page_removal,
             )
         };
         let mut effects = CommitEffects::default();
+        effects.page_removal = page_removal;
         effects.cleanups.extend(cleanup);
         effects.lifetimes.push(previous_lifetime.into());
         let new = route.id;
