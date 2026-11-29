@@ -530,6 +530,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- A disabled `RawTooltip` no longer leaves a hidden controller active or
+  shortens another tooltip's hover wait.
+
 - Nested `RawTooltip` anchors show only the innermost tooltip for a mouse
   without suppressing ordinary mouse-region callbacks.
 

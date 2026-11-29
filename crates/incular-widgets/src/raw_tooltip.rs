@@ -1573,15 +1573,14 @@ impl RawTooltip {
     }
 
     fn build(&self) -> Widget {
+        if !self.enabled || !self.has_overlay_content() {
+            return self.child.clone();
+        }
+
         if self.trigger_mode == TooltipTriggerMode::Focus {
             let _ = self
                 .controller
                 .focus_changed_at(self.focus_node.has_focus(), Instant::now());
-        }
-
-        let active = self.enabled && self.has_overlay_content();
-        if !active {
-            return self.child.clone();
         }
 
         let controller = self.controller.clone();
@@ -1816,23 +1815,29 @@ impl From<RawTooltip> for Widget {
                         .replace(value.controller.clone())
                         .dispose_mount();
                 }
-                {
-                    let mut state = value.controller.state.borrow_mut();
-                    state.detached = false;
-                    state.tap_to_dismiss = value.enable_tap_to_dismiss;
+                if value.enabled {
+                    {
+                        let mut state = value.controller.state.borrow_mut();
+                        state.detached = false;
+                        state.tap_to_dismiss = value.enable_tap_to_dismiss;
+                    }
+                    value.controller.set_durations(value.durations);
+                    value
+                        .controller
+                        .set_triggered_callback(value.on_triggered.clone());
+                    value
+                        .controller
+                        .configure_animation(value.animation_style.clone().or_else(|| {
+                            value
+                                .animated_builder
+                                .is_some()
+                                .then(AnimationStyle::default)
+                        }));
+                } else if !value.controller.state.borrow().detached {
+                    // A disabled descriptor must not register a phantom
+                    // open tooltip or waive another tooltip's hover delay.
+                    value.controller.dispose_mount();
                 }
-                value.controller.set_durations(value.durations);
-                value
-                    .controller
-                    .set_triggered_callback(value.on_triggered.clone());
-                value
-                    .controller
-                    .configure_animation(value.animation_style.clone().or_else(|| {
-                        value
-                            .animated_builder
-                            .is_some()
-                            .then(AnimationStyle::default)
-                    }));
                 let revision = value.controller.revision_cell();
                 let value = value.clone();
                 Widget::stateful_builder(revision, move |_| value.build())

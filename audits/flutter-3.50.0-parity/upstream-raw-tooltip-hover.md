@@ -55,3 +55,20 @@ dismissal deadlines, and delivery to a surrounding ordinary MouseRegion.
 All seven originals ran in pinned Flutter (:1046, :1110, :1823,
 :1866, :2023, :2070, :2228). All 21 focused runtime tests passed for
 nested input, prior hover handoff, and position/delegate behavior.
+
+## Disabled tooltip control and older lifecycle checks
+
+The stale lifecycle failures were investigated rather than skipped.
+The placement test now distinguishes the pinned center-based viewport
+policy from Incular's explicit follower-edge policy. The replacement
+builder test checks the old and new glyph colors and semantic labels
+independently of platform font wrapping.
+
+The cold-hover fixture also exposed a real disabled-controller bug:
+a disabled tooltip could claim it was open even though there was no
+popup, and then waive another tooltip's hover timer. A disabled mounted
+descriptor now rejects controller triggers, clears open state, and
+stays closed if re-enabled until a new show. The positive checks still
+cover tapped and hovered tooltips. All 23 lifecycle cases plus 10
+ordinary MouseRegion checks passed. No upstream registration was
+added for Incular's enabled/disabled extension.
