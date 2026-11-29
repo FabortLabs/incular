@@ -531,9 +531,20 @@ pub struct TextContextMenuState {
     menu: RefCell<Option<Rc<TextContextMenu>>>,
     revision: RefCell<Rc<Cell<u64>>>,
     incarnation: Cell<u64>,
+    disposed: Cell<bool>,
 }
 
 impl RetainedState for TextContextMenuState {
+    const DISPOSE_ON_UNMOUNT: bool = true;
+
+    fn dispose(&self) {
+        self.disposed.set(true);
+        // A captured menu state may outlive the portal. Retire ownership
+        // immediately without scheduling a repaint of a disposed owner.
+        self.menu.borrow_mut().take();
+        release_context_menu(&self.owner);
+    }
+
     fn rebind_revision(&self, revision: Rc<Cell<u64>>) {
         *self.revision.borrow_mut() = revision;
     }
@@ -552,6 +563,7 @@ impl TextContextMenuState {
             menu: RefCell::new(None),
             revision: RefCell::new(revision),
             incarnation: Cell::new(0),
+            disposed: Cell::new(false),
         }
     }
 
@@ -625,6 +637,9 @@ impl TextContextMenuState {
         button_items: Vec<ContextMenuButtonItem>,
         spell_check_span: Option<incular_platform::SuggestionSpan>,
     ) -> bool {
+        if self.disposed.get() {
+            return false;
+        }
         let incarnation = NEXT_EDITABLE_MENU_PRESENTATION.with(|next| {
             let id = next.get();
             next.set(id.wrapping_add(1));
