@@ -232,11 +232,15 @@ observer and does not mistake a missing plain-text representation for a
 failure. Existing clipboard and toolbar checks still pass (33 focused
 native tests total).
 
-The paste registration remains partial: native reporting is checked
-through the keyboard path and preserves a Rust backend error, rather than
-a Flutter method-channel PlatformException code. A backend that completes
-an OS clipboard request asynchronously after returning is outside this
-specific reporting check.
+The paste original now pairs at the clipboard channel and editor
+boundary. The direct native toolbar-cause operation on an unfocused
+editor sends the mock host `Clipboard.getData("text/plain")`. The same
+JSON error envelope is decoded and reported once to the caller, including
+the exact pinned `CLIPBOARD_ERROR` code and message. Text, selection,
+focus, and the input connection stay unchanged. A platform codec control
+also checks structured details and stacktrace survive the conversion.
+Eight focused native tests passed. The backend is a mock Flutter host,
+not a test of an asynchronously failing OS clipboard.
 
 ## Mounted clipboard and explicit toolbar flags
 

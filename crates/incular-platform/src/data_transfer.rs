@@ -614,6 +614,14 @@ pub enum ClipboardError {
     Transfer(#[from] TransferDataError),
     #[error("clipboard backend failed: {0}")]
     Backend(String),
+    /// A structured clipboard method error returned by a compatible host.
+    #[error("clipboard host error {code}: {message:?}")]
+    Platform {
+        code: String,
+        message: Option<String>,
+        details: Box<serde_json::Value>,
+        stacktrace: Option<String>,
+    },
 }
 
 /// Clipboard boundary shared by memory, desktop, and custom hosts.

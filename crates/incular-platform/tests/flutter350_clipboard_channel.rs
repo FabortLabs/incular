@@ -62,3 +62,24 @@ fn has_strings_has_a_boolean_result_not_a_truthiness_coercion() {
         Err(Error::InvalidPresence)
     ));
 }
+
+#[test]
+fn clipboard_backend_conversion_preserves_the_structured_host_error() {
+    use incular_platform::ClipboardError;
+    let reply =
+        br#"["CLIPBOARD_ERROR","Failed to read clipboard",{"retryable":true},"host trace"]"#;
+    let error = ClipboardError::from(Clipboard::decode_get_data_reply(Some(reply)).unwrap_err());
+    assert_eq!(
+        error,
+        ClipboardError::Platform {
+            code: "CLIPBOARD_ERROR".into(),
+            message: Some("Failed to read clipboard".into()),
+            details: Box::new(json!({"retryable": true})),
+            stacktrace: Some("host trace".into()),
+        }
+    );
+    assert!(matches!(
+        ClipboardError::from(Clipboard::decode_get_data_reply(Some(b"[{}]")).unwrap_err()),
+        ClipboardError::Backend(message) if message.contains("did not contain text")
+    ));
+}

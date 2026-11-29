@@ -20,6 +20,26 @@ pub enum ClipboardChannelError {
     InvalidPresence,
 }
 
+impl From<ClipboardChannelError> for crate::ClipboardError {
+    fn from(error: ClipboardChannelError) -> Self {
+        if let ClipboardChannelError::Codec(JsonMethodCodecError::Platform(exception)) = error {
+            let crate::message_codecs::PlatformException {
+                code,
+                message,
+                details,
+                stacktrace,
+            } = *exception;
+            return Self::Platform {
+                code,
+                message,
+                details: Box::new(details),
+                stacktrace,
+            };
+        }
+        Self::Backend(error.to_string())
+    }
+}
+
 /// Flutter's plain-text clipboard methods. These codecs do not read or
 /// change the native clipboard by themselves; embedders supply transport.
 pub struct FlutterClipboardCodec;
