@@ -5781,3 +5781,4 @@ packages/flutter/test/widgets/nested_scroll_view_test.dart	2180	float pinned	pai
 packages/flutter/test/widgets/nested_scroll_view_test.dart	2220	float pinned expanded	paired-match	upstream-nested-scroll-boundaries.md#floating-header-paint-and-pinned-obstruction
 packages/flutter/test/widgets/nested_scroll_view_test.dart	2272	float pinned with pointer signal	paired-match	upstream-nested-scroll-boundaries.md#floating-header-paint-and-pinned-obstruction
 packages/flutter/test/widgets/nested_scroll_view_test.dart	2317	float pinned expanded with pointer signal	paired-match	upstream-nested-scroll-boundaries.md#floating-header-paint-and-pinned-obstruction
+packages/flutter/test/widgets/nested_scroll_view_test.dart	1834	snap with pointer signal	paired-match	upstream-nested-scroll-boundaries.md#directional-snap-on-a-wheel-signal

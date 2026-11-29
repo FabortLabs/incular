@@ -177,3 +177,13 @@ on an already fully visible header instead of returning them to the
 body. The absorber now removes the permanent obstruction from its
 documented layout and scroll extents and publishes a stable 56 px
 to the matching injector, while preserving the child's real paint.
+
+## Directional snap on a wheel signal
+
+Pinned :1834 passes. With floating enabled but header-first scrolling
+disabled, a 300 px wheel signal hides the 56 px header. The 30 px
+reverse signal snaps it fully open and a 30 px forward signal snaps
+it closed. The native test records the child's real paint at each
+endpoint and confirms the outer offset remains exactly 56 px. Before
+the fix, the reverse signal left the header hidden because snap chose
+the closest visual edge instead of the last scoped scroll direction.

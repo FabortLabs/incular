@@ -1163,7 +1163,7 @@ impl FloatingHeaderRenderSliver {
                 self.scroll_state.snap = FloatingSnap::Idle;
                 false
             }
-            HeaderSnapActivity::Ended => {
+            HeaderSnapActivity::Ended | HeaderSnapActivity::EndedDirected(_) => {
                 if !self.snap {
                     return false;
                 }
@@ -1559,7 +1559,7 @@ impl HeaderScrollState {
         if reduced_motion && matches!(self.snap, HeaderSnapProgress::Running(_)) {
             return self.resolve_snap_immediately(range);
         }
-        if activity == HeaderSnapActivity::Ended
+        if matches!(activity, HeaderSnapActivity::Ended | HeaderSnapActivity::EndedDirected(_))
             && spec.enabled
             && spec.floating
             && range > 0.
@@ -1572,11 +1572,11 @@ impl HeaderScrollState {
             // target past it would fight every layout back. When the header
             // is already maximally hidden for its offset, the target equals
             // the current presentation and no run starts.
-            let target = if visible >= range / 2. {
-                0.
-            } else {
-                range.min(frame.scroll).max(0.)
+            let opening = match activity {
+                HeaderSnapActivity::EndedDirected(direction) => direction < 0,
+                _ => visible >= range / 2.,
             };
+            let target = if opening { 0. } else { range.min(frame.scroll).max(0.) };
             let from = self.effective_scroll_offset.clamp(0., range);
             if target == from {
                 self.snap = HeaderSnapProgress::Idle;
@@ -1641,6 +1641,9 @@ pub(super) enum HeaderSnapActivity {
     Started,
     /// A scroll activity ended: a partially revealed header may snap.
     Ended,
+    /// Nested persistent headers choose the last user direction, not the
+    /// midpoint of the visible range. Negative is toward the leading edge.
+    EndedDirected(i8),
 }
 
 /// Mutually exclusive snap presentation states. A running animation carries
@@ -1725,10 +1728,23 @@ pub(super) fn snap_activity_subscription(
     let activity = Rc::new(Cell::new(HeaderSnapActivity::None));
     let subscription = enabled.then(|| {
         let activity = activity.clone();
+        let directed = controller.nested_outer_coordinator().is_some();
+        let direction = Cell::new(0);
         controller.add_notification_listener(move |notification| {
             match notification.kind {
-                ScrollNotificationType::Start => activity.set(HeaderSnapActivity::Started),
-                ScrollNotificationType::End => activity.set(HeaderSnapActivity::Ended),
+                ScrollNotificationType::Start => {
+                    direction.set(0);
+                    activity.set(HeaderSnapActivity::Started);
+                }
+                ScrollNotificationType::UserScroll if directed && notification.delta != 0. => {
+                    direction.set(if notification.delta < 0. { -1 } else { 1 });
+                }
+                ScrollNotificationType::End => {
+                    activity.set(match direction.get() {
+                        direction if directed && direction != 0 => HeaderSnapActivity::EndedDirected(direction),
+                        _ => HeaderSnapActivity::Ended,
+                    });
+                }
                 _ => {}
             }
             false
