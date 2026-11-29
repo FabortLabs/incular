@@ -101,6 +101,16 @@ impl Clipboard for PageClipboard {
         true
     }
 
+    fn uses_async_text_presence(&self) -> bool {
+        true
+    }
+
+    fn query_text_presence(&mut self, complete: Box<dyn FnOnce(bool) + Send>) {
+        self.start_text_read(Box::new(move |result| {
+            complete(result.ok().flatten().is_some_and(|text| !text.is_empty()));
+        }));
+    }
+
     fn write(&mut self, transfer: DataTransfer) -> Result<ClipboardWriteReport, ClipboardError> {
         let contents = Contents::from_transfer(&transfer)?;
         // A no-op when the contents are empty, so it runs before they move.

@@ -3,6 +3,7 @@
 <title>Editor clipboard parity</title>
 <button id="copySeed">Copy in editor</button>
 <button id="copyExternal">Copy outside editor</button>
+<button id="openMenu">Open retained toolbar</button>
 <button id="paste">Press retained editor Paste</button>
 <canvas id="canvas" tabindex="0"></canvas>
 <script type="module">
@@ -17,6 +18,7 @@ window.probe = {
   text: () => { probe.frame(); return probe.text(); },
   reset: () => probe.reset(),
   errorCode: () => { probe.frame(); return probe.error_code(); },
+  hasPaste: () => { probe.frame(); return probe.has_paste(); },
   choose: value => { copy = value; },
   async clipboard() { return navigator.clipboard.readText(); },
 };
@@ -25,9 +27,11 @@ document.getElementById('copyExternal').onclick = async () => {
   try { await navigator.clipboard.writeText(copy); }
   catch (e) { error = String(e); }
 };
-document.getElementById('paste').onclick = () => {
+document.getElementById('openMenu').onclick = () => {
   if (!probe.open_menu()) error = 'the retained editor toolbar did not mount';
-  else if (!probe.press_paste()) error = 'no Paste item in mounted editor toolbar';
+};
+document.getElementById('paste').onclick = () => {
+  if (!probe.press_paste()) error = 'no Paste item in mounted editor toolbar';
 };
 canvas.addEventListener('keydown', event => {
   if (event.key.toLowerCase() !== 'v' || !event.ctrlKey) return;

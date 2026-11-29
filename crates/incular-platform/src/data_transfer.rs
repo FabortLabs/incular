@@ -644,6 +644,18 @@ pub trait Clipboard {
         false
     }
 
+    /// Whether a current system-clipboard presence check needs to complete
+    /// asynchronously instead of using the synchronous transfer buffer.
+    fn uses_async_text_presence(&self) -> bool {
+        false
+    }
+
+    /// Completes with whether the host has nonempty plain text. Unsupported
+    /// or denied presence checks may return false without exposing contents.
+    fn query_text_presence(&mut self, complete: Box<dyn FnOnce(bool) + Send>) {
+        complete(self.has_text());
+    }
+
     /// Plain-text convenience layered over [`Self::read`].
     fn get_text(&mut self) -> Option<String> {
         let transfer = self

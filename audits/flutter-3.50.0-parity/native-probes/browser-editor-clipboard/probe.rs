@@ -78,6 +78,7 @@ impl EditorClipboardProbe {
     }
 
     pub fn copy_seed(&mut self) {
+        self.editor.set_text("page-old");
         let field = self.runtime.focused_element().unwrap();
         self.editor.set_selection(TextSelection::new(0, 8));
         assert!(
@@ -115,6 +116,10 @@ impl EditorClipboardProbe {
             .tree()
             .element_with_key(&Key::from("editor toolbar"))
             .is_some()
+    }
+
+    pub fn has_paste(&self) -> bool {
+        self.paste.borrow().is_some()
     }
 
     pub fn press_paste(&mut self) -> bool {

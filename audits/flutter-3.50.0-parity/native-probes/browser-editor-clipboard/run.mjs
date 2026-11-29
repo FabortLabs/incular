@@ -104,10 +104,25 @@ try {
     }
   };
 
+  const openWithPaste = async detail => {
+    await click("openMenu");
+    await until(() => evaluate("probe.hasPaste()"), detail);
+  };
+
+  // There has been no Incular copy or native DOM paste in this fresh page.
+  await evaluate("probe.reset(); probe.choose('system-only')");
+  await click("copyExternal");
+  await until(() => evaluate("probe.clipboard().then(x => x === 'system-only')"), "initial system clipboard write failed");
+  await openWithPaste("open editor toolbar did not offer Paste for system-only data");
+  await click("paste");
+  await until(() => evaluate("probe.text() === '>system-only'"), "system-only paste failed");
+
   await click("copySeed");
   await until(() => evaluate("probe.clipboard().then(x => x === 'page-old')"), "seed copy did not reach Chrome");
+  await evaluate("probe.choose('system-new')");
   await click("copyExternal");
   await until(() => evaluate("probe.clipboard().then(x => x === 'system-new')"), "external browser copy failed");
+  await openWithPaste("toolbar did not show Paste after an external copy");
   await click("paste");
   const toolbarPaste = await until(() => evaluate("probe.text() !== '>' && probe.text()"), "toolbar did not finish reading clipboard");
   const problem = await evaluate("probe.error");
@@ -127,12 +142,17 @@ try {
   if (toolbarPaste !== ">system-new") throw Error("toolbar Paste used the old page clipboard");
 
   await evaluate("probe.reset(); probe.choose('')");
+  await openWithPaste("toolbar did not reflect the previously nonempty system clipboard");
   await click("copyExternal");
   await until(() => evaluate("probe.clipboard().then(x => x === '')"), "could not clear the synthetic system clipboard");
   await click("paste");
   await pause(150);
   if (await evaluate("probe.text()") !== ">") throw Error("an empty clipboard pasted stale text");
 
+  await evaluate("probe.choose('system-restricted')");
+  await click("copyExternal");
+  await until(() => evaluate("probe.clipboard().then(x => x === 'system-restricted')"), "could not seed the denied read");
+  await openWithPaste("toolbar did not offer Paste before permission revocation");
   await cdp.command("Browser.grantPermissions", {origin, permissions: ["clipboardSanitizedWrite"]});
   await click("paste");
   await until(() => evaluate("probe.errorCode() === 'paste_fail'"), "denied clipboard read was not reported");

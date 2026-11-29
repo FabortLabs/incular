@@ -29,3 +29,19 @@ item with an initially empty page buffer is a separate comparison.
 Run the Chromium probe with
 `native-probes/browser-editor-clipboard/run.sh CHROME` (wasm32 target,
 matching wasm-bindgen CLI, and Node with built-in WebSocket).
+
+## Paste availability for a system-only clipboard
+
+A second Chromium regression starts with a fresh page buffer and copies
+text using only the separate HTML control. The mounted editor's toolbar
+used to omit Paste. Async clipboard hosts now start an editable toolbar
+with no assumption about Paste and query actual system text presence.
+A nonempty response updates the current menu in place; a closed or
+replaced presentation cannot be reopened by a stale response. Read-only
+editors and explicit options that exclude Paste do not query.
+
+The responsible callback does not cache the system text; choosing Paste
+reads it again. Native synchronous menus continue to inspect their
+normal clipboard directly. The new native control holds multiple
+replies and verifies the same mounted menu and focused editor survive.
+The Chromium reproduction and all 25 focused native tests pass.

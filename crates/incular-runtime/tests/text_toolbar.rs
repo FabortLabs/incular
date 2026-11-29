@@ -525,3 +525,80 @@ fn editor_dismiss_intent_hides_its_toolbar_before_invoking_the_ancestor_action()
         assert_eq!(ancestor_calls.get(), 1, "{input}");
     }
 }
+
+#[test]
+fn async_clipboard_presence_only_refreshes_the_visible_toolbar_that_asked() {
+    use incular_platform::{
+        Clipboard, ClipboardCapabilities, ClipboardError, ClipboardWriteReport, DataTransfer,
+        MemoryClipboard, TransferReadRequest,
+    };
+
+    type Replies = Rc<RefCell<Vec<Box<dyn FnOnce(bool) + Send>>>>;
+
+    struct Host(Replies);
+    impl Clipboard for Host {
+        fn capabilities(&self) -> ClipboardCapabilities {
+            MemoryClipboard::default().capabilities()
+        }
+        fn read(&mut self, _: TransferReadRequest) -> Result<DataTransfer, ClipboardError> {
+            panic!("a deferred presence check must not read the synchronous clipboard");
+        }
+        fn write(&mut self, _: DataTransfer) -> Result<ClipboardWriteReport, ClipboardError> {
+            panic!("a presence check must not write");
+        }
+        fn uses_async_text_presence(&self) -> bool {
+            true
+        }
+        fn query_text_presence(&mut self, done: Box<dyn FnOnce(bool) + Send>) {
+            self.0.borrow_mut().push(done);
+        }
+    }
+
+    let (mut runtime, controller, shown) = mount("");
+    let replies = Replies::default();
+    runtime.set_clipboard(Box::new(Host(replies.clone())));
+    let field = runtime.tree().text_field_elements().next().unwrap();
+    assert!(runtime.request_text_input_focus_for(field));
+    runtime.run_frame(bounds()).unwrap();
+    let press = |runtime: &mut Runtime| {
+        assert!(runtime.show_editable_text_toolbar(field));
+        runtime.run_frame(bounds()).unwrap();
+        assert!(shown.borrow().last().unwrap().button_items.is_empty());
+    };
+    let reply = || {
+        replies
+            .borrow_mut()
+            .pop()
+            .expect("a current presence check")
+    };
+    let toolbar = Key::from("toolbar content");
+
+    press(&mut runtime);
+    let dismissed = reply();
+    runtime.hide_editable_text_toolbar(field, true);
+    runtime.run_frame(bounds()).unwrap();
+    dismissed(true);
+    runtime.run_frame(bounds()).unwrap();
+    assert!(runtime.tree().element_with_key(&toolbar).is_none());
+
+    press(&mut runtime);
+    let obsolete = reply();
+    runtime.hide_editable_text_toolbar(field, true);
+    runtime.run_frame(bounds()).unwrap();
+    press(&mut runtime);
+    let current = reply();
+    let identity = runtime.tree().element_with_key(&toolbar).unwrap();
+    obsolete(true);
+    runtime.run_frame(bounds()).unwrap();
+    assert!(shown.borrow().last().unwrap().button_items.is_empty());
+    current(true);
+    runtime.run_frame(bounds()).unwrap();
+    assert_eq!(runtime.tree().element_with_key(&toolbar), Some(identity));
+    let menu = shown.borrow();
+    let [paste] = menu.last().unwrap().button_items.as_slice() else {
+        panic!("one Paste item")
+    };
+    assert_eq!(paste.button_type(), ContextMenuButtonType::Paste);
+    assert_eq!(runtime.focused_element(), Some(field));
+    assert_eq!(controller.text(), "");
+}

@@ -28,6 +28,7 @@ struct ActiveContextMenu {
 }
 
 thread_local! {
+    static NEXT_EDITABLE_MENU_PRESENTATION: Cell<u64> = const { Cell::new(1) };
     static ACTIVE_CONTEXT_MENU: RefCell<Option<ActiveContextMenu>> = const { RefCell::new(None) };
 }
 
@@ -601,6 +602,17 @@ impl TextContextMenuState {
         self.show_menu(anchors, button_items, Some(span))
     }
 
+    /// Token for a visible editable toolbar. Deferred host results must
+    /// not act on a dismissed or newer presentation (even of the same field).
+    #[doc(hidden)]
+    pub fn editable_presentation(&self) -> Option<u64> {
+        self.menu
+            .borrow()
+            .as_ref()
+            .filter(|menu| menu.spell_check_span.is_none())
+            .map(|_| self.incarnation.get())
+    }
+
     /// Whether the open toolbar is for spelling rather than editing commands.
     #[must_use]
     pub fn is_spell_check_showing(&self) -> bool {
@@ -613,7 +625,11 @@ impl TextContextMenuState {
         button_items: Vec<ContextMenuButtonItem>,
         spell_check_span: Option<incular_platform::SuggestionSpan>,
     ) -> bool {
-        let incarnation = self.incarnation.get().wrapping_add(1);
+        let incarnation = NEXT_EDITABLE_MENU_PRESENTATION.with(|next| {
+            let id = next.get();
+            next.set(id.wrapping_add(1));
+            id
+        });
         self.incarnation.set(incarnation);
         let spelling = spell_check_span.is_some();
         let weak = Rc::downgrade(self);

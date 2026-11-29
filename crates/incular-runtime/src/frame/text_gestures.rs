@@ -168,8 +168,11 @@ impl Runtime {
         self.report_editor_selection_delta(field, previous, SelectionChangedCause::Tap);
         if let Some(menu) = self.tree.text_field_context_menu(field) {
             if show {
-                let items = self.text_field_context_menu_items(field);
-                menu.show_editable(TextSelectionToolbarAnchors::at(press.position), items);
+                self.present_editable_toolbar(
+                    field,
+                    &menu,
+                    TextSelectionToolbarAnchors::at(press.position),
+                );
             } else {
                 menu.hide();
             }
@@ -442,6 +445,7 @@ impl Runtime {
     fn text_field_context_menu_button_types(
         &mut self,
         field: ElementId,
+        pasteable: Option<bool>,
     ) -> Vec<ContextMenuButtonType> {
         use ContextMenuButtonType::{Copy, Cut, LookUp, Paste, SearchWeb, SelectAll, Share};
         use incular_widgets::ToolbarOptions;
@@ -487,7 +491,9 @@ impl Runtime {
                 (
                     options.cut && !read_only && !obscured && !collapsed,
                     options.copy && !obscured && !collapsed,
-                    options.paste && !read_only && self.clipboard.has_text(),
+                    options.paste
+                        && !read_only
+                        && pasteable.unwrap_or_else(|| self.clipboard.has_text()),
                     options.select_all && can_select_all && select_all,
                 )
             };
@@ -541,12 +547,16 @@ impl Runtime {
         if options? == incular_widgets::ToolbarOptions::EMPTY {
             return None;
         }
-        Some(self.text_field_context_menu_items(field))
+        Some(self.text_field_context_menu_items(field, None))
     }
 
-    fn text_field_context_menu_items(&mut self, field: ElementId) -> Vec<ContextMenuButtonItem> {
+    fn text_field_context_menu_items(
+        &mut self,
+        field: ElementId,
+        pasteable: Option<bool>,
+    ) -> Vec<ContextMenuButtonItem> {
         let dispatcher = self.dispatcher();
-        self.text_field_context_menu_button_types(field)
+        self.text_field_context_menu_button_types(field, pasteable)
             .into_iter()
             .filter_map(|button_type| {
                 let dispatcher = dispatcher.clone();
@@ -635,7 +645,7 @@ impl Runtime {
             .editable_selection_menu_rect(connection.target)
             .ok_or(SystemContextMenuError::InvalidTarget)?;
         let field = connection.target;
-        let kinds = self.text_field_context_menu_button_types(field);
+        let kinds = self.text_field_context_menu_button_types(field, None);
         let label = |kind| self.adaptive_text_menu_label(field, kind);
         let items = kinds
             .into_iter()
@@ -2505,18 +2515,78 @@ impl Runtime {
             return false;
         };
         let anchors = self.text_field_menu_anchors(field, snapshot.caret_rect.origin);
-        let shown = menu.show_editable(anchors, self.text_field_context_menu_items(field));
+        self.present_editable_toolbar(field, &menu, anchors)
+    }
+
+    fn present_editable_toolbar(
+        &mut self,
+        field: ElementId,
+        menu: &Rc<incular_widgets::TextContextMenuState>,
+        anchors: TextSelectionToolbarAnchors,
+    ) -> bool {
+        use incular_widgets::ToolbarOptions;
+
+        let asynchronous = self.clipboard.uses_async_text_presence();
+        let query = asynchronous
+            && self.tree.text_field_is_editable(field)
+            && self
+                .tree
+                .text_field_toolbar_policy(field)
+                .is_some_and(|(legacy, options)| {
+                    !legacy
+                        && options
+                            .is_none_or(|options| options == ToolbarOptions::EMPTY || options.paste)
+                });
+        let shown = menu.show_editable(
+            anchors,
+            self.text_field_context_menu_items(field, asynchronous.then_some(false)),
+        );
         self.frame_requested |= shown;
+        if query && let Some(presentation) = menu.editable_presentation() {
+            let dispatcher = self.dispatcher();
+            self.clipboard
+                .query_text_presence(Box::new(move |has_text| {
+                    if has_text {
+                        dispatcher.dispatch(move |runtime| {
+                            runtime.refresh_editable_paste_item(field, presentation, anchors);
+                        });
+                    }
+                }));
+        }
         shown
+    }
+
+    fn refresh_editable_paste_item(
+        &mut self,
+        field: ElementId,
+        presentation: u64,
+        anchors: TextSelectionToolbarAnchors,
+    ) {
+        self.adopt_external_focus_change();
+        if self.focused != Some(field) || !self.tree.text_field_is_editable(field) {
+            return;
+        }
+        let Some(menu) = self.tree.text_field_context_menu(field) else {
+            return;
+        };
+        if menu.editable_presentation() != Some(presentation) {
+            return;
+        }
+        let items = self.text_field_context_menu_items(field, Some(true));
+        if items
+            .iter()
+            .any(|item| item.button_type() == ContextMenuButtonType::Paste)
+        {
+            self.frame_requested |= menu.show_editable(anchors, items);
+        }
     }
 
     /// Shows the touch toolbar of `field` for the press at `position`, if the
     /// field has a context menu builder.
     fn show_text_field_touch_menu(&mut self, field: ElementId, position: Offset) {
         if let Some(menu) = self.tree.text_field_context_menu(field) {
-            let items = self.text_field_context_menu_items(field);
             let anchors = self.text_field_menu_anchors(field, position);
-            menu.show_editable(anchors, items);
+            self.present_editable_toolbar(field, &menu, anchors);
         }
     }
 
