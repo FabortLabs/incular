@@ -443,6 +443,12 @@ impl WidgetTree {
         self.compositor.set_debug_disable_opacity_layers(disabled)
     }
 
+    /// By-passes retained clip layers in the next debug scene without
+    /// relayout or rerecording child pictures.
+    pub fn set_debug_disable_clip_layers(&mut self, disabled: bool) -> bool {
+        self.compositor.set_debug_disable_clip_layers(disabled)
+    }
+
     /// Toggles paint diagnostics for active explicit clip shapes. The
     /// diagnostic outlines don't change hit testing or release rendering.
     pub fn set_debug_paint_clip_shapes(&mut self, enabled: bool) -> bool {

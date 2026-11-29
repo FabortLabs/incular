@@ -963,6 +963,18 @@ impl Runtime {
         self.frame_requested |= self.tree.set_debug_paint_baselines(enabled);
     }
 
+    /// Whether this debug scene bypasses retained clip layers.
+    #[must_use]
+    pub fn debug_disable_clip_layers(&self) -> bool {
+        self.tree.compositor_layers().debug_disable_clip_layers()
+    }
+
+    /// Bypasses retained clips on the next debug frame without repainting
+    /// their children. Inline canvas clips remain in the recorded pictures.
+    pub fn set_debug_disable_clip_layers(&mut self, disabled: bool) {
+        self.frame_requested |= self.tree.set_debug_disable_clip_layers(disabled);
+    }
+
     /// Whether the debug compositor is bypassing translucent opacity.
     #[must_use]
     pub fn debug_disable_opacity_layers(&self) -> bool {

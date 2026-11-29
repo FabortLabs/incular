@@ -681,6 +681,8 @@ pub struct LayerTree {
     opacity_sources: std::collections::HashSet<LayerId>,
     #[cfg(debug_assertions)]
     debug_disable_opacity_layers: bool,
+    #[cfg(debug_assertions)]
+    debug_disable_clip_layers: bool,
     recording_layer_image: bool,
     /// Live layers carrying a surface partition; clearing them is free
     /// while there are none.
@@ -745,6 +747,8 @@ impl LayerTree {
             opacity_sources: std::collections::HashSet::new(),
             #[cfg(debug_assertions)]
             debug_disable_opacity_layers: false,
+            #[cfg(debug_assertions)]
+            debug_disable_clip_layers: false,
             recording_layer_image: false,
             partitioned: Vec::new(),
             flattened_partitions: Vec::new(),
@@ -777,6 +781,44 @@ impl LayerTree {
         {
             if self.debug_disable_opacity_layers != disabled {
                 self.debug_disable_opacity_layers = disabled;
+                self.scene_dirty = true;
+                return true;
+            }
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = disabled;
+        false
+    }
+
+    /// Whether scene publication bypasses retained clip layers.
+    /// Inline canvas clips and hit testing keep their ordinary geometry.
+    #[must_use]
+    pub fn debug_disable_clip_layers(&self) -> bool {
+        #[cfg(debug_assertions)]
+        return self.debug_disable_clip_layers;
+        #[cfg(not(debug_assertions))]
+        false
+    }
+
+    /// Changes only presentation of retained clips in debug builds.
+    pub fn set_debug_disable_clip_layers(&mut self, disabled: bool) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            if self.debug_disable_clip_layers != disabled {
+                self.debug_disable_clip_layers = disabled;
+                // An enclosing isolated effect must refresh its source even
+                // when removing a nonrectangular clip leaves its bounds equal.
+                for (_, layer) in self.layers.iter_mut() {
+                    if matches!(
+                        layer.kind,
+                        LayerKind::ClipRect { .. }
+                            | LayerKind::ClipRRect { .. }
+                            | LayerKind::ClipOval { .. }
+                            | LayerKind::ClipPath { .. }
+                    ) {
+                        layer.generation = next_generation(&mut self.next_generation);
+                    }
+                }
                 self.scene_dirty = true;
                 return true;
             }
@@ -3159,6 +3201,12 @@ impl LayerTree {
             | LayerKind::ClipRRect { .. }
             | LayerKind::ClipOval { .. }
             | LayerKind::ClipPath { .. } => {
+                if self.debug_disable_clip_layers() {
+                    self.visit_children(id, false, |tree, child| {
+                        tree.flatten_layer(child, world_transform, clip, out)
+                    });
+                    return;
+                }
                 // Conservative world bounds drive culling; the emitted
                 // command carries the exact shape (or its path fallback),
                 // never the box.
@@ -3709,6 +3757,9 @@ impl LayerTree {
                 | LayerKind::ClipRRect { .. }
                 | LayerKind::ClipOval { .. }
                 | LayerKind::ClipPath { .. } => {
+                    if self.debug_disable_clip_layers() {
+                        continue;
+                    }
                     let shape = clip_world_bounds(&layer.kind, world)?;
                     clip = match clip {
                         Some(active) => active.intersection(shape),
@@ -3946,6 +3997,9 @@ impl LayerTree {
             | LayerKind::ClipRRect { .. }
             | LayerKind::ClipOval { .. }
             | LayerKind::ClipPath { .. } => {
+                if self.debug_disable_clip_layers() {
+                    return children_at(world_transform);
+                }
                 let clip = clip_world_bounds(&layer.kind, world_transform)?;
                 children_at(world_transform)?.intersection(clip)
             }
@@ -4000,13 +4054,13 @@ impl LayerTree {
                 world_transform,
                 child_bounds(self, world_transform)?,
             ),
-            LayerKind::ClipRect { rect, .. } => {
-                let world = world_transform.try_transform_rect_bbox(*rect)?;
-                child_bounds(self, world_transform).and_then(|bounds| bounds.intersection(world))
-            }
-            LayerKind::ClipRRect { .. }
+            LayerKind::ClipRect { .. }
+            | LayerKind::ClipRRect { .. }
             | LayerKind::ClipOval { .. }
             | LayerKind::ClipPath { .. } => {
+                if self.debug_disable_clip_layers() {
+                    return child_bounds(self, world_transform);
+                }
                 let world = clip_world_bounds(&layer.kind, world_transform)?;
                 child_bounds(self, world_transform).and_then(|bounds| bounds.intersection(world))
             }
