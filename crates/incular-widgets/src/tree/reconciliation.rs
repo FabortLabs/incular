@@ -1268,6 +1268,7 @@ impl WidgetTree {
             && old.controller() != new.controller()
         {
             self.static_selections.remove(&id);
+            self.selection_keep_alives.remove(&id);
             self.selection_paint_order.remove(&id);
             let old = old.controller();
             old.set_registered_child_count(0);
@@ -3579,6 +3580,7 @@ impl WidgetTree {
                         self.inherited_consumers
                             .remove(&effect.context.consumer_id());
                     }
+                    self.selection_keep_alives.remove(&id);
                     match element.widget.kind() {
                         WidgetKind::SelectionListener {
                             notifier, delegate, ..

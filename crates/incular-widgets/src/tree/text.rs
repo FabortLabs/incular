@@ -3243,8 +3243,55 @@ impl WidgetTree {
         (entries, proxies)
     }
 
+    fn sync_selection_keep_alive(&mut self, area: ElementId, selection: Option<StaticSelection>) {
+        let Some(selection) = selection.filter(|selection| selection.anchor != selection.extent) else {
+            self.selection_keep_alives.remove(&area);
+            return;
+        };
+        let endpoints = [selection.anchor.element, selection.extent.element];
+        let mut leases = self.selection_keep_alives.remove(&area).unwrap_or_default();
+        leases.retain(|lease| endpoints.contains(&lease.element));
+        for (index, id) in endpoints.into_iter().enumerate() {
+            if index == 1 && id == endpoints[0] {
+                continue;
+            }
+            let Some(element) = self.elements.get(id.0) else {
+                leases.retain(|lease| lease.element != id);
+                continue;
+            };
+            // The row's automatic scope can be on the endpoint itself,
+            // or above a nested paragraph. Regular, non-lazy selections
+            // have no use for the notification or its lease.
+            let has_row_scope = std::iter::successors(Some(id), |&id| self.parent(id))
+                .any(|id| self.elements.get(id.0)
+                    .is_some_and(|entry| entry.widget.has_automatic_keep_alive_scope()));
+            if !has_row_scope {
+                leases.retain(|lease| lease.element != id);
+                continue;
+            }
+            let context = BuildContext::new(&element.build_context);
+            let dispatcher = crate::NotificationDispatcher::of(&context);
+            if leases.iter().any(|lease| lease.element == id
+                && lease.handle.has_listeners() && lease.route.matches(&dispatcher))
+            {
+                continue;
+            }
+            let handle = crate::KeepAliveHandle::new();
+            let route = dispatcher.route();
+            dispatcher.dispatch(&crate::KeepAliveNotification::new(handle.clone()));
+            leases.retain(|lease| lease.element != id);
+            if handle.has_listeners() {
+                leases.push(SelectionKeepAlive { element: id, handle, route });
+            }
+        }
+        if !leases.is_empty() {
+            self.selection_keep_alives.insert(area, leases);
+        }
+    }
+
     pub(super) fn sync_static_selection(&mut self, area: ElementId) {
         let selection = self.static_selections.get(&area).copied();
+        self.sync_selection_keep_alive(area, selection);
         if self.keyboard_selection_carets.get(&area)
             .is_some_and(|state| Some(state.selection) != selection)
         {
@@ -3625,6 +3672,7 @@ impl WidgetTree {
                 self.sync_static_selection(area);
             } else {
                 self.static_selections.remove(&area);
+                self.selection_keep_alives.remove(&area);
                 self.selection_paint_order.remove(&area);
             }
         }

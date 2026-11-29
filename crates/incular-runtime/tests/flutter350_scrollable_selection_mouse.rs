@@ -356,7 +356,6 @@ fn horizontal_selection_reaches_the_beginning_when_held_left_of_the_viewport() {
 }
 
 #[test]
-#[ignore = "Flutter 3.50.0 gap: selection endpoints lost when the lazy row is evicted"]
 fn a_selected_lazy_row_restores_its_range_after_leaving_the_viewport_in_both_directions() {
     let mut scene = ListSelection::mount_with(Axis::Vertical, 100, 48.);
     assert!(scene.scroll.jump_to(2000.));
@@ -367,6 +366,7 @@ fn a_selected_lazy_row_restores_its_range_after_leaving_the_viewport_in_both_dir
     scene.pointer_at(PointerPhase::Up, scene.caret(50, 4, 0.));
     scene.frame();
     scene.expect(50, Some((2, 4)));
+    let retained = scene.item(50);
 
     for offset in [0., 4000.] {
         assert!(scene.scroll.jump_to(offset));
@@ -382,6 +382,24 @@ fn a_selected_lazy_row_restores_its_range_after_leaving_the_viewport_in_both_dir
         }
         assert!(scene.scroll.jump_to(2000.));
         scene.frame();
+        assert_eq!(scene.item(50), retained);
         scene.expect(50, Some((2, 4)));
     }
+
+    assert!(
+        scene
+            .runtime
+            .tree_mut()
+            .selectable_text_clear_selection(retained)
+    );
+    scene.frame();
+    assert!(scene.scroll.jump_to(0.));
+    scene.frame();
+    assert!(
+        scene
+            .runtime
+            .tree()
+            .element_with_key(&50_u64.into())
+            .is_none()
+    );
 }

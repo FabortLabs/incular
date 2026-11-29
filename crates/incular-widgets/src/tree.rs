@@ -1492,6 +1492,21 @@ struct StaticSelection {
     extent: StaticSelectionPoint,
 }
 
+/// A nonempty selection keeps only its endpoint widgets alive. A lazy
+/// viewport can park these children, keeping the directed range stable
+/// without retaining every paragraph crossed by the pointer.
+struct SelectionKeepAlive {
+    element: ElementId,
+    handle: crate::KeepAliveHandle,
+    route: crate::notification::NotificationRoute,
+}
+
+impl Drop for SelectionKeepAlive {
+    fn drop(&mut self) {
+        self.handle.release();
+    }
+}
+
 /// Fragment-local carets left by a keyboard edge that moved across a region.
 struct KeyboardSelectionCarets {
     selection: StaticSelection,
@@ -1908,6 +1923,7 @@ pub struct WidgetTree {
         Option<std::collections::HashMap<incular_rendering::SurfacePartitionId, u64>>,
     )>,
     static_selections: FastHashMap<ElementId, StaticSelection>,
+    selection_keep_alives: FastHashMap<ElementId, Vec<SelectionKeepAlive>>,
     keyboard_selection_carets: FastHashMap<ElementId, KeyboardSelectionCarets>,
     /// Last command order for paint; it avoids sorting every selected leaf.
     selection_paint_order: FastHashMap<ElementId, Vec<SelectionMember>>,

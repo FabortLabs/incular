@@ -5979,4 +5979,4 @@ packages/flutter/test/widgets/scrollable_selection_test.dart	438	select to scrol
 packages/flutter/test/widgets/scrollable_selection_test.dart	557	select to scroll backward	partial-mismatch	upstream-scrollable-selection-mouse.md#verified-failures-at-viewport-edges-and-after-eviction
 packages/flutter/test/widgets/scrollable_selection_test.dart	619	select to scroll forward - horizontal	partial-mismatch	upstream-scrollable-selection-mouse.md#verified-failures-at-viewport-edges-and-after-eviction
 packages/flutter/test/widgets/scrollable_selection_test.dart	681	select to scroll backward - horizontal	partial-mismatch	upstream-scrollable-selection-mouse.md#verified-failures-at-viewport-edges-and-after-eviction
-packages/flutter/test/widgets/scrollable_selection_test.dart	742	preserve selection when out of view.	partial-mismatch	upstream-scrollable-selection-mouse.md#verified-failures-at-viewport-edges-and-after-eviction
+packages/flutter/test/widgets/scrollable_selection_test.dart	742	preserve selection when out of view.	paired-match	upstream-scrollable-selection-mouse.md#preserve-an-offscreen-selection

@@ -40,10 +40,10 @@ The fifth probe selects byte range 2–4 in row 50 and then makes that
 row leave the viewport. Returning to it yields no retained selection
 instead of the prior range.
 
-The five probes are retained, explicitly ignored on normal runs
-while implementation is pending, and not counted as paired. With
-them enabled the focused run fails all five at those points; the six
-in-viewport comparisons still pass.
+All five probes initially failed at those points. The four edge-scroll
+probes are still explicitly ignored on normal runs pending implementation
+and are not counted as paired. The restoration probe passes normally
+after the fix below, alongside the six in-viewport comparisons.
 
 ```sh
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/scrollable_selection_test.dart \
@@ -53,3 +53,20 @@ bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/scroll
 cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_scrollable_selection_mouse -- --test-threads=1 --ignored
 ```
+
+
+## Preserve an offscreen selection
+
+For :742, the mounted native row now retains the 2–4 range across
+both scroll-away-and-return sequences, even when it is past the cache
+window. The same row is parked, not painted in the viewport or remounted
+on return. Read-only selection uses the existing automatic keep-alive
+protocol and holds leases for at most the two endpoints, not every
+crossed row. Clearing the selection releases the lease, allowing the
+row to be evicted normally on the next scroll-away. This covers the
+default automatically retained lazy list; it does not override an
+application that opts out of automatic keep-alives. The four separate
+auto-scroll cases remain unpaired.
+
+The target passed seven tests with the four known edge cases ignored;
+19 adjacent selectable-region edge and handle regressions also passed.
