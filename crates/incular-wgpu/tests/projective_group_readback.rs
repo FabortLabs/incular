@@ -116,3 +116,73 @@ fn homogeneous_composite_samples_perspectively_and_respects_ancestor_clip() {
     assert!(hidden.rgba8.iter().all(|&channel| channel == 0));
     assert_eq!(renderer.counters().effect_source_rerenders, before);
 }
+
+#[test]
+fn captured_retained_projective_layer_conjugates_its_ancestor_and_crop() {
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for retained projective layer: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let rect = |x, y, w, h| Rect::from_origin_size(Offset::new(x, y), Size::new(w, h));
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let parent = tree
+        .create_transform(Transform::translation(Offset::new(12., 8.)).then(Transform::scale(2.)));
+    let matrix = |perspective| {
+        Matrix4::from_columns([
+            1.,
+            0.,
+            0.,
+            0.,
+            0.,
+            1.,
+            0.,
+            perspective,
+            0.,
+            0.,
+            1.,
+            0.,
+            0.,
+            0.,
+            0.,
+            1.,
+        ])
+    };
+    let effect = tree.create_projective_transform(matrix(0.025));
+    let mut list = DisplayList::new();
+    list.push(PaintCommand::Rect {
+        rect: rect(0., 0., 20., 40.),
+        color: Color::rgba(255, 0, 0, 255),
+    });
+    list.push(PaintCommand::Rect {
+        rect: rect(20., 0., 20., 40.),
+        color: Color::rgba(0, 0, 255, 255),
+    });
+    let picture = tree.create_picture(list, rect(0., 0., 40., 40.));
+    tree.set_children(root, vec![parent]);
+    tree.set_children(parent, vec![effect]);
+    tree.set_children(effect, vec![picture]);
+    tree.set_root(root);
+    let raster = |tree: &mut LayerTree, renderer: &mut WgpuRenderer| {
+        let scene = tree
+            .record_offset_layer_for_image(root, rect(8., 5., 100., 90.), 1.)
+            .unwrap();
+        renderer.capture_layer_image(&scene).unwrap()
+    };
+
+    let first = raster(&mut tree, &mut renderer);
+    assert_eq!(pixel(&first, 3, 3), [0; 4]);
+    assert_eq!(pixel(&first, 20, 30), [255, 0, 0, 255]);
+    assert_eq!(pixel(&first, 34, 30), [0, 0, 255, 255]);
+    assert_eq!(pixel(&first, 60, 30), [0; 4]);
+
+    assert!(tree.update_projective_transform(effect, matrix(0.05)));
+    let second = raster(&mut tree, &mut renderer);
+    assert_eq!(pixel(&second, 20, 30), [0; 4]);
+    assert_eq!(pixel(&second, 7, 15), [255, 0, 0, 255]);
+    assert_eq!(pixel(&first, 20, 30), [255, 0, 0, 255]);
+}

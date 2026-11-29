@@ -335,3 +335,15 @@ without allocating its texture. A conservative backdrop invalidation
 path handles projected quads that straddle the horizon. Twelve focused
 WGPU readback and pipeline contract tests passed. This is the renderer
 prerequisite, not closure of mounted wheel projection or hit cases.
+
+A retained projective layer now maps the source from its affine ancestry
+into its projected destination. A drawn test scales the parent 2×,
+translates it, then crops the retained image at a nonzero origin. The
+correct red and blue pixels appear inside the trapezoid, and a changed
+camera moves them without replacing the picture or changing the source
+generation. A retained command test checks exact source and destination
+bounds, a conservative finite-clip bound when a plane crosses the
+horizon, and source invalidation on an actual picture update. The
+normal affine layer and annotation suites passed. True projective
+layer-link and annotation placement is not verified; the affine-only
+metadata readers avoid reporting a misleading flat hit for it.

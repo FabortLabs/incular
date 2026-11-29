@@ -11,6 +11,10 @@ a version and date when publishing.
   subtree with a perspective-correct projection. Exhaustive custom paint
   command consumers can handle the new `PushProjectiveTransform` scope
   like the other offscreen effects, terminated by `PopEffect`.
+  `LayerTree::create_projective_transform` retains that stage without
+  replacing its source when the projection alone changes. Custom layer
+  inspectors can distinguish `LayerKind::ProjectiveTransform` from affine
+  transforms.
 
 - `RouteResult::wait` awaits one typed route result. Reading the value
   no longer allows the route result to be completed twice.

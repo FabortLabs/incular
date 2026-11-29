@@ -166,6 +166,13 @@ impl AnnotationScene {
                 let next = world_transform.then(*transform);
                 visit_children(self, next, clip, parent_site);
             }
+            LayerKind::ProjectiveTransform { matrix } => {
+                // Annotation placements currently own an affine inverse.
+                // Do not publish a false flat hit region for a projective child.
+                if let Some(transform) = super::projective::visible_affine(**matrix) {
+                    visit_children(self, world_transform.then(transform), clip, parent_site);
+                }
+            }
             LayerKind::ClipRect { .. }
             | LayerKind::ClipRRect { .. }
             | LayerKind::ClipOval { .. }
