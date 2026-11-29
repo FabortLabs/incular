@@ -147,3 +147,20 @@ the same front-facing subset. It is recomputed without replacing the
 subset when the IDs are unchanged. This closes the backface case, not
 the separate projective geometry and magnifier/opacity parity gaps.
 Twenty-two focused native checks passed.
+
+## Reveal geometry and show-on-screen
+
+Pinned :1704, :1791 and :1821 passed. Native previously did not
+recognize a wheel as an enclosing viewport for reveal operations.
+It now centers the containing row, including when the target is a
+descendant or only a local subrectangle. The geometry is computed
+from that descendant's transform relative to the row, not from its
+current position on the cylinder. Alignment zero and one, full and
+partial bounds, and a horizontal axis request all produce the same
+500 px destination as Flutter. The query does not mutate the offset.
+
+The mounted show-on-screen path moves 300 → 500 → 700 → 900 px
+and then animates back to 700 over two seconds with an intermediate
+position. A native control checks that directional ensure-visible
+policy will not move toward the end for a keep-at-start request.
+Four focused native tests and ten ordinary viewport controls passed.

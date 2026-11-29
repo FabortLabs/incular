@@ -1456,6 +1456,23 @@ impl WidgetTree {
         None
     }
 
+    /// The wheel row containing the target, its logical scroll position,
+    /// and the local Y origin of that row when centered.
+    pub(crate) fn wheel_reveal_geometry(
+        &self,
+        viewport: ElementId,
+        target: ElementId,
+    ) -> Option<(ElementId, f32, f32)> {
+        let row = self.viewport_child_containing(viewport, target)?;
+        let entry = self.elements.get(viewport.0)?;
+        let slot = entry.children.iter().position(|&child| child == row)?;
+        let wheel = self.renders.get(entry.render.0)?.wheel_state()?;
+        let layout = wheel.layout.as_ref()?;
+        let child = layout.children.get(slot)?;
+        let center_y = (layout.size.height - child.untransformed_rect.size.height) * 0.5;
+        Some((row, child.layout_offset.y, center_y))
+    }
+
     /// The concrete mounted child immediately under a sliver viewport.
     pub(crate) fn viewport_sliver_child(
         &self,
