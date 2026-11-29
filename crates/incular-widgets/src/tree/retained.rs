@@ -171,6 +171,23 @@ impl WidgetTree {
         self.dependency_root.has_dirty_consumers() || !self.automatic_keep_alives.is_empty()
     }
 
+    /// Whether a mounted sliver's external controller changed after its last
+    /// layout. Static controller mutations may need a frame without a ticker.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_pending_sliver_updates(&self) -> bool {
+        self.tracked.sliver_viewports.iter().any(|id| {
+            let Some(element) = self.elements.get(id.0) else {
+                return false;
+            };
+            let Some(render) = self.renders.get(element.render.0) else {
+                return false;
+            };
+            matches!(render.object.kind(), RenderKind::SliverViewport { config }
+                if element.sliver_delegate_revision() != config.delegate.revision())
+        })
+    }
+
     /// Sets the ambient runtime environment (safe insets, scaling, etc.) and invalidates layout if needed.
     pub fn set_environment(&mut self, environment: RuntimeEnvironment) -> bool {
         super::context::update_runtime_environment(

@@ -2358,6 +2358,7 @@ impl Runtime {
             || self.tree.has_pending_application_fonts()
             || self.tree.has_pending_system_fonts()
             || self.tree.has_pending_scroll_animations()
+            || self.tree.has_pending_sliver_updates()
             || self.tree.has_unpainted_editable_scroll()
             || self.tree.has_pending_preview_error_cards()
             || self
@@ -6554,7 +6555,11 @@ impl Runtime {
                 composited: u64::from(composited),
                 active_animations: u64::from(animations_active),
                 display_list_commands: display_list.len(),
-                requested_another_frame: self.frame_requested || self.tree.has_dirty_dependencies(),
+                // A post-frame callback can change a controller even when
+                // no animation ticker or ordinary widget build was requested.
+                requested_another_frame: self.frame_requested
+                    || self.tree.has_dirty_dependencies()
+                    || self.tree.has_pending_sliver_updates(),
                 timings,
             },
         ))
