@@ -2892,12 +2892,13 @@ impl LayerTree {
     fn flatten_projective_pass(
         &mut self,
         id: LayerId,
-        matrix: Matrix4,
+        projection: (Matrix4, bool),
         world: Transform,
         clip: Option<Rect>,
         piece_clip: Option<Rect>,
         out: &mut DisplayList,
     ) {
+        let (matrix, draw_affine_direct) = projection;
         let local_clip = piece_clip.map(|rect| LayerKind::ClipRect {
             rect,
             coverage: ClipCoverage::HardEdge,
@@ -2935,8 +2936,10 @@ impl LayerTree {
             generation: self.children_generation(id, transform_generation(world)),
             bounds,
             projected_bounds,
+            draw_affine_direct,
         });
-        // Both passes reuse the same unclipped source in the centered plane.
+        // Both passes retain the same unclipped source in the centered plane.
+        // The renderer can draw a plain affine magnifier straight from it.
         let picture_start = self.flattened_pictures.len();
         self.visit_children(id, false, |tree, child| {
             tree.flatten_layer(child, world, None, out)
@@ -3075,7 +3078,7 @@ impl LayerTree {
                 if let Some(pieces) = pieces.as_deref() {
                     self.flatten_projective_pass(
                         id,
-                        pieces.band_matrix,
+                        (pieces.band_matrix, true),
                         world_transform,
                         clip,
                         Some(pieces.band),
@@ -3084,7 +3087,7 @@ impl LayerTree {
                 }
                 self.flatten_projective_pass(
                     id,
-                    *matrix,
+                    (*matrix, false),
                     world_transform,
                     clip,
                     pieces.as_deref().map(|p| p.primary_clip),
@@ -3119,7 +3122,7 @@ impl LayerTree {
                             (**matrix, pieces.as_deref().map(|p| p.primary_clip));
                         tree.flatten_projective_pass(
                             child,
-                            matrix,
+                            (matrix, false),
                             world_transform,
                             clip,
                             piece_clip,
@@ -3144,7 +3147,7 @@ impl LayerTree {
                     let (matrix, piece_clip) = (pieces.band_matrix, pieces.band);
                     tree.flatten_projective_pass(
                         child,
-                        matrix,
+                        (matrix, true),
                         world_transform,
                         clip,
                         Some(piece_clip),

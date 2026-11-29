@@ -194,6 +194,8 @@ pub struct GpuCounters {
     /// Matrix image-filter resamples rendered (`Transform.filterQuality`):
     /// one per stage whose source, map or size changed.
     pub matrix_filter_passes: u64,
+    /// Affine magnifier pieces drawn directly instead of resampling a texture.
+    pub projective_affine_direct_passes: u64,
     /// General backdrop filter chains executed (a colour filter or a
     /// composition over a backdrop): one per stage per frame.
     pub backdrop_filter_chains: u64,

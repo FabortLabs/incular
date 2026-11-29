@@ -289,6 +289,10 @@ pub enum PaintCommand {
         generation: u64,
         bounds: Rect,
         projected_bounds: Rect,
+        /// Ordinary affine paint may draw without a texture when the
+        /// subtree has no isolated effects to rebase. Wheel magnification
+        /// requests this to preserve vector stroke coverage at its scale.
+        draw_affine_direct: bool,
     },
     PopEffect,
 }

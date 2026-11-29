@@ -41,6 +41,7 @@ fn homogeneous_composite_samples_perspectively_and_respects_ancestor_clip() {
             generation,
             bounds: rect(source.x, source.y, 40., 40.),
             projected_bounds: rect(0., 0., 40., 20.),
+            draw_affine_direct: false,
         });
         list.push(PaintCommand::Rect {
             rect: rect(source.x, source.y, 20., 40.),
@@ -185,4 +186,52 @@ fn captured_retained_projective_layer_conjugates_its_ancestor_and_crop() {
     assert_eq!(pixel(&second, 20, 30), [0; 4]);
     assert_eq!(pixel(&second, 7, 15), [255, 0, 0, 255]);
     assert_eq!(pixel(&first, 20, 30), [255, 0, 0, 255]);
+}
+
+#[test]
+fn an_effectful_affine_piece_preserves_its_nested_isolation() {
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for nested projective effects: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let rect = |width, height| Rect::from_origin_size(Offset::ZERO, Size::new(width, height));
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let isolated = tree.create_opacity(0.5);
+    let mut list = DisplayList::new();
+    list.push(PaintCommand::PushProjectiveTransform {
+        layer: root,
+        matrix: Arc::new(Matrix4::scale(2., 2., 1.)),
+        generation: 1,
+        bounds: rect(12., 12.),
+        projected_bounds: rect(24., 24.),
+        draw_affine_direct: true,
+    });
+    list.push(PaintCommand::PushOpacity {
+        layer: isolated,
+        alpha: 0.5,
+        generation: 1,
+        bounds: rect(12., 12.),
+    });
+    list.push(PaintCommand::Rect {
+        rect: rect(12., 12.),
+        color: Color::rgba(255, 0, 0, 255),
+    });
+    list.push(PaintCommand::PopOpacity);
+    list.push(PaintCommand::PopEffect);
+    let picture = tree.create_picture(list, rect(24., 24.));
+    tree.set_children(root, vec![picture]);
+    tree.set_root(root);
+    let scene = tree
+        .record_offset_layer_for_image(root, rect(30., 30.), 1.)
+        .unwrap();
+    let before = renderer.counters().projective_affine_direct_passes;
+    let raster = renderer.capture_layer_image(&scene).unwrap();
+    assert_eq!(renderer.counters().projective_affine_direct_passes, before);
+    assert_eq!(pixel(&raster, 16, 16), [255, 0, 0, 128]);
+    assert_eq!(pixel(&raster, 26, 16), [0; 4]);
 }

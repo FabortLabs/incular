@@ -179,7 +179,7 @@ fn partially_overlapping_rows_split_at_the_magnifier_band() {
         .unwrap()
         .0;
     let root = runtime.tree().root().unwrap();
-    let source_hits = renderer.counters().effect_source_cache_hits;
+    let direct_passes = renderer.counters().projective_affine_direct_passes;
     let image = renderer
         .capture_layer_image(
             &runtime
@@ -189,8 +189,8 @@ fn partially_overlapping_rows_split_at_the_magnifier_band() {
         )
         .unwrap();
     assert!(
-        renderer.counters().effect_source_cache_hits > source_hits,
-        "a split neighboring row must share its isolated source across the two pieces",
+        renderer.counters().projective_affine_direct_passes > direct_passes,
+        "plain magnified pieces must preserve direct vector paint",
     );
     let pixel = |x: u32, y: u32| {
         let first = (4 * (y * image.width + x)) as usize;

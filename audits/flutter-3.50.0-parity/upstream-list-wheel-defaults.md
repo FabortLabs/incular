@@ -225,9 +225,10 @@ neighbor is dimmed to alpha 128 at y=154 and fully opaque at y=155,
 the exact first centered pixel. Its magnified piece reaches x=127
 at y=158. The selected blue stays opaque through y=244 and the
 yellow outer pixel at y=248 has alpha 128. Both pieces of the green
-row reuse its cached source, verified by the renderer's cache hits.
-The original red run showed opaque outer pixels and a missing green
-wing.
+row retain its source picture. The initial split verified texture
+cache reuse; the current flat vector pass avoids that intermediate
+texture when the source has no isolated effects. The original red
+run showed opaque outer pixels and a missing green wing.
 
 Both runtimes paint the magnified wings without extending the
 cylindrical hit box: (127, 158) and (127, 185) miss; changing X
@@ -438,3 +439,22 @@ For example, on y=301 the Flutter center diagonals occupy x=336–463,
 while the native filtered pixels reach x=315–484. The strict
 `replay-original-wheel-goldens-linux.sh` comparison is intentionally
 red for these originals; they do not increase the verified count.
+
+### Draw the flat magnifier as vectors
+
+WGPU now lowers an effect-free affine magnifier piece directly
+through the normal vector path, preserving destination-scale strokes
+instead of first rasterizing and resampling them. It retains isolated
+rasterization when a descendant has an effect; a real GPU check proves
+nested 0.5 opacity still reads red with alpha 128 at the magnified
+placement and does not enter the direct path.
+
+Replaying both original images after the change keeps the same
+dimensions and extents. The magnified center band's pixels differing
+by more than one premultiplied unit drop from 13,086 to 3,040, a 76.8%
+reduction. On y=301 the diagonal's native range narrows from
+x=315–484 to x=342–457 (Flutter x=336–463). Whole-image differences
+drop from 42,630 to 32,584. The genuinely projective curved image
+is unchanged at 69,514. Six focused WGPU tests passed, including
+actual wheel touch and magnifier seam checks. Both original PNG
+comparisons remain open; no fuzzy threshold turns them green.

@@ -886,6 +886,7 @@ impl WgpuRenderer {
                     matrix,
                     generation,
                     bounds,
+                    draw_affine_direct,
                     ..
                 } => {
                     let end = find_effect_end(commands, command_index)?;
@@ -895,8 +896,26 @@ impl WgpuRenderer {
                     {
                         continue;
                     }
+                    let source_commands = &commands[start..end];
+                    if *draw_affine_direct
+                        && let Some(affine) = matrix.affine_xy_plane()
+                        && !commands_have_effects(source_commands)
+                    {
+                        // A flat magnifier is a paint transform, not an image
+                        // filter. Rasterizing before the scale broadens vector
+                        // edges and does unnecessary texture work.
+                        self.lower_commands_into(
+                            source_commands,
+                            scale,
+                            transform.then(affine),
+                            clip,
+                            batches,
+                        )?;
+                        self.counters.projective_affine_direct_passes += 1;
+                        continue;
+                    }
                     let Some(source) = self.lower_source_group(LayerGroup {
-                        commands: &commands[start..end],
+                        commands: source_commands,
                         scale,
                         layer: *layer,
                         generation: *generation,
