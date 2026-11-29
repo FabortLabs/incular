@@ -1,12 +1,14 @@
 use std::{cell::Cell, rc::Rc};
 
-use incular_config::{Constraints, TextDirection};
-use incular_core::{Code, KeyboardEvent, KeyboardKey, Modifiers, NamedKey, Size};
-use incular_runtime::{Runtime, TextShortcutPlatform};
+use incular_config::{Constraints, TargetPlatform, TextDirection};
+use incular_core::{Code, KeyState, KeyboardEvent, KeyboardKey, Modifiers, NamedKey, Size};
+use incular_runtime::{
+    FlutterEngineKeyData, FlutterEngineKeyEvent, FlutterKeyTransit, Runtime, TextShortcutPlatform,
+};
 use incular_text::{TextAffinity, TextAlign, TextEditingController, TextSelection};
 use incular_widgets::{
-    Actions, EditableText, ExtendSelectionByCharacterIntent, FocusableActionDetector,
-    LogicalShortcutKey, Shortcuts, Widget,
+    Actions, AndroidRawKeyData, EditableText, ExtendSelectionByCharacterIntent, FocusNode,
+    FocusableActionDetector, LogicalShortcutKey, Shortcuts, WebRawKeyData, Widget,
 };
 
 const DOCUMENT: &str =
@@ -136,6 +138,82 @@ fn the_nearest_typed_action_can_replace_the_default_arrow_edit() {
     assert_eq!(called.get(), 1);
     assert_eq!(text.selection(), TextSelection::collapsed(0));
     assert_eq!(text.text(), DOCUMENT);
+}
+
+fn platform_arrow_action_calls(web: bool, combined: bool) -> u32 {
+    let mut actions = Actions::<ExtendSelectionByCharacterIntent>::typed();
+    let calls = Rc::new(Cell::new(0));
+    let observed = calls.clone();
+    actions.register(FORWARD, move || observed.set(observed.get() + 1));
+    let text = TextEditingController::with_text("test\ntest");
+    let focus = FocusNode::new();
+    let mut runtime = Runtime::new(
+        FocusableActionDetector::new(editor(&text).focus_node(focus.clone()))
+            .actions(Rc::new(actions))
+            .into(),
+    )
+    .unwrap();
+    runtime.set_browser_text_input(web);
+    runtime.set_text_target_platform(if web {
+        TargetPlatform::Linux
+    } else {
+        TargetPlatform::Android
+    });
+    frame(&mut runtime);
+    assert!(focus.has_primary_focus());
+
+    let mut transit = FlutterKeyTransit::default();
+    if combined {
+        transit.handle_key_data(
+            FlutterEngineKeyData::Event(FlutterEngineKeyEvent::new(
+                KeyboardEvent::key_down(KeyboardKey::Named(NamedKey::ArrowRight), Code::ArrowRight),
+                false,
+            )),
+            |message| runtime.dispatch_key_message(message),
+        );
+        assert_eq!(calls.get(), 0, "a combined packet waits for its raw event");
+    }
+    let raw = if web {
+        WebRawKeyData {
+            code: "ArrowRight".into(),
+            key: "ArrowRight".into(),
+            key_code: 39,
+            location: 0,
+            meta_state: 0,
+        }
+        .into_event(KeyState::Down, false, false)
+    } else {
+        AndroidRawKeyData {
+            key_code: 22,
+            scan_code: 106,
+            ..AndroidRawKeyData::default()
+        }
+        .into_event(KeyState::Down, None)
+    };
+    transit.handle_raw_key(raw, |message| runtime.dispatch_key_message(message));
+    frame(&mut runtime);
+    assert!(focus.has_primary_focus());
+    assert_eq!(text.selection(), TextSelection::collapsed(0));
+    assert_eq!(text.text(), "test\ntest");
+    calls.get()
+}
+
+#[test]
+fn both_android_key_transits_call_the_mounted_arrow_action_without_editing() {
+    for combined in [false, true] {
+        assert_eq!(
+            platform_arrow_action_calls(false, combined),
+            1,
+            "combined={combined}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "known Flutter web framework ownership gap; shipped DOM editor uses another route"]
+fn both_web_key_transits_leave_arrows_to_the_browser_without_the_ancestor_action() {
+    let actual = [false, true].map(|combined| platform_arrow_action_calls(true, combined));
+    assert_eq!(actual, [0, 0], "raw-only and combined ancestor calls");
 }
 
 #[test]

@@ -6069,3 +6069,4 @@ packages/flutter/test/services/set_method_call_handler_test.dart	13	throws asser
 packages/flutter/test/services/use_platform_channel_without_initialization_test.dart	13	throws assertion error iff WidgetsFlutterBinding is not yet initialized	reference-ran-incular-open	upstream-services-value-and-messenger-boundaries.md
 packages/flutter/test/widgets/editable_text_test.dart	7957	keyboard text selection works (RawKeyEvent)	paired-match	upstream-editable-raw-selection.md
 packages/flutter/test/widgets/editable_text_test.dart	7972	keyboard text selection works (ui.KeyData then RawKeyEvent)	paired-match	upstream-editable-raw-selection.md
+packages/flutter/test/widgets/editable_text_test.dart	13179	ignore key event from web platform	partial-mismatch	upstream-editable-web-action-ownership.md
