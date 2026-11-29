@@ -499,6 +499,7 @@ pub enum LayerKind {
     },
     Blur {
         blur: GaussianBlur,
+        profile: crate::BlurProfile,
         tile_mode: crate::TileMode,
         sample_bounds: Option<Rect>,
     },
@@ -1031,8 +1032,18 @@ impl LayerTree {
     }
     /// Creates an isolated Gaussian-filtered compositor group.
     pub fn create_blur(&mut self, blur: GaussianBlur) -> LayerId {
+        self.create_blur_with_profile(blur, crate::BlurProfile::Gaussian)
+    }
+
+    /// Creates a blur with a specified coverage or image kernel.
+    pub fn create_blur_with_profile(
+        &mut self,
+        blur: GaussianBlur,
+        profile: crate::BlurProfile,
+    ) -> LayerId {
         self.insert(LayerKind::Blur {
             blur: GaussianBlur::new(blur.sigma_x, blur.sigma_y),
+            profile,
             tile_mode: crate::TileMode::Decal,
             sample_bounds: None,
         })
@@ -1801,6 +1812,25 @@ impl LayerTree {
         self.scene_dirty = true;
         true
     }
+    /// Changes the kernel used to filter a retained source. Does not repaint it.
+    pub fn update_blur_profile(&mut self, id: LayerId, profile: crate::BlurProfile) -> bool {
+        let Some(layer) = self.layers.get_mut(id.0) else {
+            return false;
+        };
+        let LayerKind::Blur {
+            profile: current, ..
+        } = &mut layer.kind
+        else {
+            return false;
+        };
+        if *current == profile {
+            return false;
+        }
+        *current = profile;
+        self.scene_dirty = true;
+        true
+    }
+
     /// Changes the blur edge sampling policy without invalidating its source.
     pub fn update_blur_tile_mode(&mut self, id: LayerId, tile_mode: crate::TileMode) -> bool {
         let Some(layer) = self.layers.get_mut(id.0) else {
@@ -2805,6 +2835,7 @@ impl LayerTree {
             }
             LayerKind::Blur {
                 blur,
+                profile,
                 tile_mode,
                 sample_bounds,
             } => {
@@ -2818,6 +2849,7 @@ impl LayerTree {
                 out.push(PaintCommand::PushBlur {
                     layer: id,
                     blur,
+                    profile,
                     tile_mode,
                     sample_bounds,
                     generation: self.subtree_generation(id),
@@ -3330,13 +3362,15 @@ impl LayerTree {
                 match &child_layer.kind {
                     LayerKind::Blur {
                         blur,
+                        profile,
                         tile_mode,
                         sample_bounds,
                     } => {
                         value = value.rotate_left(13)
                             ^ u64::from(blur.sigma_x.to_bits())
                             ^ u64::from(blur.sigma_y.to_bits()).rotate_left(17)
-                            ^ (*tile_mode as u64).rotate_left(41);
+                            ^ (*tile_mode as u64).rotate_left(41)
+                            ^ (*profile as u64).rotate_left(53);
                         if let Some(rect) = sample_bounds {
                             value ^= 0x45a_13c1_4a0b_7d2b;
                             for (i, v) in [

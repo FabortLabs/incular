@@ -317,6 +317,7 @@ impl WgpuRenderer {
                 // Target pixels are the common frame; the capture holds
                 // `covered` of them.
                 let job = BlurJob {
+                    profile: BlurProfile::Gaussian,
                     source: &source.color_view,
                     source_origin: [covered.x as f32, covered.y as f32],
                     source_size: [covered.width as f32, covered.height as f32],
@@ -393,6 +394,7 @@ impl WgpuRenderer {
                                 None
                             };
                             let job = BlurJob {
+                                profile: BlurProfile::Gaussian,
                                 source: masked
                                     .as_ref()
                                     .map_or(&input.color_view, |target| &target.color_view),

@@ -36,10 +36,11 @@ pub use display_list::{
     PaintCommand, SurfacePartitionId, UnbalancedCanvas,
 };
 pub use effects::{
-    BlendMode, ColorFilter, ColorFilterStage, ColorMatrix, DropShadowEffect, Effect, EffectChain,
-    GaussianBlur, ImageFilter, ImageFilterTarget, Morphology, MorphologyOp, UnsupportedImageFilter,
-    blend_premultiplied, blur_bounds, blur_margin, drop_shadow_bounds, gaussian_kernel_weights,
-    linear_to_srgb, normalize_sigma, premultiplied_shadow_sample, srgb_to_linear,
+    BlendMode, BlurProfile, ColorFilter, ColorFilterStage, ColorMatrix, DropShadowEffect, Effect,
+    EffectChain, GaussianBlur, ImageFilter, ImageFilterTarget, Morphology, MorphologyOp,
+    UnsupportedImageFilter, blend_premultiplied, blur_bounds, blur_margin, drop_shadow_bounds,
+    gaussian_kernel_weights, linear_to_srgb, normalize_sigma, premultiplied_shadow_sample,
+    srgb_to_linear,
 };
 pub use geometry::{CornerRadii, RRect};
 pub use glyphs::{GlyphPosition, GlyphRun};

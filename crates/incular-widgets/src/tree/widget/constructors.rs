@@ -2008,10 +2008,42 @@ impl Widget {
         )
     }
 
+    pub(crate) fn coverage_mask_blur(sigma: f32, child: Self) -> Self {
+        Self::blur_stage_with_profile(
+            [sigma; 2],
+            None,
+            incular_rendering::BlurProfile::CoverageMask,
+            incular_rendering::TileMode::Decal,
+            None,
+            true,
+            child,
+        )
+    }
+
     pub(crate) fn blur_stage(
         sigma_x: f32,
         sigma_y: f32,
         controller: Option<BlurController>,
+        tile_mode: incular_rendering::TileMode,
+        sample_bounds: Option<Rect>,
+        enabled: bool,
+        child: Self,
+    ) -> Self {
+        Self::blur_stage_with_profile(
+            [sigma_x, sigma_y],
+            controller,
+            incular_rendering::BlurProfile::Gaussian,
+            tile_mode,
+            sample_bounds,
+            enabled,
+            child,
+        )
+    }
+
+    fn blur_stage_with_profile(
+        [sigma_x, sigma_y]: [f32; 2],
+        controller: Option<BlurController>,
+        profile: incular_rendering::BlurProfile,
         tile_mode: incular_rendering::TileMode,
         sample_bounds: Option<Rect>,
         enabled: bool,
@@ -2023,6 +2055,7 @@ impl Widget {
                 sigma_x: normalize_sigma(sigma_x),
                 sigma_y: normalize_sigma(sigma_y),
                 controller,
+                profile,
                 tile_mode,
                 sample_bounds,
                 enabled,

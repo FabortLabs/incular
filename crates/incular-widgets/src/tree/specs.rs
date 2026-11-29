@@ -1252,6 +1252,7 @@ pub(crate) enum WidgetKind {
     Blur {
         sigma_x: f32,
         sigma_y: f32,
+        profile: incular_rendering::BlurProfile,
         tile_mode: incular_rendering::TileMode,
         sample_bounds: Option<Rect>,
         controller: Option<BlurController>,

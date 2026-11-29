@@ -142,7 +142,10 @@ pub(super) fn styled_shadow(
         ..*shadow
     };
     let shape: Widget = CustomPaint::new(size, paint(&opaque)).into();
-    let blurred = Widget::blur(sigma, shape.clone());
+    let blurred = match shadow.blur_style {
+        BlurStyle::Inner | BlurStyle::Outer => Widget::coverage_mask_blur(sigma, shape.clone()),
+        BlurStyle::Normal | BlurStyle::Solid => Widget::blur(sigma, shape.clone()),
+    };
     let children = match shadow.blur_style {
         BlurStyle::Outer => [blurred, Widget::blend(BlendMode::DstOut, shape)],
         // The blur is the source for SrcIn. Its bounds cover the full blur

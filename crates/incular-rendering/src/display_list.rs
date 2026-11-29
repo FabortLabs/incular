@@ -1,6 +1,6 @@
 use crate::compositor::LayerId;
 use crate::effects::{
-    BlendMode, ColorFilter, DropShadowEffect, GaussianBlur, ImageFilter, Morphology,
+    BlendMode, BlurProfile, ColorFilter, DropShadowEffect, GaussianBlur, ImageFilter, Morphology,
 };
 use crate::geometry::RRect;
 use crate::glyphs::GlyphRun;
@@ -185,11 +185,12 @@ pub enum PaintCommand {
         bounds: Rect,
     },
     PopOpacity,
-    /// Begins an isolated Gaussian-filtered subtree. The generation and
+    /// Begins an isolated blur-filtered subtree. The generation and
     /// bounds describe source pixels only; sigma is a compositor property.
     PushBlur {
         layer: LayerId,
         blur: GaussianBlur,
+        profile: BlurProfile,
         tile_mode: crate::TileMode,
         sample_bounds: Option<BlurSampleBounds>,
         generation: u64,

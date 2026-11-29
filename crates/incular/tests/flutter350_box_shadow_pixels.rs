@@ -154,25 +154,44 @@ fn capture_original_wide_radius_box_shadows() {
 }
 
 #[test]
-fn capture_original_narrow_radius_box_shadows() {
-    let Some(directory) = std::env::var_os("INCULAR_NARROW_SHADOW_CAPTURE_DIR") else {
-        return;
-    };
+fn small_coverage_mask_shadows_match_the_pinned_flutter_pixels() {
+    let directory =
+        std::env::var_os("INCULAR_NARROW_SHADOW_CAPTURE_DIR").map(std::path::PathBuf::from);
     const VIEW: Size = Size {
         width: 50.,
         height: 50.,
     };
-    let directory = std::path::PathBuf::from(directory);
     let executor = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
-    let mut renderer = executor.block_on(WgpuRenderer::new_headless()).unwrap();
+    let mut renderer = match executor.block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error)
+            if directory.is_none() && std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() =>
+        {
+            eprintln!("No renderer for the pinned coverage mask frames: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
     for (name, style, extent, blur) in [
         ("solid", BlurStyle::Solid, 10., 3.),
         ("outer", BlurStyle::Outer, 20., 8.),
         ("inner", BlurStyle::Inner, 20., 4.),
         ("normal", BlurStyle::Normal, 20., 4.),
     ] {
+        let reference: Option<&[u8]> = match style {
+            BlurStyle::Inner => Some(include_bytes!(
+                "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/box-shadow-inner-50x50.rgba"
+            )),
+            BlurStyle::Outer => Some(include_bytes!(
+                "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/box-shadow-outer-50x50.rgba"
+            )),
+            _ => None,
+        };
+        if directory.is_none() && reference.is_none() {
+            continue;
+        }
         let shadow = BoxShadow {
             blur_style: style,
             ..BoxShadow::new(Color::BLACK, Offset::ZERO, blur, 0.)
@@ -198,6 +217,28 @@ fn capture_original_narrow_radius_box_shadows() {
             .unwrap();
         let pixels = renderer.capture_layer_image(&image).unwrap();
         assert_eq!((pixels.width, pixels.height), (50, 50));
-        std::fs::write(directory.join(format!("incular_{name}.rgba")), pixels.rgba8).unwrap();
+        if let Some(directory) = &directory {
+            std::fs::write(
+                directory.join(format!("incular_{name}.rgba")),
+                &pixels.rgba8,
+            )
+            .unwrap();
+        }
+        if let Some(reference) = reference {
+            assert_eq!(pixels.rgba8.len(), reference.len());
+            let mismatch = pixels
+                .rgba8
+                .chunks_exact(4)
+                .zip(reference.chunks_exact(4))
+                .enumerate()
+                .find(|(_, (actual, expected))| actual != expected);
+            if let Some((index, (actual, expected))) = mismatch {
+                panic!(
+                    "{name} at ({}, {}): actual {actual:?}, pinned {expected:?}",
+                    index % 50,
+                    index / 50,
+                );
+            }
+        }
     }
 }

@@ -24,10 +24,10 @@ mod prelude {
     pub(crate) use incular_platform::PhysicalSize;
     pub(crate) use incular_rendering as incular_painting;
     pub(crate) use incular_rendering::{
-        BlendMode, Brush, ColorFilter, DisplayList, DropShadowEffect, FillRule, GaussianBlur,
-        GlyphRun, GradientId, ImageSampling, LineCap, LineJoin, PaintCommand, Path, PathId, RRect,
-        Stroke, blur_bounds, drop_shadow_bounds, gaussian_kernel_weights, normalize_opacity,
-        normalize_sigma, sample_gradient_stops,
+        BlendMode, BlurProfile, Brush, ColorFilter, DisplayList, DropShadowEffect, FillRule,
+        GaussianBlur, GlyphRun, GradientId, ImageSampling, LineCap, LineJoin, PaintCommand, Path,
+        PathId, RRect, Stroke, blur_bounds, drop_shadow_bounds, gaussian_kernel_weights,
+        normalize_opacity, normalize_sigma, sample_gradient_stops,
     };
     pub(crate) use kurbo::PathEl;
     pub(crate) use lyon_tessellation::{

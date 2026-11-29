@@ -1708,6 +1708,7 @@ impl PartialEq for WidgetKind {
                     sigma_x: a,
                     sigma_y: b,
                     controller: c,
+                    profile: mask,
                     tile_mode: t,
                     sample_bounds: r,
                     enabled: active,
@@ -1717,6 +1718,7 @@ impl PartialEq for WidgetKind {
                     sigma_x: e,
                     sigma_y: f,
                     controller: g,
+                    profile: next_mask,
                     tile_mode: next_t,
                     sample_bounds: next_r,
                     enabled: next_active,
@@ -1726,6 +1728,7 @@ impl PartialEq for WidgetKind {
                 a == e
                     && b == f
                     && c == g
+                    && mask == next_mask
                     && t == next_t
                     && r == next_r
                     && active == next_active

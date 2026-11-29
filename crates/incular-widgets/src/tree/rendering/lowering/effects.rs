@@ -90,6 +90,7 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             sigma_x,
             sigma_y,
             controller,
+            profile,
             tile_mode,
             sample_bounds,
             ..
@@ -97,6 +98,7 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             sigma_x: *sigma_x,
             sigma_y: *sigma_y,
             controller: controller.clone(),
+            profile: *profile,
             tile_mode: *tile_mode,
             sample_bounds: *sample_bounds,
         },

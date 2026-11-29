@@ -524,6 +524,7 @@ impl WgpuRenderer {
                 PaintCommand::PushBlur {
                     layer,
                     blur,
+                    profile,
                     tile_mode,
                     sample_bounds,
                     generation,
@@ -553,6 +554,7 @@ impl WgpuRenderer {
                             translation,
                         },
                         blur,
+                        *profile,
                         *tile_mode,
                         sample_bounds.as_ref(),
                     )? {

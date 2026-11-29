@@ -104,3 +104,32 @@ full local engine comparisons, not validation against remote Gold.
 The replay takes `narrow`; the default still replays the wide cases.
 A headless host without its own Vulkan driver can provide one through
 `VK_DRIVER_FILES`.
+
+### Discrete coverage masks for small inner and outer shadows
+
+The [pinned blur dispatch](https://raw.githubusercontent.com/google/skia/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkBlurMaskFilterImpl.cpp)
+excludes inner and outer masks from the fast rectangle path. At the
+tested sigmas the [discrete mask plan](https://skia.googlesource.com/skia/%2B/2f538e329a7d/src/core/SkMaskBlurFilter.cpp)
+corresponds to the convolution of three centered rectangular windows,
+with an extra tap in the third window when the first two have even
+width. The actual original outputs distinguish horizontal-first
+8-bit intermediate rounding from either a single final round or
+vertical-first ordering.
+
+Incular keeps that mask profile distinct from ordinary image Gaussian
+blurs. wgpu executes it with the existing horizontal/vertical paired
+tap passes and caches the weights by the integer window, rather than
+repainting the source or making three extra GPU passes. In the covered
+full-resolution range at physical sigma ≥ 2, inner and outer now each
+match all 2,500 original pixels, including untouched exterior and
+excluded interior respectively. Their two pinned RGBA frames are
+also embedded in the targeted wgpu regression. Changing the profile
+retains the source texture generation and invalidates a containing
+effect's composite.
+
+All four wide comparisons retain the prior exact-pixel counts and
+maximum channel deltas. Sub-2-pixel masks and wide downsampled passes keep
+the prior Gaussian filter. Narrow normal and solid still have their
+previous differences; neither is counted here. Both renderers were
+compared at device pixel ratio 1; no system Skia renderer was added
+to Incular.

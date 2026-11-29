@@ -216,6 +216,7 @@ impl WgpuRenderer {
         &mut self,
         group: LayerGroup<'_>,
         blur: GaussianBlur,
+        profile: BlurProfile,
         tile_mode: incular_painting::TileMode,
         sample_bounds: Option<&incular_painting::BlurSampleBounds>,
     ) -> Result<Option<DrawBatch>, RendererError> {
@@ -230,7 +231,7 @@ impl WgpuRenderer {
         let Some(source) = self.lower_source_group(group)? else {
             return Ok(None);
         };
-        let Some(effect) = self.render_blur_from_source(
+        let Some(effect) = self.render_blur(
             scale,
             layer,
             generation,
@@ -238,6 +239,7 @@ impl WgpuRenderer {
             GaussianBlur::new(blur.sigma_x, blur.sigma_y),
             source,
             false,
+            profile,
             tile_mode,
             sample_bounds,
         )?
@@ -474,7 +476,7 @@ impl WgpuRenderer {
                 ),
             }
         } else {
-            let Some(effect) = self.render_blur_from_source(
+            let Some(effect) = self.render_blur(
                 scale,
                 layer,
                 generation,
@@ -482,6 +484,7 @@ impl WgpuRenderer {
                 blur,
                 source,
                 true,
+                BlurProfile::Gaussian,
                 incular_painting::TileMode::Decal,
                 None,
             )?
@@ -514,35 +517,6 @@ impl WgpuRenderer {
                 ),
             },
         ])
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "blur inputs mirror the layer and effect cache key"
-    )]
-    pub(super) fn render_blur_from_source(
-        &mut self,
-        scale: f32,
-        layer: incular_painting::LayerId,
-        generation: u64,
-        source_bounds: Rect,
-        blur: GaussianBlur,
-        source: CachedSource,
-        for_shadow: bool,
-        tile_mode: incular_painting::TileMode,
-        sample_bounds: Option<&incular_painting::BlurSampleBounds>,
-    ) -> Result<Option<CachedEffect>, RendererError> {
-        self.render_blur(
-            scale,
-            layer,
-            generation,
-            source_bounds,
-            blur,
-            source,
-            for_shadow,
-            tile_mode,
-            sample_bounds,
-        )
     }
 
     /// Where the blur of `source_bounds` lands in the active target: its
@@ -599,6 +573,7 @@ impl WgpuRenderer {
         blur: GaussianBlur,
         source: CachedSource,
         for_shadow: bool,
+        profile: BlurProfile,
         tile_mode: incular_painting::TileMode,
         sample_bounds: Option<&incular_painting::BlurSampleBounds>,
     ) -> Result<Option<CachedEffect>, RendererError> {
@@ -645,7 +620,14 @@ impl WgpuRenderer {
                 *bits = weight.to_bits();
             }
         }
-        let stage_bits = [tile_mode as u32, u32::from(bounded.is_some()), 0, 0, 0, 0];
+        let stage_bits = [
+            tile_mode as u32,
+            u32::from(bounded.is_some()),
+            profile as u32,
+            0,
+            0,
+            0,
+        ];
         let frame = self.counters.frames;
         if let Some(entry) = self.effect_cache.get_mut(&layer)
             && entry.source_generation == generation
@@ -724,6 +706,7 @@ impl WgpuRenderer {
             input,
             output: effect,
             sigma: [sigma_x_physical, sigma_y_physical],
+            profile,
             tile_mode,
             opaque_normalization: masked.is_some(),
             downsample_factor,
@@ -819,6 +802,7 @@ impl WgpuRenderer {
             input,
             output,
             sigma,
+            profile,
             tile_mode,
             opaque_normalization,
             downsample_factor: factor,
@@ -827,8 +811,8 @@ impl WgpuRenderer {
         let final_target = self.take_effect_temp(output.width, output.height);
         self.counters.blur_output_texels += output.area();
         if factor <= 1 {
-            let kernel_x = self.blur_kernel(sigma[0], 1);
-            let kernel_y = self.blur_kernel(sigma[1], 1);
+            let kernel_x = self.blur_kernel(sigma[0], 1, profile);
+            let kernel_y = self.blur_kernel(sigma[1], 1, profile);
             let horizontal = self.take_effect_temp(output.width, input.height);
             self.record_effect_pass(
                 passes,
@@ -895,8 +879,8 @@ impl WgpuRenderer {
             false,
         )?;
         self.counters.blur_downsample_passes += 1;
-        let kernel_x = self.blur_kernel(sigma[0] / scales[0], factors[0]);
-        let kernel_y = self.blur_kernel(sigma[1] / scales[1], factors[1]);
+        let kernel_x = self.blur_kernel(sigma[0] / scales[0], factors[0], BlurProfile::Gaussian);
+        let kernel_y = self.blur_kernel(sigma[1] / scales[1], factors[1], BlurProfile::Gaussian);
         self.record_effect_pass(
             passes,
             &downsample.color_view,
@@ -1052,17 +1036,34 @@ impl WgpuRenderer {
     /// taps on one side merged into bilinear pairs (Impeller's
     /// `LerpHackKernelSamples`): taps k and k + 1 become one linear fetch at
     /// `(k w_k + (k+1) w_{k+1}) / (w_k + w_{k+1})` weighing their sum.
-    pub(super) fn blur_kernel(&mut self, sigma: f32, downsample_factor: u32) -> BlurKernel {
+    fn blur_kernel(
+        &mut self,
+        sigma: f32,
+        downsample_factor: u32,
+        profile: BlurProfile,
+    ) -> BlurKernel {
+        let window = match profile {
+            BlurProfile::CoverageMask => coverage_mask_window(sigma),
+            BlurProfile::Gaussian => None,
+        };
         let sigma = quantize_blur_sigma(sigma);
         let key = BlurKernelKey {
-            sigma_bits: sigma.to_bits(),
+            profile: if window.is_some() {
+                BlurProfile::CoverageMask
+            } else {
+                BlurProfile::Gaussian
+            },
+            strength: window.map_or_else(|| sigma.to_bits(), |window| window as u32),
             downsample_factor,
         };
         if let Some(kernel) = self.blur_kernel_cache.get(&key) {
             self.counters.blur_kernel_cache_hits += 1;
             return kernel.clone();
         }
-        let kernel = paired_blur_kernel(sigma);
+        let kernel = window.map_or_else(
+            || paired_blur_kernel(sigma),
+            |window| pair_kernel_weights(&coverage_mask_weights(window)),
+        );
         self.blur_kernel_cache.insert(key, kernel.clone());
         self.counters.blur_kernel_cache_misses += 1;
         self.counters.blur_kernel_uploads += 1;
@@ -1171,7 +1172,46 @@ impl WgpuRenderer {
 /// The paired kernel of a blur of `sigma` pixels, as the blur shader reads
 /// it (see [`WgpuRenderer::blur_kernel`]).
 pub(crate) fn paired_blur_kernel(sigma: f32) -> BlurKernel {
-    let full = gaussian_kernel_weights(sigma);
+    pair_kernel_weights(&gaussian_kernel_weights(sigma))
+}
+
+// Coverage masks in the reference's generic path use two equal running
+// boxes followed by a centered box. An even window adds one tap to the
+// last box so the combined impulse response remains pixel-aligned.
+fn coverage_mask_window(sigma: f32) -> Option<usize> {
+    if !sigma.is_finite() || sigma < 2. {
+        return None;
+    }
+    let window = (f64::from(sigma) * 0.75 * std::f64::consts::TAU.sqrt() + 0.5).floor() as usize;
+    if window > MAX_BLUR_RADIUS {
+        return None;
+    }
+    let support = window * 2 + (window | 1) - 2;
+    (support / 2 <= MAX_BLUR_RADIUS).then_some(window)
+}
+
+fn coverage_mask_weights(window: usize) -> Vec<f32> {
+    let mut impulse = vec![1u32];
+    for width in [window, window, window | 1] {
+        let mut sum = 0u32;
+        impulse = (0..impulse.len() + width - 1)
+            .map(|index| {
+                sum += impulse.get(index).copied().unwrap_or(0);
+                if index >= width {
+                    sum -= impulse.get(index - width).copied().unwrap_or(0);
+                }
+                sum
+            })
+            .collect();
+    }
+    let total = (window * window * (window | 1)) as f32;
+    impulse
+        .into_iter()
+        .map(|weight| weight as f32 / total)
+        .collect()
+}
+
+fn pair_kernel_weights(full: &[f32]) -> BlurKernel {
     let radius = ((full.len().saturating_sub(1)) / 2).min(MAX_BLUR_RADIUS);
     let center = full.len() / 2;
     let mut weights = [0.; BLUR_WEIGHT_SLOTS];
@@ -1221,6 +1261,7 @@ pub(super) struct BlurJob<'a> {
     pub(super) output: PixelRect,
     /// Physical sigma per axis.
     pub(super) sigma: [f32; 2],
+    pub(super) profile: BlurProfile,
     pub(super) tile_mode: incular_painting::TileMode,
     /// Unpremultiply after both Gaussian axes, matching Flutter's bounded blur.
     pub(super) opaque_normalization: bool,

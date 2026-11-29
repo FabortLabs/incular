@@ -180,7 +180,9 @@ pub(crate) struct GpuColorMatrixParams {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct BlurKernelKey {
-    pub(crate) sigma_bits: u32,
+    pub(crate) profile: BlurProfile,
+    /// Quantized Gaussian sigma bits or the integer coverage-mask window.
+    pub(crate) strength: u32,
     pub(crate) downsample_factor: u32,
 }
 #[derive(Clone, Debug)]

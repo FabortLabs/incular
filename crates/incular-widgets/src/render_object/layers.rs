@@ -490,12 +490,14 @@ impl RenderLayers {
             WidgetKind::Blur {
                 sigma_x,
                 sigma_y,
+                profile,
                 tile_mode,
                 sample_bounds,
                 enabled: true,
                 ..
             } => {
-                let layer = compositor.create_blur(GaussianBlur::new(*sigma_x, *sigma_y));
+                let layer = compositor
+                    .create_blur_with_profile(GaussianBlur::new(*sigma_x, *sigma_y), *profile);
                 compositor.update_blur_tile_mode(layer, *tile_mode);
                 compositor.update_blur_sample_bounds(layer, *sample_bounds);
                 compositor.set_children(root, vec![layer]);
@@ -1075,12 +1077,14 @@ impl RenderLayers {
                 RenderKind::Blur {
                     sigma_x,
                     sigma_y,
+                    profile,
                     tile_mode,
                     sample_bounds,
                     ..
                 },
             ) => {
                 compositor.update_blur(*layer, GaussianBlur::new(*sigma_x, *sigma_y));
+                compositor.update_blur_profile(*layer, *profile);
                 compositor.update_blur_tile_mode(*layer, *tile_mode);
                 compositor.update_blur_sample_bounds(*layer, *sample_bounds);
             }

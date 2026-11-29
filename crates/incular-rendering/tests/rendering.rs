@@ -2283,3 +2283,50 @@ fn blur_tile_mode_invalidates_downstream_pixels_without_repainting_the_source() 
     assert_eq!(source, old_source);
     assert_ne!(effect, old_effect);
 }
+
+#[test]
+fn changing_a_blur_kernel_reuses_its_source_but_invalidates_the_parent_texture() {
+    let mut tree = LayerTree::new();
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(20., 20.));
+    let mut paint = DisplayList::new();
+    paint.push(PaintCommand::Rect {
+        rect: bounds,
+        color: Color::BLACK,
+    });
+    let leaf = tree.create_picture(paint, bounds);
+    let blur = tree.create_blur(GaussianBlur::uniform(3.));
+    let parent = tree.create_opacity(0.5);
+    tree.set_children(blur, vec![leaf]);
+    tree.set_children(parent, vec![blur]);
+    tree.set_root(parent);
+
+    let snapshots = |list: &DisplayList| {
+        let [
+            PaintCommand::PushOpacity {
+                generation: outer, ..
+            },
+            PaintCommand::PushBlur {
+                generation: source,
+                profile,
+                ..
+            },
+            ..,
+        ] = list.commands()
+        else {
+            panic!("expected a blur inside the opacity layer");
+        };
+        (*outer, *source, *profile)
+    };
+    let (old_parent, old_source, old_profile) = snapshots(&tree.flatten());
+    assert_eq!(old_profile, BlurProfile::Gaussian);
+    assert!(tree.update_blur_profile(blur, BlurProfile::CoverageMask));
+    let (new_parent, new_source, new_profile) = snapshots(&tree.flatten());
+    assert_eq!(new_profile, BlurProfile::CoverageMask);
+    assert_eq!(old_source, new_source);
+    assert_ne!(old_parent, new_parent);
+    assert!(!tree.update_blur_profile(blur, BlurProfile::CoverageMask));
+    assert_eq!(
+        snapshots(&tree.flatten()),
+        (new_parent, new_source, new_profile)
+    );
+}

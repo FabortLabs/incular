@@ -981,6 +981,16 @@ fn nonseparable_blend_rgb(mode: BlendMode, source: [f32; 3], destination: [f32; 
     }
 }
 
+/// Selects a discrete convolution for an isolated blur stage.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BlurProfile {
+    /// Ordinary separable Gaussian image filtering.
+    #[default]
+    Gaussian,
+    /// Coverage-mask filtering for the inner and outer shadow styles.
+    CoverageMask,
+}
+
 /// Flutter's `ui.ImageFilter` as a renderer-neutral value: the filter forms
 /// `ImageFiltered` and `BackdropFilter` accept. Which forms a stage can
 /// execute is decided where the filter is used; an unexecutable form is
