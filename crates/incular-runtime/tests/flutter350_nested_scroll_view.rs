@@ -882,6 +882,8 @@ fn adding_an_inner_wrapper_during_an_active_drag_releases_the_old_viewport() {
     wrapped.set(1);
     runtime.run_frame_at(constraints, time(42)).unwrap();
     assert!(inner.has_clients(), "the relocated list remains attached");
+    let coordinator = outer.nested_outer_coordinator().unwrap();
+    assert_eq!(coordinator.inner().as_ref(), Some(&inner));
     assert!(!inner.is_scrolling(), "the old viewport releases the drag");
     pointer(&mut runtime, time(58), PointerPhase::Up, 350.);
     runtime.run_frame_at(constraints, time(58)).unwrap();
@@ -1370,4 +1372,58 @@ fn outer_animation_finishes_after_every_mounted_primary_body_reaches_its_minimum
     runtime.run_frame_at(constraints, time(248)).unwrap();
     assert!(request.is_complete());
     assert_eq!((left.offset(), right.offset()), (0., 0.));
+}
+
+#[test]
+fn nested_controller_jumps_produce_the_same_mapped_positions_from_all_initial_pairs() {
+    for (outer_seed, inner_seed) in [(0., 0.), (0., 10.), (10., 0.), (10., 10.)] {
+        let build = || {
+            let outer = ScrollController::new();
+            let inner = ScrollController::new();
+            let body = ListView::new([Widget::box_(Size::new(800., 1000.), Color::WHITE)])
+                .controller(inner.clone());
+            let mut runtime = Runtime::new(tree(&outer, body.into(), 250., None)).unwrap();
+            runtime
+                .run_frame_at(Constraints::tight(SIZE), Instant::now())
+                .unwrap();
+            outer.apply_layout_correction_by(outer_seed);
+            inner.apply_layout_correction_by(inner_seed);
+            assert_eq!((outer.offset(), inner.offset()), (outer_seed, inner_seed));
+            (runtime, outer, inner)
+        };
+
+        let (_runtime, outer, inner) = build();
+        assert!(inner.jump_to(100.));
+        assert_eq!((outer.offset(), inner.offset()), (250., 100.));
+        assert!(inner.jump_to(0.));
+        assert_eq!((outer.offset(), inner.offset()), (250., 0.));
+
+        let (_runtime, outer, inner) = build();
+        assert!(outer.jump_to(100.));
+        assert_eq!((outer.offset(), inner.offset()), (100., 0.));
+        assert!(outer.jump_to(0.));
+        assert_eq!((outer.offset(), inner.offset()), (0., 0.));
+    }
+}
+
+#[test]
+fn the_explicit_outer_handle_is_the_retained_nested_position_after_a_header_drag() {
+    let outer = ScrollController::new();
+    let inner = ScrollController::new();
+    let body = ListView::new([Widget::box_(Size::new(800., 1000.), Color::WHITE)])
+        .controller(inner.clone());
+    let mut runtime = Runtime::new(tree(&outer, body.into(), 250., None)).unwrap();
+    let start = Instant::now();
+    let constraints = Constraints::tight(SIZE);
+    runtime.run_frame_at(constraints, start).unwrap();
+
+    pointer(&mut runtime, start + Duration::from_millis(10), PointerPhase::Down, 100.);
+    pointer(&mut runtime, start + Duration::from_millis(26), PointerPhase::Move, 0.);
+    runtime.run_frame_at(constraints, start + Duration::from_millis(26)).unwrap();
+    assert_eq!((outer.offset(), inner.offset()), (100., 0.));
+    let scope = outer.nested_outer_coordinator().expect("mounted nested view");
+    let mounted = scope.outer().expect("retained outer position");
+    assert_eq!(mounted, outer);
+    assert_eq!(mounted.offset(), 100.);
+    pointer(&mut runtime, start + Duration::from_millis(526), PointerPhase::Up, 0.);
 }

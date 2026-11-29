@@ -322,6 +322,13 @@ impl MetricAttachment {
             match state.metric_attachment {
                 Some(live) if live.id == self.id => {
                     state.metric_attachment = None;
+                    if let Some(scope) = state.nested_body.take()
+                        && state.drive_delegate.as_ref()
+                            .and_then(|delegate| delegate.nested_coordinator())
+                            .is_some_and(|coordinator| coordinator == scope)
+                    {
+                        state.drive_delegate = None;
+                    }
                     state.pending_page_snap = false;
                     state.cached_zero_page = None;
                     // Do not leave an awaitable request stranded in the

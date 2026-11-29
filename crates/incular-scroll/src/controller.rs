@@ -254,6 +254,8 @@ pub(crate) struct ScrollState {
     pub(crate) drive_delegate: Option<Rc<dyn crate::coordinator::ScrollDriveDelegate>>,
     /// The `NestedScrollView` this controller is the outer position of.
     pub(crate) nested_outer: Option<crate::coordinator::NestedScrollViewCoordinator>,
+    /// The scoped primary body membership of this attached position.
+    pub(crate) nested_body: Option<crate::coordinator::NestedScrollViewCoordinator>,
     /// A ballistic velocity handed to this position by a delegate, started
     /// by the owning viewport on its next frame.
     pub(crate) pending_ballistic: Option<(f32, crate::physics::ScrollPhysics)>,
@@ -732,18 +734,14 @@ impl ScrollController {
         if !offset.is_finite() {
             return false;
         }
-        if let Some(coordinator) = self.nested_outer_coordinator()
-            && self.has_clients()
-        {
-            let bodies = coordinator.mounted_inner_positions();
-            self.end_activity();
-            for body in &bodies {
-                body.end_activity();
+        if let Some(targets) = self.nested_command_targets(offset) {
+            for (position, _) in &targets {
+                position.end_activity();
             }
-            let mut moved = self.jump_to_position(offset.clamp(self.min_offset(), self.max_offset()));
-            for body in bodies {
-                if body.has_clients() {
-                    moved |= body.jump_to_position(body.min_offset());
+            let mut moved = false;
+            for (position, target) in targets {
+                if position.has_clients() {
+                    moved |= position.jump_to_position(target);
                 }
             }
             return moved;
@@ -751,8 +749,20 @@ impl ScrollController {
         self.jump_to_position(offset)
     }
 
+    fn nested_command_targets(&self, offset: f32) -> Option<Vec<(Self, f32)>> {
+        let coordinator = {
+            let state = self.state.borrow();
+            state.nested_outer.clone().or_else(|| state.nested_body.clone())?
+        };
+        coordinator.command_targets(self, offset)
+    }
+
     /// Changes just this position, without re-entering a nested coordinator.
-    fn jump_to_position(&self, offset: f32) -> bool {
+    #[doc(hidden)]
+    pub fn jump_to_position(&self, offset: f32) -> bool {
+        if !offset.is_finite() {
+            return false;
+        }
         // A jump replaces animations and springs that have not started yet.
         let (bracket_open, replaced) = {
             let mut state = self.state.borrow_mut();
@@ -1033,20 +1043,17 @@ impl ScrollController {
         if duration.is_zero() {
             return self.jump_to(offset);
         }
-        if let Some(coordinator) = self.nested_outer_coordinator()
-            && self.has_clients()
-        {
-            let offset = offset.clamp(self.min_offset(), self.max_offset());
-            for body in coordinator.mounted_inner_positions() {
-                body.queue_position_animation(
-                    body.min_offset(),
+        if let Some(targets) = self.nested_command_targets(offset) {
+            for (position, target) in targets {
+                position.queue_position_animation(
+                    target,
                     duration,
                     curve.clone(),
                     completion.as_ref().map(ScrollAnimationSignal::fork),
                     true,
                 );
             }
-            return self.queue_position_animation(offset, duration, curve, completion, true);
+            return true;
         }
         self.queue_position_animation(offset, duration, curve, completion, false)
     }

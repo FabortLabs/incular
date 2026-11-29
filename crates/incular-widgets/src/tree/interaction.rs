@@ -2471,7 +2471,7 @@ impl WidgetTree {
                             .offset()
                             .clamp(controller.min_offset(), controller.max_offset())
                     };
-                    controller.jump_to(target);
+                    controller.jump_to_position(target);
                     continue;
                 }
                 self.hold_scroll_flings(&controller);
@@ -2499,7 +2499,7 @@ impl WidgetTree {
             if reduced_motion {
                 // Reduced motion lands on the target without the motion.
                 self.hold_scroll_flings(&controller);
-                controller.jump_to(request.target);
+                controller.jump_to_position(request.target);
                 continue;
             }
             self.start_driven_scroll(controller, request, completion);

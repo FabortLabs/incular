@@ -148,11 +148,23 @@ impl WeakController {
     }
 }
 
+struct MountedBodyPosition {
+    controller: WeakController,
+    attachment: u64,
+}
+
+impl MountedBodyPosition {
+    fn current(&self) -> Option<ScrollController> {
+        let controller = self.controller.upgrade()?;
+        (controller.attachment_id() == Some(self.attachment)).then_some(controller)
+    }
+}
+
 #[derive(Default)]
 struct NestedState {
     outer: Option<WeakController>,
     inner: Option<WeakController>,
-    mounted_bodies: Vec<WeakController>,
+    mounted_bodies: Vec<MountedBodyPosition>,
     float_header_slivers: bool,
 }
 
@@ -214,7 +226,8 @@ impl NestedScrollViewCoordinator {
     /// The inner (body) position, once a drag over the body bound it.
     #[must_use]
     pub fn inner(&self) -> Option<ScrollController> {
-        self.state.borrow().inner.as_ref()?.upgrade()
+        let controller = self.state.borrow().inner.as_ref()?.upgrade()?;
+        (controller.nested_scroll_coordinator().as_ref() == Some(self)).then_some(controller)
     }
 
     // A body-owned drag can move the outer position without giving it a
@@ -254,41 +267,69 @@ impl NestedScrollViewCoordinator {
     /// target. An outer command reaches every attached primary position.
     #[doc(hidden)]
     pub fn mount_body_position(&self, inner: &ScrollController) {
+        let Some(attachment) = inner.attachment_id() else {
+            return;
+        };
         {
             let mut state = self.state.borrow_mut();
-            state.mounted_bodies.retain(|body| {
-                body.upgrade().is_some_and(|controller| controller.has_clients())
-            });
-            if !state.mounted_bodies.iter().any(|body| body.is(inner)) {
-                state.mounted_bodies.push(WeakController::new(inner));
+            state.mounted_bodies.retain(|body| body.current().is_some());
+            if !state.mounted_bodies.iter().any(|body| body.controller.is(inner)) {
+                state.mounted_bodies.push(MountedBodyPosition {
+                    controller: WeakController::new(inner),
+                    attachment,
+                });
             }
         }
+        inner.state.borrow_mut().nested_body = Some(self.clone());
         if self.inner().is_none_or(|current| !current.has_clients()) {
             self.bind_inner(inner);
         }
     }
 
-    pub(crate) fn mounted_inner_positions(&self) -> Vec<ScrollController> {
-        self.state
+    pub(crate) fn command_targets(
+        &self,
+        source: &ScrollController,
+        offset: f32,
+    ) -> Option<Vec<(ScrollController, f32)>> {
+        let outer = self.outer().filter(ScrollController::has_clients)?;
+        let bodies: Vec<_> = self.state
             .borrow()
             .mounted_bodies
             .iter()
-            .filter_map(WeakController::upgrade)
-            .filter(ScrollController::has_clients)
-            .collect()
+            .filter_map(MountedBodyPosition::current)
+            .collect();
+        let (min, max) = (outer.min_offset(), outer.max_offset());
+        // Flutter unnestOffset first maps the caller's coordinates into
+        // the combined range. Every position then independently nests it.
+        let combined = if source == &outer {
+            offset.clamp(min, max)
+        } else {
+            if !bodies.contains(source) {
+                return None;
+            }
+            let source_min = source.min_offset();
+            if offset < source_min {
+                min + (offset - source_min)
+            } else {
+                max + (offset - source_min)
+            }
+        };
+        let mut targets = Vec::with_capacity(bodies.len() + 1);
+        let outer_target = combined.clamp(min, max);
+        let outside_header = combined - outer_target;
+        targets.push((outer, outer_target));
+        targets.extend(bodies.into_iter().map(|body| {
+            let target = body.min_offset() + outside_header;
+            (body, target)
+        }));
+        Some(targets)
     }
 
     /// Makes `inner` this view's inner position (Flutter's inner
     /// `PrimaryScrollController`). A controller another delegate drives
     /// (for example a draggable sheet's list) keeps that delegate.
     pub fn bind_inner(&self, inner: &ScrollController) {
-        if self
-            .state
-            .borrow()
-            .inner
-            .as_ref()
-            .is_some_and(|current| current.is(inner))
-        {
+        if self.inner().as_ref() == Some(inner) {
             return;
         }
         if inner.state.borrow().drive_delegate.is_some() {
@@ -382,8 +423,21 @@ impl NestedScrollViewCoordinator {
     }
 
     fn positions(&self) -> Option<(ScrollController, Option<ScrollController>)> {
-        let inner = self.inner().filter(ScrollController::has_scrollbar_position);
-        Some((self.outer()?, inner))
+        let outer = self.outer()?;
+        let mut inner = self.inner().filter(ScrollController::has_scrollbar_position);
+        if inner.is_none() {
+            // The selected body may have been removed while a sibling
+            // remained mounted. A fresh header gesture can use that sibling.
+            let fallback = self.state.borrow().mounted_bodies
+                .iter()
+                .filter_map(MountedBodyPosition::current)
+                .find(|body| !body.has_drive_delegate());
+            if let Some(fallback) = fallback {
+                self.bind_inner(&fallback);
+                inner = self.inner();
+            }
+        }
+        Some((outer, inner))
     }
 }
 

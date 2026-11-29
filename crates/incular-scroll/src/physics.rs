@@ -1281,7 +1281,7 @@ impl ScrollController {
             self.max_offset(),
             self.viewport_extent(),
         );
-        self.jump_to(target)
+        self.jump_to_position(target)
     }
 
     /// Preserves the visible logical anchor after content is inserted or
@@ -1298,6 +1298,6 @@ impl ScrollController {
             return false;
         }
         let current = self.offset();
-        self.jump_to(current + delta_before_viewport)
+        self.jump_to_position(current + delta_before_viewport)
     }
 }

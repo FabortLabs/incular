@@ -19,3 +19,20 @@ completion remains pending until both finish.
 
 These are authored fixtures; neither adds an original Flutter scenario
 to the parity count.
+
+## Original controller cases
+
+Flutter :1468 and :1491, :1521, :1553, and :1585 all passed on the
+pinned runner. The native explicit controller is the mounted outer
+position before and after a real header drag.
+
+The paired jump matrix starts fresh for each command with initial
+outer/body offsets of 0 or 10. For a 250 px collapsible header, body
+jumps to 100 and back to zero leave the header at 250. Outer jumps
+to 100 and back to zero reset the body to zero regardless of its
+initial offset. Before mapping the inner position's coordinates
+through the outer scope, the first jump left the header at zero.
+
+Detaching an inner viewport invalidates its attachment, and mounting
+the same body again reconnects its gesture delegate. The active-drag
+reparenting test also remains green.
