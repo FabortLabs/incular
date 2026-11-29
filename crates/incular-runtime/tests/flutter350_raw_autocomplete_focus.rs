@@ -563,3 +563,185 @@ fn refocusing_an_already_selected_value_reopens_the_popup_without_another_edit()
     assert!(shown(&runtime, "options"));
     assert_eq!(controller.text(), "aardvark");
 }
+
+const E_OPTIONS: &[&str] = &[
+    "chameleon",
+    "elephant",
+    "goose",
+    "lemur",
+    "mouse",
+    "northern white rhinoceros",
+];
+
+type Highlighted = Rc<RefCell<Option<(Vec<&'static str>, usize)>>>;
+type SelectOption = Rc<RefCell<Option<incular_widgets::AutocompleteOnSelected<&'static str>>>>;
+
+struct KeyboardOptions {
+    runtime: Runtime,
+    controller: TextEditingController,
+    focus: FocusNode,
+    highlighted: Highlighted,
+    select: SelectOption,
+    submit: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
+}
+
+impl KeyboardOptions {
+    fn mount() -> Self {
+        use incular_widgets::AutocompleteHighlightedOption;
+
+        let binding = Binding::default();
+        let highlighted = Highlighted::default();
+        let select = SelectOption::default();
+        let submit = Rc::new(RefCell::new(None));
+        let widget = raw(ANIMALS, false, false, binding.clone(), Default::default())
+            .field_view_builder({
+                let binding = binding.clone();
+                let submit = submit.clone();
+                move |_, controller, focus, submitted| {
+                    binding.replace(Some((controller.clone(), focus.clone())));
+                    submit.replace(Some(submitted));
+                    Widget::from(
+                        EditableText::new(controller.clone())
+                            .focus_node(focus.clone())
+                            .text_direction(TextDirection::Ltr)
+                            .size(Size::new(800., 30.)),
+                    )
+                    .with_key("autocomplete field")
+                }
+            })
+            .options_view_builder({
+                let highlighted = highlighted.clone();
+                let select = select.clone();
+                move |context, select_option, options| {
+                    highlighted.replace(Some((
+                        options.to_vec(),
+                        AutocompleteHighlightedOption::of(context),
+                    )));
+                    select.replace(Some(select_option));
+                    Widget::from(SizedBox::new().width(100.).height(40.)).with_key("options")
+                }
+            });
+        let runtime = app(widget);
+        let (controller, focus) = binding.take().unwrap();
+        Self {
+            runtime,
+            controller,
+            focus,
+            highlighted,
+            select,
+            submit,
+        }
+    }
+
+    fn query(&mut self, value: &str) {
+        self.focus.request_focus();
+        set_query(&self.controller, value);
+        frame(&mut self.runtime);
+        assert!(shown(&self.runtime, "autocomplete field"));
+        assert!(shown(&self.runtime, "options"));
+    }
+
+    fn assert_options(&self, options: &[&str], index: usize) {
+        let view = self.highlighted.borrow();
+        let (actual, highlighted) = view.as_ref().unwrap();
+        assert_eq!(actual, options);
+        assert_eq!(*highlighted, index);
+    }
+
+    fn key(&mut self, named: NamedKey, code: Code, control: bool) {
+        use incular_core::Modifiers;
+        let mut down = KeyboardEvent::key_down(KeyboardKey::Named(named), code);
+        let mut up = KeyboardEvent::key_up(KeyboardKey::Named(named), code);
+        if control {
+            down.modifiers = Modifiers::CONTROL;
+            up.modifiers = Modifiers::CONTROL;
+        }
+        let _ = self.runtime.dispatch_keyboard_event(down);
+        let _ = self.runtime.dispatch_keyboard_event(up);
+        frame(&mut self.runtime);
+    }
+}
+
+#[test]
+fn autocomplete_arrows_clamp_highlight_and_submit_the_highlighted_option() {
+    let mut fixture = KeyboardOptions::mount();
+    fixture.query("ele");
+    fixture.assert_options(&E_OPTIONS[..2], 0);
+    fixture.key(NamedKey::ArrowDown, Code::ArrowDown, false);
+    fixture.assert_options(&E_OPTIONS[..2], 1);
+    let submit = fixture.submit.borrow().clone().unwrap();
+    submit();
+    frame(&mut fixture.runtime);
+    assert!(!shown(&fixture.runtime, "options"));
+    assert_eq!(fixture.controller.text(), "elephant");
+
+    fixture.query("e");
+    for _ in 0..2 {
+        fixture.key(NamedKey::ArrowUp, Code::ArrowUp, false);
+        fixture.assert_options(E_OPTIONS, 0);
+    }
+    for index in [1, 2, 3, 4, 5, 5] {
+        fixture.key(NamedKey::ArrowDown, Code::ArrowDown, false);
+        fixture.assert_options(E_OPTIONS, index);
+    }
+}
+
+#[test]
+fn autocomplete_control_arrows_jump_to_ends() {
+    let mut fixture = KeyboardOptions::mount();
+    fixture.query("e");
+    fixture.assert_options(E_OPTIONS, 0);
+    for (named, code, index) in [
+        (NamedKey::ArrowDown, Code::ArrowDown, 5),
+        (NamedKey::ArrowDown, Code::ArrowDown, 5),
+        (NamedKey::ArrowUp, Code::ArrowUp, 0),
+        (NamedKey::ArrowUp, Code::ArrowUp, 0),
+    ] {
+        fixture.key(named, code, true);
+        fixture.assert_options(E_OPTIONS, index);
+    }
+}
+
+#[test]
+fn autocomplete_page_keys_move_by_four_and_saturate() {
+    let mut fixture = KeyboardOptions::mount();
+    fixture.query("e");
+    fixture.assert_options(E_OPTIONS, 0);
+    for index in [4, 5, 5] {
+        fixture.key(NamedKey::PageDown, Code::PageDown, false);
+        fixture.assert_options(E_OPTIONS, index);
+    }
+    for index in [1, 0, 0] {
+        fixture.key(NamedKey::PageUp, Code::PageUp, false);
+        fixture.assert_options(E_OPTIONS, index);
+    }
+}
+
+#[test]
+fn options_view_reads_the_highlight_as_it_changes_in_both_directions() {
+    let mut fixture = KeyboardOptions::mount();
+    fixture.query("e");
+    fixture.assert_options(E_OPTIONS, 0);
+    for index in [1, 2, 3, 4, 5] {
+        fixture.key(NamedKey::ArrowDown, Code::ArrowDown, false);
+        fixture.assert_options(E_OPTIONS, index);
+    }
+    for index in [4, 3, 2, 1, 0, 0] {
+        fixture.key(NamedKey::ArrowUp, Code::ArrowUp, false);
+        fixture.assert_options(E_OPTIONS, index);
+    }
+}
+
+#[test]
+fn selecting_from_the_mounted_options_view_closes_the_floating_menu() {
+    let mut fixture = KeyboardOptions::mount();
+    assert!(shown(&fixture.runtime, "autocomplete field"));
+    assert!(!shown(&fixture.runtime, "options"));
+    fixture.query("aardvark");
+    let select = fixture.select.borrow().clone().unwrap();
+    select("aardvark");
+    frame(&mut fixture.runtime);
+    assert!(shown(&fixture.runtime, "autocomplete field"));
+    assert!(!shown(&fixture.runtime, "options"));
+    assert_eq!(fixture.controller.text(), "aardvark");
+}

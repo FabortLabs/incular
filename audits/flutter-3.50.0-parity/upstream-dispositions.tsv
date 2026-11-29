@@ -5934,3 +5934,8 @@ packages/flutter/test/widgets/autocomplete_test.dart	1900	can hide and show opti
 packages/flutter/test/widgets/autocomplete_test.dart	1999	re-invokes DismissIntent if options not shown	paired-match	upstream-raw-autocomplete-field-lifecycle.md
 packages/flutter/test/widgets/autocomplete_test.dart	3556	RawAutocomplete renders at zero area	paired-match	upstream-raw-autocomplete-field-lifecycle.md
 packages/flutter/test/widgets/autocomplete_test.dart	3584	floating menu is displayed when the field is focused and already has a selected value	paired-match	upstream-raw-autocomplete-field-lifecycle.md
+packages/flutter/test/widgets/autocomplete_test.dart	1613	can navigate options with the arrow keys	paired-match	upstream-raw-autocomplete-field-lifecycle.md#keyboard-navigation-and-selection
+packages/flutter/test/widgets/autocomplete_test.dart	1724	can jump to ends with keyboard	paired-match	upstream-raw-autocomplete-field-lifecycle.md#keyboard-navigation-and-selection
+packages/flutter/test/widgets/autocomplete_test.dart	1815	can navigate with page up/down keys	paired-match	upstream-raw-autocomplete-field-lifecycle.md#keyboard-navigation-and-selection
+packages/flutter/test/widgets/autocomplete_test.dart	2067	optionsViewBuilders can use AutocompleteHighlightedOption to highlight selected option	paired-match	upstream-raw-autocomplete-field-lifecycle.md#keyboard-navigation-and-selection
+packages/flutter/test/widgets/autocomplete_test.dart	2172	floating menu goes away on select	paired-match	upstream-raw-autocomplete-field-lifecycle.md#keyboard-navigation-and-selection
