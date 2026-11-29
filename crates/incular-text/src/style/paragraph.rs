@@ -51,7 +51,7 @@ impl TextStyle {
         debug_assert!(options.max_lines != Some(0), "max lines must be positive");
         debug_assert!(
             !matches!(options.height, Some(LineHeight::Multiplier(v) | LineHeight::Absolute(v)) if v.is_nan()),
-            "paragraph height cannot be NaN"
+            "TextStyle.height must not be NaN."
         );
         let size = options
             .font_size

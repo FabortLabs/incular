@@ -25,8 +25,52 @@ fn text_style_lerp_interpolates_each_shadow_component() {
 #[test]
 #[cfg(debug_assertions)]
 fn text_style_rejects_nan_height_in_debug() {
-    assert!(TextStyle::new().height(Some(1.2)).line_height.is_some());
-    assert!(std::panic::catch_unwind(|| TextStyle::new().height(Some(f32::NAN))).is_err());
+    use incular_text::{LineHeight, ParagraphStyleOptions};
+    use std::panic::{UnwindSafe, catch_unwind};
+
+    fn rejects_nan(f: impl FnOnce() + UnwindSafe) {
+        let error = catch_unwind(f).expect_err("must reject a NaN height");
+        let message = error
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| error.downcast_ref::<String>().map(String::as_str))
+            .expect("a meaningful diagnostic");
+        assert!(
+            message.contains("TextStyle.height must not be NaN."),
+            "{message}"
+        );
+    }
+
+    let inherited = TextStyle::new().height(Some(1.2));
+    assert_eq!(
+        inherited.get_paragraph_style(Default::default()).height,
+        Some(LineHeight::Multiplier(1.2)),
+    );
+    rejects_nan(|| {
+        let _ = TextStyle::new().height(Some(f32::NAN));
+    });
+    for invalid in [
+        LineHeight::Multiplier(f32::NAN),
+        LineHeight::Absolute(f32::NAN),
+    ] {
+        rejects_nan(move || {
+            let _ = TextStyle::new().get_paragraph_style(ParagraphStyleOptions {
+                height: Some(invalid),
+                ..Default::default()
+            });
+        });
+    }
+
+    let override_height = Some(LineHeight::Multiplier(1.8));
+    assert_eq!(
+        inherited
+            .get_paragraph_style(ParagraphStyleOptions {
+                height: override_height,
+                ..Default::default()
+            })
+            .height,
+        override_height,
+    );
 }
 
 #[test]
@@ -167,4 +211,34 @@ fn scaled_paragraph_equates_to_an_explicit_font_and_strut_size() {
         explicit.preferred_line_height()
     );
     assert_eq!(explicit.width().unwrap(), 100.);
+}
+
+#[test]
+fn nullable_style_lerp_keeps_the_identical_reference_but_not_an_equal_copy() {
+    use std::borrow::Cow;
+
+    assert!(TextStyle::lerp_borrowed(None, None, 0.).is_none());
+    let style = TextStyle::new();
+    let other = style.clone();
+    assert_eq!(style, other);
+    let Some(Cow::Borrowed(output)) = TextStyle::lerp_borrowed(Some(&style), Some(&style), 0.5)
+    else {
+        panic!("identical endpoints should borrow the original style");
+    };
+    assert!(std::ptr::eq(output, &style));
+    assert!(matches!(
+        TextStyle::lerp_borrowed(Some(&style), Some(&other), 0.5),
+        Some(Cow::Owned(_))
+    ));
+
+    let styled = TextStyle::new().font_size(20.);
+    let Some(Cow::Owned(faded)) = TextStyle::lerp_borrowed(None, Some(&styled), 0.75) else {
+        panic!("a missing endpoint requires constructing the interpolated style");
+    };
+    assert_eq!(faded.size, 20.);
+    let Some(Cow::Owned(midpoint)) = TextStyle::lerp_borrowed(Some(&style), Some(&styled), 0.5)
+    else {
+        panic!("distinct endpoints require interpolation");
+    };
+    assert_eq!(midpoint.size, 20.);
 }

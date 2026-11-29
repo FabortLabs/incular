@@ -5,9 +5,8 @@ Flutter 3.50.0's pinned `painting/text_style_test.dart` originals at
 between mixed `inherit` values if an interpolated field is missing
 on both sides. The diagnostic identifies the missing fields, and a
 style providing every needed value on either side animates normally.
-This pairs the original :717 and :724 behavior. The :711 value
-behavior passes, but remains partial because the Rust trait returns
-a style value, not a nullable Dart object with reference identity.
+This pairs the original :717 and :724 behavior. The optional identity-preserving interpolation API separately
+pairs :711; see [the original-object comparison](upstream-text-style-height-and-identity.md).
 
 For two present style descriptors, a font size, word or letter
 spacing, line height or decoration thickness specified only on one

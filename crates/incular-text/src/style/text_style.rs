@@ -8,6 +8,7 @@ use super::text::{
 };
 use incular_config::WidgetDefaults;
 use incular_core::{ChangeImpact, Color, Lerp};
+use std::borrow::Cow;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, LazyLock};
@@ -874,6 +875,23 @@ impl TextStyle {
 }
 
 impl TextStyle {
+    /// Interpolates nullable styles, returning the original reference when
+    /// both endpoints name the same style. Equal but separately stored styles
+    /// still interpolate; missing endpoints retain their nullable behavior.
+    #[must_use]
+    pub fn lerp_borrowed<'a>(
+        a: Option<&'a Self>,
+        b: Option<&'a Self>,
+        t: f32,
+    ) -> Option<Cow<'a, Self>> {
+        if let (Some(a), Some(b)) = (a, b)
+            && std::ptr::eq(a, b)
+        {
+            return Some(Cow::Borrowed(a));
+        }
+        Self::lerp_optional(a, b, t).map(Cow::Owned)
+    }
+
     /// Interpolates nullable styles without treating a missing endpoint as a
     /// real style. Unspecified dimensions stay absent until the midpoint.
     #[must_use]

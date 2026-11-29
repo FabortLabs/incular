@@ -131,7 +131,7 @@ packages/flutter/test/animation/curves_test.dart	278	Split interpolates values p
 packages/flutter/test/animation/curves_test.dart	291	CatmullRomSpline interpolates values properly	paired-match	upstream-focus-corners-curves-previews.md
 packages/flutter/test/animation/curves_test.dart	511	CatmullRomCurve enforces contract	paired-match	upstream-focus-corners-curves-previews.md
 packages/flutter/test/animation/curves_test.dart	318	CatmullRomSpline enforces contract	paired-match	upstream-catmull-rom-precompute.md
-packages/flutter/test/painting/text_style_test.dart	317	TextStyle rejects NaN height	partial-match	upstream-focus-corners-curves-previews.md#current-text-style-shadows-and-merge
+packages/flutter/test/painting/text_style_test.dart	317	TextStyle rejects NaN height	paired-match	upstream-text-style-height-and-identity.md
 packages/flutter/test/painting/text_style_test.dart	480	TextStyle shadows	paired-match	upstream-focus-corners-curves-previews.md#current-text-style-shadows-and-merge
 packages/flutter_tools/test/commands.shard/hermetic/widget_preview/preview_manifest/preview_manifest_test.dart	48	generates a valid manifest	paired-match	upstream-widget-previews-runtime.md#preview-scaffold-manifest
 packages/flutter_tools/test/commands.shard/hermetic/widget_preview/preview_manifest/preview_manifest_test.dart	61	identifies widget preview scaffold project needs to be generated	paired-match	upstream-widget-previews-runtime.md#preview-scaffold-manifest
@@ -1549,7 +1549,7 @@ packages/flutter/test/painting/text_style_test.dart	506	TextStyle foreground and
 packages/flutter/test/painting/text_style_test.dart	547	backgroundColor	partial-match	upstream-text-paint.md#solid-run-backgrounds
 packages/flutter/test/painting/text_style_test.dart	562	TextStyle background and backgroundColor combos	paired-match	upstream-text-paint.md#solid-run-backgrounds
 packages/flutter/test/painting/text_style_test.dart	743	lerpFontVariations	paired-match	upstream-text-paint.md#variable-font-axes-during-animation
-packages/flutter/test/painting/text_style_test.dart	711	TextStyle.lerp identical a,b	partial-match	upstream-text-style-tween.md
+packages/flutter/test/painting/text_style_test.dart	711	TextStyle.lerp identical a,b	paired-match	upstream-text-style-height-and-identity.md
 packages/flutter/test/painting/text_style_test.dart	717	Throws when lerping between inherit:true and inherit:false with unspecified fields	paired-match	upstream-text-style-tween.md
 packages/flutter/test/painting/text_style_test.dart	724	Does not throw when lerping between inherit:true and inherit:false but fully specified styles	paired-match	upstream-text-style-tween.md
 packages/flutter/test/painting/text_style_test.dart	618	TextStyle apply	paired-match	upstream-text-style-apply.md
