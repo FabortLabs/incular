@@ -9,8 +9,8 @@ use std::{
 use incular_core::{ChangeNotifier, ChangeNotifierSubscription, Color};
 use incular_widgets::internal::{OpacityController, RouteHeroes, TranslationController};
 use incular_widgets::{
-    AnimationController, DoubleAnimation, FadeTransition, ProxyAnimation, SlideTransition, Widget,
-    always_dismissed,
+    AnimationController, DoubleAnimation, FadeTransition, ProxyAnimation, SlideTransition,
+    TraversalEdgeBehavior, Widget, always_dismissed,
 };
 use typed_builder::TypedBuilder;
 
@@ -47,6 +47,9 @@ pub struct Page {
     /// Overrides the activation focus policy for this page.
     #[builder(default, setter(strip_option))]
     pub request_focus: Option<bool>,
+    /// Overrides what arrow-key traversal does at the route's focus boundary.
+    #[builder(default, setter(strip_option))]
+    pub directional_traversal_edge_behavior: Option<TraversalEdgeBehavior>,
 }
 
 /// Rust-native route presentation composition.
@@ -170,6 +173,7 @@ impl Page {
             presentation: RoutePresentation::default(),
             transition: RouteTransition::None,
             request_focus: None,
+            directional_traversal_edge_behavior: None,
         }
     }
 
@@ -193,6 +197,13 @@ impl Page {
     #[must_use]
     pub fn request_focus(mut self, request: bool) -> Self {
         self.request_focus = Some(request);
+        self
+    }
+
+    /// Flutter's directional traversal edge behavior for this route.
+    #[must_use]
+    pub fn directional_traversal_edge_behavior(mut self, behavior: TraversalEdgeBehavior) -> Self {
+        self.directional_traversal_edge_behavior = Some(behavior);
         self
     }
 
@@ -226,6 +237,9 @@ pub struct Route {
     /// Explicit override for automatic focus when this route activates.
     #[builder(default, setter(strip_option))]
     pub request_focus: Option<bool>,
+    /// Overrides what arrow-key traversal does at the route's focus boundary.
+    #[builder(default, setter(strip_option))]
+    pub directional_traversal_edge_behavior: Option<TraversalEdgeBehavior>,
     /// The route's heroes, shared by its clones.
     #[builder(default, setter(skip))]
     pub(crate) heroes: RouteHeroes,
@@ -243,6 +257,7 @@ impl Route {
             transition: RouteTransition::None,
             presentation: RoutePresentation::default(),
             request_focus: None,
+            directional_traversal_edge_behavior: None,
             heroes: RouteHeroes::new(),
         }
     }
@@ -265,6 +280,13 @@ impl Route {
     #[must_use]
     pub fn request_focus(mut self, request: bool) -> Self {
         self.request_focus = Some(request);
+        self
+    }
+
+    /// Flutter's directional traversal edge behavior for this route.
+    #[must_use]
+    pub fn directional_traversal_edge_behavior(mut self, behavior: TraversalEdgeBehavior) -> Self {
+        self.directional_traversal_edge_behavior = Some(behavior);
         self
     }
 
@@ -339,6 +361,8 @@ pub struct PageRouteBuilder {
     presentation: RoutePresentation,
     #[builder(default, setter(strip_option))]
     request_focus: Option<bool>,
+    #[builder(default, setter(strip_option))]
+    directional_traversal_edge_behavior: Option<TraversalEdgeBehavior>,
     #[builder(default = RouteSettings::new((*name).clone()), setter(skip))]
     settings: RouteSettings,
     #[builder(default = DEFAULT_PAGE_TRANSITION_DURATION, setter(skip))]
@@ -364,6 +388,7 @@ impl PageRouteBuilder {
             transition: None,
             presentation: RoutePresentation::default(),
             request_focus: None,
+            directional_traversal_edge_behavior: None,
             transition_duration: DEFAULT_PAGE_TRANSITION_DURATION,
             reverse_transition_duration: DEFAULT_PAGE_TRANSITION_DURATION,
             transitions_builder: None,
@@ -421,6 +446,13 @@ impl PageRouteBuilder {
     #[must_use]
     pub fn request_focus(mut self, request: bool) -> Self {
         self.request_focus = Some(request);
+        self
+    }
+
+    /// Flutter's directional traversal edge behavior for this route.
+    #[must_use]
+    pub fn directional_traversal_edge_behavior(mut self, behavior: TraversalEdgeBehavior) -> Self {
+        self.directional_traversal_edge_behavior = Some(behavior);
         self
     }
 
@@ -484,6 +516,7 @@ impl PageRouteBuilder {
             .transition(transition)
             .presentation(self.presentation);
         route.request_focus = self.request_focus;
+        route.directional_traversal_edge_behavior = self.directional_traversal_edge_behavior;
         route
     }
 }
@@ -493,6 +526,7 @@ impl From<Page> for Route {
             .presentation(page.presentation)
             .transition(page.transition);
         route.request_focus = page.request_focus;
+        route.directional_traversal_edge_behavior = page.directional_traversal_edge_behavior;
         route
     }
 }

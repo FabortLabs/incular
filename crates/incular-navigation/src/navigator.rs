@@ -900,6 +900,7 @@ impl Navigator {
                         transition: page.transition,
                         presentation: page.presentation,
                         request_focus: page.request_focus,
+                        directional_traversal_edge_behavior: page.directional_traversal_edge_behavior,
                         heroes: RouteHeroes::new(),
                     },
                     restorable: Some(route),
@@ -942,6 +943,7 @@ impl Navigator {
                         transition: RouteTransition::None,
                         presentation: RoutePresentation::default(),
                         request_focus: page.request_focus,
+                        directional_traversal_edge_behavior: page.directional_traversal_edge_behavior,
                         heroes: RouteHeroes::new(),
                     },
                     restorable: None,
@@ -1131,6 +1133,8 @@ impl Navigator {
                     entry.route.name = page.name.clone();
                     entry.route.settings.rename(page.name.clone());
                     entry.route.request_focus = page.request_focus;
+                    entry.route.directional_traversal_edge_behavior =
+                        page.directional_traversal_edge_behavior;
                     retired_children.push(std::mem::replace(&mut entry.route.child, page.child));
                     let old_transition =
                         std::mem::replace(&mut entry.route.transition, page.transition);
@@ -1151,6 +1155,7 @@ impl Navigator {
                             transition: page.transition,
                             presentation: page.presentation,
                             request_focus: page.request_focus,
+                            directional_traversal_edge_behavior: page.directional_traversal_edge_behavior,
                             heroes: RouteHeroes::new(),
                         },
                         restorable: None,

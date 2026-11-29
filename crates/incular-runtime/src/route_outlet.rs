@@ -1110,7 +1110,8 @@ impl RouteOutlet {
         };
         if self.modal_route_scopes
             && (matches!(route.presentation, RoutePresentation::Page { .. })
-                || self.navigator.route_focus_preference(route).is_some())
+                || self.navigator.route_focus_preference(route).is_some()
+                || route.directional_traversal_edge_behavior.is_some())
         {
             let scope = self
                 .route_focus_scopes
@@ -1130,7 +1131,15 @@ impl RouteOutlet {
                     }
                 })
                 .clone();
-            content = Widget::from(FocusScope::new(content).node(scope.node)).with_key(scope.key);
+            let directional_edge = route
+                .directional_traversal_edge_behavior
+                .unwrap_or(incular_widgets::TraversalEdgeBehavior::Stop);
+            content = Widget::from(
+                FocusScope::new(content)
+                    .node(scope.node)
+                    .with_mounted_directional_edge(directional_edge),
+            )
+            .with_key(scope.key);
         }
         if self.modal_route_scopes {
             content = Widget::environment_scope(

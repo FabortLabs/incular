@@ -936,6 +936,9 @@ pub struct GestureCallbacks {
     /// Keeps a mounted external scope alive alongside its node.
     #[doc(hidden)]
     pub focus_scope: Option<crate::FocusScopeNode>,
+    /// Mounted properties for a route-owned focus scope.
+    #[doc(hidden)]
+    pub focus_scope_directional_edge: Option<crate::TraversalEdgeBehavior>,
     /// A retained Focus widget without a supplied node. The tree creates
     /// one node for the mounted element and applies this focus permission.
     #[doc(hidden)]

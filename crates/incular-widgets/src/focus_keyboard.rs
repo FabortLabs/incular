@@ -560,6 +560,7 @@ pub struct FocusScope {
     use_external_properties: bool,
     autofocus: ScopeAutofocus,
     policy: Option<FocusTraversalPolicyKind>,
+    mounted_directional_edge: Option<incular_gestures::TraversalEdgeBehavior>,
     on_focus_change: Option<Rc<dyn Fn(bool)>>,
     child: Option<Widget>,
 }
@@ -578,6 +579,7 @@ impl Default for FocusScope {
             include_semantics: true,
             debug_label: None,
             policy: None,
+            mounted_directional_edge: None,
             on_focus_change: None,
             child: None,
         }
@@ -625,6 +627,17 @@ impl FocusScope {
             ancestor = tree.parent(id);
         }
         None
+    }
+
+    /// Applies a route's directional edge configuration when this scope mounts.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_mounted_directional_edge(
+        mut self,
+        behavior: incular_gestures::TraversalEdgeBehavior,
+    ) -> Self {
+        self.mounted_directional_edge = Some(behavior);
+        self
     }
 
     /// Binds a scope node and applies any explicitly supplied widget settings.
@@ -826,6 +839,7 @@ impl From<FocusScope> for Widget {
             if let WidgetKind::Gesture { callbacks, .. } = widget.kind_mut() {
                 callbacks.focus_scope = Some(node.clone());
                 callbacks.focus_node_widget_properties = properties;
+                callbacks.focus_scope_directional_edge = value.mounted_directional_edge;
                 callbacks.focus_debug_label = value.debug_label;
             }
             widget
@@ -842,6 +856,7 @@ impl From<FocusScope> for Widget {
             if let WidgetKind::Gesture { callbacks, .. } = widget.kind_mut() {
                 callbacks.owns_focus_scope = true;
                 callbacks.focus_node_widget_properties = properties;
+                callbacks.focus_scope_directional_edge = value.mounted_directional_edge;
                 callbacks.focus_debug_label = value.debug_label;
             }
             widget

@@ -355,6 +355,12 @@ impl WidgetTree {
             if let Some(properties) = callbacks.focus_node_widget_properties {
                 properties.apply(node);
             }
+            if let (Some(scope), Some(behavior)) = (
+                &callbacks.focus_scope,
+                callbacks.focus_scope_directional_edge,
+            ) {
+                scope.set_directional_traversal_edge_behavior(behavior);
+            }
             if callbacks.owned_focus_permission.is_none()
                 && let Some(label) = &callbacks.focus_debug_label
             {
