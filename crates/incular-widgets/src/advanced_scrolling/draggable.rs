@@ -14,6 +14,7 @@ use std::{
     time::Duration,
 };
 
+use incular_animation::Curve;
 use incular_scroll::{MetricWriteError, ScrollController, ScrollPhysics};
 
 /// A notification emitted whenever a sheet extent changes.
@@ -396,32 +397,74 @@ impl DraggableScrollableController {
             .map(|sheet| sheet.borrow().extent.current_pixels())
     }
 
-    /// Jumps the attached sheet to a fractional extent.
-    pub fn jump_to(&self, size: f32) -> bool {
+    /// Converts a fraction of the parent height to pixels, when attached.
+    #[must_use]
+    pub fn size_to_pixels(&self, size: f32) -> Option<f32> {
         self.upgrade_sheet()
-            .is_some_and(|sheet| DraggableScrollableState { state: sheet }.set_size(size, false))
+            .map(|sheet| sheet.borrow().extent.size_to_pixels(size))
     }
 
-    /// Starts a deterministic extent animation. Call [`DraggableSizeAnimation::tick`]
-    /// once per frame. Starting takes activity ownership: any running
-    /// animation from an earlier driver turns interrupted on its next
-    /// tick instead of writing stale extents.
+    /// Converts a pixel height to a fraction of the parent height, when attached.
+    #[must_use]
+    pub fn pixels_to_size(&self, pixels: f32) -> Option<f32> {
+        self.upgrade_sheet()
+            .map(|sheet| sheet.borrow().extent.pixels_to_size(pixels))
+    }
+
+    /// Resets the mounted extent and inner scroll position to their initial state.
+    pub fn reset(&self) -> bool {
+        self.upgrade_sheet()
+            .is_some_and(|sheet| DraggableScrollableState { state: sheet }.reset())
+    }
+
+    /// Jumps the attached sheet to a fractional extent without snapping.
+    pub fn jump_to(&self, size: f32) -> bool {
+        self.upgrade_sheet().is_some_and(|sheet| {
+            let state = DraggableScrollableState { state: sheet };
+            state.mark_programmatic_change();
+            state.set_size(size, false)
+        })
+    }
+
+    /// Starts a deterministic extent animation using the native cubic easing.
+    /// Call [`DraggableSizeAnimation::tick`] once per frame. Starting takes
+    /// activity ownership and interrupts the earlier sheet animation.
     pub fn animate_to(&self, size: f32, duration: Duration) -> Option<DraggableSizeAnimation> {
-        let sheet = self.upgrade_sheet()?;
-        let from = sheet.borrow().extent.current_size;
-        let target = sheet.borrow().extent.with_current_size(size).current_size;
-        let generation = DraggableScrollableState {
-            state: sheet.clone(),
-        }
-        .start_activity();
+        self.start_animation(size, duration, None)
+    }
+
+    /// Like [Self::animate_to], with an explicit curve over the requested duration.
+    pub fn animate_to_with_curve(
+        &self,
+        size: f32,
+        duration: Duration,
+        curve: Curve,
+    ) -> Option<DraggableSizeAnimation> {
+        self.start_animation(size, duration, Some(curve))
+    }
+
+    fn start_animation(
+        &self,
+        size: f32,
+        duration: Duration,
+        curve: Option<Curve>,
+    ) -> Option<DraggableSizeAnimation> {
+        let state = DraggableScrollableState {
+            state: self.upgrade_sheet()?,
+        };
+        let extent = state.extent();
+        let target = extent.with_current_size(size).current_size;
+        state.mark_programmatic_change();
+        let generation = state.start_activity();
         Some(DraggableSizeAnimation {
-            state: Rc::downgrade(&sheet),
-            from,
+            state: Rc::downgrade(&state.state),
+            from: extent.current_size,
             target,
             duration,
             elapsed: Duration::ZERO,
             generation,
             outcome: None,
+            curve,
         })
     }
 
@@ -493,6 +536,7 @@ pub struct DraggableSizeAnimation {
     elapsed: Duration,
     generation: u64,
     outcome: Option<DraggableAnimationStep>,
+    curve: Option<Curve>,
 }
 
 impl DraggableSizeAnimation {
@@ -520,8 +564,15 @@ impl DraggableSizeAnimation {
         } else {
             (self.elapsed.as_secs_f32() / self.duration.as_secs_f32()).clamp(0.0, 1.0)
         };
-        let eased = 1.0 - (1.0 - progress).powi(3);
-        let value = self.from + (self.target - self.from) * eased;
+        let value = if progress >= 1.0 {
+            self.target
+        } else {
+            let eased = self.curve.as_ref().map_or_else(
+                || 1.0 - (1.0 - progress).powi(3),
+                |curve| curve.transform(progress),
+            );
+            self.from + (self.target - self.from) * eased
+        };
         // Owner-checked, never invalidating: the entry currency check
         // above is this tick's validation, so it must not cancel its own
         // generation on the way through.
@@ -828,7 +879,12 @@ impl<T> DraggableSheetConfig<T> {
             self.should_close_on_min_extent,
         );
         mounted.extent.available_pixels = available_pixels;
-        mounted.extent.current_size = current_size.clamp(self.min_child_size, self.max_child_size);
+        // Pristine sheets adopt a new initial fraction; user or programmatic
+        // motion protects the live fraction from configuration rebuilds.
+        if has_changed {
+            mounted.extent.current_size =
+                current_size.clamp(self.min_child_size, self.max_child_size);
+        }
         mounted.extent.has_dragged = has_dragged;
         mounted.extent.has_changed = has_changed;
         if mounted.snap != self.snap {
@@ -1018,6 +1074,12 @@ impl DraggableScrollableState {
         let generation = state.next_activity;
         state.activity = Some(SheetActivity { generation });
         generation
+    }
+
+    fn mark_programmatic_change(&self) {
+        let mut state = self.state.borrow_mut();
+        state.extent.has_dragged = false;
+        state.extent.has_changed = true;
     }
 
     /// Cancels the active activity.

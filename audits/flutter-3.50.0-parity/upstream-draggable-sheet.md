@@ -27,3 +27,20 @@ the touch, and verifies both geometry and controller measurements.
 
 All five new runtime tests, 43 existing draggable-sheet checks, and 46
 nested-scroll runtime checks passed. No performance comparison is implied.
+
+## Programmatic extent
+
+The pinned originals :1018, :1263, and :1548 passed. Native mounted checks
+cover exact conversions (0.25 ↔ 150 px), a commanded height of 360 px and
+a real drag back to 240 px. Explicit linear and interval curves are sampled
+at their 50, 75 and 100 ms milestones: the interval leaves the sheet at
+360 px halfway, then reaches 390 and 420 px. The existing curve-free native
+API retains its original easing.
+
+A real retained rebuild preserves a programmatic jump and animation,
+and reset restores the initial fraction. An additional control checks
+that a pristine sheet adopts a new initial fraction and that a same-value
+programmatic command is still a takeover, so a later initial-property
+edit does not move it. Re-scheduling a snap when the configured snap
+targets change is a separate open behavior and is not counted here.
+Eight focused runtime tests and 43 sheet controls passed.

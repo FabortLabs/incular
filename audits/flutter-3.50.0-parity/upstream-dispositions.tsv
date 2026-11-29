@@ -5810,3 +5810,6 @@ packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	443	Does not 
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1104	Can reuse a controller after the old controller is disposed	paired-match	upstream-draggable-sheet.md
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1296	Cannot attach a controller to multiple sheets	paired-match	upstream-draggable-sheet.md
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1619	DraggableScrollableSheet should respect NeverScrollableScrollPhysics	paired-match	upstream-draggable-sheet.md
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1018	Can animateTo with a nonlinear curve	paired-match	upstream-draggable-sheet.md#programmatic-extent
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1263	Can get size and pixels	paired-match	upstream-draggable-sheet.md#programmatic-extent
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1548	DraggableScrollableSheet should not reset programmatic drag on rebuild	paired-match	upstream-draggable-sheet.md#programmatic-extent

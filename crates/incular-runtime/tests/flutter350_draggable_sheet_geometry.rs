@@ -242,3 +242,119 @@ fn a_replacement_can_reuse_the_controller_after_the_prior_sheet_is_unmounted() {
     frame(&mut runtime, start + Duration::from_millis(32));
     assert!((bounds(&runtime, LIST).size.height - 360.).abs() < 0.001);
 }
+
+#[test]
+fn controller_reports_fractions_and_pixels_through_animation_and_drag() {
+    use incular_animation::Curves;
+
+    let sheet = sheet(0.25, 1., 0.5, false, None);
+    let controller = sheet.controller();
+    assert_eq!(controller.size_to_pixels(0.25), None);
+    assert_eq!(controller.pixels_to_size(150.), None);
+    let mut runtime = Runtime::new(with_direction(sheet)).unwrap();
+    let t = Instant::now();
+    frame(&mut runtime, t);
+
+    assert_eq!(controller.size_to_pixels(0.25), Some(150.));
+    assert_eq!(controller.pixels_to_size(150.), Some(0.25));
+    let mut animation = controller
+        .animate_to_with_curve(0.6, Duration::from_millis(200), Curves::LINEAR)
+        .unwrap();
+    animation.tick(Duration::from_millis(200));
+    frame(&mut runtime, t + Duration::from_millis(200));
+    assert!((bounds(&runtime, LIST).size.height - 360.).abs() < 0.001);
+    assert_eq!(controller.size(), Some(0.6));
+    assert!((controller.pixels().unwrap() - 360.).abs() < 0.001);
+
+    let row = bounds(&runtime, Key::Value(FIRST_ROW + 5));
+    drag(
+        &mut runtime,
+        t + Duration::from_millis(210),
+        Offset::new(20., row.origin.y + 12.5),
+        120.,
+    );
+    assert!((controller.size().unwrap() - 0.4).abs() < 0.00001);
+    assert!((controller.pixels().unwrap() - 240.).abs() < 0.001);
+    assert!((bounds(&runtime, LIST).size.height - 240.).abs() < 0.001);
+}
+
+#[test]
+fn programmatic_motion_stays_current_across_a_retained_rebuild_until_reset() {
+    use incular_animation::Curves;
+
+    let controller = DraggableScrollableController::new();
+    let scene = |initial| {
+        with_direction(sheet(0.25, 1., initial, false, None).with_controller(controller.clone()))
+    };
+    let mut runtime = Runtime::new(scene(0.5)).unwrap();
+    let t = Instant::now();
+    frame(&mut runtime, t);
+    let root = runtime.tree().root().unwrap();
+    let assert_height = |runtime: &Runtime, height: f32| {
+        let actual = bounds(runtime, LIST).size.height;
+        assert!((actual - height).abs() < 0.001, "{actual} != {height}");
+    };
+
+    assert!(controller.jump_to(0.6));
+    frame(&mut runtime, t + Duration::from_millis(16));
+    assert_height(&runtime, 360.);
+    runtime.schedule_update(root, scene(0.5)).unwrap();
+    frame(&mut runtime, t + Duration::from_millis(32));
+    assert_height(&runtime, 360.);
+
+    assert!(controller.reset());
+    frame(&mut runtime, t + Duration::from_millis(48));
+    assert_height(&runtime, 300.);
+    let duration = Duration::from_millis(200);
+    let mut animation = controller
+        .animate_to_with_curve(0.6, duration, Curves::LINEAR)
+        .unwrap();
+    animation.tick(duration);
+    frame(&mut runtime, t + Duration::from_millis(248));
+    assert_height(&runtime, 360.);
+    runtime.schedule_update(root, scene(0.5)).unwrap();
+    frame(&mut runtime, t + Duration::from_millis(264));
+    assert_height(&runtime, 360.);
+
+    // A change to the initial property matters on a pristine sheet, but
+    // not after even a same-size explicit programmatic takeover.
+    assert!(controller.reset());
+    runtime.schedule_update(root, scene(0.7)).unwrap();
+    frame(&mut runtime, t + Duration::from_millis(280));
+    assert_height(&runtime, 420.);
+    assert!(!controller.jump_to(0.7));
+    runtime.schedule_update(root, scene(0.8)).unwrap();
+    frame(&mut runtime, t + Duration::from_millis(296));
+    assert_height(&runtime, 420.);
+}
+
+#[test]
+fn a_sheet_animation_samples_the_explicit_curve_not_the_native_default() {
+    use incular_animation::{Curve, Curves};
+
+    let sheet = sheet(0.25, 1., 0.5, false, None);
+    let controller = sheet.controller();
+    let mut runtime = Runtime::new(with_direction(sheet)).unwrap();
+    let t = Instant::now();
+    frame(&mut runtime, t);
+    let millis = Duration::from_millis;
+
+    let mut linear = controller
+        .animate_to_with_curve(0.6, millis(100), Curves::LINEAR)
+        .unwrap();
+    linear.tick(millis(50));
+    frame(&mut runtime, t + millis(50));
+    assert!((bounds(&runtime, LIST).size.height - 330.).abs() < 0.001);
+    linear.tick(millis(50));
+    frame(&mut runtime, t + millis(100));
+    assert!((bounds(&runtime, LIST).size.height - 360.).abs() < 0.001);
+
+    let mut interval = controller
+        .animate_to_with_curve(0.7, millis(100), Curve::interval(0.5, 1., &Curves::LINEAR))
+        .unwrap();
+    for (delta, absolute, height) in [(50, 150, 360.), (25, 175, 390.), (25, 200, 420.)] {
+        interval.tick(millis(delta));
+        frame(&mut runtime, t + millis(absolute));
+        assert!((bounds(&runtime, LIST).size.height - height).abs() < 0.001);
+    }
+}
