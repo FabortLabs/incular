@@ -1,0 +1,188 @@
+#![cfg(all(feature = "vulkan", target_os = "linux"))]
+
+use incular_config::{Alignment, Constraints};
+use incular_core::{Color, Offset, Rect, Size, time::Instant};
+use incular_rendering::{FillRule, Path};
+use incular_wgpu::WgpuRenderer;
+use incular_widgets::{
+    BorderRadius, BorderSide, Center, ClipRect, DecoratedShapeBox, OverflowBox, Padding, Radius,
+    RepaintBoundary, RoundedSuperellipseBorder, ShapeBorder, ShapeDecoration, SizedBox, Widget,
+    internal::WidgetTree,
+};
+
+fn shape(width: f32, height: f32, line: f32, corners: BorderRadius) -> DecoratedShapeBox {
+    DecoratedShapeBox::new(
+        ShapeDecoration::new(RoundedSuperellipseBorder::new(
+            BorderSide::solid(Color::from_argb32(0xffff0000), line),
+            corners,
+        ))
+        .color(Color::from_argb32(0xff787878)),
+        SizedBox::new().width(width).height(height),
+    )
+}
+
+fn compact_corners(index: usize) -> Option<BorderRadius> {
+    let zero = BorderRadius::ZERO;
+    let circular = Radius::circular;
+    let elliptical = Radius::elliptical;
+    let compact = [
+        zero,
+        BorderRadius::all(circular(36.)),
+        BorderRadius::all(elliptical(20., 50.)),
+        BorderRadius::all(circular(600.)),
+        BorderRadius {
+            top_left: elliptical(1000., 1000.),
+            top_right: elliptical(0., 1000.),
+            bottom_right: elliptical(800., 1000.),
+            bottom_left: elliptical(100., 500.),
+        },
+        BorderRadius {
+            top_left: circular(16.),
+            top_right: circular(16.),
+            ..zero
+        },
+    ];
+    compact.get(index).copied()
+}
+
+fn fixture(index: usize) -> Widget {
+    if let Some(corners) = compact_corners(index) {
+        return RepaintBoundary::new(shape(120., 300., 4., corners)).into();
+    }
+    let wide = shape(
+        1e5,
+        500.,
+        1.,
+        BorderRadius {
+            top_right: Radius::circular(100.),
+            bottom_right: Radius::circular(30.),
+            ..BorderRadius::ZERO
+        },
+    );
+    let child = Center::new(Padding::all(50., wide));
+    let overflow = OverflowBox::new(child)
+        .max_width(f32::INFINITY)
+        .max_height(f32::INFINITY)
+        .alignment(Alignment::TOP_RIGHT);
+    RepaintBoundary::new(ClipRect::new(overflow)).into()
+}
+
+fn sampled_alpha(path: &Path, x: usize, y: usize) -> u8 {
+    const GRID: usize = 16;
+    let mut occupied = 0;
+    for dy in 0..GRID {
+        for dx in 0..GRID {
+            occupied += usize::from(path.contains(
+                Offset::new(
+                    x as f32 + (dx as f32 + 0.5) / GRID as f32,
+                    y as f32 + (dy as f32 + 0.5) / GRID as f32,
+                ),
+                FillRule::NonZero,
+            ));
+        }
+    }
+    ((255 * occupied + GRID * GRID / 2) / (GRID * GRID)) as u8
+}
+
+#[test]
+fn rounded_superellipse_border_raster_preserves_fills_and_stroke_placement() {
+    let io = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = match io.block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for rounded superellipse readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let mut archive = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/superellipse-border-rgba.zlib"
+    ).as_slice();
+    let mut tree = WidgetTree::new();
+    let boundary = tree.mount(fixture(0)).unwrap();
+    let mut failures = Vec::new();
+    for (index, name) in [
+        "zero",
+        "circular",
+        "elliptical",
+        "uniform clamp",
+        "asymmetric clamp",
+        "sharp pair",
+        "wide clip",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let uint = |i| u32::from_le_bytes(archive[i..i + 4].try_into().unwrap());
+        let (width, height, length) = (uint(0), uint(4), uint(8) as usize);
+        let (frames, rest) = archive[12..].split_at(length);
+        archive = rest;
+        let expected = miniz_oxide::inflate::decompress_to_vec_zlib(frames).unwrap();
+        tree.update(boundary, fixture(index)).unwrap();
+        tree.layout(Constraints::tight(Size::new(width as f32, height as f32)))
+            .unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        let scene = tree
+            .record_repaint_boundary_for_image(boundary, 1.)
+            .unwrap();
+        let actual = renderer.capture_layer_image(&scene).unwrap();
+        assert_eq!((actual.width, actual.height), (width, height));
+        assert_eq!(actual.rgba8.len(), expected.len());
+        let analytic = compact_corners(index).map(|radii| {
+            RoundedSuperellipseBorder::new(BorderSide::solid(Color::WHITE, 4.), radii).outer_path(
+                Rect::from_origin_size(Offset::ZERO, Size::new(width as f32, height as f32)),
+            )
+        });
+        let width = width as usize;
+        let height = height as usize;
+        let pixel = |x: usize, y: usize| &expected[(y * width + x) * 4..(y * width + x) * 4 + 4];
+        let mut stable = 0;
+        let mut wrong = 0;
+        let mut alpha_delta = 0usize;
+        let mut first = None;
+        for (i, got) in actual.rgba8.chunks_exact(4).enumerate() {
+            let (x, y) = (i % width, i / width);
+            let wanted = pixel(x, y);
+            alpha_delta += usize::from(wanted[3].abs_diff(got[3]));
+            if matches!(
+                wanted,
+                [0, 0, 0, 0] | [120, 120, 120, 255] | [255, 0, 0, 255]
+            ) && (y.saturating_sub(1)..=(y + 1).min(height - 1)).all(|yy| {
+                (x.saturating_sub(1)..=(x + 1).min(width - 1)).all(|xx| pixel(xx, yy) == wanted)
+            }) {
+                stable += 1;
+                if !got.iter().zip(wanted).all(|(&a, &b)| a.abs_diff(b) <= 1) {
+                    let surface = x == 0 || y == 0 || x + 1 == width || y + 1 == height;
+                    // At the physical clip edge, the two AA filters can
+                    // choose different alphas for the same red shape. Only
+                    // accept the difference if it still covers the sampled
+                    // outer path area and preserves the stroke color.
+                    let area = (surface && wanted == [255, 0, 0, 255])
+                        .then(|| analytic.as_ref().map(|path| sampled_alpha(path, x, y)))
+                        .flatten();
+                    let alpha_agrees = area.is_some_and(|alpha| alpha.abs_diff(got[3]) <= 30);
+                    let red = got[..3]
+                        .iter()
+                        .zip([255, 0, 0])
+                        .all(|(&a, b)| a.abs_diff(b) <= 1);
+                    if !alpha_agrees || !red {
+                        wrong += 1;
+                        first.get_or_insert((x, y, wanted.to_vec(), got.to_vec(), area));
+                    }
+                }
+            }
+        }
+        assert!(
+            stable > width * height / 2,
+            "{name}: only {stable} stable pixels"
+        );
+        if wrong != 0 || alpha_delta > width * height / 2 {
+            failures.push((name, wrong, first, alpha_delta));
+        }
+    }
+    assert!(archive.is_empty());
+    assert!(failures.is_empty(), "{failures:#?}");
+}
