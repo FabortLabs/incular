@@ -941,6 +941,28 @@ impl Runtime {
         self.frame_requested |= self.tree.set_debug_paint_padding(enabled);
     }
 
+    /// Whether this runtime draws opt-in render box size outlines.
+    #[must_use]
+    pub fn debug_paint_size_enabled(&self) -> bool {
+        self.tree.debug_paint_size_enabled()
+    }
+
+    /// Draws Flutter-style render box outlines in debug frames only.
+    pub fn set_debug_paint_size(&mut self, enabled: bool) {
+        self.frame_requested |= self.tree.set_debug_paint_size(enabled);
+    }
+
+    /// Whether this runtime paints text baseline diagnostics in debug mode.
+    #[must_use]
+    pub fn debug_paint_baselines_enabled(&self) -> bool {
+        self.tree.debug_paint_baselines_enabled()
+    }
+
+    /// Draws measured baselines in debug mode, without changing layout.
+    pub fn set_debug_paint_baselines(&mut self, enabled: bool) {
+        self.frame_requested |= self.tree.set_debug_paint_baselines(enabled);
+    }
+
     /// Whether the debug compositor is bypassing translucent opacity.
     #[must_use]
     pub fn debug_disable_opacity_layers(&self) -> bool {

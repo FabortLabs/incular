@@ -1388,6 +1388,28 @@ impl RenderLayers {
         &self,
         compositor: &mut LayerTree,
         kind: &RenderKind,
+        child_layers: Vec<LayerId>,
+    ) {
+        self.set_render_contents(compositor, kind, child_layers);
+        // These diagnostics paint after the render object's own content,
+        // including special paragraph clip/fade and effect attachments.
+        // Do not put their geometry inside that object's effect layer.
+        #[cfg(debug_assertions)]
+        if !matches!(kind, RenderKind::Visibility { visible: false, .. })
+            && let Some(debug) = self.debug_foreground_picture
+            && let Some((_, children)) = compositor.layer(self.root)
+            && !children.contains(&debug)
+        {
+            let mut children = children.to_vec();
+            children.push(debug);
+            compositor.set_children(self.root, children);
+        }
+    }
+
+    fn set_render_contents(
+        &self,
+        compositor: &mut LayerTree,
+        kind: &RenderKind,
         mut child_layers: Vec<LayerId>,
     ) {
         #[cfg(debug_assertions)]

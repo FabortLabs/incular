@@ -6012,3 +6012,5 @@ packages/flutter/test/widgets/ticker_provider_test.dart	233	SingleTickerProvider
 packages/flutter/test/widgets/ticker_provider_test.dart	240	TickerProviderStateMixin does not call State.toString	reference-ran-incular-open	upstream-widget-ticker-provider.md
 packages/flutter/test/widgets/ticker_provider_test.dart	249	SingleTickerProviderStateMixin does not throw error for late controller member	partial-match	upstream-widget-ticker-provider.md
 packages/flutter/test/widgets/ticker_provider_test.dart	258	TickerProviderStateMixin does not throw error for late controller member	partial-match	upstream-widget-ticker-provider.md
+packages/flutter/test/foundation/service_extensions_test.dart	403	Service extensions - debugPaint	partial-match	upstream-render-debug-baselines.md
+packages/flutter/test/foundation/service_extensions_test.dart	482	Service extensions - debugPaintBaselinesEnabled	partial-match	upstream-render-debug-baselines.md

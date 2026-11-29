@@ -489,15 +489,94 @@ impl WidgetTree {
         }
     }
 
+    /// Whether mounted boxes draw their debug size outlines.
+    #[must_use]
+    pub fn debug_paint_size_enabled(&self) -> bool {
+        #[cfg(debug_assertions)]
+        { self.debug_paint_size }
+        #[cfg(not(debug_assertions))]
+        { false }
+    }
+
+    /// Toggles the inset cyan outline around measured render boxes.
+    pub fn set_debug_paint_size(&mut self, enabled: bool) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            if std::mem::replace(&mut self.debug_paint_size, enabled) == enabled {
+                return false;
+            }
+            let changed = self.renders.iter().filter_map(|(id, node)| {
+                (node.constraints.is_some() || node.object.layers.has_debug_foreground_picture())
+                    .then_some(RenderObjectId(id))
+            }).collect::<Vec<_>>();
+            for id in changed {
+                self.mark_render_paint(id);
+            }
+            true
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            let _ = enabled;
+            false
+        }
+    }
+
+    /// Whether the current debug scene draws measured text baselines.
+    #[must_use]
+    pub fn debug_paint_baselines_enabled(&self) -> bool {
+        #[cfg(debug_assertions)]
+        { self.debug_paint_baselines }
+        #[cfg(not(debug_assertions))]
+        { false }
+    }
+
+    /// Enables baseline diagrams without invalidating layout or changing
+    /// input, accessibility, or any other runtime's scene.
+    pub fn set_debug_paint_baselines(&mut self, enabled: bool) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            if std::mem::replace(&mut self.debug_paint_baselines, enabled) == enabled {
+                return false;
+            }
+            let changed = self.renders.iter().filter_map(|(id, node)| {
+                (node.baseline.is_some() || node.object.layers.has_debug_foreground_picture())
+                    .then_some(RenderObjectId(id))
+            }).collect::<Vec<_>>();
+            for id in changed {
+                self.mark_render_paint(id);
+            }
+            true
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            let _ = enabled;
+            false
+        }
+    }
+
     #[cfg(debug_assertions)]
-    fn paint_debug_padding_box(
-        &self,
-        id: RenderObjectId,
-        bounds: Rect,
-        padding: EdgeInsets,
-        picture: &mut DisplayList,
-    ) {
-        let node = self.render_live(id, "debug padding render remains live");
+    fn paint_debug_baselines(&self, id: RenderObjectId, width: f32, picture: &mut DisplayList) {
+        use incular_text::TextBaseline::{Alphabetic, Ideographic};
+        let node = self.render_live(id, "debug baseline render remains live");
+        let mut canvas = incular_rendering::Canvas::default();
+        for (policy, color) in [
+            (Ideographic, Color::from_argb32(0xffff_d000)),
+            (Alphabetic, Color::from_argb32(0xff00_ff00)),
+        ] {
+            if let Some(y) = node.selected_baseline(policy).filter(|y| y.is_finite()) {
+                let mut path = incular_rendering::PathBuilder::default();
+                path.move_to(Offset::new(0., y)).line_to(Offset::new(width, y));
+                canvas.stroke_path(Arc::new(path.build()), color, incular_rendering::Stroke {
+                    width: 0.25,
+                    ..Default::default()
+                });
+            }
+        }
+        picture.extend_from(&canvas.finish());
+    }
+
+    #[cfg(debug_assertions)]
+    fn paint_debug_box_outline(bounds: Rect, picture: &mut DisplayList) {
         let mut canvas = incular_rendering::Canvas::default();
         if let Some(inset) = EdgeInsets::all(0.5).deflate_rect(bounds) {
             let mut shape = incular_rendering::PathBuilder::default();
@@ -511,6 +590,19 @@ impl WidgetTree {
                 },
             );
         }
+        picture.extend_from(&canvas.finish());
+    }
+
+    #[cfg(debug_assertions)]
+    fn paint_debug_padding_box(
+        &self,
+        id: RenderObjectId,
+        bounds: Rect,
+        padding: EdgeInsets,
+        picture: &mut DisplayList,
+    ) {
+        let node = self.render_live(id, "debug padding render remains live");
+        let mut canvas = incular_rendering::Canvas::default();
         let inner = (!node.children.is_empty())
             .then(|| padding.deflate_rect(bounds))
             .flatten();
@@ -1815,19 +1907,31 @@ impl WidgetTree {
                 RenderKind::Padding { padding } if self.debug_paint_padding => Some(*padding),
                 _ => None,
             };
+            let debug_size = self.debug_paint_size && size.width > 1. && size.height > 1.;
+            let debug_baselines = self.debug_paint_baselines
+                && size.width > 0.
+                && self.render_live(id, "debug baseline render remains live").baseline.is_some();
             if overflow
                 || focus_color.is_some()
                 || existing
                 || clip_outline.is_some()
                 || debug_padding.is_some()
+                || debug_size
+                || debug_baselines
             {
                 picture.clear();
                 let clip_label = clip_outline.map(|outline| self.paint_debug_clip_shape(outline, &mut picture));
+                if debug_size || debug_padding.is_some() {
+                    Self::paint_debug_box_outline(bounds, &mut picture);
+                }
                 if let Some(padding) = debug_padding {
                     self.paint_debug_padding_box(id, bounds, padding, &mut picture);
                 }
                 if overflow {
                     self.paint_debug_overflow_indicator(id, &kind, size, &mut picture);
+                }
+                if debug_baselines {
+                    self.paint_debug_baselines(id, size.width, &mut picture);
                 }
                 if let Some(color) = focus_color
                     && size.width > 0.0
