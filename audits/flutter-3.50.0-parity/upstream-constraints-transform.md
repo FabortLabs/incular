@@ -11,9 +11,14 @@ invalid transform returns a layout error before measuring the child.
 
 With a 200×200 requested child and a 100×100 viewport, removing only
 the width maximum gives a 200×100 child at (-50,0). Clipping uses the
-chosen coverage only on overflow. Unclipped layout records a debug
-overflow without rewriting paint; :499 is partial because Flutter
-uses its diagnostic error callback and a double.maxFinite fixture.
+chosen coverage only on overflow. The :499 counterpart now paints
+the largest finite native size, as Flutter does in its coordinate
+precision. Its child is finite at f32::MAX × 600 with equal centered
+overflow on the left and right. Default and explicit Clip.none
+report once and draw both diagnostic stripes. Every clipping mode
+clips at the same 800×600 parent bounds without reporting or drawing
+stripes. One pinned original and twenty focused native tests passed.
+The native diagnostic queue is nonfatal rather than a Dart callback.
 
 The same 100-letter, 30px flow case now wraps in a default paragraph
 and stays on one line under the max-width transform. The separate

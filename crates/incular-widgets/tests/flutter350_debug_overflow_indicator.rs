@@ -359,3 +359,79 @@ fn flex_reports_and_paints_exact_overflow_for_every_clip_mode() {
         }
     }
 }
+
+#[test]
+fn constraints_transform_reports_max_finite_overflow_only_without_a_clip() {
+    use incular_rendering::ClipCoverage;
+    use incular_widgets::ConstraintsTransformBox;
+
+    let view = Constraints::at_most(800., 600.);
+    for (mode, coverage) in [
+        (None, None),
+        (Some(Clip::None), None),
+        (Some(Clip::HardEdge), Some(ClipCoverage::HardEdge)),
+        (Some(Clip::AntiAlias), Some(ClipCoverage::AntiAlias)),
+        (
+            Some(Clip::AntiAliasWithSaveLayer),
+            Some(ClipCoverage::AntiAliasWithSaveLayer),
+        ),
+    ] {
+        // Use the largest finite value the native layout accepts, as the
+        // Flutter fixture does in its own coordinate precision.
+        let child = Widget::box_(Size::new(f32::MAX, f32::MAX), CHILD_COLOR);
+        let proxy =
+            ConstraintsTransformBox::new(ConstraintsTransformBox::width_unconstrained, child);
+        let mut tree = WidgetTree::new();
+        let root = tree
+            .mount(match mode {
+                Some(mode) => proxy.clip_behavior(mode).into(),
+                None => proxy.into(),
+            })
+            .unwrap();
+        tree.layout(view).unwrap();
+        let [child] = tree.children(root).unwrap() else {
+            panic!("constraint child must remain mounted")
+        };
+        let child = tree.element_bounds(*child).unwrap();
+        assert_eq!(child.origin, Offset::new(-f32::MAX / 2., 0.));
+        assert_eq!(child.size, Size::new(f32::MAX, 600.));
+        let bounds = tree.element_bounds(root).unwrap();
+        assert_eq!(
+            bounds,
+            Rect::from_origin_size(Offset::ZERO, Size::new(800., 600.))
+        );
+
+        let painted = tree.try_paint().unwrap();
+        let actual_clips: Vec<_> = painted
+            .commands()
+            .iter()
+            .filter_map(|op| match op {
+                PaintCommand::PushClip { rect } => Some((*rect, ClipCoverage::HardEdge)),
+                PaintCommand::PushClipRRect {
+                    rrect, coverage, ..
+                } => Some((rrect.rect, *coverage)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            actual_clips,
+            coverage
+                .map(|coverage| (bounds, coverage))
+                .into_iter()
+                .collect::<Vec<_>>()
+        );
+        let reports = tree.take_constraint_overflow_diagnostics();
+        if coverage.is_none() {
+            let [report] = reports.as_slice() else {
+                panic!("unclipped maximum should report {mode:?}")
+            };
+            assert_eq!(report.left, f64::from(f32::MAX) / 2.);
+            assert_eq!(report.right, f64::from(f32::MAX) / 2.);
+            assert_eq!([report.top, report.bottom], [0., 0.]);
+            assert_eq!(markers(&painted).len(), 2);
+        } else {
+            assert!(reports.is_empty());
+            assert!(markers(&painted).is_empty());
+        }
+    }
+}
