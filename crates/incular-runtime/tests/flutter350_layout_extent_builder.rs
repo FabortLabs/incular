@@ -284,3 +284,41 @@ fn dimensioned_extents_do_not_query_a_million_rows_to_fill_the_first_window() {
         first_visible(&runtime, (offset / 100.) as u64);
     }
 }
+
+#[test]
+fn nonempty_varied_extent_lists_request_a_clip_even_below_the_paint_boundary() {
+    use incular_config::Clip;
+    use incular_core::Color;
+    use incular_rendering::PaintCommand;
+
+    let view = Size::new(800., 600.);
+    let rect = Rect::from_origin_size(Offset::ZERO, view);
+    for clip in [Clip::HardEdge, Clip::None] {
+        for extents in [
+            &[][..],
+            &[100., 200., 250.],
+            &[100., 200., 300.],
+            &[100., 200., 350.],
+            &[0., 0.],
+        ] {
+            let varied = SliverVariedExtentList::with_layout_dimensions(
+                extents.len(),
+                move |index, _| extents.get(index).copied(),
+                move |index| Widget::box_(Size::new(view.width, extents[index]), Color::WHITE),
+            );
+            let slivers: Vec<Box<dyn Sliver>> = vec![Box::new(varied)];
+            let scroll = CustomScrollView::new(slivers).clip_behavior(clip);
+            let mut runtime =
+                Runtime::new(Directionality::new(TextDirection::Ltr, scroll).into()).unwrap();
+            let (paint, _) = runtime.run_frame(Constraints::tight(view)).unwrap();
+            let paints_clip = paint.commands().iter().any(|command| {
+                matches!(command, PaintCommand::PushClip { rect: bounds } if *bounds == rect)
+            });
+            assert_eq!(
+                paints_clip,
+                !extents.is_empty() && clip == Clip::HardEdge,
+                "{clip:?}, extents={extents:?}",
+            );
+        }
+    }
+}

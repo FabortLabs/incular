@@ -508,6 +508,13 @@ impl RenderSliver for LayoutExtentRenderSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         let (range, total) = self.extents.resolve(self.item_count, constraints);
         let total_count = self.extents.child_count(self.item_count);
+        let paint_end = constraints.scroll_offset + constraints.remaining_paint_extent;
+        // Flutter's callback-backed index search stops at the final
+        // existing child, even when that child ends before the paint budget.
+        let reaches_paint_index = !range.is_empty()
+            && paint_end.is_finite()
+            && (self.extents.prefix[range.end] >= f64::from(paint_end)
+                || (self.extents.complete && range.end == total_count));
         let parked = retain_fixed_cache(&mut self.widgets, &range, total_count);
         let children = fixed_cache_slots(range, &parked)
             .map(|(index, placement)| {
@@ -537,8 +544,12 @@ impl RenderSliver for LayoutExtentRenderSliver {
             })
             .collect();
         let mut geometry = SliverGeometry::from_scroll_extent(constraints, total);
-        geometry.has_visual_overflow |= constraints.overlap != 0.;
-        SliverLayout { geometry, children, absorbed_overlap: 0. }
+        geometry.has_visual_overflow |= reaches_paint_index || constraints.overlap != 0.;
+        SliverLayout {
+            geometry,
+            children,
+            absorbed_overlap: 0.,
+        }
     }
 
     fn update_child_retention(
