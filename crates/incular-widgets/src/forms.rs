@@ -1228,6 +1228,7 @@ struct RawAutocompleteState<T> {
     showing: Cell<bool>,
     /// `_selecting`: the field change a selection makes builds no options.
     selecting: Cell<bool>,
+    semantics_results_available: Cell<bool>,
     /// The external handle is weak; this mounted state owns the callback.
     split_callback: RefCell<Option<AutocompleteSubmitCallback>>,
 }
@@ -1282,8 +1283,13 @@ impl<T: Clone + 'static> RawAutocompleteState<T> {
         config: &RawAutocomplete<T>,
         controller: &TextEditingController,
         focus: &crate::FocusNode,
-    ) {
+    ) -> Option<bool> {
         let focused = focus.has_focus();
+        // The initial native build may precalculate synchronous choices
+        // before user interaction. Announce availability on first focus
+        // or a real query change, not during that initial layout.
+        let received_text_before = self.last_text.borrow().is_some();
+        let mut accepted_autocomplete_result = false;
         let text_changed = controller
             .with_value(|value| self.last_text.borrow().as_deref() != Some(value.text.as_str()));
         let initial_async_unchanged = if config.async_options_builder.is_some()
@@ -1311,6 +1317,7 @@ impl<T: Clone + 'static> RawAutocompleteState<T> {
             } else {
                 self.pending_options.take();
                 self.install_options(config.build_options(&value), focus);
+                accepted_autocomplete_result = received_text_before || focused;
             }
         } else if text_changed && self.selecting.get() {
             let value = controller.value();
@@ -1325,12 +1332,21 @@ impl<T: Clone + 'static> RawAutocompleteState<T> {
             if let Some(Ok(options)) = outcome {
                 self.pending_options.take();
                 self.install_options(options.into(), focus);
+                accepted_autocomplete_result = true;
             }
         }
-        if self.had_focus.replace(focused) != focused {
+        let focus_changed = self.had_focus.replace(focused) != focused;
+        if focus_changed {
             // Gaining focus can open the options view; losing it closes it.
             self.showing.set(self.can_show(focus));
         }
+        if accepted_autocomplete_result || (focus_changed && focused) {
+            let available = !self.options.borrow().is_empty();
+            if self.semantics_results_available.replace(available) != available {
+                return Some(available);
+            }
+        }
+        None
     }
 
     fn install_options(&self, options: Rc<[T]>, focus: &crate::FocusNode) {
@@ -1423,6 +1439,7 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                     highlighted: Cell::new(0),
                     showing: Cell::new(false),
                     selecting: Cell::new(false),
+                    semantics_results_available: Cell::new(false),
                     split_callback: RefCell::new(None),
                 }
             },
@@ -1435,7 +1452,9 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                     .focus_node
                     .clone()
                     .unwrap_or_else(|| state.focus_node.clone());
-                state.sync(&config, &controller, &focus);
+                if let Some(results_available) = state.sync(&config, &controller, &focus) {
+                    crate::semantics_announcement_host::announce_autocomplete_results(context, results_available);
+                }
 
                 let weak = Rc::downgrade(state);
                 let select: AutocompleteOnSelected<T> = Rc::new({

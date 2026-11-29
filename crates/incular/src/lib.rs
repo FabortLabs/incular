@@ -384,6 +384,7 @@ pub mod prelude {
         ScrollNotification,
         ScrollNotificationObserver, ScrollNotificationSubscription, ScrollNotificationType,
         ScrollPhysics, ScrollViewKeyboardDismissBehavior, SelectableRegion, Semantics,
+        SemanticsAnnouncementError, SemanticsAnnouncementHost,
         SensitiveContent, SensitiveContentHost, ShapeBorder, ShapeDecoration, SharedAppData,
         SharedAppDataKey, SharedAppDataStore, ShortcutActivator, ShortcutKey, ShortcutScope, ShortcutTrigger,
         Shortcuts, ShrinkWrappingViewport, SingleActivator, SingleChildLayoutDelegate,
