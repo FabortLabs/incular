@@ -27,7 +27,10 @@ use incular_platform::{
     PlatformViewCommand, PlatformViewId, PlatformViewPointerEvent, next_platform_view_id,
 };
 
-use crate::{Focus, HitTestBehavior, Listener, MetaData, RawGestureDetector, SizedBox, Widget};
+use crate::{
+    Directionality, Focus, HitTestBehavior, Listener, MetaData, RawGestureDetector, SizedBox,
+    Widget,
+};
 
 /// Flutter's `PlatformViewHitTestBehavior`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -42,12 +45,15 @@ pub enum PlatformViewHitTestBehavior {
     Transparent,
 }
 
+type PlatformViewCreatedCallback = Rc<dyn Fn(PlatformViewId)>;
+
 struct ControllerState {
     id: PlatformViewId,
     view_type: String,
     layout_direction: Cell<TextDirection>,
     disposed: Cell<bool>,
     created: Cell<bool>,
+    on_created: RefCell<Option<PlatformViewCreatedCallback>>,
     commands: RefCell<VecDeque<PlatformViewCommand>>,
     gestures: RefCell<BTreeMap<u64, PlatformPointer>>,
 }
@@ -95,6 +101,7 @@ impl PlatformViewController {
                 layout_direction: Cell::new(layout_direction),
                 disposed: Cell::new(false),
                 created: Cell::new(false),
+                on_created: RefCell::new(None),
                 commands: RefCell::new(VecDeque::from([create])),
                 gestures: RefCell::new(BTreeMap::new()),
             }),
@@ -133,8 +140,12 @@ impl PlatformViewController {
 
     #[doc(hidden)]
     pub fn acknowledge_creation(&self) {
-        if !self.is_disposed() {
-            self.state.created.set(true);
+        if self.is_disposed() || self.state.created.replace(true) {
+            return;
+        }
+        let on_created = self.state.on_created.borrow_mut().take();
+        if let Some(callback) = on_created {
+            callback(self.id());
         }
     }
 
@@ -192,6 +203,7 @@ impl PlatformViewController {
             return;
         }
         self.state.gestures.borrow_mut().clear();
+        self.state.on_created.borrow_mut().take();
         let mut commands = self.state.commands.borrow_mut();
         if matches!(commands.front(), Some(PlatformViewCommand::Create { .. })) {
             commands.clear();
@@ -629,6 +641,128 @@ impl From<PlatformViewSurface> for Widget {
                 .behavior(behavior)
                 .child(surface)
                 .into(),
+        )
+    }
+}
+
+/// A widget owning the lifecycle of an Android platform view. Hosts without
+/// a native platform view adapter leave its layout area empty.
+#[derive(Clone)]
+pub struct AndroidView {
+    view_type: String,
+    creation_params: Vec<u8>,
+    layout_direction: Option<TextDirection>,
+    hit_test_behavior: PlatformViewHitTestBehavior,
+    gesture_recognizers: Vec<ErasedGestureRecognizerFactory>,
+    on_platform_view_created: Option<PlatformViewCreatedCallback>,
+}
+
+impl AndroidView {
+    /// Creates a declaration for the host's registered view type. A mounted
+    /// declaration uses ambient Directionality unless overridden explicitly.
+    #[must_use]
+    pub fn new(view_type: impl Into<String>) -> Self {
+        Self {
+            view_type: view_type.into(),
+            creation_params: Vec::new(),
+            layout_direction: None,
+            hit_test_behavior: PlatformViewHitTestBehavior::Opaque,
+            gesture_recognizers: Vec::new(),
+            on_platform_view_created: None,
+        }
+    }
+
+    /// Supplies the encoded bytes that the native view's factory expects.
+    #[must_use]
+    pub fn creation_params(mut self, encoded: impl Into<Vec<u8>>) -> Self {
+        self.creation_params = encoded.into();
+        self
+    }
+
+    #[must_use]
+    pub fn layout_direction(mut self, direction: TextDirection) -> Self {
+        self.layout_direction = Some(direction);
+        self
+    }
+
+    #[must_use]
+    pub fn hit_test_behavior(mut self, behavior: PlatformViewHitTestBehavior) -> Self {
+        self.hit_test_behavior = behavior;
+        self
+    }
+
+    #[must_use]
+    pub fn gesture_recognizers<I, F>(mut self, factories: I) -> Self
+    where
+        I: IntoIterator<Item = F>,
+        F: Into<ErasedGestureRecognizerFactory>,
+    {
+        self.gesture_recognizers = factories.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Called once for this view ID, after the host confirms creation.
+    #[must_use]
+    pub fn on_platform_view_created(mut self, callback: impl Fn(PlatformViewId) + 'static) -> Self {
+        self.on_platform_view_created = Some(Rc::new(callback));
+        self
+    }
+}
+
+struct AndroidViewMount {
+    controller: RefCell<Option<PlatformViewController>>,
+    focus: FocusNode,
+}
+
+impl crate::tree::RetainedState for AndroidViewMount {
+    const DISPOSE_ON_UNMOUNT: bool = true;
+
+    fn dispose(&self) {
+        if let Some(controller) = self.controller.borrow_mut().take() {
+            controller.dispose();
+        }
+    }
+
+    fn rebind_revision(&self, _: Rc<Cell<u64>>) {}
+}
+
+impl From<AndroidView> for Widget {
+    fn from(value: AndroidView) -> Self {
+        Widget::mount_scoped_builder(
+            |_| AndroidViewMount {
+                controller: RefCell::new(None),
+                focus: FocusNode::new(),
+            },
+            move |mounted, context| {
+                let direction = value
+                    .layout_direction
+                    .unwrap_or_else(|| Directionality::of(context));
+                let mut active = mounted.controller.borrow_mut();
+                if active
+                    .as_ref()
+                    .is_some_and(|old| old.view_type() != value.view_type)
+                {
+                    if let Some(old) = active.take() {
+                        old.dispose();
+                    }
+                }
+                let controller = active.get_or_insert_with(|| {
+                    let controller = PlatformViewController::new(
+                        value.view_type.clone(),
+                        value.creation_params.clone(),
+                        direction,
+                    );
+                    *controller.state.on_created.borrow_mut() =
+                        value.on_platform_view_created.clone();
+                    controller
+                });
+                controller.set_layout_direction(direction);
+                PlatformViewSurface::new(controller.clone())
+                    .focus_node(mounted.focus.clone())
+                    .hit_test_behavior(value.hit_test_behavior)
+                    .gesture_recognizers(value.gesture_recognizers.iter().cloned())
+                    .into()
+            },
         )
     }
 }

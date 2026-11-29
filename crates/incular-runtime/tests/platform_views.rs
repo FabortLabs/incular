@@ -1196,3 +1196,192 @@ fn a_recreated_native_view_accepts_the_same_factory_type_with_a_fresh_id() {
         [(PointerPhase::Down, point), (PointerPhase::Up, point)]
     );
 }
+
+fn android_view_slot(view: incular_widgets::AndroidView) -> Widget {
+    SizedBox::new().width(200.).height(100.).child(view).into()
+}
+
+fn host_creation(
+    commands: &[PlatformViewCommand],
+) -> (
+    incular_platform::PlatformViewId,
+    &str,
+    &[u8],
+    TextDirection,
+    Rect,
+) {
+    match commands {
+        [
+            PlatformViewCommand::Create {
+                id,
+                view_type,
+                creation_params,
+                layout_direction,
+            },
+            PlatformViewCommand::Place {
+                id: placed,
+                bounds,
+                visible: true,
+                ..
+            },
+        ] if id == placed => (*id, view_type, creation_params, *layout_direction, *bounds),
+        unexpected => panic!("expected one creation and its initial placement: {unexpected:?}"),
+    }
+}
+
+#[test]
+fn android_view_owns_creation_and_preserves_encoded_parameters() {
+    use incular_config::Alignment;
+    use incular_platform::PlatformViewHostEvent;
+    use incular_widgets::{Align, AndroidView};
+    use std::{cell::RefCell, rc::Rc};
+
+    for parameters in [b"".as_slice(), b"creation parameters".as_slice()] {
+        let created = Rc::new(RefCell::new(Vec::new()));
+        let view = AndroidView::new("webview")
+            .layout_direction(TextDirection::Ltr)
+            .creation_params(parameters)
+            .on_platform_view_created({
+                let created = created.clone();
+                move |id| created.borrow_mut().push(id)
+            });
+        let tree = Align::new(Alignment::CENTER, android_view_slot(view));
+        let mut runtime = Runtime::new(tree.into()).unwrap();
+        runtime.run_frame(desktop_constraints()).unwrap();
+        let commands = runtime.take_platform_view_commands();
+        let (id, kind, payload, direction, bounds) = host_creation(&commands);
+        assert_eq!(
+            (kind, payload, direction, bounds),
+            (
+                "webview",
+                parameters,
+                TextDirection::Ltr,
+                rect(300., 250., 200., 100.)
+            )
+        );
+        assert!(created.borrow().is_empty());
+        for _ in 0..2 {
+            send_view_event(&mut runtime, PlatformViewHostEvent::Created(id));
+        }
+        assert_eq!(*created.borrow(), [id]);
+        assert!(runtime.take_platform_view_commands().is_empty());
+    }
+}
+
+#[test]
+fn android_view_replaces_its_platform_type_and_disposes_automatically() {
+    use incular_config::Alignment;
+    use incular_platform::PlatformViewHostEvent;
+    use incular_widgets::{Align, AndroidView};
+
+    let scene = |kind: Option<&str>| -> Widget {
+        Align::new(
+            Alignment::CENTER,
+            kind.map_or_else(
+                || Widget::from(SizedBox::new().width(200.).height(100.)),
+                |kind| {
+                    android_view_slot(AndroidView::new(kind).layout_direction(TextDirection::Ltr))
+                },
+            ),
+        )
+        .into()
+    };
+    let mut runtime = Runtime::new(scene(Some("webview"))).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    let first = host_creation(&runtime.take_platform_view_commands()).0;
+    let root = runtime.tree().root().unwrap();
+
+    runtime
+        .schedule_update(root, scene(Some("webview")))
+        .unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert!(runtime.take_platform_view_commands().is_empty());
+
+    runtime.schedule_update(root, scene(Some("maps"))).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    let changed = runtime.take_platform_view_commands();
+    let Some((PlatformViewCommand::Dispose { id: old }, created)) = changed.split_last() else {
+        panic!("old view was not disposed: {changed:?}");
+    };
+    let (second, kind, _, direction, bounds) = host_creation(created);
+    assert_eq!(*old, first);
+    assert_ne!(first, second);
+    assert_eq!(
+        (kind, direction, bounds),
+        ("maps", TextDirection::Ltr, rect(300., 250., 200., 100.))
+    );
+
+    runtime.schedule_update(root, scene(None)).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert_eq!(
+        runtime.take_platform_view_commands(),
+        [PlatformViewCommand::Dispose { id: second }]
+    );
+    send_view_event(&mut runtime, PlatformViewHostEvent::Created(second));
+    send_view_event(&mut runtime, PlatformViewHostEvent::Focused(second));
+    assert!(runtime.take_platform_view_commands().is_empty());
+}
+
+#[test]
+fn android_view_reports_both_axes_of_its_asymmetric_padding_offset() {
+    use incular_widgets::AndroidView;
+
+    let mut runtime = Runtime::new(
+        Padding::new(
+            EdgeInsets::from_ltrb(10., 20., 0., 0.),
+            AndroidView::new("webview").layout_direction(TextDirection::Ltr),
+        )
+        .into(),
+    )
+    .unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    let commands = runtime.take_platform_view_commands();
+    assert_eq!(host_creation(&commands).4, rect(10., 20., 790., 580.));
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert!(runtime.take_platform_view_commands().is_empty());
+}
+
+#[test]
+fn android_view_updates_resolved_direction_without_recreating_the_id() {
+    use incular_config::Alignment;
+    use incular_widgets::{Align, AndroidView, Directionality};
+
+    for inherited in [false, true] {
+        let scene = |direction| -> Widget {
+            let view = AndroidView::new("maps");
+            if inherited {
+                Directionality::new(
+                    direction,
+                    Align::new(Alignment::CENTER, android_view_slot(view)),
+                )
+                .into()
+            } else {
+                Align::new(
+                    Alignment::CENTER,
+                    android_view_slot(view.layout_direction(direction)),
+                )
+                .into()
+            }
+        };
+        let mut runtime = Runtime::new(scene(TextDirection::Rtl)).unwrap();
+        runtime.run_frame(desktop_constraints()).unwrap();
+        let commands = runtime.take_platform_view_commands();
+        let (id, kind, _, direction, bounds) = host_creation(&commands);
+        assert_eq!(
+            (kind, direction, bounds),
+            ("maps", TextDirection::Rtl, rect(300., 250., 200., 100.))
+        );
+        let root = runtime.tree().root().unwrap();
+        runtime
+            .schedule_update(root, scene(TextDirection::Ltr))
+            .unwrap();
+        runtime.run_frame(desktop_constraints()).unwrap();
+        assert_eq!(
+            runtime.take_platform_view_commands(),
+            [PlatformViewCommand::SetDirection {
+                id,
+                direction: TextDirection::Ltr
+            }]
+        );
+    }
+}

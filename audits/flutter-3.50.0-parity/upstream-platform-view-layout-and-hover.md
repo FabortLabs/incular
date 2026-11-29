@@ -159,3 +159,25 @@ replacement also disposes the old view once, creates a fresh ID, and
 accepts a fresh pointer stream with the same recognizer type. All 27
 focused native view tests passed. These cases do not claim equivalent
 platform-view layer compositing.
+
+## AndroidView owns host creation, direction, identity and disposal
+
+Pinned `widgets/platform_view_test.dart:22,107,224,262,536,585,1316`
+all passed. The mounted AndroidView reserves the exact 200×100 box,
+issues one Create followed by its placement, transfers UTF-8
+`StringCodec` bytes unchanged to the host, and reports the asymmetric
+padding offset (10,20). Its creation callback fires once on host
+acknowledgement, not on request or a duplicate acknowledgement.
+
+Rebuilding the same view type retains its ID. Explicit and inherited
+direction both start at RTL and send one direction update to LTR for
+the existing ID. A different type creates a new view and automatically
+disposes the original. Removal sends exactly one Dispose, releases the
+runtime record, and late notifications cannot resurrect it. Thirty-six
+focused native platform-view and hit-path tests passed.
+
+Pinned `:166` also passed on Flutter, but remains open: it explicitly
+observes the old native texture size and a temporary clipping layer
+before the asynchronous resize finishes. A host Place command alone
+does not verify this behavior. Native texture composition and actual
+Android IME plumbing remain outside these protocol results.

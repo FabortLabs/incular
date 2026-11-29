@@ -6490,7 +6490,7 @@ impl Runtime {
         self.sync_text_input_client();
         self.sync_mounted_text_histories();
         self.sync_undo_manager_state();
-        self.sync_platform_views();
+        let platform_view_semantics_dirty = self.sync_platform_views();
         // A focused field whose value or selection changed scrolls its
         // ancestors to show the caret; the next frame lays that out.
         let caret_revealed = self.show_focused_caret_on_screen();
@@ -6501,6 +6501,7 @@ impl Runtime {
         // is ORed back in. Nothing else in this frame clears the flag:
         // intermediate paths only ever set it.
         self.frame_requested = fling_live
+            || platform_view_semantics_dirty
             || editor_toolbar_restored
             || caret_revealed
             || gesture_timers_live
@@ -6725,12 +6726,15 @@ impl Runtime {
     /// to the host after layout (`resize` and `offset`). Collects each
     /// mounted view's commands, then sends a `Place` for every view whose
     /// placement changed, and hides views that left the tree.
-    fn sync_platform_views(&mut self) {
+    fn sync_platform_views(&mut self) -> bool {
         let placements = self.tree.platform_view_placements();
         for record in self.platform_views.values_mut() {
             record.mounted = false;
         }
         for placement in placements {
+            if placement.controller.is_disposed() {
+                continue;
+            }
             let id = placement.controller.id();
             let place = PlatformViewCommand::Place {
                 id,
@@ -6755,7 +6759,7 @@ impl Runtime {
             // Creation precedes the first placement.
             self.platform_view_commands
                 .extend(record.controller.take_commands());
-            if record.controller.is_disposed() || record.placed.as_ref() == Some(&place) {
+            if record.placed.as_ref() == Some(&place) {
                 continue;
             }
             record.placed = Some(place.clone());
@@ -6786,6 +6790,7 @@ impl Runtime {
                 self.platform_view_commands.push_back(hidden);
             }
         }
+        self.retire_disposed_platform_views()
     }
 
     /// Moves the commands queued on every known controller since the last
@@ -6795,6 +6800,24 @@ impl Runtime {
             self.platform_view_commands
                 .extend(record.controller.take_commands());
         }
+        if self.retire_disposed_platform_views() {
+            self.request_frame();
+        }
+    }
+
+    fn retire_disposed_platform_views(&mut self) -> bool {
+        let mut semantics_dirty = false;
+        self.platform_views.retain(|&id, record| {
+            if !record.controller.is_disposed() {
+                return true;
+            }
+            if record.semantic_created {
+                self.tree.mark_platform_view_semantics(id);
+                semantics_dirty = true;
+            }
+            false
+        });
+        semantics_dirty
     }
 }
 
