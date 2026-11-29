@@ -10,6 +10,7 @@ void main() {
       initialItem: 10,
     );
     addTearDown(controller.dispose);
+    final List<int> tapped = <int>[];
     await tester.pumpWidget(
       Directionality(
         textDirection: TextDirection.ltr,
@@ -19,7 +20,14 @@ void main() {
           offAxisFraction: 0.15,
           children: <Widget>[
             for (int index = 0; index < 100; index++)
-              SizedBox(key: ValueKey<int>(index), width: 100, height: 100),
+              GestureDetector(
+                key: ValueKey<int>(index),
+                onTap: () => tapped.add(index),
+                child: const ColoredBox(
+                  color: Color(0xFFFFFFFF),
+                  child: SizedBox(width: 100, height: 100),
+                ),
+              ),
           ],
         ),
       ),
@@ -88,5 +96,9 @@ void main() {
         );
       }
     }
+    for (final List<double> sample in expected) {
+      await tester.tapAt(viewport.localToGlobal(Offset(sample[2], sample[3])));
+    }
+    expect(tapped, <int>[7, 9, 10, 11, 13]);
   });
 }

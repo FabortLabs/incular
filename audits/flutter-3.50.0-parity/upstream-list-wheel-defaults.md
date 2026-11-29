@@ -193,3 +193,19 @@ This validates the headless geometry and does not add an original
 registration to the ledger. The retained wgpu compositor still
 requires projective drawing, magnifier band clipping, and matching
 retained hit transforms; a correct model alone is not paint parity.
+
+## Open retained perspective and grouped opacity
+
+Pinned :1878 (taps at the painted rows) and :2022 (one opacity layer)
+both passed. The authored coordinate probe also taps five actual
+projected centers and receives rows [7, 9, 10, 11, 13]. Its native
+mounted replay receives [8, 9, 10, 11, 12], even though all seven
+rows submit paint commands. The regression is opt-in until the
+retained renderer and hit path use the same projective placement.
+It is not counted as a paired success.
+
+Flutter clips the magnifier band and groups all cylindrical portions
+under one opacity layer. Grouping whole native rows alone would not
+match when the center band intersects neighboring rows. The retained
+renderer still needs those projective paint and grouping paths before
+this original can be credited.

@@ -571,3 +571,63 @@ fn a_leftward_touch_drag_turns_the_horizontal_page_inside_a_vertical_wheel() {
     assert_eq!(page.page(), Some(1.));
     assert_eq!(wheel.controller().offset(), 0.);
 }
+
+#[test]
+#[ignore = "retained wheel still paints and hits flat rows; the measured projection exists only in its geometry model"]
+fn mounted_wheel_taps_the_rows_at_flutter_projected_centers() {
+    use incular_core::{PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase};
+    use incular_widgets::{GestureDetector, RawPointerEvent};
+    use std::{cell::RefCell, rc::Rc};
+
+    let fixed = FixedExtentScrollController::with_item_extent(10, 100.);
+    let taps = Rc::new(RefCell::new(Vec::new()));
+    let rows = (0..100u8)
+        .map(|index| {
+            let tapped = taps.clone();
+            let child = ColoredBox::new(Color::rgba(index, 83, 217, 255), SizedBox::square(100.));
+            Widget::from(GestureDetector::new(child).on_tap(move || {
+                tapped.borrow_mut().push(index);
+            }))
+        })
+        .collect();
+    let mut wheel =
+        ListWheelScrollView::new(fixed.controller(), 100., WheelChildDelegate::children(rows));
+    wheel
+        .viewport_mut()
+        .set_projection(WheelProjection::new(2., 0.003, 0.15, 1.));
+    let mut runtime = Runtime::new(wrap(wheel)).unwrap();
+    let start = Instant::now();
+    assert_eq!(
+        painted_wheel_rows(&mut runtime, start),
+        [7, 8, 9, 10, 11, 12, 13]
+    );
+
+    // Viewport-local coordinates measured on Flutter's painted render boxes;
+    // tapping native flat layout bounds would conceal the projection error.
+    for (step, point) in [
+        Offset::new(376.68419, 58.28952),
+        Offset::new(396.80582, 198.58441),
+        Offset::new(400., 300.),
+        Offset::new(396.80582, 401.41559),
+        Offset::new(376.68419, 541.71048),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (millis, phase, buttons) in [
+            (1, PointerPhase::Down, PRIMARY_POINTER_BUTTON),
+            (2, PointerPhase::Up, 0),
+        ] {
+            let _ = runtime.handle_raw_pointer_event(RawPointerEvent::new(
+                1,
+                0,
+                PointerDeviceKind::Touch,
+                buttons,
+                point,
+                phase,
+                start + Duration::from_millis(10 * step as u64 + millis),
+            ));
+        }
+    }
+    assert_eq!(*taps.borrow(), [7, 9, 10, 11, 13]);
+}
