@@ -290,3 +290,33 @@ fn a_fast_fling_from_the_start_of_a_bounded_builder_does_not_leave_its_first_ite
         assert_eq!(fixed.selected_item(400.), 0, "{platform:?}");
     }
 }
+
+#[test]
+fn a_missing_row_constrains_the_trailing_limit_of_a_lazy_wheel() {
+    let fixed = FixedExtentScrollController::new(3);
+    let requested = Rc::new(RefCell::new(Vec::new()));
+    let sink = requested.clone();
+    let delegate = WheelChildDelegate::builder(None, move |index| {
+        sink.borrow_mut().push(index);
+        (index <= 5).then(|| row(index, 200.))
+    });
+    let mut runtime = Runtime::new(scene(&fixed, delegate, 1.)).unwrap();
+    let t = Instant::now();
+    let ms = Duration::from_millis;
+    frame(&mut runtime, t);
+    assert_eq!(fixed.selected_item(100.), 3);
+    assert_eq!(fixed.controller().offset(), 300.);
+    assert!(requested.borrow().contains(&6));
+    assert_eq!(fixed.controller().max_offset(), 500.);
+
+    assert!(fixed.jump_to_item(20, 100.));
+    for stamp in [16, 32, 50, 100, 200, 400, 1_000, 2_000] {
+        frame(&mut runtime, t + ms(stamp));
+    }
+    assert_eq!(fixed.selected_item(100.), 5);
+    assert_eq!(fixed.controller().offset(), 500.);
+    let tree = runtime.tree();
+    let last = tree.element_with_key(&row_key(5)).unwrap();
+    let rect = tree.element_bounds(last).unwrap();
+    assert_eq!(rect.origin, Offset::new(300., 250.));
+}

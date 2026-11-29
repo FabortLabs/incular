@@ -85,3 +85,20 @@ high-speed fling toward the leading boundary cannot leave item 0
 in a builder with an unknown count but a finite range. This is the
 leading-boundary scenario in the original assertion, not proof
 of unknown-range trailing discovery. Six focused native tests passed.
+
+## Authored regression: missing trailing child
+
+Flutter's authored probe `wheel_builder_trailing_limit_test.dart`
+starts at item 3 in a builder with no count and with rows 0–5. Building
+the visible window discovers missing item 6 and publishes a trailing
+limit of 500 px. An out-of-range jump settles on item 5, with its
+actual center at (400, 300). The native mounted probe initially
+reported infinity and could move into blank content.
+
+The retained native layout now republishes a discovered child limit
+before the frame ends, retaining the cached delegate and mounted
+geometry. If the first missing index skips past unvisited rows, the
+builder's contiguous prefix is searched by bisection. Visual clipping
+still uses the delegate estimate as in Flutter, not the discovered
+scroll limit. The authored Flutter probe and 24 focused native tests
+passed. This authored comparison adds no original registration credit.

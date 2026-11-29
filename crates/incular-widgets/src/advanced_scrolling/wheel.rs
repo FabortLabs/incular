@@ -92,7 +92,7 @@ impl WheelSelectionReporter {
             ChangeReportingBehavior::OnScrollUpdate => ScrollNotificationType::Update,
             ChangeReportingBehavior::OnScrollEnd => ScrollNotificationType::End,
         };
-        let count = viewport.delegate.child_count();
+        let count = viewport.resolved_child_count();
         let item_extent = viewport.item_extent;
         let callback = viewport.on_selected_item_changed.as_ref();
         if self.binding.as_ref().is_some_and(|binding| {
@@ -614,6 +614,7 @@ pub struct ListWheelViewport<T> {
     // Keep descriptor identity (including a missing child) for each visited
     // index. Only the small active layout window has mounted render nodes.
     built_children: HashMap<usize, Option<T>>,
+    detected_child_count: Option<usize>,
     change_reporting_behavior: ChangeReportingBehavior,
     on_selected_item_changed: Option<Rc<dyn Fn(usize)>>,
     last_selected_index: Option<usize>,
@@ -750,6 +751,7 @@ impl<T> ListWheelViewport<T> {
             clip_behavior: Clip::None,
             delegate,
             built_children: HashMap::new(),
+            detected_child_count: None,
             change_reporting_behavior: ChangeReportingBehavior::OnScrollUpdate,
             on_selected_item_changed: None,
             last_selected_index: None,
@@ -1008,7 +1010,6 @@ impl<T> ListWheelViewport<T> {
     where
         T: Clone,
     {
-        let max_scroll_extent = self.max_scroll_extent();
         let visible_height = size.height
             * self.projection.squeeze
             * if self.render_children_outside_viewport {
@@ -1023,7 +1024,7 @@ impl<T> ListWheelViewport<T> {
         if (last_index as f32 * self.item_extent - last_visible_offset).abs() <= 1.0e-5 {
             last_index = last_index.saturating_sub(1);
         }
-        let child_count = self.delegate.child_count();
+        let child_count = self.resolved_child_count();
         if let Some(count) = child_count {
             if count == 0 {
                 first_index = 0;
@@ -1043,15 +1044,8 @@ impl<T> ListWheelViewport<T> {
         let viewport_rect = Rect::from_origin_size(Offset::ZERO, size);
         let mut children = Vec::with_capacity(target_range.len());
         for index in target_range.clone() {
-            let child = match &self.delegate {
-                WheelChildDelegate::Children(children) => children.get(index).cloned(),
-                WheelChildDelegate::Builder { builder, .. } => self
-                    .built_children
-                    .entry(index)
-                    .or_insert_with(|| builder(index))
-                    .clone(),
-            };
-            let Some(child) = child else {
+            let Some(child) = self.cached_child(index) else {
+                self.discover_trailing_count(index);
                 break;
             };
             let constraints = Constraints::new(0.0, size.width, self.item_extent, self.item_extent);
@@ -1121,7 +1115,7 @@ impl<T> ListWheelViewport<T> {
             target_range,
             children,
             selected_index,
-            max_scroll_extent,
+            max_scroll_extent: self.max_scroll_extent(),
             sliver_constraints: SliverConstraints::new(
                 Axis::Vertical,
                 false,
@@ -1137,8 +1131,57 @@ impl<T> ListWheelViewport<T> {
         }
     }
 
+    fn cached_child(&mut self, index: usize) -> Option<T>
+    where
+        T: Clone,
+    {
+        match &self.delegate {
+            WheelChildDelegate::Children(children) => children.get(index).cloned(),
+            WheelChildDelegate::Builder { builder, .. } => self
+                .built_children
+                .entry(index)
+                .or_insert_with(|| builder(index))
+                .clone(),
+        }
+    }
+
+    fn discover_trailing_count(&mut self, missing: usize)
+    where
+        T: Clone,
+    {
+        if self.resolved_child_count().is_some() {
+            return;
+        }
+        if missing == 0
+            || self
+                .built_children
+                .get(&(missing - 1))
+                .is_some_and(Option::is_some)
+        {
+            self.detected_child_count = Some(missing);
+            return;
+        }
+        // A direct jump can first ask for a missing index well after
+        // the actual end. Locate the first absent index without sweeping
+        // the entire skipped range. Lazy children form a prefix.
+        let (mut low, mut high) = (0, missing);
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if self.cached_child(middle).is_some() {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        self.detected_child_count = Some(low);
+    }
+
+    fn resolved_child_count(&self) -> Option<usize> {
+        self.delegate.child_count().or(self.detected_child_count)
+    }
+
     pub(crate) fn max_scroll_extent(&self) -> f32 {
-        match self.delegate.child_count() {
+        match self.resolved_child_count() {
             Some(0) => 0.0,
             Some(count) => count.saturating_sub(1) as f32 * self.item_extent,
             None => f32::INFINITY,
@@ -1146,7 +1189,7 @@ impl<T> ListWheelViewport<T> {
     }
 
     fn selected_item_for_offset(&self, offset: f32) -> Option<usize> {
-        wheel_selected_index(offset, self.item_extent, self.delegate.child_count())
+        wheel_selected_index(offset, self.item_extent, self.resolved_child_count())
     }
 
     fn report_selection_if_needed(&mut self, selected: Option<usize>) {
@@ -1182,9 +1225,15 @@ impl<T: Clone> WheelViewportConfig<T> {
             .projection
             .top_scroll_margin(layout.size, self.item_extent)
             - layout.sliver_constraints.scroll_offset;
+        // The clip predicate uses the delegate's estimate, not a position
+        // limit inferred from a missing row during layout.
+        let estimated_max = if self.delegate.child_count().is_none() {
+            f32::INFINITY
+        } else {
+            layout.max_scroll_extent
+        };
         !layout.children.is_empty()
-            && (first_y < 0.
-                || layout.size.height < first_y + layout.max_scroll_extent + self.item_extent)
+            && (first_y < 0. || layout.size.height < first_y + estimated_max + self.item_extent)
     }
 
     pub(crate) const fn hit_test_behavior(&self) -> crate::HitTestBehavior {
@@ -1211,6 +1260,7 @@ impl<T: Clone> WheelViewportConfig<T> {
             clip_behavior: self.clip_behavior,
             delegate: self.delegate.clone(),
             built_children: HashMap::new(),
+            detected_child_count: None,
             change_reporting_behavior: self.change_reporting_behavior,
             on_selected_item_changed: self.on_selected_item_changed.clone(),
             last_selected_index: None,
@@ -1222,6 +1272,7 @@ impl<T: Clone> WheelViewportConfig<T> {
         next.last_selected_index = viewport.last_selected_index;
         if same_wheel_builder(&self.delegate, &viewport.delegate) {
             next.built_children = std::mem::take(&mut viewport.built_children);
+            next.detected_child_count = viewport.detected_child_count;
         }
         *viewport = next;
     }

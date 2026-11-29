@@ -776,6 +776,34 @@ impl WidgetTree {
             controller.revision(),
             !is_scroll_view,
         );
+        let layout = if layout.max_scroll_extent != max_scroll_extent {
+            self.publish_scroll_extents(
+                Some(element_id),
+                &controller,
+                ViewportMetricsUpdate::with_axis(
+                    layout.max_scroll_extent + viewport_size.height,
+                    viewport_size.height,
+                    incular_config::Axis::Vertical,
+                    false,
+                    physics,
+                )
+                .with_fixed_item_extent(item_extent),
+            );
+            let viewport = self
+                .wheel_state_live_mut(id)
+                .viewport
+                .as_mut()
+                .expect("retained wheel");
+            viewport.layout_with_offset(
+                viewport_size,
+                |_, child_constraints| child_constraints.biggest(),
+                controller.offset(),
+                controller.revision(),
+                !is_scroll_view,
+            )
+        } else {
+            layout
+        };
         let desired = layout
             .children
             .iter()
