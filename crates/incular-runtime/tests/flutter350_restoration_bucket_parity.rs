@@ -286,3 +286,125 @@ fn disposing_a_child_scope_keeps_a_same_named_parent_value() {
         );
     }
 }
+
+#[test]
+fn an_unclaimed_scope_can_be_renamed_and_a_nested_scope_reparented_atomically() {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let (mut application, root, handle) = open(store.clone());
+    let source = root.child(key("child1"));
+    let destination = root.child(key("new-name"));
+    let nested_id = key("sub/child");
+    let entry = key("value");
+    let nested_value = key("explicit null");
+    let older = root.child(key("child10"));
+
+    root.set_json(&key("child1"), json!("old parent value"));
+    root.set_json(&key("new-name"), json!("new parent value"));
+    source.set_json(&entry, json!(22));
+    source
+        .child(nested_id.clone())
+        .set_json(&nested_value, Value::Null);
+    older.set_json(&entry, json!(99));
+    drop(handle.claim_scope(&source.child(key("empty"))).unwrap());
+    let lease = handle.claim_scope(&source).unwrap();
+    let before = handle.diagnostics().save_requests;
+    assert_eq!(handle.relocate_scope(&source, &source), Ok(0));
+    let same_parent = root.child(key("child1"));
+    assert_eq!(handle.relocate_scope(&source, &same_parent), Ok(0));
+    assert_eq!(source.path().last(), Some(&key("child1")));
+    assert_eq!(source.get_json(&entry), Some(json!(22)));
+    assert_eq!(handle.diagnostics().save_requests, before);
+    drop(lease);
+
+    assert_eq!(handle.relocate_scope(&source, &destination), Ok(2));
+    assert_eq!(handle.diagnostics().save_requests, before + 1);
+    assert_eq!(source.get_json(&entry), None);
+    assert_eq!(destination.get_json(&entry), Some(json!(22)));
+    assert_eq!(older.get_json(&entry), Some(json!(99)));
+    assert_eq!(
+        root.get_json(&key("child1")),
+        Some(json!("old parent value"))
+    );
+    assert_eq!(
+        root.get_json(&key("new-name")),
+        Some(json!("new parent value"))
+    );
+
+    let old_nested = destination.child(nested_id.clone());
+    let adopted = root.child(nested_id.clone());
+    assert_eq!(handle.relocate_scope(&old_nested, &adopted), Ok(1));
+    assert_eq!(handle.diagnostics().save_requests, before + 2);
+    assert_eq!(old_nested.get_json(&nested_value), None);
+    assert_eq!(adopted.get_json(&nested_value), Some(Value::Null));
+    application.shutdown();
+
+    let snapshot: Value = serde_json::from_slice(&store.bytes().unwrap()).unwrap();
+    let scopes = snapshot["claimed_scopes"].as_array().unwrap();
+    assert!(scopes.contains(&json!("application/new-name/empty")));
+    assert!(!scopes.contains(&json!("application/child1/empty")));
+
+    let (_application, root, _) = open(store);
+    assert_eq!(
+        root.child(key("new-name")).get_json(&entry),
+        Some(json!(22))
+    );
+    assert_eq!(
+        root.child(nested_id).get_json(&nested_value),
+        Some(Value::Null)
+    );
+}
+
+#[test]
+fn relocation_rejects_cycles_collisions_and_live_or_pending_claims_without_a_save() {
+    use incular_runtime::RestorationRelocationError as Error;
+
+    let (_application, root, handle) = open(Arc::new(InMemoryRestorationStore::new()));
+    let source = root.child(key("source"));
+    let destination = root.child(key("destination"));
+    let occupied = root.child(key("stored empty"));
+    let value = key("data");
+    source.set_json(&value, json!(12));
+    drop(handle.claim_scope(&occupied).unwrap());
+
+    let before = handle.diagnostics().save_requests;
+    assert_eq!(
+        handle.relocate_scope(&source, &source.child(key("below"))),
+        Err(Error::OverlappingScopes)
+    );
+    assert_eq!(
+        handle.relocate_scope(&source, &root),
+        Err(Error::IncompatibleRoots)
+    );
+    assert_eq!(
+        handle.relocate_scope(&source, &occupied),
+        Err(Error::OccupiedDestination)
+    );
+    assert_eq!(
+        handle.relocate_scope(&destination, &root.child(key("unused"))),
+        Err(Error::MissingSource)
+    );
+    assert_eq!(handle.diagnostics().save_requests, before);
+
+    let nested = source.child(key("live child"));
+    let live = handle.claim_scope(&nested).unwrap();
+    let before = handle.diagnostics().save_requests;
+    assert_eq!(
+        handle.relocate_scope(&source, &destination),
+        Err(Error::ActiveScope)
+    );
+    drop(live);
+    let live = handle.claim_scope(&source).unwrap();
+    let pending = handle.prepare_scope_handoff(&source).unwrap();
+    drop(live);
+    assert_eq!(
+        handle.relocate_scope(&source, &destination),
+        Err(Error::ActiveScope)
+    );
+    assert_eq!(handle.diagnostics().save_requests, before);
+    assert_eq!(source.get_json(&value), Some(json!(12)));
+    assert_eq!(destination.get_json(&value), None);
+
+    drop(pending);
+    assert_eq!(handle.relocate_scope(&source, &destination), Ok(1));
+    assert_eq!(destination.get_json(&value), Some(json!(12)));
+}

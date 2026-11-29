@@ -5197,3 +5197,7 @@ packages/flutter/test/services/raw_keyboard_test.dart	989	Allows inconsistent mo
 packages/flutter/test/services/raw_keyboard_test.dart	2687	data.equality	paired-match	upstream-raw-keyboard.md#exact-web-side-inference-and-remapping
 packages/flutter/test/services/raw_keyboard_test.dart	2939	data.equality	paired-match	upstream-raw-keyboard.md#exact-web-side-inference-and-remapping
 packages/flutter/test/services/restoration_bucket_test.dart	65	child bucket values	partial-match	upstream-restoration-scope-ownership.md#child-scope-values-and-removal
+packages/flutter/test/services/restoration_bucket_test.dart	357	rename is no-op if same id	paired-match	upstream-restoration-scope-ownership.md#moving-saved-scope-state
+packages/flutter/test/services/restoration_bucket_test.dart	372	rename to unused id	partial-match	upstream-restoration-scope-ownership.md#moving-saved-scope-state
+packages/flutter/test/services/restoration_bucket_test.dart	466	adopt is no-op if same parent	paired-match	upstream-restoration-scope-ownership.md#moving-saved-scope-state
+packages/flutter/test/services/restoration_bucket_test.dart	505	adopt child that already had a parent	partial-match	upstream-restoration-scope-ownership.md#moving-saved-scope-state

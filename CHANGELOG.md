@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- `RestorationHandle::relocate_scope` moves inactive saved state and its
+  nested scopes without overwriting an existing destination.
+
 - `RestorationScope::take_json` returns the removed value, distinguishing a
   stored JSON null from a missing key.
 

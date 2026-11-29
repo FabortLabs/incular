@@ -73,3 +73,19 @@ bucket metadata still goes away, and a replacement claim cannot erase
 the parent's value. The mounted fixtures verify explicit removal,
 claim disposal, handoff and restart. The pinned probe, both nearby
 originals and all eighteen focused native cases passed.
+
+## Moving saved scope state
+
+All four pinned Flutter originals passed. The same-ID rename (:357)
+and same-parent adopt (:466) match: moving to the same address, including
+an independently reconstructed address, leaves an active claim and its
+stored data intact without scheduling a save.
+
+The changed-ID rename (:372) and cross-parent adoption (:505) remain
+partial. Incular can relocate inactive saved state to an unused address
+in the same application or window root, in one save. The native tests
+check nested metadata and empty children, escaped keys, null, the old
+address, same-named parent values, and reopening the state from disk.
+Unlike Flutter, Incular does not retarget existing scope handles or
+move active claims. Rejected moves do not save or change stored data.
+Ten focused native bucket tests passed and the public facade compiled.

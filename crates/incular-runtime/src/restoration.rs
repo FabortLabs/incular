@@ -23,7 +23,9 @@ use incular_core::{RestorationBackend, RestorationKey, RestorationScope};
 use crate::{Signal, tasks};
 
 mod handoff;
+mod relocation;
 pub use handoff::{PendingRestorationScope, RestorationHandoffError};
+pub use relocation::RestorationRelocationError;
 
 /// The Incular-owned snapshot format. It is intentionally independent from
 /// the application's own restoration schema version.

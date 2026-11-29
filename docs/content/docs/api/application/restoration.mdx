@@ -97,6 +97,12 @@ Inside a build, `cx.restoration()` returns an optional handle; `handle.reset()`,
 
 [`ClaimedRestorationScope`](/docs/api/application/restoration) is an RAII lease; dropping releases the path.
 
+Use `handle.relocate_scope(&from, &to)` to move saved values and nested
+scopes to an unused address under the same application or window root.
+Release claims on the moved subtree before relocating it. Afterward, use
+the destination scope to read or write the moved values; existing handles
+are not retargeted. A rejected move leaves both addresses unchanged.
+
 [`RestorationStore`](/docs/api/application/restoration) trait (`load` / `save` / `remove`, optional `location`;
 [`RestorationStoreError`](/docs/api/application/restoration) carries diagnostics and must leave prior snapshots
 intact). [`RestorableWindowFactory`](/docs/api/application/restoration) is an in-memory factory for persisted
