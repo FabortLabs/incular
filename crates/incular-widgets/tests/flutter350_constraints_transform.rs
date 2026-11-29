@@ -128,7 +128,24 @@ fn width_transform_keeps_a_paragraph_single_line_even_in_a_narrow_parent() {
     let box_size = size(&tree, root);
     assert_eq!(box_size.width, 30.);
     assert!(size(&normal, plain).height >= 2. * box_size.height);
-    assert!(size(&tree, tree.children(root).unwrap()[0]).width > 30.);
+    let child = tree.children(root).unwrap()[0];
+    assert!(size(&tree, child).width > 30.);
+
+    // Exact direct intrinsic query from rendering/box_test.dart:563.
+    // Both queries run on the same retained child. Its real layout still
+    // sees the narrow parent outside and an unbounded width underneath.
+    let child_render = tree.render_id(child).unwrap();
+    let wrapper_render = tree.render_id(root).unwrap();
+    let constrained = tree.min_intrinsic_height(child_render, 30.).unwrap();
+    let flowed = tree.min_intrinsic_height(wrapper_render, 30.).unwrap();
+    assert!(flowed > 0. && constrained >= 2. * flowed);
+    assert_eq!(
+        Some(flowed),
+        tree.min_intrinsic_height(child_render, f32::INFINITY),
+    );
+    assert_eq!(tree.max_intrinsic_height(wrapper_render, 30.), Some(flowed));
+    assert_eq!(size(&tree, root), box_size);
+    assert_eq!(tree.render_needs_layout(child_render), Some(false));
 }
 
 struct Trace(Rc<Cell<usize>>);

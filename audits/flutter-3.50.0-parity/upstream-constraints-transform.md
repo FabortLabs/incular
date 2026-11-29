@@ -18,8 +18,8 @@ uses its diagnostic error callback and a double.maxFinite fixture.
 The same 100-letter, 30px flow case now wraps in a default paragraph
 and stays on one line under the max-width transform. The separate
 [engine comparison](upstream-long-word-wrap.md) verifies the
-unbreakable-word fallback. :563 remains partial because the Flutter
-original also calls the native intrinsic-measurement API. A direct
+unbreakable-word fallback. See the later direct [paragraph intrinsic check](#paragraph-intrinsic-flow)
+for the assertion in :563. A direct
 painter still runs at zero area; :584 is partial because the original
 uses an empty paragraph's draw call, not a custom painter.
 
@@ -62,3 +62,15 @@ All 18 focused constraints and overflow tests passed.
 The pinned ConstraintsTransformBox diagnostic at :1058 ran, but the
 native type erases its callback; it has no stable transform label.
 That diagnostic remains reference-only.
+
+## Paragraph intrinsic flow
+
+The native test now queries the minimum intrinsic height both on the
+actual 100-letter paragraph and on its retained constraints proxy, as
+pinned :563 does. With a 30 px limit the paragraph alone requires at
+least twice the proxy's height. The proxy reports the child's genuine
+unbounded single-line height, leaves the mounted geometry untouched, and
+does not dirty layout. The maximum-height query agrees on the single
+line. Pinned :563 and the neighboring zero-size paint control passed,
+as did all eleven targeted native tests. The latter original still has
+only partial coverage for its empty-paragraph paint assertion.
