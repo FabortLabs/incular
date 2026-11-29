@@ -1562,9 +1562,8 @@ impl WidgetTree {
         )
     }
     /// Where every mounted [`PlatformViewSurface`](crate::PlatformViewSurface)
-    /// is, in element order. The visible bounds clip the view's bounds to
-    /// each ancestor's, as hit testing does, so a view scrolled partly out
-    /// of a viewport reports the part inside it.
+    /// with nonempty layout is, in element order. The visible bounds clip the
+    /// view to its ancestors; a clipped view still has a valid layout size.
     #[must_use]
     pub fn platform_view_placements(&self) -> Vec<crate::PlatformViewPlacement> {
         self.tracked
@@ -1579,6 +1578,13 @@ impl WidgetTree {
                     return None;
                 };
                 let marker = data.downcast_ref::<crate::platform_view::PlatformViewMarker>()?;
+                // Creation waits for the box's local layout, not its
+                // transformed/visible screen area. A clipped view may have
+                // a real size before becoming visible.
+                let measured = self.element_layout_size(id)?;
+                if !(measured.width > 0. && measured.height > 0.) {
+                    return None;
+                }
                 let bounds = self.element_bounds(id)?;
                 let mut visible = Some(bounds);
                 let mut ancestor = element.parent;

@@ -209,3 +209,198 @@ fn swapping_controller_before_first_layout_reports_no_premature_size() {
     );
     assert_eq!(commands[1], place(&view, rect(0., 0., 800., 600.), true));
 }
+
+#[test]
+fn a_zero_size_view_waits_for_nonempty_layout_before_creating_on_the_host() {
+    use incular_config::Alignment;
+    use incular_widgets::Align;
+
+    let view = PlatformViewController::new("webview", vec![1, 2], TextDirection::Ltr);
+    let scene = |width, height| -> Widget {
+        Align::new(
+            Alignment::CENTER,
+            SizedBox::new()
+                .width(width)
+                .height(height)
+                .child(PlatformViewSurface::new(view.clone())),
+        )
+        .into()
+    };
+    let mut runtime = Runtime::new(scene(0., 0.)).unwrap();
+    let full = Constraints::tight(Size::new(800., 600.));
+    let root = runtime.tree().root().unwrap();
+    for (width, height) in [(0., 0.), (200., 0.), (0., 100.)] {
+        runtime.schedule_update(root, scene(width, height)).unwrap();
+        runtime.run_frame(full).unwrap();
+        assert!(
+            runtime.take_platform_view_commands().is_empty(),
+            "{width}×{height} must not create or place a platform view",
+        );
+    }
+
+    runtime.schedule_update(root, scene(200., 100.)).unwrap();
+    runtime.run_frame(full).unwrap();
+    assert_eq!(
+        runtime.take_platform_view_commands(),
+        [
+            PlatformViewCommand::Create {
+                id: view.id(),
+                view_type: "webview".to_owned(),
+                creation_params: vec![1, 2],
+                layout_direction: TextDirection::Ltr,
+            },
+            place(&view, rect(300., 250., 200., 100.), true),
+        ],
+    );
+    runtime.run_frame(full).unwrap();
+    assert!(runtime.take_platform_view_commands().is_empty());
+    runtime.schedule_update(root, scene(0., 100.)).unwrap();
+    runtime.run_frame(full).unwrap();
+    assert_eq!(
+        runtime.take_platform_view_commands(),
+        [place(&view, rect(300., 250., 200., 100.), false)],
+    );
+    runtime.schedule_update(root, scene(200., 100.)).unwrap();
+    runtime.run_frame(full).unwrap();
+    assert_eq!(
+        runtime.take_platform_view_commands(),
+        [place(&view, rect(300., 250., 200., 100.), true)],
+    );
+}
+
+fn touch(runtime: &mut Runtime, position: Offset, phase: PointerPhase) {
+    use incular_core::{InputEvent, PointerSampleMetadata};
+    let _ = runtime.handle_input(InputEvent::PointerWithMetadata {
+        pointer: 0,
+        device: 0,
+        kind: PointerDeviceKind::Touch,
+        buttons: u32::from(phase == PointerPhase::Down),
+        button: None,
+        sample: PointerSampleMetadata::default(),
+        phase,
+        position,
+    });
+}
+
+#[test]
+fn mounted_platform_hit_modes_forward_only_the_expected_touch_paths() {
+    use incular_widgets::{
+        HitTestBehavior, Listener, PlatformViewHitTestBehavior, Positioned, Stack,
+    };
+    use std::{cell::Cell, rc::Rc};
+
+    for (behavior, host_receives, sibling_receives) in [
+        (PlatformViewHitTestBehavior::Transparent, false, true),
+        (PlatformViewHitTestBehavior::Translucent, true, true),
+        (PlatformViewHitTestBehavior::Opaque, true, false),
+    ] {
+        let count = Rc::new(Cell::new(0));
+        let background = Listener::new(SizedBox::expand())
+            .behavior(HitTestBehavior::Opaque)
+            .on_pointer_down({
+                let count = count.clone();
+                move |_| count.set(count.get() + 1)
+            });
+        let view = PlatformViewController::new("webview", Vec::new(), TextDirection::Ltr);
+        let mut front = PlatformViewSurface::new(view.clone());
+        if behavior != PlatformViewHitTestBehavior::Opaque {
+            front = front.hit_test_behavior(behavior);
+        }
+        let front = Positioned::new(front)
+            .left(0.)
+            .top(0.)
+            .width(200.)
+            .height(100.);
+        let mut runtime =
+            Runtime::new(Stack::new([Widget::from(background), front.into()]).into()).unwrap();
+        runtime
+            .run_frame(Constraints::tight(Size::new(800., 600.)))
+            .unwrap();
+        let _ = runtime.take_platform_view_commands();
+        let point = Offset::new(50., 50.);
+        touch(&mut runtime, point, PointerPhase::Down);
+        let after_down = runtime.take_platform_view_commands();
+        assert_eq!(count.get(), u32::from(sibling_receives), "{behavior:?}");
+        if host_receives {
+            assert!(
+                matches!(after_down.as_slice(), [PlatformViewCommand::Pointer { id, event }]
+                    if *id == view.id() && event.phase == PointerPhase::Down && event.local_position == point
+                ),
+                "{behavior:?}: {after_down:?}"
+            );
+        } else {
+            assert!(after_down.is_empty(), "{behavior:?}: {after_down:?}");
+        }
+        touch(&mut runtime, point, PointerPhase::Up);
+        assert_eq!(
+            runtime.take_platform_view_commands().len(),
+            usize::from(host_receives)
+        );
+    }
+}
+
+#[test]
+fn mounted_platform_view_forwards_touch_in_its_local_coordinates() {
+    use incular_widgets::{Positioned, Stack};
+    let view = PlatformViewController::new("webview", Vec::new(), TextDirection::Ltr);
+    let front = Positioned::new(PlatformViewSurface::new(view.clone()))
+        .left(10.)
+        .top(10.)
+        .width(200.)
+        .height(100.);
+    let mut runtime = Runtime::new(Stack::new([Widget::from(front)]).into()).unwrap();
+    runtime
+        .run_frame(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    let _ = runtime.take_platform_view_commands();
+
+    for phase in [PointerPhase::Down, PointerPhase::Up] {
+        touch(&mut runtime, Offset::new(50., 50.), phase);
+    }
+    let commands = runtime.take_platform_view_commands();
+    let events: Vec<_> = commands
+        .iter()
+        .map(|command| match command {
+            PlatformViewCommand::Pointer { id, event } if *id == view.id() => {
+                (event.phase, event.local_position)
+            }
+            unexpected => panic!("unexpected event: {unexpected:?}"),
+        })
+        .collect();
+    let local = Offset::new(40., 40.);
+    assert_eq!(
+        events,
+        [(PointerPhase::Down, local), (PointerPhase::Up, local)]
+    );
+}
+
+#[test]
+fn a_laid_out_clipped_view_creates_but_a_disposed_unlaid_view_never_does() {
+    use incular_widgets::{Positioned, Stack};
+
+    let view = native_view();
+    let controller = view.clone();
+    let behind_clip = Positioned::new(PlatformViewSurface::new(controller))
+        .left(210.)
+        .top(5.)
+        .width(80.)
+        .height(40.);
+    let mut runtime = Runtime::new(Stack::new([Widget::from(behind_clip)]).into()).unwrap();
+    runtime.run_frame(constraints()).unwrap();
+    let commands = runtime.take_platform_view_commands();
+    assert!(matches!(
+        commands.as_slice(),
+        [
+            PlatformViewCommand::Create { id, .. },
+            PlatformViewCommand::Place { visible: false, bounds, .. },
+        ] if *id == view.id() && *bounds == rect(210., 5., 80., 40.)
+    ));
+
+    let view = native_view();
+    let mut runtime = mount_view(&view);
+    runtime.run_frame(Constraints::tight(Size::ZERO)).unwrap();
+    assert!(runtime.take_platform_view_commands().is_empty());
+    view.dispose();
+    runtime.run_frame(constraints()).unwrap();
+    assert!(runtime.take_platform_view_commands().is_empty());
+}

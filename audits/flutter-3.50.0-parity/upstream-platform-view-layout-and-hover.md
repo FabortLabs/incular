@@ -18,3 +18,23 @@ touch hover. The existing native lifecycle control also passes.
 These checks use the host command boundary, not a real Android,
 UIKit, or AppKit view. Accessibility-tree grafting, native
 compositing, and gesture-arena acceptance/rejection remain separate.
+
+## Empty layout defers creation; touch routing uses local coordinates
+
+Pinned `widgets/platform_view_test.dart:151,353,396,448,496` passed.
+The native baseline created and placed an embedded view at zero size.
+Runtime now waits for both local layout dimensions to be positive.
+A measured view clipped entirely out of the viewport still creates,
+but its placement is hidden. A view disposed before its first usable
+layout never reaches the host. Collapsing a created view hides it
+without a zero-size resize; restoring it uses the same view ID.
+The authored Flutter channel fixture confirms that creation does not
+run for either empty axis and happens only once after layout grows.
+
+The mounted runtime dispatch checks actual touch paths and host events:
+transparent forwards only to the underlying sibling, translucent
+forwards to both, and opaque forwards only to the platform view.
+The translated 200×100 slot receives down and up at local (40,40)
+for the original global (50,50) gesture. Fourteen focused native
+tests passed. These cases match the normalized host boundary; they
+do not certify native view drawing or gesture-arena arbitration.
