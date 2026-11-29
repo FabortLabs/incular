@@ -28,7 +28,7 @@
   const forward = (event) => {
     try {
       probe.key(event.key, event.code, event.type === "keydown",
-        event.shiftKey, event.altKey, event.metaKey);
+        event.shiftKey, event.ctrlKey, event.altKey, event.metaKey);
     } catch (error) {
       keyError = String(error);
     }
@@ -91,7 +91,30 @@
     }
     const longText = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. ";
     const close = (actual, expected) => Math.abs(actual - expected) < 0.002;
-    for (const [line, key, shiftKey, end] of [
+    const replayScroll = (platform, line, key, shiftKey, end, ctrlKey, verify) => {
+      const caret = end ? longText.length : 0;
+      probe = new EditorArrowProbe(platform, longText, true, 12, caret, true);
+      surface.focus();
+      keyError = null;
+      const [initial, maximum, viewport] = probe.scroll_metrics();
+      for (const type of ["keydown", "keyup"]) {
+        surface.dispatchEvent(new KeyboardEvent(type, { key, code: key, shiftKey, ctrlKey }));
+      }
+      const [offset] = probe.scroll_metrics();
+      const selection = probe.offsets();
+      const description = `${platform} :${line} ${key} → ${selection}, scroll ${offset}`;
+      observations.push(description);
+      const mismatch = verify({ caret, initial, maximum, viewport, offset, selection });
+      if (keyError || !close(viewport, 200) || !close(initial, end ? maximum : 0)
+        || maximum < 0.8 * viewport || mismatch
+        || probe.text() !== longText || !probe.focused() || document.activeElement !== surface) {
+        mismatches.push(`${description}, initial ${initial}, max ${maximum}, viewport ${viewport}`
+          + `: ${keyError ?? mismatch ?? "state mismatch"}`);
+      }
+      probe.free();
+    };
+
+    for (const [line, key, shift, end] of [
       [2227, "PageUp", false, true],
       [2256, "PageUp", true, true],
       [2283, "PageDown", false, false],
@@ -101,35 +124,54 @@
       [2399, "Home", false, true],
       [2427, "Home", true, true],
     ]) {
-      const initialCaret = end ? longText.length : 0;
-      probe = new EditorArrowProbe("macOS", longText, true, 12, initialCaret, true);
-      surface.focus();
-      keyError = null;
-      const [initialOffset, maximum, viewport] = probe.scroll_metrics();
-      for (const type of ["keydown", "keyup"]) {
-        surface.dispatchEvent(new KeyboardEvent(type, { key, code: key, shiftKey }));
+      replayScroll("macOS", line, key, shift, end, false, ({
+        caret, initial, maximum, viewport, offset, selection,
+      }) => {
+        const expected = line === 2256 ? `${longText.length}:232`
+          : line === 2314 ? "0:238" : shift
+            ? (end ? `${longText.length}:0` : `0:${longText.length}`)
+            : `${caret}:${caret}`;
+        const expectedOffset = key === "Home" ? 0 : key === "End" ? maximum
+          : initial + (key === "PageUp" ? -0.8 : 0.8) * viewport;
+        const matchesScroll = line === 2256 ? offset < initial
+          : line === 2314 ? offset > initial : close(offset, expectedOffset);
+        return selection === expected && matchesScroll ? null : `expected ${expected}, scroll ${expectedOffset}`;
+      });
+    }
+
+    for (const platform of ["linux", "windows"]) {
+      for (const [line, key, shift, end] of [
+        [2459, "PageUp", false, true],
+        [2482, "PageUp", true, true],
+        [2506, "PageDown", false, false],
+        [2529, "PageDown", true, false],
+        [2555, "End", false, false],
+        [2579, "End", true, false],
+        [2604, "Home", false, true],
+        [2628, "Home", true, true],
+      ]) {
+        replayScroll(platform, line, key, shift, end, false, ({ caret, initial, offset, selection }) => {
+          const [base, extent] = selection.split(":").map(Number);
+          const moves = (value, origin) => end ? value < origin : value > origin;
+          const expectedSelection = moves(extent, caret) && (shift ? base === caret : base === extent);
+          const expectedOffset = key.startsWith("Page") ? moves(offset, initial) : close(offset, initial);
+          return expectedSelection && expectedOffset ? null : "wrong movement, anchor, or scroll";
+        });
       }
-      const [offset] = probe.scroll_metrics();
-      const actual = probe.offsets();
-      const expectedSelection = line === 2256 ? `${longText.length}:232`
-        : line === 2314 ? "0:238" : shiftKey
-          ? (end ? `${longText.length}:0` : `0:${longText.length}`)
-          : `${initialCaret}:${initialCaret}`;
-      const expectedOffset = key === "Home" ? 0 : key === "End" ? maximum
-        : initialOffset + (key === "PageUp" ? -0.8 : 0.8) * viewport;
-      const matchesScroll = line === 2256 ? offset < initialOffset
-        : line === 2314 ? offset > initialOffset : close(offset, expectedOffset);
-      const description = `macOS :${line} ${key} → ${actual}, scroll ${offset}`;
-      observations.push(description);
-      if (keyError || !close(viewport, 200)
-        || !close(initialOffset, end ? maximum : 0)
-        || maximum < 0.8 * viewport
-        || !matchesScroll || actual !== expectedSelection
-        || probe.text() !== longText || !probe.focused() || document.activeElement !== surface) {
-        mismatches.push(`${description}, expected ${expectedSelection} at scroll ${expectedOffset}`
-          + `, initial ${initialOffset}, maximum ${maximum}, viewport ${viewport}: ${keyError ?? "state mismatch"}`);
-      }
-      probe.free();
+    }
+
+    for (const [line, key, shift, end] of [
+      [2653, "End", false, false],
+      [2685, "End", true, false],
+      [2720, "Home", false, true],
+      [2752, "Home", true, true],
+    ]) {
+      replayScroll("windows", line, key, shift, end, true, ({ caret, maximum, offset, selection }) => {
+        const target = end ? 0 : longText.length;
+        const expected = `${shift ? caret : target}:${target}`;
+        return selection === expected && close(offset, end ? 0 : maximum) ? null
+          : `expected selection ${expected} at the document scroll edge`;
+      });
     }
     output.textContent = [
       mismatches.length ? "FAIL" : "PASS", ...observations, ...mismatches,

@@ -82,7 +82,16 @@ impl EditorArrowProbe {
         }
     }
 
-    pub fn key(&mut self, key: &str, code: &str, down: bool, shift: bool, alt: bool, meta: bool) {
+    pub fn key(
+        &mut self,
+        key: &str,
+        code: &str,
+        down: bool,
+        shift: bool,
+        control: bool,
+        alt: bool,
+        meta: bool,
+    ) {
         assert_eq!(key, code);
         let (key, code) = match code {
             "ArrowUp" => (NamedKey::ArrowUp, Code::ArrowUp),
@@ -102,6 +111,9 @@ impl EditorArrowProbe {
         };
         if shift {
             event.modifiers |= Modifiers::SHIFT;
+        }
+        if control {
+            event.modifiers |= Modifiers::CONTROL;
         }
         if alt {
             event.modifiers |= Modifiers::ALT;

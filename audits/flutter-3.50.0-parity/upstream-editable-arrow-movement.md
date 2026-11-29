@@ -120,3 +120,24 @@ The mounted maximum offset is 208 px.
 
 All 46 focused Wasm browser observations passed, including the 38
 adjacent arrow and composition checks. No production code changed.
+
+## Browser paging and line edges on Linux and Windows
+
+All 20 platform expansions of the twelve pinned registrations at
+`widgets/editable_text_shortcuts_test.dart:2459,2482,2506,2529,2555,2579,2604,2628,2653,2685,2720,2752`
+passed in Chromium. On these maps, Page Up/Down move a collapsed caret
+or extend the original anchor with Shift, and the viewport moves in
+the same direction. The retained probe recorded the page endpoints
+at offsets 232 and 238 with scroll offsets 192 and 16 px.
+
+Plain Home/End reach the current visual line edge without scrolling
+the viewport; Shift preserves the base while extending the selection.
+Windows Control+Home/End instead reach and reveal the whole document
+edge. With Shift they cover 464→0 or 0→464, as the pinned tests require.
+
+Some pinned tests read the existing controller length before assigning
+the long fixture. Each focused Chromium batch also invokes preceding
+original :2227 to seed that same value, without counting it again or
+running the whole file. All 66 focused Incular Wasm observations
+passed, including adjacent macOS and composition coverage. No
+production code changed.
