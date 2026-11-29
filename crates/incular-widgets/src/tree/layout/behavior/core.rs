@@ -661,6 +661,7 @@ impl WidgetTree {
                 }
             }
             RenderKind::RepaintBoundary
+            | RenderKind::ConditionalRepaintBoundary { .. }
             | RenderKind::Gesture
             | RenderKind::SelectionArea
             | RenderKind::SelectionContainer

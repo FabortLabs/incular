@@ -333,7 +333,61 @@ fn paragraph_pointer_annotation(
     (top <= local.y && local.y < bottom).then_some(index)
 }
 
+pub(super) fn is_repaint_boundary(kind: &RenderKind) -> bool {
+    matches!(
+        kind,
+        RenderKind::RepaintBoundary | RenderKind::ConditionalRepaintBoundary { enabled: true }
+    )
+}
+
+pub(super) fn repaint_boundary_layer(node: &RenderNode) -> Option<incular_rendering::LayerId> {
+    let layers = &node.object.layers;
+    match node.object.kind() {
+        RenderKind::RepaintBoundary => Some(layers.root),
+        RenderKind::ConditionalRepaintBoundary { enabled: true } => {
+            layers.attachment.primary_layer()
+        }
+        _ => None,
+    }
+}
+
 impl WidgetTree {
+    /// Invalidates a composited layer without recording a new picture.
+    /// A render without an active repaint boundary instead dirties its
+    /// shared paint region, including any ordinary descendants.
+    pub fn mark_composited_layer_update(&mut self, element: ElementId) -> Result<(), TreeError> {
+        let render = self
+            .render_id(element)
+            .ok_or(TreeError::MissingElement(element))?;
+        let node = self.render_live(render, "composited render must remain live");
+        if repaint_boundary_layer(node).is_none() || node.dirty.contains(DirtyFlags::PAINT) {
+            self.mark_paint(element)?;
+            self.queue_proxy_repaint(render);
+        }
+        self.composited_layer_updates.insert(render);
+        Ok(())
+    }
+
+    /// Whether a composited-layer refresh is pending for a live render.
+    #[must_use]
+    pub fn render_needs_composited_layer_update(&self, render: RenderObjectId) -> Option<bool> {
+        self.renders.get(render.0)?;
+        Some(self.composited_layer_updates.contains(&render))
+    }
+
+    fn flush_composited_layer_updates(&mut self) {
+        let mut pending = std::mem::take(&mut self.composited_layer_updates);
+        for id in pending.drain() {
+            if let Some(node) = self.renders.get(id.0)
+                && !node.parked
+                && let Some(layer) = repaint_boundary_layer(node)
+            {
+                self.compositor.mark_layer_needs_composition(layer);
+            }
+        }
+        self.composited_layer_updates = pending;
+    }
+
     /// Paints a runtime scene and checks Flutter's invalid nested link
     /// diagnostic in debug builds. Independent sibling links still use the
     /// compositor's order-independent publication.
@@ -389,15 +443,14 @@ impl WidgetTree {
     ) -> Option<incular_rendering::LayerImageScene> {
         let render = self.render_id(boundary)?;
         let node = self.renders.get(render.0)?;
-        if !matches!(node.object.kind(), RenderKind::RepaintBoundary)
-            || node.parked
+        if node.parked
             || node.geometry.constraints.is_none()
             || node.dirty.contains(DirtyFlags::LAYOUT)
             || node.subtree_needs_paint
         {
             return None;
         }
-        let layer = node.object.layers.root;
+        let layer = repaint_boundary_layer(node)?;
         let bounds = Rect::from_origin_size(Offset::ZERO, node.size);
         self.compositor.record_offset_layer_for_image(layer, bounds, pixel_ratio)
     }
@@ -416,6 +469,7 @@ impl WidgetTree {
         #[cfg(debug_assertions)]
         self.finish_image_paint_diagnostics();
         let show_order = self.sync_transient_surface_partitions();
+        self.flush_composited_layer_updates();
         let scene = self.compositor.flatten();
         // Open popups paint above everything after their anchors, as
         // entries of Flutter's `Overlay` do. Only a scene with a popup has
@@ -470,7 +524,7 @@ impl WidgetTree {
     /// only once; deeper explicit RepaintBoundaries keep their own pictures.
     pub(super) fn queue_proxy_repaint(&mut self, mut id: RenderObjectId) {
         while let Some(node) = self.renders.get(id.0) {
-            if matches!(node.object.kind(), RenderKind::RepaintBoundary) {
+            if is_repaint_boundary(node.object.kind()) {
                 break;
             }
             let Some(parent) = node.parent else {
@@ -495,9 +549,7 @@ impl WidgetTree {
                 let Some(node) = self.renders.get_mut(id.0) else {
                     continue;
                 };
-                if node.parked
-                    || (id != region && matches!(node.object.kind(), RenderKind::RepaintBoundary))
-                {
+                if node.parked || (id != region && is_repaint_boundary(node.object.kind())) {
                     continue;
                 }
                 node.subtree_needs_paint = true;

@@ -1550,6 +1550,16 @@ impl WidgetTree {
         if layer_structure_changed || visibility_changed {
             self.sync_render_children(id);
         }
+        if super::painting::is_repaint_boundary(&old_kind)
+            != super::painting::is_repaint_boundary(&new_kind)
+        {
+            // Re-record the enclosing paint region as well as the content
+            // moving into or out of an independent composited layer.
+            if let Some(parent) = self.render_live(render, "boundary must stay live").parent {
+                self.queue_proxy_repaint(parent);
+            }
+            self.queue_proxy_repaint(render);
+        }
         if environment_topology_changed
             || (environment_value_changed && widget.has_implicit_keep_alive_scope())
         {

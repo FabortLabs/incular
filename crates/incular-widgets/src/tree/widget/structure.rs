@@ -248,9 +248,10 @@ impl std::fmt::Debug for WidgetKind {
                 .field("baseline", baseline)
                 .field("child", child)
                 .finish(),
-            Self::RepaintBoundary { child } => f
+            Self::RepaintBoundary { child, enabled } => f
                 .debug_struct("RepaintBoundary")
                 .field("child", child)
+                .field("enabled", &enabled.unwrap_or(true))
                 .finish(),
             Self::AnimationTicker {
                 controller,
@@ -1055,7 +1056,16 @@ impl PartialEq for WidgetKind {
             (Self::ProxyLayout { mode: a, child: b }, Self::ProxyLayout { mode: c, child: d }) => {
                 a == c && b == d
             }
-            (Self::RepaintBoundary { child: a }, Self::RepaintBoundary { child: b }) => a == b,
+            (
+                Self::RepaintBoundary {
+                    child: a,
+                    enabled: ae,
+                },
+                Self::RepaintBoundary {
+                    child: b,
+                    enabled: be,
+                },
+            ) => a == b && ae == be,
             (
                 Self::AnimationTicker {
                     controller: a,
@@ -2683,7 +2693,7 @@ impl WidgetKind {
                 Single,
                 WidgetChildren::Single(child),
             ),
-            WidgetKind::RepaintBoundary { child } => (
+            WidgetKind::RepaintBoundary { child, .. } => (
                 WidgetType::RepaintBoundary,
                 Layout,
                 Single,

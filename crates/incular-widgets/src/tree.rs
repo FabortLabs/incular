@@ -848,6 +848,9 @@ pub enum RenderKind {
         baseline: f32,
     },
     RepaintBoundary,
+    ConditionalRepaintBoundary {
+        enabled: bool,
+    },
     AnimationTicker {
         controller: AnimationController,
         auto_start: bool,
@@ -1853,6 +1856,7 @@ pub struct WidgetTree {
     /// only when the recorded picture differs from the one it retains.
     paint_scratch: DisplayList,
     proxy_repaint_regions: FastHashSet<RenderObjectId>,
+    composited_layer_updates: FastHashSet<RenderObjectId>,
     /// Visit list of `update_compositor`, kept so a frame does not allocate
     /// one entry per compositor-driven node.
     compositor_scratch: Vec<(

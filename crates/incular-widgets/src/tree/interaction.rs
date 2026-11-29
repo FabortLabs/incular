@@ -3540,12 +3540,8 @@ impl WidgetTree {
         if render.parked {
             return None;
         }
-        let layers = &render.object.layers;
-        if matches!(render.object.kind(), RenderKind::RepaintBoundary) {
-            Some(layers.root)
-        } else {
-            layers.attachment.primary_layer()
-        }
+        super::painting::repaint_boundary_layer(render)
+            .or_else(|| render.object.layers.attachment.primary_layer())
     }
 
     #[must_use]

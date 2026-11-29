@@ -1533,6 +1533,17 @@ impl LayerTree {
         self.replace_picture(id, picture, bounds);
         true
     }
+    /// Requests recomposition of a live layer without replacing its
+    /// attachment or altering its recorded pictures.
+    pub fn mark_layer_needs_composition(&mut self, id: LayerId) -> bool {
+        let Some(layer) = self.layers.get_mut(id.0) else {
+            return false;
+        };
+        layer.generation = next_generation(&mut self.next_generation);
+        self.scene_dirty = true;
+        true
+    }
+
     pub fn update_transform(&mut self, id: LayerId, transform: Transform) -> bool {
         let Some(layer) = self.layers.get_mut(id.0) else {
             return false;

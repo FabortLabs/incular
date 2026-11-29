@@ -69,6 +69,8 @@ widget_from_kind!(ColoredBox => Colored { color, is_anti_alias, child });
 pub struct RepaintBoundary {
     #[builder(setter(into))]
     child: Widget,
+    #[builder(default, setter(strip_option))]
+    enabled: Option<bool>,
 }
 
 impl RepaintBoundary {
@@ -77,11 +79,20 @@ impl RepaintBoundary {
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             child: child.into(),
+            enabled: None,
         }
+    }
+
+    /// Dynamically controls paint isolation without replacing this widget
+    /// or its child. Ordinary boundaries are always enabled.
+    #[must_use]
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = Some(enabled);
+        self
     }
 }
 
-widget_from_kind!(RepaintBoundary => RepaintBoundary { child });
+widget_from_kind!(RepaintBoundary => RepaintBoundary { child, enabled });
 
 /// Paints a custom painter or an explicit [`DisplayList`].
 ///

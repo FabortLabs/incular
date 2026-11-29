@@ -79,6 +79,18 @@ impl RenderObjectPayload {
 fn invalidation_for_change(old: &RenderKind, new: &RenderKind) -> Invalidation {
     use Invalidation as I;
 
+    if matches!(
+        (old, new),
+        (
+            RenderKind::RepaintBoundary | RenderKind::ConditionalRepaintBoundary { .. },
+            RenderKind::RepaintBoundary | RenderKind::ConditionalRepaintBoundary { .. },
+        )
+    ) {
+        // Isolation changes layer topology and the shared paint regions;
+        // neither the proxy's size nor the child's layout contract changes.
+        return I::NONE;
+    }
+
     if let (RenderKind::TextField(old), RenderKind::TextField(new)) = (old, new)
         && old.painters != new.painters
     {

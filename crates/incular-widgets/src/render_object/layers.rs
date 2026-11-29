@@ -129,7 +129,11 @@ impl LayerSpec {
             | WidgetKind::Scale { .. }
             | WidgetKind::Affine { .. }
             | WidgetKind::Rotation { .. }
-            | WidgetKind::FittedBox { .. } => AttachmentSpec::Transform,
+            | WidgetKind::FittedBox { .. }
+            | WidgetKind::RepaintBoundary {
+                enabled: Some(true),
+                ..
+            } => AttachmentSpec::Transform,
             WidgetKind::Opacity { .. } => AttachmentSpec::Opacity,
             WidgetKind::Blur { enabled: true, .. } => AttachmentSpec::Blur,
             WidgetKind::Morphology { enabled: true, .. } => AttachmentSpec::Morphology,
@@ -467,6 +471,14 @@ impl RenderLayers {
                 let clip =
                     compositor.create_clip_rect(Rect::from_origin_size(Offset::ZERO, Size::ZERO));
                 Self::create_clip_stage(compositor, root, picture, clip)
+            }
+            WidgetKind::RepaintBoundary {
+                enabled: Some(true),
+                ..
+            } => {
+                let layer = compositor.create_transform(CoreTransform::IDENTITY);
+                compositor.set_children(root, vec![layer]);
+                LayerAttachment::Transform { layer }
             }
             WidgetKind::PersistentHeader { .. } | WidgetKind::Translate { .. } => {
                 let layer = compositor.create_transform(CoreTransform::translation(Offset::ZERO));
@@ -1581,7 +1593,7 @@ fn needs_picture(widget: &WidgetKind) -> bool {
         WidgetKind::Box { .. }
             | WidgetKind::Shape { .. }
             | WidgetKind::CustomPaint { .. }
-            | WidgetKind::RepaintBoundary { .. }
+            | WidgetKind::RepaintBoundary { enabled: None, .. }
             | WidgetKind::Colored { .. }
             | WidgetKind::Banner { .. }
             | WidgetKind::Button(_)

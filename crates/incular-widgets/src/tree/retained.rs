@@ -96,6 +96,7 @@ impl WidgetTree {
             semantic_pasteable_editor: None,
             paint_scratch: DisplayList::new(),
             proxy_repaint_regions: FastHashSet::default(),
+            composited_layer_updates: FastHashSet::default(),
             compositor_scratch: Vec::new(),
             lifted_scene: None,
             static_selections: FastHashMap::default(),

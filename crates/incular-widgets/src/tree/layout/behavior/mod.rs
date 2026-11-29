@@ -36,6 +36,7 @@ impl LayoutFamily {
             | RenderKind::Fractional { .. }
             | RenderKind::Baseline { .. }
             | RenderKind::RepaintBoundary
+            | RenderKind::ConditionalRepaintBoundary { .. }
             | RenderKind::AnimationTicker { .. }
             | RenderKind::Gesture
             | RenderKind::SelectionArea

@@ -935,6 +935,7 @@ pub(crate) enum WidgetKind {
     },
     RepaintBoundary {
         child: Widget,
+        enabled: Option<bool>,
     },
     AnimationTicker {
         controller: AnimationController,

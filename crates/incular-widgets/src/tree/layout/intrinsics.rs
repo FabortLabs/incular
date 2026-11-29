@@ -27,6 +27,7 @@ pub(super) fn forwards_intrinsic_child(kind: &RenderKind) -> bool {
             | RenderKind::Gesture
             | RenderKind::Flexible { .. }
             | RenderKind::RepaintBoundary
+            | RenderKind::ConditionalRepaintBoundary { .. }
     )
 }
 

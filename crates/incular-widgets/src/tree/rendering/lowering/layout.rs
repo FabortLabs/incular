@@ -107,7 +107,10 @@ pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> Rend
         WidgetKind::Baseline { baseline, .. } => RenderKind::Baseline {
             baseline: *baseline,
         },
-        WidgetKind::RepaintBoundary { .. } => RenderKind::RepaintBoundary,
+        WidgetKind::RepaintBoundary { enabled, .. } => enabled
+            .map_or(RenderKind::RepaintBoundary, |enabled| {
+                RenderKind::ConditionalRepaintBoundary { enabled }
+            }),
         WidgetKind::AnimationTicker {
             controller,
             auto_start,

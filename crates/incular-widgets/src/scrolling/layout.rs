@@ -4799,7 +4799,7 @@ pub(super) fn widget_main_extent_hint(widget: &Widget, axis: Axis) -> Option<f32
         | WidgetKind::DragTarget { child, .. }
         | WidgetKind::IgnorePointer { child, .. }
         | WidgetKind::AbsorbPointer { child, .. }
-        | WidgetKind::RepaintBoundary { child }
+        | WidgetKind::RepaintBoundary { child, .. }
         | WidgetKind::AnimationTicker { child, .. }
         | WidgetKind::Opacity { child, .. }
         | WidgetKind::Blur { child, .. }

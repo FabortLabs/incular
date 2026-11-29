@@ -1062,7 +1062,10 @@ impl Widget {
     pub(crate) fn repaint_boundary(child: Self) -> Self {
         Self::from_node(WidgetNode {
             key: None,
-            kind: WidgetKind::RepaintBoundary { child },
+            kind: WidgetKind::RepaintBoundary {
+                child,
+                enabled: None,
+            },
             semantics: None,
         })
     }

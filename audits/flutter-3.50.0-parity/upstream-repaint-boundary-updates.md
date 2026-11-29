@@ -30,3 +30,22 @@ The native tests inspect the real published layer kinds and the
 passed. The fourth original, the assertion against a custom
 RenderBox replacing a repaint boundary's own layer, ran on Flutter
 only. The Rust inspection API does not let a painter replace that layer.
+
+## Changing paint isolation on a live render
+
+Pinned `rendering/proxy_box_test.dart:681,790,811,832` and
+`rendering/object_test.dart:497` passed by exact name. A conditional
+boundary exposes the same retained widget and child before, during, and
+after isolation. Activating it paints the surrounding region and child,
+then owns a real independent transform layer. Refreshing that layer
+recomposes without repainting either painter or changing the layer ID.
+Disabling it retires the layer and paints the same content into the
+enclosing region. No transition performs another layout, changes
+visual output, or adds a paint picture to the conditional wrapper.
+
+The focused Rust fixture checks the actual paint counts (1, 2, 2, 3),
+pending state, layer identity, and live layer retirement. It also queues
+paint before and after removal, queues a compositor refresh before
+removal, and queues both operations before removal. All orders settle
+without an exception, lost content, or an old live layer. Six focused
+tests passed, including unchanged static flow and layer-disposal controls.
