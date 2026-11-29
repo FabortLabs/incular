@@ -380,3 +380,244 @@ fn an_entry_marked_opaque_while_detached_unmounts_covered_nonretained_entries() 
     press(&mut runtime, Offset::new(75., 75.));
     assert_eq!(&*taps.borrow(), &["opaque top", "base"]);
 }
+
+#[test]
+fn an_opaque_entry_keeps_requested_state_but_excludes_its_taps_and_semantics() {
+    use incular_widgets::{Directionality, Positioned, Text, TextDirection};
+
+    let overlay = Overlay::new();
+    let taps = Rc::new(RefCell::new(Vec::new()));
+    let bottom: Widget = GestureDetector::new(Text::new("bottom"))
+        .on_tap({
+            let taps = taps.clone();
+            move || taps.borrow_mut().push("bottom")
+        })
+        .into();
+    let bottom = OverlayEntry::new(bottom.with_key("retained bottom"));
+    bottom.set_maintain_state(true);
+    overlay.insert(bottom.clone());
+    let mut runtime =
+        Runtime::new(Directionality::new(TextDirection::Ltr, overlay.host()).into()).unwrap();
+    frame(&mut runtime);
+    let bottom_key = Key::from("retained bottom");
+    let mounted_bottom = runtime.tree().element_with_key(&bottom_key).unwrap();
+    let semantic = |runtime: &Runtime, label| {
+        runtime
+            .tree()
+            .semantics()
+            .iter()
+            .any(|(_, node)| node.label.as_deref() == Some(label))
+    };
+    assert!(semantic(&runtime, "bottom"));
+
+    let top: Widget = GestureDetector::new(Text::new("top"))
+        .on_tap({
+            let taps = taps.clone();
+            move || taps.borrow_mut().push("top")
+        })
+        .into();
+    let top = OverlayEntry::new(
+        Positioned::new(top)
+            .left(100.)
+            .top(100.)
+            .width(100.)
+            .height(40.),
+    );
+    let press = |runtime: &mut Runtime, point| {
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let _ = runtime.handle_input(InputEvent::PointerWithId {
+                pointer: 1,
+                phase,
+                position: point,
+            });
+        }
+    };
+    press(&mut runtime, Offset::new(5., 5.));
+    assert_eq!(&*taps.borrow(), &["bottom"]);
+
+    top.set_opaque(true);
+    overlay.insert(top.clone());
+    frame(&mut runtime);
+    assert_eq!(
+        runtime.tree().element_with_key(&bottom_key),
+        Some(mounted_bottom)
+    );
+    assert!(!semantic(&runtime, "bottom"));
+    assert!(semantic(&runtime, "top"));
+    press(&mut runtime, Offset::new(5., 5.));
+    assert_eq!(&*taps.borrow(), &["bottom"]);
+    press(&mut runtime, Offset::new(105., 105.));
+    assert_eq!(&*taps.borrow(), &["bottom", "top"]);
+
+    overlay.remove(top.id()).unwrap();
+    frame(&mut runtime);
+    assert_eq!(
+        runtime.tree().element_with_key(&bottom_key),
+        Some(mounted_bottom)
+    );
+    assert!(semantic(&runtime, "bottom"));
+    press(&mut runtime, Offset::new(5., 5.));
+    assert_eq!(&*taps.borrow(), &["bottom", "top", "bottom"]);
+
+    // The original semantics case starts covered, without a warm cache.
+    overlay.insert(top);
+    let mut fresh =
+        Runtime::new(Directionality::new(TextDirection::Ltr, overlay.host()).into()).unwrap();
+    frame(&mut fresh);
+    assert!(fresh.tree().element_with_key(&bottom_key).is_some());
+    assert!(!semantic(&fresh, "bottom"));
+    assert!(semantic(&fresh, "top"));
+}
+
+#[test]
+fn a_hidden_layout_builder_uses_only_constraints_it_has_actually_seen() {
+    use incular_widgets::{
+        CustomSingleChildLayout, LayoutBuilder, SingleChildLayoutDelegate, SizedBox,
+    };
+    use std::cell::Cell;
+
+    struct Measure(Rc<Cell<usize>>);
+    impl SingleChildLayoutDelegate for Measure {
+        fn get_size(&self, constraints: Constraints) -> Size {
+            self.0.set(self.0.get() + 1);
+            constraints.biggest()
+        }
+        fn should_relayout(&self, _previous: &Self) -> bool {
+            true
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    struct Version(u32);
+    let overlay = Overlay::new();
+    let observations = Rc::new(RefCell::new(Vec::new()));
+    let measured = Rc::new(Cell::new(0));
+    let builder_key = Key::from("covered layout builder");
+    let make_builder = || {
+        let observations = observations.clone();
+        let measured = measured.clone();
+        Widget::from(LayoutBuilder::new(move |context, incoming| {
+            let value = context.depend_on::<Version>().unwrap().0;
+            observations.borrow_mut().push((value, incoming));
+            CustomSingleChildLayout::new(Measure(measured.clone()), SizedBox::square(10.)).into()
+        }))
+        .with_key(builder_key.clone())
+    };
+    let bottom = OverlayEntry::new(make_builder());
+    bottom.set_maintain_state(true);
+    overlay.insert(bottom);
+    let top = OverlayEntry::new(Widget::box_(Size::new(10., 10.), TOP));
+    top.set_opaque(true);
+    overlay.insert(top.clone());
+    let scene = |version| Widget::environment_scope(Version(version), overlay.host());
+    let mut runtime = Runtime::new(scene(1)).unwrap();
+    assert_eq!(frame(&mut runtime), [TOP]);
+    assert!(
+        observations.borrow().is_empty(),
+        "no builder before its first layout"
+    );
+    let builder = runtime.tree().element_with_key(&builder_key).unwrap();
+    runtime.schedule_update(builder, make_builder()).unwrap();
+    frame(&mut runtime);
+    assert!(
+        observations.borrow().is_empty(),
+        "an explicit dirty build is deferred until first layout"
+    );
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene(2)).unwrap();
+    frame(&mut runtime);
+    assert!(
+        observations.borrow().is_empty(),
+        "still no cached constraints to rebuild with"
+    );
+
+    overlay.remove(top.id()).unwrap();
+    frame(&mut runtime);
+    let (version, last_constraints) = observations.borrow()[0];
+    assert_eq!(version, 2);
+    let before = measured.get();
+    assert!(before > 0);
+    overlay.insert(top);
+    frame(&mut runtime);
+    assert_eq!(runtime.tree().element_with_key(&builder_key), Some(builder));
+    runtime.schedule_update(builder, make_builder()).unwrap();
+    assert_eq!(frame(&mut runtime), [TOP]);
+    assert_eq!(
+        &*observations.borrow(),
+        &[(2, last_constraints), (2, last_constraints)]
+    );
+    runtime.schedule_update(root, scene(3)).unwrap();
+    assert_eq!(frame(&mut runtime), [TOP]);
+    assert_eq!(
+        &*observations.borrow(),
+        &[
+            (2, last_constraints),
+            (2, last_constraints),
+            (3, last_constraints)
+        ]
+    );
+    assert_eq!(
+        measured.get(),
+        before,
+        "the hidden child's layout did not run"
+    );
+}
+
+#[test]
+fn toggling_or_inserting_an_opaque_entry_does_not_rebuild_retained_children() {
+    use std::cell::Cell;
+
+    for insert_after_mount in [false, true] {
+        let overlay = Overlay::new();
+        let calls = std::array::from_fn::<_, 3, _>(|_| Rc::new(Cell::new(0)));
+        let make = |which: usize, key, color| {
+            let count = calls[which].clone();
+            let child: Widget = Builder::new(move |_| {
+                count.set(count.get() + 1);
+                Widget::box_(Size::new(10., 10.), color).with_key(key)
+            })
+            .into();
+            let entry = OverlayEntry::new(child);
+            entry.set_maintain_state(true);
+            entry
+        };
+        let bottom = make(0, "build bottom", BASE);
+        let middle = make(1, "build middle", NEW1);
+        let top = make(2, "build top", TOP);
+        overlay.insert(bottom);
+        if !insert_after_mount {
+            overlay.insert(middle.clone());
+        }
+        let top_id = overlay.insert(top);
+        let mut runtime = Runtime::new(overlay.host()).unwrap();
+        assert_eq!(
+            frame(&mut runtime),
+            if insert_after_mount {
+                vec![BASE, TOP]
+            } else {
+                vec![BASE, NEW1, TOP]
+            }
+        );
+        assert_eq!(
+            calls.each_ref().map(|value| value.get()),
+            [1, u32::from(!insert_after_mount), 1]
+        );
+        let bottom_key = Key::from("build bottom");
+        let retained_bottom = runtime.tree().element_with_key(&bottom_key).unwrap();
+
+        middle.set_opaque(true);
+        if insert_after_mount {
+            overlay.insert_below(top_id, middle.clone()).unwrap();
+        }
+        assert_eq!(frame(&mut runtime), [NEW1, TOP]);
+        assert_eq!(calls.each_ref().map(|value| value.get()), [1, 1, 1]);
+        assert_eq!(
+            runtime.tree().element_with_key(&bottom_key),
+            Some(retained_bottom)
+        );
+
+        middle.set_opaque(false);
+        assert_eq!(frame(&mut runtime), [BASE, NEW1, TOP]);
+        assert_eq!(calls.each_ref().map(|value| value.get()), [1, 1, 1]);
+    }
+}

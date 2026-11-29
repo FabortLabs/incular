@@ -694,9 +694,14 @@ impl WidgetTree {
             RenderKind::Visibility {
                 visible,
                 maintain_size,
+                skip_hidden_measure,
                 ..
             } => {
                 if let Some(&child) = children.first() {
+                    if !visible && skip_hidden_measure {
+                        self.materialize_previously_laid_out_hidden_builders(child)?;
+                        return Ok((constraints.smallest(), ChildOffsets::One(Offset::ZERO)));
+                    }
                     // A proxy, like Flutter's `RenderOffstage` and `Visibility`.
                     self.layout_render(child, constraints)?;
                     let measured = self

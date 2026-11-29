@@ -355,6 +355,39 @@ impl WidgetTree {
         }
     }
 
+    /// A covered, retained overlay entry skips layout. Its previously
+    /// laid-out builders can still rebuild with their last constraints.
+    /// A previously unlaid-out builder cannot run until first shown.
+    fn materialize_previously_laid_out_hidden_builders(
+        &mut self,
+        root: RenderObjectId,
+    ) -> Result<(), TreeError> {
+        if !self.renders.get(root.0).is_some_and(|node| {
+            node.constraints.is_some() && node.dirty.contains(DirtyFlags::LAYOUT)
+        }) {
+            return Ok(());
+        }
+        let mut pending = vec![root];
+        while let Some(id) = pending.pop() {
+            let Some(node) = self.renders.get(id.0) else {
+                continue;
+            };
+            let Some(constraints) = node.constraints else {
+                continue;
+            };
+            if !node.dirty.contains(DirtyFlags::LAYOUT) {
+                continue;
+            }
+            if matches!(node.object.kind(), RenderKind::LayoutBuilder) {
+                self.materialize_layout_builder(id, constraints)?;
+            }
+            if let Some(node) = self.renders.get(id.0) {
+                pending.extend(node.children.iter().rev().copied());
+            }
+        }
+        Ok(())
+    }
+
     /// Marks local-state layout builders dirty before the normal retained
     /// layout cache runs.  Input callbacks can mutate a control's revision
     /// without replacing its parent widget description; this keeps that

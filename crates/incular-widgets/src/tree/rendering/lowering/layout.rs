@@ -344,6 +344,7 @@ pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> Rend
         } => RenderKind::Visibility {
             visible: *visible,
             maintain_size: hidden.layout == HiddenLayout::PreserveSpace,
+            skip_hidden_measure: hidden.layout == HiddenLayout::SkipMeasure,
             interactive: hidden.interactivity,
         },
         WidgetKind::AspectRatio { ratio, .. } => RenderKind::AspectRatio { ratio: *ratio },

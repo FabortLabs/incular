@@ -209,6 +209,28 @@ impl Visibility {
     }
 }
 
+impl Widget {
+    /// Retains the state of an obscured overlay entry without performing
+    /// its layout or contributing paint, hit testing, focus or semantics.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn overlay_entry_visibility(self, visible: bool) -> Self {
+        Self::from_kind(WidgetKind::Visibility {
+            visible,
+            reported_visible: None,
+            inherited_ticker: true,
+            hidden: crate::tree::HiddenVisibility {
+                layout: crate::tree::HiddenLayout::SkipMeasure,
+                animation: false,
+                semantics: false,
+                interactivity: false,
+            },
+            child: self,
+        })
+        .with_excluded_focus(!visible)
+    }
+}
+
 impl From<Visibility> for Widget {
     fn from(value: Visibility) -> Self {
         value.into_widget(true, false)

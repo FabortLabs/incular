@@ -87,7 +87,9 @@ host clips paint to its bounds with HardEdge. Use
 `overlay.host_with_clip(mode)` to change the clipping mode. An entry builder can find the nearest
 host with `Overlay::maybe_of(context)`. An entry marked opaque with
 `entry.set_opaque(true)` hides entries beneath it, even if its content
-draws only part of the host.
+draws only part of the host. Covered entries unmount by default.
+Use `entry.set_maintain_state(true)` to keep the entry and its child
+state mounted without laying it out or making it interactive.
 
 A manual `OverlayEntry` belongs to one `Overlay` at a time. Cloning an
 entry does not give it a new identity. Remove it before inserting it

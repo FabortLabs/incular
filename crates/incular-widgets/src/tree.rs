@@ -633,6 +633,7 @@ impl InvalidationCause {
 pub(crate) enum HiddenLayout {
     Offstage,
     PreserveSpace,
+    SkipMeasure,
 }
 
 /// Receives a child's laid-out size. Framework widgets use it the way
@@ -933,6 +934,7 @@ pub enum RenderKind {
     Visibility {
         visible: bool,
         maintain_size: bool,
+        skip_hidden_measure: bool,
         /// Flutter `maintainInteractivity`: a hidden child still receives
         /// pointer hits.
         interactive: bool,

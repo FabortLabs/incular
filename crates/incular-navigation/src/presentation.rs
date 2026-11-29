@@ -706,6 +706,7 @@ struct OverlayEntryIdentity {
     id: OverlayEntryId,
     owner: RefCell<Weak<OverlayStore>>,
     opaque: Cell<bool>,
+    maintain_state: Cell<bool>,
 }
 
 impl OverlayEntryIdentity {
@@ -714,6 +715,7 @@ impl OverlayEntryIdentity {
             id: OverlayEntryId::next(),
             owner: RefCell::default(),
             opaque: Cell::new(false),
+            maintain_state: Cell::new(false),
         })
     }
 
@@ -736,6 +738,13 @@ impl OverlayEntryIdentity {
         self.validate_owner(target)?;
         self.attach(target);
         Ok(())
+    }
+
+    fn notify_owner(&self) {
+        let owner = self.owner.borrow().upgrade();
+        if let Some(owner) = owner {
+            owner.changes.notify();
+        }
     }
 
     fn release(&self) {
@@ -815,10 +824,21 @@ impl OverlayEntry {
     /// before insertion; a change only notifies a live owning overlay.
     pub fn set_opaque(&self, opaque: bool) {
         if self.identity.opaque.replace(opaque) != opaque {
-            let owner = self.identity.owner.borrow().upgrade();
-            if let Some(owner) = owner {
-                owner.changes.notify();
-            }
+            self.identity.notify_owner();
+        }
+    }
+
+    /// Whether this entry stays mounted while covered by an opaque entry.
+    #[must_use]
+    pub fn maintains_state(&self) -> bool {
+        self.identity.maintain_state.get()
+    }
+
+    /// Keeps entry state mounted without laying out or displaying it while
+    /// covered. In a visible entry, changing retention does not change layout.
+    pub fn set_maintain_state(&self, maintain_state: bool) {
+        if self.identity.maintain_state.replace(maintain_state) != maintain_state {
+            self.identity.notify_owner();
         }
     }
 
@@ -927,30 +947,37 @@ impl Overlay {
                 .iter()
                 .rposition(OverlayEntry::is_opaque)
                 .unwrap_or_default();
-            let entries = visible.into_iter().skip(first).map(|entry| {
-                let id = entry.id();
-                let children = if let Some(barrier) = entry.barrier {
-                    let owner = overlay.clone();
-                    let mut veil = incular_widgets::ModalBarrier::new()
-                        .color(barrier.color)
-                        .dismissible(barrier.dismissible)
-                        .on_dismiss(move || {
-                            let _ = owner.remove(id);
-                        });
-                    if let Some(label) = barrier.label {
-                        veil = veil.semantics_label(label);
+            let entries = visible
+                .into_iter()
+                .enumerate()
+                .filter_map(|(index, entry)| {
+                    let shown = index >= first;
+                    if !shown && !entry.maintains_state() {
+                        return None;
                     }
-                    vec![Widget::from(veil), entry.child]
-                } else {
-                    vec![entry.child]
-                };
-                let entry: Widget = Stack::new(children)
-                    .alignment(Alignment::TOP_LEFT)
-                    .fit(StackFit::Expand)
-                    .clip_behavior(Clip::None)
-                    .into();
-                entry.with_key(id.0)
-            });
+                    let id = entry.id();
+                    let children = if let Some(barrier) = entry.barrier {
+                        let owner = overlay.clone();
+                        let mut veil = incular_widgets::ModalBarrier::new()
+                            .color(barrier.color)
+                            .dismissible(barrier.dismissible)
+                            .on_dismiss(move || {
+                                let _ = owner.remove(id);
+                            });
+                        if let Some(label) = barrier.label {
+                            veil = veil.semantics_label(label);
+                        }
+                        vec![Widget::from(veil), entry.child]
+                    } else {
+                        vec![entry.child]
+                    };
+                    let entry: Widget = Stack::new(children)
+                        .alignment(Alignment::TOP_LEFT)
+                        .fit(StackFit::Expand)
+                        .clip_behavior(Clip::None)
+                        .into();
+                    Some(entry.overlay_entry_visibility(shown).with_key(id.0))
+                });
             ClipRect::new(
                 Stack::new(entries)
                     .alignment(Alignment::TOP_LEFT)

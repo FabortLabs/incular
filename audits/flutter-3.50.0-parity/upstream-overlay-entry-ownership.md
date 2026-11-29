@@ -64,9 +64,7 @@ inside the 800×600 host paints between the default full-viewport
 rectangle clip and the restoration of the clip stack, even without
 layout overflow. Each mounted entry owns a local wrapper key so an
 entry child's own key is not overwritten. All three focused native
-host/order checks and both pinned originals passed. The host does not
-yet implement Flutter's opaque-entry layout skipping or disposed-host
-diagnostics.
+host/order checks and both pinned originals passed. The host does not implement Flutter's disposed-host diagnostics.
 
 ## Retained clip updates
 
@@ -88,3 +86,20 @@ tap outside a small opaque entry does not fall through to the removed
 base. Clearing opacity through a retained entry handle reveals the
 base and remounts it with a new element identity. All five mounted
 and four native ownership checks passed.
+
+## Covered entries that maintain state
+
+Pinned :1014, :1087, :1159 and :1256 pair. A bottom entry with
+`maintain_state` stays mounted when above it an entry becomes opaque
+or a new opaque entry is inserted. Retained child elements and their
+one-time builder counts are unchanged. Paint, taps, semantics, focus
+and ticks are suppressed for covered content. The tests dispatch
+real pointer input, verify labels with and without a warm layout,
+and reveal the original bottom element again.
+
+Covered entries skip layout rather than acting like ordinary Offstage.
+A never-laid-out LayoutBuilder has no constraints to rebuild with.
+Previously laid-out dirty builders can update using their last
+constraints without laying out the children. Two ordinary Visibility
+matrix controls and the targeted native overlay and LayoutBuilder
+checks passed. Neither hidden path replaces the existing child state.

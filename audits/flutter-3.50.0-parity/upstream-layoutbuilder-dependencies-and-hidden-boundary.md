@@ -11,11 +11,12 @@ not rebuild (:260), a whole-scope reader rebuilds once
 and MediaQuery still rebuilds once in the frame (:319).
 See `flutter350_layoutbuilder_dependencies`.
 
-The two layout-skipped-subtree originals (:906,:956) passed
-on Flutter: a previously laid-out hidden builder can rebuild
-using its last constraints; a never-laid-out hidden builder
-cannot. These are reference-only. We did not find a Rust
-equivalent to mounted opaque OverlayEntry with maintainState
-that also skips layout and supports the same explicit mark-
-needs-build. Visibility or IndexedStack would change the
-layout contract and would not be equivalent substitutes.
+The layout-skipped-subtree originals (:906 and :956) now pair,
+using a real opaque Overlay host with a lower maintained entry.
+An explicit retained LayoutBuilder update does not call its builder
+while its branch has never been laid out. Once shown and then covered,
+an explicit update rebuilds it with the previous actual constraints
+without measuring its child. An inherited update does the same.
+The test inspects the child measuring callback and actual hidden
+paint, not just its recorded Widget. Both pinned originals, eight
+native overlay cases and nine neighboring LayoutBuilder cases passed.

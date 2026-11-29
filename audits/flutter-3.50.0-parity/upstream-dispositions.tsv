@@ -479,8 +479,8 @@ packages/flutter/test/widgets/layout_builder_test.dart	41	LayoutBuilder does not
 packages/flutter/test/widgets/layout_builder_test.dart	260	LayoutBuilder and Inherited -- do not rebuild when not using inherited	paired-match	upstream-layoutbuilder-dependencies-and-hidden-boundary.md
 packages/flutter/test/widgets/layout_builder_test.dart	289	LayoutBuilder and Inherited -- do rebuild when using inherited	paired-match	upstream-layoutbuilder-dependencies-and-hidden-boundary.md
 packages/flutter/test/widgets/layout_builder_test.dart	319	LayoutBuilder rebuilds once in the same frame	paired-match	upstream-layoutbuilder-dependencies-and-hidden-boundary.md
-packages/flutter/test/widgets/layout_builder_test.dart	906	LayoutBuilder in a subtree that skips layout does not rebuild during the initial treewalk	reference-ran-incular-open	upstream-layoutbuilder-dependencies-and-hidden-boundary.md
-packages/flutter/test/widgets/layout_builder_test.dart	956	LayoutBuilder in a subtree that skips layout still rebuilds	reference-ran-incular-open	upstream-layoutbuilder-dependencies-and-hidden-boundary.md
+packages/flutter/test/widgets/layout_builder_test.dart	906	LayoutBuilder in a subtree that skips layout does not rebuild during the initial treewalk	paired-match	upstream-layoutbuilder-dependencies-and-hidden-boundary.md
+packages/flutter/test/widgets/layout_builder_test.dart	956	LayoutBuilder in a subtree that skips layout still rebuilds	paired-match	upstream-layoutbuilder-dependencies-and-hidden-boundary.md
 packages/flutter/test/widgets/layout_builder_test.dart	109	LayoutBuilder stateful child	paired-match	upstream-layoutbuilder-stateful-sizing.md
 packages/flutter/test/widgets/layout_builder_test.dart	216	LayoutBuilder stateful parent	paired-match	upstream-layoutbuilder-stateful-sizing.md
 packages/flutter/test/widgets/layout_builder_test.dart	352	LayoutBuilder does not dirty the render tree during the idle phase	reference-ran-incular-open	upstream-layoutbuilder-stateful-sizing.md
@@ -5213,3 +5213,7 @@ packages/flutter/test/widgets/overlay_test.dart	916	OverlayState.maybeOf() works
 packages/flutter/test/widgets/overlay_test.dart	1381	Overlay always applies clip	paired-match	upstream-overlay-entry-ownership.md#mounted-lookup-and-default-clip
 packages/flutter/test/widgets/overlay_test.dart	1330	Overlay can set and update clipBehavior	paired-match	upstream-overlay-entry-ownership.md#retained-clip-updates
 packages/flutter/test/widgets/overlay_test.dart	965	OverlayEntry.opaque can be changed when OverlayEntry is not part of an Overlay (yet)	paired-match	upstream-overlay-entry-ownership.md#opaque-entries-and-non-retained-content
+packages/flutter/test/widgets/overlay_test.dart	1014	OverlayEntries do not rebuild when opaqueness changes	paired-match	upstream-overlay-entry-ownership.md#covered-entries-that-maintain-state
+packages/flutter/test/widgets/overlay_test.dart	1087	OverlayEntries do not rebuild when opaque entry is added	paired-match	upstream-overlay-entry-ownership.md#covered-entries-that-maintain-state
+packages/flutter/test/widgets/overlay_test.dart	1159	entries below opaque entries are ignored for hit testing	paired-match	upstream-overlay-entry-ownership.md#covered-entries-that-maintain-state
+packages/flutter/test/widgets/overlay_test.dart	1256	Semantics of entries below opaque entries are ignored	paired-match	upstream-overlay-entry-ownership.md#covered-entries-that-maintain-state
