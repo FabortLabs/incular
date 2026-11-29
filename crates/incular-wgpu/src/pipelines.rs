@@ -39,7 +39,8 @@ pub(crate) struct GpuRRectInstance {
     pub(crate) rect: [f32; 4],
     pub(crate) affine: [f32; 4],
     pub(crate) translation: [f32; 4],
-    /// Target width/height, hard coverage (z), and device-space fill AA (w).
+    /// Target width/height, hard coverage (z), and device-space mode (w):
+    /// 1 for exact filled-rectangle coverage, 2 for a translated sweep sample.
     pub(crate) surface: [f32; 4],
     /// Radii in physical pixels, TL/TR/BR/BL.
     pub(crate) radii: [f32; 4],
@@ -50,7 +51,7 @@ pub(crate) struct GpuRRectInstance {
     /// x=kind (0 solid, 1 linear, 2 radial, 3 full sweep, 4 focal radial, 5 sweep sector),
     /// y=inside border width.
     pub(crate) options: [f32; 4],
-    /// x=tile mode; yzw=focal center/radius or y=sweep sector rotation.
+    /// x=tile mode; yzw=focal center/radius or yz=sweep inverse rotation basis.
     pub(crate) gradient_ext: [f32; 4],
 }
 #[repr(C)]
@@ -60,11 +61,12 @@ pub(crate) struct GpuPathInstance {
     pub(crate) affine: [f32; 4],
     /// Physical-space affine translation `[e, f]`.
     pub(crate) translation: [f32; 4],
+    /// Target width/height; w is the translated sweep sample scale, or zero.
     pub(crate) surface: [f32; 4],
     pub(crate) color: [f32; 4],
     pub(crate) gradient: [f32; 4],
     pub(crate) options: [f32; 4],
-    /// x=tile mode, yzw=focal center and radius.
+    /// x=tile mode; yzw=focal center/radius or yz=sweep inverse rotation basis.
     pub(crate) gradient_ext: [f32; 4],
 }
 #[repr(C)]

@@ -818,8 +818,8 @@ pub(crate) fn gradient_id(brush: &Brush) -> Option<GradientId> {
         Brush::SweepGradient(g) => Some(g.stops.id()),
     }
 }
-/// The shader's gradient kind and `gradient_ext` (tile mode, then the focal
-/// circle of a two-point conical radial gradient), with positions scaled.
+/// The shader's gradient kind and `gradient_ext`: tile mode plus the
+/// scaled focal circle (conical) or inverse rotation basis (bounded sweep).
 fn gradient_kind_and_ext(brush: &Brush, scale: f32) -> (f32, [f32; 4]) {
     match brush {
         Brush::Solid(_) => (0., [0.; 4]),
@@ -838,7 +838,8 @@ fn gradient_kind_and_ext(brush: &Brush, scale: f32) -> (f32, [f32; 4]) {
         }
         Brush::RadialGradient(g) => (2., [g.tile_mode.shader_code(), 0., 0., 0.]),
         Brush::SweepGradient(g) if g.end_angle.is_some() => {
-            (5., [g.tile_mode.shader_code(), g.rotation, 0., 0.])
+            let (sin, cos) = g.rotation.sin_cos();
+            (5., [g.tile_mode.shader_code(), cos, sin, 0.])
         }
         Brush::SweepGradient(g) => (3., [g.tile_mode.shader_code(), 0., 0., 0.]),
     }
@@ -897,7 +898,16 @@ pub(crate) fn path_instance(
     GpuPathInstance {
         affine,
         translation,
-        surface: [surface[0], surface[1], 0., 0.],
+        surface: [
+            surface[0],
+            surface[1],
+            0.,
+            if options[0] == 5. && placement.transform.is_translation() {
+                placement.scale
+            } else {
+                0.
+            },
+        ],
         color: incular_painting::working_rgba(color),
         gradient,
         options,
@@ -981,7 +991,14 @@ pub(crate) fn rrect_instance(
         ],
         affine,
         translation,
-        surface: [width, height, 0., 0.],
+        // Mode 2 uses exact fragment coordinates for a sweep's start ray
+        // when only placement translation (and device scale) is applied.
+        surface: [
+            width,
+            height,
+            0.,
+            if kind == 5. && transform.is_translation() { 2. } else { 0. },
+        ],
         radii: [
             rrect.radii.top_left * scale,
             rrect.radii.top_right * scale,

@@ -18,16 +18,37 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec2<f3
   );
   o.device_rect = vec3<f32>(origin, surface.w);
   return o; }
-fn lookup(t: f32) -> vec4<f32> { let p=textureSampleLevel(gradient_lut,gradient_sampler,vec2(clamp(t,0.,1.),.5),0.); return select(vec4(0.),vec4(p.rgb/max(p.a,.00001),p.a),p.a>0.); }
+fn lookup(t: f32) -> vec4<f32> {
+    // The table bakes samples at i / (width - 1); sample texel centers
+    // at those same parameter values instead of shifting the endpoints.
+    let width = f32(textureDimensions(gradient_lut, 0).x);
+    let u = (clamp(t, 0., 1.) * (width - 1.) + .5) / width;
+    let p = textureSampleLevel(gradient_lut, gradient_sampler, vec2(u, .5), 0.);
+    return select(vec4(0.), vec4(p.rgb / max(p.a, .00001), p.a), p.a > 0.);
+}
 fn tile(t: f32, mode: f32) -> f32 { if (mode == 1.) { return fract(t); } if (mode == 2.) { let p = fract(t * .5); return 1. - abs(p * 2. - 1.); } return clamp(t, 0., 1.); }
 fn conical(p: vec2<f32>, f: vec2<f32>, fr: f32, c: vec2<f32>, r: f32) -> vec2<f32> { let cd=c-f; let dr=r-fr; let pd=p-f; let a=dot(cd,cd)-dr*dr; let b=dot(pd,cd)+fr*dr; let cc=dot(pd,pd)-fr*fr; if (abs(a) <= 1.1920929e-7) { if (b == 0.) { return vec2(0.,0.); } let t=cc/(2.*b); return vec2(t, select(0.,1.,fr+t*dr>=0.)); } let disc=b*b-a*cc; if (disc < 0.) { return vec2(0.,0.); } let root=sqrt(disc); let hi=max((b+root)/a,(b-root)/a); let lo=min((b+root)/a,(b-root)/a); if (fr+hi*dr >= 0.) { return vec2(hi,1.); } if (fr+lo*dr >= 0.) { return vec2(lo,1.); } return vec2(0.,0.); }
-fn gradient_sample(p: vec2<f32>, kind: f32, g: vec4<f32>, ext: vec4<f32>) -> vec4<f32> { var t=0.; var valid=true; if(kind==1.) { let d=g.zw-g.xy; t=dot(p-g.xy,d)/max(dot(d,d),.0001); } else if(kind==2.) { t=length(p-g.xy)/max(g.z,.0001); } else if(kind==3.) { t=fract((atan2(p.y-g.y,p.x-g.x)-g.z)/6.2831853); } else if(kind==4.) { let r=conical(p,ext.yz,ext.w,g.xy,g.z); t=r.x; valid=r.y>0.; } else if(kind==5.) { let angle=fract((atan2(p.y-g.y,p.x-g.x)-ext.y)/6.2831853)*6.2831853; let span=g.w-g.z; if(span>0.) { t=(angle-g.z)/span; } else { t=select(-1.,2.,angle>=g.z); } } if(kind!=3.) { valid=valid && !(ext.x==3. && (t<0. || t>1.)); t=tile(t,ext.x); } return select(vec4(0.),lookup(t),valid); }
+// Rotate the sample into gradient space before atan2. Subtracting
+// two approximate angles can wrap points exactly on the start ray to the
+// opposite color. Normalize roundoff in the cross product at that ray.
+fn sweep_angle(p: vec2<f32>, basis: vec2<f32>) -> f32 {
+    let projected_x = dot(p, basis);
+    let y_product = p.y * basis.x;
+    let x_product = p.x * basis.y;
+    let projected_y = y_product - x_product;
+    let roundoff = (abs(y_product) + abs(x_product)) * 2.3841858e-7;
+    if (projected_x >= 0. && abs(projected_y) <= roundoff) {
+        return 0.;
+    }
+    return fract(atan2(projected_y, projected_x) / 6.2831853) * 6.2831853;
+}
+fn gradient_sample(p: vec2<f32>, kind: f32, g: vec4<f32>, ext: vec4<f32>) -> vec4<f32> { var t=0.; var valid=true; if(kind==1.) { let d=g.zw-g.xy; t=dot(p-g.xy,d)/max(dot(d,d),.0001); } else if(kind==2.) { t=length(p-g.xy)/max(g.z,.0001); } else if(kind==3.) { t=fract((atan2(p.y-g.y,p.x-g.x)-g.z)/6.2831853); } else if(kind==4.) { let r=conical(p,ext.yz,ext.w,g.xy,g.z); t=r.x; valid=r.y>0.; } else if(kind==5.) { let angle=sweep_angle(p - g.xy, ext.yz); let span=g.w-g.z; if(span>0.) { t=(angle-g.z)/span; } else { t=select(-1.,2.,angle>=g.z); } } if(kind!=3.) { valid=valid && !(ext.x==3. && (t<0. || t>1.)); t=tile(t,ext.x); } return select(vec4(0.),lookup(t),valid); }
 // Skia's analytic rect coverage along one axis: a one-pixel ramp at each
 // edge; an extent under one pixel is drawn one pixel wide at its centre with
 // coverage scaled by the extent.
 fn axis_coverage(c: f32, extent: f32, unit: f32) -> f32 { let lo=-c/unit; let hi=(extent-c)/unit; let w=hi-lo; if (w >= 1.) { return min(clamp(.5-lo,0.,1.),clamp(hi+.5,0.,1.)); } let m=(lo+hi)*.5; return w*min(clamp(1.-m,0.,1.),clamp(m+1.,0.,1.)); }
 fn draw_color(i: Out) -> vec4<f32> { let size=i.options.zw; let width=i.options.y; let unit=max(length(fwidth(i.local))*.70710678,1e-4); let box_cov=axis_coverage(i.local.x,size.x,unit)*axis_coverage(i.local.y,size.y,unit); var edge=box_cov; if(width>0.) { let inner_size=max(size-vec2(2.*width),vec2(0.)); let inner_box=axis_coverage(i.local.x-width,inner_size.x,unit)*axis_coverage(i.local.y-width,inner_size.y,unit); edge=max(box_cov-inner_box,0.); }
-  if (i.device_rect.z > 0.) {
+  if (i.device_rect.z == 1.) {
     // Only used by translated fill rectangles. Fixed-function rasterizer
     // precision can move the interpolated local coordinate at the edge.
     // Compare the actual device-pixel center with the flat physical bounds.
@@ -38,7 +59,13 @@ fn draw_color(i: Out) -> vec4<f32> { let size=i.options.zw; let width=i.options.
     edge = min(floor(coverage * 256. + 0.5), 255.) / 255.;
   }
   // Solid fills, the common case, never touch the gradient texture.
-  var color=i.a; if(i.options.x>0.) { color=gradient_sample(i.local,i.options.x,i.gradient,i.gradient_ext); }
+  var color=i.a;
+  if (i.options.x > 0.) {
+    // A translated sweep has no geometric rotation. Recover its sample
+    // position directly, so interpolation error cannot straddle a hard seam.
+    let sample = select(i.local, i.position.xy - i.device_rect.xy, i.device_rect.z == 2.);
+    color = gradient_sample(sample, i.options.x, i.gradient, i.gradient_ext);
+  }
   return vec4(color.rgb,color.a*select(edge,1.,i.hard>0.)); }
 
 @fragment fn fs_main(input: Out) -> @location(0) vec4<f32> { return draw_color(input); }
