@@ -143,6 +143,7 @@ pub(crate) use geometry::{
 };
 
 pub use layout::SliverOverlapHandle;
+pub(crate) use layout::overlap_layout_epoch;
 use layout::{
     BoxRenderSliver, EmptyRenderSliver, FillRemainingRenderSliver, FixedExtentRenderSliver,
     FloatingHeaderRenderSliver, GridRenderSliver, HeaderPresentation, HeaderRenderSliver,

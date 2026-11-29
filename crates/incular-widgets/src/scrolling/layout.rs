@@ -3358,6 +3358,14 @@ impl RenderSliver for NestedLayoutBuilderRenderSliver {
     }
 }
 
+thread_local! {
+    static OVERLAP_LAYOUT_EPOCH: Cell<u64> = const { Cell::new(0) };
+}
+
+pub(crate) fn overlap_layout_epoch() -> u64 {
+    OVERLAP_LAYOUT_EPOCH.with(Cell::get)
+}
+
 /// Shared overlap state between an outer absorber and an inner injector.
 #[derive(Clone)]
 pub struct SliverOverlapHandle {
@@ -3366,6 +3374,7 @@ pub struct SliverOverlapHandle {
 
 struct SliverOverlapState {
     extent: Cell<Option<f32>>,
+    revision: Cell<u64>,
     #[cfg(debug_assertions)]
     _allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
 }
@@ -3389,6 +3398,7 @@ impl SliverOverlapHandle {
         Self {
             state: Rc::new(SliverOverlapState {
                 extent: Cell::new(None),
+                revision: Cell::new(0),
                 #[cfg(debug_assertions)]
                 _allocation: allocation,
             }),
@@ -3401,7 +3411,15 @@ impl SliverOverlapHandle {
     }
 
     pub(super) fn set_extent(&self, extent: f32) {
-        self.state.extent.set(Some(extent.max(0.)));
+        let next = Some(extent.max(0.));
+        if self.state.extent.replace(next) != next {
+            let revision = OVERLAP_LAYOUT_EPOCH.with(|epoch| {
+                let next = epoch.get().checked_add(1).expect("overlap layout epoch exhausted");
+                epoch.set(next);
+                next
+            });
+            self.state.revision.set(revision);
+        }
     }
 }
 
@@ -3493,6 +3511,10 @@ pub(super) struct OverlapInjectorRenderSliver {
 }
 
 impl RenderSliver for OverlapInjectorRenderSliver {
+    fn revision(&self) -> u64 {
+        self.handle.state.revision.get()
+    }
+
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         let extent = self.handle.state.extent.get().expect(
             "SliverOverlapInjector has found no absorbed extent to inject. The SliverOverlapAbsorber must be laid out before its matching injector.",
@@ -3729,7 +3751,15 @@ impl SequenceRenderSliver {
                 // Convert Flutter's paint-space child position back into the
                 // sequence's content space so that transform produces the
                 // same result for normal, overlapping, and pinned slivers.
-                child.offset = sliver_paint_offset + child.offset - sliver_scroll_offset
+                // A pinned render sliver lays its child in its own paint
+                // coordinates. Applying the local scroll offset again loses
+                // the positive paint origin supplied by preceding overlap.
+                let local_scroll = if child.placement == SliverChildPlacement::Pinned {
+                    0.
+                } else {
+                    sliver_scroll_offset
+                };
+                child.offset = sliver_paint_offset + child.offset - local_scroll
                     + constraints.scroll_offset;
                 children.push(child);
             }

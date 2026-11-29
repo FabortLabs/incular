@@ -2492,3 +2492,88 @@ fn nested_primary_inheritance_keeps_explicit_and_opted_out_bodies_independent() 
         assert_eq!(scope.inner().is_some(), participates);
     }
 }
+
+#[test]
+fn idle_resize_updates_paint_and_hit_before_the_unchanged_body_rebuilds() {
+    use incular_widgets::{
+        CustomScrollView, GestureDetector, PinnedHeaderSliver, SliverFixedExtentList,
+        SliverOverlapAbsorber, SliverOverlapHandle, SliverOverlapInjector, SliverResizingHeader,
+    };
+    use std::{cell::{Cell, RefCell}, rc::Rc};
+
+    const BODY_VIEW: Key = Key::Value(29_000);
+    const INNER_HIT: Key = Key::Value(29_001);
+    const OUTER_HIT: Key = Key::Value(29_002);
+    let outer = ScrollController::new();
+    let inner = ScrollController::new().with_nested_scope_participation(true);
+    let extent = Rc::new(Cell::new(56_u64));
+    let origin = Rc::new(Cell::new(f32::NAN));
+    let sample = Rc::new(Cell::new((0., false)));
+    let hits = Rc::new(RefCell::new(Vec::new()));
+    let handle = SliverOverlapHandle::new();
+    let inner_header = RecordedHeader {
+        header: Box::new(PinnedHeaderSliver::new(
+            Widget::from(GestureDetector::new(Widget::box_(Size::new(800., 56.), Color::WHITE))
+                .on_tap({
+                    let hits = hits.clone();
+                    move || hits.borrow_mut().push("inner")
+                })).with_key(INNER_HIT),
+        )),
+        sample: sample.clone(),
+        origin: Some(origin.clone()),
+    };
+    let body = Widget::from(CustomScrollView::new([
+        Box::new(SliverOverlapInjector::with_handle(handle.clone())) as Box<dyn Sliver>,
+        Box::new(inner_header),
+        Box::new(SliverFixedExtentList::new(30, 50., |_| {
+            Widget::box_(Size::new(800., 50.), Color::WHITE)
+        })),
+    ]).controller(inner.clone())).with_key(BODY_VIEW);
+    let view = Widget::stateful_builder(extent.clone(), {
+        let (outer, extent, hits) = (outer.clone(), extent.clone(), hits.clone());
+        move |_| {
+            let height = extent.get() as f32;
+            let header = SliverOverlapAbsorber::new(SliverResizingHeader::new(
+                height,
+                height,
+                Widget::from(GestureDetector::new(Widget::box_(Size::new(800., height), Color::BLACK))
+                    .on_tap({
+                        let hits = hits.clone();
+                        move || hits.borrow_mut().push("outer")
+                    })).with_key(OUTER_HIT),
+            )).with_handle(handle.clone());
+            NestedScrollView::new([Box::new(header) as Box<dyn Sliver>], body.clone())
+                .controller(outer.clone())
+                .into()
+        }
+    });
+    let mut scene = BounceScene {
+        runtime: Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap(),
+        outer, inner, start: Instant::now(),
+    };
+    scene.frame(0);
+    scene.touch(10, PointerPhase::Down, 300.);
+    scene.touch(26, PointerPhase::Move, -100.);
+    scene.touch(526, PointerPhase::Up, -100.);
+    scene.frame(526);
+    assert_eq!(scene.inner.offset(), 400.);
+    let viewport = scene.runtime.tree().element_with_key(&BODY_VIEW).unwrap();
+    let attachment = scene.inner.attachment_id();
+
+    for (at, height, target) in [(600, 56, "inner"), (700, 80, "outer"), (800, 56, "inner")] {
+        extent.set(height);
+        scene.frame(at);
+        assert_eq!(scene.runtime.tree().element_with_key(&BODY_VIEW), Some(viewport));
+        assert_eq!(scene.inner.attachment_id(), attachment);
+        assert_eq!(scene.inner.offset(), 400.);
+        assert_eq!(sample.get(), (56., true));
+        assert_eq!(origin.get(), height as f32, "{target} at {height}");
+        assert_eq!(scene.bounds(&INNER_HIT).unwrap().origin.y, height as f32);
+        assert_eq!(scene.bounds(&OUTER_HIT).unwrap().size.height, height as f32);
+        assert!(!scene.inner.is_scrolling());
+        scene.touch(at + 8, PointerPhase::Down, 70.);
+        scene.touch(at + 16, PointerPhase::Up, 70.);
+        assert_eq!(hits.borrow().last().copied(), Some(target));
+    }
+    assert_eq!(*hits.borrow(), ["inner", "outer", "inner"]);
+}

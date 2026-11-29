@@ -370,7 +370,24 @@ impl WidgetTree {
             }
         }
         if let Some(root) = self.root.and_then(|id| self.render_id(id)) {
+            let mut overlap_epoch = crate::scrolling::overlap_layout_epoch();
             self.layout_render(root, constraints)?;
+            // An absorber publishes during layout. Its injector may be
+            // inside a retained body whose constraints did not change and
+            // whose cached layout therefore ran before seeing the producer.
+            // Refresh only on an actual publication, before paint and hits.
+            for _ in 0..4 {
+                let next = crate::scrolling::overlap_layout_epoch();
+                if next == overlap_epoch {
+                    break;
+                }
+                overlap_epoch = next;
+                self.refresh_sliver_ranges();
+                if !self.renders.get(root.0).is_some_and(|node| node.dirty.contains(DirtyFlags::LAYOUT)) {
+                    break;
+                }
+                self.layout_render(root, constraints)?;
+            }
         }
         self.resolve_transient_placements(constraints)?;
         // New descendants can request retention during their first build.
