@@ -2055,6 +2055,17 @@ impl WidgetTree {
         if !activity.is_current() {
             return;
         }
+        // A listener that requested a driven scroll during the gesture
+        // has already taken over by the time Flutter releases that drag.
+        // Transfer its bracket directly instead of reporting an idle
+        // interval and letting release physics replace the request.
+        if !cancelled
+            && !self.environment.reduced_motion
+            && let Some((request, completion)) = bracket.controller.take_tracked_animation()
+        {
+            self.start_driven_scroll(bracket.controller, request, completion);
+            return;
+        }
         let velocity = if cancelled {
             0.
         } else if let Some(velocity) = bracket.end_velocity.get() {
@@ -2404,7 +2415,7 @@ impl WidgetTree {
                 });
                 continue;
             }
-            let Some((mut request, mut completion)) = controller.take_tracked_animation() else {
+            let Some((request, completion)) = controller.take_tracked_animation() else {
                 continue;
             };
             if reduced_motion {
@@ -2413,38 +2424,47 @@ impl WidgetTree {
                 controller.jump_to(request.target);
                 continue;
             }
-            let mut from = controller.offset();
-            // A driven-to-driven switch still scrolls. Transfer the
-            // existing notification bracket before retiring its old driver.
-            let activity = controller.start_owned_activity(ActivityOrigin::Animation);
-            self.input.scroll_flings.retain(|driver| driver.controller != controller);
-            // A Start listener can replace this request while its position
-            // is beginning to scroll. Its replacement shares the current
-            // frame's clock rather than restarting it on the next frame.
-            if let Some((next, next_completion)) = controller.take_tracked_animation() {
-                from = controller.offset();
-                request = next;
-                completion = next_completion;
-            }
-            self.input.scroll_flings.push(ScrollFlingDriver {
-                _completion: completion,
-                simulation: FlingSimulation::curved(
-                    from,
-                    request.target,
-                    request.duration.as_secs_f32(),
-                    request.curve,
-                ),
-                overscroll: false,
-                ignores_child_pointers: true,
-                started: None,
-                simulated: from,
-                expected_offset: from,
-                expected_revision: controller.revision(),
-                elapsed: 0.,
-                controller,
-                activity,
-            });
+            self.start_driven_scroll(controller, request, completion);
         }
+    }
+
+    fn start_driven_scroll(
+        &mut self,
+        controller: ScrollController,
+        mut request: incular_scroll::ScrollAnimation,
+        mut completion: Option<incular_scroll::ScrollAnimationSignal>,
+    ) {
+        let mut from = controller.offset();
+        // A switch from a drag or another drive still scrolls. Transfer
+        // the existing notification bracket before retiring its old driver.
+        let activity = controller.start_owned_activity(ActivityOrigin::Animation);
+        self.input.scroll_flings.retain(|driver| driver.controller != controller);
+        // A Start listener can replace this request while its position
+        // is beginning to scroll. Its replacement shares the current
+        // frame's clock rather than restarting it on the next frame.
+        if let Some((next, next_completion)) = controller.take_tracked_animation() {
+            from = controller.offset();
+            request = next;
+            completion = next_completion;
+        }
+        self.input.scroll_flings.push(ScrollFlingDriver {
+            _completion: completion,
+            simulation: FlingSimulation::curved(
+                from,
+                request.target,
+                request.duration.as_secs_f32(),
+                request.curve,
+            ),
+            overscroll: false,
+            ignores_child_pointers: true,
+            started: None,
+            simulated: from,
+            expected_offset: from,
+            expected_revision: controller.revision(),
+            elapsed: 0.,
+            controller,
+            activity,
+        });
     }
 
     /// Fires the deadline-driven gesture callbacks of presses held without

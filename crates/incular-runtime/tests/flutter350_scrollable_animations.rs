@@ -106,8 +106,9 @@ fn contact(runtime: &mut Runtime, id: u64, phase: PointerPhase, y: f32, time: In
     ));
 }
 
-#[test]
-fn a_touch_hold_interrupts_an_animation_restarted_by_scroll_notifications() {
+type ScrollTrace = Rc<RefCell<Vec<(ScrollNotificationType, f32)>>>;
+
+fn reentrant_scroller() -> (Runtime, ScrollController, ScrollTrace, Instant) {
     let controller = ScrollController::new();
     let events = Rc::new(RefCell::new(Vec::new()));
     let scene =
@@ -124,7 +125,13 @@ fn a_touch_hold_interrupts_an_animation_restarted_by_scroll_notifications() {
                 }
             });
     let now = Instant::now();
-    let mut runtime = mount(scene, now, 3.);
+    let runtime = mount(scene, now, 3.);
+    (runtime, controller, events, now)
+}
+
+#[test]
+fn a_touch_hold_interrupts_an_animation_restarted_by_scroll_notifications() {
+    let (mut runtime, controller, events, now) = reentrant_scroller();
     let at = |ms| now + Duration::from_millis(ms);
     contact(&mut runtime, 1, PointerPhase::Down, 300., now);
     contact(&mut runtime, 1, PointerPhase::Move, 301., now);
@@ -242,4 +249,41 @@ fn replacing_a_running_drive_does_not_end_and_restart_its_scroll_bracket() {
     frame(&mut runtime, now + Duration::from_millis(1532));
     assert_eq!(controller.offset(), 300.);
     assert_eq!(events.borrow().last(), Some(&ScrollNotificationType::End));
+}
+
+#[test]
+fn reentrant_scroll_has_no_spurious_notification_brackets_around_touch_hold() {
+    use ScrollNotificationType::{End, Overscroll, Start, Update, UserScroll};
+
+    let (mut runtime, _, events, now) = reentrant_scroller();
+    let at = |ms| now + Duration::from_millis(ms);
+    let take = || std::mem::take(&mut *events.borrow_mut());
+
+    contact(&mut runtime, 1, PointerPhase::Down, 300., now);
+    contact(&mut runtime, 1, PointerPhase::Move, 301., now);
+    contact(&mut runtime, 1, PointerPhase::Up, 301., now);
+    frame(&mut runtime, now);
+    let initial = take();
+    frame(&mut runtime, at(500));
+    let midpoint = take();
+    contact(&mut runtime, 2, PointerPhase::Down, 300., at(500));
+    let hold = take();
+    contact(&mut runtime, 2, PointerPhase::Move, 330., at(500));
+    let moved = take();
+    contact(&mut runtime, 2, PointerPhase::Up, 330., at(500));
+    let release = take();
+    frame(&mut runtime, at(1000));
+    let final_frame = take();
+
+    assert_eq!(
+        [initial, midpoint, hold, moved, release, final_frame],
+        [
+            vec![(Start, 0.), (UserScroll, 0.), (Overscroll, 0.)],
+            vec![(Update, 50.)],
+            vec![(End, 50.), (UserScroll, 50.), (Start, 50.)],
+            vec![(UserScroll, 50.), (Update, 20.)],
+            vec![],
+            vec![],
+        ]
+    );
 }

@@ -31,6 +31,21 @@ bracket before the old driver retires. A replacement requested by a
 start listener inherits the same frame clock. A native control uses a
 different replacement target and observes one start and one end across
 multiple drives. The authored reference trace records the finer
-notification order through both touches; only the original offset and
-interruption assertions are credited here, not parity of that extra
-trace. Seventeen focused native tests passed.
+notification order through both touches, separately from the original
+offset and interruption assertions.
+
+### Notification order through release
+
+The authored Flutter and native traces now agree as well. The initial
+start, user direction, and overscroll are not followed by a fake idle
+interval. At 50 pixels, the hold ends the drive, reports idle, and
+opens the second touch's bracket. Its move reports the new direction
+and the update to 20 without an extra end or start on release or in
+the following frame.
+
+At release, an already requested drive takes over the active drag
+bracket before zero-velocity settling can close it. Normal release
+without a pending drive retains the existing physics path. The trace
+is additional evidence, not a separate original registration.
+Seventeen focused native animation, activity, and reentrancy tests
+passed.
