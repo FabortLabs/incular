@@ -688,3 +688,53 @@ fn line_deletion_respects_fully_shaped_emoji_clusters() {
         );
     }
 }
+
+#[test]
+fn physical_delete_shortcuts_use_the_actual_utf16_only_caret_inside_a_cluster() {
+    let family = "👨‍👩‍👦";
+    let text = family.repeat(3);
+    let remaining = family.repeat(2);
+    let bounds = Constraints::tight(Size::new(201., 200.));
+    for (key, platforms) in [
+        (DeleteKey::Backspace, NON_IOS),
+        (DeleteKey::Delete, NON_IOS),
+        (DeleteKey::WordBackspace, NON_IOS),
+        (DeleteKey::WordDelete, NON_IOS),
+        (DeleteKey::LineBackspace, ALL),
+        (DeleteKey::LineDelete, ALL),
+    ] {
+        for &platform in platforms {
+            let controller = TextEditingController::with_text(text.clone());
+            controller.set_flutter_caret_utf16(1, TextAffinity::Upstream);
+            let editor = EditableText::new(controller.clone())
+                .text_direction(TextDirection::Ltr)
+                .style(TextStyle::new().font_size(10.))
+                .cursor_width(0.)
+                .multiline(true)
+                .autofocus(true);
+            let mut runtime = Runtime::new(editor.into()).unwrap();
+            runtime.set_text_shortcut_platform(platform);
+            runtime.run_frame(bounds).unwrap();
+            let focus = runtime.focused_element().unwrap();
+            assert_eq!(controller.flutter_selection().base_offset, 1);
+            assert_eq!(controller.flutter_selection().extent_offset, 1);
+            for event in key.events(platform) {
+                let _ = runtime.handle_input(event);
+            }
+            runtime.run_frame(bounds).unwrap();
+            assert_eq!(runtime.focused_element(), Some(focus));
+            let expected = if matches!(key, DeleteKey::LineDelete) {
+                ""
+            } else {
+                remaining.as_str()
+            };
+            assert_eq!(controller.text(), expected, "{key:?} on {platform:?}");
+            let caret = controller.flutter_selection();
+            assert_eq!(
+                (caret.base_offset, caret.extent_offset, caret.affinity),
+                (0, 0, TextAffinity::Downstream)
+            );
+            assert!(controller.interior_flutter_caret().is_none());
+        }
+    }
+}

@@ -128,7 +128,12 @@ fn deletion_range(
         // A forward edit includes the unit at the caret; a backward edit
         // includes the unit at the previous byte, if any. TextBoundaryKind
         // maps an interior UTF-8 byte to its scalar before finding the unit.
-        let position = if forward {
+        let position = if let Some(scalar) = interior {
+            // A Flutter caret between surrogate halves is projected to
+            // one edge for UTF-8 geometry. Both deletion directions still
+            // have to act on the grapheme containing the actual caret.
+            scalar.start as isize
+        } else if forward {
             caret as isize
         } else {
             caret as isize - 1

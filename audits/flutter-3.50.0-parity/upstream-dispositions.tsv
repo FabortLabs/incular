@@ -5299,3 +5299,9 @@ packages/flutter/test/widgets/navigator_test.dart	222	Navigator.of fails gracefu
 packages/flutter/test/widgets/navigator_test.dart	475	Navigator.of rootNavigator finds root Navigator	paired-match	upstream-navigator-route-results.md#nearest-and-root-context-lookup
 packages/flutter/test/widgets/navigator_test.dart	259	Navigator can set clip behavior	paired-match	upstream-navigator-route-results.md#navigator-overlay-clip-policy
 packages/flutter/test/widgets/navigator_test.dart	289	Navigator can set clip behavior	paired-match	upstream-navigator-route-results.md#navigator-overlay-clip-policy
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	203	backspace inside of a cluster	paired-match	upstream-editable-plain-deletion.md#caret-inside-a-surrogate-pair
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	320	delete inside of a cluster	paired-match	upstream-editable-plain-deletion.md#caret-inside-a-surrogate-pair
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	493	inside of a cluster	paired-match	upstream-editable-plain-deletion.md#caret-inside-a-surrogate-pair
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	608	inside of a cluster	paired-match	upstream-editable-plain-deletion.md#caret-inside-a-surrogate-pair
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	759	inside of a cluster	paired-match	upstream-editable-plain-deletion.md#caret-inside-a-surrogate-pair
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	911	inside of a cluster	paired-match	upstream-editable-plain-deletion.md#caret-inside-a-surrogate-pair
