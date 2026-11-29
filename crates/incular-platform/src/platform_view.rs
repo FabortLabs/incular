@@ -67,20 +67,42 @@ pub struct PlatformViewPointerEvent {
     pub buttons: u32,
 }
 
-/// Events reported by a host that embeds native platform views.
+/// The host operation that failed during an embedded-view focus change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlatformViewFocusOperation {
+    ClearFocus,
+    SetTextInputClient,
+}
+
+/// An embedded-view focus failure with its framework context preserved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlatformViewFocusError {
+    pub id: PlatformViewId,
+    pub operation: PlatformViewFocusOperation,
+    pub context: &'static str,
+    pub error: crate::PlatformOperationError,
+}
+
+/// Events reported by a host that embeds native platform views.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlatformViewHostEvent {
     /// The host finished creating this previously requested view.
     Created(PlatformViewId),
     /// The native view took input focus (`flutter/platform_views.viewFocused`).
     Focused(PlatformViewId),
+    /// A host replied with an error to ClearFocus or SetTextInputClient.
+    FocusFailed {
+        id: PlatformViewId,
+        operation: PlatformViewFocusOperation,
+        error: crate::PlatformOperationError,
+    },
 }
 
 impl PlatformViewHostEvent {
     #[must_use]
-    pub const fn id(self) -> PlatformViewId {
+    pub const fn id(&self) -> PlatformViewId {
         match self {
-            Self::Created(id) | Self::Focused(id) => id,
+            Self::Created(id) | Self::Focused(id) | Self::FocusFailed { id, .. } => *id,
         }
     }
 }

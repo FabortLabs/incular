@@ -182,8 +182,8 @@ pub use operation::{
     PlatformOperationResult,
 };
 pub use platform_view::{
-    PlatformViewCommand, PlatformViewCompositing, PlatformViewHostEvent, PlatformViewId,
-    PlatformViewPointerEvent,
+    PlatformViewCommand, PlatformViewCompositing, PlatformViewFocusError,
+    PlatformViewFocusOperation, PlatformViewHostEvent, PlatformViewId, PlatformViewPointerEvent,
     next_platform_view_id,
 };
 pub use pointer::{

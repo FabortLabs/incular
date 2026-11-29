@@ -33,7 +33,7 @@ use incular_core::{
 use incular_platform::{
     BackGestureEvent, Clipboard, ClipboardCapabilities, ClipboardError, ClipboardWriteReport,
     DataTransfer, ExternalDragEvent, ExternalDragResponse, HoverDeviceChange, HoverDeviceEvent,
-    KeyboardInputSource, MemoryClipboard, PlatformEvent, PlatformLifecycle, PlatformViewCommand, PlatformViewHostEvent, PlatformViewId,
+    KeyboardInputSource, MemoryClipboard, PlatformEvent, PlatformLifecycle, PlatformViewCommand, PlatformViewFocusError, PlatformViewHostEvent, PlatformViewId,
     SystemUiOverlayStyle, TextInputAction, TextInputClientId, TextInputCommand,
     TextInputConfiguration, TextInputState, TextInputType, TransferReadRequest, UndoDirection,
     UndoManagerCommand, WindowId, WindowMetrics, WindowOperation, WindowOptions,
@@ -427,6 +427,7 @@ pub struct Runtime {
     /// Mounted (or recently mounted) platform views and their last placement.
     pub(crate) platform_views: std::collections::BTreeMap<PlatformViewId, PlatformViewRecord>,
     pub(crate) platform_view_commands: VecDeque<PlatformViewCommand>,
+    platform_view_focus_error_observers: Vec<Rc<dyn Fn(&PlatformViewFocusError)>>,
     text_input_client: Option<MountedTextInputConnection>,
     last_text_input_client: Option<MountedTextInputConnection>,
     next_text_input_client: u64,
@@ -744,6 +745,7 @@ impl Runtime {
             reported_undo_state: None,
             platform_views: std::collections::BTreeMap::new(),
             platform_view_commands: VecDeque::new(),
+            platform_view_focus_error_observers: Vec::new(),
             text_input_client: None,
             last_text_input_client: None,
             next_text_input_client: 1,
@@ -1504,6 +1506,15 @@ impl Runtime {
         observer: impl Fn(&incular_widgets::TextEditingCallbackError) + 'static,
     ) {
         self.editing_error_observers.push(Rc::new(observer));
+    }
+
+    /// Observes failures from a native embedded view's focus or text-client
+    /// operation. The application receives the view ID and host error.
+    pub fn observe_platform_view_focus_error(
+        &mut self,
+        observer: impl Fn(&PlatformViewFocusError) + 'static,
+    ) {
+        self.platform_view_focus_error_observers.push(Rc::new(observer));
     }
 
     /// Observes clipboard failures from editor commands and shortcuts.
@@ -6707,6 +6718,19 @@ impl Runtime {
                 {
                     node.request_focus();
                     self.request_frame();
+                }
+            }
+            PlatformViewHostEvent::FocusFailed { id, operation, error } => {
+                let Some(context) = record.controller.focus_error_context(operation, error.kind())
+                else {
+                    return;
+                };
+                if self.platform_view_focus_error_observers.is_empty() {
+                    tracing::error!(?id, ?operation, %error, "{context}");
+                }
+                let report = PlatformViewFocusError { id, operation, context, error };
+                for observer in &self.platform_view_focus_error_observers {
+                    observer(&report);
                 }
             }
         }

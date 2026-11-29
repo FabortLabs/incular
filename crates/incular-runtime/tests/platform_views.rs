@@ -1893,3 +1893,172 @@ fn keyed_android_view_keeps_its_id_when_rebuilt_in_the_same_location() {
         id
     );
 }
+
+#[test]
+fn android_focus_failures_report_the_operation_and_missing_plugins_are_ignored() {
+    use incular_platform::{
+        PlatformOperationError, PlatformOperationErrorKind, PlatformViewFocusError,
+        PlatformViewFocusOperation, PlatformViewHostEvent,
+    };
+    use incular_widgets::AndroidView;
+    use std::{cell::RefCell, rc::Rc};
+
+    let mut runtime = Runtime::new(
+        AndroidView::new("webview")
+            .layout_direction(TextDirection::Ltr)
+            .into(),
+    )
+    .unwrap();
+    let reports = Rc::new(RefCell::new(Vec::<PlatformViewFocusError>::new()));
+    runtime.observe_platform_view_focus_error({
+        let reports = reports.clone();
+        move |report| reports.borrow_mut().push(report.clone())
+    });
+    runtime.run_frame(desktop_constraints()).unwrap();
+    let id = host_creation(&runtime.take_platform_view_commands()).0;
+    send_view_event(&mut runtime, PlatformViewHostEvent::Created(id));
+    let focus = runtime.tree().platform_view_placements()[0]
+        .focus_node
+        .clone()
+        .unwrap();
+
+    focus.request_focus();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert!(focus.has_primary_focus());
+    assert_eq!(
+        runtime.take_platform_view_commands(),
+        [PlatformViewCommand::SetTextInputClient { id }]
+    );
+    let operation = PlatformViewFocusOperation::SetTextInputClient;
+    let error = PlatformOperationError::with_context(
+        PlatformOperationErrorKind::NativeFailure,
+        "setPlatformViewClient failed",
+    );
+    send_view_event(
+        &mut runtime,
+        PlatformViewHostEvent::FocusFailed {
+            id,
+            operation,
+            error: error.clone(),
+        },
+    );
+    assert_eq!(
+        reports.borrow().as_slice(),
+        [PlatformViewFocusError {
+            id,
+            operation,
+            error,
+            context: "while setting the platform view client",
+        }]
+    );
+
+    focus.unfocus();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert!(!focus.has_primary_focus());
+    assert_eq!(
+        runtime.take_platform_view_commands(),
+        [PlatformViewCommand::ClearFocus { id }]
+    );
+    let operation = PlatformViewFocusOperation::ClearFocus;
+    let error = PlatformOperationError::with_context(
+        PlatformOperationErrorKind::NativeFailure,
+        "clearFocus failed",
+    );
+    send_view_event(
+        &mut runtime,
+        PlatformViewHostEvent::FocusFailed {
+            id,
+            operation,
+            error: error.clone(),
+        },
+    );
+    assert_eq!(reports.borrow().len(), 2);
+    assert_eq!(
+        reports.borrow()[1],
+        PlatformViewFocusError {
+            id,
+            operation,
+            error,
+            context: "while clearing the platform view focus",
+        }
+    );
+
+    for operation in [
+        PlatformViewFocusOperation::ClearFocus,
+        PlatformViewFocusOperation::SetTextInputClient,
+    ] {
+        send_view_event(
+            &mut runtime,
+            PlatformViewHostEvent::FocusFailed {
+                id,
+                operation,
+                error: PlatformOperationError::unsupported(),
+            },
+        );
+    }
+    assert_eq!(reports.borrow().len(), 2);
+    assert!(runtime.take_platform_view_commands().is_empty());
+}
+
+#[test]
+fn platform_view_link_reports_a_failed_client_selection_in_link_context() {
+    use incular_platform::{
+        PlatformOperationError, PlatformOperationErrorKind, PlatformViewFocusError,
+        PlatformViewFocusOperation, PlatformViewHostEvent,
+    };
+    use incular_widgets::PlatformViewLink;
+    use std::{cell::RefCell, rc::Rc};
+
+    let link = PlatformViewLink::new(
+        "test",
+        |params| {
+            let controller = params.create_controller(Vec::new(), TextDirection::Ltr);
+            params.on_platform_view_created(params.id);
+            controller
+        },
+        |_, controller| PlatformViewSurface::new(controller).into(),
+    );
+    let mut runtime = Runtime::new(link.into()).unwrap();
+    let reports = Rc::new(RefCell::new(Vec::<PlatformViewFocusError>::new()));
+    runtime.observe_platform_view_focus_error({
+        let reports = reports.clone();
+        move |report| reports.borrow_mut().push(report.clone())
+    });
+    runtime.run_frame(desktop_constraints()).unwrap();
+    let id = host_creation(&runtime.take_platform_view_commands()).0;
+    let node = runtime.tree().platform_view_placements()[0]
+        .focus_node
+        .clone()
+        .unwrap();
+    assert!(!node.has_focus());
+    node.request_focus();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert!(node.has_primary_focus());
+    assert_eq!(
+        runtime.take_platform_view_commands(),
+        [PlatformViewCommand::SetTextInputClient { id }]
+    );
+
+    let operation = PlatformViewFocusOperation::SetTextInputClient;
+    let error = PlatformOperationError::with_context(
+        PlatformOperationErrorKind::NativeFailure,
+        "Channel failed",
+    );
+    send_view_event(
+        &mut runtime,
+        PlatformViewHostEvent::FocusFailed {
+            id,
+            operation,
+            error: error.clone(),
+        },
+    );
+    assert_eq!(
+        reports.borrow().as_slice(),
+        [PlatformViewFocusError {
+            id,
+            operation,
+            error,
+            context: "while handling framework focus changed on platform view",
+        }]
+    );
+}

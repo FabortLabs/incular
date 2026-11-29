@@ -24,7 +24,8 @@ use incular_gestures::{
     GestureRecognizerFactoryWithHandlers, PointerEvent, RawPointerEvent,
 };
 use incular_platform::{
-    PlatformViewCommand, PlatformViewId, PlatformViewPointerEvent, next_platform_view_id,
+    PlatformOperationErrorKind, PlatformViewCommand, PlatformViewFocusOperation, PlatformViewId,
+    PlatformViewPointerEvent, next_platform_view_id,
 };
 
 use crate::{
@@ -54,6 +55,7 @@ struct ControllerState {
     disposed: Cell<bool>,
     created: Cell<bool>,
     create_without_layout: Cell<bool>,
+    link_focus_protocol: Cell<bool>,
     on_created: RefCell<Option<PlatformViewCreatedCallback>>,
     commands: RefCell<VecDeque<PlatformViewCommand>>,
     gestures: RefCell<BTreeMap<u64, PlatformPointer>>,
@@ -116,6 +118,7 @@ impl PlatformViewController {
                 disposed: Cell::new(false),
                 created: Cell::new(false),
                 create_without_layout: Cell::new(false),
+                link_focus_protocol: Cell::new(false),
                 on_created: RefCell::new(None),
                 commands: RefCell::new(VecDeque::from([create])),
                 gestures: RefCell::new(BTreeMap::new()),
@@ -211,6 +214,28 @@ impl PlatformViewController {
         } else {
             self.clear_focus();
         }
+    }
+
+    #[doc(hidden)]
+    pub fn focus_error_context(
+        &self,
+        operation: PlatformViewFocusOperation,
+        kind: PlatformOperationErrorKind,
+    ) -> Option<&'static str> {
+        let link = self.state.link_focus_protocol.get();
+        if !link && kind == PlatformOperationErrorKind::Unsupported {
+            // AndroidView ignores the equivalent MissingPluginException.
+            return None;
+        }
+        Some(match operation {
+            PlatformViewFocusOperation::ClearFocus => "while clearing the platform view focus",
+            PlatformViewFocusOperation::SetTextInputClient if link => {
+                "while handling framework focus changed on platform view"
+            }
+            PlatformViewFocusOperation::SetTextInputClient => {
+                "while setting the platform view client"
+            }
+        })
     }
 
     /// Flutter `dispatchPointerEvent`: forwards a pointer event in the
@@ -984,6 +1009,7 @@ impl From<PlatformViewLink> for Widget {
                         id,
                         "PlatformViewLink controller must use its reserved ID"
                     );
+                    controller.state.link_focus_protocol.set(true);
                     *connection.controller.borrow_mut() = Rc::downgrade(&controller.state);
                     if connection.ready.get() {
                         controller.acknowledge_creation();

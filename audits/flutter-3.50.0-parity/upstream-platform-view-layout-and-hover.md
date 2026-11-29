@@ -224,3 +224,21 @@ The paired evidence covers the host request and lifecycle, not actual
 Android texture or hybrid compositing.
 
 Fifty focused native runtime, widget-controller and hit-path tests passed.
+
+## Focus failure reports preserve the host error and operation context
+
+Pinned `widgets/platform_view_test.dart:1331,1387,4170` all passed.
+After the actual framework focus transitions, the host receives
+ClearFocus or SetTextInputClient for the mounted view. A failing host
+response reports the same ID, operation and original error once, with
+AndroidView's distinct clear and set-client contexts or the link's
+framework-focus context. AndroidView ignores a missing implementation
+(the equivalent of Flutter's MissingPluginException). Fifty-two focused
+native view and existing text-input tests passed.
+
+Flutter originals `:1231,1274` also passed, but are not native pairs.
+Flutter defaults AndroidView to hard-edge clipping, does not introduce
+a layer merely by changing the clip mode at the same size, and only
+clips the old texture when it exceeds the new slot during a pending
+resize. Incular's current host placement API does not implement that
+asynchronous native texture composition.
