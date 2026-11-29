@@ -24,6 +24,8 @@ fn visible_paint_children(node: &RenderNode) -> &[RenderObjectId] {
         &[]
     } else if let Some(order) = node.flow_paint_order().or_else(|| node.inline_visible_children()) {
         order
+    } else if let Some(wheel) = node.wheel_state() {
+        &wheel.front_facing_children
     } else if let RenderKind::IndexedStack { index, .. } = node.object.kind() {
         index
             .and_then(|slot| node.children.get(slot))

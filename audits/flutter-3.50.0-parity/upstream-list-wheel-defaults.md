@@ -131,3 +131,19 @@ Both tests observe additional notifications during settlement.
 The slow case retains Flutter's plain spring tolerance rather
 than forcing an exact pixel after every possible frame cadence.
 Two new tests and 19 adjacent native wheel checks passed.
+
+## Back-facing rows do not paint or receive taps
+
+Pinned :1955 passed. With a 120 px wheel, 55 px rows, diameter ratio
+0.9 and squeeze 1.45, native keeps row 2 laid out but only runs
+painters and submits draw commands for rows 0 and 1. Real touch taps
+reach rows 0 and 1 and never row 2. A second native control tightens
+squeeze without unmounting row 1: its unprojected center remains inside
+the viewport, but it is neither drawn nor tappable while facing away.
+Restoring squeeze draws and enables the same retained row again.
+
+The retained paint walk, compositor layer list, and hit walk now use
+the same front-facing subset. It is recomputed without replacing the
+subset when the IDs are unchanged. This closes the backface case, not
+the separate projective geometry and magnifier/opacity parity gaps.
+Twenty-two focused native checks passed.

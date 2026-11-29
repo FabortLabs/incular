@@ -4023,6 +4023,21 @@ impl WidgetTree {
                         .then_some(node.object.layers.root)
                 })
                 .collect()
+        } else if let Some(wheel) = self
+            .render_live(render, "mounted wheel must remain live")
+            .wheel_state()
+        {
+            wheel
+                .front_facing_children
+                .iter()
+                .filter_map(|id| {
+                    // The structural pass may still hold the preceding
+                    // layout's subset until this wheel republishes it.
+                    let child = self.renders.get(id.0)?;
+                    (child.parent == Some(render) && child.participates_in_paint())
+                        .then_some(child.object.layers.root)
+                })
+                .collect()
         } else if let Some(slots) = paint_slots {
             slots
                 .into_iter()

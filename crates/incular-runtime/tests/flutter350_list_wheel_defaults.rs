@@ -411,3 +411,114 @@ fn a_wheel_can_layout_inside_a_zero_size_animated_container() {
     assert_eq!(tree.render_size(render), Some(Size::ZERO));
     assert_eq!(controller.controller().viewport_extent(), 0.);
 }
+
+#[test]
+fn wheel_lays_out_but_never_paints_or_taps_back_facing_rows() {
+    use incular_core::{PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase};
+    use incular_rendering::DisplayList;
+    use incular_widgets::{
+        Align, Alignment, CustomPaint, CustomPainter, GestureDetector, RawPointerEvent,
+    };
+    use std::{cell::RefCell, rc::Rc};
+
+    struct TracePaint(u8, Rc<RefCell<Vec<u8>>>);
+
+    impl CustomPainter for TracePaint {
+        fn paint(&self, _: Size) -> DisplayList {
+            self.1.borrow_mut().push(self.0);
+            DisplayList::default()
+        }
+
+        fn should_repaint(&self, _: &Self) -> bool {
+            true
+        }
+    }
+
+    let fixed = FixedExtentScrollController::default();
+    let paint_trace = Rc::new(RefCell::new(Vec::new()));
+    let taps = Rc::new(RefCell::new(Vec::new()));
+    let key = |index| Key::Value(98_000 + u64::from(index));
+    let scene = |squeeze| {
+        let rows = (0..100u8)
+            .map(|index| {
+                let tapped = taps.clone();
+                let child =
+                    ColoredBox::new(Color::rgba(index, 83, 217, 255), SizedBox::square(55.));
+                let paint =
+                    CustomPaint::from_painter(Size::ZERO, TracePaint(index, paint_trace.clone()))
+                        .child(child);
+                Widget::from(GestureDetector::new(paint).on_tap(move || {
+                    tapped.borrow_mut().push(index);
+                }))
+                .with_key(key(index))
+            })
+            .collect();
+        let mut wheel =
+            ListWheelScrollView::new(fixed.controller(), 55., WheelChildDelegate::children(rows));
+        wheel.viewport_mut().set_projection(WheelProjection {
+            diameter_ratio: 0.9,
+            squeeze,
+            ..WheelProjection::default()
+        });
+        Align::new(Alignment::CENTER, SizedBox::new().height(120.).child(wheel)).into()
+    };
+    let mut runtime = Runtime::new(scene(1.45)).unwrap();
+    let start = Instant::now();
+    let position = |runtime: &Runtime, index| {
+        let tree = runtime.tree();
+        let element = tree.element_with_key(&key(index)).unwrap();
+        let bounds = tree.element_bounds(element).unwrap();
+        bounds.origin + Offset::new(bounds.size.width / 2., bounds.size.height / 2.)
+    };
+    let tap = |runtime: &mut Runtime, index, at: u64| {
+        let point = position(runtime, index);
+        for (step, phase, buttons) in [
+            (0, PointerPhase::Down, PRIMARY_POINTER_BUTTON),
+            (1, PointerPhase::Up, 0),
+        ] {
+            let _ = runtime.handle_raw_pointer_event(RawPointerEvent::new(
+                1,
+                0,
+                PointerDeviceKind::Touch,
+                buttons,
+                point,
+                phase,
+                start + Duration::from_millis(at + step),
+            ));
+        }
+    };
+
+    assert_eq!(painted_wheel_rows(&mut runtime, start), [0, 1]);
+    assert_eq!(*paint_trace.borrow(), [0, 1]);
+    assert_eq!(position(&runtime, 2).y, 410.);
+    tap(&mut runtime, 0, 1);
+    assert_eq!(*taps.borrow(), [0]);
+    tap(&mut runtime, 1, 5);
+    assert_eq!(*taps.borrow(), [0, 1]);
+    tap(&mut runtime, 2, 9);
+    assert_eq!(*taps.borrow(), [0, 1]);
+
+    // A tighter squeeze keeps row 1 mounted and within the box's physical
+    // bounds, but rotates its face away. This tap must not reach it.
+    let root = runtime.tree().root().unwrap();
+    let row = runtime.tree().element_with_key(&key(1)).unwrap();
+    runtime.schedule_update(root, scene(0.75)).unwrap();
+    assert_eq!(
+        painted_wheel_rows(&mut runtime, start + Duration::from_millis(16)),
+        [0]
+    );
+    assert_eq!(runtime.tree().element_with_key(&key(1)), Some(row));
+    assert_eq!(position(&runtime, 1).y, 355.);
+    tap(&mut runtime, 1, 17);
+    assert_eq!(*taps.borrow(), [0, 1]);
+
+    // The same retained row re-enters the picture and gets its hit path back.
+    runtime.schedule_update(root, scene(1.45)).unwrap();
+    assert_eq!(
+        painted_wheel_rows(&mut runtime, start + Duration::from_millis(32)),
+        [0, 1]
+    );
+    assert_eq!(runtime.tree().element_with_key(&key(1)), Some(row));
+    tap(&mut runtime, 1, 33);
+    assert_eq!(*taps.borrow(), [0, 1, 1]);
+}

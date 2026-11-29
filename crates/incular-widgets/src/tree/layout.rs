@@ -814,7 +814,23 @@ impl WidgetTree {
         // live revision: callbacks during layout may have moved the
         // controller past it, and that newer work must stay pending.
         let consumed = layout.controller_revision;
-        self.wheel_state_live_mut(id).layout = Some(layout);
+        // Both painting and hit testing skip the cylinder's back side,
+        // but layout must keep those children available for the next frame.
+        let node = self.render_live(id, "wheel must remain live");
+        let front_facing_children = node
+            .children
+            .iter()
+            .zip(&layout.children)
+            .filter_map(|(&render, child)| child.faces_viewer().then_some(render));
+        let faces = &node.wheel_state().expect("retained wheel").front_facing_children;
+        let new_faces = (!front_facing_children.clone().eq(faces.iter().copied()))
+            .then(|| front_facing_children.collect());
+        let state = self.wheel_state_live_mut(id);
+        state.layout = Some(layout);
+        if let Some(faces) = new_faces {
+            state.front_facing_children = faces;
+            self.sync_render_children(element_id);
+        }
         if let Some(element) = self.elements.get_mut(element_id.0) {
             element.scrolling_state_mut().wheel_scroll_revision = consumed;
         }

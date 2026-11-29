@@ -5850,3 +5850,4 @@ packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	368	Flings with h
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	407	ListWheelScrollView childDelegate update test 2	paired-match	upstream-list-wheel-defaults.md#changing-child-ranges-during-input
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1591	fling velocities too low snaps back to the same item	paired-match	upstream-list-wheel-defaults.md#fixed-extent-fling-notifications
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1640	high fling velocities lands exactly on items	paired-match	upstream-list-wheel-defaults.md#fixed-extent-fling-notifications
+packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1955	ListWheelScrollView does not crash and does not allow taps on children that were laid out, but not painted	paired-match	upstream-list-wheel-defaults.md#back-facing-rows-do-not-paint-or-receive-taps

@@ -557,6 +557,16 @@ pub struct WheelChildLayout<T> {
     pub in_center: bool,
 }
 
+impl<T> WheelChildLayout<T> {
+    pub(crate) fn faces_viewer(&self) -> bool {
+        wheel_angle_faces_viewer(self.angle)
+    }
+}
+
+fn wheel_angle_faces_viewer(angle: f32) -> bool {
+    angle.abs() <= FRAC_PI_2
+}
+
 /// The result of a wheel layout pass.
 pub struct WheelLayout<T> {
     /// Viewport size used by the pass.
@@ -1090,7 +1100,7 @@ impl<T> ListWheelViewport<T> {
             let projected_rect =
                 projected_rect(transform, child_size, layout_offset.x, untransformed_y)
                     .unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, Size::ZERO));
-            let angle_visible = angle.is_finite() && angle.abs() <= FRAC_PI_2;
+            let angle_visible = wheel_angle_faces_viewer(angle);
             let clipped_to_viewport = match self.clip_behavior {
                 Clip::None => {
                     projected_rect.intersects(viewport_rect)

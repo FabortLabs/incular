@@ -303,6 +303,7 @@ pub(crate) struct RenderScrollState {
 pub(crate) struct RenderWheelState {
     pub(crate) viewport: Option<Box<ListWheelViewport<Widget>>>,
     pub(crate) layout: Option<WheelLayout<Widget>>,
+    pub(crate) front_facing_children: Vec<RenderObjectId>,
     pub(crate) selection: crate::advanced_scrolling::WheelSelectionReporter,
 }
 
@@ -410,6 +411,7 @@ impl RenderFeatureState {
             | RenderKind::ListWheelViewport { config } => Self::Wheel(Box::new(RenderWheelState {
                 viewport: Some(Box::new(config.instantiate())),
                 layout: None,
+                front_facing_children: Vec::new(),
                 selection: Default::default(),
             })),
             RenderKind::TwoDimensionalScrollView { config }
