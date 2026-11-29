@@ -71,6 +71,8 @@ fn main() {
 `remove()` drops the entry, `signal()` exposes the underlying
 [`Signal`](/docs/api/state/signal) (always write through `set`/`update` so
 persistence fires) — all exercised in the runnable program above.
+After `Restorable::remove()`, existing clones remain editable but no longer
+read or write the saved entry.
 
 `TextEditingController::restored(scope, key)` and
 `Form::register_with_restoration(controller, scope, key)` bind editors and

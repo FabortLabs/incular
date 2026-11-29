@@ -538,6 +538,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- A removed `Restorable<T>` stays unregistered when any clone is edited.
+  Old clones cannot overwrite or remove a newly registered value.
+
 - `WidgetsApp` maps unmodified Escape to the typed `DismissIntent` by
   default. An open tooltip still gets the first Escape without moving focus.
 

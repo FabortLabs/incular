@@ -157,3 +157,14 @@ fn bounded_friction_respects_tolerance_near_8192() {
     }
 }
 ```
+
+## C18 restored unregister behavior
+
+The pinned `restoration_slice_test.dart` probe and the native public
+regression now agree. Removing a Restorable unregisters its persisted
+value for all clones; the live signal remains editable without
+recreating the saved key. A later Restorable may explicitly register the
+same key, and an old clone can neither overwrite nor remove that new
+value. The focused runtime regression and seventeen restoration
+controls passed. This is authored behavioral evidence, not a new
+upstream registration.

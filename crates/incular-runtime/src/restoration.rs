@@ -1261,8 +1261,8 @@ pub type RestorableStringN = Restorable<Option<String>>;
 #[derive(Clone)]
 pub struct Restorable<T> {
     signal: Signal<T>,
-    write: Rc<dyn Fn(&T)>,
-    remove: Rc<dyn Fn()>,
+    // None unregisters persistence. All clones share the same registration.
+    persist: Rc<dyn Fn(Option<&T>)>,
 }
 
 impl<T> Restorable<T>
@@ -1274,10 +1274,14 @@ where
         write: impl Fn(&T) + 'static,
         remove: impl Fn() + 'static,
     ) -> Self {
+        let registered = std::cell::Cell::new(true);
         Self {
             signal: Signal::new(initial),
-            write: Rc::new(write),
-            remove: Rc::new(remove),
+            persist: Rc::new(move |value| match value {
+                Some(value) if registered.get() => write(value),
+                None if registered.replace(false) => remove(),
+                _ => {}
+            }),
         }
     }
 
@@ -1321,7 +1325,7 @@ where
         if !self.signal.set(value.clone()) {
             return false;
         }
-        (self.write)(&value);
+        (self.persist)(Some(&value));
         true
     }
 
@@ -1331,9 +1335,10 @@ where
         let _ = self.set(value);
     }
 
-    /// Stops restoring this value and removes its current persisted entry.
+    /// Unregisters persistence for every clone and removes the stored
+    /// entry once. Later edits still update the live signal locally.
     pub fn remove(&self) {
-        (self.remove)();
+        (self.persist)(None);
     }
 
     /// Exposes the reactive read primitive. Write through `Restorable::set`

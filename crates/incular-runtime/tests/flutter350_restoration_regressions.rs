@@ -28,13 +28,21 @@ fn removed_restorable_does_not_reappear_on_later_edit() {
     let scope = RestorationScope::root(Rc::new(MemoryBackend::default()));
     let key = RestorationKey::new("draft").unwrap();
     let draft = Restorable::from_scope(scope.clone(), key.clone(), String::from("default"));
+    let editor = draft.clone();
 
     assert!(draft.set("before".into()));
     assert_eq!(scope.get_json(&key), Some(json!("before")));
     draft.remove();
     assert_eq!(scope.get_json(&key), None);
 
-    assert!(draft.set("after".into()));
+    assert!(editor.set("after".into()));
     assert_eq!(draft.get(), "after");
     assert_eq!(scope.get_json(&key), None);
+
+    let replacement = Restorable::from_scope(scope.clone(), key.clone(), "new".to_owned());
+    assert!(replacement.set("new persisted value".to_owned()));
+    editor.update(|draft| draft.push('!'));
+    editor.remove();
+    assert_eq!(draft.get(), "after!");
+    assert_eq!(scope.get_json(&key), Some(json!("new persisted value")));
 }
