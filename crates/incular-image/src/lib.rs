@@ -9,6 +9,7 @@ mod bundled_cache;
 mod file_worker;
 mod info;
 mod listener;
+mod network_image;
 mod playback;
 mod resize;
 mod stream;
@@ -30,6 +31,10 @@ pub use webp_animation::AnimatedWebpDecoder;
 pub use listener::{
     ImageChunkListener, ImageErrorListener, ImageListener, ImageStreamListener,
     ImageStreamSubscription,
+};
+pub use network_image::{
+    MAX_NETWORK_IMAGE_ENCODED_BYTES, NetworkImageHttpClient, NetworkImageRequest,
+    NetworkImageResponse,
 };
 pub use playback::{
     DecodedImageFrame, ImageDecodeCompletion, ImageFrameCodec, ImageFrameDemand, ImagePlayback,
@@ -174,6 +179,7 @@ pub enum ImageSource {
     Memory,
     FileSystem(PathBuf),
     Asset(String),
+    Network(String),
     Generated,
 }
 
@@ -543,6 +549,14 @@ pub enum ImageError {
     /// distinct from invalid image data and may succeed after a writer fills it.
     #[error("{path} is empty and cannot be loaded as an image.")]
     EmptyFile { path: PathBuf },
+    #[error("HTTP request failed, statusCode: {status}, {uri}")]
+    NetworkStatus { status: u16, uri: String },
+    #[error("NetworkImage is an empty file: {uri}")]
+    EmptyNetworkImage { uri: String },
+    #[error("network image response exceeds its {limit}-byte encoded body limit")]
+    NetworkBodyTooLarge { limit: u64 },
+    #[error("could not reserve {bytes} bytes for the network image response")]
+    NetworkBodyAllocation { bytes: u64 },
     #[error("image decode error: {0}")]
     Decode(String),
     #[error("invalid image dimensions")]
