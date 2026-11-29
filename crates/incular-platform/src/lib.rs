@@ -182,7 +182,8 @@ pub use operation::{
     PlatformOperationResult,
 };
 pub use platform_view::{
-    PlatformViewCommand, PlatformViewCompositing, PlatformViewId, PlatformViewPointerEvent,
+    PlatformViewCommand, PlatformViewCompositing, PlatformViewHostEvent, PlatformViewId,
+    PlatformViewPointerEvent,
     next_platform_view_id,
 };
 pub use pointer::{
@@ -1173,6 +1174,8 @@ pub enum PlatformEvent {
     RequestExistingTextInputState,
     /// The host already closed this exact input attachment.
     TextInputConnectionClosed(TextInputClientId),
+    /// A lifecycle or native focus callback for an embedded view.
+    PlatformView(PlatformViewHostEvent),
     Metrics(WindowMetrics),
     /// Complete normalized environment replacement produced by the native
     /// shell. Runtime dependency tracking decides which consumers invalidate.

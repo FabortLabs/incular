@@ -1598,7 +1598,8 @@ impl WidgetTree {
                         .and_then(|element| element.parent);
                 }
                 Some(crate::PlatformViewPlacement {
-                    controller: marker.0.clone(),
+                    controller: marker.controller.clone(),
+                    focus_node: marker.focus_node.clone(),
                     bounds,
                     visible_bounds: visible
                         .filter(|rect| rect.size.width > 0. && rect.size.height > 0.),

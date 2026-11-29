@@ -20,14 +20,14 @@ use std::{
 use incular_config::TextDirection;
 use incular_core::{PointerPhase, Rect, time::Instant};
 use incular_gestures::{
-    ErasedGestureRecognizerFactory, GestureAction, GestureDecision, GestureRecognizer,
+    ErasedGestureRecognizerFactory, FocusNode, GestureAction, GestureDecision, GestureRecognizer,
     GestureRecognizerFactoryWithHandlers, PointerEvent, RawPointerEvent,
 };
 use incular_platform::{
     PlatformViewCommand, PlatformViewId, PlatformViewPointerEvent, next_platform_view_id,
 };
 
-use crate::{HitTestBehavior, Listener, MetaData, RawGestureDetector, SizedBox, Widget};
+use crate::{Focus, HitTestBehavior, Listener, MetaData, RawGestureDetector, SizedBox, Widget};
 
 /// Flutter's `PlatformViewHitTestBehavior`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -47,6 +47,7 @@ struct ControllerState {
     view_type: String,
     layout_direction: Cell<TextDirection>,
     disposed: Cell<bool>,
+    created: Cell<bool>,
     commands: RefCell<VecDeque<PlatformViewCommand>>,
     gestures: RefCell<BTreeMap<u64, PlatformPointer>>,
 }
@@ -93,6 +94,7 @@ impl PlatformViewController {
                 view_type,
                 layout_direction: Cell::new(layout_direction),
                 disposed: Cell::new(false),
+                created: Cell::new(false),
                 commands: RefCell::new(VecDeque::from([create])),
                 gestures: RefCell::new(BTreeMap::new()),
             }),
@@ -121,6 +123,30 @@ impl PlatformViewController {
     #[must_use]
     pub fn is_disposed(&self) -> bool {
         self.state.disposed.get()
+    }
+
+    /// Whether the host has acknowledged creation and the view is live.
+    #[must_use]
+    pub fn is_created(&self) -> bool {
+        !self.is_disposed() && self.state.created.get()
+    }
+
+    #[doc(hidden)]
+    pub fn acknowledge_creation(&self) {
+        if !self.is_disposed() {
+            self.state.created.set(true);
+        }
+    }
+
+    fn framework_focus_changed(&self, focused: bool) {
+        if !self.is_created() {
+            return;
+        }
+        if focused {
+            self.queue(PlatformViewCommand::SetTextInputClient { id: self.id() });
+        } else {
+            self.clear_focus();
+        }
     }
 
     /// Flutter `dispatchPointerEvent`: forwards a pointer event in the
@@ -205,7 +231,10 @@ impl fmt::Debug for PlatformViewController {
 }
 
 /// The [`MetaData`] payload that marks a platform view's area.
-pub(crate) struct PlatformViewMarker(pub(crate) PlatformViewController);
+pub(crate) struct PlatformViewMarker {
+    pub(crate) controller: PlatformViewController,
+    pub(crate) focus_node: Option<FocusNode>,
+}
 
 /// Flutter's `PlatformViewSurface`: takes the biggest size its constraints
 /// allow (`sizedByParent`, `constraints.biggest`), paints nothing, and
@@ -216,6 +245,7 @@ pub(crate) struct PlatformViewMarker(pub(crate) PlatformViewController);
 pub struct PlatformViewSurface {
     controller: PlatformViewController,
     hit_test_behavior: PlatformViewHitTestBehavior,
+    focus_node: Option<FocusNode>,
     gesture_recognizers: Vec<ErasedGestureRecognizerFactory>,
 }
 
@@ -225,6 +255,7 @@ impl fmt::Debug for PlatformViewSurface {
             .debug_struct("PlatformViewSurface")
             .field("controller", &self.controller)
             .field("hit_test_behavior", &self.hit_test_behavior)
+            .field("focus_node", &self.focus_node)
             .field("gesture_recognizer_count", &self.gesture_recognizers.len())
             .finish()
     }
@@ -234,6 +265,7 @@ impl PartialEq for PlatformViewSurface {
     fn eq(&self, other: &Self) -> bool {
         self.controller == other.controller
             && self.hit_test_behavior == other.hit_test_behavior
+            && self.focus_node == other.focus_node
             && self.gesture_recognizers.len() == other.gesture_recognizers.len()
             && self
                 .gesture_recognizers
@@ -250,8 +282,17 @@ impl PlatformViewSurface {
         Self {
             controller,
             hit_test_behavior: PlatformViewHitTestBehavior::Opaque,
+            focus_node: None,
             gesture_recognizers: Vec::new(),
         }
+    }
+
+    /// Attaches a focus node to bridge native focus and framework traversal
+    /// as AndroidView does. A plain surface is not a focus boundary.
+    #[must_use]
+    pub fn focus_node(mut self, node: FocusNode) -> Self {
+        self.focus_node = Some(node);
+        self
     }
 
     /// Configures the embedded view's gesture arena team. These factories
@@ -510,6 +551,21 @@ impl GestureRecognizer for PlatformArenaRecognizer {
 impl From<PlatformViewSurface> for Widget {
     fn from(surface: PlatformViewSurface) -> Self {
         let controller = surface.controller;
+        let focus_node = surface.focus_node;
+        let marker = PlatformViewMarker {
+            controller: controller.clone(),
+            focus_node: focus_node.clone(),
+        };
+        let wrap_focus = |child: Widget| match focus_node {
+            Some(node) => Focus::new(child)
+                .node(node)
+                .on_focus_change({
+                    let controller = controller.clone();
+                    move |focused| controller.framework_focus_changed(focused)
+                })
+                .into(),
+            None => child,
+        };
         let area = SizedBox::new().width(f32::INFINITY).height(f32::INFINITY);
         let behavior = match surface.hit_test_behavior {
             PlatformViewHitTestBehavior::Opaque => HitTestBehavior::Opaque,
@@ -517,9 +573,7 @@ impl From<PlatformViewSurface> for Widget {
             // No listener: the area takes no pointers, so what is behind
             // it receives them.
             PlatformViewHitTestBehavior::Transparent => {
-                return MetaData::new(PlatformViewMarker(controller))
-                    .child(area)
-                    .into();
+                return wrap_focus(MetaData::new(marker).child(area).into());
             }
         };
         let listener = Listener::new(area)
@@ -552,10 +606,12 @@ impl From<PlatformViewSurface> for Widget {
             .behavior(behavior)
             .exclude_from_semantics(true)
             .gesture(recognizer);
-        MetaData::new(PlatformViewMarker(controller))
-            .behavior(behavior)
-            .child(surface)
-            .into()
+        wrap_focus(
+            MetaData::new(marker)
+                .behavior(behavior)
+                .child(surface)
+                .into(),
+        )
     }
 }
 
@@ -564,6 +620,8 @@ impl From<PlatformViewSurface> for Widget {
 pub struct PlatformViewPlacement {
     /// The view.
     pub controller: PlatformViewController,
+    /// The mounted framework focus boundary, if enabled for this surface.
+    pub focus_node: Option<FocusNode>,
     /// The view's bounds.
     pub bounds: Rect,
     /// The part of `bounds` inside every ancestor's bounds, which is also

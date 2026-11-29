@@ -838,3 +838,184 @@ fn platform_eager_recognizer_respects_both_device_and_button_filters() {
         assert!(parent_claimed.get());
     }
 }
+
+fn platform_focus_scene(
+    child: Option<(&PlatformViewController, &incular_widgets::FocusNode, f32)>,
+    sibling: &incular_widgets::FocusNode,
+) -> Widget {
+    use incular_widgets::{Column, Focus};
+
+    let child = child.map_or_else(
+        || Widget::from(SizedBox::shrink()),
+        |(view, node, height)| {
+            let surface = PlatformViewSurface::new(view.clone()).focus_node(node.clone());
+            SizedBox::new()
+                .width(200.)
+                .height(height)
+                .child(surface)
+                .into()
+        },
+    );
+    let sibling: Widget = Focus::new(SizedBox::new().width(20.).height(20.))
+        .node(sibling.clone())
+        .into();
+    Column::new([child, sibling]).into()
+}
+
+fn embedded_focus_fixture() -> (
+    Runtime,
+    PlatformViewController,
+    incular_widgets::FocusNode,
+    incular_widgets::FocusNode,
+) {
+    use incular_widgets::FocusNode;
+
+    let view = native_view();
+    let embedded = FocusNode::new();
+    let sibling = FocusNode::new();
+    let mut runtime = Runtime::new(platform_focus_scene(
+        Some((&view, &embedded, 100.)),
+        &sibling,
+    ))
+    .unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert!(matches!(
+        runtime.take_platform_view_commands().as_slice(),
+        [PlatformViewCommand::Create { id, .. }, PlatformViewCommand::Place { .. }] if *id == view.id()
+    ));
+    sibling.request_focus();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert!(sibling.has_primary_focus());
+    assert!(!embedded.has_focus());
+    assert!(runtime.take_platform_view_commands().is_empty());
+    (runtime, view, embedded, sibling)
+}
+
+fn send_view_event(runtime: &mut Runtime, event: incular_platform::PlatformViewHostEvent) {
+    use incular_platform::PlatformEvent;
+
+    let _ = runtime.handle_platform_event(PlatformEvent::PlatformView(event));
+    runtime.run_frame(desktop_constraints()).unwrap();
+}
+
+#[test]
+fn native_focus_selects_the_embedded_text_client_then_clears_the_same_view() {
+    use incular_platform::{PlatformViewHostEvent, next_platform_view_id};
+
+    let (mut runtime, view, embedded, sibling) = embedded_focus_fixture();
+    assert!(!view.is_created());
+    let unknown = next_platform_view_id();
+    send_view_event(&mut runtime, PlatformViewHostEvent::Created(unknown));
+    send_view_event(&mut runtime, PlatformViewHostEvent::Focused(unknown));
+    assert!(!view.is_created());
+    assert!(sibling.has_primary_focus());
+
+    send_view_event(&mut runtime, PlatformViewHostEvent::Created(view.id()));
+    assert!(view.is_created());
+    assert!(runtime.take_platform_view_commands().is_empty());
+
+    send_view_event(&mut runtime, PlatformViewHostEvent::Focused(view.id()));
+    assert!(embedded.has_primary_focus());
+    assert!(!sibling.has_focus());
+    assert_eq!(
+        runtime.take_platform_view_commands(),
+        [PlatformViewCommand::SetTextInputClient { id: view.id() }]
+    );
+    assert!(runtime.take_text_input_commands().is_empty());
+    send_view_event(&mut runtime, PlatformViewHostEvent::Focused(view.id()));
+    assert!(runtime.take_platform_view_commands().is_empty());
+
+    sibling.request_focus();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert!(sibling.has_primary_focus());
+    assert!(!embedded.has_focus());
+    assert_eq!(
+        runtime.take_platform_view_commands(),
+        [PlatformViewCommand::ClearFocus { id: view.id() }]
+    );
+}
+
+#[test]
+fn platform_focus_can_change_before_creation_but_host_commands_wait() {
+    use incular_platform::PlatformViewHostEvent;
+
+    let (mut runtime, view, embedded, sibling) = embedded_focus_fixture();
+    send_view_event(&mut runtime, PlatformViewHostEvent::Focused(view.id()));
+    assert!(embedded.has_primary_focus());
+    assert!(!sibling.has_focus());
+    assert!(runtime.take_platform_view_commands().is_empty());
+
+    send_view_event(&mut runtime, PlatformViewHostEvent::Created(view.id()));
+    assert!(embedded.has_primary_focus());
+    assert!(runtime.take_platform_view_commands().is_empty());
+    sibling.request_focus();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert_eq!(
+        runtime.take_platform_view_commands(),
+        [PlatformViewCommand::ClearFocus { id: view.id() }]
+    );
+
+    send_view_event(&mut runtime, PlatformViewHostEvent::Focused(view.id()));
+    assert!(embedded.has_primary_focus());
+    assert_eq!(
+        runtime.take_platform_view_commands(),
+        [PlatformViewCommand::SetTextInputClient { id: view.id() }]
+    );
+}
+
+#[test]
+fn late_native_focus_cannot_restore_an_unmounted_view() {
+    use incular_platform::PlatformViewHostEvent;
+
+    let (mut runtime, view, embedded, sibling) = embedded_focus_fixture();
+    let root = runtime.tree().root().unwrap();
+    runtime
+        .schedule_update(root, platform_focus_scene(None, &sibling))
+        .unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    let _ = runtime.take_platform_view_commands();
+
+    send_view_event(&mut runtime, PlatformViewHostEvent::Created(view.id()));
+    assert!(
+        view.is_created(),
+        "a detached but live native view can finish creating"
+    );
+    send_view_event(&mut runtime, PlatformViewHostEvent::Focused(view.id()));
+    assert!(sibling.has_primary_focus());
+    assert!(!embedded.has_focus());
+    assert!(runtime.take_platform_view_commands().is_empty());
+}
+
+#[test]
+fn a_creation_acknowledged_during_zero_height_layout_survives_expansion() {
+    use incular_platform::PlatformViewHostEvent;
+
+    let (mut runtime, view, embedded, sibling) = embedded_focus_fixture();
+    let root = runtime.tree().root().unwrap();
+    runtime
+        .schedule_update(
+            root,
+            platform_focus_scene(Some((&view, &embedded, 0.)), &sibling),
+        )
+        .unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    let _ = runtime.take_platform_view_commands();
+    send_view_event(&mut runtime, PlatformViewHostEvent::Created(view.id()));
+    assert!(view.is_created());
+    assert!(runtime.take_platform_view_commands().is_empty());
+
+    runtime
+        .schedule_update(
+            root,
+            platform_focus_scene(Some((&view, &embedded, 100.)), &sibling),
+        )
+        .unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    let _ = runtime.take_platform_view_commands();
+    send_view_event(&mut runtime, PlatformViewHostEvent::Focused(view.id()));
+    assert!(embedded.has_primary_focus());
+    assert_eq!(
+        runtime.take_platform_view_commands(),
+        [PlatformViewCommand::SetTextInputClient { id: view.id() }]
+    );
+}

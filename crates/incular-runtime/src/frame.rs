@@ -33,7 +33,7 @@ use incular_core::{
 use incular_platform::{
     BackGestureEvent, Clipboard, ClipboardCapabilities, ClipboardError, ClipboardWriteReport,
     DataTransfer, ExternalDragEvent, ExternalDragResponse, HoverDeviceChange, HoverDeviceEvent,
-    KeyboardInputSource, MemoryClipboard, PlatformEvent, PlatformLifecycle, PlatformViewCommand, PlatformViewId,
+    KeyboardInputSource, MemoryClipboard, PlatformEvent, PlatformLifecycle, PlatformViewCommand, PlatformViewHostEvent, PlatformViewId,
     SystemUiOverlayStyle, TextInputAction, TextInputClientId, TextInputCommand,
     TextInputConfiguration, TextInputState, TextInputType, TransferReadRequest, UndoDirection,
     UndoManagerCommand, WindowId, WindowMetrics, WindowOperation, WindowOptions,
@@ -2217,6 +2217,10 @@ impl Runtime {
             }
             PlatformEvent::TextInputConnectionClosed(client) => {
                 self.text_input_connection_closed(client);
+                None
+            }
+            PlatformEvent::PlatformView(event) => {
+                self.handle_platform_view_event(event);
                 None
             }
             PlatformEvent::RequestExistingTextInputState => {
@@ -6669,6 +6673,7 @@ fn us_since_instant(started: incular_core::time::Instant) -> u32 {
 /// A platform view the runtime has seen mounted.
 pub(crate) struct PlatformViewRecord {
     controller: incular_widgets::PlatformViewController,
+    focus_node: Option<incular_widgets::FocusNode>,
     /// The last `Place` command sent.
     placed: Option<PlatformViewCommand>,
     /// Whether the view was in the tree at the last frame.
@@ -6676,6 +6681,29 @@ pub(crate) struct PlatformViewRecord {
 }
 
 impl Runtime {
+    fn handle_platform_view_event(&mut self, event: PlatformViewHostEvent) {
+        let Some(record) = self.platform_views.get(&event.id()) else {
+            return;
+        };
+        if record.controller.is_disposed() || record.placed.is_none() {
+            return;
+        }
+        match event {
+            // A layout can collapse or hide the view while the host is
+            // still creating it. Retain that acknowledgement for a remount.
+            PlatformViewHostEvent::Created(_) => record.controller.acknowledge_creation(),
+            PlatformViewHostEvent::Focused(_) => {
+                if record.mounted
+                    && let Some(node) = &record.focus_node
+                    && !node.has_primary_focus()
+                {
+                    node.request_focus();
+                    self.request_frame();
+                }
+            }
+        }
+    }
+
     /// Flutter's platform view render objects report their size and offset
     /// to the host after layout (`resize` and `offset`). Collects each
     /// mounted view's commands, then sends a `Place` for every view whose
@@ -6700,10 +6728,12 @@ impl Runtime {
                 .entry(id)
                 .or_insert_with(|| PlatformViewRecord {
                     controller: placement.controller.clone(),
+                    focus_node: None,
                     placed: None,
                     mounted: true,
                 });
             record.mounted = true;
+            record.focus_node = placement.focus_node;
             // Creation precedes the first placement.
             self.platform_view_commands
                 .extend(record.controller.take_commands());
@@ -6717,6 +6747,7 @@ impl Runtime {
             if record.mounted {
                 continue;
             }
+            record.focus_node = None;
             self.platform_view_commands
                 .extend(record.controller.take_commands());
             if let Some(PlatformViewCommand::Place {

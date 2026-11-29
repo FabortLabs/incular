@@ -67,8 +67,26 @@ pub struct PlatformViewPointerEvent {
     pub buttons: u32,
 }
 
+/// Events reported by a host that embeds native platform views.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlatformViewHostEvent {
+    /// The host finished creating this previously requested view.
+    Created(PlatformViewId),
+    /// The native view took input focus (`flutter/platform_views.viewFocused`).
+    Focused(PlatformViewId),
+}
+
+impl PlatformViewHostEvent {
+    #[must_use]
+    pub const fn id(self) -> PlatformViewId {
+        match self {
+            Self::Created(id) | Self::Focused(id) => id,
+        }
+    }
+}
+
 /// Commands the runtime sends to a host's platform view support, named
-/// after Flutter's `flutter/platform_views` methods.
+/// after Flutter's platform-view and text-input methods.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlatformViewCommand {
     /// Flutter `create`: make a native view of the registered `view_type`.
@@ -103,6 +121,9 @@ pub enum PlatformViewCommand {
         id: PlatformViewId,
         direction: TextDirection,
     },
+    /// Flutter `TextInput.setPlatformViewClient`: the embedded view takes
+    /// ownership of native text input, not a framework editing connection.
+    SetTextInputClient { id: PlatformViewId },
     /// Flutter `clearFocus`: the native view gives up input focus.
     ClearFocus { id: PlatformViewId },
     /// Flutter `dispose`: the native view goes away.
@@ -118,6 +139,7 @@ impl PlatformViewCommand {
             | Self::Place { id, .. }
             | Self::Pointer { id, .. }
             | Self::SetDirection { id, .. }
+            | Self::SetTextInputClient { id }
             | Self::ClearFocus { id }
             | Self::Dispose { id } => *id,
         }

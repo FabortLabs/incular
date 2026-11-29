@@ -102,3 +102,23 @@ once, even if the factory value is rebuilt. Thirty-eight focused
 native runtime, hit-path, raw semantics and drag-arbitration tests
 passed. UIKit/AppKit accept/reject messages and Android embedder ID
 latency hints are not covered by this normalized host boundary.
+
+## Embedded focus selects and clears the exact native text client
+
+Pinned AndroidView tests `widgets/platform_view_test.dart:1084,1133,1186`
+passed. The new host events distinguish view creation acknowledgement
+from native focus. An opted-in focus node takes focus from a mounted
+framework sibling on a matching native callback. The host receives
+`SetTextInputClient` with that exact view ID, not a framework editing
+client. When the sibling retakes focus, the host only gets `ClearFocus`
+for that ID. Invalid or detached focus targets and duplicate callbacks
+do not steal framework focus or emit extra commands.
+
+A separate Flutter AndroidView channel probe and its native control
+delay creation: an early focus message can update framework focus, but
+the text-input command waits for a post-creation focus transition.
+Acknowledgement itself is not a focus transition. The retained host
+boundary also keeps live creation acknowledgements across a temporary
+zero-height layout. Thirty-four focused mounted runtime and ordinary
+text-input checks passed. These are mock-host protocol results, not
+Android IME or real embedded view integration.

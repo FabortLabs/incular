@@ -1519,7 +1519,8 @@ impl Application {
             }
             WindowEventKind::Platform(
                 event @ (PlatformEvent::RequestExistingTextInputState
-                | PlatformEvent::TextInputConnectionClosed(_)),
+                | PlatformEvent::TextInputConnectionClosed(_)
+                | PlatformEvent::PlatformView(_)),
             ) => {
                 let _ = self.with_window_mut(window_id, |record| {
                     let _ = record.runtime.handle_platform_event(event);
