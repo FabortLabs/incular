@@ -280,3 +280,69 @@ fn a_predicate_that_changes_the_top_does_not_pop_the_new_route() {
     assert_eq!(navigator.current().unwrap().name, "/new");
     assert!(!awaited.is_complete());
 }
+
+#[test]
+fn back_consumes_local_history_lifo_without_completing_the_route_result() {
+    use incular_navigation::{LocalHistoryEntry, Navigator, PageRouteBuilder, PopResult, Route};
+    use incular_widgets::SizedBox;
+    use std::{cell::RefCell, rc::Rc};
+    let navigator = Navigator::new();
+    let root = navigator.push(Route::new("/", SizedBox::shrink()));
+    let route =
+        navigator.push_with_result::<bool>(PageRouteBuilder::new("/A", SizedBox::shrink()).build());
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let first = LocalHistoryEntry::new({
+        let log = log.clone();
+        move || log.borrow_mut().push(1)
+    });
+    let second = LocalHistoryEntry::new({
+        let log = log.clone();
+        move || log.borrow_mut().push(2)
+    });
+    assert!(navigator.add_local_history_entry(route.id(), first.clone()));
+    assert!(navigator.add_local_history_entry(route.id(), second.clone()));
+    assert!(!navigator.add_local_history_entry(root, second.clone()));
+    assert!(!navigator.pop_gesture_enabled());
+    assert!(navigator.can_pop());
+    assert!(matches!(navigator.pop_with_result(true), Err(true)));
+    assert!(!second.is_attached() && first.is_attached());
+    assert!(!route.is_complete());
+    assert!(matches!(navigator.maybe_pop(), PopResult::HandledLocally));
+    assert_eq!(&*log.borrow(), &[2, 1]);
+    assert!(navigator.pop_gesture_enabled());
+
+    let last = LocalHistoryEntry::new({
+        let log = log.clone();
+        move || log.borrow_mut().push(3)
+    });
+    assert!(navigator.add_local_history_entry(route.id(), last.clone()));
+    assert!(last.remove());
+    assert!(!last.remove());
+    assert_eq!(&*log.borrow(), &[2, 1, 3]);
+    assert!(navigator.pop_with_result(true).is_ok());
+    assert!(route.is_complete());
+}
+
+#[test]
+fn a_local_pop_does_not_steal_the_value_intended_for_the_final_popped_route() {
+    use incular_navigation::{LocalHistoryEntry, Navigator, Route};
+    use incular_widgets::SizedBox;
+    let navigator = Navigator::new();
+    let root = navigator.push(Route::new("/", SizedBox::shrink()));
+    let active = navigator.push_with_result::<u32>(Route::new("/A", SizedBox::shrink()));
+    let entry = LocalHistoryEntry::default();
+    assert!(navigator.add_local_history_entry(active.id(), entry.clone()));
+    assert!(
+        navigator
+            .pop_until_with_result(|route| route.id == root, 42_u32)
+            .is_none()
+    );
+    assert!(!entry.is_attached());
+    let mut awaited = Box::pin(active.wait());
+    assert_eq!(
+        awaited
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop())),
+        Poll::Ready(Some(42))
+    );
+}

@@ -105,10 +105,22 @@ impl ModalRoute {
             .any(|route| route.id == self.route.id)
     }
 
-    /// Flutter's `ModalRoute.canPop`: the route is active and not the first.
+    /// Whether a local history entry can handle back without retiring
+    /// this route.
+    #[must_use]
+    pub fn will_handle_pop_internally(&self) -> bool {
+        self.navigator.will_handle_pop_internally(self.route.id)
+    }
+
+    pub fn add_local_history_entry(&self, entry: crate::LocalHistoryEntry) -> bool {
+        self.navigator.add_local_history_entry(self.route.id, entry)
+    }
+
+    /// Flutter's `ModalRoute.canPop`: there is a preceding route or this
+    /// route can consume the pop locally.
     #[must_use]
     pub fn can_pop(&self) -> bool {
-        self.is_active() && !self.is_first()
+        self.is_active() && (!self.is_first() || self.will_handle_pop_internally())
     }
 }
 

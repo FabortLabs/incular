@@ -150,12 +150,12 @@ pub mod prelude {
         MemoryImage, ResizeImage, ResizeImageKey, ResizeImagePolicy, WeakImagePlayback,
     };
     pub use incular_navigation::{
-        BackDispatchReport, BackDispatcher, BottomSheet, Dialog, HeroController, ModalBarrier,
-        NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigationEvent, NavigationRestoreReport, Navigator,
-        NavigatorObserver, NavigatorSnapshot, Overlay, OverlayEntry, OverlayEntryLifecycleError,
-        OverlayInsertError, OverlayInsertPosition, Page, PageRouteBuilder, PendingRoute,
-        PopDecision, PopResult, RestorableNavigationError, RestorableRoute,
-        RestorableRouteBuildError, RestorableRouteId, RestorableRouteIdError,
+        BackDispatchReport, BackDispatcher, BottomSheet, Dialog, HeroController, LocalHistoryEntry,
+        ModalBarrier, NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigationEvent, NavigationRestoreReport,
+        Navigator, NavigatorObserver, NavigatorSnapshot, Overlay, OverlayEntry,
+        OverlayEntryLifecycleError, OverlayInsertError, OverlayInsertPosition, Page,
+        PageRouteBuilder, PendingRoute, PopDecision, PopResult, RestorableNavigationError,
+        RestorableRoute, RestorableRouteBuildError, RestorableRouteId, RestorableRouteIdError,
         RestorableRouteRegistrationError, Route, RouteLifetime, RouteLifetimeSubscription,
         RoutePresentation, RouteRegistry, RouteResult, RouteScopeKey, RouteScopeKeyError,
         RouteSettings, RouteTransition,

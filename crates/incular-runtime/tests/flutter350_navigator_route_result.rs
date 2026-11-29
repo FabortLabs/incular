@@ -290,6 +290,19 @@ fn bulk_removal_resolves_both_retired_callers_for_named_and_direct_pushes() {
 
 #[test]
 fn pop_until_sends_the_supplied_value_only_to_the_last_popped_route() {
+    for has_local_history in [false, true] {
+        verify_pop_until_result(has_local_history);
+    }
+}
+
+fn verify_pop_until_result(has_local_history: bool) {
+    use incular_navigation::{LocalHistoryEntry, PopResult};
+    use std::cell::Cell;
+    let local_removed = Rc::new(Cell::new(0));
+    let history = LocalHistoryEntry::new({
+        let local_removed = local_removed.clone();
+        move || local_removed.set(local_removed.get() + 1)
+    });
     let navigator = Navigator::new();
     let lower = Rc::new(RefCell::new(None::<PendingRoute<bool>>));
     let upper = Rc::new(RefCell::new(None::<PendingRoute<bool>>));
@@ -297,7 +310,12 @@ fn pop_until_sends_the_supplied_value_only_to_the_last_popped_route() {
         let navigator = navigator.clone();
         let lower = lower.clone();
         let upper = upper.clone();
+        let history = history.clone();
         move || {
+            if has_local_history {
+                let current = navigator.current().unwrap().id;
+                assert!(navigator.add_local_history_entry(current, history.clone()));
+            }
             let navigator_for_a = navigator.clone();
             let upper = upper.clone();
             *lower.borrow_mut() = Some(navigator.push_with_result(page("/A", move || {
@@ -335,5 +353,14 @@ fn pop_until_sends_the_supplied_value_only_to_the_last_popped_route() {
             .element_with_key(&Key::from("/"))
             .is_some()
     );
+    assert_eq!(history.is_attached(), has_local_history);
+    assert_eq!(local_removed.get(), 0);
+    if has_local_history {
+        assert!(navigator.can_pop());
+        assert!(matches!(navigator.maybe_pop(), PopResult::HandledLocally));
+        assert_eq!(navigator.current().unwrap().id, root);
+        assert!(!history.is_attached());
+        assert_eq!(local_removed.get(), 1);
+    }
     let _ = navigator.remove_route(root);
 }

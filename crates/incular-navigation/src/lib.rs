@@ -4,6 +4,7 @@
 //! transition layers. It owns no widget tree or renderer state.
 
 mod hero_controller;
+mod local_history;
 mod navigator;
 mod predictive_back;
 mod presentation;
@@ -14,6 +15,7 @@ mod route_result;
 mod transition_delegate;
 
 pub use hero_controller::HeroController;
+pub use local_history::LocalHistoryEntry;
 pub use navigator::{
     BackAttachError, BackDispatchReport, BackDispatcher, DuplicatePageKey, NavigationEvent,
     Navigator, NavigatorObserver, PendingRoute, PopDecision, PopResult, RouteLifetime,

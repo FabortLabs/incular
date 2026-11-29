@@ -51,6 +51,10 @@ a version and date when publishing.
 
 ### Changed
 
+- **Breaking (`incular-navigation`):** Exhaustive matches on `PopResult`
+  must handle `HandledLocally`. It means back consumed a local history
+  entry without popping or completing its route.
+
 - **Breaking (`incular-widgets`):** Ordinary inherited values now pass
   through `LookupBoundary`, matching Flutter. Use `LookupBoundary::lookup`
   or `LookupBoundary::depend_on` to stop a lookup at the boundary. Use

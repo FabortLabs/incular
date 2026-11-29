@@ -40,6 +40,7 @@ impl Navigator {
             return false;
         };
         self.can_pop()
+            && !self.will_handle_pop_internally(route.id)
             && route.transition.route_animation().is_some()
             && self
                 .pop_guard()
@@ -82,8 +83,13 @@ impl Navigator {
     /// route transitions have none, so continuing from the gesture keeps the
     /// route where the finger left it.
     pub fn handle_commit_back_gesture(&self) {
-        if self.back_gesture_controller().is_some() {
-            let _ = self.pop();
+        if self.back_gesture_controller().is_some()
+            && !matches!(self.maybe_pop(), crate::PopResult::Popped(_))
+            && let Some(controller) = self.back_gesture_controller()
+            && !controller.is_completed()
+        {
+            // A guarded or route-local pop leaves this same route up.
+            controller.forward_on_next_tick();
         }
         self.end_back_gesture();
     }
@@ -169,7 +175,9 @@ impl BackGestureObserver for NavigatorBackGestureObserver {
             navigator.can_pop()
                 && matches!(
                     navigator.maybe_pop(),
-                    crate::navigator::PopResult::Popped(_) | crate::navigator::PopResult::Blocked
+                    crate::navigator::PopResult::Popped(_)
+                        | crate::navigator::PopResult::HandledLocally
+                        | crate::navigator::PopResult::Blocked
                 )
         })
     }

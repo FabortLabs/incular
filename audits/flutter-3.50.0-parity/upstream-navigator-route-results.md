@@ -61,3 +61,18 @@ result and route if the type is wrong or a pop guard denies it. If
 the predicate itself navigates, the guarded operation cannot pop
 the new top accidentally. All 96 focused core and five mounted
 checks passed. The destination-local-history variant is separate.
+
+### Destination local history
+
+The unchanged original :1449 passed. The mounted home route adds a
+local history entry before starting the two pushes. Pop-until still
+delivers true to /A and no value to /B. It stops at the original home
+without consuming its local entry. A subsequent ordinary back action
+consumes that entry exactly once without retiring home.
+
+Native LIFO controls also verify that two local entries are handled
+before an awaited route ends, an explicitly removed entry invokes its
+callback exactly once, and an internal handling step does not steal a
+value meant for the final real pop. Routes with local history do not
+start a route-level predictive gesture while the entry is present.
+All 98 focused native navigation checks and five mounted tests passed.

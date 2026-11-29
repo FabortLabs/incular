@@ -33,8 +33,9 @@ use serde_json::Value;
 use incular_widgets::Widget;
 
 use super::{
-    NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigatorSnapshot, Page, PageKey, RestorableRoute, Route,
-    RouteId, RoutePresentation, RouteResult, RouteScopeKey, RouteSettings, RouteTransition,
+    LocalHistoryEntry, NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigatorSnapshot, Page, PageKey,
+    RestorableRoute, Route, RouteId, RoutePresentation, RouteResult, RouteScopeKey, RouteSettings,
+    RouteTransition,
 };
 use crate::transition_delegate::{PageTransition, PageTransitionDecisions, TransitionDelegate};
 
@@ -82,6 +83,8 @@ pub enum PopDecision {
 pub enum PopResult {
     /// The top route was removed.
     Popped(Box<Route>),
+    /// The route removed one of its local history entries and stays active.
+    HandledLocally,
     /// A guard declined the mutation or changed the stack during its callback.
     Blocked,
     /// The navigator was empty.
@@ -142,6 +145,7 @@ struct RouteLifetimeState {
     ended: bool,
     callbacks: Vec<std::rc::Weak<dyn Fn()>>,
     result: Option<Box<dyn RouteCompletion>>,
+    local_history: Vec<LocalHistoryEntry>,
 }
 
 trait RouteCompletion {
@@ -207,6 +211,7 @@ impl RouteLifetime {
                 ended: false,
                 callbacks: Vec::new(),
                 result: None,
+                local_history: Vec::new(),
             })),
         }
     }
@@ -224,6 +229,10 @@ impl RouteLifetime {
                 .result
                 .as_ref()
                 .is_some_and(|result| result.value_type() == value_type)
+    }
+
+    fn handles_pop_internally(&self) -> bool {
+        !self.state.borrow().local_history.is_empty()
     }
 
     /// Returns whether the route is still mounted. Once ended, never live again.
@@ -267,7 +276,7 @@ impl RouteLifetime {
     }
 
     fn end_with_result(&self, result: Option<Box<dyn Any>>) {
-        let (callbacks, completion) = {
+        let (callbacks, completion, history) = {
             let mut state = self.state.borrow_mut();
             if state.ended {
                 return;
@@ -279,9 +288,16 @@ impl RouteLifetime {
                 .filter_map(|callback| callback.upgrade())
                 .collect::<Vec<_>>();
             state.callbacks.clear();
-            (live, state.result.take())
+            (
+                live,
+                state.result.take(),
+                std::mem::take(&mut state.local_history),
+            )
         };
         let mut pending = None;
+        for entry in history {
+            deliver_isolated(&mut pending, move || entry.detach());
+        }
         if let Some(completion) = completion {
             deliver_isolated(&mut pending, move || completion.finish(result));
         }
@@ -441,6 +457,7 @@ struct NavigatorState {
 }
 
 /// A navigator held without keeping it alive.
+#[derive(Clone)]
 pub(crate) struct WeakNavigator(std::rc::Weak<RefCell<NavigatorState>>);
 
 impl WeakNavigator {
@@ -466,9 +483,11 @@ impl Drop for NavigatorState {
     /// is not already in progress; during an existing unwind they are
     /// swallowed by necessity while the terminal marks stand.
     fn drop(&mut self) {
+        let mut pending = None;
         for entry in &self.routes {
-            entry.lifetime.end();
+            deliver_isolated(&mut pending, || entry.lifetime.end());
         }
+        resume_isolated(pending);
     }
 }
 
@@ -1124,7 +1143,9 @@ impl Navigator {
         let mut result: Option<Box<dyn Any>> = Some(Box::new(value));
         match self.pop_current(None, &mut result) {
             PopResult::Popped(route) => Ok(*route),
-            PopResult::Blocked | PopResult::Empty => Err(uncommitted_result(&mut result)),
+            PopResult::HandledLocally | PopResult::Blocked | PopResult::Empty => {
+                Err(uncommitted_result(&mut result))
+            }
         }
     }
 
@@ -1139,9 +1160,10 @@ impl Navigator {
                 return PopResult::Empty;
             };
             if expected.is_some_and(|expected| expected != (top.route.id, state.revision))
-                || result
-                    .as_deref()
-                    .is_some_and(|value| !top.lifetime.accepts_result(value.type_id()))
+                || (!top.lifetime.handles_pop_internally()
+                    && result
+                        .as_deref()
+                        .is_some_and(|value| !top.lifetime.accepts_result(value.type_id())))
             {
                 return PopResult::Blocked;
             }
@@ -1156,6 +1178,16 @@ impl Navigator {
                 || state.routes.last().map(|entry| entry.route.id) != Some(candidate.id)
             {
                 return PopResult::Blocked;
+            }
+            let local = state
+                .routes
+                .last()
+                .and_then(|entry| entry.lifetime.state.borrow_mut().local_history.pop());
+            if let Some(local) = local {
+                state.revision = state.revision.checked_add(1).expect("revision exhausted");
+                drop(state);
+                local.notify_removed();
+                return PopResult::HandledLocally;
             }
             let entry = state
                 .routes
@@ -1189,7 +1221,7 @@ impl Navigator {
     pub fn pop(&self) -> Option<Route> {
         match self.maybe_pop() {
             PopResult::Popped(route) => Some(*route),
-            PopResult::Blocked | PopResult::Empty => None,
+            PopResult::HandledLocally | PopResult::Blocked | PopResult::Empty => None,
         }
     }
     /// Replaces the guarded top route. Returns `None` without replacing when
@@ -1402,7 +1434,10 @@ impl Navigator {
             if predicate(&top) {
                 return true;
             }
-            if !matches!(self.maybe_pop(), PopResult::Popped(_)) {
+            if !matches!(
+                self.maybe_pop(),
+                PopResult::Popped(_) | PopResult::HandledLocally
+            ) {
                 return false;
             }
         }
@@ -1421,7 +1456,7 @@ impl Navigator {
         value: T,
     ) -> Option<T> {
         loop {
-            let (current, next, revision) = {
+            let (current, next, revision, handles_locally) = {
                 let state = self.state.borrow();
                 let Some(current) = state.routes.last() else {
                     return Some(value);
@@ -1431,13 +1466,18 @@ impl Navigator {
                     .len()
                     .checked_sub(2)
                     .map(|index| state.routes[index].route.clone());
-                (current.route.clone(), next, state.revision)
+                (
+                    current.route.clone(),
+                    next,
+                    state.revision,
+                    current.lifetime.handles_pop_internally(),
+                )
             };
             if predicate(&current) {
                 return Some(value);
             }
             let expected = Some((current.id, revision));
-            if next.as_ref().is_some_and(&predicate) {
+            if !handles_locally && next.as_ref().is_some_and(&predicate) {
                 let mut result: Option<Box<dyn Any>> = Some(Box::new(value));
                 return match self.pop_current(expected, &mut result) {
                     PopResult::Popped(_) => {
@@ -1447,10 +1487,15 @@ impl Navigator {
                         self.pop_until(predicate);
                         None
                     }
-                    PopResult::Blocked | PopResult::Empty => Some(uncommitted_result(&mut result)),
+                    PopResult::HandledLocally | PopResult::Blocked | PopResult::Empty => {
+                        Some(uncommitted_result(&mut result))
+                    }
                 };
             }
-            if !matches!(self.pop_current(expected, &mut None), PopResult::Popped(_)) {
+            if !matches!(
+                self.pop_current(expected, &mut None),
+                PopResult::Popped(_) | PopResult::HandledLocally
+            ) {
                 return Some(value);
             }
         }
@@ -1557,9 +1602,68 @@ impl Navigator {
     pub fn revision(&self) -> u64 {
         self.state.borrow().revision
     }
+    /// Adds one local back action to a live route. Back first removes the
+    /// most recent entry without changing the active route. Returns false
+    /// for a retired route or an entry already attached somewhere.
+    pub fn add_local_history_entry(&self, route: RouteId, entry: LocalHistoryEntry) -> bool {
+        let mut state = self.state.borrow_mut();
+        let Some(owner) = state.routes.iter().find(|entry| entry.route.id == route) else {
+            return false;
+        };
+        if !entry.attach(self, route) {
+            return false;
+        }
+        owner.lifetime.state.borrow_mut().local_history.push(entry);
+        state.revision = state.revision.checked_add(1).expect("revision exhausted");
+        true
+    }
+
+    pub(super) fn remove_local_history_entry(
+        &self,
+        route: RouteId,
+        entry: &LocalHistoryEntry,
+    ) -> bool {
+        let removed = {
+            let mut state = self.state.borrow_mut();
+            let Some(owner) = state
+                .routes
+                .iter()
+                .find(|current| current.route.id == route)
+            else {
+                return false;
+            };
+            let removed = {
+                let mut lifetime = owner.lifetime.state.borrow_mut();
+                let Some(index) = lifetime
+                    .local_history
+                    .iter()
+                    .position(|current| current.same(entry))
+                else {
+                    return false;
+                };
+                lifetime.local_history.remove(index)
+            };
+            state.revision = state.revision.checked_add(1).expect("revision exhausted");
+            removed
+        };
+        removed.notify_removed();
+        true
+    }
+
+    #[must_use]
+    pub fn will_handle_pop_internally(&self, route: RouteId) -> bool {
+        self.lifetime_of(route)
+            .is_some_and(|lifetime| lifetime.handles_pop_internally())
+    }
+
     #[must_use]
     pub fn can_pop(&self) -> bool {
-        self.state.borrow().routes.len() > 1
+        let state = self.state.borrow();
+        state.routes.len() > 1
+            || state
+                .routes
+                .last()
+                .is_some_and(|entry| entry.lifetime.handles_pop_internally())
     }
 
     pub(crate) fn downgrade(&self) -> WeakNavigator {
@@ -1763,7 +1867,7 @@ impl BackDispatcher {
             return BackDispatchReport::unhandled(depth);
         }
         match navigator.maybe_pop() {
-            PopResult::Popped(_) => BackDispatchReport {
+            PopResult::Popped(_) | PopResult::HandledLocally => BackDispatchReport {
                 handled: true,
                 depth,
                 blocked: false,
