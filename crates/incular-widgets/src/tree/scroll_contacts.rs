@@ -187,6 +187,9 @@ impl WidgetTree {
         };
         if let Some(survivor) = self.input.scroll_brackets.get_mut(&next) {
             transfer_activity(&mut bracket.activity, &mut survivor.activity);
+            if survivor.nested_header_activity.is_none() {
+                survivor.nested_header_activity = bracket.nested_header_activity.take();
+            }
             for link in &mut bracket.outer {
                 if let Some(same_ancestor) = survivor
                     .outer

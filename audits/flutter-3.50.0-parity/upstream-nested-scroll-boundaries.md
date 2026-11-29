@@ -187,3 +187,18 @@ it closed. The native test records the child's real paint at each
 endpoint and confirms the outer offset remains exactly 56 px. Before
 the fix, the reverse signal left the header hidden because snap chose
 the closest visual edge instead of the last scoped scroll direction.
+
+### Touch release
+
+Pinned :1926 and :2050 pass. The native fixture uses the same 200 ms
+ease-out snap style and checks actual header paint for 56 and 200 px
+headers. Mixed drag directions neither float nor snap the header
+while touch is held. Releasing with the last motion toward the
+leading edge starts opening, with more than 10 px visible at 50 ms,
+then grows monotonically to the full extent. The opposite release
+closes it monotonically to zero. The outer offset stays unchanged.
+
+The body-owned drag now also opens and carries the outer activity,
+without delivering a second drag delta. The outer header receives
+the same direction before the release, and an existing outer token
+transfers to the fling when needed.

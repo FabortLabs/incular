@@ -747,14 +747,20 @@ impl ScrollController {
     /// Applies one user drag update: through the drive delegate when one is
     /// installed, otherwise [`apply_physics`](Self::apply_physics).
     pub fn apply_user_drag(&self, physics: ScrollPhysics, delta: f32) -> ScrollDelta {
-        if !self.update_activity_user_direction(delta) {
+        let delegate = self.state.borrow().drive_delegate.clone();
+        let header = delegate.as_ref()
+            .and_then(|delegate| delegate.nested_coordinator())
+            .and_then(|scope| scope.outer())
+            .filter(|outer| outer != self);
+        if !header.is_none_or(|outer| outer.update_activity_user_direction(delta))
+            || !self.update_activity_user_direction(delta)
+        {
             return ScrollDelta {
                 position: self.offset(),
                 unconsumed: delta,
                 ..ScrollDelta::default()
             };
         }
-        let delegate = self.state.borrow().drive_delegate.clone();
         match delegate {
             Some(delegate) => delegate.apply_user_drag(self, physics, delta),
             None => self.apply_physics(physics, delta),

@@ -1176,6 +1176,9 @@ struct ScrollBracket {
     physics: ScrollPhysics,
     end_velocity: Rc<Cell<Option<f32>>>,
     activity: Option<OwnedActivity>,
+    /// When the body owns a coordinated drag, its header still observes
+    /// the same activity without participating in remainder routing.
+    nested_header_activity: Option<(ScrollController, OwnedActivity)>,
     /// Axis the gesture accepted for (the innermost viewport's axis).
     /// Remainder routing propagates along this axis only; ancestors on
     /// another axis are skipped transparently, never consuming.

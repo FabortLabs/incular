@@ -637,11 +637,22 @@ impl WidgetTree {
         if live || bracket.controller.current_activity_id().is_some() {
             return;
         }
-        bracket.activity = Some(
-            bracket
-                .controller
-                .start_owned_activity(ActivityOrigin::Drag),
-        );
+        bracket.nested_header_activity = bracket.controller
+            .nested_scroll_coordinator()
+            .and_then(|scope| scope.outer())
+            .filter(|outer| *outer != bracket.controller && outer.has_clients())
+            .filter(|outer| outer.current_activity_id().is_none())
+            .map(|outer| {
+                let activity = outer.start_owned_activity(ActivityOrigin::Drag);
+                (outer, activity)
+            });
+        if bracket.controller.current_activity_id().is_none() {
+            bracket.activity = Some(
+                bracket
+                    .controller
+                    .start_owned_activity(ActivityOrigin::Drag),
+            );
+        }
     }
 
     /// A scroll member whose drag starts along its bracket's cross axis
@@ -686,6 +697,9 @@ impl WidgetTree {
     /// already.
     pub(super) fn finish_scroll_bracket(&mut self, key: GestureArenaKey) {
         if let Some((bracket, _)) = self.take_scroll_contact(key) {
+            if let Some((_, activity)) = bracket.nested_header_activity {
+                activity.finish();
+            }
             for link in bracket.outer {
                 if let Some(activity) = link.activity {
                     activity.finish();
@@ -1626,6 +1640,7 @@ impl WidgetTree {
                             physics,
                             end_velocity,
                             activity: None,
+                            nested_header_activity: None,
                             axis,
                             remainder,
                             outer: nested(&chain[1..]),
@@ -2058,12 +2073,19 @@ impl WidgetTree {
         let Some((bracket, others_remain)) = self.take_scroll_contact(key) else {
             return;
         };
+        let mut header = bracket.nested_header_activity;
+        let finish_header = |header: &mut Option<(ScrollController, OwnedActivity)>| {
+            if let Some((_, activity)) = header.take() {
+                activity.finish();
+            }
+        };
         for link in bracket.outer {
             if let Some(activity) = link.activity {
                 activity.finish();
             }
         }
         let Some(activity) = bracket.activity else {
+            finish_header(&mut header);
             // Releasing a nested hold still settles an out-of-range
             // position when a child tap won instead of the drag recognizer.
             if !others_remain
@@ -2101,10 +2123,12 @@ impl WidgetTree {
             return;
         };
         if others_remain {
+            finish_header(&mut header);
             activity.finish();
             return;
         }
         if !activity.is_current() {
+            finish_header(&mut header);
             return;
         }
         // A listener that requested a driven scroll during the gesture
@@ -2115,6 +2139,7 @@ impl WidgetTree {
             && !self.environment.reduced_motion
             && let Some((request, completion)) = bracket.controller.take_tracked_animation()
         {
+            finish_header(&mut header);
             self.start_driven_scroll(bracket.controller, request, completion);
             return;
         }
@@ -2123,6 +2148,7 @@ impl WidgetTree {
         } else if let Some(velocity) = bracket.end_velocity.get() {
             velocity
         } else {
+            finish_header(&mut header);
             activity.finish();
             return;
         };
@@ -2135,12 +2161,13 @@ impl WidgetTree {
         {
             let mut own = Some(activity);
             for (controller, simulation) in runs {
-                let activity = match own.take_if(|_| controller == bracket.controller) {
-                    Some(activity) => activity,
-                    None => {
-                        self.hold_scroll_flings(&controller);
-                        controller.start_owned_activity(ActivityOrigin::Drag)
-                    }
+                let activity = if let Some(activity) = own.take_if(|_| controller == bracket.controller) {
+                    activity
+                } else if let Some((_, activity)) = header.take_if(|(outer, _)| *outer == controller) {
+                    activity
+                } else {
+                    self.hold_scroll_flings(&controller);
+                    controller.start_owned_activity(ActivityOrigin::Drag)
                 };
                 let from = controller.offset();
                 let expected_revision = controller.revision();
@@ -2161,11 +2188,13 @@ impl WidgetTree {
                     activity,
                 });
             }
+            finish_header(&mut header);
             if let Some(activity) = own {
                 activity.finish();
             }
             return;
         }
+        finish_header(&mut header);
         let expected_offset = bracket.controller.offset();
         let expected_revision = bracket.controller.revision();
         // `ScrollPositionWithSingleContext.goBallistic`: the physics decides

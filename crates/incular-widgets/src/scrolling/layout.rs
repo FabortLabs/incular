@@ -1921,6 +1921,8 @@ pub(super) struct ResizingHeaderRenderSliver {
     pub(super) overscroll_behavior: SliverHeaderOverscrollBehavior,
     pub(super) scroll_state: HeaderScrollState,
     pub(super) snap: bool,
+    pub(super) snap_duration: Duration,
+    pub(super) snap_curve: Curve,
     /// Flutter persistent headers float during user scrolling, not just
     /// because a programmatic jump moves closer to the header.
     pub(super) persistent_controller: Option<ScrollController>,
@@ -2587,8 +2589,8 @@ impl RenderSliver for ResizingHeaderRenderSliver {
                 ),
                 range,
                 pinned,
-                duration: HEADER_SNAP_DURATION,
-                curve: Curve::EaseInOut,
+                duration: self.snap_duration,
+                curve: self.snap_curve.clone(),
             },
             self.snap_frame.get(),
             self.reduced_motion.get(),

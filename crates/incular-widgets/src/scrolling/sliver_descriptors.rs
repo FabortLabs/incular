@@ -3225,6 +3225,10 @@ pub struct SliverResizingHeader {
     overscroll_behavior: SliverHeaderOverscrollBehavior,
     #[builder(default)]
     snap: bool,
+    #[builder(default = Duration::from_millis(300))]
+    snap_duration: Duration,
+    #[builder(default = Curve::EaseInOut)]
+    snap_curve: Curve,
     #[builder(default, setter(strip_option))]
     show_on_screen_configuration: Option<PersistentHeaderShowOnScreenConfiguration>,
     /// Flutter `SliverPersistentHeaderDelegate.build(context, shrinkOffset,
@@ -3251,6 +3255,8 @@ impl SliverResizingHeader {
             scroll_behavior: SliverHeaderScrollBehavior::Pinned,
             overscroll_behavior: SliverHeaderOverscrollBehavior::Translate,
             snap: false,
+            snap_duration: Duration::from_millis(300),
+            snap_curve: Curve::EaseInOut,
             show_on_screen_configuration: None,
             delegate: None,
         }
@@ -3296,6 +3302,20 @@ impl SliverResizingHeader {
     #[must_use]
     pub fn snap(mut self, value: bool) -> Self {
         self.snap = value;
+        self
+    }
+
+    /// Sets the floating persistent header's snap animation duration.
+    #[must_use]
+    pub fn snap_duration(mut self, duration: Duration) -> Self {
+        self.snap_duration = duration;
+        self
+    }
+
+    /// Sets the floating persistent header's snap animation curve.
+    #[must_use]
+    pub fn snap_curve(mut self, curve: Curve) -> Self {
+        self.snap_curve = curve;
         self
     }
 
@@ -3370,6 +3390,8 @@ impl Sliver for SliverResizingHeader {
             overscroll_behavior: self.overscroll_behavior,
             scroll_state: HeaderScrollState::default(),
             snap: self.snap,
+            snap_duration: self.snap_duration,
+            snap_curve: self.snap_curve.clone(),
             persistent_controller: (floating
                 && (self.delegate.is_some() || reveal_configuration.is_some()))
             .then(|| controller.clone()),

@@ -1750,7 +1750,9 @@ fn recorded_nested_header_scene(
         } else {
             SliverHeaderScrollBehavior::Floating
         })
-        .snap(snap),
+        .snap(snap)
+        .snap_duration(Duration::from_millis(200))
+        .snap_curve(incular_animation::Curve::EaseOut),
         sample: sample.clone(),
     };
     let header = SliverOverlapAbsorber::new(header);
@@ -1845,5 +1847,56 @@ fn nested_snap_follows_wheel_direction_without_moving_the_outer_offset() {
         }
         assert_eq!(sample.get(), expected, "wheel delta {delta}");
         assert_eq!(scene.outer.offset(), 56.);
+    }
+}
+
+#[test]
+fn nested_touch_snap_moves_presentation_but_keeps_the_outer_controller_still() {
+    for extent in [56., 200.] {
+        let (mut scene, sample, _) = recorded_nested_header_scene(extent, false, true, false);
+        let row = scene.bounds(&Key::Value(24_005)).unwrap();
+        let y = row.origin.y + row.size.height / 2.;
+        let distance = extent + if extent == 56. { 244. } else { 200. };
+        scene.touch(10, PointerPhase::Down, y);
+        scene.touch(26, PointerPhase::Move, y - distance);
+        scene.touch(526, PointerPhase::Up, y - distance);
+        scene.frame(526);
+        scene.frame(820);
+        assert_eq!(sample.get(), (0., false));
+        assert_eq!(scene.outer.offset(), extent);
+
+        scene.touch(900, PointerPhase::Down, y);
+        scene.touch(916, PointerPhase::Move, y + 100.);
+        scene.frame(916);
+        assert_eq!(sample.get(), (0., false));
+        scene.touch(932, PointerPhase::Move, y + 50.);
+        scene.frame(932);
+        assert_eq!(sample.get(), (0., false));
+        scene.touch(948, PointerPhase::Move, y + 60.);
+        scene.touch(1448, PointerPhase::Up, y + 60.);
+        scene.frame(1448);
+        scene.frame(1498);
+        let opening = sample.get().0;
+        assert!(opening > 10. && opening < extent, "{extent} opening {opening}");
+        assert_eq!(scene.outer.offset(), extent);
+        scene.frame(1548);
+        assert!(sample.get().0 > opening);
+        scene.frame(1748);
+        assert_eq!(sample.get(), (extent, true));
+        assert_eq!(scene.outer.offset(), extent);
+
+        scene.touch(1800, PointerPhase::Down, y);
+        scene.touch(1816, PointerPhase::Move, y - 10.);
+        scene.touch(2316, PointerPhase::Up, y - 10.);
+        scene.frame(2316);
+        scene.frame(2366);
+        let closing = sample.get().0;
+        assert!(closing > 0. && closing < extent - 10., "{extent} closing {closing}");
+        assert_eq!(scene.outer.offset(), extent);
+        scene.frame(2416);
+        assert!(sample.get().0 < closing);
+        scene.frame(2616);
+        assert_eq!(sample.get(), (0., false));
+        assert_eq!(scene.outer.offset(), extent);
     }
 }
