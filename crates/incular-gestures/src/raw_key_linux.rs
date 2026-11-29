@@ -31,7 +31,35 @@ pub struct LinuxRawKeyData {
     pub specified_logical_key: Option<u64>,
 }
 
+impl std::fmt::Display for LinuxRawKeyData {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let toolkit = match self.toolkit {
+            LinuxKeyToolkit::Glfw => "GLFW",
+            LinuxKeyToolkit::Gtk => "GTK",
+        };
+        write!(
+            output,
+            "RawKeyEventDataLinux(toolkit: {toolkit}, unicodeScalarValues: {}, scanCode: {}, keyCode: {}, modifiers: {}, isDown: {}",
+            self.unicode_scalar_values, self.scan_code, self.key_code, self.modifiers, self.is_down,
+        )?;
+        if let Some(logical) = self.specified_logical_key {
+            write!(output, ", specifiedLogicalKey: {logical}")?;
+        }
+        output.write_str(")")
+    }
+}
+
 impl LinuxRawKeyData {
+    /// Sets the Unicode field from Flutter's wider integer packet before
+    /// decoding or dispatch. The logical-key value mask is exactly 32 bits.
+    pub fn try_with_unicode_scalar_values(
+        mut self,
+        value: u64,
+    ) -> Result<Self, std::num::TryFromIntError> {
+        self.unicode_scalar_values = u32::try_from(value)?;
+        Ok(self)
+    }
+
     #[must_use]
     pub fn key_label(self) -> Option<char> {
         char::from_u32(self.unicode_scalar_values).filter(|&ch| ch != '\0')

@@ -5623,3 +5623,9 @@ packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_previ
 packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	499	starts from workspace root when run from member package	partial-match	upstream-preview-project-startup.md#validating-and-resolving-the-project-directory
 packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	404	DTD fails to retrieve widget previews	partial-match	upstream-preview-project-startup.md#analyzer-readiness-and-startup-errors
 packages/flutter_tools/test/commands.shard/permeable/widget_preview/widget_preview_test.dart	654	start waits for analysis to complete	partial-match	upstream-preview-project-startup.md#analyzer-readiness-and-startup-errors
+packages/flutter/test/services/raw_keyboard_test.dart	1912	data.toString	paired-match	upstream-raw-key-diagnostics.md
+packages/flutter/test/services/raw_keyboard_test.dart	2142	data.toString	paired-match	upstream-raw-key-diagnostics.md
+packages/flutter/test/services/raw_keyboard_test.dart	2622	Code points with more than three Unicode scalar values are not allowed	paired-match	upstream-raw-key-diagnostics.md
+packages/flutter/test/services/raw_keyboard_test.dart	2670	data.toString	paired-match	upstream-raw-key-diagnostics.md
+packages/flutter/test/services/raw_keyboard_test.dart	2859	Code points with more than three Unicode scalar values are not allowed	paired-match	upstream-raw-key-diagnostics.md
+packages/flutter/test/services/raw_keyboard_test.dart	2922	data.toString	paired-match	upstream-raw-key-diagnostics.md

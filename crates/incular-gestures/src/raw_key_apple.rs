@@ -39,6 +39,27 @@ pub struct AppleRawKeyData {
     pub modifiers: u32,
 }
 
+impl std::fmt::Display for AppleRawKeyData {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let kind = if self.platform.is_macos() { "MacOs" } else { "Ios" };
+        write!(
+            output,
+            "RawKeyEventData{kind}(characters: {}, charactersIgnoringModifiers: {}, keyCode: {}, modifiers: {}",
+            self.characters.as_deref().unwrap_or_default(),
+            self.characters_ignoring_modifiers,
+            self.key_code,
+            self.modifiers,
+        )?;
+        if let AppleKeyPlatform::MacOs {
+            specified_logical_key: Some(logical),
+        } = self.platform
+        {
+            write!(output, ", specifiedLogicalKey: {logical}")?;
+        }
+        output.write_str(")")
+    }
+}
+
 impl PartialEq for AppleRawKeyData {
     fn eq(&self, other: &Self) -> bool {
         self.platform.is_macos() == other.platform.is_macos()
