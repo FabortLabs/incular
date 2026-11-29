@@ -12,3 +12,18 @@ In the runtime clip case an overflowing nested viewport starts with
 hard-edge coverage. Updating the same mounted viewport to anti-alias
 preserves its render identity, updates the render configuration, and
 submits anti-aliased coverage in the display list.
+
+## Resizing header and inertia cancellation
+
+Pinned :1345, :1383, :1411 and :1439 passed as well. A neutral resizing
+header starts at 200 px and its child shrinks to 104 px. A body drag of
+150/200/250 px yields (150, 0), (200, 0), or (200, 50), respectively.
+The handoff uses the outer scroll extent, not the collapsed paint size.
+
+A real correlated trackpad inertia-cancel packet adds no displacement
+to the two nested offsets, which stay (104, 50). It was formerly ignored
+in the runtime. The authored active-motion control also verifies that
+the signal stops a driven scroll on the hit path at its current offset,
+rather than allowing it to continue toward its old target. Active
+ballistic ancestors are considered without single-winner wheel
+resolution, and an out-of-range position can settle with zero velocity.

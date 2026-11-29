@@ -5740,3 +5740,7 @@ packages/flutter/test/widgets/nested_scroll_view_test.dart	141	NestedScrollView 
 packages/flutter/test/widgets/nested_scroll_view_test.dart	1260	Scrolling by less than the outer extent does not scroll the inner body	paired-match	upstream-nested-scroll-boundaries.md
 packages/flutter/test/widgets/nested_scroll_view_test.dart	1288	Scrolling by exactly the outer extent does not scroll the inner body	paired-match	upstream-nested-scroll-boundaries.md
 packages/flutter/test/widgets/nested_scroll_view_test.dart	1316	Scrolling by greater than the outer extent scrolls the inner body	paired-match	upstream-nested-scroll-boundaries.md
+packages/flutter/test/widgets/nested_scroll_view_test.dart	1345	Inertia-cancel event does not modify either position.	paired-match	upstream-nested-scroll-boundaries.md#resizing-header-and-inertia-cancellation
+packages/flutter/test/widgets/nested_scroll_view_test.dart	1383	scrolling by less than the expanded outer extent does not scroll the inner body	paired-match	upstream-nested-scroll-boundaries.md#resizing-header-and-inertia-cancellation
+packages/flutter/test/widgets/nested_scroll_view_test.dart	1411	scrolling by exactly the expanded outer extent does not scroll the inner body	paired-match	upstream-nested-scroll-boundaries.md#resizing-header-and-inertia-cancellation
+packages/flutter/test/widgets/nested_scroll_view_test.dart	1439	scrolling by greater than the expanded outer extent scrolls the inner body	paired-match	upstream-nested-scroll-boundaries.md#resizing-header-and-inertia-cancellation

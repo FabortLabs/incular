@@ -2148,6 +2148,35 @@ impl WidgetTree {
         });
     }
 
+    /// Stops ongoing kinetic motion on the hit scroll path without
+    /// applying a scroll delta. Every ancestor on that path is eligible;
+    /// there is no single-winner pointer-signal resolution for cancellation.
+    #[doc(hidden)]
+    pub fn cancel_pointer_scroll_inertia_at(&mut self, point: Offset) -> bool {
+        let Some(target) = self.hit_test(point).and_then(|render| self.element_for_render(render)) else {
+            return false;
+        };
+        let mut handled = false;
+        for (_, controller, _, _, physics) in self.scrollable_viewport_chain(target) {
+            let attachment = controller.attachment_id();
+            let kinetic = self.input.scroll_flings.iter().any(|driver| driver.controller == controller)
+                || controller.has_pending_ballistic();
+            if kinetic {
+                self.hold_scroll_flings(&controller);
+            }
+            let pixels = controller.offset();
+            let beyond = pixels < controller.min_offset() || pixels > controller.max_offset();
+            if (kinetic || beyond)
+                && controller.attachment_id() == attachment
+                && controller.current_activity_id().is_none()
+            {
+                controller.request_ballistic(0., physics);
+            }
+            handled |= kinetic || beyond;
+        }
+        handled
+    }
+
     /// Flutter `ScrollPosition.hold`, which `Scrollable._handleDragDown` calls
     /// when a pointer goes down on a viewport: a flinging viewport stops where
     /// it is and its ballistic bracket closes with `End`. A drag that follows

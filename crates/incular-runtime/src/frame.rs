@@ -2650,9 +2650,9 @@ impl Runtime {
                 self.pending_event_processing_us = self.pending_event_processing_us
                     .saturating_add(us_since_instant(started));
             }
-            // Scroll inertia-cancel is observable by embedders through
-            // the converter but is not consumed by the retained window.
-            ConvertedPointerKind::ScrollInertiaCancel(_) => {}
+            ConvertedPointerKind::ScrollInertiaCancel(event) => {
+                self.frame_requested |= self.tree.cancel_pointer_scroll_inertia_at(event.position);
+            }
         }
     }
 
