@@ -10,3 +10,14 @@ fn the_foundation_facade_exposes_neutral_error_reports() {
         assert_eq!(output, "Another exception was thrown: Test");
     });
 }
+
+#[test]
+fn structured_errors_check_the_summary_from_the_public_facade() {
+    use incular::foundation::{ErrorDescription, FlutterError, MalformedFlutterErrorKind};
+    let malformed =
+        FlutterError::try_from_parts([ErrorDescription::new("detail").into()]).unwrap_err();
+    assert_eq!(
+        malformed.kind(),
+        MalformedFlutterErrorKind::MissingLeadingSummary
+    );
+}

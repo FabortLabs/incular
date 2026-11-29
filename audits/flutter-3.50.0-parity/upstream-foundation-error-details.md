@@ -25,3 +25,9 @@ The three exact located assertion registrations compare a short message, a 100-w
 Both original `debugPrintStack` registrations passed on the pinned reference. The first native fixture captures a real Rust stack, writes its label first and caps it at seven frames without cutting a frame's source lines. The second captures a live caller during report construction, emits it through the actual throttled console sink, and checks the uppercase library header, context, exception, caller and separately collected information in order. Rust uses native symbols instead of pretending to have Dart stack frames.
 
 All 16 focused native core tests passed. A separate neutral Foundation façade test passed with no default features, so applications can use these reporting APIs without a design-system dependency.
+
+## Typed summaries and malformed diagnostic parts
+
+Message strings and real typed input errors now retain exactly one ErrorSummary node, including its typed diagnostic value, rather than only presenting the message as unstructured text. The original summary registration compares the same two cases.
+
+The Rust structured constructor reports empty, missing-leading-summary, and multiple-summary errors as typed results. It preserves and displays all supplied parts, including a misplaced summary and the order of duplicate summaries. The malformed original is partial: the native API returns an error rather than throwing a Dart assertion, and its bug-report link points to Incular. Both original Flutter registrations and all 20 selected native core/façade tests passed.

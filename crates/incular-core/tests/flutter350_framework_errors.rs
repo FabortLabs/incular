@@ -160,3 +160,106 @@ fn two_initial_framework_frames_add_a_report_hint_before_the_retained_stack() {
     assert!(hint < trace);
     assert!(formatted.contains("https://github.com/FabortLabs/incular/issues/new"));
 }
+
+#[test]
+fn malformed_diagnostics_keep_the_parts_and_explain_each_validation_failure() {
+    use incular_core::{ErrorDiagnostic, MalformedFlutterErrorKind as Kind};
+
+    let summary = |text| ErrorDiagnostic::new(text, DiagnosticLevel::Summary);
+    let description = |text| ErrorDescription::new(text).into();
+    let empty = FlutterError::try_from_parts([]).unwrap_err();
+    assert_eq!(empty.kind(), Kind::Empty);
+    assert_eq!(
+        empty.details().to_string(),
+        format!("{DEFAULT}The following assertion was thrown:\nEmpty FlutterError\n{RULE}"),
+    );
+
+    let missing =
+        FlutterError::try_from_parts([description("Error description without a summary")])
+            .unwrap_err();
+    assert_eq!(missing.kind(), Kind::MissingLeadingSummary);
+    assert!(missing.details().to_string().contains(
+        "\nFlutterError is missing a summary.\nAll FlutterError objects should start with a short (one line)\n",
+    ));
+    assert!(
+        missing
+            .details()
+            .to_string()
+            .contains("\nMalformed FlutterError:\n  Error description without a summary\n")
+    );
+    assert_eq!(missing.diagnostics().len(), 1);
+
+    let duplicate = FlutterError::try_from_parts([
+        summary("Error Summary A"),
+        description("Some descriptionA"),
+        summary("Error Summary B"),
+        description("Some descriptionB"),
+    ])
+    .unwrap_err();
+    assert_eq!(duplicate.kind(), Kind::MultipleSummaries);
+    let rendered = duplicate.details().to_string();
+    assert!(rendered.contains("\nFlutterError contained multiple error summaries.\n"));
+    assert!(rendered.contains("\nMalformed FlutterError:\n  Error Summary A\n  Some descriptionA\n  Error Summary B\n  Some descriptionB\n"));
+    assert!(rendered.contains("\nThe malformed error has 2 summaries.\nSummary 1: Error Summary A\nSummary 2: Error Summary B\n"));
+
+    let misplaced =
+        FlutterError::try_from_parts([description("Some description"), summary("Error summary")])
+            .unwrap_err();
+    assert_eq!(misplaced.kind(), Kind::MissingLeadingSummary);
+    assert!(
+        misplaced
+            .details()
+            .to_string()
+            .contains("\nMalformed FlutterError:\n  Some description\n  Error summary\n")
+    );
+    assert!(
+        misplaced
+            .details()
+            .to_string()
+            .contains("https://github.com/FabortLabs/incular/issues/new")
+    );
+
+    let good =
+        FlutterError::try_from_parts([summary("Error summary"), description("Details")]).unwrap();
+    assert_eq!(good.diagnostics()[0].level(), DiagnosticLevel::Summary);
+    assert_eq!(good.diagnostics()[1].as_str(), "Details");
+}
+
+fn required_argument(label: &str, value: Option<i32>) -> std::io::Result<i32> {
+    value.ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("Invalid argument(s) ({label}): Must not be null"),
+        )
+    })
+}
+
+#[test]
+fn string_reports_and_a_real_typed_input_error_produce_one_structured_summary() {
+    let error = required_argument("myArgument", None).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    for (details, expected) in [
+        (
+            FlutterErrorDetails::new("User thrown string"),
+            "User thrown string",
+        ),
+        (
+            FlutterErrorDetails::from_error(&error),
+            "Invalid argument(s) (myArgument): Must not be null",
+        ),
+    ] {
+        let node = details.to_diagnostics_node();
+        let summaries = node
+            .properties()
+            .iter()
+            .filter(|property| property.node_type() == "ErrorSummary")
+            .collect::<Vec<_>>();
+        assert_eq!(summaries.len(), 1);
+        assert_eq!(
+            summaries[0].to_json(Default::default(), &())["value"],
+            serde_json::json!([expected])
+        );
+        assert_eq!(details.summary().level(), DiagnosticLevel::Summary);
+        assert_eq!(details.summary().as_str(), expected);
+    }
+}

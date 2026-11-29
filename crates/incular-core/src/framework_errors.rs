@@ -35,7 +35,14 @@ impl ErrorDiagnostic {
 
     #[must_use]
     pub fn to_diagnostics_node(&self) -> DiagnosticsNode {
+        let kind = match self.level {
+            DiagnosticLevel::Summary => "ErrorSummary",
+            DiagnosticLevel::Hint => "ErrorHint",
+            _ => "ErrorDescription",
+        };
         DiagnosticsNode::property(&DiagnosticsProperty::message(&self.text).level(self.level))
+            .with_runtime_type(kind)
+            .with_detail("value", serde_json::json!([&self.text]))
     }
 }
 
@@ -100,6 +107,31 @@ impl FlutterError {
         Self { diagnostics }
     }
 
+    /// Builds a structured error. Exactly one summary must come first.
+    pub fn try_from_parts(
+        parts: impl IntoIterator<Item = ErrorDiagnostic>,
+    ) -> Result<Self, MalformedFlutterError> {
+        let diagnostics = parts.into_iter().collect::<Vec<_>>();
+        let problem = match diagnostics.first() {
+            None => Some(MalformedFlutterErrorKind::Empty),
+            Some(first) if first.level != DiagnosticLevel::Summary => {
+                Some(MalformedFlutterErrorKind::MissingLeadingSummary)
+            }
+            Some(_)
+                if diagnostics[1..]
+                    .iter()
+                    .any(|part| part.level == DiagnosticLevel::Summary) =>
+            {
+                Some(MalformedFlutterErrorKind::MultipleSummaries)
+            }
+            Some(_) => None,
+        };
+        match problem {
+            Some(kind) => Err(MalformedFlutterError { kind, diagnostics }),
+            None => Ok(Self { diagnostics }),
+        }
+    }
+
     #[must_use]
     pub fn diagnostics(&self) -> &[ErrorDiagnostic] {
         &self.diagnostics
@@ -136,12 +168,98 @@ impl fmt::Display for FlutterError {
 
 impl std::error::Error for FlutterError {}
 
+/// Why a structured framework error could not be built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MalformedFlutterErrorKind {
+    Empty,
+    MissingLeadingSummary,
+    MultipleSummaries,
+}
+
+/// Retains every supplied part so a broken report is still diagnosable.
+#[derive(Clone, Debug)]
+pub struct MalformedFlutterError {
+    kind: MalformedFlutterErrorKind,
+    diagnostics: Vec<ErrorDiagnostic>,
+}
+
+impl MalformedFlutterError {
+    #[must_use]
+    pub const fn kind(&self) -> MalformedFlutterErrorKind {
+        self.kind
+    }
+
+    #[must_use]
+    pub fn diagnostics(&self) -> &[ErrorDiagnostic] {
+        &self.diagnostics
+    }
+
+    /// Reports the invalid structure as a framework assertion.
+    #[must_use]
+    pub fn details(&self) -> FlutterErrorDetails {
+        FlutterErrorDetails {
+            is_assertion: true,
+            ..FlutterErrorDetails::new(self.to_string())
+        }
+    }
+}
+
+impl fmt::Display for MalformedFlutterError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.kind {
+            MalformedFlutterErrorKind::Empty => return formatter.write_str("Empty FlutterError"),
+            MalformedFlutterErrorKind::MissingLeadingSummary => writeln!(
+                formatter,
+                concat!(
+                    "FlutterError is missing a summary.\n",
+                    "All FlutterError objects should start with a short (one line) summary description of the problem that was detected."
+                )
+            )?,
+            MalformedFlutterErrorKind::MultipleSummaries => writeln!(
+                formatter,
+                concat!(
+                    "FlutterError contained multiple error summaries.\n",
+                    "All FlutterError objects should have only a single short (one line) summary description of the problem that was detected."
+                )
+            )?,
+        }
+        writeln!(formatter, "Malformed FlutterError:")?;
+        for part in &self.diagnostics {
+            for line in part.as_str().split('\n') {
+                writeln!(formatter, "  {line}")?;
+            }
+        }
+        if self.kind == MalformedFlutterErrorKind::MultipleSummaries {
+            let summaries = self
+                .diagnostics
+                .iter()
+                .filter(|part| part.level == DiagnosticLevel::Summary);
+            writeln!(
+                formatter,
+                "\nThe malformed error has {} summaries.",
+                summaries.clone().count()
+            )?;
+            for (index, summary) in summaries.enumerate() {
+                writeln!(formatter, "Summary {}: {summary}", index + 1)?;
+            }
+        }
+        formatter.write_str(concat!(
+            "\nThis error should still help you solve your problem, however please also report this ",
+            "malformed error in the framework by filing a bug on GitHub:\n",
+            "  https://github.com/FabortLabs/incular/issues/new"
+        ))
+    }
+}
+
+impl std::error::Error for MalformedFlutterError {}
+
 /// Context for a message reported by the framework. The supporting
 /// diagnostics are collected only for the full report.
 #[derive(Clone)]
 pub struct FlutterErrorDetails {
     message: String,
     is_assertion: bool,
+    exception_type: Option<&'static str>,
     silent: bool,
     stack: Option<String>,
     native_stack: bool,
@@ -156,12 +274,36 @@ impl FlutterErrorDetails {
         Self {
             message: message.into(),
             is_assertion: false,
+            exception_type: None,
             silent: false,
             stack: None,
             native_stack: false,
             library: None,
             context: None,
             information: None,
+        }
+    }
+
+    /// Reports a typed Rust error. The diagnostic heading carries the type;
+    /// the summary comes from the error's own display implementation.
+    #[must_use]
+    pub fn from_error<E: std::error::Error>(error: &E) -> Self {
+        let name = std::any::type_name::<E>();
+        let name = name.rsplit("::").next().unwrap_or(name);
+        let message = error.to_string();
+        let body = message
+            .strip_prefix(name)
+            .and_then(|rest| rest.strip_prefix(": "))
+            .unwrap_or(&message)
+            .trim_end();
+        let body = if body.is_empty() {
+            "  <no message available>"
+        } else {
+            body
+        };
+        Self {
+            exception_type: Some(name),
+            ..Self::new(body)
         }
     }
 
@@ -281,7 +423,7 @@ impl FlutterErrorDetails {
         let kind = if self.is_assertion {
             "assertion"
         } else {
-            "message"
+            self.exception_type.unwrap_or("message")
         };
         let mut properties = vec![
             ErrorDiagnostic::new(

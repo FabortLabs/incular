@@ -69,6 +69,11 @@ impl DiagnosticsNode {
         }
     }
 
+    pub(crate) fn with_runtime_type(mut self, name: &'static str) -> Self {
+        self.details.insert("type".into(), json!(name));
+        self
+    }
+
     /// Sets the label independently of the node description.
     #[must_use]
     pub fn named(mut self, name: impl Into<String>) -> Self {
