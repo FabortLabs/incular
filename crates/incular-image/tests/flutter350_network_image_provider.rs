@@ -113,16 +113,26 @@ fn non_200_drains_and_evicts_raw_and_resized_pending_requests_before_delivery() 
         let request = NetworkImageRequest::new(URL);
         let provider = loader.image(request.clone());
         let config = ImageConfiguration::empty();
+        let resized_provider = ResizeImage::new(provider.clone(), Some(5), Some(5));
         let resolve = || {
             if resized {
-                ResizeImage::new(provider.clone(), Some(5), Some(5)).resolve(&config)
+                resized_provider.resolve(&config)
             } else {
                 provider.resolve(&config)
             }
         };
+        let cached = || {
+            if resized {
+                resized_provider.resolve_cached(&config, None)
+            } else {
+                provider.resolve_cached(&config, None)
+            }
+        };
         assert!(!loader.contains_request(&request));
+        assert!(cached().is_none());
         let stream = resolve();
         assert_eq!(loader.pending_image_count(), 1);
+        assert_eq!(cached(), Some(stream.clone()));
         if !resized {
             assert!(loader.contains_request(&request));
         }
@@ -151,11 +161,33 @@ fn non_200_drains_and_evicts_raw_and_resized_pending_requests_before_delivery() 
         finish(&stream);
         assert_eq!(errors.get(), 1);
         assert!(!loader.contains_request(&request));
+        assert!(
+            cached().is_none(),
+            "the exact provider variant must be untracked"
+        );
         assert_eq!(loader.retained(), (0, 0));
         let retry = resolve();
+        let duplicate = resolve();
+        assert_eq!(retry, duplicate);
+        assert_eq!(cached(), Some(retry.clone()));
+        let frames = Rc::new(RefCell::new(Vec::new()));
+        let _subscribers = [&retry, &duplicate].map(|stream| {
+            let frames = frames.clone();
+            stream.listen(ImageStreamListener::new(Rc::new(
+                move |info, synchronous| {
+                    assert!(!synchronous);
+                    let decoded = info.image().decoded();
+                    assert_eq!((decoded.width(), decoded.height()), (1, 1));
+                    frames.borrow_mut().push(info.image().id());
+                },
+            )))
+        });
         finish(&retry);
         assert!(matches!(retry.state(), ImageLoadState::Ready(_)));
         assert_eq!(client.calls(), 2);
+        assert_eq!(frames.borrow().len(), 2);
+        assert_eq!(frames.borrow()[0], frames.borrow()[1]);
+        assert_eq!(cached(), Some(retry));
         owner.join();
     }
 }
@@ -278,4 +310,45 @@ fn clearing_pending_work_prevents_late_admission_and_budget_preserves_returned_f
     drop(live);
     assert_eq!(loader.live_image_count(), 0);
     assert!(descriptor.resolve_cached(&config, None).is_none());
+}
+
+#[test]
+fn identical_requests_use_only_their_selected_client_and_its_own_cache() {
+    let error1 = ImageError::Io("client1".into());
+    let error2 = ImageError::Io("client2".into());
+    let client1 = Client::new([Err(error1.clone()), Ok(success())]);
+    let client2 = Client::new([Err(error2.clone()), Ok(success())]);
+    let executor = Executor::default();
+    let loader1 = executor.loader(client1.clone());
+    let loader2 = executor.loader(client2.clone());
+    let request = NetworkImageRequest::new(URL);
+    let first = loader1.image(request.clone());
+    let second = loader2.image(request);
+    assert_ne!(first, second);
+    let configuration = ImageConfiguration::empty();
+    for (descriptor, error) in [(&first, error1), (&second, error2)] {
+        let stream = descriptor.resolve(&configuration);
+        let observed = Rc::new(RefCell::new(Vec::new()));
+        stream.set_unhandled_error_reporter(|error| {
+            panic!("the active listener should prevent a fallback report: {error}")
+        });
+        let _listener = stream.listen(
+            ImageStreamListener::new(Rc::new(|_, _| panic!("the selected client failed")))
+                .on_error(Rc::new({
+                    let observed = observed.clone();
+                    move |error| observed.borrow_mut().push(error)
+                })),
+        );
+        finish(&stream);
+        assert_eq!(observed.borrow().as_slice(), std::slice::from_ref(&error));
+    }
+    let ready1 = first.resolve(&configuration);
+    finish(&ready1);
+    assert!(second.resolve_cached(&configuration, None).is_none());
+    let ready2 = second.resolve(&configuration);
+    finish(&ready2);
+    assert_ne!(ready1, ready2);
+    assert_eq!(client1.calls(), 2);
+    assert_eq!(client2.calls(), 2);
+    executor.join();
 }

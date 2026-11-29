@@ -153,6 +153,11 @@ pub mod prelude {
         ImageSource, ImageStream, ImageStreamCompleter, ImageStreamListener, ImageStreamSubscription,
         MemoryImage, ResizeImage, ResizeImageKey, ResizeImagePolicy, WeakImagePlayback,
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    pub use incular_image::{
+        NetworkImage, NetworkImageHttpClient, NetworkImageJob, NetworkImageLoader,
+        NetworkImageRequest, NetworkImageResponse,
+    };
     pub use incular_navigation::{
         BackDispatchReport, BackDispatcher, BottomSheet, Dialog, HeroController, LocalHistoryEntry,
         ModalBarrier, NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigationEvent, NavigationRestoreReport,

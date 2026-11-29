@@ -227,6 +227,18 @@ impl ImageStream {
             })
     }
 
+    /// Sets this stream's fallback error reporter. An active grouped
+    /// listener with an error handler receives the failure instead.
+    /// This does not change the failed state or other streams.
+    pub fn set_unhandled_error_reporter(&self, report: impl Fn(ImageError) + 'static) {
+        let policy = self
+            .cell
+            .unhandled_errors
+            .get_or_init(UnhandledImageErrors::default);
+        let previous = policy.reporter.replace(Some(Rc::new(report)));
+        drop(previous);
+    }
+
     /// A loading stream and the completer that finishes it.
     #[must_use]
     pub fn loading() -> (Self, ImageStreamCompleter) {
@@ -981,13 +993,7 @@ impl ImageStreamCompleter {
     /// without an active grouped error callback. This is independent of
     /// the stream's typed failed state and does not redirect other streams.
     pub fn set_unhandled_error_reporter(&self, report: impl Fn(ImageError) + 'static) {
-        let policy = self
-            .stream
-            .cell
-            .unhandled_errors
-            .get_or_init(UnhandledImageErrors::default);
-        let previous = policy.reporter.replace(Some(Rc::new(report)));
-        drop(previous);
+        self.stream.set_unhandled_error_reporter(report);
     }
 
     /// Flutter `reportImageChunkEvent`.

@@ -306,6 +306,11 @@ pub use incular_image::{
     ImageChunkEvent, ImageConfiguration, ImageLoadState, ImageProvider, ImageResizeOptions,
     ImageStream, ImageStreamCompleter, MemoryImage, ResizeImage, ResizeImageKey, ResizeImagePolicy,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use incular_image::{
+    NetworkImage, NetworkImageHttpClient, NetworkImageJob, NetworkImageLoader, NetworkImageRequest,
+    NetworkImageResponse,
+};
 pub use incular_platform::autofill::AutofillContextAction;
 pub use incular_platform::{SystemSound, SystemSoundType};
 pub use incular_platform::{

@@ -8,14 +8,14 @@ injects a fake HTTP client; it does not fetch public network resources.
 | --- | --- | --- |
 | 51 | A 404 becomes an exception with the status and resolved URL after draining the response; pending cache entry evicted. | Paired: pending entry is removed before the typed 404 and input URI reach the error listener, after draining the whole error body. |
 | 96 | Same contract through a resized provider. | Paired: a real ResizeImage observes the same drained and evicted failure and can immediately retry. |
-| 145 | A new resolution selects the configured debug client. | Open: typed application providers are not a native network transport hook. |
-| 177 | The active error listener handles the transport I/O error without a fallback report. | Partial: the HTTP reader preserves typed I/O errors, and the adjacent native stream tests verify active-handler routing. The exact combined failure path is still open. |
+| 145 | A new resolution selects the configured debug client. | Partial: two explicitly injected clients independently produce the expected errors and never share cache entries. A global mutable debug override is not provided. |
+| 177 | The active error listener handles the transport I/O error without a fallback report. | Paired: clients deliver a typed I/O failure through the actual provider to its active listener. The per-stream fallback is installed and must not run. |
 | 217 | Each eight-byte response packet is published in order with cumulative bytes and the same expected length before the decoded frame. | Paired: an injected HTTP client feeds the original 126-byte PNG in eight-byte packets through the actual background reader and UI image stream. All 16 events precede the decoded transparent frame. |
 | 257 | A socket failure evicts the pending URL key. | Paired: the transport failure is already untracked when its listener runs; another resolve performs a real retry. |
 | 291 | Equal URL/scale/header arguments reuse the decoded stream without a second HTTP request. | Paired: real pending and decoded stream identity, one HTTP request, and exactly one live image observer entry; differing header values do not hit this cache. |
 | 336 | The completer's debug label is the URL. | Paired: the stream exposes the resolved request URL as its debug label before completion. |
 
-Native tests exercise the injected transport, grouped listener and real decoder. Six of the eight registrations now pair. Dart debug global override and zone-specific errors are not equivalent to native injected clients and typed callbacks.
+Native tests exercise the injected transport, grouped listener and real decoder. Seven of the eight registrations now pair on the tested behavior. The Dart global debug override is only partial: native clients use separate, explicitly selected loaders.
 The transparent PNG fixture is the pinned `kTransparentImage` from
 `packages/flutter/test/image_data.dart`; its Flutter BSD license is
 included alongside the bytes.
@@ -95,4 +95,33 @@ default bundled HTTP client, or web HTML image strategies.
 cargo test --locked --offline -j1 -p incular-image \
   --test flutter350_network_image_provider --test flutter350_network_http_response \
   --test flutter350_resize_image -- --test-threads=1
+```
+
+## Actual resized key, shared retry, and mounted paint
+
+An authored Flutter control obtains the **actual** resized cache key,
+holds the 404 behind a gate, verifies that exact key is pending, then
+confirms it becomes untracked after the failure and the next event turn.
+With the failed listener still attached, two equivalent retry resolves
+share the second HTTP request and both receive clones of the successful
+1×1 decoder image. The native raw/resized comparison observes the actual
+variant via `resolve_cached`, verifies the same eviction and pair of
+callbacks, and proves both listeners receive the same decoded image ID.
+This adds confidence to :96 without adding an original-registration count.
+
+A mounted native `Image::provider` starts at zero natural extent with
+no paint, then draws a real 3×2 decoded resource once the worker finishes.
+It uses the same cached resource ID and does not issue another request.
+The separately selected client test protects the loader's credential and
+cache boundary, while checking that the active listener gets each
+transport error instead of the stream's fallback reporter.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe network_resize_error_retry_test.dart
+cargo test --locked --offline -j1 -p incular-image \
+  --test flutter350_network_image_provider --test flutter350_image_unhandled_errors \
+  --test flutter350_network_http_response -- --test-threads=1
+cargo test --locked --offline -j1 -p incular-widgets \
+  --test flutter350_network_provider_widget --test flutter350_async_bundled_image \
+  --test scroll_aware_image -- --test-threads=1
 ```
