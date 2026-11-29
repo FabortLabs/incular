@@ -806,3 +806,39 @@ fn a_coordinated_wheel_sample_notifies_both_positions_before_and_after_updates()
     assert_eq!((outer.offset(), inner.offset()), (250., 0.));
     assert!(!scrolled.get());
 }
+
+#[test]
+fn outer_position_listener_observes_shared_touch_and_wheel_directions() {
+    use std::{cell::Cell, rc::Rc};
+
+    let mut scene = BounceScene::new(incular_config::TargetPlatform::Linux);
+    let last_direction = Rc::new(Cell::new(0));
+    let outer = scene.outer.clone();
+    let sample = last_direction.clone();
+    let _listener = scene.outer.add_position_listener(move || {
+        let direction = outer.user_scroll_direction_sign();
+        if direction != 0 {
+            sample.set(direction);
+        }
+    });
+
+    scene.touch(10, PointerPhase::Down, 300.);
+    scene.touch(26, PointerPhase::Move, 280.);
+    scene.touch(526, PointerPhase::Up, 280.);
+    assert_eq!(last_direction.get(), 1, "touch toward the trailing edge");
+
+    last_direction.set(0);
+    wheel(&mut scene.runtime, scene.start + Duration::from_millis(550), 300., 20.);
+    assert_eq!(last_direction.get(), 1, "wheel toward the trailing edge");
+
+    last_direction.set(0);
+    scene.touch(600, PointerPhase::Down, 300.);
+    scene.touch(616, PointerPhase::Move, 320.);
+    scene.touch(1116, PointerPhase::Up, 320.);
+    assert_eq!(last_direction.get(), -1, "touch toward the leading edge");
+
+    last_direction.set(0);
+    wheel(&mut scene.runtime, scene.start + Duration::from_millis(1140), 300., -20.);
+    assert_eq!(last_direction.get(), -1, "wheel toward the leading edge");
+    assert_eq!(scene.outer.user_scroll_direction_sign(), 0);
+}

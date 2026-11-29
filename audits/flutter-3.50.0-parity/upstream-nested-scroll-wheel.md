@@ -18,3 +18,13 @@ The header builder receives false before the wheel sample and true
 when the inner body advances. Reversing the inner motion to zero
 rebuilds the header with false again, while the outer offset stays
 at its collapsed extent.
+
+## Shared direction
+
+In :2567 the outer controller's position listener sees reverse for
+the 20 px touch and wheel increments, then forward for both 20 px
+decrements. This also holds when the inner viewport owns the touch
+drag and only the shared coordinator moves the outer position.
+The mounted regression samples direction inside the position callback
+and verifies the outer controller reports idle after the final wheel
+sample. The native test failed on the first drag before the fix.

@@ -252,7 +252,20 @@ impl ScrollController {
     #[doc(hidden)]
     #[must_use]
     pub fn user_scroll_direction_sign(&self) -> i8 {
-        self.state.borrow().activity_user_direction
+        let (direction, coordinator) = {
+            let state = self.state.borrow();
+            (
+                state.activity_user_direction,
+                state.nested_outer.clone().or_else(|| {
+                    state.drive_delegate.as_ref()?.nested_coordinator()
+                }),
+            )
+        };
+        if direction != 0 {
+            direction
+        } else {
+            coordinator.map_or(0, |coordinator| coordinator.active_direction_sign())
+        }
     }
 
     /// Publishes a changed drag direction before its offset/overscroll.

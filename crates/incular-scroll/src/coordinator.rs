@@ -216,6 +216,18 @@ impl NestedScrollViewCoordinator {
         self.state.borrow().inner.as_ref()?.upgrade()
     }
 
+    // A body-owned drag can move the outer position without giving it a
+    // separate gesture owner. Its listeners still see the shared direction.
+    pub(crate) fn active_direction_sign(&self) -> i8 {
+        [self.inner(), self.outer()]
+            .into_iter()
+            .flatten()
+            .filter(|controller| controller.has_clients())
+            .map(|controller| controller.state.borrow().activity_user_direction)
+            .find(|&direction| direction != 0)
+            .unwrap_or(0)
+    }
+
     /// Makes `outer` this view's outer position, releasing a previous one.
     pub fn attach_outer(&self, outer: &ScrollController) {
         let previous = self.outer();
