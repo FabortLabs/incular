@@ -5950,3 +5950,7 @@ packages/flutter/test/widgets/autocomplete_test.dart	151	can split the field and
 packages/flutter/test/widgets/autocomplete_test.dart	636	can filter and select a list of custom User options	paired-match	upstream-raw-autocomplete-split-and-options.md
 packages/flutter/test/widgets/autocomplete_test.dart	723	can specify a custom display string for a list of custom User options	paired-match	upstream-raw-autocomplete-split-and-options.md
 packages/flutter/test/widgets/autocomplete_test.dart	1358	can create a field outside of fieldViewBuilder	paired-match	upstream-raw-autocomplete-split-and-options.md
+packages/flutter/test/widgets/autocomplete_test.dart	505	'correct options alignment for RTL in direction $openDirection'	paired-match	upstream-raw-autocomplete-window-geometry.md#directionality-frame-updates-and-query-results
+packages/flutter/test/widgets/autocomplete_test.dart	568	'options width matches field width with open direction $openDirection'	paired-match	upstream-raw-autocomplete-window-geometry.md#directionality-frame-updates-and-query-results
+packages/flutter/test/widgets/autocomplete_test.dart	1143	options follow field when it moves	paired-match	upstream-raw-autocomplete-window-geometry.md#directionality-frame-updates-and-query-results
+packages/flutter/test/widgets/autocomplete_test.dart	3233	optionsBuilder does not have to be a pure function	paired-match	upstream-raw-autocomplete-window-geometry.md#directionality-frame-updates-and-query-results

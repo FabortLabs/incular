@@ -30,3 +30,34 @@ bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/autoco
 cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_raw_autocomplete_geometry -- --test-threads=1
 ```
+
+## Directionality, frame updates, and query results
+
+Both pinned RTL/width registrations (:505 and :568) expanded into three
+runs each. Up, down and most-space variants all passed. The native mounted
+options view aligns a 100px RTL list exactly to the field's right edge.
+An expanding list takes the field's actual width; when space is tied
+around a centered field, most-space opens downward like Flutter.
+
+The downward popup follows a retained field from center to the top in
+the first requested frame (:1143), retaining both the real element and
+focus. The separate async control (:3233) returns different results when
+the user comes back to `ele`: the first result contains chameleon and
+elephant, and the second successfully opens with the exact alternate
+option even after Escape and an intervening `eleo` request. No request
+can substitute its payload just because the text was seen before.
+The focused native geometry and async targets passed 26 tests.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/autocomplete_test.dart \
+  'correct options alignment for RTL in direction OptionsViewOpenDirection.up' \
+  'correct options alignment for RTL in direction OptionsViewOpenDirection.down' \
+  'correct options alignment for RTL in direction OptionsViewOpenDirection.mostSpace' \
+  'options width matches field width with open direction OptionsViewOpenDirection.up' \
+  'options width matches field width with open direction OptionsViewOpenDirection.down'
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/autocomplete_test.dart \
+  'options width matches field width with open direction OptionsViewOpenDirection.mostSpace' \
+  'options follow field when it moves' 'optionsBuilder does not have to be a pure function'
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_raw_autocomplete_geometry --test flutter350_raw_autocomplete_async -- --test-threads=1
+```

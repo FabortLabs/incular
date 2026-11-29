@@ -278,3 +278,32 @@ fn moving_the_caret_does_not_invalidate_a_pending_text_query() {
     fixture.assert_delivered(&runtime, Some(&["chameleon", "elephant"]));
     assert_eq!(fixture.editing.selection(), TextSelection::collapsed(1));
 }
+
+#[test]
+fn an_async_options_builder_can_return_different_values_for_the_same_later_query() {
+    let fixture = Fixture::new();
+    let mut runtime = mount(fixture.widget());
+    fixture.focus.request_focus();
+    fixture.query(&mut runtime, "ele");
+    fixture.deliver(&mut runtime, "ele");
+    fixture.assert_delivered(&runtime, Some(&["chameleon", "elephant"]));
+
+    let escape = KeyboardKey::Named(NamedKey::Escape);
+    let _ = runtime.dispatch_keyboard_event(KeyboardEvent::key_down(escape.clone(), Code::Escape));
+    let _ = runtime.dispatch_keyboard_event(KeyboardEvent::key_up(escape, Code::Escape));
+    frame(&mut runtime);
+    assert!(!is_open(&runtime));
+    fixture.query(&mut runtime, "eleo");
+    assert!(!is_open(&runtime));
+    fixture.query(&mut runtime, "ele");
+    assert!(!is_open(&runtime));
+    fixture.deliver(&mut runtime, "eleo");
+    assert!(!is_open(&runtime));
+    assert!(
+        fixture
+            .take("ele")
+            .complete(vec!["something new and crazy for ele!"])
+    );
+    frame(&mut runtime);
+    fixture.assert_delivered(&runtime, Some(&["something new and crazy for ele!"]));
+}

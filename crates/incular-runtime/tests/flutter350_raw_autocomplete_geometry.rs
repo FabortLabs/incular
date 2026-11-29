@@ -769,3 +769,112 @@ fn a_popup_hides_at_the_nested_viewport_edge_even_inside_the_window() {
     assert!(options(&runtime).is_some());
     assert_eq!(runtime.focused_element(), Some(focus));
 }
+
+const OPEN_DIRECTIONS: [OptionsViewOpenDirection; 3] = [
+    OptionsViewOpenDirection::Up,
+    OptionsViewOpenDirection::Down,
+    OptionsViewOpenDirection::MostSpace,
+];
+
+#[test]
+fn all_popup_directions_align_a_narrow_rtl_options_view_to_the_fields_right_edge() {
+    use incular_widgets::{Directionality, Padding};
+
+    let size = Size::new(800., 600.);
+    for direction in OPEN_DIRECTIONS {
+        let widget = raw(Some(direction), &["a"], |_| {
+            SizedBox::new().width(100.).height(48.).into()
+        });
+        let mut runtime = app(
+            Directionality::new(
+                TextDirection::Rtl,
+                Padding::symmetric(32., 0., Align::new(Alignment::CENTER, widget)),
+            ),
+            size,
+        );
+        assert!(runtime.tree().element_with_key(&"options".into()).is_none());
+        tap_field(&mut runtime);
+        frame(&mut runtime, size);
+        let field = rect(&runtime, "field");
+        let options = rect(&runtime, "options");
+        assert_eq!(options.size.width, 100.);
+        assert_eq!(
+            options.origin.x + options.size.width,
+            field.origin.x + field.size.width,
+            "{direction:?}"
+        );
+    }
+}
+
+#[test]
+fn expanding_popup_width_matches_the_field_and_most_space_breaks_a_center_tie_downward() {
+    use incular_widgets::Padding;
+
+    let size = Size::new(800., 600.);
+    for direction in OPEN_DIRECTIONS {
+        let widget = raw(Some(direction), &["a"], |_| SizedBox::expand().into());
+        let mut runtime = app(
+            Padding::symmetric(32., 0., Align::new(Alignment::CENTER, widget)),
+            size,
+        );
+        tap_field(&mut runtime);
+        frame(&mut runtime, size);
+        let field = rect(&runtime, "field");
+        let options = rect(&runtime, "options");
+        assert_eq!(options.size.width, field.size.width);
+        match direction {
+            OptionsViewOpenDirection::Up => assert_eq!(bottom(options), field.origin),
+            OptionsViewOpenDirection::Down | OptionsViewOpenDirection::MostSpace => {
+                assert_eq!(options.origin, bottom(field), "{direction:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn downward_options_follow_a_moved_field_on_the_first_requested_frame() {
+    let size = Size::new(800., 600.);
+    let revision = Rc::new(Cell::new(0));
+    let child = Widget::from(raw(None, &["chameleon", "elephant"], |_| {
+        SizedBox::expand().into()
+    }));
+    let scene = Widget::stateful_builder(revision.clone(), {
+        let revision = revision.clone();
+        move |_| {
+            Align::new(
+                if revision.get() == 0 {
+                    Alignment::CENTER
+                } else {
+                    Alignment::TOP_CENTER
+                },
+                child.clone(),
+            )
+            .into()
+        }
+    });
+    let mut runtime = app(scene, size);
+    tap_field(&mut runtime);
+    frame(&mut runtime, size);
+    let field_id = runtime.tree().element_with_key(&"field".into()).unwrap();
+    let controller = runtime.tree().text_controller(field_id).unwrap();
+    controller.set_text("ele");
+    frame(&mut runtime, size);
+    let first = rect(&runtime, "field");
+    let first_popup = rect(&runtime, "options");
+    assert_eq!(first_popup.origin, bottom(first));
+    let focus = runtime.focused_element();
+
+    revision.set(1);
+    frame(&mut runtime, size);
+    let moved = rect(&runtime, "field");
+    let moved_popup = rect(&runtime, "options");
+    assert!(moved.origin.y < first.origin.y);
+    assert_ne!(moved_popup.origin, first_popup.origin);
+    assert_eq!(moved_popup.origin, bottom(moved));
+    assert_eq!(
+        runtime.tree().element_with_key(&"field".into()),
+        Some(field_id)
+    );
+    assert_eq!(runtime.focused_element(), focus);
+    assert_eq!(controller.text(), "ele");
+}
