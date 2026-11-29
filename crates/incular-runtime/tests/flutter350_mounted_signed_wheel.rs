@@ -168,3 +168,49 @@ fn mounted_signed_builder_never_builds_a_revisited_index_twice() {
         assert!(calls.values().all(|&count| count == 1), "{calls:?}");
     }
 }
+
+#[test]
+fn looping_wheel_reuses_the_first_row_both_before_and_after_the_wrap() {
+    let rows = (0..10)
+        .map(|index| Widget::from(SizedBox::new().width(400.).height(100.)).with_key(key(index)))
+        .collect();
+    let wheel = SignedWheelViewport::looping(0, 100., rows);
+    let controller = wheel.controller();
+    let mut runtime = Runtime::new(wheel.into()).unwrap();
+    let start = Instant::now();
+    frame(&mut runtime, start);
+    let origin_of = |runtime: &Runtime, index| {
+        let tree = runtime.tree();
+        let row = tree.element_with_key(&key(index)).unwrap();
+        tree.element_bounds(row).unwrap().origin
+    };
+    assert_eq!(origin_of(&runtime, 0), Offset::new(200., 250.));
+    assert_eq!(origin_of(&runtime, 9), Offset::new(200., 150.));
+    for (step, (offset, logical_item)) in [(1000., 10), (-1000., -10)].into_iter().enumerate() {
+        assert!(controller.jump_to(offset));
+        frame(
+            &mut runtime,
+            start + Duration::from_millis(16 * (step as u64 + 1)),
+        );
+        assert_eq!(origin_of(&runtime, 0), Offset::new(200., 250.));
+        assert_eq!(controller.signed_fixed_selected_item(), Some(logical_item));
+    }
+}
+
+#[test]
+fn an_empty_loop_has_no_rows_or_scroll_range() {
+    let wheel = SignedWheelViewport::<Widget>::looping(0, 100., Vec::new());
+    let controller = wheel.controller();
+    let mut runtime = Runtime::new(wheel.into()).unwrap();
+    frame(&mut runtime, Instant::now());
+    let tree = runtime.tree();
+    assert!(tree.children(tree.root().unwrap()).unwrap().is_empty());
+    assert_eq!(
+        (
+            controller.min_offset(),
+            controller.offset(),
+            controller.max_offset()
+        ),
+        (0., 0., 0.)
+    );
+}

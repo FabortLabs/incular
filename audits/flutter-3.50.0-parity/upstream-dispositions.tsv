@@ -5880,3 +5880,4 @@ packages/flutter/test/widgets/flex_test.dart	190	Flex/Column/Row can be const-co
 packages/flutter/test/widgets/opacity_test.dart	189	Child shows up in the right spot when opacity is disabled	paired-match	upstream-debug-opacity-placement.md
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	279	infinite child builder	paired-match	upstream-list-wheel-defaults.md#mounted-verification
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	316	child builder with lower and upper limits	paired-match	upstream-list-wheel-defaults.md#mounted-verification
+packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	237	infinite looping list	paired-match	upstream-list-wheel-defaults.md#looping-signed-delegates

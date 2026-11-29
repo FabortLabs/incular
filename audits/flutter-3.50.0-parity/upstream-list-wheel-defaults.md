@@ -256,3 +256,13 @@ follows the exact -10,000 → +10,000 → -10,000 px sequence, building
 21 distinct rows once each and retaining only the destination window.
 Twenty-three focused native wheel and scroll activity checks passed.
 The separate retained perspective-hit regression remains open.
+
+### Looping signed delegates
+
+Pinned :237 passed. A finite list can now loop in both directions
+without clamping its logical position to zero. In the mounted test,
+item 0 is centered at (200, 250); label 9 occupies the preceding
+negative slot at (200, 150). Real jumps to +1,000 and -1,000 px
+retain logical items +10 and -10 respectively while centering
+label 0 again. An empty loop mounts no rows and publishes no
+scroll range. Seventeen focused runtime checks passed.

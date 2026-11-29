@@ -43,6 +43,7 @@ pub struct SignedWheelViewport<T> {
     builder: Rc<dyn Fn(i64) -> Option<T>>,
     cache: HashMap<i64, Option<T>>,
     known_valid: Option<i64>,
+    empty: bool,
     first: Option<i64>,
     last: Option<i64>,
 }
@@ -69,6 +70,24 @@ impl<T: Clone> SignedWheelViewport<T> {
         )
     }
 
+    /// Repeats a finite list in both directions. Negative positions wrap
+    /// from the end of the list while the logical index stays signed.
+    ///
+    /// # Panics
+    ///
+    /// Panics unless the item extent is finite and positive.
+    #[must_use]
+    pub fn looping(initial_item: i64, item_extent: f32, children: Vec<T>) -> Self
+    where
+        T: 'static,
+    {
+        Self::new(initial_item, item_extent, move |index| {
+            (!children.is_empty())
+                .then(|| i128::from(index).rem_euclid(children.len() as i128) as usize)
+                .and_then(|index| children.get(index).cloned())
+        })
+    }
+
     pub(super) fn with_shared(
         controller: ScrollController,
         item_extent: f32,
@@ -85,6 +104,7 @@ impl<T: Clone> SignedWheelViewport<T> {
             builder,
             cache: HashMap::new(),
             known_valid: None,
+            empty: false,
             first: None,
             last: None,
         }
@@ -212,6 +232,9 @@ impl<T: Clone> SignedWheelViewport<T> {
     }
 
     fn scroll_extents(&self) -> (f32, f32) {
+        if self.empty {
+            return (0., 0.);
+        }
         (
             self.first
                 .map_or(f32::NEG_INFINITY, |i| self.item_offset(i)),
@@ -231,6 +254,9 @@ impl<T: Clone> SignedWheelViewport<T> {
     }
 
     fn window(&mut self, height: f32, offset: f32) -> Option<(i64, Vec<(i64, T)>)> {
+        if self.empty {
+            return None;
+        }
         let extent = f64::from(self.item_extent);
         let logical = f64::from(offset) / extent;
         let mut center = (logical.round() as i64).clamp(
@@ -256,8 +282,16 @@ impl<T: Clone> SignedWheelViewport<T> {
                     self.last = Some(center);
                 }
             } else {
-                center =
-                    (floor(logical)..=ceil(logical)).find(|&index| self.row(index).is_some())?;
+                let candidate =
+                    (floor(logical)..=ceil(logical)).find(|&index| self.row(index).is_some());
+                let Some(candidate) = candidate else {
+                    // The contiguous delegate is required to start near
+                    // its initial position. With no row in the initial
+                    // window, there is no meaningful scroll interval.
+                    self.empty = true;
+                    return None;
+                };
+                center = candidate;
             }
         }
         let center_child = self.row(center)?;
