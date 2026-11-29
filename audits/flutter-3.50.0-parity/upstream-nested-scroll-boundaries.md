@@ -249,3 +249,17 @@ received an absorbed extent. Native previously accepted it as zero
 silently. The explicit handle now distinguishes missing from a
 legitimate published zero and reports the same reason. Incular's
 unpaired zero-overlap convenience constructor still works.
+
+## Header-origin touch and bounce geometry
+
+Pinned :678 demonstrates a header collapsing 200 -> 180 -> 160 ->
+140 px through three 20 px header drags. The paired native viewport
+then exposes the previously hidden fourth row after a fast fling,
+keeps the collapsed height across two neutral page switches, and
+returns to 200 px after a reverse fling started over the header.
+
+Pinned :1189 passes on iOS and macOS. In both native platform variants
+a header-origin drag moves the outer/body rectangles from y=(0,100)
+to (-10,90) and back without changing either size. Repeated pulls
+past the leading edge stretch only the body, with friction, and a
+1 px reversal does not jump or reposition the header.

@@ -5791,3 +5791,5 @@ packages/flutter/test/widgets/nested_scroll_view_test.dart	1622	NestedScrollView
 packages/flutter/test/widgets/nested_scroll_view_test.dart	3460	Maintains scroll position of inactive tab	paired-match	upstream-nested-scroll-boundaries.md#inactive-body-position
 packages/flutter/test/widgets/nested_scroll_view_test.dart	2605	NestedScrollView works well when rebuilding during scheduleWarmUpFrame	paired-match	upstream-nested-scroll-boundaries.md#early-rebuilds-and-missing-overlap-producers
 packages/flutter/test/widgets/nested_scroll_view_test.dart	3103	SliverOverlapInjector asserts when there is no SliverOverlapAbsorber	paired-match	upstream-nested-scroll-boundaries.md#early-rebuilds-and-missing-overlap-producers
+packages/flutter/test/widgets/nested_scroll_view_test.dart	678	NestedScrollView	paired-match	upstream-nested-scroll-boundaries.md#header-origin-touch-and-bounce-geometry
+packages/flutter/test/widgets/nested_scroll_view_test.dart	1189	NestedScrollView and bouncing	paired-match	upstream-nested-scroll-boundaries.md#header-origin-touch-and-bounce-geometry

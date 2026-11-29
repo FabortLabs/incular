@@ -2232,3 +2232,124 @@ fn an_explicit_overlap_injector_diagnoses_a_handle_without_an_absorber() {
     let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap();
     let _ = runtime.run_frame_at(Constraints::tight(SIZE), Instant::now());
 }
+
+#[test]
+fn nested_header_and_body_rects_move_continuously_through_leading_bounce() {
+    use incular_config::TargetPlatform::{Ios, MacOs};
+    use incular_widgets::{ScrollBehavior, ScrollConfiguration, SingleChildScrollView};
+    const BODY: Key = Key::Value(27_000);
+
+    for platform in [Ios, MacOs] {
+        let outer = ScrollController::new();
+        let inner = ScrollController::new();
+        let header: Box<dyn Sliver> = Box::new(SliverToBoxAdapter::new(
+            Widget::box_(Size::new(800., 100.), Color::BLACK).with_key(HEADER),
+        ));
+        let body = SingleChildScrollView::new(
+            Widget::box_(Size::new(800., 1000.), Color::WHITE).with_key(BODY),
+        ).controller(inner.clone());
+        let view = NestedScrollView::new([header], body).controller(outer.clone());
+        let config = ScrollConfiguration::new(view)
+            .behavior(ScrollBehavior::new().platform(platform).scrollbars(false));
+        let mut scene = BounceScene {
+            runtime: Runtime::new(Directionality::new(TextDirection::Ltr, config).into()).unwrap(),
+            outer, inner, start: Instant::now(),
+        };
+        let expected = |y, height| Rect::from_origin_size(Offset::new(0., y), Size::new(800., height));
+        scene.frame(0);
+        assert_eq!(scene.bounds(&HEADER), Some(expected(0., 100.)));
+        assert_eq!(scene.bounds(&BODY), Some(expected(100., 1000.)));
+        scene.touch(10, PointerPhase::Down, 10.);
+        scene.touch(26, PointerPhase::Move, 0.);
+        scene.frame(26);
+        assert_eq!(scene.bounds(&HEADER), Some(expected(-10., 100.)));
+        assert_eq!(scene.bounds(&BODY), Some(expected(90., 1000.)));
+        scene.touch(42, PointerPhase::Move, 10.);
+        scene.frame(42);
+        assert_eq!(scene.bounds(&HEADER), Some(expected(0., 100.)));
+        assert_eq!(scene.bounds(&BODY), Some(expected(100., 1000.)));
+        for (ms, y) in [(58, 20.), (66, 30.), (74, 40.)] {
+            scene.touch(ms, PointerPhase::Move, y);
+        }
+        scene.frame(74);
+        assert_eq!(scene.bounds(&HEADER), Some(expected(0., 100.)));
+        assert!((100. .. 130.).contains(&scene.bounds(&BODY).unwrap().origin.y));
+        scene.touch(90, PointerPhase::Move, 39.);
+        scene.frame(90);
+        assert_eq!(scene.bounds(&HEADER), Some(expected(0., 100.)));
+        assert!((100. .. 129.).contains(&scene.bounds(&BODY).unwrap().origin.y));
+        for (ms, y) in [(106, 29.), (122, 49.)] {
+            scene.touch(ms, PointerPhase::Move, y);
+            scene.frame(ms);
+            assert_eq!(scene.bounds(&HEADER), Some(expected(0., 100.)));
+        }
+        scene.touch(622, PointerPhase::Up, 49.);
+    }
+}
+
+#[test]
+fn nested_header_height_survives_body_switches_and_expands_from_a_header_fling() {
+    use incular_widgets::{PageController, PageView, SliverResizingHeader};
+
+    let outer = ScrollController::new();
+    let pages = PageController::new();
+    let first = ScrollController::new();
+    let row = |height, index| Widget::box_(Size::new(800., height), Color::WHITE)
+        .with_key(Key::Value(27_100 + index as u64));
+    let body = PageView::new([
+        Widget::from(ListView::new([row(300., 1), row(200., 2), row(100., 3), row(50., 4)])
+            .controller(first.clone())),
+        Widget::from(ListView::new([row(100., 5)])),
+        Widget::from(incular_widgets::Center::new(row(20., 6))),
+    ]).controller(pages.clone());
+    let header: Box<dyn Sliver> = Box::new(SliverResizingHeader::new(
+        104., 200., Widget::box_(Size::new(800., 200.), Color::BLACK).with_key(HEADER),
+    ));
+    let view = NestedScrollView::new([header], body).controller(outer.clone());
+    let mut scene = BounceScene {
+        runtime: Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap(),
+        outer, inner: first, start: Instant::now(),
+    };
+    let height = |scene: &BounceScene| scene.bounds(&HEADER).unwrap().size.height;
+    let visible = |scene: &BounceScene, index| scene.bounds(&Key::Value(27_100 + index as u64))
+        .is_some_and(|rect| rect.intersects(Rect::from_origin_size(Offset::ZERO, SIZE)));
+    scene.frame(0);
+    assert_eq!(height(&scene), 200.);
+    assert!(visible(&scene, 2));
+    assert!(!visible(&scene, 3) && !visible(&scene, 5));
+    for (i, current) in [180., 160., 140.].into_iter().enumerate() {
+        let at = 10 + i as u64 * 600;
+        scene.touch(at, PointerPhase::Down, 90.);
+        scene.touch(at + 16, PointerPhase::Move, 70.);
+        scene.touch(at + 516, PointerPhase::Up, 70.);
+        scene.frame(at + 516);
+        assert_eq!(height(&scene), current);
+    }
+    assert!(!visible(&scene, 4));
+    let end = scene.fling(scene.start + Duration::from_millis(1800), 90., -50., 10_000.);
+    for i in 0..=150 {
+        scene.frame_at(end + Duration::from_millis(i * 16));
+        if !scene.outer.is_scrolling() && !scene.inner.is_scrolling() { break; }
+    }
+    assert!(visible(&scene, 4));
+    let collapsed_height = height(&scene);
+    assert!(collapsed_height < 140.);
+
+    assert!(pages.jump_to_page(1));
+    scene.frame(4300);
+    assert!(!visible(&scene, 4));
+    assert!(visible(&scene, 5));
+    assert!(pages.jump_to_page(2));
+    scene.frame(4350);
+    assert!(!visible(&scene, 5));
+    assert!(visible(&scene, 6));
+    assert_eq!(height(&scene), collapsed_height);
+
+    let end = scene.fling(scene.start + Duration::from_millis(4400), 90., 50., 10_000.);
+    for i in 0..=150 {
+        scene.frame_at(end + Duration::from_millis(i * 16));
+        if !scene.outer.is_scrolling() && !scene.inner.is_scrolling() { break; }
+    }
+    assert!(visible(&scene, 6));
+    assert_eq!(height(&scene), 200.);
+}
