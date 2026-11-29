@@ -71,10 +71,29 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     expect(completed, isFalse);
     expect(outer.offset, 90);
+    expect(bodies.map((position) => position.pixels), [35, 70]);
     await tester.pump(const Duration(milliseconds: 50));
     await tester.pumpAndSettle();
     expect(completed, isTrue);
     expect(outer.offset, 120);
+    expect(bodies.map((position) => position.pixels), [0, 0]);
+
+    bodies[0].correctPixels(45);
+    bodies[1].correctPixels(75);
+    completed = false;
+    unawaited(
+      outer
+          .animateTo(120, duration: const Duration(milliseconds: 100), curve: Curves.linear)
+          .then((_) { completed = true; }),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(completed, isFalse);
+    expect(outer.offset, 120);
+    expect(bodies.map((position) => position.pixels), [22.5, 37.5]);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pumpAndSettle();
+    expect(completed, isTrue);
     expect(bodies.map((position) => position.pixels), [0, 0]);
   });
 }

@@ -11,7 +11,11 @@ all primary body positions. It now reaches `(60, 0, 0)` in one command
 without moving the third list. Scoped, weak registration doesn't change
 the selected input target or retain detached bodies.
 
-The reference also shows the 100 ms outer animation finishes after
-both primary body positions return to their minimum. That assertion
-still needs a native companion. This test is authored; it does not add
-an original Flutter scenario to the parity count.
+The pinned and native animation fixtures agree on the 100 ms command:
+after 50 ms the header moves from 60 to 90 and the body offsets are
+35 and 70. At 100 ms the header is at 120 and both bodies reach zero.
+When the header is already at 120, the body offsets still animate and
+completion remains pending until both finish.
+
+These are authored fixtures; neither adds an original Flutter scenario
+to the parity count.

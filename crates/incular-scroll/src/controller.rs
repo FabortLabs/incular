@@ -1033,26 +1033,60 @@ impl ScrollController {
         if duration.is_zero() {
             return self.jump_to(offset);
         }
+        if let Some(coordinator) = self.nested_outer_coordinator()
+            && self.has_clients()
+        {
+            let offset = offset.clamp(self.min_offset(), self.max_offset());
+            for body in coordinator.mounted_inner_positions() {
+                body.queue_position_animation(
+                    body.min_offset(),
+                    duration,
+                    curve.clone(),
+                    completion.as_ref().map(ScrollAnimationSignal::fork),
+                    true,
+                );
+            }
+            return self.queue_position_animation(offset, duration, curve, completion, true);
+        }
+        self.queue_position_animation(offset, duration, curve, completion, false)
+    }
+
+    fn queue_position_animation(
+        &self,
+        offset: f32,
+        duration: std::time::Duration,
+        curve: incular_animation::Curve,
+        completion: Option<ScrollAnimationSignal>,
+        exact_target: bool,
+    ) -> bool {
         let near_position = {
             let state = self.state.borrow();
-            state.metric_attachment.is_some()
-                && state.last_physics.is_some_and(|physics| {
-                    let distance = physics.tolerance().distance;
-                    offset == state.offset
-                        || (offset > state.offset - distance && offset < state.offset + distance)
-                })
+            if exact_target {
+                state.offset == offset
+            } else {
+                state.metric_attachment.is_some()
+                    && state.last_physics.is_some_and(|physics| {
+                        let distance = physics.tolerance().distance;
+                        offset == state.offset
+                            || (offset > state.offset - distance && offset < state.offset + distance)
+                    })
+            }
         };
         if near_position {
             // ScrollPosition.animateTo uses jumpTo when it is already
             // within tolerance. In particular it stops the old driver
             // even when the requested jump will not change the pixels.
             self.end_activity();
-            self.jump_to(offset);
+            self.jump_to_position(offset);
             return true;
         }
         let replaced = {
             let mut state = self.state.borrow_mut();
             state.pending_page_snap = false;
+            if exact_target {
+                state.pending_settle = false;
+                state.pending_ballistic = None;
+            }
             state.pending_animation.replace(PendingScrollAnimation {
                 motion: ScrollAnimation {
                     target: offset,

@@ -1284,8 +1284,7 @@ fn a_child_keeps_receiving_taps_while_a_nested_end_spring_recedes() {
     assert_eq!(*taps.borrow(), vec![14; 7]);
 }
 
-#[test]
-fn an_outer_jump_resets_every_mounted_inner_position() {
+fn mounted_nested_bodies() -> (Runtime, ScrollController, [ScrollController; 2], ScrollController, Instant) {
     use incular_widgets::{Expanded, Row, SizedBox};
 
     let outer = ScrollController::new();
@@ -1312,6 +1311,12 @@ fn an_outer_jump_resets_every_mounted_inner_position() {
         .run_frame_at(Constraints::tight(SIZE), start)
         .unwrap();
     assert!(left.has_clients() && right.has_clients() && embedded.has_clients());
+    (runtime, outer, [left, right], embedded, start)
+}
+
+#[test]
+fn an_outer_jump_resets_every_mounted_inner_position() {
+    let (_runtime, outer, [left, right], embedded, _start) = mounted_nested_bodies();
     assert!(left.apply_layout_correction_by(70.));
     assert!(right.apply_layout_correction_by(140.));
     assert!(embedded.apply_layout_correction_by(45.));
@@ -1320,4 +1325,49 @@ fn an_outer_jump_resets_every_mounted_inner_position() {
     assert!(outer.jump_to(60.));
     assert_eq!((outer.offset(), left.offset(), right.offset()), (60., 0., 0.));
     assert_eq!(embedded.offset(), 45., "not a primary position of the outer view");
+}
+
+#[test]
+fn outer_animation_finishes_after_every_mounted_primary_body_reaches_its_minimum() {
+    let (mut runtime, outer, [left, right], embedded, start) = mounted_nested_bodies();
+    let time = |ms| start + Duration::from_millis(ms);
+    let constraints = Constraints::tight(SIZE);
+    assert!(outer.jump_to(60.));
+    runtime.run_frame_at(constraints, time(16)).unwrap();
+    assert!(left.apply_layout_correction_by(70.));
+    assert!(right.apply_layout_correction_by(140.));
+    assert!(embedded.apply_layout_correction_by(45.));
+
+    let request = outer.animate_to_completion(
+        120.,
+        Duration::from_millis(100),
+        incular_animation::Curve::Linear,
+    );
+    runtime.run_frame_at(constraints, time(32)).unwrap();
+    runtime.run_frame_at(constraints, time(82)).unwrap();
+    assert!(!request.is_complete());
+    assert_eq!((outer.offset(), left.offset(), right.offset()), (90., 35., 70.));
+
+    runtime.run_frame_at(constraints, time(132)).unwrap();
+    assert!(request.is_complete());
+    assert_eq!((outer.offset(), left.offset(), right.offset()), (120., 0., 0.));
+    assert_eq!(embedded.offset(), 45.);
+
+    // When the outer position is already at the target, completion still
+    // belongs to the bodies that have not reached their minima yet.
+    assert!(left.apply_layout_correction_by(45.));
+    assert!(right.apply_layout_correction_by(75.));
+    let request = outer.animate_to_completion(
+        120.,
+        Duration::from_millis(100),
+        incular_animation::Curve::Linear,
+    );
+    assert!(!request.is_complete());
+    runtime.run_frame_at(constraints, time(148)).unwrap();
+    runtime.run_frame_at(constraints, time(198)).unwrap();
+    assert!(!request.is_complete());
+    assert_eq!((outer.offset(), left.offset(), right.offset()), (120., 22.5, 37.5));
+    runtime.run_frame_at(constraints, time(248)).unwrap();
+    assert!(request.is_complete());
+    assert_eq!((left.offset(), right.offset()), (0., 0.));
 }
