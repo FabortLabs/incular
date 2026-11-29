@@ -4055,11 +4055,11 @@ impl WidgetTree {
         let node = self.renders.get(render.0).expect("render verified live above");
         let object = &node.object;
         match *object.kind() {
-            RenderKind::SliverViewport { .. }
-                if super::painting::viewport_has_no_paint_extent(object.kind(), node.size) =>
+            RenderKind::SliverViewport { .. } | RenderKind::Flex { .. }
+                if super::painting::children_hidden_by_empty_extent(node) =>
             {
-                // A zero paint window retains the slivers' layout/cache
-                // but submits none of their attached pictures or effects.
+                // Retain the child layouts but submit none of their
+                // pictures or effects while the viewport paints nothing.
                 child_layers.clear();
             }
             RenderKind::FittedBox { .. } if !self.fitted_content_is_visible(render) => {

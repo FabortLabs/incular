@@ -1829,6 +1829,10 @@ impl RenderLayers {
         })
     }
 
+    pub(crate) fn has_layout_overflow(&self) -> bool {
+        self.layout_overflow.get()
+    }
+
     pub(crate) fn set_layout_overflow(&self, overflow: bool) {
         self.layout_overflow.set(overflow);
     }

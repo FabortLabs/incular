@@ -1869,6 +1869,7 @@ impl WidgetTree {
             previous.size,
             self.content_transform(id),
             previous.object.layers.has_box_semantic_clip(&kind),
+            super::painting::children_hidden_by_empty_extent(previous),
         );
         let notify_editor_layout = matches!(kind.as_ref(), RenderKind::TextField(_))
             && previous.constraints.is_some();
@@ -1927,9 +1928,10 @@ impl WidgetTree {
         // above, and whoever places this node marks it. A new size changes
         // this node's bounds alone; a new content transform moves everything
         // below it.
-        let viewport_paint_visibility_changed =
-            super::painting::viewport_has_no_paint_extent(&kind, geometry_before.0)
-                != super::painting::viewport_has_no_paint_extent(&kind, size);
+        let viewport_paint_visibility_changed = geometry_before.3
+            != super::painting::children_hidden_by_empty_extent(
+                self.render_live(id, "retained render must remain live"),
+            );
         if viewport_paint_visibility_changed && let Some(element) = self.element_for_render(id) {
             self.sync_render_children(element);
         }

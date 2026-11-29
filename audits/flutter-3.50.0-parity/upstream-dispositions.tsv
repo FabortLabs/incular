@@ -5865,3 +5865,7 @@ packages/flutter/test/widgets/flex_test.dart	85	Flexible does not crash at zero 
 packages/flutter/test/widgets/flex_test.dart	100	Expanded does not crash at zero area	paired-match	upstream-flex-retained-placement.md#flexible-defaults-zero-area-and-fractional-allocation
 packages/flutter/test/widgets/flex_test.dart	115	Doesn't overflow because of floating point accumulated error	paired-match	upstream-flex-retained-placement.md#flexible-defaults-zero-area-and-fractional-allocation
 packages/flutter/test/widgets/flex_test.dart	181	Can set and update clipBehavior	paired-match	upstream-flex-retained-placement.md#flexible-defaults-zero-area-and-fractional-allocation
+packages/flutter/test/widgets/flex_test.dart	35	Can hit test flex children of stacks	paired-match	upstream-flex-retained-placement.md#positioned-touch-spacing-changes-and-empty-overflow-paint
+packages/flutter/test/widgets/flex_test.dart	196	Default Flex.spacing value	paired-match	upstream-flex-retained-placement.md#positioned-touch-spacing-changes-and-empty-overflow-paint
+packages/flutter/test/widgets/flex_test.dart	203	Can update Flex.spacing value	paired-match	upstream-flex-retained-placement.md#positioned-touch-spacing-changes-and-empty-overflow-paint
+packages/flutter/test/widgets/flex_test.dart	381	Flex does not crash at zero area	paired-match	upstream-flex-retained-placement.md#positioned-touch-spacing-changes-and-empty-overflow-paint

@@ -194,3 +194,22 @@ as a positive detector. The empty Flex updates from no clip to
 antialiasing while keeping the same render object.
 
 Five new native checks and seven adjacent clip/overflow checks passed.
+
+## Positioned touch, spacing changes, and empty overflow paint
+
+Pinned :35, :196, :203 and :381 passed. A real touch at the center
+of text inside a positioned Column reaches the intended callback.
+The empty mounted Flex reports spacing zero. A separate retained
+Flex changes from 8 px to 18 px spacing and grows from 100 × 316
+to 100 × 336, with all three child positions measured.
+
+At zero view area an overflowing non-flex Placeholder used to
+submit a stroke even though the Flex itself measured zero. The
+retained paint walk and compositor now skip those child pictures
+without dropping layout. The original zero-area case passes, and
+the authored pinned `empty_overflowing_flex_paint_test.dart` proves
+the child still measures 400 × 0; its paint callback runs only in
+the visible middle frame of a collapse/grow/collapse sequence.
+The native counterpart checks the actual stroke disappears,
+returns, and disappears again on the same retained render object.
+Twenty-five focused native layout, clip and semantics checks passed.

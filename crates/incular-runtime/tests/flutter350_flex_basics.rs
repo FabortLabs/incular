@@ -128,3 +128,144 @@ fn clip_behavior_updates_the_same_empty_flex_render_object() {
         })
     ));
 }
+
+#[test]
+fn touch_taps_text_inside_a_flex_positioned_in_a_stack() {
+    use incular_core::{Color, Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase};
+    use incular_widgets::{
+        ColoredBox, Directionality, GestureDetector, Positioned, RawPointerEvent, Stack, Text,
+    };
+    use std::{
+        cell::Cell,
+        rc::Rc,
+        time::{Duration, Instant},
+    };
+
+    let tapped = Rc::new(Cell::new(false));
+    let seen = tapped.clone();
+    let text = Widget::from(Text::new("X")).with_key(CHILD);
+    let boxed = SizedBox::square(100.).child(ColoredBox::new(
+        Color::rgba(0, 0, 255, 255),
+        Center::new(text),
+    ));
+    let gesture = GestureDetector::new(boxed).on_tap(move || seen.set(true));
+    let child = Positioned::new(Column::new([gesture])).left(10.).top(10.);
+    let scene = Directionality::new(
+        TextDirection::Ltr,
+        ColoredBox::new(Color::rgba(0, 255, 0, 255), Stack::new([child])),
+    );
+    let mut runtime = Runtime::new(scene.into()).unwrap();
+    let time = Instant::now();
+    runtime
+        .run_frame_at(Constraints::tight(HOST), time)
+        .unwrap();
+    let bounds = render_bounds(&runtime, &CHILD);
+    let point = bounds.origin + Offset::new(bounds.size.width * 0.5, bounds.size.height * 0.5);
+    assert!((point.x - 60.).abs() < 0.001 && (point.y - 60.).abs() < 0.001);
+    assert!(!tapped.get());
+    for (ms, phase, buttons) in [
+        (1, PointerPhase::Down, PRIMARY_POINTER_BUTTON),
+        (2, PointerPhase::Up, 0),
+    ] {
+        let _ = runtime.handle_raw_pointer_event(RawPointerEvent::new(
+            1,
+            0,
+            PointerDeviceKind::Touch,
+            buttons,
+            point,
+            phase,
+            time + Duration::from_millis(ms),
+        ));
+    }
+    assert!(tapped.get());
+}
+
+#[test]
+fn default_flex_spacing_is_zero_in_the_live_render() {
+    let flex = Flex::new(Axis::Vertical, std::iter::empty::<Widget>());
+    assert_eq!(flex.spacing, 0.);
+    let mut runtime = Runtime::new(flex.into()).unwrap();
+    runtime.run_frame(Constraints::tight(HOST)).unwrap();
+    let tree = runtime.tree();
+    let root = tree.root().unwrap();
+    let Some(RenderKind::Flex { flex, .. }) =
+        tree.render_object_kind(tree.render_id(root).unwrap())
+    else {
+        panic!("mounted Flex has no render spec");
+    };
+    assert_eq!(flex.spacing, 0.);
+}
+
+#[test]
+fn retained_spacing_update_changes_height_and_child_positions_once() {
+    use incular_config::MainAxisSize;
+    use incular_core::Color;
+
+    let scene = |spacing| {
+        let children = [
+            Color::rgba(255, 0, 0, 255),
+            Color::rgba(0, 0, 255, 255),
+            Color::rgba(0, 255, 0, 255),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(slot, color)| {
+            Widget::box_(Size::new(100., 100.), color).with_key(Key::Value(slot as u64))
+        });
+        let flex = Flex::new(Axis::Vertical, children)
+            .text_direction(TextDirection::Ltr)
+            .main_axis_size(MainAxisSize::Min)
+            .spacing(spacing);
+        Widget::from(Center::new(Widget::from(flex).with_key(ROW)))
+    };
+    let mut runtime = Runtime::new(scene(8.)).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let mut first_render = None;
+    for (spacing, height) in [(8., 316.), (18., 336.)] {
+        runtime.schedule_update(root, scene(spacing)).unwrap();
+        runtime.run_frame(Constraints::tight(HOST)).unwrap();
+        let tree = runtime.tree();
+        let element = tree.element_with_key(&ROW).unwrap();
+        let render = tree.render_id(element).unwrap();
+        assert_eq!(render, *first_render.get_or_insert(render));
+        let Some(RenderKind::Flex { flex, .. }) = tree.render_object_kind(render) else {
+            panic!("mounted Flex has no render spec");
+        };
+        assert_eq!(flex.spacing, spacing);
+        let whole = render_bounds(&runtime, &ROW);
+        assert_eq!(whole.size, Size::new(100., height));
+        for i in 0u64..3 {
+            let child = render_bounds(&runtime, &Key::Value(i));
+            assert_eq!(child.origin.y - whole.origin.y, i as f32 * (100. + spacing));
+        }
+    }
+}
+
+#[test]
+fn nonflex_placeholder_in_a_zero_area_view_has_no_overflow_diagnostic() {
+    let flex =
+        Flex::new(Axis::Horizontal, [Placeholder::default()]).text_direction(TextDirection::Ltr);
+    let mut runtime = Runtime::new(Center::new(Widget::from(flex).with_key(ROW)).into()).unwrap();
+    let element = runtime.tree().element_with_key(&ROW).unwrap();
+    let render = runtime.tree().render_id(element).unwrap();
+    for (view_size, should_draw) in [(Size::ZERO, false), (HOST, true), (Size::ZERO, false)] {
+        let frame = runtime.run_frame(Constraints::tight(view_size)).unwrap().0;
+        assert_eq!(runtime.tree().render_id(element), Some(render));
+        if !should_draw {
+            assert_eq!(render_bounds(&runtime, &ROW).size, Size::ZERO);
+        }
+        assert!(
+            runtime
+                .tree_mut()
+                .take_flex_overflow_diagnostics()
+                .is_empty()
+        );
+        assert_eq!(
+            frame.commands().iter().any(|paint| matches!(
+                paint,
+                PaintCommand::Border { .. } | PaintCommand::StrokePath { .. }
+            )),
+            should_draw,
+        );
+    }
+}

@@ -11,16 +11,24 @@ use super::text::{
     with_text_field_display,
 };
 
-/// RenderViewport paints only slivers with a positive main-axis paint
-/// extent. Its cache may still contain children at a zero viewport extent.
-pub(super) fn viewport_has_no_paint_extent(kind: &RenderKind, size: Size) -> bool {
-    matches!(kind, RenderKind::SliverViewport { config } if config.axis.main_extent(size) <= 0.)
+/// A zero-paint viewport keeps its laid-out children but submits none.
+pub(super) fn children_hidden_by_empty_extent(node: &RenderNode) -> bool {
+    match node.object.kind() {
+        RenderKind::SliverViewport { config } => config.axis.main_extent(node.size) <= 0.,
+        RenderKind::Flex { .. } => {
+            // Flutter skips overflowing children of a zero-area RenderFlex,
+            // independently of the configured overflow clip policy.
+            (node.size.width <= 0. || node.size.height <= 0.)
+                && node.object.layers.has_layout_overflow()
+        }
+        _ => false,
+    }
 }
 
 /// The paintable subset. Hidden viewport, IndexedStack and paragraph
 /// children keep retained state and pending paint until reattached.
 fn visible_paint_children(node: &RenderNode) -> &[RenderObjectId] {
-    if viewport_has_no_paint_extent(node.object.kind(), node.size) {
+    if children_hidden_by_empty_extent(node) {
         &[]
     } else if let Some(order) = node.flow_paint_order().or_else(|| node.inline_visible_children()) {
         order
@@ -2274,7 +2282,7 @@ impl WidgetTree {
         id: RenderObjectId,
         node: &'a RenderNode,
     ) -> std::borrow::Cow<'a, [RenderObjectId]> {
-        if viewport_has_no_paint_extent(node.object.kind(), node.size)
+        if children_hidden_by_empty_extent(node)
             || self.viewport_ignores_child_pointers(id, node.object.kind())
         {
             return std::borrow::Cow::Borrowed(&[]);
