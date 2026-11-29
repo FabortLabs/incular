@@ -2427,3 +2427,21 @@ fn overlap_handle_reports_one_creation_and_one_disposal_across_its_clones() {
     assert_eq!(events[1].kind, ObjectEventKind::Disposed);
     assert_eq!(events[0].id, events[1].id);
 }
+
+#[test]
+#[ignore = "known primary-controller ownership mismatch; run explicitly when working on scoped controller selection"]
+fn an_explicit_body_controller_does_not_join_the_nested_primary_scope() {
+    let outer = ScrollController::new();
+    let independent = ScrollController::new();
+    let body = ListView::new([Widget::box_(Size::new(800., 1400.), Color::WHITE)])
+        .controller(independent.clone());
+    let mut runtime = Runtime::new(tree(&outer, body.into(), 100., None)).unwrap();
+    let start = Instant::now();
+    let constraints = Constraints::tight(SIZE);
+    runtime.run_frame_at(constraints, start).unwrap();
+    pointer(&mut runtime, start + Duration::from_millis(10), PointerPhase::Down, 300.);
+    pointer(&mut runtime, start + Duration::from_millis(26), PointerPhase::Move, 150.);
+    runtime.run_frame_at(constraints, start + Duration::from_millis(26)).unwrap();
+    assert_eq!((outer.offset(), independent.offset()), (0., 150.));
+    assert!(outer.nested_outer_coordinator().unwrap().inner().is_none());
+}
