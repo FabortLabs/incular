@@ -11,7 +11,7 @@ use std::{
 };
 
 use crate::flutter_restoration_session::{
-    FlutterRestorationBucketHandle, FlutterRestorationSession,
+    FlutterRestorationBucketError, FlutterRestorationBucketHandle, FlutterRestorationSession,
 };
 use crate::message_codecs::{
     MessageCodecError, MessageValue, MethodCall, MethodCodecError, StandardMessageCodec,
@@ -24,6 +24,8 @@ pub enum FlutterRestorationError {
     Method(#[from] MethodCodecError),
     #[error(transparent)]
     Message(#[from] MessageCodecError),
+    #[error(transparent)]
+    Bucket(#[from] FlutterRestorationBucketError),
     #[error("restoration update requires an enabled flag and optional binary bucket data")]
     InvalidUpdate,
     #[error("invalid Flutter restoration bucket")]
@@ -196,10 +198,24 @@ pub struct FlutterRestorationChannel {
     state: RefCell<RootState>,
     listeners: RefCell<Vec<Listener>>,
     replacing: std::cell::Cell<bool>,
+    on_dirty: Option<Listener>,
 }
 
 impl FlutterRestorationChannel {
     pub const CHANNEL: &str = "flutter/restoration";
+
+    /// Connects an embedder's frame scheduler. The callback fires once
+    /// when the current bucket tree transitions from clean to dirty, and
+    /// should enqueue (not synchronously run) a serialization callback.
+    #[must_use]
+    pub fn with_dirty_notifier(on_dirty: impl Fn() + 'static) -> Self {
+        Self {
+            state: RefCell::new(RootState::Unrequested),
+            listeners: RefCell::new(Vec::new()),
+            replacing: std::cell::Cell::new(false),
+            on_dirty: Some(Rc::new(on_dirty)),
+        }
+    }
 
     /// The first unknown root returns a get command. Subsequent reads of
     /// the same outstanding root return a shared completion without
@@ -302,6 +318,30 @@ impl FlutterRestorationChannel {
     /// Acknowledges completion of the host frame after a replacement.
     pub fn finish_frame(&self) {
         self.replacing.set(false);
+        if let RootState::Ready(Some(current)) = &*self.state.borrow() {
+            current.writable.set_replacing(false);
+        }
+    }
+
+    /// Produces the outbound binary `put` call only for the current dirty
+    /// root. Failed validation/encoding does not discard pending data.
+    pub fn take_put_payload(&self) -> Result<Option<Vec<u8>>, FlutterRestorationError> {
+        let state = self.state.borrow();
+        let RootState::Ready(Some(current)) = &*state else {
+            return Ok(None);
+        };
+        if !current.writable.is_dirty() {
+            return Ok(None);
+        }
+        let Some(data) = current.writable.prepare_flush()? else {
+            return Ok(None);
+        };
+        let payload = StandardMethodCodec::encode_method_call(&MethodCall {
+            method: "put".into(),
+            arguments: MessageValue::Bytes(data),
+        })?;
+        current.writable.acknowledge_flush();
+        Ok(Some(payload))
     }
 
     /// Observes root changes. Listeners live as long as this channel.
@@ -309,10 +349,22 @@ impl FlutterRestorationChannel {
         self.listeners.borrow_mut().push(Rc::new(listener));
     }
 
-    fn commit(&self, root: Root) {
+    fn commit(&self, snapshot: Option<FlutterRestorationBucket>) {
+        let replacing = snapshot.is_some() && matches!(&*self.state.borrow(), RootState::Ready(_));
+        self.replacing.set(replacing);
+        let root = snapshot.map(|snapshot| {
+            let writable = FlutterRestorationSession::with_dirty_notifier(
+                Some(&snapshot),
+                None,
+                self.on_dirty.clone(),
+            );
+            writable.set_replacing(replacing);
+            Rc::new(PublishedRoot {
+                snapshot: Rc::new(snapshot),
+                writable,
+            })
+        });
         let old = self.state.replace(RootState::Ready(root.clone()));
-        self.replacing
-            .set(matches!(old, RootState::Ready(_)) && root.is_some());
         let (previous, waiters) = match old {
             RootState::Pending(pending) => (None, pending.complete(root.clone())),
             RootState::Ready(previous) => (previous, Vec::new()),
@@ -341,7 +393,9 @@ impl Drop for FlutterRestorationChannel {
     }
 }
 
-fn decode_update(update: MessageValue) -> Result<Root, FlutterRestorationError> {
+fn decode_update(
+    update: MessageValue,
+) -> Result<Option<FlutterRestorationBucket>, FlutterRestorationError> {
     let entries = match update {
         MessageValue::Null => return Ok(None),
         MessageValue::Map(entries) => entries,
@@ -371,11 +425,7 @@ fn decode_update(update: MessageValue) -> Result<Root, FlutterRestorationError> 
                 },
                 None => FlutterRestorationBucket::default(),
             };
-            let writable = FlutterRestorationSession::new(Some(&root), None);
-            Ok(Some(Rc::new(PublishedRoot {
-                snapshot: Rc::new(root),
-                writable,
-            })))
+            Ok(Some(root))
         }
         _ => Err(FlutterRestorationError::InvalidUpdate),
     }

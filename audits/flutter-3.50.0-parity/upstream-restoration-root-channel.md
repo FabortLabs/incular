@@ -34,8 +34,9 @@ previous root remains available inside the change notification, then
 retires and detaches its child. The old child can still be disposed
 without disrupting either the new root or previously returned read-only
 snapshots.
-The channel exposes the replacement marker and a frame acknowledgment
-for hosts, but this does not pair the separate host-frame test.
+The [frame-boundary comparison](upstream-restoration-frame-boundary.md)
+verifies the replacement marker and host-frame acknowledgment with a
+real runtime frame.
 
 The two pinned root cases were repeated after adding the writable
 completion. All ten focused channel checks and nineteen writable bucket

@@ -23,6 +23,7 @@ that a staged duplicate cannot overwrite the incumbent before release
 and that a failed save leaves the session dirty. An over-depth test
 confirms a native codec error does not acknowledge a write.
 
-At this stage the session can be seeded from an engine snapshot. It does
-not yet own the engine channel's root replacement lifecycle or send
-the engine's `put` call automatically.
+The standalone session can be seeded from an engine snapshot.
+The optional [channel](upstream-restoration-root-channel.md) owns its
+root generations, and the [runtime binding](upstream-restoration-frame-boundary.md)
+also produces outbound engine `put` calls.

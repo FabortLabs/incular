@@ -15,6 +15,7 @@ mod executor;
 pub use executor::sleep;
 mod file_dialogs;
 mod flutter_key_transit;
+mod flutter_restoration_binding;
 mod flutter_text_input;
 mod focus_keys;
 mod frame;
@@ -72,6 +73,7 @@ pub use file_dialogs::{
     FileDialogCompletionStatus, FileDialogRequest, FileDialogService, MemoryFileDialogAdapter,
     NativeFileDialogCompletion, NativeFileDialogRequest,
 };
+pub use flutter_restoration_binding::FlutterRestorationBinding;
 pub use flutter_text_input::{
     FlutterDeltaTextInputConnection, FlutterDeltaTextInputError, FlutterKeyboardContentError,
     FlutterTextInputBinding, FlutterTextInputEditingError, FlutterTextInputFloatingCursorError,

@@ -74,6 +74,9 @@ impl Bucket {
 struct Session {
     root: Node,
     dirty: Cell<bool>,
+    active: Cell<bool>,
+    replacing: Cell<bool>,
+    on_dirty: Option<Rc<dyn Fn()>>,
 }
 
 /// Mutable session seeded from a binary snapshot. A session follows
@@ -87,6 +90,14 @@ impl FlutterRestorationSession {
         snapshot: Option<&FlutterRestorationBucket>,
         owner: Option<FlutterRestorationDebugOwner>,
     ) -> Self {
+        Self::with_dirty_notifier(snapshot, owner, None)
+    }
+
+    pub(crate) fn with_dirty_notifier(
+        snapshot: Option<&FlutterRestorationBucket>,
+        owner: Option<FlutterRestorationDebugOwner>,
+        on_dirty: Option<Rc<dyn Fn()>>,
+    ) -> Self {
         let root = Rc::new(RefCell::new(Bucket::new("root".into(), true, owner)));
         if let Some(snapshot) = snapshot {
             load_snapshot(&root, snapshot);
@@ -94,6 +105,9 @@ impl FlutterRestorationSession {
         Self(Rc::new(Session {
             root,
             dirty: Cell::new(false),
+            active: Cell::new(true),
+            replacing: Cell::new(false),
+            on_dirty,
         }))
     }
 
@@ -127,8 +141,13 @@ impl FlutterRestorationSession {
     pub(crate) fn retire(&self) {
         // Existing child owners remain usable but are detached; only the
         // channel-owned root is disposed when the engine replaces its tree.
+        self.0.active.set(false);
         let _ = self.root().dispose();
         self.0.dirty.set(false);
+    }
+
+    pub(crate) fn set_replacing(&self, replacing: bool) {
+        self.0.replacing.set(replacing);
     }
 
     /// Reads the attached raw bucket graph. A competing claim remains private
@@ -141,14 +160,22 @@ impl FlutterRestorationSession {
     /// Serializes one dirty frame, or errors without clearing the dirty bit
     /// while two live owners still claim the same address.
     pub fn flush(&self) -> Result<Option<Vec<u8>>, FlutterRestorationBucketError> {
+        let data = self.prepare_flush()?;
+        self.acknowledge_flush();
+        Ok(data)
+    }
+
+    pub(crate) fn prepare_flush(&self) -> Result<Option<Vec<u8>>, FlutterRestorationBucketError> {
         self.0.root.borrow().check()?;
         if !self.is_dirty() {
             return Ok(None);
         }
         let raw = wire_data(&self.0.root, 0, true)?;
-        let encoded = StandardMessageCodec::encode_message(&raw)?;
+        Ok(StandardMessageCodec::encode_message(&raw)?)
+    }
+
+    pub(crate) fn acknowledge_flush(&self) {
         self.0.dirty.set(false);
-        Ok(encoded)
     }
 }
 
@@ -225,6 +252,14 @@ impl FlutterRestorationBucketHandle {
     #[must_use]
     pub fn is_same_bucket(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.node, &other.node)
+    }
+
+    /// Whether the attached generation is being restored this frame.
+    pub fn is_replacing(&self) -> Result<bool, FlutterRestorationBucketError> {
+        self.node.borrow().check()?;
+        Ok(self
+            .attached_session()
+            .is_some_and(|session| session.replacing.get()))
     }
 
     pub fn restoration_id(&self) -> Result<String, FlutterRestorationBucketError> {
@@ -395,20 +430,27 @@ impl FlutterRestorationBucketHandle {
         Ok(())
     }
 
-    fn mark_dirty(&self) {
-        let Some(session) = self.session.upgrade() else {
-            return;
-        };
+    fn attached_session(&self) -> Option<Rc<Session>> {
+        let session = self
+            .session
+            .upgrade()
+            .filter(|session| session.active.get())?;
         let mut at = self.node.clone();
         loop {
             if Rc::ptr_eq(&at, &session.root) {
-                session.dirty.set(true);
-                return;
+                return Some(session);
             }
-            let Some(parent) = at.borrow().parent.upgrade() else {
-                return;
-            };
+            let parent = at.borrow().parent.upgrade()?;
             at = parent;
+        }
+    }
+
+    fn mark_dirty(&self) {
+        if let Some(session) = self.attached_session()
+            && !session.dirty.replace(true)
+            && let Some(on_dirty) = &session.on_dirty
+        {
+            on_dirty();
         }
     }
 }
