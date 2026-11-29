@@ -209,6 +209,18 @@ impl MetricAttachment {
         }
     }
 
+    /// Refreshes physical tolerances without inventing a layout change or
+    /// sending a scroll notification. Stale leases cannot change them.
+    #[doc(hidden)]
+    pub fn set_device_pixel_ratio(&self, ratio: f32) {
+        let mut state = self.controller.state.borrow_mut();
+        if state.metric_attachment.is_some_and(|live| live.id == self.id)
+            && let Some(physics) = &mut state.last_physics
+        {
+            *physics = physics.with_device_pixel_ratio(ratio);
+        }
+    }
+
     /// Publishes one viewport's complete metrics through this
     /// attachment: geometry and axis context commit together. Succeeds
     /// only while this handle is still the live owner; a stale handle

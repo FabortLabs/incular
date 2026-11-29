@@ -952,8 +952,8 @@ impl ScrollController {
     /// a drag, or a [`jump_to`](Self::jump_to) stops it. Like Flutter's
     /// `DrivenScrollActivity`, the motion stops at a content edge it reaches.
     ///
-    /// A zero duration jumps immediately. Returns `false` for a non-finite
-    /// offset.
+    /// A zero duration or a target within the attached position's physical
+    /// tolerance jumps immediately. Returns `false` for a non-finite offset.
     pub fn animate_to(
         &self,
         offset: f32,
@@ -992,6 +992,23 @@ impl ScrollController {
         }
         if duration.is_zero() {
             return self.jump_to(offset);
+        }
+        let near_position = {
+            let state = self.state.borrow();
+            state.metric_attachment.is_some()
+                && state.last_physics.is_some_and(|physics| {
+                    let distance = physics.tolerance().distance;
+                    offset == state.offset
+                        || (offset > state.offset - distance && offset < state.offset + distance)
+                })
+        };
+        if near_position {
+            // ScrollPosition.animateTo uses jumpTo when it is already
+            // within tolerance. In particular it stops the old driver
+            // even when the requested jump will not change the pixels.
+            self.end_activity();
+            self.jump_to(offset);
+            return true;
         }
         let replaced = {
             let mut state = self.state.borrow_mut();

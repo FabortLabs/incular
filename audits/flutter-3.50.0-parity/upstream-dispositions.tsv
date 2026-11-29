@@ -5588,3 +5588,7 @@ packages/flutter/test/widgets/semantics_blocked_geometry_test.dart	99	Regression
 packages/flutter/test/widgets/semantics_blocked_geometry_test.dart	168	blocked branch with pending geometry update can be removed	paired-match	upstream-blocked-semantics-geometry.md
 packages/flutter/test/widgets/binding_deferred_first_frame_test.dart	15	deferFirstFrame/allowFirstFrame stops sending frames to engine	paired-match	upstream-first-frame-deferral.md
 packages/flutter/test/widgets/binding_deferred_first_frame_test.dart	53	Two widgets can defer frames	paired-match	upstream-first-frame-deferral.md
+packages/flutter/test/widgets/scrollable_animations_test.dart	11	Does not animate if already at target position	paired-match	upstream-scrollable-animations.md#immediate-and-driven-targets
+packages/flutter/test/widgets/scrollable_animations_test.dart	39	Does not animate if already at target position within tolerance	paired-match	upstream-scrollable-animations.md#immediate-and-driven-targets
+packages/flutter/test/widgets/scrollable_animations_test.dart	73	Animates if going to a position outside of tolerance	paired-match	upstream-scrollable-animations.md#immediate-and-driven-targets
+packages/flutter/test/widgets/scrollable_animations_test.dart	108	HoldActivity can interrupt ScrollPosition.animateTo	partial-mismatch	upstream-scrollable-animations.md#reentrant-animation-still-open

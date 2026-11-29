@@ -3249,6 +3249,10 @@ impl WidgetTree {
         controller: &ScrollController,
         update: ViewportMetricsUpdate,
     ) {
+        let update = ViewportMetricsUpdate {
+            physics: update.physics.with_device_pixel_ratio(self.environment.scale_factor as f32),
+            ..update
+        };
         match element.and_then(|element| {
             self.scroll_attachments
                 .get(&element)

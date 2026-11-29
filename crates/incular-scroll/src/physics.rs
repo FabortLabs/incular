@@ -267,6 +267,12 @@ impl ScrollPhysics {
         self
     }
 
+    /// Device pixel ratio used for this position's physical tolerances.
+    #[must_use]
+    pub const fn device_pixel_ratio(self) -> f32 {
+        self.device_pixel_ratio
+    }
+
     /// Flutter `ScrollPhysics.toleranceFor`: velocity `1 / (0.050 * dpr)` and
     /// distance `1 / dpr`.
     #[must_use]

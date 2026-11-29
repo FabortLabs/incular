@@ -195,8 +195,13 @@ impl WidgetTree {
             &self.environment,
             &environment,
         );
-        let caret_pixel_ratio_changed = self.editable_target_platform.is_apple()
-            && self.environment.scale_factor != environment.scale_factor;
+        let pixel_ratio_changed = self.environment.scale_factor != environment.scale_factor;
+        if pixel_ratio_changed {
+            for lease in self.scroll_attachments.values().flatten() {
+                lease.set_device_pixel_ratio(environment.scale_factor as f32);
+            }
+        }
+        let caret_pixel_ratio_changed = self.editable_target_platform.is_apple() && pixel_ratio_changed;
         self.environment = environment;
         let repainted = caret_pixel_ratio_changed && self.repaint_editable_carets();
         repainted || self.dependency_root.has_dirty_consumers()

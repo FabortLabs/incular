@@ -157,7 +157,9 @@ impl ScrollController {
                 (incular_config::Axis::Vertical, false) => incular_config::AxisDirection::Down,
                 (incular_config::Axis::Vertical, true) => incular_config::AxisDirection::Up,
             },
-            device_pixel_ratio: 1.,
+            device_pixel_ratio: state
+                .last_physics
+                .map_or(1., crate::ScrollPhysics::device_pixel_ratio),
             page_viewport_fraction: state
                 .last_physics
                 .and_then(crate::ScrollPhysics::page_geometry_fraction),
