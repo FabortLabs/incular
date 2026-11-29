@@ -131,14 +131,14 @@ fn tap(runtime: &mut Runtime, key: &str) {
 
 #[test]
 fn options_are_visible_on_the_first_frame_after_tapping_the_field() {
-    let scene = raw(
-        ANIMALS,
-        false,
-        false,
-        Default::default(),
-        Default::default(),
-    );
+    let binding = Binding::default();
+    let scene = raw(ANIMALS, false, false, binding.clone(), Default::default());
     let mut runtime = app(Align::new(Alignment::TOP_CENTER, scene));
+    assert_eq!(
+        binding.borrow().as_ref().unwrap().0.selection_if_set(),
+        None,
+        "an unseeded, unfocused field keeps its default unset selection"
+    );
     assert!(shown(&runtime, "autocomplete field"));
     assert!(!shown(&runtime, "options"));
     assert!(!shown(&runtime, "aardvark"));
@@ -289,4 +289,103 @@ fn tab_skips_focusable_popup_children_and_the_excluded_field() {
     frame(&mut runtime);
     assert!(target.has_focus());
     assert!(!shown(&runtime, "options"));
+}
+
+#[test]
+fn the_internal_controller_starts_at_initial_value_and_filters_on_focus() {
+    let binding = Binding::default();
+    let captured = Rc::new(RefCell::new(
+        None::<(
+            Vec<&'static str>,
+            incular_widgets::AutocompleteOnSelected<&'static str>,
+        )>,
+    ));
+    let scene = raw(ANIMALS, false, false, binding.clone(), Default::default())
+        .initial_value(TextEditingValue::new("lem"))
+        .options_view_builder({
+            let captured = captured.clone();
+            move |_, select, values| {
+                captured.replace(Some((values.to_vec(), select)));
+                Widget::from(SizedBox::expand()).with_key("options")
+            }
+        });
+    let mut runtime = app(scene);
+    let (controller, focus) = binding.borrow().clone().unwrap();
+    assert_eq!(controller.text(), "lem");
+    assert!(shown(&runtime, "autocomplete field"));
+    assert!(!shown(&runtime, "options"));
+
+    focus.request_focus();
+    frame(&mut runtime);
+    assert!(shown(&runtime, "options"));
+    let (values, select) = captured.borrow().clone().unwrap();
+    assert_eq!(values, ["lemur"]);
+    select(values[0]);
+    frame(&mut runtime);
+    assert_eq!(controller.text(), "lemur");
+    assert!(shown(&runtime, "autocomplete field"));
+    assert!(!shown(&runtime, "options"));
+}
+
+#[test]
+fn initial_value_and_an_external_controller_are_mutually_exclusive() {
+    let error = std::panic::catch_unwind(|| {
+        let _invalid = raw(
+            ANIMALS,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+        )
+        .focus_node(FocusNode::new())
+        .initial_value(TextEditingValue::new("lemur"))
+        .text_editing_controller(TextEditingController::new());
+    });
+    assert!(error.is_err());
+
+    let reversed = std::panic::catch_unwind(|| {
+        let _invalid = raw(
+            ANIMALS,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+        )
+        .text_editing_controller(TextEditingController::new())
+        .initial_value(TextEditingValue::new("lemur"));
+    });
+    assert!(
+        reversed.is_err(),
+        "Rust setter order cannot bypass validation"
+    );
+}
+
+#[test]
+fn changing_the_initial_descriptor_does_not_replace_a_retained_live_value() {
+    let binding = Binding::default();
+    let revision = Rc::new(Cell::new(0));
+    let body = Widget::stateful_builder(revision.clone(), {
+        let binding = binding.clone();
+        let revision = revision.clone();
+        move |_| {
+            let seed = if revision.get() == 0 { "lem" } else { "aard" };
+            raw(ANIMALS, false, false, binding.clone(), Default::default())
+                .initial_value(TextEditingValue::new(seed))
+                .into()
+        }
+    });
+    let mut runtime = app(body);
+    let (controller, focus) = binding.borrow().clone().unwrap();
+    assert_eq!(controller.text(), "lem");
+    focus.request_focus();
+    frame(&mut runtime);
+    controller
+        .set_value(TextEditingValue::new("chameleon").with_selection(TextSelection::new(2, 5)));
+    frame(&mut runtime);
+    revision.set(1);
+    frame(&mut runtime);
+    let (retained, _) = binding.borrow().clone().unwrap();
+    assert_eq!(retained.text(), "chameleon");
+    assert_eq!(retained.selection(), TextSelection::new(2, 5));
+    assert!(focus.has_focus());
 }

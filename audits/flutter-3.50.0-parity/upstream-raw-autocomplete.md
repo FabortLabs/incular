@@ -62,3 +62,17 @@ and hit geometry. A rebuilt portal keeps the options tree while it
 waits for its new layout, so an ordinary width update does not remount
 it. Fifteen focused autocomplete tests and four adjacent portal tests
 passed. These two authored checks are not additional original credits.
+
+## Initial editing value
+
+Pinned :1433 and :1502 passed. The internally owned editor initially
+contains "lem" without showing options. Focusing it filters to "lemur";
+selecting the result fills the controller and closes the popup. Supplying
+both an external controller and an initial value is rejected when the
+configuration is made, including the reverse setter order in Rust.
+
+The initial value is consumed only on mount: a retained editor keeps
+live text, selection, and focus when a later configuration changes the
+seed. The ordinary undecorated, unseeded editor starts with an unset
+selection while unfocused. These controls verify retained state rather
+than only reading back builder parameters.

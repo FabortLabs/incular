@@ -5609,3 +5609,5 @@ packages/flutter/test/widgets/autocomplete_test.dart	2227	options width matches 
 packages/flutter/test/widgets/autocomplete_test.dart	2305	options width matches field width after changing	paired-match	upstream-raw-autocomplete.md#placement-safe-areas-and-retained-width
 packages/flutter/test/widgets/autocomplete_test.dart	3711	Options view is constrained by MediaQuery bottom padding and view insets	paired-match	upstream-raw-autocomplete.md#placement-safe-areas-and-retained-width
 packages/flutter/test/widgets/autocomplete_test.dart	3776	Options view is constrained by MediaQuery top padding	paired-match	upstream-raw-autocomplete.md#placement-safe-areas-and-retained-width
+packages/flutter/test/widgets/autocomplete_test.dart	1433	initialValue sets initial text field value	paired-match	upstream-raw-autocomplete.md#initial-editing-value
+packages/flutter/test/widgets/autocomplete_test.dart	1502	initialValue cannot be defined if TextEditingController is defined	paired-match	upstream-raw-autocomplete.md#initial-editing-value

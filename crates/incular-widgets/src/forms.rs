@@ -997,6 +997,7 @@ pub struct RawAutocomplete<T: Clone + 'static> {
     options_view_open_direction: OptionsViewOpenDirection,
     field_view_builder: Option<AutocompleteFieldViewBuilder>,
     controller: Option<TextEditingController>,
+    initial_value: Option<TextEditingValue>,
     focus_node: Option<crate::FocusNode>,
     on_selected: Option<SelectedCallback<T>>,
 }
@@ -1018,6 +1019,7 @@ impl<T: Clone + 'static> RawAutocomplete<T> {
             options_view_open_direction: OptionsViewOpenDirection::default(),
             field_view_builder: None,
             controller: None,
+            initial_value: None,
             focus_node: None,
             on_selected: None,
         }
@@ -1077,9 +1079,28 @@ impl<T: Clone + 'static> RawAutocomplete<T> {
     }
 
     /// Flutter `textEditingController`; an internal one is used otherwise.
+    ///
+    /// Panics if an initial value was also supplied.
     #[must_use]
     pub fn text_editing_controller(mut self, controller: TextEditingController) -> Self {
+        assert!(
+            self.initial_value.is_none(),
+            "RawAutocomplete.initialValue and textEditingController cannot both be set"
+        );
         self.controller = Some(controller);
+        self
+    }
+
+    /// Seeds the internally owned editor once when it mounts.
+    ///
+    /// Panics if an external editing controller was also supplied.
+    #[must_use]
+    pub fn initial_value(mut self, value: TextEditingValue) -> Self {
+        assert!(
+            self.controller.is_none(),
+            "RawAutocomplete.initialValue and textEditingController cannot both be set"
+        );
+        self.initial_value = Some(value);
         self
     }
 
@@ -1270,7 +1291,12 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                 let config = config.clone();
                 move |revision| RawAutocompleteState::<T> {
                     revision: RefCell::new(revision),
-                    controller: config.controller.clone().unwrap_or_default(),
+                    controller: config.controller.clone().unwrap_or_else(|| {
+                        config
+                            .initial_value
+                            .clone()
+                            .map_or_else(TextEditingController::new, TextEditingController::from_value)
+                    }),
                     focus_node: config.focus_node.clone().unwrap_or_default(),
                     options: RefCell::new(Rc::from([])),
                     last_text: RefCell::new(None),
