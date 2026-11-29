@@ -461,7 +461,23 @@ impl PartialEq for SliverClipPlacement {
     }
 }
 
+pub(crate) fn next_sliver_clip_key() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 impl SliverClipPlacement {
+    pub(crate) fn hard_rect(key: u64, rect: Rect) -> Self {
+        Self {
+            key,
+            shape: ClipShape::Rect(rect),
+            coverage: ClipCoverage::HardEdge,
+            approximate: rect,
+            live: None,
+            translation: Offset::ZERO,
+        }
+    }
+
     pub(crate) fn resolved_shape(&self) -> ClipShape {
         self.live.as_ref().map_or_else(
             || self.shape.clone(),
@@ -508,10 +524,9 @@ impl ClipRenderSliver {
         clipper: Option<ClipDelegate>,
         radii: Option<BorderRadiusGeometry>,
     ) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
             inner: std::cell::RefCell::new(inner),
-            key: NEXT.fetch_add(1, Ordering::Relaxed),
+            key: next_sliver_clip_key(),
             behavior,
             overlap,
             clipper,

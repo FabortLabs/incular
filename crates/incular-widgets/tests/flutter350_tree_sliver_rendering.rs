@@ -225,3 +225,125 @@ fn tree_sliver_only_accepts_a_downward_viewport_in_debug() {
         assert!(message.ends_with(&format!("AxisDirection.{direction}.")));
     }
 }
+
+#[test]
+fn expanding_a_segment_keeps_signed_row_positions_and_a_shared_clip() {
+    use incular_rendering::PaintCommand;
+    use std::time::{Duration, Instant};
+
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let sliver = TreeSliver::new(roots(), {
+        let log = log.clone();
+        move |node, _| {
+            Widget::from(CustomPaint::from_painter(
+                Size::new(300., 40.),
+                RecordPaint(node.content(), log.clone()),
+            ))
+            .with_key(*node.content())
+        }
+    });
+    let tree_controller = sliver.controller();
+    let second = tree_controller.get_node_for(&"Second").unwrap();
+    let view =
+        CustomScrollView::new([Box::new(sliver) as Box<dyn Sliver>]).clip_behavior(Clip::None);
+    let mut tree = WidgetTree::new();
+    tree.mount(view.into()).unwrap();
+    let host = Constraints::tight(Size::new(800., 600.));
+    let now = Instant::now();
+    let frame = |tree: &mut WidgetTree, milliseconds| {
+        tree.tick_animations(now + Duration::from_millis(milliseconds));
+        tree.layout(host).unwrap();
+        tree.update_compositor(now + Duration::from_millis(milliseconds))
+            .unwrap();
+        tree.paint()
+            .commands()
+            .iter()
+            .filter_map(|command| match command {
+                PaintCommand::PushClip { rect } => Some(*rect),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(frame(&mut tree, 0).is_empty());
+    assert!(tree_controller.expand_node_at(second, now));
+    let column = |tree: &WidgetTree| {
+        ["alpha", "beta", "kappa", "Third"].map(|name| {
+            let row = tree.element_with_key(&Key::from(name)).unwrap();
+            tree.element_bounds(row).unwrap().origin.y
+        })
+    };
+
+    let initial_clip = frame(&mut tree, 0);
+    assert_eq!(column(&tree), [-40., 0., 40., 80.]);
+    assert_eq!(
+        initial_clip,
+        [Rect::from_origin_size(
+            Offset::new(0., 80.),
+            Size::new(800., 200.)
+        )]
+    );
+
+    let partial_clip = frame(&mut tree, 50);
+    let snap = column(&tree).map(|value| value.round());
+    assert_eq!(snap, [0., 40., 80., 120.]);
+    assert_eq!(partial_clip.len(), 1);
+    assert_eq!(partial_clip[0].origin, Offset::new(0., 80.));
+    assert!((partial_clip[0].size.height - 240.).abs() < 0.001);
+
+    let settled = frame(&mut tree, 160);
+    assert_eq!(column(&tree), [80., 120., 160., 200.]);
+    assert!(
+        settled.is_empty(),
+        "stale clips after settling: {settled:?}"
+    );
+}
+
+#[test]
+fn overlapping_tree_animations_keep_separate_clip_rectangles() {
+    use incular_rendering::PaintCommand;
+    use std::time::{Duration, Instant};
+
+    let sliver = TreeSliver::new(roots(), |_, _| {
+        Widget::box_(Size::new(300., 40.), Color::WHITE)
+    });
+    let controller = sliver.controller();
+    let second = controller.get_node_for(&"Second").unwrap();
+    let third = controller.get_node_for(&"Third").unwrap();
+    let view =
+        CustomScrollView::new([Box::new(sliver) as Box<dyn Sliver>]).clip_behavior(Clip::None);
+    let mut tree = WidgetTree::new();
+    tree.mount(view.into()).unwrap();
+    let host = Constraints::tight(Size::new(800., 600.));
+    let now = Instant::now();
+    let clips = |tree: &mut WidgetTree, ms| {
+        let stamp = now + Duration::from_millis(ms);
+        tree.tick_animations(stamp);
+        tree.layout(host).unwrap();
+        tree.update_compositor(stamp).unwrap();
+        tree.paint()
+            .commands()
+            .iter()
+            .filter_map(|command| match command {
+                PaintCommand::PushClip { rect } => Some((
+                    rect.origin.x.round(),
+                    rect.origin.y.round(),
+                    rect.size.width.round(),
+                    (rect.origin.y + rect.size.height).round(),
+                )),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(clips(&mut tree, 0).is_empty());
+    assert!(controller.expand_node_at(second, now));
+    assert!(controller.collapse_node_at(third, now));
+    assert_eq!(
+        clips(&mut tree, 0),
+        [(0., 80., 800., 120.), (0., 120., 800., 280.),]
+    );
+    assert_eq!(
+        clips(&mut tree, 50),
+        [(0., 80., 800., 160.), (0., 160., 800., 280.),]
+    );
+    assert!(clips(&mut tree, 160).is_empty());
+}

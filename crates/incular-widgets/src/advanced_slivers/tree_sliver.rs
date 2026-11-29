@@ -1,4 +1,9 @@
 use super::*;
+use crate::scrolling::{
+    sliver_clip::{SliverClipPlacement, next_sliver_clip_key},
+    sliver_layer::SliverLayerPlacement,
+};
+use incular_core::Rect;
 
 const DEFAULT_TREE_ROW_EXTENT: f32 = 40.0;
 const DEFAULT_TREE_INDENTATION: f32 = 10.0;
@@ -129,6 +134,7 @@ impl TreeSliverIndentation {
 struct TreeAnimationState {
     controller: AnimationController,
     expanding: bool,
+    clip_key: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -142,6 +148,7 @@ struct TreeActiveRow {
 struct TreeAnimationSnapshot {
     parent_id: TreeSliverNodeId,
     parent_position: Option<usize>,
+    clip_key: u64,
     value: f32,
     expanding: bool,
     direct_child_ids: Vec<TreeSliverNodeId>,
@@ -219,6 +226,7 @@ impl<T> TreeState<T> {
                 TreeAnimationState {
                     controller,
                     expanding: expanded,
+                    clip_key: next_sliver_clip_key(),
                 }
             });
             animation.expanding = expanded;
@@ -271,6 +279,7 @@ impl<T> TreeState<T> {
                 Some(TreeAnimationSnapshot {
                     parent_id: *parent_id,
                     parent_position: None,
+                    clip_key: animation.clip_key,
                     value: animation.controller.value().clamp(0.0, 1.0),
                     expanding: animation.expanding,
                     direct_child_ids: node.children.iter().map(|child| child.id).collect(),
@@ -863,18 +872,54 @@ impl<T: 'static> RenderSliver for TreeRenderSliver<T> {
         }
         positions.sort_unstable();
         positions.dedup();
+
+        let offset_of = |position| {
+            self.index.offset_for_index(position)
+                - self.animation_shift(position, &animations, &self.animation_distances)
+        };
+        // Flutter clips each run after an animating parent, through the next
+        // parent (or the last retained row), to their trailing edges. The
+        // leading row itself may slide to a signed position above the clip.
+        let mut boundaries = animations
+            .iter()
+            .filter_map(|animation| {
+                animation
+                    .parent_position
+                    .map(|position| (position, animation.clip_key))
+            })
+            .collect::<Vec<_>>();
+        boundaries.sort_unstable_by_key(|&(position, _)| position);
+        let mut clips = boundaries
+            .iter()
+            .enumerate()
+            .filter_map(|(index, &(parent, key))| {
+                let end = boundaries
+                    .get(index + 1)
+                    .map(|&(position, _)| position)
+                    .or_else(|| positions.last().copied())?;
+                if end <= parent {
+                    return None;
+                }
+                let leading = offset_of(parent) + self.extent_at(&self.active[parent]);
+                let trailing = offset_of(end) + self.extent_at(&self.active[end]);
+                let origin = constraints.axis.offset(leading.min(trailing), 0.);
+                let size = constraints
+                    .axis
+                    .size((trailing - leading).abs(), constraints.cross_axis_extent);
+                Some((parent + 1..=end, key, Rect::from_origin_size(origin, size)))
+            })
+            .peekable();
+
         let state = self.state.borrow();
         let mut children = Vec::with_capacity(positions.len());
-        for position in positions {
+        for &position in &positions {
             let row = self.active[position];
             let node = state.find_node(row.id);
             let Some(node) = node else {
                 continue;
             };
             let extent = self.extent_at(&row);
-            let offset = (self.index.offset_for_index(position)
-                - self.animation_shift(position, &animations, &self.animation_distances))
-            .max(0.0);
+            let offset = offset_of(position);
             let animation = self.row_animation(&row, &animations);
             let logical_index = position.saturating_add(self.semantic_index_offset);
             let semantic_index = if !self.add_semantic_indexes {
@@ -885,9 +930,25 @@ impl<T: 'static> RenderSliver for TreeRenderSliver<T> {
                 Some(logical_index)
             };
             let cross_offset = row.depth as f32 * self.indentation;
+            let mut widget = (self.builder)(node, animation);
+            while clips
+                .peek()
+                .is_some_and(|(range, _, _)| *range.end() < position)
+            {
+                let _ = clips.next();
+            }
+            if let Some((range, key, clip)) = clips.peek()
+                && range.contains(&position)
+            {
+                let child_origin = constraints.axis.offset(offset, cross_offset);
+                let local_clip = Rect::from_origin_size(clip.origin - child_origin, clip.size);
+                widget = widget.with_sliver_layer(SliverLayerPlacement::Clip(
+                    SliverClipPlacement::hard_rect(*key, local_clip),
+                ));
+            }
             children.push(SliverChildLayout {
                 id: SliverChildId(row.id.0),
-                widget: (self.builder)(node, animation),
+                widget,
                 semantic_index,
                 offset,
                 cross_offset,
