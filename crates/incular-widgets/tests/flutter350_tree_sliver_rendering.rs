@@ -190,3 +190,38 @@ fn cached_rows_keep_accessibility_geometry_without_a_paint_layer() {
         (600., 200.)
     );
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn tree_sliver_only_accepts_a_downward_viewport_in_debug() {
+    use incular_config::Axis;
+    use incular_widgets::{Directionality, TextDirection};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    for (axis, reverse, direction) in [
+        (Axis::Vertical, true, "up"),
+        (Axis::Horizontal, true, "left"),
+        (Axis::Horizontal, false, "right"),
+    ] {
+        let rows = TreeSliver::new(roots(), |_, _| SizedBox::new());
+        let view = CustomScrollView::new([Box::new(rows) as Box<dyn Sliver>])
+            .scroll_direction(axis)
+            .reverse(reverse);
+        let mut tree = WidgetTree::new();
+        tree.mount(Directionality::new(TextDirection::Ltr, view).into())
+            .unwrap();
+        let error = catch_unwind(AssertUnwindSafe(|| {
+            tree.layout(Constraints::tight(Size::new(800., 600.)))
+                .unwrap()
+        }))
+        .expect_err("not a downward viewport");
+        let message = error
+            .downcast_ref::<String>()
+            .expect("debug assertion message");
+        assert!(
+            message
+                .contains("TreeSliver is only supported in Viewports with an AxisDirection.down.")
+        );
+        assert!(message.ends_with(&format!("AxisDirection.{direction}.")));
+    }
+}

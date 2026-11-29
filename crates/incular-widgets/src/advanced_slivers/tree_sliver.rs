@@ -798,6 +798,21 @@ impl<T> TreeRenderSliver<T> {
 
 impl<T: 'static> RenderSliver for TreeRenderSliver<T> {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
+        #[cfg(debug_assertions)]
+        {
+            use incular_config::AxisDirection;
+            let direction = constraints.axis_direction();
+            debug_assert!(
+                direction == AxisDirection::Down,
+                "TreeSliver is only supported in Viewports with an AxisDirection.down. The current axis direction is: AxisDirection.{}.",
+                match direction {
+                    AxisDirection::Down => "down",
+                    AxisDirection::Up => "up",
+                    AxisDirection::Left => "left",
+                    AxisDirection::Right => "right",
+                },
+            );
+        }
         self.sync_active();
         if self.active.is_empty() || (self.row_extent_builder.is_none() && self.fixed_extent == 0.)
         {
