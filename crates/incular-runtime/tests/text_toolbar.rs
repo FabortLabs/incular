@@ -11,7 +11,8 @@ use incular_core::{
 use incular_runtime::{Runtime, TextShortcutPlatform};
 use incular_widgets::{
     ContextMenuButtonType, EditableText, IgnorePointer, SizedBox, TextContextMenu, TextDirection,
-    Widget, internal::TextEditingController,
+    Widget,
+    internal::{Key, TextEditingController},
 };
 use std::{
     cell::RefCell,
@@ -35,7 +36,7 @@ fn mount(text: &str) -> (Runtime, TextEditingController, Shown) {
             let shown = shown.clone();
             move |_, menu| {
                 shown.borrow_mut().push(menu.clone());
-                IgnorePointer::new(SizedBox::shrink()).into()
+                Widget::from(IgnorePointer::new(SizedBox::shrink())).with_key("toolbar content")
             }
         });
     let mut runtime = Runtime::new(Widget::from(field)).unwrap();
@@ -294,4 +295,139 @@ fn deletion_preserves_the_toolbar_on_a_no_op_and_closes_it_for_an_edit() {
         assert_eq!(runtime.focused_element(), Some(focused));
         assert_eq!(toolbar_open(&runtime), visible, "{code:?} at {caret}");
     }
+}
+
+#[test]
+fn explicit_toolbar_shows_for_focused_empty_and_nonempty_values() {
+    let (mut runtime, controller, shown) = mount("");
+    let field = runtime.tree().text_field_elements().next().unwrap();
+    let toolbar = Key::from("toolbar content");
+    runtime.set_clipboard_text("Clipboard data");
+    assert!(!runtime.show_editable_text_toolbar(field));
+    assert!(shown.borrow().is_empty());
+    assert!(runtime.tree().element_with_key(&toolbar).is_none());
+
+    tap(
+        &mut runtime,
+        Offset::new(12., 10.),
+        PointerDeviceKind::Mouse,
+        Instant::now(),
+    );
+    runtime.run_frame(bounds()).unwrap();
+    assert_eq!(runtime.focused_element(), Some(field));
+    for initial in ["", "blah"] {
+        assert_eq!(controller.text(), initial);
+        let before = controller.with_value(Clone::clone);
+        runtime.take_text_input_commands();
+        assert!(runtime.show_editable_text_toolbar(field));
+        assert!(!runtime.show_editable_text_toolbar(field));
+        runtime.run_frame(bounds()).unwrap();
+        assert!(toolbar_open(&runtime));
+        assert!(runtime.tree().element_with_key(&toolbar).is_some());
+        assert!(
+            shown
+                .borrow()
+                .last()
+                .unwrap()
+                .button_items
+                .iter()
+                .any(|item| item.button_type() == ContextMenuButtonType::Paste)
+        );
+        assert_eq!(runtime.focused_element(), Some(field));
+        assert_eq!(controller.with_value(Clone::clone), before);
+        assert!(runtime.take_text_input_commands().is_empty());
+        runtime.hide_editable_text_toolbar(field, true);
+        runtime.run_frame(bounds()).unwrap();
+        assert!(!toolbar_open(&runtime));
+        assert!(runtime.tree().element_with_key(&toolbar).is_none());
+        if initial.is_empty() {
+            controller.set_text("blah");
+            runtime.run_frame(bounds()).unwrap();
+        }
+    }
+}
+
+#[test]
+fn escape_dismisses_empty_editor_toolbar_without_unfocusing_or_changing_selection() {
+    use incular_core::{Code, KeyboardEvent, KeyboardKey, NamedKey};
+
+    let (mut runtime, controller, _) = mount("");
+    let field = runtime.tree().text_field_elements().next().unwrap();
+    runtime.set_clipboard_text("Clipboard data");
+    assert!(runtime.request_text_input_focus_for(field));
+    runtime.run_frame(bounds()).unwrap();
+    assert!(runtime.show_editable_text_toolbar(field));
+    runtime.run_frame(bounds()).unwrap();
+    assert!(toolbar_open(&runtime));
+    let selection = controller.selection();
+    let key = KeyboardKey::Named(NamedKey::Escape);
+    assert!(runtime.dispatch_keyboard_event(KeyboardEvent::key_down(key.clone(), Code::Escape)));
+    let _ = runtime.handle_input(InputEvent::Key(KeyboardEvent::key_up(key, Code::Escape)));
+    runtime.run_frame(bounds()).unwrap();
+    assert!(!toolbar_open(&runtime));
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&Key::from("toolbar content"))
+            .is_none()
+    );
+    assert_eq!(runtime.focused_element(), Some(field));
+    assert_eq!(controller.selection(), selection);
+}
+
+#[test]
+fn clear_from_the_text_client_still_allows_a_new_toolbar() {
+    use incular_platform::TextInputCommand;
+    use incular_text::TextSelection;
+    use serde_json::json;
+
+    let (mut runtime, controller, shown) = mount("blah");
+    let field = runtime.tree().text_field_elements().next().unwrap();
+    runtime.set_clipboard_text("Clipboard data");
+    assert!(runtime.request_text_input_focus_for(field));
+    controller.set_selection(TextSelection::new(0, 4));
+    runtime.run_frame(bounds()).unwrap();
+    let client = runtime
+        .take_text_input_commands()
+        .into_iter()
+        .find_map(|command| match command {
+            TextInputCommand::SetClient { configuration, .. } => Some(configuration.client),
+            _ => None,
+        })
+        .expect("mounted input client");
+    assert!(shown.borrow().is_empty());
+    let clear = json!({"method": "TextInputClient.updateEditingState", "args": [
+        client.get(), {"text": "", "selectionBase": -1, "selectionExtent": -1,
+            "selectionAffinity": "TextAffinity.downstream", "selectionIsDirectional": false,
+            "composingBase": -1, "composingExtent": -1}
+    ]});
+    assert_eq!(
+        runtime
+            .handle_flutter_text_input_editing_call(clear.to_string().as_bytes())
+            .unwrap(),
+        Some(true)
+    );
+    runtime.run_frame(bounds()).unwrap();
+    assert_eq!(controller.text(), "");
+    assert_eq!(controller.selection(), TextSelection::collapsed(0));
+    assert!(runtime.show_editable_text_toolbar(field));
+    runtime.run_frame(bounds()).unwrap();
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&Key::from("toolbar content"))
+            .is_some()
+    );
+    assert_eq!(
+        shown
+            .borrow()
+            .last()
+            .unwrap()
+            .button_items
+            .iter()
+            .map(|item| item.button_type())
+            .collect::<Vec<_>>(),
+        [ContextMenuButtonType::Paste]
+    );
+    assert_eq!(runtime.focused_element(), Some(field));
 }

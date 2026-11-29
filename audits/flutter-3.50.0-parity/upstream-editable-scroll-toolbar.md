@@ -158,3 +158,24 @@ Copy leaves the text in place, Paste inserts new clipboard contents at the
 end even if those contents arrive after the query, and Select All selects
 the whole buffer without editing it. Nineteen focused native cases passed.
 No Material or Cupertino toolbar widgets are part of the native fixture.
+
+## Explicit toolbar with an empty or cleared value
+
+Pinned `widgets/editable_text_test.dart:2592,2986` passed on Linux.
+`Runtime::show_editable_text_toolbar` and `hide_editable_text_toolbar`
+now expose the same retained menu used by gestures and the host. The
+native cases check that an unfocused editor does not build it, the
+focused empty caret can mount Paste, explicit hide removes the actual
+overlay, and the same editor can show it again once it has text. A
+whole empty value from the active input client returns the caret to
+zero and still allows a new Paste toolbar. Show/hide does not edit
+the value, change focus, or replay the text client.
+
+The authored pinned `editor_empty_toolbar_test.dart` verifies the
+same behavior with generic widgets and no Material/Cupertino toolbar.
+Its no-op repeat is verified with modern selection controls;
+Incular also treats repeats as no-ops when a custom menu is installed
+without a handle builder. Flutter 3.50.0 can report a second show
+as successful in that configuration. This comparison covers native
+widget and clipboard behavior, not the browser's context menu or
+Material toolbar artwork.

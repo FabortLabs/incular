@@ -2460,16 +2460,41 @@ impl Runtime {
         }
     }
 
-    /// Allows the native text-input host to request the active editor's
-    /// retained selection toolbar without synthesizing a pointer gesture.
+    /// Shows the focused editor's retained selection toolbar at its caret
+    /// without synthesizing a pointer gesture.
+    ///
+    /// Returns false for an unfocused or missing editor, an already open
+    /// toolbar, or a browser that owns the context menu.
+    pub fn show_editable_text_toolbar(&mut self, field: ElementId) -> bool {
+        self.adopt_external_focus_change();
+        self.show_focused_editable_text_toolbar(field)
+    }
+
+    /// Hides a mounted editor's selection toolbar without changing its
+    /// selection or focus. Pass `false` to keep any visible handles.
+    pub fn hide_editable_text_toolbar(&mut self, field: ElementId, hide_handles: bool) {
+        if self
+            .editable_toolbar_restore
+            .is_some_and(|restore| restore.field == field)
+        {
+            self.editable_toolbar_restore = None;
+        }
+        self.hide_text_field_toolbar_only(field);
+        if hide_handles {
+            self.hide_text_field_handles(field);
+        }
+    }
+
     pub(crate) fn show_flutter_editor_toolbar(&mut self) -> bool {
+        self.focused
+            .is_some_and(|field| self.show_focused_editable_text_toolbar(field))
+    }
+
+    fn show_focused_editable_text_toolbar(&mut self, field: ElementId) -> bool {
         // On web the default browser context menu owns this affordance.
-        if cfg!(target_arch = "wasm32") {
+        if cfg!(target_arch = "wasm32") || self.focused != Some(field) {
             return false;
         }
-        let Some(field) = self.focused else {
-            return false;
-        };
         let Some(menu) = self.tree.text_field_context_menu(field) else {
             return false;
         };
