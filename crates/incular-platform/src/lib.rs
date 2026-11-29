@@ -43,6 +43,7 @@ mod flutter_inbound_messenger;
 mod flutter_event_channel;
 mod flutter_floating_cursor;
 mod flutter_platform_channel;
+mod flutter_restoration;
 mod flutter_mock_messenger;
 mod flutter_text_input_config;
 mod flutter_text_input_controls;
@@ -105,6 +106,7 @@ pub use capabilities::{
     PlatformCapabilities, TransientSurfaceCapabilities, WindowControlCapabilities,
 };
 pub use clipboard_channel::{ClipboardChannelError, FlutterClipboardCodec};
+pub use flutter_restoration::{FlutterRestorationBucket, FlutterRestorationChannel, FlutterRestorationError, FlutterRestorationGet, FlutterRestorationRoot};
 pub use content_sensitivity::{
     ContentSensitivityBackend, ContentSensitivityCapability, ContentSensitivityNoOpReason,
     ContentSensitivityOutcome, MemoryContentSensitivityBackend, NoopContentSensitivityBackend,
