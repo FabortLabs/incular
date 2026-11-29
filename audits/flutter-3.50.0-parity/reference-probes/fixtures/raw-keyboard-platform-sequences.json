@@ -1,0 +1,1572 @@
+[
+  {
+    "scenario": "printable",
+    "platform": "linux",
+    "events": [
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "linux",
+          "toolkit": "glfw",
+          "keyCode": 65,
+          "scanCode": 38,
+          "modifiers": 0,
+          "unicodeScalarValues": 97
+        },
+        "pressed": [
+          97
+        ],
+        "characters": [
+          "a"
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "linux",
+          "toolkit": "glfw",
+          "keyCode": 96,
+          "scanCode": 49,
+          "modifiers": 0,
+          "unicodeScalarValues": 96
+        },
+        "pressed": [
+          96,
+          97
+        ],
+        "characters": [
+          "`"
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "pressed",
+    "platform": "linux",
+    "events": [
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "linux",
+          "toolkit": "glfw",
+          "keyCode": 340,
+          "scanCode": 50,
+          "modifiers": 1,
+          "unicodeScalarValues": 0
+        },
+        "pressed": [
+          8589934850,
+          8589934851
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "linux",
+          "toolkit": "glfw",
+          "keyCode": 341,
+          "scanCode": 37,
+          "modifiers": 3,
+          "unicodeScalarValues": 0
+        },
+        "pressed": [
+          8589934848,
+          8589934849,
+          8589934850,
+          8589934851
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "linux",
+          "toolkit": "glfw",
+          "keyCode": 65,
+          "scanCode": 38,
+          "modifiers": 3,
+          "unicodeScalarValues": 97
+        },
+        "pressed": [
+          97,
+          8589934848,
+          8589934849,
+          8589934850,
+          8589934851
+        ],
+        "characters": [
+          "a"
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "linux",
+          "toolkit": "glfw",
+          "keyCode": 65,
+          "scanCode": 38,
+          "modifiers": 3,
+          "unicodeScalarValues": 97
+        },
+        "pressed": [
+          8589934848,
+          8589934849,
+          8589934850,
+          8589934851
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "linux",
+          "toolkit": "glfw",
+          "keyCode": 341,
+          "scanCode": 37,
+          "modifiers": 3,
+          "unicodeScalarValues": 0
+        },
+        "pressed": [
+          8589934850,
+          8589934851
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "linux",
+          "toolkit": "glfw",
+          "keyCode": 340,
+          "scanCode": 50,
+          "modifiers": 1,
+          "unicodeScalarValues": 0
+        },
+        "pressed": [],
+        "characters": [
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "early_modifier_release",
+    "platform": "linux",
+    "events": [
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "linux",
+          "toolkit": "glfw",
+          "keyCode": 340,
+          "scanCode": 50,
+          "modifiers": 1,
+          "unicodeScalarValues": 0
+        },
+        "pressed": [
+          8589934850,
+          8589934851
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "linux",
+          "toolkit": "glfw",
+          "keyCode": 65,
+          "scanCode": 38,
+          "modifiers": 1,
+          "unicodeScalarValues": 97
+        },
+        "pressed": [
+          97,
+          8589934850,
+          8589934851
+        ],
+        "characters": [
+          "a"
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "linux",
+          "toolkit": "glfw",
+          "keyCode": 340,
+          "scanCode": 50,
+          "modifiers": 1,
+          "unicodeScalarValues": 0
+        },
+        "pressed": [
+          97
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "linux",
+          "toolkit": "glfw",
+          "keyCode": 65,
+          "scanCode": 38,
+          "modifiers": 0,
+          "unicodeScalarValues": 97
+        },
+        "pressed": [],
+        "characters": [
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "printable",
+    "platform": "android",
+    "events": [
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "android",
+          "keyCode": 29,
+          "codePoint": 97,
+          "character": "a",
+          "scanCode": 30,
+          "metaState": 0
+        },
+        "pressed": [
+          97
+        ],
+        "characters": [
+          "a"
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "android",
+          "keyCode": 68,
+          "codePoint": 96,
+          "character": "`",
+          "scanCode": 41,
+          "metaState": 0
+        },
+        "pressed": [
+          96,
+          97
+        ],
+        "characters": [
+          "`"
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "pressed",
+    "platform": "android",
+    "events": [
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "android",
+          "keyCode": 59,
+          "scanCode": 42,
+          "metaState": 65
+        },
+        "pressed": [
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "android",
+          "keyCode": 113,
+          "scanCode": 29,
+          "metaState": 12353
+        },
+        "pressed": [
+          8589934848,
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "android",
+          "keyCode": 29,
+          "codePoint": 97,
+          "character": "a",
+          "scanCode": 30,
+          "metaState": 12353
+        },
+        "pressed": [
+          97,
+          8589934848,
+          8589934850
+        ],
+        "characters": [
+          "a"
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "android",
+          "keyCode": 29,
+          "codePoint": 97,
+          "character": "a",
+          "scanCode": 30,
+          "metaState": 12353
+        },
+        "pressed": [
+          8589934848,
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "android",
+          "keyCode": 113,
+          "scanCode": 29,
+          "metaState": 65
+        },
+        "pressed": [
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "android",
+          "keyCode": 59,
+          "scanCode": 42,
+          "metaState": 0
+        },
+        "pressed": [],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "android",
+          "keyCode": 119,
+          "scanCode": 464,
+          "metaState": 8
+        },
+        "pressed": [
+          4294967558
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "android",
+          "keyCode": 142,
+          "scanCode": 88,
+          "metaState": 8
+        },
+        "pressed": [
+          4294967558,
+          4294969356
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "android",
+          "keyCode": 119,
+          "scanCode": 464,
+          "metaState": 0
+        },
+        "pressed": [
+          4294969356
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "android",
+          "keyCode": 142,
+          "scanCode": 88,
+          "metaState": 0
+        },
+        "pressed": [],
+        "characters": [
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "early_modifier_release",
+    "platform": "android",
+    "events": [
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "android",
+          "keyCode": 59,
+          "scanCode": 42,
+          "metaState": 65
+        },
+        "pressed": [
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "android",
+          "keyCode": 29,
+          "codePoint": 97,
+          "character": "a",
+          "scanCode": 30,
+          "metaState": 65
+        },
+        "pressed": [
+          97,
+          8589934850
+        ],
+        "characters": [
+          "a"
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "android",
+          "keyCode": 59,
+          "scanCode": 42,
+          "metaState": 0
+        },
+        "pressed": [
+          97
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "android",
+          "keyCode": 29,
+          "codePoint": 97,
+          "character": "a",
+          "scanCode": 30,
+          "metaState": 0
+        },
+        "pressed": [],
+        "characters": [
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "printable",
+    "platform": "macos",
+    "events": [
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "macos",
+          "keyCode": 0,
+          "characters": "a",
+          "charactersIgnoringModifiers": "a",
+          "modifiers": 0
+        },
+        "pressed": [
+          97
+        ],
+        "characters": [
+          "a"
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "macos",
+          "keyCode": 50,
+          "characters": "`",
+          "charactersIgnoringModifiers": "`",
+          "modifiers": 0
+        },
+        "pressed": [
+          96,
+          97
+        ],
+        "characters": [
+          "`"
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "pressed",
+    "platform": "macos",
+    "events": [
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "macos",
+          "keyCode": 56,
+          "modifiers": 131074
+        },
+        "pressed": [
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "macos",
+          "keyCode": 59,
+          "modifiers": 393219
+        },
+        "pressed": [
+          8589934848,
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "macos",
+          "keyCode": 0,
+          "characters": "a",
+          "charactersIgnoringModifiers": "a",
+          "modifiers": 393219
+        },
+        "pressed": [
+          97,
+          8589934848,
+          8589934850
+        ],
+        "characters": [
+          "a"
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "macos",
+          "keyCode": 0,
+          "characters": "a",
+          "charactersIgnoringModifiers": "a",
+          "modifiers": 393219
+        },
+        "pressed": [
+          8589934848,
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "macos",
+          "keyCode": 59,
+          "modifiers": 131074
+        },
+        "pressed": [
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "macos",
+          "keyCode": 56,
+          "modifiers": 0
+        },
+        "pressed": [],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "macos",
+          "keyCode": 63,
+          "modifiers": 0
+        },
+        "pressed": [],
+        "characters": []
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "macos",
+          "keyCode": 111,
+          "modifiers": 8388608
+        },
+        "pressed": [
+          4294969356
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "macos",
+          "keyCode": 63,
+          "modifiers": 8388608
+        },
+        "pressed": [
+          4294969356
+        ],
+        "characters": []
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "macos",
+          "keyCode": 111,
+          "modifiers": 0
+        },
+        "pressed": [],
+        "characters": [
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "early_modifier_release",
+    "platform": "macos",
+    "events": [
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "macos",
+          "keyCode": 56,
+          "modifiers": 131074
+        },
+        "pressed": [
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "macos",
+          "keyCode": 0,
+          "characters": "a",
+          "charactersIgnoringModifiers": "a",
+          "modifiers": 131074
+        },
+        "pressed": [
+          97,
+          8589934850
+        ],
+        "characters": [
+          "a"
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "macos",
+          "keyCode": 56,
+          "modifiers": 0
+        },
+        "pressed": [
+          97
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "macos",
+          "keyCode": 0,
+          "characters": "a",
+          "charactersIgnoringModifiers": "a",
+          "modifiers": 0
+        },
+        "pressed": [],
+        "characters": [
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "printable",
+    "platform": "fuchsia",
+    "events": [
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "fuchsia",
+          "hidUsage": 458756,
+          "codePoint": 97,
+          "modifiers": 0
+        },
+        "pressed": [
+          97
+        ],
+        "characters": [
+          "a"
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "fuchsia",
+          "hidUsage": 458805,
+          "codePoint": 96,
+          "modifiers": 0
+        },
+        "pressed": [
+          96,
+          97
+        ],
+        "characters": [
+          "`"
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "pressed",
+    "platform": "fuchsia",
+    "events": [
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "fuchsia",
+          "hidUsage": 458977,
+          "modifiers": 2
+        },
+        "pressed": [
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "fuchsia",
+          "hidUsage": 458976,
+          "modifiers": 10
+        },
+        "pressed": [
+          8589934848,
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "fuchsia",
+          "hidUsage": 458756,
+          "codePoint": 97,
+          "modifiers": 10
+        },
+        "pressed": [
+          97,
+          8589934848,
+          8589934850
+        ],
+        "characters": [
+          "a"
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "fuchsia",
+          "hidUsage": 458756,
+          "codePoint": 97,
+          "modifiers": 10
+        },
+        "pressed": [
+          8589934848,
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "fuchsia",
+          "hidUsage": 458976,
+          "modifiers": 2
+        },
+        "pressed": [
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "fuchsia",
+          "hidUsage": 458977,
+          "modifiers": 0
+        },
+        "pressed": [],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "fuchsia",
+          "hidUsage": 18,
+          "modifiers": 0
+        },
+        "pressed": [
+          4294967558
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "fuchsia",
+          "hidUsage": 458821,
+          "modifiers": 0
+        },
+        "pressed": [
+          4294967558,
+          4294969356
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "fuchsia",
+          "hidUsage": 18,
+          "modifiers": 0
+        },
+        "pressed": [
+          4294969356
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "fuchsia",
+          "hidUsage": 458821,
+          "modifiers": 0
+        },
+        "pressed": [],
+        "characters": [
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "early_modifier_release",
+    "platform": "fuchsia",
+    "events": [
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "fuchsia",
+          "hidUsage": 458977,
+          "modifiers": 2
+        },
+        "pressed": [
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "fuchsia",
+          "hidUsage": 458756,
+          "codePoint": 97,
+          "modifiers": 2
+        },
+        "pressed": [
+          97,
+          8589934850
+        ],
+        "characters": [
+          "a"
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "fuchsia",
+          "hidUsage": 458977,
+          "modifiers": 0
+        },
+        "pressed": [
+          97
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "fuchsia",
+          "hidUsage": 458756,
+          "codePoint": 97,
+          "modifiers": 0
+        },
+        "pressed": [],
+        "characters": [
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "printable",
+    "platform": "windows",
+    "events": [
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "windows",
+          "keyCode": 65,
+          "scanCode": 30,
+          "characterCodePoint": 97,
+          "modifiers": 0
+        },
+        "pressed": [
+          97
+        ],
+        "characters": [
+          "a"
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "windows",
+          "keyCode": 192,
+          "scanCode": 41,
+          "characterCodePoint": 96,
+          "modifiers": 0
+        },
+        "pressed": [
+          96,
+          97
+        ],
+        "characters": [
+          "`"
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "pressed",
+    "platform": "windows",
+    "events": [
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "windows",
+          "keyCode": 16,
+          "scanCode": 42,
+          "modifiers": 2
+        },
+        "pressed": [
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "windows",
+          "keyCode": 17,
+          "scanCode": 29,
+          "modifiers": 18
+        },
+        "pressed": [
+          8589934848,
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "windows",
+          "keyCode": 65,
+          "scanCode": 30,
+          "characterCodePoint": 97,
+          "modifiers": 18
+        },
+        "pressed": [
+          97,
+          8589934848,
+          8589934850
+        ],
+        "characters": [
+          "a"
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "windows",
+          "keyCode": 65,
+          "scanCode": 30,
+          "characterCodePoint": 97,
+          "modifiers": 18
+        },
+        "pressed": [
+          8589934848,
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "windows",
+          "keyCode": 17,
+          "scanCode": 29,
+          "modifiers": 2
+        },
+        "pressed": [
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "windows",
+          "keyCode": 16,
+          "scanCode": 42,
+          "modifiers": 0
+        },
+        "pressed": [],
+        "characters": [
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "early_modifier_release",
+    "platform": "windows",
+    "events": [
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "windows",
+          "keyCode": 16,
+          "scanCode": 42,
+          "modifiers": 2
+        },
+        "pressed": [
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "windows",
+          "keyCode": 65,
+          "scanCode": 30,
+          "characterCodePoint": 97,
+          "modifiers": 2
+        },
+        "pressed": [
+          97,
+          8589934850
+        ],
+        "characters": [
+          "a"
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "windows",
+          "keyCode": 16,
+          "scanCode": 42,
+          "modifiers": 0
+        },
+        "pressed": [
+          97
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "windows",
+          "keyCode": 65,
+          "scanCode": 30,
+          "characterCodePoint": 97,
+          "modifiers": 0
+        },
+        "pressed": [],
+        "characters": [
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "printable",
+    "platform": "ios",
+    "events": [
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "ios",
+          "keyCode": 4,
+          "characters": "a",
+          "charactersIgnoringModifiers": "a",
+          "modifiers": 0
+        },
+        "pressed": [
+          97
+        ],
+        "characters": [
+          "a"
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "ios",
+          "keyCode": 53,
+          "characters": "`",
+          "charactersIgnoringModifiers": "`",
+          "modifiers": 0
+        },
+        "pressed": [
+          96,
+          97
+        ],
+        "characters": [
+          "`"
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "pressed",
+    "platform": "ios",
+    "events": [
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "ios",
+          "keyCode": 225,
+          "characters": "",
+          "charactersIgnoringModifiers": "",
+          "modifiers": 131074
+        },
+        "pressed": [
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "ios",
+          "keyCode": 224,
+          "characters": "",
+          "charactersIgnoringModifiers": "",
+          "modifiers": 393219
+        },
+        "pressed": [
+          8589934848,
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "ios",
+          "keyCode": 4,
+          "characters": "a",
+          "charactersIgnoringModifiers": "a",
+          "modifiers": 393219
+        },
+        "pressed": [
+          97,
+          8589934848,
+          8589934850
+        ],
+        "characters": [
+          "a"
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "ios",
+          "keyCode": 4,
+          "characters": "a",
+          "charactersIgnoringModifiers": "a",
+          "modifiers": 393219
+        },
+        "pressed": [
+          8589934848,
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "ios",
+          "keyCode": 224,
+          "characters": "",
+          "charactersIgnoringModifiers": "",
+          "modifiers": 131074
+        },
+        "pressed": [
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "ios",
+          "keyCode": 225,
+          "characters": "",
+          "charactersIgnoringModifiers": "",
+          "modifiers": 0
+        },
+        "pressed": [],
+        "characters": [
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "early_modifier_release",
+    "platform": "ios",
+    "events": [
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "ios",
+          "keyCode": 225,
+          "characters": "",
+          "charactersIgnoringModifiers": "",
+          "modifiers": 131074
+        },
+        "pressed": [
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "ios",
+          "keyCode": 4,
+          "characters": "a",
+          "charactersIgnoringModifiers": "a",
+          "modifiers": 131074
+        },
+        "pressed": [
+          97,
+          8589934850
+        ],
+        "characters": [
+          "a"
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "ios",
+          "keyCode": 225,
+          "characters": "",
+          "charactersIgnoringModifiers": "",
+          "modifiers": 0
+        },
+        "pressed": [
+          97
+        ],
+        "characters": [
+          null
+        ]
+      },
+      {
+        "packet": {
+          "type": "keyup",
+          "keymap": "ios",
+          "keyCode": 4,
+          "characters": "a",
+          "charactersIgnoringModifiers": "a",
+          "modifiers": 0
+        },
+        "pressed": [],
+        "characters": [
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "nonprintable",
+    "platform": "linux",
+    "events": [
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "linux",
+          "toolkit": "glfw",
+          "keyCode": 340,
+          "scanCode": 50,
+          "modifiers": 1,
+          "unicodeScalarValues": 0
+        },
+        "pressed": [
+          8589934850,
+          8589934851
+        ],
+        "characters": [
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "nonprintable",
+    "platform": "android",
+    "events": [
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "android",
+          "keyCode": 59,
+          "scanCode": 42,
+          "metaState": 65
+        },
+        "pressed": [
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "nonprintable",
+    "platform": "macos",
+    "events": [
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "macos",
+          "keyCode": 56,
+          "modifiers": 131074
+        },
+        "pressed": [
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "nonprintable",
+    "platform": "fuchsia",
+    "events": [
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "fuchsia",
+          "hidUsage": 458977,
+          "modifiers": 2
+        },
+        "pressed": [
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "nonprintable",
+    "platform": "windows",
+    "events": [
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "windows",
+          "keyCode": 16,
+          "scanCode": 42,
+          "modifiers": 2
+        },
+        "pressed": [
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "nonprintable",
+    "platform": "ios",
+    "events": [
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "ios",
+          "keyCode": 225,
+          "characters": "",
+          "charactersIgnoringModifiers": "",
+          "modifiers": 131074
+        },
+        "pressed": [
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "scenario": "nonprintable",
+    "platform": "web",
+    "events": [
+      {
+        "packet": {
+          "type": "keydown",
+          "keymap": "web",
+          "code": "ShiftLeft",
+          "key": "Shift",
+          "location": 1,
+          "metaState": 1
+        },
+        "pressed": [
+          8589934850
+        ],
+        "characters": [
+          null
+        ]
+      }
+    ]
+  }
+]

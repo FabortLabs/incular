@@ -121,3 +121,20 @@ Pinned originals 312 and 352 ran in the typed-then-raw reference variant;
 across the new bridge and adjacent hardware listeners, focus batches,
 and legacy modifier inference. The CapsLock test compares the delivered
 portable key batch, not a native macOS raw decoder.
+
+## Cross-platform character delivery and pressed-key sequences
+
+The four pinned RawKeyEvent originals at :20, :36, :56 and :150
+passed. The authored fixture records the exact Flutter simulator
+packets and the results of its real legacy raw handler. Native tests
+replay 91 packets through the platform decoders and runtime dispatch,
+not through an independently manufactured typed key. A passive raw
+listener receives a printable A and backquote or no character for
+Left Shift. After every step, the observable pressed-key state
+matches for Linux GLFW, Android, macOS, Fuchsia, Windows, and iOS.
+The nonprintable scenario also covers the Web packet.
+
+The comparison includes Linux's sideless Shift/Control masks, the
+platform-dependent Fn/F12 sequence, releasing Shift before A, and
+the final empty set. This verifies framework packet behavior, not
+physical hardware delivery on each OS.

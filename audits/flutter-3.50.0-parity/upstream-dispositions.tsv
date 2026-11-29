@@ -5185,3 +5185,7 @@ packages/flutter/test/widgets/raw_tooltip_test.dart	2023	Hovered tooltips hide a
 packages/flutter/test/widgets/raw_tooltip_test.dart	2070	Hovered tooltips hide after stopping the hover and dismissDelay expires	paired-match	upstream-raw-tooltip-hover.md#nested-targets-and-popup-edge-hover
 packages/flutter/test/widgets/raw_tooltip_test.dart	2228	Tooltip does not block other mouse regions	paired-match	upstream-raw-tooltip-hover.md#nested-targets-and-popup-edge-hover
 packages/flutter/test/widgets/raw_tooltip_test.dart	3223	Escape key dismisses hovered RawTooltip even when primaryFocus is on a sibling consuming Escape	paired-match	upstream-tooltip-escape-modal-keys-and-path-bounds.md#current-rawtooltip-escape-routing
+packages/flutter/test/services/raw_keyboard_test.dart	20	The correct character is produced	paired-match	upstream-raw-keyboard.md#cross-platform-character-delivery-and-pressed-key-sequences
+packages/flutter/test/services/raw_keyboard_test.dart	36	No character is produced for non-printables	paired-match	upstream-raw-keyboard.md#cross-platform-character-delivery-and-pressed-key-sequences
+packages/flutter/test/services/raw_keyboard_test.dart	56	keysPressed is maintained	paired-match	upstream-raw-keyboard.md#cross-platform-character-delivery-and-pressed-key-sequences
+packages/flutter/test/services/raw_keyboard_test.dart	150	keysPressed is correct when modifier is released before key	paired-match	upstream-raw-keyboard.md#cross-platform-character-delivery-and-pressed-key-sequences
