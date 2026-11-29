@@ -17,6 +17,7 @@ pub mod preview_execution;
 pub mod preview_gitignore;
 pub mod preview_ide;
 pub mod preview_manifest;
+pub mod preview_project;
 pub mod preview_reload;
 #[cfg(feature = "preview-watch")]
 pub mod preview_watcher;

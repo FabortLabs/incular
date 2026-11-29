@@ -22,3 +22,22 @@ A failed copy leaves the previous output and the project intact.
 Six native asset tests and five adjacent manifest tests passed.
 This is partial coverage: it verifies the actual file operation,
 not a complete Incular preview start or Flutter launch timing.
+
+## Validating and resolving the project directory
+
+The three pinned negative registrations at :436, :446, and :456
+passed. The native project resolver rejects a missing requested path,
+more than one directory argument, and an existing directory without
+a project manifest. The typed errors identify the same failure stages,
+and none of those cases writes any files, starts the preview host, or
+requires Cargo to inspect a project.
+
+A valid selection uses Cargo's own read-only, offline workspace
+resolution. When invoked from `my_app`, the real generated scaffold
+lands at the workspace root and is not created in the member. An
+explicit relative directory with spaces resolves to its own package
+rather than the invocation directory. Discovery does not create a
+scaffold or lockfile. The workspace launch registration at :499 is
+partial: native verifies the actual location and scaffold creation,
+not end-to-end preview startup. Five native resolver tests and six
+adjacent asset tests passed.
