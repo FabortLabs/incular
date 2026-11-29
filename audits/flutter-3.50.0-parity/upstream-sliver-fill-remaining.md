@@ -100,3 +100,21 @@ the original logo dimensions.
   long-list fill, matching Flutter's non-bouncing branch.
 
 These are framework scroll-physics tests, not OS-native input tests.
+
+## Onstage versus cached after a jump
+
+The original :130 and :261 both passed again. A supplemental pinned
+Flutter probe compares its default Finder to the actual
+`SliverGeometry.visible` flag used by viewport onstage traversal.
+It verifies that the scrolled-off box still exists when the finder
+includes offstage elements, even though it has no paint extent.
+
+The native runtime records the same geometry for the two actual
+laid-out slivers. Both boxes start visible at offset zero. With a
+scroll body, the jump settles at 150px. The leading box retains its
+mounted identity and positive cache extent, but its paint extent is
+zero and its visibility is false; the fill is still visible. With
+a non-scrolling child the jump settles at zero and both stay onstage
+with the same identities. All twelve focused native checks and both
+authored Flutter checks passed. Only the two original registrations
+increase the coverage count.

@@ -599,3 +599,61 @@ fn vertical_adapter_paint_and_semantics_share_the_cross_axis_bounds() {
 fn horizontal_adapter_paint_and_semantics_share_the_cross_axis_bounds() {
     verify_adapter_visible_bounds(Axis::Horizontal);
 }
+
+#[test]
+fn sliver_fill_jump_compares_the_same_geometry_that_controls_flutter_onstage_lookup() {
+    use incular_core::time::Instant;
+    use incular_widgets::internal::Key;
+    use std::time::Duration;
+
+    for (has_scroll_body, expected_offset, preceding_visible) in
+        [(true, 150., false), (false, 0., true)]
+    {
+        let controller = ScrollController::new();
+        let leading_box = Widget::box_(Size::new(150., 150.), Color::WHITE).with_key(41u64);
+        let fill_box = Widget::box_(Size::ZERO, Color::BLACK).with_key(42u64);
+        let (leading, leading_geometry) = Record::new(SliverToBoxAdapter::new(leading_box));
+        let (fill, fill_geometry) =
+            Record::new(SliverFillRemaining::new(fill_box).has_scroll_body(has_scroll_body));
+        let mut runtime = mount(vec![Box::new(leading), Box::new(fill)], &controller);
+        let view = Constraints::tight(Size::new(800., 600.));
+        let base = Instant::now();
+        runtime.run_frame_at(view, base).unwrap();
+
+        let visible = || {
+            (
+                leading_geometry.get().unwrap().1.visible,
+                fill_geometry.get().unwrap().1.visible,
+            )
+        };
+        let leading_id = runtime.tree().element_with_key(&Key::Value(41)).unwrap();
+        let fill_id = runtime.tree().element_with_key(&Key::Value(42)).unwrap();
+        assert_eq!(controller.offset(), 0.);
+        assert_eq!(visible(), (true, true));
+
+        let _ = controller.jump_to(150.);
+        for step in 1..=120 {
+            runtime
+                .run_frame_at(view, base + Duration::from_millis(step * 16))
+                .unwrap();
+        }
+        assert_eq!(controller.offset(), expected_offset);
+        assert_eq!(visible(), (preceding_visible, true));
+        assert_eq!(
+            runtime.tree().element_with_key(&Key::Value(41)),
+            Some(leading_id)
+        );
+        assert_eq!(
+            runtime.tree().element_with_key(&Key::Value(42)),
+            Some(fill_id)
+        );
+        let lead = leading_geometry.get().unwrap().1;
+        assert_eq!(lead.paint_extent, if preceding_visible { 150. } else { 0. });
+        if !preceding_visible {
+            assert!(
+                lead.cache_extent > 0.,
+                "the scrolled out box is cached, not onstage"
+            );
+        }
+    }
+}

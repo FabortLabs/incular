@@ -583,11 +583,11 @@ packages/flutter/test/widgets/sized_box_test.dart	118	SizedBox.square tests	pair
 packages/flutter/test/widgets/sized_box_test.dart	127	SizedBox does not crash at zero area	paired-match	upstream-align-sized-box.md
 packages/flutter/test/widgets/sliver_fill_remaining_test.dart	73	no siblings	paired-match	upstream-sliver-fill-remaining.md
 packages/flutter/test/widgets/sliver_fill_remaining_test.dart	100	one sibling	paired-match	upstream-sliver-fill-remaining.md
-packages/flutter/test/widgets/sliver_fill_remaining_test.dart	130	scrolls beyond viewportMainAxisExtent	partial-match	upstream-sliver-fill-remaining.md
+packages/flutter/test/widgets/sliver_fill_remaining_test.dart	130	scrolls beyond viewportMainAxisExtent	paired-match	upstream-sliver-fill-remaining.md#onstage-versus-cached-after-a-jump
 packages/flutter/test/widgets/sliver_fill_remaining_test.dart	152	within viewport	paired-match	upstream-sliver-fill-remaining.md
 packages/flutter/test/widgets/sliver_fill_remaining_test.dart	186	outside of viewport but within cache extent	paired-match	upstream-sliver-fill-remaining.md
 packages/flutter/test/widgets/sliver_fill_remaining_test.dart	221	outside of viewport and not within cache extent	paired-match	upstream-sliver-fill-remaining.md
-packages/flutter/test/widgets/sliver_fill_remaining_test.dart	261	does not extend past viewportMainAxisExtent	partial-match	upstream-sliver-fill-remaining.md
+packages/flutter/test/widgets/sliver_fill_remaining_test.dart	261	does not extend past viewportMainAxisExtent	paired-match	upstream-sliver-fill-remaining.md#onstage-versus-cached-after-a-jump
 packages/flutter/test/widgets/sliver_fill_remaining_test.dart	284	child without size is sized by extent	paired-match	upstream-sliver-fill-remaining.md
 packages/flutter/test/widgets/sliver_fill_remaining_test.dart	303	child with smaller size is sized by extent	paired-match	upstream-sliver-fill-remaining.md#actual-drag-and-exact-alignment-recheck
 packages/flutter/test/widgets/sliver_fill_remaining_test.dart	332	extent is overridden by child with larger size	paired-match	upstream-sliver-fill-remaining.md
