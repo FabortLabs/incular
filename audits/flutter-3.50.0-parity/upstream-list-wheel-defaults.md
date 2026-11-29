@@ -293,3 +293,13 @@ recorded rectangles, not just allocated or cached row indices. This
 does not verify how those rectangles are projected onto the output.
 Fifteen focused runtime cases passed; the separate projected-hit
 regression remains ignored pending its fix.
+
+An authored fractional-edge comparison takes a 3 px viewport and 1 px
+rows through offsets 0 → 0.000005 → 0. The pinned Flutter painter
+reports [0, 1] → [0, 1, 2] → [0, 1]. The retained native picture
+incorrectly omitted row 2 because its trailing boundary used a
+0.00001 px tolerance. The calculation now uses the reference's
+double-precision half-open interval and excludes only exact boundary
+contact. The actual recorded pictures now match. Thirty-two focused
+native wheel checks passed. This authored edge case does not change
+the original registration count.

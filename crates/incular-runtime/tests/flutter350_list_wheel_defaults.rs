@@ -307,34 +307,33 @@ fn painted_wheel_rows(runtime: &mut Runtime, at: Instant) -> Vec<u8> {
         .collect()
 }
 
+fn traced_color_rows(count: u8) -> WheelChildDelegate<Widget> {
+    WheelChildDelegate::children(
+        (0..count)
+            .map(|index| {
+                Widget::from(ColoredBox::new(
+                    Color::rgba(index, 83, 217, 255),
+                    SizedBox::expand(),
+                ))
+            })
+            .collect(),
+    )
+}
+
 fn paint_scene(fixed: &FixedExtentScrollController, extent: f32) -> Widget {
-    let rows = (0..100u8)
-        .map(|index| {
-            let color = Color::rgba(index, 83, 217, 255);
-            Widget::from(ColoredBox::new(color, SizedBox::expand()))
-        })
-        .collect();
     wrap(ListWheelScrollView::new(
         fixed.controller(),
         extent,
-        WheelChildDelegate::children(rows),
+        traced_color_rows(100),
     ))
 }
 
 fn mounted_paint_trace(initial: f32, count: u8) -> (incular_scroll::ScrollController, Runtime) {
     let controller = incular_scroll::ScrollController::new().with_initial_scroll_offset(initial);
-    let rows = (0..count)
-        .map(|index| {
-            Widget::from(ColoredBox::new(
-                Color::rgba(index, 83, 217, 255),
-                SizedBox::expand(),
-            ))
-        })
-        .collect();
     let runtime = Runtime::new(wrap(ListWheelScrollView::new(
         controller.clone(),
         100.,
-        WheelChildDelegate::children(rows),
+        traced_color_rows(count),
     )))
     .unwrap();
     (controller, runtime)
@@ -407,6 +406,37 @@ fn wheel_paints_the_last_visible_pixel_but_not_an_exact_edge_contact() {
             expected,
         );
         assert_eq!(controller.offset(), offset);
+    }
+}
+
+#[test]
+fn wheel_paints_even_a_subepsilon_overlap_at_its_bottom_edge() {
+    use incular_widgets::{Align, Alignment};
+
+    let controller = incular_scroll::ScrollController::new();
+    let wheel = wrap(ListWheelScrollView::new(
+        controller.clone(),
+        1.,
+        traced_color_rows(4),
+    ));
+    let scene = Align::new(
+        Alignment::TOP_LEFT,
+        SizedBox::new().width(100.).height(3.).child(wheel),
+    );
+    let mut runtime = Runtime::new(scene.into()).unwrap();
+    let start = Instant::now();
+    for (frame, offset, expected) in [
+        (0, 0., &[0, 1][..]),
+        (1, 0.000005, &[0, 1, 2]),
+        (2, 0., &[0, 1]),
+    ] {
+        if frame != 0 {
+            assert!(controller.jump_to(offset));
+        }
+        assert_eq!(
+            painted_wheel_rows(&mut runtime, start + Duration::from_millis(frame * 16)),
+            expected,
+        );
     }
 }
 

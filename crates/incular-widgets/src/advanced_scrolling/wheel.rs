@@ -1163,18 +1163,21 @@ impl<T> ListWheelViewport<T> {
     where
         T: Clone,
     {
-        let visible_height = size.height
-            * self.projection.squeeze
+        let visible_height = f64::from(size.height)
+            * f64::from(self.projection.squeeze)
             * if self.render_children_outside_viewport {
                 2.0
             } else {
                 1.0
             };
-        let first_visible_offset = scroll_offset + self.item_extent * 0.5 - visible_height * 0.5;
+        let extent = f64::from(self.item_extent);
+        let first_visible_offset = f64::from(scroll_offset) + extent * 0.5 - visible_height * 0.5;
         let last_visible_offset = first_visible_offset + visible_height;
-        let mut first_index = floor_to_index(first_visible_offset / self.item_extent);
-        let mut last_index = floor_to_index(last_visible_offset / self.item_extent);
-        if (last_index as f32 * self.item_extent - last_visible_offset).abs() <= 1.0e-5 {
+        let mut first_index = floor_to_index(first_visible_offset / extent);
+        let mut last_index = floor_to_index(last_visible_offset / extent);
+        // Only an exact contact at the exclusive end is outside. Applying
+        // an epsilon here drops rows with a real (but tiny) visible overlap.
+        if last_index as f64 * extent == last_visible_offset {
             last_index = last_index.saturating_sub(1);
         }
         let child_count = self.resolved_child_count();
@@ -1650,7 +1653,7 @@ impl FixedExtentScrollController {
     }
 }
 
-fn floor_to_index(value: f32) -> usize {
+fn floor_to_index(value: f64) -> usize {
     if !value.is_finite() || value <= 0.0 {
         0
     } else {
