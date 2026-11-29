@@ -6,8 +6,8 @@ of relying on a test reporter's success line. At the exact 64 px black
 box edge, a spread or offset does not add a black stroke. At the
 shadow's moved edge, outer blur leaves the inside untouched and extends
 outside, while inner blur does the reverse. Solid fills its mask;
-normal softens both sides. The original Gold image assertions are
-skipped on this host, so the registrations remain partial.
+normal softens both sides. These selected samples alone did not resolve the original golden cases.
+The complete local comparisons are below.
 
 The native retained paint comparison uses a 128 px backdrop, a 64 px
 box at (32,32), spread 2, offset (4,4), and blur radius 16. The box
@@ -61,3 +61,23 @@ The square variant is a separate control. Flutter distributes its
 pixels, not the rounded stroke's `[2,5]`. Reading the production
 square shader through wgpu matches that ramp within one alpha level.
 The rounded correction does not change the square rendering path.
+
+### Complete original wide-radius captures
+
+The replay script copies the unchanged pinned `box_painter_test.dart`
+and locally generates the four normal, outer, solid, and inner PNGs
+with `--update-goldens`. It then captures strict 128×128 wgpu frames
+using the original background and shadow colors for each style.
+These are local engine comparisons rather than claims about remote
+Skia Gold images.
+
+| Style | Identical pixels of 16,384 | Pixels differing by more than one channel level | Maximum channel delta |
+| --- | ---: | ---: | ---: |
+| Normal | 8,401 | 2,189 | 4 |
+| Outer | 8,797 | 1,061 | 3 |
+| Solid | 9,400 | 1,105 | 3 |
+| Inner | 15,803 | 83 | 2 |
+
+All four are partial matches. The full frames support the earlier
+edge conclusions but also bound the remaining Gaussian and blending
+differences; no original case earns extra verification credit.

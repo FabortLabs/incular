@@ -16,9 +16,13 @@ const RED_RGBA: [u8; 4] = [244, 67, 54, 255];
 const BLACK_RGBA: [u8; 4] = [0, 0, 0, 255];
 
 fn scene(style: BlurStyle) -> Widget {
+    scene_with_colors(style, AMBER, RED)
+}
+
+fn scene_with_colors(style: BlurStyle, background: Color, shadow_color: Color) -> Widget {
     let shadow = BoxShadow {
         blur_style: style,
-        ..BoxShadow::new(RED, Offset::new(4., 4.), 16., 2.)
+        ..BoxShadow::new(shadow_color, Offset::new(4., 4.), 16., 2.)
     };
     let face = DecoratedBox::new(SizedBox::expand()).decoration(
         BoxDecoration::new()
@@ -30,7 +34,7 @@ fn scene(style: BlurStyle) -> Widget {
         .top(32.)
         .width(64.)
         .height(64.);
-    let backdrop = Widget::box_(Size::new(SIDE as f32, SIDE as f32), AMBER);
+    let backdrop = Widget::box_(Size::new(SIDE as f32, SIDE as f32), background);
     RepaintBoundary::new(Stack::new([backdrop, position.into()]).clip_behavior(Clip::None)).into()
 }
 
@@ -110,5 +114,41 @@ fn offset_shadow_styles_change_pixels_on_only_the_correct_side_of_the_mask() {
                 "{style:?}: {actual:?} differs from pinned Flutter {expected:?}"
             );
         }
+    }
+}
+
+#[test]
+fn capture_original_wide_radius_box_shadows() {
+    let Some(directory) = std::env::var_os("INCULAR_WIDE_SHADOW_CAPTURE_DIR") else {
+        return;
+    };
+    let directory = std::path::PathBuf::from(directory);
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut renderer = executor.block_on(WgpuRenderer::new_headless()).unwrap();
+    const GREEN: Color = Color::from_argb32(0xff4caf50);
+    const GREY: Color = Color::from_argb32(0xff9e9e9e);
+    const PURPLE: Color = Color::from_argb32(0xff9c27b0);
+    for (name, style, background, shadow) in [
+        ("normal", BlurStyle::Normal, AMBER, GREEN),
+        ("outer", BlurStyle::Outer, AMBER, RED),
+        ("solid", BlurStyle::Solid, GREY, PURPLE),
+        ("inner", BlurStyle::Inner, GREEN, AMBER),
+    ] {
+        let mut tree = WidgetTree::new();
+        let boundary = tree
+            .mount(scene_with_colors(style, background, shadow))
+            .unwrap();
+        tree.layout(Constraints::tight(Size::new(SIDE as f32, SIDE as f32)))
+            .unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        let image = tree
+            .record_repaint_boundary_for_image(boundary, 1.)
+            .unwrap();
+        let pixels = renderer.capture_layer_image(&image).unwrap();
+        assert_eq!((pixels.width, pixels.height), (SIDE as u32, SIDE as u32));
+        std::fs::write(directory.join(format!("incular_{name}.rgba")), pixels.rgba8).unwrap();
     }
 }

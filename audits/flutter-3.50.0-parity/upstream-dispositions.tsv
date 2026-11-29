@@ -5236,3 +5236,5 @@ packages/flutter/test/widgets/overlay_test.dart	1738	Overlay.wrap	paired-match	u
 packages/flutter/test/widgets/overlay_test.dart	1762	Overlay.wrap is sized by child in an unconstrained environment	paired-match	upstream-overlay-entry-ownership.md#a-mounted-overlay-wrapping-a-child
 packages/flutter/test/widgets/overlay_test.dart	1927	Overlay.wrap with alwaysSizeToContent is sized by child in loose constraint environment	paired-match	upstream-overlay-entry-ownership.md#a-mounted-overlay-wrapping-a-child
 packages/flutter/test/widgets/image_filter_test.dart	121	Image filter - matrix with offset	partial-match	upstream-repeat-focus-restoration-flex-and-image-filter.md#full-original-matrix-captures-and-transparent-edges
+packages/flutter/test/painting/box_painter_test.dart	303	BoxShadow BoxStyle.normal.wide_radius	partial-match	upstream-box-shadow-edges.md#complete-original-wide-radius-captures
+packages/flutter/test/painting/box_painter_test.dart	384	BoxShadow BoxStyle.solid.wide_radius	partial-match	upstream-box-shadow-edges.md#complete-original-wide-radius-captures
