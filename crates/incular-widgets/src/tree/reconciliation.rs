@@ -3646,6 +3646,11 @@ impl WidgetTree {
                     self.forget_explicit_scrollbar(render_id);
                     self.render_measurements.get_mut().remove(&render_id);
                     if let Some(render) = self.renders.remove(render_id.0) {
+                        if let Some(wheel) = render.wheel_state() {
+                            for row in &wheel.projected_rows {
+                                self.compositor.remove(row.layer);
+                            }
+                        }
                         render.object.layers.remove(&mut self.compositor);
                     }
                     // Leases leave with their viewport in Enter above; a
@@ -4034,8 +4039,10 @@ impl WidgetTree {
                     // The structural pass may still hold the preceding
                     // layout's subset until this wheel republishes it.
                     let child = self.renders.get(id.0)?;
-                    (child.parent == Some(render) && child.participates_in_paint())
-                        .then_some(child.object.layers.root)
+                    if child.parent != Some(render) || !child.participates_in_paint() {
+                        return None;
+                    }
+                    wheel.projected_rows.iter().find(|row| row.render == *id).map(|row| row.layer)
                 })
                 .collect()
         } else if let Some(slots) = paint_slots {

@@ -411,13 +411,38 @@ fn wheel_paints_the_last_visible_pixel_but_not_an_exact_edge_contact() {
 
 #[test]
 fn wheel_paints_even_a_subepsilon_overlap_at_its_bottom_edge() {
-    use incular_widgets::{Align, Alignment};
+    use incular_rendering::DisplayList;
+    use incular_widgets::{Align, Alignment, CustomPaint, CustomPainter};
+    use std::{cell::RefCell, rc::Rc};
+
+    struct TracePainter(u8, Rc<RefCell<Vec<u8>>>);
+    impl CustomPainter for TracePainter {
+        fn paint(&self, _: Size) -> DisplayList {
+            self.1.borrow_mut().push(self.0);
+            DisplayList::default()
+        }
+
+        fn should_repaint(&self, _: &Self) -> bool {
+            false
+        }
+    }
 
     let controller = incular_scroll::ScrollController::new();
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let keys = |row| Key::Value(122_000 + u64::from(row));
+    let rows = (0..4u8)
+        .map(|row| {
+            Widget::from(CustomPaint::from_painter(
+                Size::ZERO,
+                TracePainter(row, trace.clone()),
+            ))
+            .with_key(keys(row))
+        })
+        .collect();
     let wheel = wrap(ListWheelScrollView::new(
         controller.clone(),
         1.,
-        traced_color_rows(4),
+        WheelChildDelegate::children(rows),
     ));
     let scene = Align::new(
         Alignment::TOP_LEFT,
@@ -425,19 +450,26 @@ fn wheel_paints_even_a_subepsilon_overlap_at_its_bottom_edge() {
     );
     let mut runtime = Runtime::new(scene.into()).unwrap();
     let start = Instant::now();
-    for (frame, offset, expected) in [
-        (0, 0., &[0, 1][..]),
-        (1, 0.000005, &[0, 1, 2]),
-        (2, 0., &[0, 1]),
-    ] {
-        if frame != 0 {
-            assert!(controller.jump_to(offset));
-        }
-        assert_eq!(
-            painted_wheel_rows(&mut runtime, start + Duration::from_millis(frame * 16)),
-            expected,
-        );
-    }
+    let frame = |runtime: &mut Runtime, elapsed| {
+        runtime
+            .run_frame_at(
+                Constraints::tight(SIZE),
+                start + Duration::from_millis(elapsed),
+            )
+            .unwrap();
+        std::mem::take(&mut *trace.borrow_mut())
+    };
+
+    assert_eq!(frame(&mut runtime, 0), [0, 1]);
+    assert!(runtime.tree().element_with_key(&keys(2)).is_none());
+    assert!(controller.jump_to(0.000005));
+    // The entering child records paint even if its projected output is
+    // wholly cropped. Existing retained pictures need not record again.
+    assert_eq!(frame(&mut runtime, 16), [2]);
+    assert!(runtime.tree().element_with_key(&keys(2)).is_some());
+    assert!(controller.jump_to(0.));
+    assert!(frame(&mut runtime, 32).is_empty());
+    assert!(runtime.tree().element_with_key(&keys(2)).is_none());
 }
 
 #[test]
@@ -589,8 +621,7 @@ fn wheel_lays_out_but_never_paints_or_taps_back_facing_rows() {
         let bounds = tree.element_bounds(element).unwrap();
         bounds.origin + Offset::new(bounds.size.width / 2., bounds.size.height / 2.)
     };
-    let tap = |runtime: &mut Runtime, index, at: u64| {
-        let point = position(runtime, index);
+    let tap = |runtime: &mut Runtime, point, at: u64| {
         for (step, phase, buttons) in [
             (0, PointerPhase::Down, PRIMARY_POINTER_BUTTON),
             (1, PointerPhase::Up, 0),
@@ -610,11 +641,11 @@ fn wheel_lays_out_but_never_paints_or_taps_back_facing_rows() {
     assert_eq!(painted_wheel_rows(&mut runtime, start), [0, 1]);
     assert_eq!(*paint_trace.borrow(), [0, 1]);
     assert_eq!(position(&runtime, 2).y, 410.);
-    tap(&mut runtime, 0, 1);
+    tap(&mut runtime, Offset::new(400., 300.), 1);
     assert_eq!(*taps.borrow(), [0]);
-    tap(&mut runtime, 1, 5);
+    tap(&mut runtime, Offset::new(400., 342.137), 5);
     assert_eq!(*taps.borrow(), [0, 1]);
-    tap(&mut runtime, 2, 9);
+    tap(&mut runtime, Offset::new(400., 410.), 9);
     assert_eq!(*taps.borrow(), [0, 1]);
 
     // A tighter squeeze keeps row 1 mounted and within the box's physical
@@ -628,7 +659,7 @@ fn wheel_lays_out_but_never_paints_or_taps_back_facing_rows() {
     );
     assert_eq!(runtime.tree().element_with_key(&key(1)), Some(row));
     assert_eq!(position(&runtime, 1).y, 355.);
-    tap(&mut runtime, 1, 17);
+    tap(&mut runtime, Offset::new(400., 355.), 17);
     assert_eq!(*taps.borrow(), [0, 1]);
 
     // The same retained row re-enters the picture and gets its hit path back.
@@ -638,7 +669,7 @@ fn wheel_lays_out_but_never_paints_or_taps_back_facing_rows() {
         [0, 1]
     );
     assert_eq!(runtime.tree().element_with_key(&key(1)), Some(row));
-    tap(&mut runtime, 1, 33);
+    tap(&mut runtime, Offset::new(400., 342.137), 33);
     assert_eq!(*taps.borrow(), [0, 1, 1]);
 }
 
@@ -692,61 +723,110 @@ fn a_leftward_touch_drag_turns_the_horizontal_page_inside_a_vertical_wheel() {
 }
 
 #[test]
-#[ignore = "retained wheel still paints and hits flat rows; the measured projection exists only in its geometry model"]
 fn mounted_wheel_taps_the_rows_at_flutter_projected_centers() {
     use incular_core::{PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase};
     use incular_widgets::{GestureDetector, RawPointerEvent};
     use std::{cell::RefCell, rc::Rc};
 
-    let fixed = FixedExtentScrollController::with_item_extent(10, 100.);
-    let taps = Rc::new(RefCell::new(Vec::new()));
-    let rows = (0..100u8)
-        .map(|index| {
-            let tapped = taps.clone();
-            let child = ColoredBox::new(Color::rgba(index, 83, 217, 255), SizedBox::square(100.));
-            Widget::from(GestureDetector::new(child).on_tap(move || {
-                tapped.borrow_mut().push(index);
-            }))
-        })
-        .collect();
-    let mut wheel =
-        ListWheelScrollView::new(fixed.controller(), 100., WheelChildDelegate::children(rows));
-    wheel
-        .viewport_mut()
-        .set_projection(WheelProjection::new(2., 0.003, 0.15, 1.));
-    let mut runtime = Runtime::new(wrap(wheel)).unwrap();
-    let start = Instant::now();
-    assert_eq!(
-        painted_wheel_rows(&mut runtime, start),
-        [7, 8, 9, 10, 11, 12, 13]
-    );
+    for off_axis in [0., 0.15] {
+        let fixed = FixedExtentScrollController::with_item_extent(10, 100.);
+        let taps = Rc::new(RefCell::new(Vec::new()));
+        let rows = (0..100u8)
+            .map(|index| {
+                let tapped = taps.clone();
+                let child =
+                    ColoredBox::new(Color::rgba(index, 83, 217, 255), SizedBox::square(100.));
+                Widget::from(GestureDetector::new(child).on_tap(move || {
+                    tapped.borrow_mut().push(index);
+                }))
+            })
+            .collect();
+        let mut wheel =
+            ListWheelScrollView::new(fixed.controller(), 100., WheelChildDelegate::children(rows));
+        wheel
+            .viewport_mut()
+            .set_projection(WheelProjection::new(2., 0.003, off_axis, 1.));
+        let mut runtime = Runtime::new(wrap(wheel)).unwrap();
+        let start = Instant::now();
+        assert_eq!(
+            painted_wheel_rows(&mut runtime, start),
+            [7, 8, 9, 10, 11, 12, 13]
+        );
 
-    // Viewport-local coordinates measured on Flutter's painted render boxes;
-    // tapping native flat layout bounds would conceal the projection error.
-    for (step, point) in [
-        Offset::new(376.68419, 58.28952),
-        Offset::new(396.80582, 198.58441),
-        Offset::new(400., 300.),
-        Offset::new(396.80582, 401.41559),
-        Offset::new(376.68419, 541.71048),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        for (millis, phase, buttons) in [
-            (1, PointerPhase::Down, PRIMARY_POINTER_BUTTON),
-            (2, PointerPhase::Up, 0),
-        ] {
-            let _ = runtime.handle_raw_pointer_event(RawPointerEvent::new(
-                1,
-                0,
-                PointerDeviceKind::Touch,
-                buttons,
-                point,
-                phase,
-                start + Duration::from_millis(10 * step as u64 + millis),
-            ));
+        // Viewport-local coordinates measured on Flutter's painted render boxes;
+        // tapping native flat layout bounds would conceal the projection error.
+        for (step, point) in [
+            Offset::new(376.6842, 58.28952),
+            Offset::new(388.24918, 114.88297),
+            Offset::new(396.80582, 198.58441),
+            Offset::new(400., 300.),
+            Offset::new(396.80582, 401.4156),
+            Offset::new(388.24918, 485.11703),
+            Offset::new(376.6842, 541.7105),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let point = if off_axis == 0. {
+                Offset::new(400., point.y)
+            } else {
+                point
+            };
+            for (millis, phase, buttons) in [
+                (1, PointerPhase::Down, PRIMARY_POINTER_BUTTON),
+                (2, PointerPhase::Up, 0),
+            ] {
+                let _ = runtime.handle_raw_pointer_event(RawPointerEvent::new(
+                    1,
+                    0,
+                    PointerDeviceKind::Touch,
+                    buttons,
+                    point,
+                    phase,
+                    start + Duration::from_millis(10 * step as u64 + millis),
+                ));
+            }
         }
+        assert_eq!(*taps.borrow(), [7, 8, 9, 10, 11, 12, 13]);
     }
-    assert_eq!(*taps.borrow(), [7, 9, 10, 11, 13]);
+}
+
+#[test]
+fn mounted_middle_row_emits_the_full_default_flutter_paint_transform() {
+    let controller = incular_scroll::ScrollController::new();
+    let child = ColoredBox::new(Color::WHITE, SizedBox::new().width(200.).height(100.));
+    let wheel = ListWheelScrollView::new(
+        controller,
+        100.,
+        WheelChildDelegate::children(vec![Widget::from(child)]),
+    );
+    let mut runtime = Runtime::new(wrap(wheel)).unwrap();
+    let frame = runtime
+        .run_frame_at(Constraints::tight(SIZE), Instant::now())
+        .unwrap()
+        .0;
+    let (matrix, bounds, projected) = frame
+        .commands()
+        .iter()
+        .find_map(|command| match command {
+            PaintCommand::PushProjectiveTransform {
+                matrix,
+                bounds,
+                projected_bounds,
+                ..
+            } => Some((matrix, *bounds, *projected_bounds)),
+            _ => None,
+        })
+        .expect("the mounted middle row must emit its Flutter paint transform");
+    let expected = [
+        1., 0., 0., 0., 0., 1., 0., 0., -1.2, -0.9, 1., -0.003, 0., 0., 0., 1.,
+    ];
+    for (index, (actual, expected)) in matrix.columns().iter().zip(expected).enumerate() {
+        assert!((actual - expected).abs() <= 0.000001, "matrix slot {index}");
+    }
+    assert_eq!(
+        bounds,
+        Rect::from_origin_size(Offset::new(300., 250.), Size::new(200., 100.))
+    );
+    assert_eq!(projected, bounds);
 }

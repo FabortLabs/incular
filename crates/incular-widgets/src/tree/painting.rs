@@ -1011,6 +1011,7 @@ impl WidgetTree {
             let mut result = RawHitResult::default();
             let (_, target) = self.collect_pointer_hit_children(
                 &node.children,
+                None,
                 point,
                 origin + node.offset,
                 want_target,
@@ -1031,6 +1032,7 @@ impl WidgetTree {
             };
             let (child_hit, target) = self.collect_pointer_hit_children(
                 &node.children,
+                None,
                 local,
                 Offset::ZERO,
                 want_target,
@@ -1054,6 +1056,7 @@ impl WidgetTree {
         };
         let (child_hit, mut target) = self.collect_pointer_hit_children(
             &hit_children,
+            node.wheel_state(),
             point,
             child_origin,
             want_target,
@@ -1198,6 +1201,7 @@ impl WidgetTree {
     fn collect_pointer_hit_children(
         &self,
         children: &[RenderObjectId],
+        wheel: Option<&crate::render_object::RenderWheelState>,
         point: Offset,
         origin: Offset,
         mut want_target: bool,
@@ -1212,8 +1216,11 @@ impl WidgetTree {
             .rev()
             .filter(|child| !self.view_space_overlay_roots.contains(*child));
         for child in children.by_ref() {
+            let Some(child_point) = wheel_child_hit_point(wheel, *child, point, origin) else {
+                continue;
+            };
             let (child_result, child_target) =
-                self.collect_pointer_hit_render(*child, point, origin, want_target, precise);
+                self.collect_pointer_hit_render(*child, child_point, origin, want_target, precise);
             child_hit |= if precise {
                 child_result.content_hit
             } else {
@@ -1242,7 +1249,10 @@ impl WidgetTree {
             }
         }
         if want_target {
-            target = children.find_map(|child| self.hit_test_render(*child, point, origin));
+            target = children.find_map(|child| {
+                let child_point = wheel_child_hit_point(wheel, *child, point, origin)?;
+                self.hit_test_render(*child, child_point, origin)
+            });
         }
         (child_hit, target)
     }
@@ -2124,7 +2134,10 @@ impl WidgetTree {
         };
         let hit_children = self.hit_children(id, node);
         for child in hit_children.iter().rev() {
-            if let Some(hit) = self.hit_test_render(*child, point, child_origin) {
+            let Some(child_point) = wheel_child_hit_point(node.wheel_state(), *child, point, child_origin) else {
+                continue;
+            };
+            if let Some(hit) = self.hit_test_render(*child, child_point, child_origin) {
                 return Some(hit);
             }
         }
@@ -2410,6 +2423,23 @@ impl WidgetTree {
             }
         })
     }
+}
+
+/// Maps the contact back into the flat viewport coordinates expected
+/// by the live child's normal hit walk. The child still applies its own
+/// offset, bounds, clipping and pointer behavior after this projection.
+fn wheel_child_hit_point(
+    wheel: Option<&crate::render_object::RenderWheelState>,
+    child: RenderObjectId,
+    point: Offset,
+    viewport_origin: Offset,
+) -> Option<Offset> {
+    let Some(wheel) = wheel else {
+        return Some(point);
+    };
+    let row = wheel.projected_rows.iter().find(|row| row.render == child)?;
+    let flat = row.flat_to_paint.inverse_transform_point(point - viewport_origin)?;
+    Some(viewport_origin + flat)
 }
 
 /// `rect` expanded to include the `_kMinInteractiveSize` (48) square centred

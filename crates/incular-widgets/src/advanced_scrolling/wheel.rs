@@ -571,6 +571,16 @@ impl WheelProjection {
                 .multiply(WheelMatrix::scale(magnification))
                 .multiply(WheelMatrix::translation(-center.x, -center.y, 0.0));
         }
+        if angle == 0. {
+            // On the centered plane the camera preserves points exactly.
+            // Cancel its depth translations algebraically so f32 rounding
+            // cannot leave a small X/Y shift from conjugating the origin.
+            let mut centered = WheelMatrix::identity();
+            centered.values[8] = -center.x * self.perspective;
+            centered.values[9] = -center.y * self.perspective;
+            centered.values[11] = -self.perspective;
+            return centered;
+        }
         WheelMatrix::translation(center.x, center.y, 0.0)
             .multiply(WheelMatrix::cylindrical_projection(
                 self.radius(size),

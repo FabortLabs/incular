@@ -36,7 +36,7 @@ void main() {
         .whereType<RenderListWheelViewport>()
         .single;
     final List<List<double>> actual = <List<double>>[];
-    for (final int row in <int>[7, 9, 10, 11, 13]) {
+    for (final int row in <int>[7, 8, 9, 10, 11, 12, 13]) {
       final RenderBox box = tester.renderObject<RenderBox>(
         find.byKey(ValueKey<int>(row)),
       );
@@ -62,6 +62,7 @@ void main() {
     // Record viewport-local positions measured on real render children.
     const List<List<double>> expected = <List<double>>[
       <double>[333.18525, 39.16335, 376.68419, 58.28952, 425.77831, 79.87584],
+      <double>[340.35230, 82.56210, 388.24919, 114.88297, 440.79447, 150.34059],
       <double>[
         346.45191,
         154.34757,
@@ -80,6 +81,14 @@ void main() {
         445.65243,
       ],
       <double>[
+        346.20949,
+        449.65941,
+        388.24919,
+        485.11703,
+        426.56988,
+        517.43790,
+      ],
+      <double>[
         340.02636,
         520.12416,
         376.68419,
@@ -88,6 +97,7 @@ void main() {
         560.83665,
       ],
     ];
+    expect(actual, hasLength(expected.length));
     for (int row = 0; row < expected.length; row++) {
       for (int component = 0; component < expected[row].length; component++) {
         expect(
@@ -99,6 +109,6 @@ void main() {
     for (final List<double> sample in expected) {
       await tester.tapAt(viewport.localToGlobal(Offset(sample[2], sample[3])));
     }
-    expect(tapped, <int>[7, 9, 10, 11, 13]);
+    expect(tapped, <int>[7, 8, 9, 10, 11, 12, 13]);
   });
 }

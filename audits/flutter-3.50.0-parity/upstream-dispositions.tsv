@@ -5855,7 +5855,7 @@ packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1704	ListWheelScr
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1791	will not assert on getOffsetToReveal Axis	paired-match	upstream-list-wheel-defaults.md#reveal-geometry-and-show-on-screen
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1821	ListWheelScrollView showOnScreen	paired-match	upstream-list-wheel-defaults.md#reveal-geometry-and-show-on-screen
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1924	ListWheelScrollView allows for horizontal drags on its children	paired-match	upstream-list-wheel-defaults.md#horizontal-page-gestures-inside-the-wheel
-packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1878	ListWheelScrollView allows taps for on its children	reference-ran-incular-open	upstream-list-wheel-defaults.md#open-retained-perspective-and-grouped-opacity
+packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1878	ListWheelScrollView allows taps for on its children	paired-match	upstream-list-wheel-defaults.md#mounted-projected-row-painting-and-taps
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	2022	ListWheelScrollView creates only one opacity layer for all children	reference-ran-incular-open	upstream-list-wheel-defaults.md#open-retained-perspective-and-grouped-opacity
 packages/flutter/test/rendering/table_test.dart	63	Table test: combinations	partial-match	upstream-table-direction-rows-and-intrinsics.md#default-text-cells-nested-render-depth-and-sparse-sizing
 packages/flutter/test/widgets/table_test.dart	51	Table widget - control test	paired-match	upstream-table-direction-rows-and-intrinsics.md#default-text-cells-nested-render-depth-and-sparse-sizing
@@ -5884,7 +5884,7 @@ packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	237	infinite loop
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	708	ListWheelScrollView starts and ends from the middle	paired-match	upstream-list-wheel-defaults.md#pre-transform-paint-window
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	753	A child gets painted as soon as its first pixel is in the viewport	paired-match	upstream-list-wheel-defaults.md#pre-transform-paint-window
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	792	A child is no longer painted after its last pixel leaves the viewport	paired-match	upstream-list-wheel-defaults.md#pre-transform-paint-window
-packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	865	Default middle transform	partial-match	upstream-list-wheel-defaults.md#numerical-paint-matrices
+packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	865	Default middle transform	paired-match	upstream-list-wheel-defaults.md#numerical-paint-matrices
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	930	Scrolling, diameterRatio, perspective all changes matrix	partial-match	upstream-list-wheel-defaults.md#numerical-paint-matrices
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	1085	offAxisFraction, magnification changes matrix	partial-match	upstream-list-wheel-defaults.md#numerical-paint-matrices
 packages/flutter/test/rendering/layers_test.dart	526	ContainerLayer.toImage can render interior layer	paired-match	upstream-repaint-boundary-capture.md#interior-layer-capture

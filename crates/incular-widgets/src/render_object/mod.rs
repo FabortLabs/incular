@@ -299,6 +299,14 @@ pub(crate) struct RenderScrollState {
     pub(crate) was_active: bool,
 }
 
+pub(crate) struct RetainedWheelRow {
+    pub(crate) render: RenderObjectId,
+    pub(crate) layer: incular_rendering::LayerId,
+    pub(crate) source_y: f32,
+    /// Maps the logical flat row's viewport coordinates to the painted plane.
+    pub(crate) flat_to_paint: crate::WheelMatrix,
+}
+
 #[derive(Default)]
 pub(crate) struct RenderWheelState {
     pub(crate) viewport: Option<Box<ListWheelViewport<Widget>>>,
@@ -306,6 +314,7 @@ pub(crate) struct RenderWheelState {
     pub(crate) signed_viewport: Option<Box<SignedWheelViewport<Widget>>>,
     pub(crate) signed_layout: Option<SignedWheelLayout<Widget>>,
     pub(crate) front_facing_children: Vec<RenderObjectId>,
+    pub(crate) projected_rows: Vec<RetainedWheelRow>,
     pub(crate) selection: crate::advanced_scrolling::WheelSelectionReporter,
 }
 

@@ -817,7 +817,14 @@ impl WidgetTree {
         // live revision: callbacks during layout may have moved the
         // controller past it, and that newer work must stay pending.
         let consumed = layout.controller_revision;
-        self.sync_front_facing_wheel_rows(id, element_id, layout.children.iter().map(|c| c.faces_viewer()));
+        self.sync_projected_wheel_rows(
+            id,
+            element_id,
+            layout.children.iter().map(|c| {
+                (c.faces_viewer(), c.transform, c.untransformed_rect)
+            }),
+            layout.size.height,
+        );
         self.wheel_state_live_mut(id).layout = Some(layout);
         if let Some(element) = self.elements.get_mut(element_id.0) {
             element.scrolling_state_mut().wheel_scroll_revision = consumed;
@@ -860,7 +867,14 @@ impl WidgetTree {
             .collect();
         self.reconcile_advanced_children(element_id, desired)?;
         let consumed = layout.controller_revision;
-        self.sync_front_facing_wheel_rows(id, element_id, layout.children.iter().map(|c| c.faces_viewer()));
+        self.sync_projected_wheel_rows(
+            id,
+            element_id,
+            layout.children.iter().map(|c| {
+                (c.faces_viewer(), c.transform, c.untransformed_rect)
+            }),
+            layout.size.height,
+        );
         let state = self.wheel_state_live_mut(id);
         state.layout = None;
         state.signed_layout = Some(layout);
@@ -870,22 +884,67 @@ impl WidgetTree {
         Ok(())
     }
 
-    fn sync_front_facing_wheel_rows(
+    fn sync_projected_wheel_rows(
         &mut self,
         id: RenderObjectId,
         element_id: ElementId,
-        faces_viewer: impl Iterator<Item = bool> + Clone,
+        geometry: impl Iterator<Item = (bool, crate::WheelMatrix, incular_core::Rect)>,
+        viewport_height: f32,
     ) {
-        // Use the same front-face set for both painting and hit testing.
-        let node = self.render_live(id, "wheel must remain live");
-        let front_facing = node.children.iter().copied().zip(faces_viewer)
-            .filter_map(|(render, visible)| visible.then_some(render));
-        let prior = &node.wheel_state().expect("retained wheel").front_facing_children;
-        if !front_facing.clone().eq(prior.iter().copied()) {
-            let faces = front_facing.collect();
-            self.wheel_state_live_mut(id).front_facing_children = faces;
+        use crate::render_object::RetainedWheelRow;
+        use incular_core::Matrix4;
+        // Retain the child pictures in a stable centered source plane.
+        // Scrolling changes the projection, not the source texels.
+        let desired: Vec<_> = self.render_live(id, "live wheel")
+            .children.iter().copied().zip(geometry).collect();
+        let mut previous = std::mem::take(&mut self.wheel_state_live_mut(id).projected_rows);
+        let mut projected = Vec::with_capacity(desired.len());
+        let mut facing = Vec::with_capacity(desired.len());
+        for (render, (front, flat_to_paint, flat)) in desired {
+            let source_y = (viewport_height - flat.size.height) * 0.5;
+            let source_to_flat = Matrix4::translation(0., f64::from(flat.origin.y - source_y), 0.);
+            let paint = Matrix4::from_columns(flat_to_paint.values.map(f64::from))
+                .multiply(source_to_flat);
+            let child_layer = self.render_live(render, "live wheel row").object.layers.root;
+            let layer = if let Some(index) = previous.iter().position(|row| row.render == render) {
+                let prior = previous.swap_remove(index);
+                self.compositor.update_projective_transform(prior.layer, paint);
+                if self.compositor.layer(prior.layer).is_some_and(|(_, children)| children != [child_layer]) {
+                    self.compositor.set_children(prior.layer, vec![child_layer]);
+                }
+                prior.layer
+            } else {
+                let layer = self.compositor.create_projective_transform(paint);
+                self.compositor.set_children(layer, vec![child_layer]);
+                layer
+            };
+            projected.push(RetainedWheelRow { render, layer, source_y, flat_to_paint });
+            if front {
+                facing.push(render);
+            }
+        }
+        // A recycled row's layer no longer owns a retained source.
+        for row in previous {
+            self.compositor.remove(row.layer);
+        }
+        let wheel = self.wheel_state_live_mut(id);
+        let topology_changed = wheel.front_facing_children != facing;
+        wheel.projected_rows = projected;
+        wheel.front_facing_children = facing;
+        if topology_changed {
             self.sync_render_children(element_id);
         }
+    }
+
+    fn retained_paint_offset(&self, id: RenderObjectId, offset: Offset) -> Offset {
+        let Some(parent) = self.renders.get(id.0).and_then(|node| node.parent) else {
+            return offset;
+        };
+        let Some(wheel) = self.renders.get(parent.0).and_then(RenderNode::wheel_state) else {
+            return offset;
+        };
+        wheel.projected_rows.iter().find(|row| row.render == id)
+            .map_or(offset, |row| Offset::new(offset.x, row.source_y))
     }
 
     fn prepare_two_dimensional_children(
@@ -1939,8 +1998,9 @@ impl WidgetTree {
                 // Every semantic bound below the child moved with it.
                 self.mark_render_semantics(child, SemanticsDirty::Bounds);
             }
+            let paint_offset = self.retained_paint_offset(child, offset);
             self.compositor
-                .update_transform(layer, CoreTransform::translation(offset));
+                .update_transform(layer, CoreTransform::translation(paint_offset));
         }
         let (layer, node_offset, semantic_clip_active) = {
             let node = self.render_live_mut(id, "retained render must remain live");
@@ -1968,8 +2028,9 @@ impl WidgetTree {
         ) {
             self.mark_render_semantics(id, SemanticsDirty::Node);
         }
+        let paint_offset = self.retained_paint_offset(id, node_offset);
         self.compositor
-            .update_transform(layer, CoreTransform::translation(node_offset));
+            .update_transform(layer, CoreTransform::translation(paint_offset));
         // Static affine wrappers, clips, and geometry-sensitive effect layers
         // receive their initial retained geometry during layout. Later
         // controller changes are handled by `update_compositor`.

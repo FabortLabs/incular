@@ -175,40 +175,48 @@ Twelve wheel checks and nine adjacent page-gesture checks passed.
 
 ## Authored regression: projected row coordinates
 
-The pinned `wheel_projected_rows_test.dart` probe reads the actual
-viewport-local paint transforms of five Flutter rows, including
+The pinned `wheel_projected_rows_test.dart` reads the actual
+viewport-local paint transforms of all seven Flutter rows, including
 row centers and both diagonal corners with off-axis fraction 0.15.
 Before the fix, Incular's headless model projected the leading corner
 of row 7 to (319.634, -41.481) instead of (333.185, 39.163). It had
 applied the row's vertical displacement before the cylindrical
-rotation that already supplied that displacement.
+rotation that already supplied that displacement. The headless
+geometry now projects from the centered input plane; the original
+15 numerical control samples match within 0.002 px and map back to
+their source coordinates. The expanded Flutter probe confirms 21
+positions and taps all seven painted rows.
 
-The model now projects from the centered input plane. Hit testing
-removes depth coupling before inversion, keeping the perspective
-divisor. The 15 sampled coordinates match within 0.002 px and map
-back to their source coordinates; all five projected centers hit
-their corresponding rows. All 18 targeted native wheel checks passed.
+## Mounted projected row painting and taps
 
-This validates the headless geometry and does not add an original
-registration to the ledger. The retained wgpu compositor still
-requires projective drawing, magnifier band clipping, and matching
-retained hit transforms; a correct model alone is not paint parity.
+Pinned :1878 passed unchanged. Native mounting starts at item 10 in an
+800×600 viewport with 100 px rows. The retained scene paints [7–13]
+in order; raw touch selects those same seven rows at the projected
+centers, with the default camera and again with off-axis fraction
+0.15. Previously the mounted scene placed rows on a flat plane, so the
+original five off-axis samples gave [8, 9, 10, 11, 12] instead of
+[7, 9, 10, 11, 13]. The WGPU harness reads the real row color at all
+seven measured off-axis coordinates and rejects a point outside the
+wheel's content. Those same seven contacts reach the expected seven
+row tap callbacks.
+
+Each mounted row retains a projected compositing layer. A jump from
+item 10 to 11 changes item 9's projection but preserves its layer and
+source generation. Its source paint remains centered and hit testing
+uses the same projection's flat-plane inverse before normal child
+bounds and hit behavior. Painter invocation and hidden backfaces
+remain covered. Routed event local coordinates and global semantic
+geometry are separate from target selection; their projective parity
+is still open.
 
 ## Open retained perspective and grouped opacity
 
-Pinned :1878 (taps at the painted rows) and :2022 (one opacity layer)
-both passed. The authored coordinate probe also taps five actual
-projected centers and receives rows [7, 9, 10, 11, 13]. Its native
-mounted replay receives [8, 9, 10, 11, 12], even though all seven
-rows submit paint commands. The regression is opt-in until the
-retained renderer and hit path use the same projective placement.
-It is not counted as a paired success.
-
-Flutter clips the magnifier band and groups all cylindrical portions
-under one opacity layer. Grouping whole native rows alone would not
-match when the center band intersects neighboring rows. The retained
-renderer still needs those projective paint and grouping paths before
-this original can be credited.
+Pinned :2022 passed: Flutter clips the center band and groups all
+cylindrical portions under one opacity layer. Grouping whole native
+rows alone would not match when the center band intersects neighboring
+rows. The mounted wheel now has projective drawing and tap targets
+but does not yet split intersecting rows or group their cylindrical
+portions. That original remains open.
 
 ## Signed fixed-extent bounds
 
@@ -291,8 +299,8 @@ trace changes [0–5] → [0–6] → [1–6]: row 0 paints with its last pixel
 visible but not on exact edge contact. The native tests inspect actual
 recorded rectangles, not just allocated or cached row indices. This
 does not verify how those rectangles are projected onto the output.
-Fifteen focused runtime cases passed; the separate projected-hit
-regression remains ignored pending its fix.
+Fifteen focused runtime cases passed at the initial comparison.
+The separate projected-hit regression has since been enabled above.
 
 An authored fractional-edge comparison takes a 3 px viewport and 1 px
 rows through offsets 0 → 0.000005 → 0. The pinned Flutter painter
@@ -300,8 +308,11 @@ reports [0, 1] → [0, 1, 2] → [0, 1]. The retained native picture
 incorrectly omitted row 2 because its trailing boundary used a
 0.00001 px tolerance. The calculation now uses the reference's
 double-precision half-open interval and excludes only exact boundary
-contact. The actual recorded pictures now match. Thirty-two focused
-native wheel checks passed. This authored edge case does not change
+contact. A mounted CustomPainter now verifies that row 2 records
+when it enters and is unmounted on exact contact. The GPU may crop
+that painter's perspective output entirely; paint invocation and the
+final set of visible pixels are different contracts. Thirty-two
+focused native wheel checks passed at the initial fix. This authored edge case does not change
 the original registration count.
 
 ### Numerical paint matrices
@@ -315,12 +326,12 @@ slot 9 instead of zero. It now emits the reference's separate affine
 matrix for the 1.5× flat zoom and -150 px Y shift, projecting the
 center-plane sample at (400, 300) to (600, 300) with W = 1. The native
 test observes this matrix on the laid-out row, not merely a preset.
-These are partial matches only: the cylinder cases evaluate the actual
-projection helper at the reference inputs, not the mounted controller
-sequence, and the retained painted transform, clipped magnifier band
-and projected pointer routing are not yet wired through wgpu.
-Twenty-four focused native numerical, wheel and signed-geometry
-checks passed. None of these three cases advances the numerator yet.
+The retained centered row now emits the actual paint matrix with all
+16 expected entries for :865, including the nonzero depth coupling
+terms, and unprojects to the same 200×100 source bounds. The
+multi-stage :930 and :1085 remain partial: the camera helper matches
+their numerical inputs, but the exact mounted controller sequence
+and clipped magnifier band are still to be compared.
 
 ### WGPU projective compositor prerequisite
 
