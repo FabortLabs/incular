@@ -5655,3 +5655,5 @@ packages/flutter/test/widgets/image_test.dart	2806	Load a good image after a bad
 packages/flutter/test/widgets/image_test.dart	1121	Image invokes frameBuilder with correct wasSynchronouslyLoaded=false	paired-match	upstream-image-frame-builder.md
 packages/flutter/test/widgets/image_test.dart	1154	Image invokes frameBuilder with correct wasSynchronouslyLoaded=true	paired-match	upstream-image-frame-builder.md
 packages/flutter/test/widgets/image_test.dart	1186	Image state handles frameBuilder update	paired-match	upstream-image-frame-builder.md
+packages/flutter/test/widgets/image_test.dart	1025	Image contributes semantics	paired-match	upstream-image-semantic-identity.md
+packages/flutter/test/widgets/image_test.dart	1058	Image can exclude semantics	paired-match	upstream-image-semantic-identity.md

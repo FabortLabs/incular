@@ -418,3 +418,67 @@ fn directly_keyed_provider_swap_clears_the_previous_frame_by_default() {
 fn directly_keyed_gapless_provider_swap_keeps_the_previous_frame() {
     assert_provider_swap_paint(true, true);
 }
+
+#[test]
+fn a_pending_labelled_image_has_its_explicit_bounds_and_direction_in_semantics() {
+    use incular_core::{Offset, Rect};
+    use incular_widgets::{Directionality, Row, TextDirection};
+
+    let (provider, completer) = deferred(1);
+    let image = Image::provider(provider)
+        .width(100.)
+        .height(100.)
+        .semantic_label("test");
+    let mut harness = Harness::new(Directionality::new(TextDirection::Ltr, Row::new([image])));
+    let check = |harness: &mut Harness| {
+        harness.tree.update_semantics();
+        let images: Vec<_> = harness
+            .tree
+            .semantics()
+            .iter()
+            .filter(|(_, node)| node.role == incular_semantics::SemanticRole::Image)
+            .collect();
+        assert_eq!(images.len(), 1);
+        let (id, node) = images[0];
+        assert_eq!(node.label.as_deref(), Some("test"));
+        assert_eq!(
+            node.bounds,
+            Rect::from_origin_size(Offset::ZERO, Size::new(100., 100.))
+        );
+        assert_eq!(node.state.text_direction, Some(TextDirection::Ltr));
+        id
+    };
+    let pending = check(&mut harness);
+    assert!(completer.complete(pixels(10, 10)));
+    harness.layout();
+    assert_eq!(
+        check(&mut harness),
+        pending,
+        "the semantic image is retained across decode"
+    );
+}
+
+#[test]
+fn an_excluded_image_paints_without_adding_an_accessibility_node() {
+    use incular_widgets::{Directionality, TextDirection};
+
+    let (provider, completer) = deferred(1);
+    let image = Image::provider(provider)
+        .width(100.)
+        .height(100.)
+        .semantic_label("must not be exposed")
+        .exclude_from_semantics(true);
+    let mut harness = Harness::new(Directionality::new(TextDirection::Ltr, image));
+    let check = |harness: &mut Harness| {
+        harness.tree.update_semantics();
+        let semantics = harness.tree.semantics();
+        assert!(semantics.iter().all(|(_, node)| {
+            node.role != incular_semantics::SemanticRole::Image && node.label.is_none()
+        }));
+    };
+    check(&mut harness);
+    assert!(completer.complete(pixels(10, 10)));
+    harness.layout();
+    assert_eq!(painted_images(&mut harness.tree).len(), 1);
+    check(&mut harness);
+}

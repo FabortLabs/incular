@@ -22,7 +22,7 @@ use incular_image::{
 use crate::scroll_aware_image_provider::{ScrollAwareContext, ScrollAwareImageProvider};
 use crate::tree::{ImageOptions, RetainedState, image_option_setters};
 use crate::{
-    BuildContext, DefaultAssetBundle, ExcludeSemantics, Image, Semantics, SizedBox, Widget,
+    BuildContext, DefaultAssetBundle, ExcludeSemantics, Image, Semantics, Widget,
 };
 
 /// Flutter's `ImageFrameBuilder`: wraps the image once per frame. `frame` is
@@ -266,16 +266,9 @@ impl ProviderImage {
                 };
                 Image::with_options(image, options).into()
             }
-            None => {
-                let mut empty = SizedBox::new();
-                if let Some(width) = self.options.width {
-                    empty = empty.width(width);
-                }
-                if let Some(height) = self.options.height {
-                    empty = empty.height(height);
-                }
-                empty.into()
-            }
+            // Keep the same RawImage render object and semantic identity
+            // when the provider changes from pending to decoded.
+            None => Widget::image(None, self.options.clone()),
         }
     }
     fn decorate(
