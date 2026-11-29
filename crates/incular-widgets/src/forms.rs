@@ -1359,22 +1359,56 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                                 state.bump();
                             }
                         })
-                        .overlay_child_layout_builder(move |context, info| {
+                        .overlay_child_geometry_builder(move |context, geometry| {
                             const MIN_OPTIONS_HEIGHT: f32 = 48.;
-                            let anchor = info.anchor_rect;
+                            // A regenerated portal may not have received
+                            // its next layout yet. Retain the options subtree
+                            // with zero bounds rather than remounting it.
+                            let waiting_for_layout = geometry.is_none();
+                            let geometry = geometry.unwrap_or_else(|| {
+                                crate::transient::OverlayLayoutGeometry {
+                                    anchor_transform: incular_core::Transform::IDENTITY,
+                                    anchor_projectable: true,
+                                    ..Default::default()
+                                }
+                            });
+                            if !geometry.anchor_projectable {
+                                return crate::SizedBox::shrink().into();
+                            }
+                            let transform = geometry.anchor_transform;
+                            let Some(to_field) = transform.inverse() else {
+                                return crate::SizedBox::shrink().into();
+                            };
+                            let size = geometry.info.overlay_size;
                             let padding = context.media_query_padding().unwrap_or_default();
                             let insets = context.media_query_view_insets().unwrap_or_default();
-                            let top = padding.top + insets.top;
-                            let bottom = info.overlay_size.height - padding.bottom - insets.bottom;
-                            let above = anchor.origin.y - top;
-                            let below = bottom - (anchor.origin.y + anchor.size.height);
+                            let start = incular_core::Offset::new(
+                                padding.left + insets.left,
+                                padding.top + insets.top,
+                            );
+                            let usable = incular_core::Size::new(
+                                (size.width - start.x - padding.right - insets.right).max(0.),
+                                (size.height - start.y - padding.bottom - insets.bottom).max(0.),
+                            );
+                            let viewport = incular_core::Rect::from_origin_size(start, usable);
+                            let Some(local) = to_field.try_transform_rect_bbox(viewport) else {
+                                return crate::SizedBox::shrink().into();
+                            };
+                            let top = local.origin.y;
+                            let bottom = top + local.size.height;
+                            let above = -top;
+                            let below = bottom - geometry.anchor_size.height;
                             let opens_up = match direction {
                                 OptionsViewOpenDirection::Up => true,
                                 OptionsViewOpenDirection::Down => false,
                                 OptionsViewOpenDirection::MostSpace => above > below,
                             };
                             let available = if opens_up { above } else { below };
-                            let height = available.max(MIN_OPTIONS_HEIGHT);
+                            let height = if waiting_for_layout {
+                                0.
+                            } else {
+                                available.max(MIN_OPTIONS_HEIGHT)
+                            };
                             // Keep the minimum usable height on the screen,
                             // even if the menu must overlap the field.
                             let y = if opens_up { top } else { bottom - height };
@@ -1393,20 +1427,27 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                                     view(context, select.clone(), &options)
                                 }),
                             );
-                            crate::Stack::new([crate::Positioned::builder()
-                                .left(anchor.origin.x)
-                                .top(y)
-                                .width(anchor.size.width)
-                                .height(height)
-                                .child(crate::Align::new(
-                                    alignment,
-                                    // Options use the field's arrow-key
-                                    // selection, not ambient Tab traversal.
-                                    crate::TextFieldTapRegion::new(crate::ExcludeFocus::new(
-                                        content,
-                                    )),
-                                ))
-                                .build()])
+                            // The popup root already lives in view space.
+                            // Compose the local placement with the same field
+                            // transform for both painting and pointer hits.
+                            let placement = transform.then(incular_core::Transform::translation(
+                                incular_core::Offset::new(0., y),
+                            ));
+                            crate::Transform::new(
+                                placement,
+                                crate::Align::new(
+                                    incular_config::Alignment::TOP_LEFT,
+                                    crate::SizedBox::new()
+                                        .width(geometry.anchor_size.width)
+                                        .height(height)
+                                        .child(crate::Align::new(
+                                            alignment,
+                                            crate::TextFieldTapRegion::new(
+                                                crate::ExcludeFocus::new(content),
+                                            ),
+                                        )),
+                                ),
+                            )
                             .into()
                         });
                 }

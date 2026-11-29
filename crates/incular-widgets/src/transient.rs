@@ -598,6 +598,7 @@ pub(crate) struct OverlayLayoutGeometry {
     pub info: OverlayChildLayoutInfo,
     pub anchor_center: Offset,
     pub anchor_size: Size,
+    pub anchor_transform: incular_core::Transform,
     pub anchor_projectable: bool,
 }
 

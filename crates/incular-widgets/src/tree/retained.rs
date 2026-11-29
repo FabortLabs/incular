@@ -422,9 +422,15 @@ impl WidgetTree {
             };
             if let Some(slot) = &marker.layout_slot {
                 let local_center = |size: Size| Offset::new(size.width / 2.0, size.height / 2.0);
-                let (anchor_rect, anchor_center, anchor_size, anchor_projectable) =
+                let (anchor_rect, anchor_center, anchor_size, anchor_transform, anchor_projectable) =
                     if let Some(rect) = marker.anchor_override {
-                        (rect, rect.origin + local_center(rect.size), rect.size, true)
+                        (
+                            rect,
+                            rect.origin + local_center(rect.size),
+                            rect.size,
+                            CoreTransform::translation(rect.origin),
+                            true,
+                        )
                     } else {
                         let Some(render) = self.render_id(anchor) else {
                             continue;
@@ -439,6 +445,7 @@ impl WidgetTree {
                             world.transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, size)),
                             world.transform_point(local_center(size)),
                             size,
+                            world,
                             determinant.is_finite() && determinant != 0.0,
                         )
                     };
@@ -449,6 +456,7 @@ impl WidgetTree {
                     },
                     anchor_center,
                     anchor_size,
+                    anchor_transform,
                     anchor_projectable,
                 }) {
                     self.refresh_stateful_layout_builders();

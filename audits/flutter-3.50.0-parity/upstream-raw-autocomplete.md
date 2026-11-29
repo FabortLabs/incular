@@ -45,3 +45,20 @@ At :2227 and :2305, widths change from 100 to 200 after both an
 outer rebuild and a rebuild owned only by the field. The live field
 and options identities remain in place and both widths change on the
 next frame. All 13 focused native geometry and focus tests passed.
+
+### Transformed field and popup hit testing
+
+Two authored Flutter and Rust cases place the field under a 2× scale
+or a 90° rotation. In each, the popup's local origin and axes coincide
+with the field's transformed lower edge. A real pointer tap at the
+transformed center of the option selects it and closes the popup.
+Previously a scaled option's 30-pixel edge still covered 30 screen
+pixels instead of 60, and the rotated popup began at y=400 instead of
+y=200.
+
+The overlay now resolves the available view rectangle in the field's
+local coordinates and applies the same affine transform to both paint
+and hit geometry. A rebuilt portal keeps the options tree while it
+waits for its new layout, so an ordinary width update does not remount
+it. Fifteen focused autocomplete tests and four adjacent portal tests
+passed. These two authored checks are not additional original credits.

@@ -278,3 +278,75 @@ fn options_width_follows_a_rebuild_around_the_retained_autocomplete() {
 fn options_width_follows_a_rebuild_local_to_the_field() {
     check_retained_width(true);
 }
+
+fn check_transformed_anchor(rotation: bool) {
+    let size = Size::new(800., 600.);
+    let controller = incular_text::TextEditingController::new();
+    let focus = incular_widgets::FocusNode::new();
+    let raw = raw(None, &["alpha"], |_| SizedBox::shrink().into())
+        .text_editing_controller(controller.clone())
+        .focus_node(focus.clone())
+        .options_view_builder(|_, select, options| {
+            let option = options[0];
+            Widget::from(
+                incular_widgets::GestureDetector::new(SizedBox::new().width(30.).height(20.))
+                    .behavior(incular_widgets::HitTestBehavior::Opaque)
+                    .on_tap(move || select(option)),
+            )
+            .with_key("option")
+        });
+    let child = SizedBox::new().width(200.).child(raw);
+    let transformed = if rotation {
+        incular_widgets::Transform::rotation(std::f32::consts::FRAC_PI_2, child)
+    } else {
+        incular_widgets::Transform::scale(2., child)
+    };
+    let mut runtime = app(Align::new(Alignment::CENTER, transformed), size);
+    tap_field(&mut runtime);
+    frame(&mut runtime, size);
+    assert!(focus.has_primary_focus());
+    let tree = runtime.tree();
+    let (field, field_size) = tree
+        .element_geometry(tree.element_with_key(&"field".into()).unwrap())
+        .unwrap();
+    let (option, option_size) = tree
+        .element_geometry(tree.element_with_key(&"option".into()).unwrap())
+        .unwrap();
+    assert_eq!(option_size, Size::new(30., 20.));
+    for point in [Offset::ZERO, Offset::new(30., 0.), Offset::new(0., 20.)] {
+        assert_eq!(
+            option.transform_point(point),
+            field.transform_point(point + Offset::new(0., field_size.height))
+        );
+    }
+    let contact = option.transform_point(Offset::new(15., 10.));
+    for phase in [PointerPhase::Down, PointerPhase::Up] {
+        let _ = runtime.handle_input(InputEvent::PointerWithMetadata {
+            pointer: 2,
+            device: 3,
+            kind: PointerDeviceKind::Mouse,
+            buttons: if phase == PointerPhase::Up {
+                0
+            } else {
+                PRIMARY_POINTER_BUTTON
+            },
+            button: Some(PRIMARY_POINTER_BUTTON),
+            phase,
+            position: contact,
+            sample: Default::default(),
+        });
+    }
+    frame(&mut runtime, size);
+    assert_eq!(controller.text(), "alpha");
+    assert!(runtime.tree().element_with_key(&"option".into()).is_none());
+}
+
+#[test]
+fn a_scaled_field_scales_its_popup_and_hit_geometry() {
+    check_transformed_anchor(false);
+}
+
+#[test]
+fn a_quarter_turned_field_rotates_its_popup_and_hit_geometry() {
+    check_transformed_anchor(true);
+}
