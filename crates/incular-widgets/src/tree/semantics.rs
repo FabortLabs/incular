@@ -1598,6 +1598,24 @@ impl WidgetTree {
                 if spec.enabled && !spec.read_only && focused {
                     actions.push(SemanticActionKind::SetText);
                 }
+                // The selection controls own clipboard affordances even when
+                // their toolbar is closed. A bare editor has no such controls.
+                if focused && !spec.obscure_text && selection.is_some_and(|s| !s.is_collapsed()) {
+                    let options = if spec.legacy_selection_controls {
+                        spec.toolbar_options
+                            .filter(|options| *options != crate::ToolbarOptions::EMPTY)
+                    } else {
+                        Some(crate::ToolbarOptions::for_field(spec.read_only, false))
+                    };
+                    if let Some(options) = options {
+                        if options.copy {
+                            actions.push(SemanticActionKind::Copy);
+                        }
+                        if options.cut && !spec.read_only {
+                            actions.push(SemanticActionKind::Cut);
+                        }
+                    }
+                }
                 (
                     Some(if spec.multiline {
                         SemanticRole::TextArea
@@ -4606,8 +4624,6 @@ pub(super) fn semantic_action_is_executable(
         SemanticActionKind::Focus
         | SemanticActionKind::Custom
         | SemanticActionKind::Dismiss
-        | SemanticActionKind::Copy
-        | SemanticActionKind::Cut
         | SemanticActionKind::Paste
         | SemanticActionKind::Expand
         | SemanticActionKind::Collapse
@@ -4637,6 +4653,8 @@ pub(super) fn semantic_action_is_executable(
         }
         SemanticActionKind::SetText
         | SemanticActionKind::SetSelection
+        | SemanticActionKind::Copy
+        | SemanticActionKind::Cut
         | SemanticActionKind::MoveCursorForwardByCharacter
         | SemanticActionKind::MoveCursorBackwardByCharacter
         | SemanticActionKind::MoveCursorForwardByWord

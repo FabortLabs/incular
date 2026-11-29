@@ -21,3 +21,20 @@ node changes the live controller from empty to `how are you`. The
 three focused native regressions passed, including formatting,
 selection-cause and onChanged checks. The platform-specific shell
 node IDs are not part of the Flutter editing-state comparison.
+
+## Semantic copy with no visible toolbar
+
+Pinned `widgets/editable_text_test.dart:5869` exercises the semantic
+owner with both bundled selection controls while the toolbar is hidden.
+The native test uses renderer-neutral controls and the same path through
+the editor node and retained semantic owner. Selecting `ABCDEFG` and
+dispatching Copy puts exactly that string on the clipboard without
+showing a toolbar or changing the text. The paired authored probe also
+checks Linux retains the range, Android collapses it to the trailing
+edge, read-only allows Copy but not Cut, and an unfocused, obscured, or
+selection-disabled control does not advertise either action. Cut at a
+valid selection writes the same selected substring and removes only
+that range. The explicit semantic callback and SetText neighbor suites
+also pass. This verifies the retained owner and clipboard transfer;
+AccessKit has no dedicated desktop clipboard action and no OS screen
+reader invocation is claimed. Paste has separate status gating.

@@ -1993,9 +1993,28 @@ impl Runtime {
                     element, forward, by_word, extend_selection,
                 )
             }
-            SemanticAction::Copy
-            | SemanticAction::Cut
-            | SemanticAction::Paste
+            SemanticAction::Copy | SemanticAction::Cut => {
+                let supported = self
+                    .tree
+                    .semantics()
+                    .node(node)
+                    .is_some_and(|node| node.actions.contains(&kind));
+                supported
+                    && self.focused == Some(element)
+                    && self.tree.text_field_keyboard_selection_enabled(element)
+                    && if action == SemanticAction::Copy {
+                        self.copy_text_selection(
+                            element,
+                            incular_text::SelectionChangedCause::Toolbar,
+                        )
+                    } else {
+                        self.cut_text_selection(
+                            element,
+                            incular_text::SelectionChangedCause::Toolbar,
+                        )
+                    }
+            }
+            SemanticAction::Paste
             | SemanticAction::Expand
             | SemanticAction::Collapse
             | SemanticAction::DidGainAccessibilityFocus
