@@ -44,3 +44,24 @@ programmatic command is still a takeover, so a later initial-property
 edit does not move it. Re-scheduling a snap when the configured snap
 targets change is a separate open behavior and is not counted here.
 Eight focused runtime tests and 43 sheet controls passed.
+
+## Touch release snapping
+
+The exact original :602 passed on all six target platform variants.
+The native touch test initially stopped at 0.90, because the mounted
+release path bypassed the sheet's snap configuration. It now runs the
+extent simulation on the frame clock. With 0.50 as the only supplied
+snap fraction, stationary releases from 0.90 and 0.30 land exactly at
+1.00 and 0.25, respectively. The mounted native platform matrix verifies
+both fractional size and the corresponding 600 px and 150 px layout.
+
+The runtime keeps the explicit snap duration, or uses a minimum speed
+of 1,600 logical pixels per second in the default case. Endpoint samples
+publish the actual configured boundary instead of rounding through a
+fraction/pixel conversion. Touch motion, reset, and programmatic sizing
+can supersede the sheet's internal motion. Nine focused runtime checks
+and 43 sheet controls passed.
+
+The exact upstream :1872 minimum-notification fixture passed on Flutter,
+but native bubbling at that observation point remains open. The paired
+count for this batch includes only :602.

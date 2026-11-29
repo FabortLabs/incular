@@ -755,7 +755,8 @@ impl<T> DraggableScrollableSheet<T> {
         self
     }
 
-    /// Configures snap sizes and animation duration.
+    /// Configures snap sizes and animation duration. A zero duration selects
+    /// the default velocity-based snap time.
     #[must_use]
     pub fn snap(mut self, sizes: impl IntoIterator<Item = f32>, duration: Duration) -> Self {
         let mut sizes = sizes.into_iter().collect::<Vec<_>>();
@@ -1080,6 +1081,7 @@ impl DraggableScrollableState {
         let mut state = self.state.borrow_mut();
         state.extent.has_dragged = false;
         state.extent.has_changed = true;
+        state.extent_controller.abort_activity();
     }
 
     /// Cancels the active activity.
@@ -1238,6 +1240,7 @@ impl DraggableScrollableState {
         // reflects the parent height.
         let had_activity = self.activity_generation().is_some();
         self.cancel_activity();
+        self.state.borrow().extent_controller.abort_activity();
         let before = self.extent();
         let notification = self.commit_size(before.initial_size, false);
         {
@@ -1355,8 +1358,14 @@ fn install_sheet_drive(state: &Rc<RefCell<SheetState>>) {
             incular_scroll::ScrollNotificationType::Update => {
                 // `_DraggableSheetExtent.addPixelDelta` from the ballistic tick.
                 let extent = sheet.extent();
-                let min_pixels = extent.size_to_pixels(extent.min_size);
-                let size = extent.pixels_to_size(min_pixels + notification.metrics.pixels);
+                let offset = notification.metrics.pixels;
+                let size = if offset <= notification.metrics.min_scroll_extent {
+                    extent.min_size
+                } else if offset >= notification.metrics.max_scroll_extent {
+                    extent.max_size
+                } else {
+                    extent.pixels_to_size(extent.size_to_pixels(extent.min_size) + offset)
+                };
                 sheet.set_size_internal(size, false);
             }
             incular_scroll::ScrollNotificationType::Overscroll if notification.velocity != 0. => {
@@ -1385,6 +1394,54 @@ fn install_sheet_drive(state: &Rc<RefCell<SheetState>>) {
     state.borrow_mut().extent_subscription = Some(subscription);
 }
 
+fn release_snap(
+    extent: DraggableSheetExtent,
+    snap: &DraggableSnap,
+    velocity: f32,
+    tolerance: incular_scroll::ScrollTolerance,
+) -> Option<(f32, f32)> {
+    if velocity == 0. && !extent.has_dragged {
+        return None;
+    }
+    let current = extent.current_size;
+    let mut lower = extent.min_size;
+    let mut upper = extent.max_size;
+    for point in snap.sizes.iter().copied() {
+        if point >= extent.min_size && point <= current {
+            lower = lower.max(point);
+        }
+        if point <= extent.max_size && point >= current {
+            upper = upper.min(point);
+        }
+    }
+
+    let target = if velocity.abs() <= tolerance.velocity {
+        // Flutter resolves a tie to the larger extent.
+        if current - lower < upper - current {
+            lower
+        } else {
+            upper
+        }
+    } else if velocity < 0. {
+        lower
+    } else {
+        upper
+    };
+    let target_pixels = extent.size_to_pixels(target);
+    let distance = (target_pixels - extent.current_pixels()).abs();
+    if distance == 0. || (velocity == 0. && distance <= tolerance.distance) {
+        return None;
+    }
+    let millis = snap.animation_duration.as_millis();
+    let duration = if millis > 0 {
+        millis as f32 / 1_000.
+    } else {
+        // A slow released drag still snaps at least 1,600 logical px/s.
+        distance / velocity.abs().max(1_600.)
+    };
+    Some((target_pixels, duration))
+}
+
 impl incular_scroll::ScrollDriveDelegate for SheetDrive {
     /// Flutter `_DraggableScrollableSheetScrollPosition.applyUserOffset`.
     fn apply_user_drag(
@@ -1411,6 +1468,7 @@ impl incular_scroll::ScrollDriveDelegate for SheetDrive {
         if !list_should_scroll
             && (!(at_min || at_max) || (at_min && delta > 0.) || (at_max && delta < 0.))
         {
+            sheet.state.borrow().extent_controller.abort_activity();
             let _ = sheet.start_activity();
             if extent.available_pixels > 0. {
                 sheet.set_size_internal(extent.current_size + extent.pixels_to_size(delta), true);
@@ -1426,9 +1484,8 @@ impl incular_scroll::ScrollDriveDelegate for SheetDrive {
         controller.apply_physics(physics, delta)
     }
 
-    /// Flutter `_DraggableScrollableSheetScrollPosition.goBallistic`: a
-    /// `ClampingScrollSimulation` over the sheet's pixels, handed to the list
-    /// when the sheet reaches an edge.
+    /// Flutter `_DraggableScrollableSheetScrollPosition.goBallistic`:
+    /// animate the sheet in pixel space before handing motion to the list.
     fn ballistic(
         &self,
         controller: &ScrollController,
@@ -1438,20 +1495,29 @@ impl incular_scroll::ScrollDriveDelegate for SheetDrive {
         let sheet = self.sheet.upgrade()?;
         let (extent, snap, extent_controller) = {
             let state = sheet.borrow();
-            (
-                state.extent,
-                state.snap.enabled,
-                state.extent_controller.clone(),
-            )
+            let extent = state.extent;
+            if (velocity < 0. && controller.offset() > 0.)
+                || (velocity > 0. && extent.is_at_max())
+                || !extent.available_pixels.is_finite()
+                || extent.available_pixels <= 0.
+            {
+                return None;
+            }
+            let snap = if state.snap.enabled {
+                Some(release_snap(
+                    extent,
+                    &state.snap,
+                    velocity,
+                    physics.tolerance(),
+                )?)
+            } else {
+                if velocity == 0. {
+                    return None;
+                }
+                None
+            };
+            (extent, snap, state.extent_controller.clone())
         };
-        if snap
-            || velocity == 0.
-            || (velocity < 0. && controller.offset() > 0.)
-            || (velocity > 0. && extent.is_at_max())
-            || extent.available_pixels <= 0.
-        {
-            return None;
-        }
         let min_pixels = extent.size_to_pixels(extent.min_size);
         let max_pixels = extent.size_to_pixels(extent.max_size);
         let position = extent.current_pixels() - min_pixels;
@@ -1465,6 +1531,17 @@ impl incular_scroll::ScrollDriveDelegate for SheetDrive {
         let _ = extent_controller.update_extents(range + 1., 1.);
         extent_controller.jump_to(position);
         sheet.borrow_mut().syncing_extent = false;
+        if let Some((target, duration)) = snap {
+            return Some(vec![(
+                extent_controller,
+                incular_scroll::FlingSimulation::curved(
+                    position,
+                    target - min_pixels,
+                    duration,
+                    Curve::Linear,
+                ),
+            )]);
+        }
         let mut clamping = physics;
         clamping.boundary = incular_scroll::BoundaryPhysics::Clamping;
         Some(

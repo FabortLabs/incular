@@ -358,3 +358,36 @@ fn a_sheet_animation_samples_the_explicit_curve_not_the_native_default() {
         assert!((bounds(&runtime, LIST).size.height - height).abs() < 0.001);
     }
 }
+
+#[test]
+fn releasing_between_snap_points_reaches_both_implied_extent_limits() {
+    use TargetPlatform::{Android, Fuchsia, Ios, Linux, MacOs, Windows};
+    for platform in [Android, Fuchsia, Ios, Linux, MacOs, Windows] {
+        let sheet = sheet(0.25, 1., 0.5, false, None).snap([0.5], Duration::ZERO);
+        let controller = sheet.controller();
+        let widget = ScrollConfiguration::new(with_direction(sheet))
+            .behavior(ScrollBehavior::new().platform(platform));
+        let mut runtime = Runtime::new(widget.into()).unwrap();
+        let t = Instant::now();
+        frame(&mut runtime, t);
+        let row = bounds(&runtime, Key::Value(FIRST_ROW + 1));
+        drag(
+            &mut runtime,
+            t + Duration::from_millis(10),
+            Offset::new(20., row.origin.y + 12.5),
+            -240.,
+        );
+        assert_eq!(controller.size(), Some(1.), "{platform:?}");
+        assert_eq!(bounds(&runtime, LIST), expected(0., 600.));
+
+        let row = bounds(&runtime, Key::Value(FIRST_ROW + 1));
+        drag(
+            &mut runtime,
+            t + Duration::from_millis(1_100),
+            Offset::new(20., row.origin.y + 12.5),
+            420.,
+        );
+        assert_eq!(controller.size(), Some(0.25), "{platform:?}");
+        assert_eq!(bounds(&runtime, LIST), expected(450., 150.));
+    }
+}
