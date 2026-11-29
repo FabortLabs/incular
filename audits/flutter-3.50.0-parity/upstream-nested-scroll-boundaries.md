@@ -124,3 +124,15 @@ and inner positions that does not activate the item, followed by
 taps that do; and five consecutive taps on the trailing row while
 the body settles monotonically back to its exact end. A child tap
 can briefly hold an out-of-range position without leaving it stuck.
+
+## Fractional floating-header handoff
+
+Flutter :2689 passes the high-velocity fling, fractional reverse
+drag, and second fling without a precision exception. In the
+native comparison, the first drive used the body's pre-collapse
+viewport dimensions and stopped 93.83 px past its real end.
+Nested ballistics now rebuild from the live position and velocity
+when their scrollable dimensions change. The same fixture settles
+at its actual end, leaves the header at 133.79816 px after the
+fractional drag (within f32 precision), and finishes the second
+fling with both positions finite and in range.

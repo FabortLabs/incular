@@ -1427,3 +1427,68 @@ fn the_explicit_outer_handle_is_the_retained_nested_position_after_a_header_drag
     assert_eq!(mounted.offset(), 100.);
     pointer(&mut runtime, start + Duration::from_millis(526), PointerPhase::Up, 0.);
 }
+
+#[test]
+fn fractional_floating_header_drag_before_fling_preserves_finite_scroll_extents() {
+    use incular_config::EdgeInsets;
+    use incular_scroll::ScrollPhysics;
+
+    let outer = ScrollController::new();
+    let inner = ScrollController::new();
+    let row_key = |i| Key::Value(22_000 + i as u64);
+    let body = ListView::builder(30, move |i| {
+        Widget::box_(Size::new(784., 48.), Color::WHITE).with_key(row_key(i))
+    })
+    .item_extent(48.)
+    .padding(EdgeInsets::all(8.))
+    .controller(inner.clone())
+    .physics(ScrollPhysics::clamping().bouncing());
+    let header: Box<dyn Sliver> = Box::new(SliverToBoxAdapter::new(
+        Widget::box_(Size::new(800., 250.), Color::BLACK).with_key(HEADER),
+    ));
+    let view = NestedScrollView::new([header], body)
+        .controller(outer.clone())
+        .float_header_slivers(true);
+    let mut scene = BounceScene {
+        runtime: Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap(),
+        outer,
+        inner,
+        start: Instant::now(),
+    };
+    scene.frame(0);
+    let center_y = |scene: &BounceScene, i| {
+        let bounds = scene.bounds(&row_key(i)).expect("row is materialized");
+        bounds.origin.y + bounds.size.height / 2.
+    };
+    let first_y = center_y(&scene, 3);
+    let end = scene.fling(scene.start + Duration::from_millis(10), first_y, -250., 10_000.);
+    for i in 0..=180 {
+        scene.frame_at(end + Duration::from_millis(i * 16));
+        if !scene.outer.is_scrolling() && !scene.inner.is_scrolling() {
+            break;
+        }
+    }
+    assert_eq!(scene.outer.offset(), 250.);
+    assert_eq!(scene.inner.offset(), scene.inner.max_offset());
+
+    let last_y = center_y(&scene, 29);
+    let delta = (250.0_f64 - 133.7981622869321) as f32;
+    scene.touch(3000, PointerPhase::Down, last_y);
+    scene.touch(3016, PointerPhase::Move, last_y + delta);
+    scene.touch(3516, PointerPhase::Up, last_y + delta);
+    scene.frame(3516);
+    assert!((scene.outer.offset() - 133.79816).abs() < 0.0001);
+
+    let item_y = center_y(&scene, 25);
+    let end = scene.fling(scene.start + Duration::from_millis(3600), item_y, -50., 4000.);
+    for i in 0..=180 {
+        scene.frame_at(end + Duration::from_millis(i * 16));
+        assert!(scene.outer.offset().is_finite() && scene.inner.offset().is_finite());
+        if !scene.outer.is_scrolling() && !scene.inner.is_scrolling() {
+            break;
+        }
+    }
+    for position in [&scene.outer, &scene.inner] {
+        assert!((position.min_offset()..=position.max_offset()).contains(&position.offset()));
+    }
+}

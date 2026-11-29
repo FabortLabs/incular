@@ -2074,6 +2074,7 @@ impl WidgetTree {
                     let activity = controller.start_owned_activity(ActivityOrigin::Drag);
                     self.input.scroll_flings.push(ScrollFlingDriver {
                         _completion: None,
+                        nested_geometry: None,
                         overscroll: simulation.may_overscroll(),
                         ignores_child_pointers: false,
                         simulation,
@@ -2135,6 +2136,8 @@ impl WidgetTree {
                 let expected_revision = controller.revision();
                 self.input.scroll_flings.push(ScrollFlingDriver {
                     _completion: None,
+                    nested_geometry: controller.nested_scroll_coordinator().is_some()
+                        .then(|| Self::ballistic_geometry(&controller)),
                     overscroll: simulation.may_overscroll(),
                     ignores_child_pointers: ignores_child_pointers
                         && !controller.metrics().out_of_range(),
@@ -2172,6 +2175,7 @@ impl WidgetTree {
         };
         self.input.scroll_flings.push(ScrollFlingDriver {
             _completion: None,
+            nested_geometry: None,
             ignores_child_pointers: ignores_child_pointers
                 && !bracket.controller.metrics().out_of_range(),
             controller: bracket.controller,
@@ -2240,6 +2244,47 @@ impl WidgetTree {
         held_velocity
     }
 
+    fn ballistic_geometry(controller: &ScrollController) -> (f32, f32, f32) {
+        (
+            controller.min_offset(),
+            controller.max_offset(),
+            controller.viewport_extent(),
+        )
+    }
+
+    fn refresh_nested_ballistic(
+        &self,
+        driver: &mut ScrollFlingDriver,
+        now: Instant,
+    ) -> bool {
+        let controller = &driver.controller;
+        let geometry = Self::ballistic_geometry(controller);
+        if driver.nested_geometry == Some(geometry) {
+            return true;
+        }
+        let velocity = driver.simulation.dx(driver.elapsed);
+        let physics = controller.attached_physics()
+            .with_device_pixel_ratio(self.environment.scale_factor as f32);
+        let offset = controller.offset();
+        let simulation = controller
+            .delegated_ballistic(physics, velocity)
+            .and_then(|runs| {
+                runs.into_iter()
+                    .find_map(|(position, simulation)| (position == *controller).then_some(simulation))
+            })
+            .or_else(|| physics.release_simulation(offset, velocity, geometry.0, geometry.1, geometry.2));
+        let Some(simulation) = simulation else { return false };
+        driver.nested_geometry = Some(geometry);
+        driver.overscroll = simulation.may_overscroll();
+        driver.simulated = simulation.x(0.);
+        driver.simulation = simulation;
+        driver.started = Some(now);
+        driver.elapsed = 0.;
+        driver.expected_offset = offset;
+        driver.expected_revision = controller.revision();
+        true
+    }
+
     /// Pumps live ballistic tenures once per frame. Returns whether any
     /// driver remains (the runtime requests another frame while true and
     /// idles otherwise). Each driver integrates one decay step and
@@ -2273,6 +2318,10 @@ impl WidgetTree {
                 continue;
             }
             if !driver.activity.is_current() {
+                continue;
+            }
+            if driver.nested_geometry.is_some() && !self.refresh_nested_ballistic(&mut driver, now) {
+                driver.activity.finish();
                 continue;
             }
             if driver.controller.offset() != driver.expected_offset
@@ -2410,6 +2459,7 @@ impl WidgetTree {
             let activity = controller.start_owned_activity(ActivityOrigin::Drag);
             self.input.scroll_flings.push(ScrollFlingDriver {
                 _completion: None,
+                nested_geometry: None,
                 overscroll: simulation.may_overscroll(),
                 ignores_child_pointers: true,
                 simulation,
@@ -2479,6 +2529,7 @@ impl WidgetTree {
                 let activity = controller.start_owned_activity(ActivityOrigin::Animation);
                 self.input.scroll_flings.push(ScrollFlingDriver {
                     _completion: None,
+                    nested_geometry: None,
                     simulation,
                     overscroll: true,
                     // A programmatic jump begins this settle from idle.
@@ -2527,6 +2578,7 @@ impl WidgetTree {
         }
         self.input.scroll_flings.push(ScrollFlingDriver {
             _completion: completion,
+            nested_geometry: None,
             simulation: FlingSimulation::curved(
                 from,
                 request.target,

@@ -1240,6 +1240,9 @@ struct ScrollFlingDriver {
     /// Whether the simulation may carry the offset beyond the content
     /// (bouncing physics); clamping physics clamp every step.
     overscroll: bool,
+    /// Geometry captured by a coordinated ballistic; nested activities
+    /// rebuild their simulation at the current velocity when it changes.
+    nested_geometry: Option<(f32, f32, f32)>,
     /// Flutter BallisticScrollActivity inherits this from its predecessor;
     /// a driven animateTo always suppresses hits on viewport children.
     ignores_child_pointers: bool,
