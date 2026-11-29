@@ -11,11 +11,11 @@ use std::{
     collections::VecDeque,
     fmt,
     rc::{Rc, Weak},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use incular_animation::Curve;
-use incular_core::{ChangeNotifier, ChangeNotifierSubscription};
+use incular_core::{ChangeNotifier, ChangeNotifierSubscription, time::Instant};
 use incular_scroll::{MetricWriteError, ScrollController, ScrollPhysics};
 
 /// A notification emitted whenever a sheet extent changes.
