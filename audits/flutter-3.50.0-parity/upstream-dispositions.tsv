@@ -5796,4 +5796,7 @@ packages/flutter/test/widgets/nested_scroll_view_test.dart	1189	NestedScrollView
 packages/flutter/test/widgets/tracking_scroll_controller_test.dart	9	TrackingScrollController saves offset	paired-match	upstream-tracking-scroll-controller.md
 packages/flutter/test/widgets/tracking_scroll_controller_test.dart	60	TrackingScrollController saves offset	paired-match	upstream-tracking-scroll-controller.md
 packages/flutter/test/widgets/nested_scroll_view_test.dart	786	Three NestedScrollViews with one ScrollController	paired-match	upstream-tracking-scroll-controller.md
-packages/flutter/test/widgets/nested_scroll_view_test.dart	3565	$SliverOverlapAbsorberHandle dispatches creation in constructor	paired-match	upstream-nested-scroll-boundaries.md#handle-lifetime-diagnostics
+packages/flutter/test/widgets/nested_scroll_view_test.dart	3565	'$SliverOverlapAbsorberHandle dispatches creation in constructor'	paired-match	upstream-nested-scroll-boundaries.md#handle-lifetime-diagnostics
+packages/flutter/test/widgets/nested_scroll_view_test.dart	906	NestedScrollView and internal scrolling	scope-excluded	upstream-nested-scope-exclusions.md
+packages/flutter/test/widgets/nested_scroll_view_test.dart	2790	SliverAppBar.medium collapses in NestedScrollView	scope-excluded	upstream-nested-scope-exclusions.md
+packages/flutter/test/widgets/nested_scroll_view_test.dart	2875	SliverAppBar.large collapses in NestedScrollView	scope-excluded	upstream-nested-scope-exclusions.md

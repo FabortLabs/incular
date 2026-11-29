@@ -38,6 +38,7 @@ for r in tsv("upstream-dispositions.tsv"):
         "paired-mismatch",
         "reference-ran-incular-open",
         "reference-skipped",
+        "scope-excluded",
         "partial-match",
         "partial-mismatch",
     }, r
