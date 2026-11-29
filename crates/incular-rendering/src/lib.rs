@@ -20,7 +20,10 @@ pub use backdrop::{
     backdrop_matrix_sampling, backdrop_stage_is_active,
 };
 pub use color_space::{premultiplied_working_rgba, working_rgba};
-pub use composition_callbacks::CompositionCallbackSubscription;
+pub use composition_callbacks::{
+    CompositionCallbackAlreadyRemoved, CompositionCallbackSubscription,
+    FlutterCompositionCallbackRemover,
+};
 pub use compositor::{
     Annotation, AnnotationEntry, AnnotationSearchOptions, CompositorDiagnostics,
     FlattenedAnnotation, FlattenedPicture, FollowerLayer, LayerAnchor, LayerId, LayerImageScene,

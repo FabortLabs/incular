@@ -357,3 +357,69 @@ fn a_composition_callback_cannot_reenter_layer_mutation() {
     assert!(normal.shares_buffer(&tree.borrow_mut().flatten()));
     assert_eq!(count.get(), 2);
 }
+
+#[test]
+fn explicit_flutter_removal_reports_duplicate_only_while_the_layer_exists() {
+    use incular_rendering::CompositionCallbackAlreadyRemoved;
+
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let remover = tree.add_flutter_composition_callback(root, |_| {}).unwrap();
+    assert!(tree.subtree_has_composition_callbacks(root));
+    assert_eq!(remover.remove(), Ok(()));
+    assert!(!tree.subtree_has_composition_callbacks(root));
+    assert_eq!(remover.remove(), Err(CompositionCallbackAlreadyRemoved));
+
+    // Pruning weak registrations must keep the live layer's identity.
+    tree.set_root(root);
+    let _ = tree.flatten();
+    assert_eq!(remover.remove(), Err(CompositionCallbackAlreadyRemoved));
+
+    tree.remove(root);
+    assert_eq!(remover.remove(), Ok(()));
+}
+
+#[test]
+fn explicit_removal_after_disposal_is_a_no_op() {
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let remover = tree.add_flutter_composition_callback(root, |_| {}).unwrap();
+
+    tree.remove(root);
+    assert_eq!(remover.remove(), Ok(()));
+}
+
+#[test]
+fn discarding_a_flutter_remover_does_not_drop_the_registered_callback() {
+    let (mut tree, [_, _, _, leaf]) = layer_tree();
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let native = tree
+        .add_composition_callback(leaf, {
+            let calls = calls.clone();
+            move |_| calls.borrow_mut().push("native first")
+        })
+        .unwrap();
+    let remover = tree
+        .add_flutter_composition_callback(leaf, {
+            let calls = calls.clone();
+            move |_| calls.borrow_mut().push("flutter second")
+        })
+        .unwrap();
+    drop(remover);
+    let later_native = tree
+        .add_composition_callback(leaf, {
+            let calls = calls.clone();
+            move |_| calls.borrow_mut().push("native last")
+        })
+        .unwrap();
+
+    let _ = tree.flatten();
+    assert_eq!(
+        &*calls.borrow(),
+        &["native first", "flutter second", "native last"]
+    );
+    drop((native, later_native));
+    calls.borrow_mut().clear();
+    let _ = tree.flatten();
+    assert_eq!(&*calls.borrow(), &["flutter second"]);
+}

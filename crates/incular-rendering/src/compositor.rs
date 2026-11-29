@@ -1,4 +1,6 @@
-use crate::composition_callbacks::{CompositionCallbackSubscription, CompositionObservers};
+use crate::composition_callbacks::{
+    CompositionCallbackSubscription, CompositionObservers, FlutterCompositionCallbackRemover,
+};
 use crate::display_list::{
     BackdropKey, ClipCoverage, ClipIsolation, DisplayList, ImageSampling, PaintCommand,
     SurfacePartitionId,
@@ -761,6 +763,20 @@ impl LayerTree {
         self.layers
             .contains(layer.0)
             .then(|| self.composition_observers.add(layer, callback))
+    }
+
+    /// Observes composition with Flutter's explicitly removed lifetime.
+    /// Unlike the RAII subscription, dropping the remover leaves the
+    /// callback registered for the lifetime of the layer.
+    #[must_use]
+    pub fn add_flutter_composition_callback(
+        &mut self,
+        layer: LayerId,
+        callback: impl Fn(LayerId) + 'static,
+    ) -> Option<FlutterCompositionCallbackRemover> {
+        self.layers
+            .contains(layer.0)
+            .then(|| self.composition_observers.add_flutter(layer, callback))
     }
 
     /// Whether a layer or any live descendant has an active observer.

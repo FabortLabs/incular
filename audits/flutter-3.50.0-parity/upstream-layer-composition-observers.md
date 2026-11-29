@@ -25,10 +25,10 @@ keep a branch observed until both are removed; and cancellation after
 destroying the layer is safe. All 20 focused native observer and topology
 regressions passed.
 
-Double cancellation is a deliberate difference: the Rust subscription
-treats it as idempotent so explicit cancellation and scope drop compose
-safely. Flutter's second cancellation asserts and receives no credit.
-The native detachment fixture exercises the explicit root lifecycle,
+The native RAII subscription still treats double cancellation as
+idempotent so explicit cancellation and scope drop compose safely.
+A separate explicit-remover API covers Flutter's assertion contract
+below. The native detachment fixture exercises the explicit root lifecycle,
 not a window-system presentation event.
 
 The mutation assertion at :898 now pairs on the read-only callback
@@ -55,3 +55,15 @@ subscription. The initial native regressions failed before this fix.
 All 44 focused native observer, topology, layer reuse and shader cases
 passed. These are additional authored scenarios, not new paired credit
 against the upstream manifest.
+
+## Explicit Flutter removal
+
+The pinned :978 and :986 cases and the observer-count neighbor passed.
+An explicit remover now tracks the same lifetime as its retained parent
+layer: its first call removes the callback, a second call against the
+live layer returns a typed error, and a call after disposal succeeds.
+This distinction survives weak registration pruning. Dropping a Flutter
+remover alone keeps the callback registered. The native RAII API is
+unchanged; both registrations observe scenes in their original order.
+The two existing disposal and count dispositions do not add credit.
+All seventeen focused observer and eleven topology cases passed.
