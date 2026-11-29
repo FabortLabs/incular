@@ -200,3 +200,23 @@ constraint-independent builders to mount. A cold builder that needs
 actual constraints still waits, and the normal Visibility/Offstage
 measurement behavior is unchanged. All eleven controller, six
 navigation-focus and one route-paint checks passed.
+
+### Replacing a controller while the route stays covered
+
+The separate authored Flutter and native controls combine the
+controller-swap and covered-route behaviors. Controller A queues page 1
+before layout while B has a different initial page (2). A detaches and
+B attaches while the route is still covered. B's page remains unset
+until dimensions exist, and the first visible frame paints page 1.
+An explicit page 2 request from B before reveal replaces that pending
+target. A warm control also swaps while covered and keeps the previous
+measured page and dimensions before reveal.
+
+The cold native control originally landed on B's default page 2.
+The retained viewport now carries the startup page when attaching
+a replacement, or publishes the earlier measured geometry if the
+fraction is unchanged, without measuring the covered route. Visible
+controller replacement and attachment conflicts keep their existing
+paths. Three authored Flutter cases, twelve native controller cases
+and six nearby navigation-focus tests passed. No original registration
+credit is added for these combinations.

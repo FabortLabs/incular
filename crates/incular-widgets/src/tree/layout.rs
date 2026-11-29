@@ -392,13 +392,12 @@ impl WidgetTree {
                 if let Some(constraints) = constraints {
                     self.materialize_layout_builder(id, constraints)?;
                 }
-            } else if node.constraints.is_none()
-                && let RenderKind::SliverViewport { config } = kind
-                && config.physics.page_geometry_fraction().is_some()
+            } else if let RenderKind::SliverViewport { config } = kind
+                && let Some(fraction) = config.physics.page_geometry_fraction()
                 && let Some(element) = element
             {
                 let controller = config.controller.clone();
-                self.claim_scroll_viewport(element, &controller, Some(true))?;
+                self.claim_covered_page_viewport(element, &controller, fraction)?;
             }
             if let Some(node) = self.renders.get(id.0) {
                 pending.extend(node.children.iter().rev().copied());

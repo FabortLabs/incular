@@ -1,7 +1,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use crate::{
-    controller::ScrollController,
+    controller::{InitialOffset, ScrollController},
     physics::{ExtentPublication, ScrollPhysics},
 };
 
@@ -231,6 +231,53 @@ impl MetricAttachment {
         };
         self.controller.finish_extent_publication(publication);
         Ok(())
+    }
+
+    /// Continues a retained PageView position while its route skips layout.
+    /// A cold position carries a startup page without exposing dimensions.
+    /// A measured position can keep its dimensions when the fraction matches.
+    #[doc(hidden)]
+    pub fn inherit_covered_page(&self, previous: &ScrollController, fraction: f32) {
+        if self.controller.attachment_id() != Some(self.id) {
+            return;
+        }
+        let measured_page = previous.page_for_handoff();
+        let (startup, measured) = {
+            let state = previous.state.borrow();
+            let startup = match state.pending_initial_offset {
+                Some(InitialOffset::Page { page, .. }) => Some(page),
+                _ => state.cached_zero_page.or(measured_page),
+            };
+            let measured = measured_page.and_then(|page| {
+                let live = state.metric_attachment?;
+                let physics = state.last_physics?;
+                if !live.viewport_published
+                    || live.pending_page_dimensions
+                    || physics.page_geometry_fraction() != Some(fraction)
+                {
+                    return None;
+                }
+                Some(ViewportMetricsUpdate {
+                    content: state.content_extent,
+                    leading: (-state.min_offset).max(0.),
+                    viewport: state.viewport_extent,
+                    physics,
+                    context: state.notification_context,
+                    fixed_item_extent: None,
+                    position_handoff: Some(ViewportPositionHandoff::Page(page)),
+                })
+            });
+            (startup, measured)
+        };
+        if let Some(measured) = measured {
+            // The new controller already owns this lease. No layout is
+            // performed; publish the position's previous valid geometry.
+            if self.update_extents(measured).is_ok() {
+                self.finish_initial_page_layout();
+            }
+        } else if let Some(page) = startup {
+            self.controller.defer_page(page, fraction);
+        }
     }
 
     /// Notifies the controller only after the widget tree owns this lease.

@@ -2949,29 +2949,7 @@ impl WidgetTree {
                     return Err(self.attachment_conflict(conflict, element));
                 }
             };
-            // Viewport-tenure policy: an open activity belongs to the
-            // viewport driving the controller. The new ownership commits
-            // first (map swap, no borrow held across what follows), then
-            // the replaced-away tenure detaches — release plus `End` —
-            // instead of stranding its flag. A stranded flag would brick
-            // the handle's next tenure (a remount's fresh `begin` would
-            // fail); the incoming tenure instead starts clean and heals
-            // from the next input sample. Reentrant `End` listeners can
-            // attach and begin fresh: nothing after the detach can cancel
-            // what they start. The replaced-away handle stays free across
-            // trees, with its metrics intact for whoever drives it next.
-            let previous = self.scroll_attachments.insert(element, vec![replacement]);
-            let storage = self.scroll_storage.remove(&element);
-            if let Some(previous) = previous {
-                for detached in previous {
-                    detached.detach();
-                }
-            }
-            drop(storage);
-            if page_position.is_none() {
-                self.bind_scroll_storage(element, controller, true);
-            }
-            self.announce_viewport_attachments(element);
+            self.install_replacement_viewport_lease(element, replacement, page_position.is_none());
             return Ok(());
         }
         // Fresh attach: this element held no lease.
@@ -2986,6 +2964,57 @@ impl WidgetTree {
             }
             Err(conflict) => Err(self.attachment_conflict(conflict, element)),
         }
+    }
+
+    /// Attaches a built PageView under an opaque, unmeasured route. A
+    /// controller change still transfers authority while the route stays
+    /// covered, before callers can send a new page command.
+    pub(super) fn claim_covered_page_viewport(
+        &mut self,
+        element: ElementId,
+        controller: &ScrollController,
+        fraction: f32,
+    ) -> Result<(), TreeError> {
+        let previous = self
+            .scroll_attachments
+            .get(&element)
+            .and_then(|leases| leases.first())
+            .map(|lease| lease.controller().clone());
+        let Some(previous) = previous else {
+            return self.claim_scroll_viewport(element, controller, Some(true));
+        };
+        if previous == *controller {
+            return Ok(());
+        }
+        let replacement = controller
+            .try_attach_position(MetricOwner::of_tree(self.tree_id), Some(true))
+            .map_err(|conflict| self.attachment_conflict(conflict, element))?;
+        replacement.inherit_covered_page(&previous, fraction);
+        self.install_replacement_viewport_lease(element, replacement, false);
+        Ok(())
+    }
+
+    fn install_replacement_viewport_lease(
+        &mut self,
+        element: ElementId,
+        replacement: MetricAttachment,
+        bind_storage: bool,
+    ) {
+        // Commit new ownership before notifying old listeners. A failed
+        // claim never enters this function and leaves the old lease intact.
+        let controller = bind_storage.then(|| replacement.controller().clone());
+        let previous = self.scroll_attachments.insert(element, vec![replacement]);
+        let storage = self.scroll_storage.remove(&element);
+        if let Some(previous) = previous {
+            for detached in previous {
+                detached.detach();
+            }
+        }
+        drop(storage);
+        if let Some(controller) = controller {
+            self.bind_scroll_storage(element, &controller, true);
+        }
+        self.announce_viewport_attachments(element);
     }
 
     fn refresh_reparented_scroll_storage(&mut self, element: ElementId, render: RenderObjectId) {
