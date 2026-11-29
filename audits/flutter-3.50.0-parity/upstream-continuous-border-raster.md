@@ -45,3 +45,18 @@ The seven original registrations ran on Flutter, but their Gold
 comparisons were disabled on this host. They remain partial; the
 separate reference capture and the wgpu raster checks do not add
 paired registration credit.
+
+## Original local goldens
+
+The seven byte-identical original Dart tests were replayed with local
+golden generation in an isolated pinned Flutter package. Their PNGs
+match the checked-in alpha archive exactly at all 3,360,000 samples,
+and all fully opaque RGB samples match the specified colors. The
+Vulkan/wgpu readback passed with the same geometry, stroke/seam and
+antialiasing requirements above. The seven registrations are now
+paired. No hosted Gold comparison was used.
+
+Run `bash audits/flutter-3.50.0-parity/replay-original-shape-border-goldens-linux.sh`
+with an offline Flutter pub cache and Python Pillow to reproduce the
+PNG and archive comparison. The default mode verifies the fixtures
+without modifying them.
