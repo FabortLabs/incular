@@ -164,3 +164,19 @@ also selects each policy on a real paragraph and compares dry size
 and baseline with actual layout. The selector never invents a
 baseline for a child that lacks one. All 24 focused native tests
 passed, including seven zero-area runtime cases.
+
+The two pinned Baseline font controls (`widgets/baseline_test.dart:14,26`)
+also pair. The test loads Ahem and the actual FlutterTest face embedded in
+the pinned engine. The plain X measures 100×100; a 175-pixel alphabetic
+Baseline with the FlutterTest face keeps the X at 100×100, measures
+100×200, and places the child at y=100 in the Baseline's coordinates.
+Both layouts use inherited text style, not a manually substituted size.
+
+## Center in an unbounded or zero-area view
+
+Both pinned `widgets/center_test.dart:9,18` originals passed. A native
+childless Center mounts in a real ListView, fills the 800-pixel cross
+axis, and has zero extent on the list's unbounded main axis. A Center
+with a Placeholder also follows an actual 0×0 physical view metric:
+both boxes lay out at zero size. Eight focused baseline tests and nine
+zero-area/runtime tests passed.

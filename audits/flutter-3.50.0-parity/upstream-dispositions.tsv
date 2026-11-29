@@ -5510,3 +5510,7 @@ packages/flutter/test/rendering/paragraph_intrinsics_test.dart	9	list body and p
 packages/flutter/test/rendering/paragraph_intrinsics_test.dart	63	textScaler affects intrinsics	paired-match	upstream-paragraph-intrinsic-queries.md
 packages/flutter/test/rendering/paragraph_intrinsics_test.dart	75	maxLines affects intrinsics	paired-match	upstream-paragraph-intrinsic-queries.md
 packages/flutter/test/rendering/paragraph_intrinsics_test.dart	87	strutStyle affects intrinsics	paired-match	upstream-paragraph-intrinsic-queries.md
+packages/flutter/test/widgets/baseline_test.dart	14	Baseline - control test	paired-match	upstream-flex-retained-placement.md#baseline-in-a-zero-area-view
+packages/flutter/test/widgets/baseline_test.dart	26	Baseline - position test	paired-match	upstream-flex-retained-placement.md#baseline-in-a-zero-area-view
+packages/flutter/test/widgets/center_test.dart	9	Can be placed in an infinite box	paired-match	upstream-flex-retained-placement.md#center-in-an-unbounded-or-zero-area-view
+packages/flutter/test/widgets/center_test.dart	18	Center does not crash at zero area	paired-match	upstream-flex-retained-placement.md#center-in-an-unbounded-or-zero-area-view

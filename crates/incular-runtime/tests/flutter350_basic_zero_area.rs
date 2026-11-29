@@ -118,3 +118,48 @@ fn baseline_driven_by_physical_view_metrics_survives_zero_area() {
         assert_eq!(tree.element_bounds(element).unwrap().size, expected);
     }
 }
+
+#[test]
+fn childless_center_can_mount_inside_a_list_with_an_unbounded_main_axis() {
+    use incular_widgets::ListView;
+
+    let key = Key::Value(409);
+    let child = Widget::from(Center::empty()).with_key(key.clone());
+    let scene = Directionality::new(TextDirection::Ltr, ListView::new([child]));
+    let mut runtime = Runtime::new(scene.into()).unwrap();
+    let bounds = Constraints::tight(Size::new(800., 600.));
+    runtime.run_frame(bounds).unwrap();
+    let tree = runtime.tree();
+    let element = tree.element_with_key(&key).unwrap();
+    // The list constrains the cross axis but its child may shrink-wrap
+    // the unbounded main axis to zero.
+    assert_eq!(
+        tree.element_bounds(element).unwrap().size,
+        Size::new(800., 0.)
+    );
+}
+
+#[test]
+fn center_with_a_placeholder_accepts_zero_physical_view_size() {
+    let key = Key::Value(418);
+    let element = Widget::from(Center::new(Placeholder::new())).with_key(key.clone());
+    let mut runtime =
+        Runtime::new(Directionality::new(TextDirection::Ltr, element).into()).unwrap();
+    runtime.handle_platform_event(PlatformEvent::Metrics(WindowMetrics::new(
+        PhysicalSize::new(0, 0),
+        1.,
+    )));
+    assert_eq!(runtime.environment().viewport, Size::ZERO);
+    runtime
+        .run_frame(Constraints::tight(runtime.environment().viewport))
+        .unwrap();
+    let tree = runtime.tree();
+    let center = tree.element_with_key(&key).unwrap();
+    assert_eq!(tree.element_bounds(center).unwrap().size, Size::ZERO);
+    assert_eq!(
+        tree.element_bounds(tree.children(center).unwrap()[0])
+            .unwrap()
+            .size,
+        Size::ZERO
+    );
+}
