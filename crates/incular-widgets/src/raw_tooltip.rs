@@ -1598,6 +1598,7 @@ impl RawTooltip {
         let hover_controller = controller.clone();
         let exit_controller = controller.clone();
         anchor = MouseRegion::new(anchor)
+            .tooltip_exclusive()
             .on_enter(move |event| {
                 let _ = hover_controller.mouse_enter_at(event.device, event.time);
             })
@@ -1699,6 +1700,7 @@ impl RawTooltip {
         let popup_hover_controller = controller.clone();
         let popup_exit_controller = controller.clone();
         popup = MouseRegion::new(popup)
+            .tooltip_exclusive()
             .on_enter(move |event| {
                 let _ = popup_hover_controller.mouse_enter_at(event.device, event.time);
             })

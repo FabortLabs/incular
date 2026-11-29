@@ -530,6 +530,9 @@ a version and date when publishing.
 
 ### Fixed
 
+- Nested `RawTooltip` anchors show only the innermost tooltip for a mouse
+  without suppressing ordinary mouse-region callbacks.
+
 - `RawTooltip` keeps its popup visible until the last hovering mouse
   leaves. A second mouse entering while the popup is hidden restarts the
   hover wait instead of letting the first mouse's timer fire early.

@@ -5177,3 +5177,10 @@ packages/flutter/test/widgets/overlay_portal_test.dart	3476	OverlayPortal does n
 packages/flutter/test/widgets/overlay_portal_test.dart	581	Throws when the same controller is attached to multiple OverlayPortal	paired-match	upstream-overlay-portal-controller.md
 packages/flutter/test/widgets/overlay_portal_test.dart	1899	Reactivation maintains portal state	paired-match	upstream-overlay-portal-controller.md
 packages/flutter/test/widgets/overlay_portal_test.dart	1955	attachTarget is restored after reparenting	partial-match	upstream-overlay-portal-controller.md
+packages/flutter/test/widgets/raw_tooltip_test.dart	1046	Tooltip text is also hoverable	paired-match	upstream-raw-tooltip-hover.md#nested-targets-and-popup-edge-hover
+packages/flutter/test/widgets/raw_tooltip_test.dart	1110	Tooltip should not show more than one tooltip when hovered	paired-match	upstream-raw-tooltip-hover.md#nested-targets-and-popup-edge-hover
+packages/flutter/test/widgets/raw_tooltip_test.dart	1823	Tooltip onTriggered is not called when Tooltip is hovered	paired-match	upstream-raw-tooltip-hover.md#nested-targets-and-popup-edge-hover
+packages/flutter/test/widgets/raw_tooltip_test.dart	1866	dismissAllToolTips dismisses hovered tooltips	paired-match	upstream-raw-tooltip-hover.md#nested-targets-and-popup-edge-hover
+packages/flutter/test/widgets/raw_tooltip_test.dart	2023	Hovered tooltips hide after stopping the hover	paired-match	upstream-raw-tooltip-hover.md#nested-targets-and-popup-edge-hover
+packages/flutter/test/widgets/raw_tooltip_test.dart	2070	Hovered tooltips hide after stopping the hover and dismissDelay expires	paired-match	upstream-raw-tooltip-hover.md#nested-targets-and-popup-edge-hover
+packages/flutter/test/widgets/raw_tooltip_test.dart	2228	Tooltip does not block other mouse regions	paired-match	upstream-raw-tooltip-hover.md#nested-targets-and-popup-edge-hover

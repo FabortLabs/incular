@@ -797,6 +797,7 @@ impl WidgetTree {
                 cursor,
                 opaque,
                 behavior,
+                ..
             } => Some((callbacks.clone(), *cursor, *opaque, *behavior)),
             _ => None,
         }

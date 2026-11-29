@@ -33,3 +33,25 @@ the repair they cover the same deadlines and actual popup mounting,
 including the Incular immediate builder as a control. All eight native
 handoff cases passed. The authored scenarios do not inflate the upstream
 registration count.
+
+## Nested targets and popup-edge hover
+
+A mounted regression reproduced two nested tooltips staying open when
+one pointer crossed into the inner target. Tooltip mouse annotations now
+prefer the actual innermost hit without changing opaque hit blocking or
+discarding ordinary mouse regions. The nested fixture also exercises
+return to the outer target, final exit, and direct entry into both
+anchor bounds. The popup is shifted away from the anchors in that
+fixture so the test measures their annotation order rather than a
+separate hit on the bubble.
+
+The original :1046 popup-top-left hit was checked independently with
+a popup whose leading edge is outside its anchor: the popup alone keeps
+the tooltip alive for another day, then the final exit settles the
+dismissal. Other mounted checks verify no trigger callback on hover,
+stationary dismissal through dismiss-all, default and explicit
+dismissal deadlines, and delivery to a surrounding ordinary MouseRegion.
+
+All seven originals ran in pinned Flutter (:1046, :1110, :1823,
+:1866, :2023, :2070, :2228). All 21 focused runtime tests passed for
+nested input, prior hover handoff, and position/delegate behavior.

@@ -142,6 +142,7 @@ pub enum RawInputKind {
         cursor: MouseCursor,
         opaque: bool,
         behavior: Option<HitTestBehavior>,
+        tooltip_exclusive: bool,
     },
     TapRegion {
         callbacks: TapRegionCallbacks,
@@ -202,6 +203,16 @@ impl RawInputKind {
                 HitTestBehavior::DeferToChild
             }
         }
+    }
+
+    pub(crate) const fn is_tooltip_region(&self) -> bool {
+        matches!(
+            self,
+            Self::MouseRegion {
+                tooltip_exclusive: true,
+                ..
+            }
+        )
     }
 
     /// The `opaque` flag of a [`MouseRegion`], which decides whether it
@@ -347,17 +358,20 @@ impl PartialEq for RawInputKind {
                     cursor: left_cursor,
                     opaque: left_opaque,
                     behavior: left_behavior,
+                    tooltip_exclusive: left_tooltip,
                 },
                 Self::MouseRegion {
                     callbacks: right,
                     cursor: right_cursor,
                     opaque: right_opaque,
                     behavior: right_behavior,
+                    tooltip_exclusive: right_tooltip,
                 },
             ) => {
                 left_cursor == right_cursor
                     && left_opaque == right_opaque
                     && left_behavior == right_behavior
+                    && left_tooltip == right_tooltip
                     && mouse_callbacks_eq(left, right)
             }
             (
@@ -836,6 +850,7 @@ pub struct MouseRegion {
     cursor: MouseCursor,
     opaque: bool,
     behavior: Option<HitTestBehavior>,
+    tooltip_exclusive: bool,
     child: Option<Widget>,
 }
 
@@ -846,6 +861,7 @@ impl Default for MouseRegion {
             cursor: MouseCursor::default(),
             opaque: true,
             behavior: None,
+            tooltip_exclusive: false,
             child: None,
         }
     }
@@ -908,6 +924,12 @@ impl MouseRegion {
     }
 
     #[must_use]
+    pub(crate) fn tooltip_exclusive(mut self) -> Self {
+        self.tooltip_exclusive = true;
+        self
+    }
+
+    #[must_use]
     pub fn callbacks(mut self, callbacks: MouseRegionCallbacks) -> Self {
         self.callbacks = callbacks;
         self
@@ -922,6 +944,7 @@ impl From<MouseRegion> for Widget {
                 cursor: value.cursor,
                 opaque: value.opaque,
                 behavior: value.behavior,
+                tooltip_exclusive: value.tooltip_exclusive,
             }),
             child: value.child,
         })

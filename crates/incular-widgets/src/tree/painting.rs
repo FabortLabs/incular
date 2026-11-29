@@ -280,6 +280,9 @@ pub(super) struct RawHitResult {
     elements: Vec<ElementId>,
     pointer_spans: Vec<SpanPointerHit>,
     coincident_gestures: Vec<ElementId>,
+    /// A descendant already claimed exclusive tooltip hover. Other mouse
+    /// annotations are unaffected.
+    has_tooltip_annotation: bool,
     subtree_hit: bool,
     /// A render target accepted the hit, not just a layout box containing
     /// the point or a translucent annotation adding itself to the path.
@@ -920,7 +923,11 @@ impl WidgetTree {
             };
             let include = kind.is_enabled() && (behavior != DeferToChild || annotation_child_hit);
             if include {
-                result.elements.push(element);
+                let tooltip = kind.is_tooltip_region();
+                if !tooltip || !result.has_tooltip_annotation {
+                    result.elements.push(element);
+                    result.has_tooltip_annotation |= tooltip;
+                }
                 let hit_target = annotation_child_hit || behavior == Opaque;
                 result.content_hit |= behavior != DeferToChild;
                 result.blocks_siblings = match kind.mouse_region_opaque() {
@@ -1017,6 +1024,7 @@ impl WidgetTree {
             }
             result.content_hit |= child_result.content_hit;
             result.accepts_hit |= child_result.accepts_hit;
+            result.has_tooltip_annotation |= child_result.has_tooltip_annotation;
             let before = result.elements.len();
             result.pointer_spans.extend(child_result.pointer_spans.into_iter().map(|mut span| {
                 span.raw_before += before;
