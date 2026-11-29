@@ -666,6 +666,8 @@ pub struct LayerTree {
     /// cache during culling or a fade to zero, but retire it when the group
     /// becomes empty, is removed, or switches to direct painting at one.
     opacity_sources: std::collections::HashSet<LayerId>,
+    #[cfg(debug_assertions)]
+    debug_disable_opacity_layers: bool,
     recording_layer_image: bool,
     /// Live layers carrying a surface partition; clearing them is free
     /// while there are none.
@@ -728,6 +730,8 @@ impl LayerTree {
             duplicate_leader_link: false,
             scene_dirty: true,
             opacity_sources: std::collections::HashSet::new(),
+            #[cfg(debug_assertions)]
+            debug_disable_opacity_layers: false,
             recording_layer_image: false,
             partitioned: Vec::new(),
             flattened_partitions: Vec::new(),
@@ -742,6 +746,33 @@ impl LayerTree {
             recent_pictures: [None; 4],
         }
     }
+    /// Whether diagnostic scene publication bypasses fractional opacity.
+    /// Release builds always return false.
+    #[must_use]
+    pub fn debug_disable_opacity_layers(&self) -> bool {
+        #[cfg(debug_assertions)]
+        return self.debug_disable_opacity_layers;
+        #[cfg(not(debug_assertions))]
+        false
+    }
+
+    /// Bypasses translucent opacity groups when publishing a debug scene,
+    /// preserving child placement, clips and completely hidden widgets.
+    /// Returns whether publication changed; release builds have no override.
+    pub fn set_debug_disable_opacity_layers(&mut self, disabled: bool) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            if self.debug_disable_opacity_layers != disabled {
+                self.debug_disable_opacity_layers = disabled;
+                self.scene_dirty = true;
+                return true;
+            }
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = disabled;
+        false
+    }
+
     #[must_use]
     pub fn diagnostics(&self) -> CompositorDiagnostics {
         self.diagnostics
@@ -2340,10 +2371,11 @@ impl LayerTree {
         }
         let mut out = std::mem::take(&mut self.flatten_scratch);
         out.clear();
+        let bypass_opacity = self.debug_disable_opacity_layers();
         let mut retired = self
             .opacity_sources
             .extract_if(|id| {
-                self.layers.get(id.0).is_none_or(|layer| {
+                bypass_opacity || self.layers.get(id.0).is_none_or(|layer| {
                     !matches!(layer.kind, LayerKind::Opacity { alpha } if alpha < 1.)
                         || !layer
                             .children
@@ -2825,6 +2857,12 @@ impl LayerTree {
             }
             LayerKind::Opacity { alpha } => {
                 let invisible = opacity_is_transparent(alpha);
+                if !invisible && self.debug_disable_opacity_layers() {
+                    self.visit_children(id, false, |tree, child| {
+                        tree.flatten_layer(child, world_transform, clip, out);
+                    });
+                    return;
+                }
                 if !self.recording_layer_image && !invisible && alpha < 1. {
                     self.opacity_sources.insert(id);
                 }
@@ -3404,7 +3442,16 @@ impl LayerTree {
             if let Some(child_layer) = self.layers.get(child.0)
                 && let LayerKind::Opacity { alpha } = &child_layer.kind
             {
-                value = value.rotate_left(11) ^ u64::from(alpha.to_bits());
+                // An enclosing effect must not reuse its old source after
+                // the diagnostic switch changes the child's blend.
+                let displayed_alpha = if self.debug_disable_opacity_layers()
+                    && !opacity_is_transparent(*alpha)
+                {
+                    1.0
+                } else {
+                    *alpha
+                };
+                value = value.rotate_left(11) ^ u64::from(displayed_alpha.to_bits());
             }
             if let Some(child_layer) = self.layers.get(child.0) {
                 match &child_layer.kind {

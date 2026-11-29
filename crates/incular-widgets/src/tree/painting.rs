@@ -437,6 +437,12 @@ impl WidgetTree {
         false
     }
 
+    /// Changes the debug scene's fractional opacity bypass without
+    /// rebuilding, laying out, or repainting retained children.
+    pub fn set_debug_disable_opacity_layers(&mut self, disabled: bool) -> bool {
+        self.compositor.set_debug_disable_opacity_layers(disabled)
+    }
+
     /// Toggles paint diagnostics for active explicit clip shapes. The
     /// diagnostic outlines don't change hit testing or release rendering.
     pub fn set_debug_paint_clip_shapes(&mut self, enabled: bool) -> bool {

@@ -239,3 +239,44 @@ fn retained_opacity_rasterizes_only_live_sources_and_bypasses_full_alpha_isolati
     assert_eq!(pixel(&pixels, 2, 2), [0, 0, 0, 0]);
     assert_eq!(pixel(&pixels, 10, 2), [0, 0, 0, 200]);
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn debug_opacity_bypass_preserves_exact_coverage_and_translated_pixels() {
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for opacity readback: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let origin = tree.create_transform(Transform::translation(Offset::new(140., 40.)));
+    let opacity = tree.create_opacity(128. / 255.);
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(100., 100.));
+    let mut red = DisplayList::new();
+    red.push(PaintCommand::Rect {
+        rect: bounds,
+        color: Color::rgba(255, 0, 0, 255),
+    });
+    let red = tree.create_picture(red, bounds);
+    tree.set_children(opacity, vec![red]);
+    tree.set_children(origin, vec![opacity]);
+    tree.set_children(root, vec![origin]);
+    tree.set_root(root);
+
+    let viewport = Rect::from_origin_size(Offset::ZERO, Size::new(400., 300.));
+    for (disabled, expected_alpha) in [(false, 128), (true, 255), (false, 128)] {
+        tree.set_debug_disable_opacity_layers(disabled);
+        let scene = tree.record_offset_layer_for_image(root, viewport, 1.).unwrap();
+        let image = renderer.capture_layer_image(&scene).unwrap();
+        for (x, y) in [(140, 40), (180, 80), (239, 139)] {
+            assert_eq!(pixel(&image, x, y), [255, 0, 0, expected_alpha]);
+        }
+        for (x, y) in [(139, 40), (140, 39), (240, 139), (239, 140)] {
+            assert_eq!(pixel(&image, x, y), [0; 4]);
+        }
+    }
+}

@@ -5877,3 +5877,4 @@ packages/flutter/test/widgets/flex_test.dart	333	Overconstrained Flex with MainA
 packages/flutter/test/widgets/flex_test.dart	357	Overconstrained Flex with MainAxisAlignment.spaceBetween and spacing	paired-match	upstream-flex-retained-placement.md#overconstraint-detection-with-all-six-alignments
 packages/flutter/test/widgets/flex_test.dart	155	Error information is printed correctly	paired-match	upstream-flex-retained-placement.md#const-empty-constructors-and-unbounded-layout-guidance
 packages/flutter/test/widgets/flex_test.dart	190	Flex/Column/Row can be const-constructed	paired-match	upstream-flex-retained-placement.md#const-empty-constructors-and-unbounded-layout-guidance
+packages/flutter/test/widgets/opacity_test.dart	189	Child shows up in the right spot when opacity is disabled	paired-match	upstream-debug-opacity-placement.md

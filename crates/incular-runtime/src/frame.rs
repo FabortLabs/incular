@@ -933,6 +933,18 @@ impl Runtime {
         self.frame_requested |= self.tree.set_debug_paint_clip_shapes(enabled);
     }
 
+    /// Whether the debug compositor is bypassing translucent opacity.
+    #[must_use]
+    pub fn debug_disable_opacity_layers(&self) -> bool {
+        self.tree.compositor_layers().debug_disable_opacity_layers()
+    }
+
+    /// Bypasses translucent opacity layers on the next debug frame while
+    /// preserving their position. Release builds leave the scene unchanged.
+    pub fn set_debug_disable_opacity_layers(&mut self, disabled: bool) {
+        self.frame_requested |= self.tree.set_debug_disable_opacity_layers(disabled);
+    }
+
     /// Highlights inefficiently decoded images on the next debug frame.
     pub fn set_debug_invert_oversized_images(
         &mut self,
