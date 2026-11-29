@@ -454,6 +454,7 @@ pub struct Runtime {
     #[cfg(not(target_arch = "wasm32"))]
     file_image_worker: incular_image::FileImageWorker,
     semantics_activation: Option<Rc<crate::semantics_activation::SemanticsActivation>>,
+    semantic_owners_retired: u64,
     pub(crate) environment: Rc<RefCell<RuntimeEnvironment>>,
     lifecycle: ApplicationLifecycle,
     frame_availability: incular_animation::scheduler::FrameAvailability,
@@ -759,6 +760,7 @@ impl Runtime {
             text_history_keeps_composing_edits: TargetPlatform::current() == TargetPlatform::Android,
             frame_requested: true,
             semantics_activation: None,
+            semantic_owners_retired: 0,
             warm_up_frame: None,
             scheduler,
             #[cfg(not(target_arch = "wasm32"))]
@@ -849,10 +851,18 @@ impl Runtime {
     /// this window's retained accessibility tree.
     #[must_use]
     pub fn semantics_enabled(&self) -> bool {
-        self.semantics_activation.as_ref().map_or_else(
-            || self.tree.semantics_enabled(),
-            |state| state.enabled(),
-        )
+        self.semantics_activation
+            .as_ref()
+            .map_or_else(|| self.tree.semantics_enabled(), |state| state.enabled())
+    }
+
+    /// The active window's semantics owner, or `None` with no platform or
+    /// application demand. Acquisition and retirement are visible immediately;
+    /// layout and projection populate the owner's nodes on the next frame.
+    #[must_use]
+    pub fn semantics_owner(&mut self) -> Option<&incular_semantics::SemanticsTree> {
+        self.sync_semantics_activation();
+        self.semantics_enabled().then(|| self.tree.semantics())
     }
 
     /// Retains accessibility semantics independently of native screen-reader demand.
@@ -974,9 +984,18 @@ impl Runtime {
     }
 
     pub(crate) fn sync_semantics_activation(&mut self) {
-        if let Some(state) = self.semantics_activation.as_ref() {
-            self.apply_semantics_enabled(state.enabled());
+        let Some(state) = self.semantics_activation.as_ref() else {
+            return;
+        };
+        let enabled = state.enabled();
+        let retired = state.retired_owners();
+        if self.semantic_owners_retired != retired {
+            // A last-handle drop and a new acquisition can happen in the
+            // same UI turn. Never reuse the retired owner's published IDs.
+            self.semantic_owners_retired = retired;
+            self.apply_semantics_enabled(false);
         }
+        self.apply_semantics_enabled(enabled);
     }
 
     fn apply_semantics_enabled(&mut self, enabled: bool) {
@@ -1731,6 +1750,10 @@ impl Runtime {
         node: SemanticNodeId,
         action: SemanticAction,
     ) -> bool {
+        self.sync_semantics_activation();
+        if !self.semantics_enabled() {
+            return false;
+        }
         if let Some(gesture) = self.tree.semantic_paragraph_gesture(node, action.kind()) {
             if let Some(bounds) = self.tree.semantics().node(node).map(|node| node.bounds) {
                 let _ = self.tree.notify_tap_regions_of_semantic_action(bounds, self.input_now());

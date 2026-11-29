@@ -545,3 +545,55 @@ fn semantics_handle_synchronously_toggles_the_bound_native_tree() {
         .unwrap();
     assert!(runtime.tree().semantics().root().is_none());
 }
+
+#[test]
+fn releasing_the_last_semantics_handle_invalidates_actions_before_another_frame() {
+    let taps = Rc::new(Cell::new(0));
+    let button = Semantics::new(SizedBox::square(24.))
+        .label("button with a live owner")
+        .button(true)
+        .on_tap({
+            let taps = taps.clone();
+            move || taps.set(taps.get() + 1)
+        });
+    let mut runtime = Runtime::new(scene(button)).unwrap();
+    let bounds = Constraints::tight(Size::new(200., 100.));
+    runtime.set_platform_semantics_enabled(false);
+    runtime.run_frame(bounds).unwrap();
+    assert!(!runtime.semantics_enabled());
+
+    assert!(runtime.semantics_owner().is_none());
+
+    let handle = runtime.ensure_semantics();
+    assert!(runtime.semantics_enabled());
+    assert!(runtime.semantics_owner().is_some());
+    runtime.run_frame(bounds).unwrap();
+    let previous = semantic_id(&runtime, "button with a live owner");
+    assert!(runtime.dispatch_semantic_action(previous, SemanticAction::Activate));
+    assert_eq!(taps.get(), 1);
+
+    drop(handle);
+    assert!(!runtime.semantics_enabled());
+    // A host can receive an action for the last announced node before any
+    // scheduled disposal frame. The already-released owner must reject it.
+    assert!(!runtime.dispatch_semantic_action(previous, SemanticAction::Activate));
+    assert_eq!(taps.get(), 1);
+    assert!(runtime.semantics_owner().is_none());
+
+    let first = runtime.ensure_semantics();
+    runtime.run_frame(bounds).unwrap();
+    let prior_generation = semantic_id(&runtime, "button with a live owner");
+    drop(first);
+    // No frame, action, or owner lookup observes the disabled interval.
+    let second = runtime.ensure_semantics();
+    let live = runtime.semantics_owner().unwrap();
+    assert!(live.node(prior_generation).is_none());
+    assert!(!runtime.dispatch_semantic_action(prior_generation, SemanticAction::Activate));
+    runtime.run_frame(bounds).unwrap();
+    let current = semantic_id(&runtime, "button with a live owner");
+    assert_ne!(current, prior_generation);
+    assert!(runtime.dispatch_semantic_action(current, SemanticAction::Activate));
+    assert_eq!(taps.get(), 2);
+    drop(second);
+    assert!(runtime.semantics_owner().is_none());
+}

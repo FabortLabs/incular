@@ -14,6 +14,7 @@ pub(crate) struct SemanticsActivation {
     handles: Cell<usize>,
     global: Cell<bool>,
     last_notified: Cell<bool>,
+    retired_owners: Cell<u64>,
     listeners: RefCell<ListenerList>,
     dispatcher: UiDispatcher,
 }
@@ -25,6 +26,7 @@ impl SemanticsActivation {
             handles: Cell::new(0),
             global: Cell::new(false),
             last_notified: Cell::new(platform),
+            retired_owners: Cell::new(0),
             listeners: RefCell::default(),
             dispatcher,
         }
@@ -32,6 +34,10 @@ impl SemanticsActivation {
 
     pub(crate) fn enabled(&self) -> bool {
         self.platform.get() || self.handles.get() != 0 || self.global.get()
+    }
+
+    pub(crate) fn retired_owners(&self) -> u64 {
+        self.retired_owners.get()
     }
 
     pub(crate) fn set_platform(&self, enabled: bool) {
@@ -84,6 +90,14 @@ impl SemanticsActivation {
         let enabled = self.enabled();
         if self.last_notified.replace(enabled) == enabled {
             return false;
+        }
+        if !enabled {
+            self.retired_owners.set(
+                self.retired_owners
+                    .get()
+                    .checked_add(1)
+                    .expect("semantics owner generation exhausted"),
+            );
         }
         let listeners = self.listeners.borrow().clone();
         for listener in listeners.iter() {
