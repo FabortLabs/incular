@@ -66,6 +66,7 @@ pub use flutter_text_input_style::{
 };
 pub mod message_codecs;
 mod operation;
+mod android_view_motion;
 mod platform_view;
 mod pointer;
 mod process_text;
@@ -180,6 +181,10 @@ pub use incular_config::{TransparencyMode, WindowSizePolicy};
 pub use operation::{
     NativeOperationCompletion, NativeRequestId, PlatformOperationError, PlatformOperationErrorKind,
     PlatformOperationResult,
+};
+pub use android_view_motion::{
+    AndroidMotionPointer, AndroidViewMotionEvent, AndroidViewMotionEventConverter,
+    AndroidViewPointerSample,
 };
 pub use platform_view::{
     PlatformViewCommand, PlatformViewCompositing, PlatformViewFocusError,
