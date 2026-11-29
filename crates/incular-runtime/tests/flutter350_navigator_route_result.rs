@@ -922,3 +922,104 @@ fn navigator_clip_policy_repaints_overflow_without_replacing_routes() {
     assert_eq!(colors(&second), [Some(red), Some(red)]);
     assert_eq!(navigator.current().unwrap().id, route);
 }
+
+#[test]
+fn removing_routes_reports_their_live_predecessors_and_reveals_the_right_page() {
+    use incular_core::Color;
+    use incular_navigation::NavigationEvent;
+    use incular_rendering::PaintCommand;
+    use incular_widgets::HitTestBehavior;
+    let navigator = Navigator::new();
+    let make = |name, color, action: Rc<dyn Fn()>| {
+        Route::new(
+            name,
+            Center::new(
+                Widget::from(
+                    GestureDetector::new(Widget::box_(Size::new(120., 120.), color))
+                        .behavior(HitTestBehavior::Opaque)
+                        .on_tap(move || action()),
+                )
+                .with_key(Key::from(name)),
+            ),
+        )
+    };
+    let colors = [
+        Color::rgba(16, 91, 5, 255),
+        Color::rgba(42, 8, 145, 255),
+        Color::rgba(170, 52, 13, 255),
+    ];
+    let root = navigator.push(make(
+        "/",
+        colors[0],
+        Rc::new({
+            let navigator = navigator.clone();
+            move || {
+                let nav = navigator.clone();
+                navigator.push(make(
+                    "/A",
+                    colors[1],
+                    Rc::new(move || {
+                        nav.push(make("/B", colors[2], Rc::new(|| {})));
+                    }),
+                ));
+            }
+        }),
+    ));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let _observer = navigator.observe({
+        let events = events.clone();
+        move |event| {
+            if let NavigationEvent::Removed { route, previous } = event {
+                events
+                    .borrow_mut()
+                    .push((route.id, previous.map(|route| route.id)));
+            }
+        }
+    });
+    let mut host = Host::new(&navigator);
+    let check_paints = |host: &mut Host, visible| {
+        let (display, _) =
+            RouteOutlet::present_frame(&host.outlet, &mut host.runtime, Constraints::tight(VIEW))
+                .unwrap();
+        let seen: Vec<_> = display
+            .commands()
+            .iter()
+            .filter_map(|command| match command {
+                PaintCommand::Rect { color, .. } if colors.contains(color) => Some(*color),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(seen, [visible]);
+    };
+    check_paints(&mut host, colors[0]);
+    host.tap("/");
+    check_paints(&mut host, colors[1]);
+    let a = navigator.current().unwrap().id;
+    let a_lifetime = navigator.lifetime_of(a).unwrap();
+    host.tap("/A");
+    check_paints(&mut host, colors[2]);
+    let b = navigator.current().unwrap().id;
+    let b_lifetime = navigator.lifetime_of(b).unwrap();
+    assert_eq!(
+        navigator
+            .routes()
+            .iter()
+            .map(|route| route.id)
+            .collect::<Vec<_>>(),
+        [root, a, b]
+    );
+    assert!(a_lifetime.is_live() && b_lifetime.is_live());
+
+    navigator.remove_route(b).unwrap();
+    check_paints(&mut host, colors[1]);
+    assert!(a_lifetime.is_live() && !b_lifetime.is_live());
+    assert_eq!(&*events.borrow(), &[(b, Some(a))]);
+    assert_eq!(navigator.current().unwrap().id, a);
+
+    navigator.remove_route(a).unwrap();
+    check_paints(&mut host, colors[0]);
+    assert!(!a_lifetime.is_live());
+    assert_eq!(&*events.borrow(), &[(b, Some(a)), (a, Some(root))]);
+    assert_eq!(navigator.current().unwrap().id, root);
+    let _ = navigator.remove_route(root);
+}
