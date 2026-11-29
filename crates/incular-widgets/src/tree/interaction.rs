@@ -520,6 +520,72 @@ impl WidgetTree {
         chain
     }
 
+    /// The innermost live viewport where a read-only selection began.
+    /// Snapping page positions do not consume selection edge drags.
+    #[doc(hidden)]
+    pub fn selection_edge_scroll_owner(
+        &self,
+        anchor: ElementId,
+        down: Offset,
+    ) -> Option<(ElementId, ScrollController)> {
+        self.scrollable_viewport_chain(anchor)
+            .into_iter()
+            .find(|(id, controller, _, _, physics)| {
+                physics.allows_selection_edge_scrolling()
+                    && physics.should_accept_user_offset(
+                        controller.offset(), controller.min_offset(), controller.max_offset())
+                    && self.element_bounds(*id).is_some_and(|rect| rect.contains(down))
+            })
+            .map(|(id, controller, ..)| (id, controller))
+    }
+
+    /// Geometry for one selection auto-scroll step. The original pointer
+    /// may be outside both dimensions, so the hit sample is clamped inside
+    /// the viewport independently of the overshoot on its primary axis.
+    #[doc(hidden)]
+    pub fn selection_edge_scroll_geometry(
+        &self,
+        owner: ElementId,
+        controller: &ScrollController,
+        pointer: Offset,
+    ) -> Option<(f32, Offset)> {
+        let (element, live, axis, reverse, physics) =
+            self.scrollable_viewport_chain(owner).into_iter().next()?;
+        if element != owner || &live != controller
+            || !physics.allows_selection_edge_scrolling()
+            || !physics.should_accept_user_offset(
+                controller.offset(), controller.min_offset(), controller.max_offset())
+        {
+            return None;
+        }
+        let bounds = self.element_bounds(owner)?;
+        let right = bounds.origin.x + bounds.size.width;
+        let bottom = bounds.origin.y + bounds.size.height;
+        if ![pointer.x, pointer.y, bounds.origin.x, bounds.origin.y, right, bottom]
+            .into_iter().all(f32::is_finite)
+            || right <= bounds.origin.x || bottom <= bounds.origin.y
+        {
+            return None;
+        }
+        let over = match axis {
+            Axis::Horizontal => pointer.x - pointer.x.clamp(bounds.origin.x, right),
+            Axis::Vertical => pointer.y - pointer.y.clamp(bounds.origin.y, bottom),
+        }.clamp(-20., 20.);
+        let over = if reverse { -over } else { over };
+        let current = controller.offset();
+        let delta = (current + over).clamp(controller.min_offset(), controller.max_offset()) - current;
+        if delta.abs() < 1. {
+            return None;
+        }
+        let dx = (bounds.size.width * 0.5).min(0.5);
+        let dy = (bounds.size.height * 0.5).min(0.5);
+        let sample = Offset::new(
+            pointer.x.clamp(bounds.origin.x + dx, right - dx),
+            pointer.y.clamp(bounds.origin.y + dy, bottom - dy),
+        );
+        Some((delta, sample))
+    }
+
     /// The `dragStartBehavior` of a scrollable viewport element.
     pub(super) fn viewport_drag_start_behavior(&self, element: ElementId) -> DragStartBehavior {
         self.elements

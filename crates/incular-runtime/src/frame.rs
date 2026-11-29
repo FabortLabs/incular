@@ -375,6 +375,7 @@ pub struct Runtime {
     selection_gesture_status: Option<incular_widgets::SelectableRegionSelectionStatusNotifier>,
     selectable_keyboard_edge: Option<text_actions::SelectableKeyboardEdge>,
     selectable_taps: Option<text_gestures::SelectableTapRun>,
+    selection_edge_scroll: Option<text_gestures::SelectionEdgeScroll>,
     pending_selectable_span_press: Option<text_gestures::SelectableSpanPress>,
     active_selectable_handles: Option<ElementId>,
     active_selectable_toolbar: Option<ElementId>,
@@ -712,6 +713,7 @@ impl Runtime {
             selection_gesture_status: None,
             selectable_keyboard_edge: None,
             selectable_taps: None,
+            selection_edge_scroll: None,
             pending_selectable_span_press: None,
             active_selectable_handles: None,
             active_selectable_toolbar: None,
@@ -3262,6 +3264,9 @@ impl Runtime {
             PointerPhase::Enter | PointerPhase::Exit => false,
         };
 
+        if legacy_pointer && matches!(phase, PointerPhase::Up | PointerPhase::Cancel) {
+            self.stop_selection_edge_scroll();
+        }
         if legacy_pointer
             && let Some(element) = self.route_selectable_region_handle(phase, kind, position)
         {
@@ -3423,16 +3428,17 @@ impl Runtime {
                     .captured_selectable_text
                     .filter(|_| !long_press_owns_move)
                     && self.tree.selectable_drag_can_update(gesture_window, device, pointer)
-                    && let Some(target) = self.selectable_text_primary_drag(
-                        label,
-                        selectable_target,
-                        position,
-                        kind,
-                    )
                 {
-                    self.captured_selectable_text = Some(target);
-                    self.set_focus(Some(target));
-                    self.frame_requested = true;
+                    if let Some(target) = self.selectable_text_primary_drag(
+                        label, selectable_target, position, kind,
+                    ) {
+                        self.captured_selectable_text = Some(target);
+                        self.set_focus(Some(target));
+                        self.frame_requested = true;
+                    }
+                    if kind == PointerDeviceKind::Mouse {
+                        self.update_selection_edge_scroll(position, now);
+                    }
                 }
                 if hover_capable {
                     self.set_hover(target.map(|(element, _)| element));
@@ -6400,6 +6406,11 @@ impl Runtime {
         let scrollbar_press_live = self.tree.pump_explicit_scrollbar_track_press(now);
         let reduced_motion = self.environment.borrow().reduced_motion;
         let fling_live = self.tree.pump_scroll_flings(now, reduced_motion);
+        let selection_scroll_move = if warm_up {
+            None
+        } else {
+            self.pump_selection_edge_scroll(now)
+        };
         // Deadline callbacks can invalidate widgets. Deliver them before
         // rebuilding so a stationary press shows a tooltip on the due frame.
         let gesture_timers_live = self.tree.pump_gesture_timers(now);
@@ -6468,6 +6479,9 @@ impl Runtime {
         let layout_span = profiling::PhaseSpan::start();
         let focus_attachments_before_layout = self.tree.pending_focus_attachment_revision();
         self.tree.layout(constraints)?;
+        if let Some((sample, actual)) = selection_scroll_move {
+            self.refresh_scrolled_selection(sample, actual);
+        }
         let layout = layout_span.elapsed_us();
         drop(_layout_guard);
         // Use this frame's viewport metrics, including on the first attached
@@ -6585,6 +6599,7 @@ impl Runtime {
         // is ORed back in. Nothing else in this frame clears the flag:
         // intermediate paths only ever set it.
         self.frame_requested = fling_live
+            || self.selection_edge_scroll.is_some()
             || platform_view_semantics_dirty
             || editor_toolbar_restored
             || caret_revealed

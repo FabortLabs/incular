@@ -1007,6 +1007,16 @@ pub(super) struct SelectableTapRun {
     delayed_word: bool,
 }
 
+/// One mouse selection stream owns a viewport motion bracket. A stale
+/// attachment or an app-originated scroll takeover ends this driver.
+pub(super) struct SelectionEdgeScroll {
+    owner: ElementId,
+    attachment: u64,
+    position: Offset,
+    at: Instant,
+    activity: incular_scroll::OwnedActivity,
+}
+
 pub(super) struct SelectableSpanPress {
     pub(super) label: ElementId,
     pub(super) position: Offset,
@@ -1480,6 +1490,100 @@ impl Runtime {
             self.mark_selectable_gesture_changing(target);
         }
         Some(target)
+    }
+
+    pub(super) fn stop_selection_edge_scroll(&mut self) {
+        if let Some(scroll) = self.selection_edge_scroll.take() {
+            scroll.activity.finish();
+        }
+    }
+
+    pub(super) fn update_selection_edge_scroll(&mut self, position: Offset, now: Instant) {
+        let Some(run) = self.selectable_taps.filter(|run| {
+            run.kind == PointerDeviceKind::Mouse && run.dragged && run.last_up.is_none()
+        }) else {
+            self.stop_selection_edge_scroll();
+            return;
+        };
+        if let Some(scroll) = self.selection_edge_scroll.as_mut() {
+            if scroll.activity.is_current()
+                && self.tree.selection_edge_scroll_geometry(
+                    scroll.owner, scroll.activity.controller(), position).is_some()
+            {
+                scroll.position = position;
+                return;
+            }
+            self.stop_selection_edge_scroll();
+            return;
+        }
+        let Some((owner, controller)) = self.tree.selection_edge_scroll_owner(run.anchor, run.down)
+        else { return; };
+        let Some(attachment) = controller.attachment_id() else { return; };
+        if self.tree.selection_edge_scroll_geometry(owner, &controller, position).is_none() {
+            return;
+        }
+        let activity = controller.start_owned_activity(incular_scroll::ActivityOrigin::Animation);
+        if activity.is_current() && controller.attachment_id() == Some(attachment) {
+            self.selection_edge_scroll = Some(SelectionEdgeScroll {
+                owner, attachment, position, at: now, activity,
+            });
+            self.frame_requested = true;
+        }
+    }
+
+    /// Advance against the current geometry before layout. Flutter advances
+    /// at most 20 logical pixels in each 33ms linear selection scroll step.
+    pub(super) fn pump_selection_edge_scroll(&mut self, now: Instant) -> Option<(Offset, Offset)> {
+        let mut scroll = self.selection_edge_scroll.take()?;
+        let controller = scroll.activity.controller();
+        if self.captured_selectable_text.is_none()
+            || controller.attachment_id() != Some(scroll.attachment)
+            || !scroll.activity.is_current()
+        {
+            scroll.activity.finish();
+            return None;
+        }
+        let Some((delta, sample)) = self.tree.selection_edge_scroll_geometry(
+            scroll.owner, controller, scroll.position,
+        ) else {
+            scroll.activity.finish();
+            return None;
+        };
+        let elapsed = now.saturating_duration_since(scroll.at).as_secs_f32();
+        scroll.at = now;
+        let previous = controller.offset();
+        let Some(commit) = scroll.activity.drive(delta * (elapsed / 0.033).clamp(0., 1.)) else {
+            return None;
+        };
+        if !scroll.activity.is_current()
+            || controller.offset() != commit.offset || controller.revision() != commit.revision
+        {
+            scroll.activity.finish();
+            return None;
+        }
+        let moved = (commit.offset != previous).then_some((sample, scroll.position));
+        if self.tree.selection_edge_scroll_geometry(
+            scroll.owner, controller, scroll.position).is_some()
+        {
+            self.selection_edge_scroll = Some(scroll);
+        } else {
+            scroll.activity.finish();
+        }
+        moved
+    }
+
+    /// Extend after the scroll geometry is committed. A physical hit at
+    /// the inner edge selects the newly materialized paragraph, but its
+    /// range is computed from the real pointer beyond that edge.
+    pub(super) fn refresh_scrolled_selection(&mut self, sample: Offset, actual: Offset) {
+        let Some(current) = self.captured_selectable_text else { return; };
+        let target = self.tree.selectable_text_at(sample);
+        if let Some(target) = self.selectable_text_primary_drag(
+            current, target, actual, PointerDeviceKind::Mouse,
+        ) {
+            self.captured_selectable_text = Some(target);
+            self.set_focus(Some(target));
+        }
     }
 
     fn toggle_ios_selection_toolbar_on_tap(

@@ -8,17 +8,39 @@ use incular_core::{
     time::Instant,
 };
 use incular_runtime::Runtime;
-use incular_scroll::ScrollController;
+use incular_scroll::{ScrollController, ScrollPhysics};
 use incular_text::{TextSelection, TextStyle};
 use incular_widgets::{
-    Directionality, ListView, SelectableRegion, SelectionAreaController, Text, Widget,
-    internal::ElementId,
+    Center, Directionality, ListView, PageController, PageView, SelectableRegion,
+    SelectionAreaController, Text, Widget, internal::ElementId,
 };
 
 const SIZE: Size = Size {
     width: 800.,
     height: 600.,
 };
+
+fn list(
+    axis: Axis,
+    count: usize,
+    extent: f32,
+    scroll: ScrollController,
+    centered: bool,
+) -> ListView {
+    ListView::builder(count, move |index| {
+        let text =
+            Widget::from(Text::new(format!("Item {index}")).style(TextStyle::new().font_size(20.)))
+                .with_key(index as u64);
+        if centered {
+            Widget::from(Center::new(text))
+        } else {
+            text
+        }
+    })
+    .item_extent(extent)
+    .scroll_direction(axis)
+    .controller(scroll)
+}
 
 struct ListSelection {
     runtime: Runtime,
@@ -34,15 +56,13 @@ impl ListSelection {
 
     fn mount_with(axis: Axis, count: usize, extent: f32) -> Self {
         let scroll = ScrollController::new();
+        let list = list(axis, count, extent, scroll.clone(), false);
+        Self::mount_scene(list, scroll)
+    }
+
+    fn mount_scene(child: impl Into<Widget>, scroll: ScrollController) -> Self {
         let selection = SelectionAreaController::new();
-        let list = ListView::builder(count, |index| {
-            Widget::from(Text::new(format!("Item {index}")).style(TextStyle::new().font_size(20.)))
-                .with_key(index as u64)
-        })
-        .item_extent(extent)
-        .scroll_direction(axis)
-        .controller(scroll.clone());
-        let region = SelectableRegion::new(list).controller(selection.clone());
+        let region = SelectableRegion::new(child).controller(selection.clone());
         let mut runtime =
             Runtime::new(Directionality::new(TextDirection::Ltr, region).into()).unwrap();
         runtime.set_text_target_platform(TargetPlatform::Linux);
@@ -332,25 +352,21 @@ fn verify_drag_past_list_edge(axis: Axis, forward: bool) {
 }
 
 #[test]
-#[ignore = "Flutter 3.50.0 gap: no selection-driven viewport auto-scroll yet"]
 fn vertical_selection_reaches_the_end_when_held_below_the_viewport() {
     verify_drag_past_list_edge(Axis::Vertical, true);
 }
 
 #[test]
-#[ignore = "Flutter 3.50.0 gap: no selection-driven viewport auto-scroll yet"]
 fn vertical_selection_reaches_the_beginning_when_held_above_the_viewport() {
     verify_drag_past_list_edge(Axis::Vertical, false);
 }
 
 #[test]
-#[ignore = "Flutter 3.50.0 gap: no selection-driven viewport auto-scroll yet"]
 fn horizontal_selection_reaches_the_end_when_held_right_of_the_viewport() {
     verify_drag_past_list_edge(Axis::Horizontal, true);
 }
 
 #[test]
-#[ignore = "Flutter 3.50.0 gap: no selection-driven viewport auto-scroll yet"]
 fn horizontal_selection_reaches_the_beginning_when_held_left_of_the_viewport() {
     verify_drag_past_list_edge(Axis::Horizontal, false);
 }
@@ -402,4 +418,126 @@ fn a_selected_lazy_row_restores_its_range_after_leaving_the_viewport_in_both_dir
             .element_with_key(&50_u64.into())
             .is_none()
     );
+}
+
+#[test]
+fn never_scrollable_physics_leaves_read_only_selection_in_place() {
+    let scroll = ScrollController::new();
+    let content = list(Axis::Vertical, 100, 48., scroll.clone(), false)
+        .physics(ScrollPhysics::NEVER_SCROLLABLE);
+    let mut scene = ListSelection::mount_scene(content, scroll);
+    scene.press(1);
+    let outside = Offset::new(800., 640.);
+    scene.pointer_at(PointerPhase::Move, outside);
+    for millis in [8, 1000, 1000] {
+        scene.advance(millis);
+        assert_eq!(scene.scroll.offset(), 0.);
+    }
+    scene.pointer_at(PointerPhase::Up, outside);
+    scene.frame();
+    assert_eq!(scene.scroll.offset(), 0.);
+}
+
+#[test]
+fn selecting_text_past_a_snapping_page_does_not_flip_the_page() {
+    let pager = PageController::new();
+    let pages = PageView::new((0..5).map(|index| {
+        Center::new(Widget::from(Text::new(format!("Page {index}"))).with_key(index as u64))
+    }))
+    .controller(pager.clone());
+    let mut scene = ListSelection::mount_scene(pages, ScrollController::new());
+    scene.press(1);
+    assert_eq!(pager.page(), Some(0.));
+    let past = Offset::new(840., 600.);
+    scene.pointer_at(PointerPhase::Move, past);
+    scene.frame();
+    scene.advance(1000);
+    assert_eq!(pager.page(), Some(0.));
+    assert!(
+        scene
+            .runtime
+            .tree()
+            .retained_paragraph_selections(scene.item(0))
+            .iter()
+            .any(|range| !range.is_collapsed())
+    );
+    scene.pointer_at(PointerPhase::Up, past);
+    scene.advance(50);
+    assert_eq!(pager.page(), Some(0.));
+}
+
+fn nested_list_scrolls_without_turning_a_snapping_page(axis: Axis) {
+    let pager = PageController::new();
+    let scroll = ScrollController::new();
+    let list = list(axis, 100, 90., scroll.clone(), true);
+    let pages = PageView::new([
+        Widget::from(list),
+        Widget::from(Center::new(Text::new("Second page"))),
+    ])
+    .scroll_direction(axis)
+    .controller(pager.clone());
+    let mut scene = ListSelection::mount_scene(pages, scroll);
+    assert_eq!(scene.scroll.offset(), 0.);
+    assert_eq!(pager.page(), Some(0.));
+    scene.press(1);
+    let outside = if axis == Axis::Vertical {
+        Offset::new(400., 640.)
+    } else {
+        Offset::new(840., 300.)
+    };
+    scene.pointer_at(PointerPhase::Move, outside);
+    scene.frame();
+    scene.advance(1000);
+    assert!(scene.scroll.offset() > 0.);
+    assert_eq!(pager.page(), Some(0.));
+    scene.pointer_at(PointerPhase::Up, outside);
+    scene.advance(1000);
+    assert_eq!(pager.page(), Some(0.));
+}
+
+#[test]
+fn a_same_axis_vertical_list_scrolls_without_turning_its_parent_page() {
+    nested_list_scrolls_without_turning_a_snapping_page(Axis::Vertical);
+}
+
+#[test]
+fn a_same_axis_horizontal_list_scrolls_without_turning_its_parent_page() {
+    nested_list_scrolls_without_turning_a_snapping_page(Axis::Horizontal);
+}
+
+#[test]
+fn a_plain_horizontal_list_keeps_selection_edge_scrolling_enabled() {
+    let scroll = ScrollController::new();
+    let list = list(Axis::Horizontal, 100, 90., scroll.clone(), true);
+    let mut scene = ListSelection::mount_scene(list, scroll);
+    scene.press(1);
+    let outside = Offset::new(840., 600.);
+    scene.pointer_at(PointerPhase::Move, outside);
+    scene.frame();
+    scene.advance(1000);
+    assert!(scene.scroll.offset() > 0.);
+    scene.pointer_at(PointerPhase::Up, outside);
+    scene.frame();
+}
+
+#[test]
+fn releasing_a_selection_drag_stops_mid_extent_edge_scrolling() {
+    let mut scene = ListSelection::mount_with(Axis::Vertical, 100, 48.);
+    scene.press(1);
+    let outside = Offset::new(400., 620.);
+    scene.pointer_at(PointerPhase::Move, outside);
+    scene.frame();
+    scene.advance(100);
+    let released = scene.scroll.offset();
+    assert!(released > 0. && released < scene.scroll.max_offset());
+    scene.pointer_at(PointerPhase::Up, outside);
+    scene.advance(33);
+    scene.advance(33);
+    let stopped = scene.scroll.offset();
+    assert!((0. ..=20.).contains(&(stopped - released)));
+    assert!(stopped > 0. && stopped < scene.scroll.max_offset());
+    scene.advance(100);
+    assert_eq!(scene.scroll.offset(), stopped);
+    scene.advance(300);
+    assert_eq!(scene.scroll.offset(), stopped);
 }

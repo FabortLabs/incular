@@ -384,6 +384,14 @@ impl ScrollPhysics {
         }
     }
 
+    /// Whether selection may start edge scrolling. Snapping page physics
+    /// prohibit it independently of ordinary gestures and explicit commands.
+    /// Callers also need to check whether the position accepts user offsets.
+    #[must_use]
+    pub const fn allows_selection_edge_scrolling(self) -> bool {
+        !matches!(self.snap, SnapPhysics::PageViewport | SnapPhysics::Page { .. })
+    }
+
     /// Whether a reveal request from a descendant may move this viewport.
     /// It does not constrain explicit scroll commands.
     #[must_use]

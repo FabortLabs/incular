@@ -40,10 +40,9 @@ The fifth probe selects byte range 2–4 in row 50 and then makes that
 row leave the viewport. Returning to it yields no retained selection
 instead of the prior range.
 
-All five probes initially failed at those points. The four edge-scroll
-probes are still explicitly ignored on normal runs pending implementation
-and are not counted as paired. The restoration probe passes normally
-after the fix below, alongside the six in-viewport comparisons.
+All five probes initially failed at those points. They now pass normally
+after the independent restoration and mouse-driven auto-scroll fixes below,
+alongside the six in-viewport comparisons.
 
 ```sh
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/scrollable_selection_test.dart \
@@ -51,7 +50,7 @@ bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/scroll
   'select to scroll forward - horizontal' 'select to scroll backward - horizontal' \
   'preserve selection when out of view.'
 cargo test --locked --offline -j1 -p incular-runtime \
-  --test flutter350_scrollable_selection_mouse -- --test-threads=1 --ignored
+  --test flutter350_scrollable_selection_mouse -- --test-threads=1
 ```
 
 
@@ -65,8 +64,52 @@ protocol and holds leases for at most the two endpoints, not every
 crossed row. Clearing the selection releases the lease, allowing the
 row to be evicted normally on the next scroll-away. This covers the
 default automatically retained lazy list; it does not override an
-application that opts out of automatic keep-alives. The four separate
-auto-scroll cases remain unpaired.
+application that opts out of automatic keep-alives.
 
 The target passed seven tests with the four known edge cases ignored;
 19 adjacent selectable-region edge and handle regressions also passed.
+
+
+## Mouse selection scrolls the intended viewport
+
+The runtime now advances a viewport while a captured mouse drag is
+held beyond its edge. The originating live viewport owns the motion;
+the widget tree rejects snapping page physics and positions that
+refuse user offsets. The driver caps the overdrag at 20 logical
+pixels per 33 ms step. Each frame lays out the newly visible items
+before extending the selection. The driver stops when the pointer
+returns inside, the viewport reaches its bound, the pointer releases
+or cancels, or application code takes over the scroll activity.
+
+The original :438, :557, :619 and :681 now pair in both axes and
+directions. The native tests verify no motion inside, successive
+steps outside, the exact ends (4200 vertical and 2080 horizontal)
+and the correct directed ranges on the last/first actual paragraphs.
+They exercise real virtualized rows, not synthesized selections.
+
+Five unchanged original controls also passed on pinned Flutter and
+the native runtime:
+
+| Original | Behavior |
+| --- | --- |
+| :1506 | NeverScrollableScrollPhysics leaves the offset at zero. |
+| :1562 | A snapping pager stays on page zero while allowing selection in its text. |
+| :1613 | A plain horizontal list still auto-scrolls. |
+| :1661, :1667 | A same-axis inner list scrolls, while its snapping parent stays on page zero, on both axes. |
+
+An additional reference and native fixture release the pointer while
+there is substantial scrollable extent left. Both settle within one
+more capped step and then remain stationary. The pinned Flutter
+tester can finish a scheduled leg even after release; native closes
+the driven activity immediately. This tests termination, not exact
+per-frame timing of the released leg. It adds no registration credit.
+
+The final focused run passed 17 mouse/list tests and 17 adjacent
+selectable-region/handle tests. Keyboard and touch-handle edge
+auto-scrolling require separate verification.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/scrollable_selection_test.dart   'automatic edge scrolling respects NeverScrollableScrollPhysics'   'paged scrollable does not flip pages during selection, but text still gets selected'   'mouse selection drag still edge auto-scrolls a non page-snapping scrollable'   'vertical ListView inside a PageView still edge scrolls during selection'   'horizontal ListView inside a PageView still edge scrolls during selection'
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe selection_edge_scroll_release_test.dart
+cargo test --locked --offline -j1 -p incular-runtime   --test flutter350_scrollable_selection_mouse --test flutter350_selectable_region_handles   -- --test-threads=1
+```
