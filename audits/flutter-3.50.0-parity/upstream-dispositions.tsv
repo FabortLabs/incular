@@ -5665,3 +5665,6 @@ packages/flutter/test/widgets/editable_text_test.dart	16112	Spell check configur
 packages/flutter/test/widgets/editable_text_test.dart	16136	Error thrown when spell check configuration defined without specifying misspelled text style	paired-match	upstream-editable-spell-check-defaults.md
 packages/flutter/test/widgets/editable_text_test.dart	16156	Spell check configured properly when spell check enabled without specified spell check service and native spell check service defined	paired-match	upstream-editable-spell-check-defaults.md
 packages/flutter/test/widgets/editable_text_test.dart	16189	Spell check configured properly with specified spell check service	paired-match	upstream-editable-spell-check-defaults.md
+packages/flutter/test/widgets/editable_text_test.dart	13837	Autofill enabled by default	paired-match	upstream-editable-autofill-opt-out.md
+packages/flutter/test/widgets/editable_text_test.dart	13858	Autofill can be disabled	paired-match	upstream-editable-autofill-opt-out.md
+packages/flutter/test/widgets/editable_text_test.dart	5632	password briefly shows last character when entered on mobile	reference-ran-incular-open	upstream-editable-autofill-opt-out.md#separate-open-password-rendering-case

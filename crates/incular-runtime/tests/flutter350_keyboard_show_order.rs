@@ -123,3 +123,69 @@ fn switching_editors_publishes_layout_and_editing_state_before_keyboard_show() {
         ["TextInput.show"]
     );
 }
+
+fn assert_autofocus_autofill_policy(opted_out: bool) {
+    let focus = FocusNode::new();
+    let field = EditableText::new(TextEditingController::with_text("A"))
+        .focus_node(focus.clone())
+        .text_direction(TextDirection::Ltr)
+        .size(Size::new(200., 40.))
+        .autofocus(true);
+    let field = if opted_out {
+        field.autofill_hints(None::<[&str; 0]>)
+    } else {
+        field
+    };
+    let mut runtime = Runtime::new(field.into()).unwrap();
+    let view = Constraints::tight(Size::new(200., 40.));
+    runtime.run_frame(view).unwrap();
+    assert!(focus.has_primary_focus());
+    let (client, configuration) = runtime.flutter_text_input_configuration().unwrap();
+    let native = runtime.take_text_input_commands();
+    let attached = native
+        .iter()
+        .find_map(|command| match command {
+            TextInputCommand::SetClient { configuration, .. } => Some(configuration),
+            _ => None,
+        })
+        .expect("autofocus attaches the client");
+    assert_eq!(
+        attached.traits.autofill_hints.as_deref(),
+        if opted_out { None } else { Some(&[][..]) },
+        "default empty hints enable Autofill, explicit null disables it"
+    );
+    assert!(native.contains(&TextInputCommand::Show { client }));
+
+    let mut wire = FlutterTextInputControls::new(false);
+    assert!(wire.attach_existing(client, configuration, |_| {}));
+    assert!(runtime.show_flutter_text_input(client, &mut wire).unwrap());
+    let calls = wire.take_platform_calls();
+    let index_of = |method| calls.iter().position(|call| call.method == method);
+    let show = index_of("TextInput.show").unwrap();
+    assert!(index_of("TextInput.setClient").unwrap() < show);
+    if opted_out {
+        assert_eq!(index_of("TextInput.requestAutofill"), None);
+    } else {
+        assert_eq!(index_of("TextInput.requestAutofill"), Some(show + 1));
+    }
+
+    assert!(runtime.show_flutter_text_input(client, &mut wire).unwrap());
+    assert_eq!(
+        wire.take_platform_calls()
+            .iter()
+            .map(|call| call.method)
+            .collect::<Vec<_>>(),
+        ["TextInput.show"],
+        "an existing client request must not repeat Autofill"
+    );
+}
+
+#[test]
+fn an_autofocused_editor_requests_autofill_with_default_empty_hints() {
+    assert_autofocus_autofill_policy(false);
+}
+
+#[test]
+fn an_autofocused_editor_with_null_hints_does_not_request_autofill() {
+    assert_autofocus_autofill_policy(true);
+}
