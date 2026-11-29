@@ -36,12 +36,21 @@ public key comparison does not globally reorder named groups.
 
 ## Touching traversal grid
 
-Pinned `traversal_order_test.dart:11` and the retained WidgetTree
-agree on the nine labels and their row-major traversal. The Rust
-fixture checks that each 50×50 cell really touches its neighbors
-before reading the published semantic child list. This is partial:
-the TestWidgetsApp shell's semantic grouping and raw numeric IDs
-are not ported to the generational Rust tree.
+Pinned `traversal_order_test.dart:11` passed. The new replay uses
+an actual `WidgetsApp` without an explicit grid semantics container.
+The preserved navigation and route scopes publish all nine separate
+50×50 touching cells. The final AccessKit update contains the host
+root (ID 0), navigation and route scopes (IDs 1 and 2), and the nine
+row-major leaf IDs 3 through 11, as in the original initial tree.
+AccessKit exposes a static text label in its native Label role/value
+rather than in Flutter's field name. The retained graph also checks
+the actual horizontal and vertical contacts between adjacent cells.
+
+The previously unlabeled navigation scope omitted its reading
+direction. It now inherits LTR from the app in this fixture, and the
+inner route remains directionless, matching the original. All 17
+focused mounted navigation and native semantic checks passed. This
+does not assert broader numeric ID reuse policy or spoken output.
 
 ## Positioned sibling traversal
 

@@ -1860,7 +1860,10 @@ impl WidgetTree {
                 || state.tooltip.is_some()
                 || state.increased_value.is_some()
                 || state.decreased_value.is_some();
-            has_text
+            // The WidgetsApp navigation scope carries the locale's reading
+            // direction even when it has no label. Its inner route boundary
+            // remains directionless unless it has its own text.
+            (has_text || properties.navigation_scope_autofocus)
                 .then(|| self.semantic_label_direction(element, entry))
                 .flatten()
         });
