@@ -5538,3 +5538,8 @@ packages/flutter/test/rendering/reattach_test.dart	107	objects can be detached a
 packages/flutter/test/rendering/reattach_test.dart	123	objects can be detached and re-attached: paint	paired-match	upstream-render-reattach.md
 packages/flutter/test/rendering/reattach_test.dart	138	objects can be detached and re-attached: semantics (no change)	paired-match	upstream-render-reattach.md
 packages/flutter/test/rendering/reattach_test.dart	160	objects can be detached and re-attached: semantics (with change)	paired-match	upstream-render-reattach.md
+packages/flutter/test/rendering/sliver_tree_test.dart	65	asserts proper axis directions	reference-ran-incular-open	upstream-render-tree-sliver.md
+packages/flutter/test/rendering/sliver_tree_test.dart	134	Basic layout	partial-match	upstream-render-tree-sliver.md
+packages/flutter/test/rendering/sliver_tree_test.dart	263	Animating node segment	reference-ran-incular-open	upstream-render-tree-sliver.md
+packages/flutter/test/rendering/sliver_tree_test.dart	472	Multiple animating node segments	reference-ran-incular-open	upstream-render-tree-sliver.md
+packages/flutter/test/rendering/sliver_tree_test.dart	614	only paints visible rows	paired-match	upstream-render-tree-sliver.md

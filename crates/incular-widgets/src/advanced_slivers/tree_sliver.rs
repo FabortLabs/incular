@@ -524,7 +524,8 @@ pub struct TreeSliver<T> {
     state: Rc<RefCell<TreeState<T>>>,
     controller: TreeSliverController<T>,
     builder: TreeRowBuilder<T>,
-    row_extent_builder: TreeRowExtentBuilder<T>,
+    row_extent_builder: Option<TreeRowExtentBuilder<T>>,
+    fixed_extent: f32,
     indentation: TreeSliverIndentation,
     semantic_index_offset: usize,
     add_semantic_indexes: bool,
@@ -538,6 +539,7 @@ impl<T> Clone for TreeSliver<T> {
             controller: self.controller.clone(),
             builder: self.builder.clone(),
             row_extent_builder: self.row_extent_builder.clone(),
+            fixed_extent: self.fixed_extent,
             indentation: self.indentation,
             semantic_index_offset: self.semantic_index_offset,
             add_semantic_indexes: self.add_semantic_indexes,
@@ -568,7 +570,8 @@ impl<T: 'static> TreeSliver<T> {
             state,
             controller,
             builder: Rc::new(move |node, animation| builder(node, animation).into()),
-            row_extent_builder: Rc::new(|_| DEFAULT_TREE_ROW_EXTENT),
+            row_extent_builder: None,
+            fixed_extent: DEFAULT_TREE_ROW_EXTENT,
             indentation: TreeSliverIndentation::default(),
             semantic_index_offset: 0,
             add_semantic_indexes: true,
@@ -593,13 +596,16 @@ impl<T: 'static> TreeSliver<T> {
     where
         F: Fn(&TreeSliverNode<T>) -> f32 + 'static,
     {
-        self.row_extent_builder = Rc::new(builder);
+        self.row_extent_builder = Some(Rc::new(builder));
+        self.fixed_extent = DEFAULT_TREE_ROW_EXTENT;
         self
     }
 
     #[must_use]
-    pub fn row_extent(self, extent: f32) -> Self {
-        self.row_extent_builder(move |_| extent.max(0.0))
+    pub fn row_extent(mut self, extent: f32) -> Self {
+        self.row_extent_builder = None;
+        self.fixed_extent = incular_core::finite_non_negative(extent);
+        self
     }
 
     #[must_use]
@@ -654,6 +660,7 @@ impl<T: 'static> TreeSliver<T> {
             state: self.state.clone(),
             builder: self.builder.clone(),
             row_extent_builder: self.row_extent_builder.clone(),
+            fixed_extent: self.fixed_extent,
             indentation: self.indentation.extent(),
             semantic_index_offset: self.semantic_index_offset,
             add_semantic_indexes: self.add_semantic_indexes,
@@ -662,7 +669,7 @@ impl<T: 'static> TreeSliver<T> {
             index: MeasuredExtentIndex::new(0, DEFAULT_TREE_ROW_EXTENT),
             extents: HashMap::new(),
             animation_distances: HashMap::new(),
-            estimated_extent: DEFAULT_TREE_ROW_EXTENT,
+            estimated_extent: self.fixed_extent.max(f32::EPSILON),
             structure_revision: 0,
         }
     }
@@ -688,7 +695,8 @@ impl<T: 'static> Sliver for TreeSliver<T> {
 struct TreeRenderSliver<T> {
     state: Rc<RefCell<TreeState<T>>>,
     builder: TreeRowBuilder<T>,
-    row_extent_builder: TreeRowExtentBuilder<T>,
+    row_extent_builder: Option<TreeRowExtentBuilder<T>>,
+    fixed_extent: f32,
     indentation: f32,
     semantic_index_offset: usize,
     add_semantic_indexes: bool,
@@ -733,25 +741,17 @@ impl<T> TreeRenderSliver<T> {
         }
     }
 
-    fn extent_at(&self, position: usize, row: &TreeActiveRow) -> f32 {
-        self.extents
-            .get(&row.id)
-            .copied()
-            .unwrap_or_else(|| {
-                self.state
-                    .borrow()
-                    .find_node(row.id)
-                    .map(|node| (self.row_extent_builder)(node))
-                    .unwrap_or(self.estimated_extent)
-            })
-            .max(0.0)
-            .max(if position < self.index.len() {
-                let next = self.index.offset_for_index(position.saturating_add(1));
-                let current = self.index.offset_for_index(position);
-                (next - current).max(0.0)
-            } else {
-                0.0
-            })
+    fn extent_at(&self, row: &TreeActiveRow) -> f32 {
+        let Some(builder) = &self.row_extent_builder else {
+            return self.fixed_extent;
+        };
+        self.extents.get(&row.id).copied().unwrap_or_else(|| {
+            self.state
+                .borrow()
+                .find_node(row.id)
+                .map(|node| incular_core::finite_non_negative(builder(node)))
+                .unwrap_or(self.estimated_extent)
+        })
     }
 
     fn row_animation(
@@ -799,7 +799,8 @@ impl<T> TreeRenderSliver<T> {
 impl<T: 'static> RenderSliver for TreeRenderSliver<T> {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         self.sync_active();
-        if self.active.is_empty() {
+        if self.active.is_empty() || (self.row_extent_builder.is_none() && self.fixed_extent == 0.)
+        {
             return SliverLayout {
                 geometry: SliverGeometry::from_scroll_extent(constraints, 0.0),
                 children: Vec::new(),
@@ -826,18 +827,17 @@ impl<T: 'static> RenderSliver for TreeRenderSliver<T> {
                     .iter()
                     .filter_map(|id| {
                         let position = self.active.iter().position(|row| row.id == *id)?;
-                        Some(self.extent_at(position, &self.active[position]))
+                        Some(self.extent_at(&self.active[position]))
                     })
                     .sum::<f32>();
                 self.animation_distances
                     .insert(animation.parent_id, distance);
             }
         }
-        let range = self.index.materialized_range(
-            constraints.scroll_offset,
-            constraints.remaining_paint_extent,
-            constraints.remaining_cache_extent,
-        );
+        let cache_start = (constraints.scroll_offset + constraints.cache_origin).max(0.);
+        let range =
+            self.index
+                .flutter_child_range(cache_start, constraints.remaining_cache_extent, 0.);
         let mut positions = range.collect::<Vec<_>>();
         for animation in &animations {
             for child_id in &animation.direct_child_ids {
@@ -856,7 +856,7 @@ impl<T: 'static> RenderSliver for TreeRenderSliver<T> {
             let Some(node) = node else {
                 continue;
             };
-            let extent = self.extent_at(position, &row);
+            let extent = self.extent_at(&row);
             let offset = (self.index.offset_for_index(position)
                 - self.animation_shift(position, &animations, &self.animation_distances))
             .max(0.0);
@@ -882,7 +882,14 @@ impl<T: 'static> RenderSliver for TreeRenderSliver<T> {
                     extent,
                 ),
                 extent,
-                placement: crate::scrolling::SliverChildPlacement::Flow,
+                placement: if offset
+                    < constraints.scroll_offset + constraints.remaining_paint_extent
+                    && offset + extent > constraints.scroll_offset
+                {
+                    crate::scrolling::SliverChildPlacement::Flow
+                } else {
+                    crate::scrolling::SliverChildPlacement::CacheOnly
+                },
             });
         }
         let total_shift = animations
@@ -895,7 +902,12 @@ impl<T: 'static> RenderSliver for TreeRenderSliver<T> {
                     * (1.0 - animation.value)
             })
             .sum::<f32>();
-        let scroll_extent = (self.index.total_extent() - total_shift).max(0.0);
+        let scroll_extent = if self.row_extent_builder.is_none() {
+            self.active.len() as f32 * self.fixed_extent
+        } else {
+            self.index.total_extent()
+        };
+        let scroll_extent = (scroll_extent - total_shift).max(0.0);
         drop(state);
         SliverLayout {
             geometry: SliverGeometry::from_scroll_extent(constraints, scroll_extent),
@@ -908,8 +920,12 @@ impl<T: 'static> RenderSliver for TreeRenderSliver<T> {
         Some(self.state.borrow().active.len())
     }
 
+    fn scroll_layout_dependency(&self) -> crate::scrolling::SliverScrollDependency {
+        crate::scrolling::SliverScrollDependency::ScrollOffset
+    }
+
     fn set_child_extent(&mut self, child: SliverChildId, extent: f32) -> bool {
-        if !extent.is_finite() || extent < 0.0 {
+        if self.row_extent_builder.is_none() || !extent.is_finite() || extent < 0.0 {
             return false;
         }
         let id = TreeSliverNodeId(child.0);

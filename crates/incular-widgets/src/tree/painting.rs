@@ -389,7 +389,7 @@ impl WidgetTree {
         let mut pending = std::mem::take(&mut self.composited_layer_updates);
         for id in pending.drain() {
             if let Some(node) = self.renders.get(id.0)
-                && !node.parked
+                && node.participates_in_paint()
                 && let Some(layer) = repaint_boundary_layer(node)
             {
                 self.compositor.mark_layer_needs_composition(layer);
@@ -456,7 +456,7 @@ impl WidgetTree {
     ) -> Option<incular_rendering::LayerImageScene> {
         let render = self.render_id(boundary)?;
         let node = self.renders.get(render.0)?;
-        if node.parked
+        if !node.participates_in_paint()
             || node.geometry.constraints.is_none()
             || node.dirty.contains(DirtyFlags::LAYOUT)
             || node.subtree_needs_paint
@@ -562,7 +562,9 @@ impl WidgetTree {
                 let Some(node) = self.renders.get_mut(id.0) else {
                     continue;
                 };
-                if node.parked || (id != region && is_repaint_boundary(node.object.kind())) {
+                if !node.participates_in_paint()
+                    || (id != region && is_repaint_boundary(node.object.kind()))
+                {
                     continue;
                 }
                 node.subtree_needs_paint = true;
@@ -1218,7 +1220,13 @@ impl WidgetTree {
                 RenderKind::Opacity { controller: Some(controller), .. } => controller.opacity() > 0.,
                 kind => !self.hides_render_paint(parent, kind),
             };
-            !node.parked && visible && visible_paint_children(node).contains(&child)
+            node.participates_in_paint()
+                && visible
+                && visible_paint_children(node).contains(&child)
+                && self
+                    .renders
+                    .get(child.0)
+                    .is_some_and(RenderNode::participates_in_paint)
         })
     }
 
@@ -1228,7 +1236,7 @@ impl WidgetTree {
     /// skipped whole: its retained pictures stay attached as they are.
     pub(super) fn paint_render_inner(&mut self, id: RenderObjectId) {
         let node = self.render_live(id, "retained render must remain live");
-        if node.parked || !node.subtree_needs_paint {
+        if !node.participates_in_paint() || !node.subtree_needs_paint {
             self.diagnostics.display_lists_reused += 1;
             return;
         }
@@ -1289,7 +1297,7 @@ impl WidgetTree {
             || visible_paint_children(node).iter().any(|child| {
                 self.renders
                     .get(child.0)
-                    .is_some_and(|child| !child.parked && child.subtree_needs_paint)
+                    .is_some_and(|child| child.participates_in_paint() && child.subtree_needs_paint)
             });
         self.render_live_mut(id, "retained render must remain live")
             .subtree_needs_paint = pending;
@@ -2057,7 +2065,7 @@ impl WidgetTree {
         point: Offset,
         origin: Offset,
     ) -> bool {
-        if node.parked {
+        if !node.participates_in_paint() {
             return true;
         }
         if let Some(clips) = &node.parent_sliver_layers {

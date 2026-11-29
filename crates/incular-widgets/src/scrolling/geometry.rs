@@ -143,6 +143,9 @@ pub struct SliverChildLayout {
 pub enum SliverChildPlacement {
     /// Translate with the content and use normal paint order.
     Flow,
+    /// Laid out in the sliver cache but outside its current paint window.
+    /// Remains available to accessibility traversal, but does not paint or hit-test.
+    CacheOnly,
     /// Keep the element alive outside the sliver cache without displaying it.
     Parked,
     /// Lay out a prototype to obtain its size, without painting or input.

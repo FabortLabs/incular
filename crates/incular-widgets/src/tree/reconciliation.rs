@@ -922,6 +922,7 @@ impl WidgetTree {
             },
             dirty: DirtyFlags::LAYOUT | DirtyFlags::PAINT,
             parked: false,
+            sliver_cache_only: false,
             parent_sliver_layers: None,
             subtree_needs_paint: true,
             semantics_dirty: SemanticsDirty::Subtree,
@@ -2045,8 +2046,11 @@ impl WidgetTree {
             }
             let parked = layout.placement.is_hidden();
             let visibility_changed = node.parked != parked;
+            let cache_only = layout.placement == crate::scrolling::SliverChildPlacement::CacheOnly;
+            let paint_window_changed = node.sliver_cache_only != cache_only;
             node.parked = parked;
-            if hit_clip_changed || visibility_changed {
+            node.sliver_cache_only = cache_only;
+            if hit_clip_changed || visibility_changed || paint_window_changed {
                 self.input.hover_hit_revision = self.input.hover_hit_revision.wrapping_add(1);
             }
             if layer_changed || visibility_changed {
@@ -3876,27 +3880,38 @@ impl WidgetTree {
                 *render_children.get(index)?,
                 "mounted child render must remain live",
             );
-            (!child.parked).then_some(child.object.layers.root)
+            child
+                .participates_in_paint()
+                .then_some(child.object.layers.root)
         };
         let mut child_layers = if let Some(order) = self
             .render_live(render, "mounted render must remain live")
             .flow_paint_order()
         {
-            order.iter().filter_map(|child| {
-                let node = self.render_live(*child, "mounted flow child render must remain live");
-                (!node.parked).then_some(node.object.layers.root)
-            }).collect()
+            order
+                .iter()
+                .filter_map(|child| {
+                    let node =
+                        self.render_live(*child, "mounted flow child render must remain live");
+                    node.participates_in_paint()
+                        .then_some(node.object.layers.root)
+                })
+                .collect()
         } else if let Some(visible) = self
             .render_live(render, "mounted paragraph must remain live")
             .inline_visible_children()
         {
-            render_children.iter().filter_map(|child| {
-                if !visible.contains(child) {
-                    return None;
-                }
-                let node = self.render_live(*child, "mounted inline child must remain live");
-                (!node.parked).then_some(node.object.layers.root)
-            }).collect()
+            render_children
+                .iter()
+                .filter_map(|child| {
+                    if !visible.contains(child) {
+                        return None;
+                    }
+                    let node = self.render_live(*child, "mounted inline child must remain live");
+                    node.participates_in_paint()
+                        .then_some(node.object.layers.root)
+                })
+                .collect()
         } else if let Some(slots) = paint_slots {
             slots
                 .into_iter()
@@ -3943,7 +3958,7 @@ impl WidgetTree {
         for child in render_children {
             let child = self.render_live_mut(child, "mounted child render must remain live");
             child.parent = Some(render);
-            child_needs_paint |= !child.parked && child.subtree_needs_paint;
+            child_needs_paint |= child.participates_in_paint() && child.subtree_needs_paint;
         }
         if children_changed {
             self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);

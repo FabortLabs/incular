@@ -3537,7 +3537,7 @@ impl WidgetTree {
     #[must_use]
     pub fn render_compositing_layer(&self, element: ElementId) -> Option<incular_painting::LayerId> {
         let render = self.renders.get(self.render_id(element)?.0)?;
-        if render.parked {
+        if !render.participates_in_paint() {
             return None;
         }
         super::painting::repaint_boundary_layer(render)

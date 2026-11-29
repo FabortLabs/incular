@@ -135,6 +135,7 @@ impl WidgetTree {
         let node = self.render_live_mut(render, "global key render must remain live");
         node.parent = None;
         node.parked = false;
+        node.sliver_cache_only = false;
         node.parent_sliver_layers = None;
         // Placement is parent data, not part of the retained widget. Clear
         // it in both coordinate readers and the compositor before adoption;

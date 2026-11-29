@@ -553,6 +553,8 @@ pub(crate) struct RenderNode {
     pub(crate) dirty: DirtyFlags,
     /// Retained for state while excluded from presentation by its parent.
     pub(crate) parked: bool,
+    /// A sliver cache child keeps layout and semantics without a paint layer.
+    pub(crate) sliver_cache_only: bool,
     pub(crate) parent_sliver_layers:
         Option<Rc<[crate::scrolling::sliver_layer::SliverLayerPlacement]>>,
     /// Whether this node or a descendant still has [`DirtyFlags::PAINT`].
@@ -674,6 +676,10 @@ impl DerefMut for RenderNode {
 }
 
 impl RenderNode {
+    pub(crate) fn participates_in_paint(&self) -> bool {
+        !self.parked && !self.sliver_cache_only
+    }
+
     pub(crate) fn feature_matches_kind(&self) -> bool {
         self.object.feature.class() == RenderFeatureState::class_for(self.object.kind())
     }
