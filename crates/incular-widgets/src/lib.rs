@@ -115,9 +115,11 @@ mod transient;
 mod text_formatters;
 mod tree;
 mod tweens;
+mod undo_history_controller;
 mod util;
 mod utilities;
 pub mod widget_previews;
+pub use undo_history_controller::{UndoHistoryController, UndoHistoryValue};
 
 // Re-export only the Flutter Widgets vocabulary.  Retained-tree IDs,
 // renderer diagnostics, and Incular-only helpers stay private to this crate;

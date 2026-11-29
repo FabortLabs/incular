@@ -8,7 +8,9 @@ use incular_core::{InputEvent, Offset, PointerPhase, Size};
 use incular_platform::{PlatformEvent, UndoDirection, UndoManagerCommand};
 use incular_runtime::{Runtime, TextShortcutPlatform};
 use incular_text::{TextEditingValue, TextSelection};
-use incular_widgets::{Column, EditableText, FocusNode, Widget, internal::TextEditingController};
+use incular_widgets::{
+    Column, EditableText, Focus, FocusNode, SizedBox, Widget, internal::TextEditingController,
+};
 use std::time::{Duration, Instant};
 
 fn constraints() -> Constraints {
@@ -103,6 +105,89 @@ fn without_a_focused_field_platform_undo_does_nothing() {
     controller.set_text("b");
     assert!(!runtime.handle_platform_undo(UndoDirection::Undo));
     assert_eq!(controller.text(), "b");
+}
+
+#[test]
+fn native_ios_undo_tracks_both_flags_and_retires_the_editor_client_on_blur_or_disposal() {
+    let focus = FocusNode::new();
+    let sibling = FocusNode::new();
+    let editor = TextEditingController::with_text("0");
+    editor.set_selection(TextSelection::collapsed(1));
+    let scene = |editor_present| {
+        let mut children: Vec<Widget> = Vec::new();
+        if editor_present {
+            children.push(
+                Widget::from(field(&editor).focus_node(focus.clone())).with_key("history-editor"),
+            );
+        }
+        children.push(
+            Widget::from(Focus::new(SizedBox::new().width(90.).height(30.)).node(sibling.clone()))
+                .with_key("not-an-undo-client"),
+        );
+        Widget::from(Column::new(children))
+    };
+    let mut runtime = Runtime::new(scene(true)).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Ios);
+    let start = Instant::now();
+    let frame = |runtime: &mut Runtime, millis| {
+        runtime
+            .run_frame_at(constraints(), start + Duration::from_millis(millis))
+            .unwrap();
+    };
+    frame(&mut runtime, 0);
+    assert!(!runtime.handle_platform_undo(UndoDirection::Undo));
+    assert!(runtime.take_undo_manager_commands().is_empty());
+
+    focus.request_focus();
+    frame(&mut runtime, 0);
+    assert!(focus.has_primary_focus());
+    assert_eq!(runtime.take_undo_manager_commands(), [state(false, false)]);
+    frame(&mut runtime, 500);
+    editor.set_value(TextEditingValue::new("1").with_selection(TextSelection::collapsed(1)));
+    frame(&mut runtime, 999);
+    assert!(
+        runtime.take_undo_manager_commands().is_empty(),
+        "not committed at 499 ms"
+    );
+    frame(&mut runtime, 1000);
+    assert_eq!(runtime.take_undo_manager_commands(), [state(true, false)]);
+    editor.set_value(TextEditingValue::new("2").with_selection(TextSelection::collapsed(1)));
+    frame(&mut runtime, 1500);
+    assert!(
+        runtime.take_undo_manager_commands().is_empty(),
+        "availability was unchanged"
+    );
+
+    sibling.request_focus();
+    frame(&mut runtime, 1500);
+    assert!(!focus.has_focus());
+    assert!(!runtime.handle_platform_undo(UndoDirection::Undo));
+    assert_eq!(editor.text(), "2");
+    focus.request_focus();
+    frame(&mut runtime, 1500);
+    assert_eq!(runtime.take_undo_manager_commands(), [state(true, false)]);
+
+    assert!(runtime.handle_platform_undo(UndoDirection::Undo));
+    frame(&mut runtime, 1500);
+    assert_eq!(editor.text(), "1");
+    assert_eq!(runtime.take_undo_manager_commands(), [state(true, true)]);
+    assert!(runtime.handle_platform_undo(UndoDirection::Undo));
+    frame(&mut runtime, 1500);
+    assert_eq!(editor.text(), "0");
+    assert_eq!(runtime.take_undo_manager_commands(), [state(false, true)]);
+    assert!(runtime.handle_platform_undo(UndoDirection::Redo));
+    frame(&mut runtime, 1500);
+    assert_eq!(editor.text(), "1");
+    assert_eq!(runtime.take_undo_manager_commands(), [state(true, true)]);
+
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene(false)).unwrap();
+    frame(&mut runtime, 1500);
+    assert!(!focus.has_focus());
+    focus.request_focus();
+    assert!(!runtime.handle_platform_undo(UndoDirection::Undo));
+    assert_eq!(editor.text(), "1");
+    assert!(runtime.take_undo_manager_commands().is_empty());
 }
 
 #[test]

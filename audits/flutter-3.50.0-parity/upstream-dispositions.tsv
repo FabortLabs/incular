@@ -6093,3 +6093,11 @@ packages/flutter/test/widgets/independent_widget_layout_test.dart	241	able to te
 packages/flutter/test/widgets/selectable_region_context_menu_test.dart	161	right click does not dispatch event to previous stale client after losing focus	partial-match	upstream-selectable-browser-stale-focus.md
 packages/flutter/test/widgets/selectable_region_context_menu_test.dart	238	detach only clears the active client when detaching the active client	partial-match	upstream-selectable-browser-stale-focus.md
 packages/flutter/test/widgets/selectable_region_context_menu_test.dart	362	losing focus still detaches the client	partial-match	upstream-selectable-browser-stale-focus.md
+packages/flutter/test/widgets/undo_history_test.dart	31	UndoHistory widget registers as global undo/redo client	partial-match	upstream-undo-history-controller.md
+packages/flutter/test/widgets/undo_history_test.dart	66	UndoHistory widget deregisters as global undo/redo client when it loses focus	partial-match	upstream-undo-history-controller.md
+packages/flutter/test/widgets/undo_history_test.dart	103	UndoHistory widget deregisters as global undo/redo client when disposed	partial-match	upstream-undo-history-controller.md
+packages/flutter/test/widgets/undo_history_test.dart	437	changes should send setUndoState to the UndoManagerConnection on iOS	partial-match	upstream-undo-history-controller.md
+packages/flutter/test/widgets/undo_history_test.dart	531	handlePlatformUndo should undo or redo appropriately on iOS	partial-match	upstream-undo-history-controller.md
+packages/flutter/test/widgets/undo_history_test.dart	623	UndoHistoryController notifies onUndo listeners onUndo	paired-match	upstream-undo-history-controller.md
+packages/flutter/test/widgets/undo_history_test.dart	643	UndoHistoryController notifies onRedo listeners onRedo	paired-match	upstream-undo-history-controller.md
+packages/flutter/test/widgets/undo_history_test.dart	663	UndoHistoryController notifies listeners on value change	paired-match	upstream-undo-history-controller.md
