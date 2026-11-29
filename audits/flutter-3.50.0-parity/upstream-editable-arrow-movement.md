@@ -78,3 +78,25 @@ The browser fixture compares the framework's keyboard behavior, not
 browser-native text controls or GPU raster output. The engine and
 renderer choice are unchanged. Both focused Rust targets passed
 (31 tests).
+
+## Browser selection during an active composition
+
+The six pinned Chromium originals at
+`widgets/editable_text_shortcuts_test.dart:2792,2816,2840,2864,2888,2912`
+passed. They start with selection and composing range 0→3 and send
+Shift+Arrow, Home or End. The browser framework must leave the text,
+selection and composing range alone. Before the fix Incular changed the
+selection for every chord, and Down and End could also clear composition.
+
+The Web runtime now declines the default caret movement action while
+the controller has a composing range and interactive selection is
+enabled. This covers editing-client updates that do not mark each
+keyboard event with the DOM's composition flag. The existing browser
+shim still owns that flag's ordinary event routing. The change does not
+disable these actions on non-web targets.
+
+The original at :2816 is named Right but sends Left. The native Wasm
+probe matches that input and has a separate true Right Arrow control.
+An additional disabled-selection control shows that the guard does not
+block permitted caret collapse in that mode. All 38 Wasm observations
+(30 adjacent and eight composing) passed with the same focused editor.

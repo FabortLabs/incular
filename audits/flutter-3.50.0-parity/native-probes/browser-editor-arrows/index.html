@@ -41,7 +41,7 @@
     const mismatches = [];
     for (const platform of ["linux", "macOS", "windows"]) {
       for (const [line, key, text, interactive, full, expected] of cases) {
-        probe = new EditorArrowProbe(platform, text, interactive);
+        probe = new EditorArrowProbe(platform, text, interactive, 10);
         surface.focus();
         keyError = null;
         const init = {
@@ -61,6 +61,33 @@
         }
         probe.free();
       }
+    }
+    const composingText = "Now is the time for\nall good people\nto come to the aid\nof their country.";
+    for (const [line, key, shiftKey, interactive = true, expected = "0:3"] of [
+      [2792, "ArrowLeft", true],
+      [2816, "ArrowLeft", true], // This original is named Right but sends Left.
+      ["extra", "ArrowRight", true],
+      [2840, "ArrowUp", true],
+      [2864, "ArrowDown", true],
+      [2888, "Home", false],
+      [2912, "End", false],
+      ["disabled", "ArrowLeft", true, false, "0:0"],
+    ]) {
+      probe = new EditorArrowProbe("linux", composingText, interactive, 12);
+      probe.start_composing();
+      surface.focus();
+      keyError = null;
+      for (const type of ["keydown", "keyup"]) {
+        surface.dispatchEvent(new KeyboardEvent(type, { key, code: key, shiftKey }));
+      }
+      const actual = probe.offsets();
+      const description = `linux :${line} composing ${key} → ${actual}`;
+      observations.push(description);
+      if (keyError || actual !== expected || probe.text() !== composingText
+        || !probe.focused() || !probe.composing_unchanged() || document.activeElement !== surface) {
+        mismatches.push(`${description}, expected selection ${expected} and composition 0:3: ${keyError ?? "state mismatch"}`);
+      }
+      probe.free();
     }
     output.textContent = [
       mismatches.length ? "FAIL" : "PASS", ...observations, ...mismatches,

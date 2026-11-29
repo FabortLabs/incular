@@ -1,7 +1,10 @@
 use incular_config::Constraints;
 use incular_core::{Code, InputEvent, KeyboardEvent, KeyboardKey, Modifiers, NamedKey, Size};
 use incular_runtime::{Runtime, TextShortcutPlatform};
-use incular_text::{FlutterTextSelection, TextEditingController, TextStyle};
+use incular_text::{
+    FlutterTextSelection, TextEditingController, TextEditingValue, TextRange, TextSelection,
+    TextStyle,
+};
 use incular_widgets::{EditableText, FocusNode, TextDirection};
 use wasm_bindgen::prelude::*;
 
@@ -15,7 +18,7 @@ pub struct EditorArrowProbe {
 #[wasm_bindgen]
 impl EditorArrowProbe {
     #[wasm_bindgen(constructor)]
-    pub fn new(platform: &str, text: String, interactive: bool) -> Self {
+    pub fn new(platform: &str, text: String, interactive: bool, font_size: f32) -> Self {
         thread_local! {
             static FONT: std::cell::OnceCell<()> = const { std::cell::OnceCell::new() };
         }
@@ -41,7 +44,7 @@ impl EditorArrowProbe {
             .autofocus(true)
             .multiline(true)
             .cursor_width(0.)
-            .style(TextStyle::new().font_size(10.))
+            .style(TextStyle::new().font_size(font_size))
             .text_direction(TextDirection::Ltr)
             .enable_interactive_selection(interactive);
         let mut runtime = Runtime::new(editor.into()).unwrap();
@@ -62,6 +65,8 @@ impl EditorArrowProbe {
             "ArrowDown" => (NamedKey::ArrowDown, Code::ArrowDown),
             "ArrowLeft" => (NamedKey::ArrowLeft, Code::ArrowLeft),
             "ArrowRight" => (NamedKey::ArrowRight, Code::ArrowRight),
+            "Home" => (NamedKey::Home, Code::Home),
+            "End" => (NamedKey::End, Code::End),
             _ => panic!("unexpected key"),
         };
         let mut event = if down {
@@ -80,6 +85,20 @@ impl EditorArrowProbe {
         }
         let _ = self.runtime.handle_input(InputEvent::Key(event));
         Self::frame_runtime(&mut self.runtime);
+    }
+
+    pub fn start_composing(&mut self) {
+        self.controller.set_value(
+            TextEditingValue::new(self.controller.text())
+                .with_selection(TextSelection::new(0, 3))
+                .with_composing(Some(TextRange::new(0, 3))),
+        );
+        Self::frame_runtime(&mut self.runtime);
+    }
+
+    pub fn composing_unchanged(&self) -> bool {
+        self.controller
+            .with_value(|value| value.composing == Some(TextRange::new(0, 3)))
     }
 
     pub fn offsets(&self) -> String {

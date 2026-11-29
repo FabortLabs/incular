@@ -5344,3 +5344,9 @@ packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2149	select left
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2168	select right should not expand selection if selection is disabled	paired-match	upstream-editable-arrow-movement.md#browser-selection-with-shift-and-arrows
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2187	select all left	paired-match	upstream-editable-arrow-movement.md#browser-selection-with-shift-and-arrows
 packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2207	select all right	paired-match	upstream-editable-arrow-movement.md#browser-selection-with-shift-and-arrows
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2792	character modifier + arrowLeft in composing	paired-match	upstream-editable-arrow-movement.md#browser-selection-during-an-active-composition
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2816	character modifier + arrowRight in composing	paired-match	upstream-editable-arrow-movement.md#browser-selection-during-an-active-composition
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2840	character modifier + arrowUp in composing	paired-match	upstream-editable-arrow-movement.md#browser-selection-during-an-active-composition
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2864	character modifier + arrowDown in composing	paired-match	upstream-editable-arrow-movement.md#browser-selection-during-an-active-composition
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2888	home in composing	paired-match	upstream-editable-arrow-movement.md#browser-selection-during-an-active-composition
+packages/flutter/test/widgets/editable_text_shortcuts_test.dart	2912	end in composing	paired-match	upstream-editable-arrow-movement.md#browser-selection-during-an-active-composition

@@ -654,6 +654,30 @@ impl Runtime {
             SelectAll, TransposeCharacters, Undo,
         };
         let value = controller.value();
+        // Flutter Web leaves caret movement to the active composition.
+        // This also covers committed composing ranges from an editing
+        // client, whose key packets may not carry DOM isComposing.
+        if cfg!(target_arch = "wasm32")
+            && value.composing.is_some()
+            && matches!(
+                intent,
+                ExtendByCharacter { .. }
+                    | ExtendToNextWordBoundary { .. }
+                    | ExtendToNextWordBoundaryOrCaretLocation { .. }
+                    | ExtendToNextParagraphBoundary { .. }
+                    | ExtendToNextParagraphBoundaryOrCaretLocation { .. }
+                    | ExtendToLineBreak { .. }
+                    | ExtendToDocumentBoundary { .. }
+                    | ExpandToLineBreak { .. }
+                    | ExpandToDocumentBoundary { .. }
+                    | ExtendVerticallyToAdjacentLine { .. }
+                    | ExtendVerticallyToAdjacentPage { .. }
+                    | ScrollToDocumentBoundary { .. }
+            )
+            && self.tree.text_field_keyboard_selection_enabled(field)
+        {
+            return false;
+        }
         let text = value.text.as_str();
         let selection = value.selection;
         let obscured = self.text_field_obscured(field);
