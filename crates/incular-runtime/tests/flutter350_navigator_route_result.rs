@@ -670,3 +670,45 @@ fn changing_navigator_focus_config_does_not_move_focus_and_route_override_wins()
     assert_eq!(navigator.current().unwrap().id, explicit);
     assert!(!focus.has_focus());
 }
+
+#[test]
+fn a_mounted_route_can_supply_a_result_after_local_back() {
+    use incular_navigation::{LocalHistoryEntry, PopResult};
+    use std::cell::Cell;
+    let navigator = Navigator::new();
+    let root = navigator.push(page("/", || {}));
+    let fallback = Rc::new(Cell::new("initial"));
+    let calls = Rc::new(Cell::new(0));
+    let pending = navigator.push_with_result_or_else(
+        page("/result", {
+            let fallback = fallback.clone();
+            move || fallback.set("updated by the mounted route")
+        }),
+        {
+            let fallback = fallback.clone();
+            let calls = calls.clone();
+            move || {
+                calls.set(calls.get() + 1);
+                Some(fallback.get())
+            }
+        },
+    );
+    let mut host = Host::new(&navigator);
+    host.frame();
+    let mut result = Box::pin(pending.wait());
+    let mut context = Context::from_waker(Waker::noop());
+    assert_eq!(result.as_mut().poll(&mut context), Poll::Pending);
+    host.tap("/result");
+    assert!(navigator.add_local_history_entry(pending.id(), LocalHistoryEntry::default()));
+    assert!(matches!(navigator.maybe_pop(), PopResult::HandledLocally));
+    host.frame();
+    assert_eq!(calls.get(), 0);
+    assert_eq!(result.as_mut().poll(&mut context), Poll::Pending);
+    assert!(navigator.remove_route(pending.id()).is_some());
+    assert_eq!(
+        result.as_mut().poll(&mut context),
+        Poll::Ready(Some("updated by the mounted route"))
+    );
+    assert_eq!(calls.get(), 1);
+    assert_eq!(navigator.current().unwrap().id, root);
+}

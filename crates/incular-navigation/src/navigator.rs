@@ -155,18 +155,37 @@ trait RouteCompletion {
     fn finish(self: Box<Self>, value: Option<Box<dyn Any>>);
 }
 
-impl<T: 'static> RouteCompletion for RouteResult<Option<T>> {
+type DefaultRouteResult<T> = Box<dyn FnOnce() -> Option<T>>;
+
+struct TypedRouteCompletion<T> {
+    result: RouteResult<Option<T>>,
+    default: Option<DefaultRouteResult<T>>,
+}
+
+impl<T: 'static> RouteCompletion for TypedRouteCompletion<T> {
     fn value_type(&self) -> TypeId {
         TypeId::of::<T>()
     }
 
     fn finish(self: Box<Self>, value: Option<Box<dyn Any>>) {
-        let typed = value.map(|value| {
+        let Self { result, default } = *self;
+        let mut pending = None;
+        let mut value = value.map(|value| {
             *value
                 .downcast::<T>()
                 .unwrap_or_else(|_| unreachable!("route result type checked before stack mutation"))
         });
-        let _ = self.complete(typed);
+        if value.is_none()
+            && let Some(default) = default
+        {
+            // Even a bad user default must not leave a retired route's
+            // caller permanently pending.
+            deliver_isolated(&mut pending, || value = default());
+        }
+        deliver_isolated(&mut pending, || {
+            let _ = result.complete(value);
+        });
+        resume_isolated(pending);
     }
 }
 
@@ -218,9 +237,9 @@ impl RouteLifetime {
         }
     }
 
-    fn with_result<T: 'static>(result: RouteResult<Option<T>>) -> Self {
+    fn with_result<T: 'static>(completion: TypedRouteCompletion<T>) -> Self {
         let lifetime = Self::new();
-        lifetime.state.borrow_mut().result = Some(Box::new(result));
+        lifetime.state.borrow_mut().result = Some(Box::new(completion));
         lifetime
     }
 
@@ -713,8 +732,32 @@ impl Navigator {
     /// Pushes a route and gives its caller a typed asynchronous result.
     /// The result is attached before observers can reenter and retire it.
     pub fn push_with_result<T: 'static>(&self, route: Route) -> PendingRoute<T> {
+        self.push_with_completion(route, None)
+    }
+
+    /// Pushes a route whose result-less retirement reads a route-owned
+    /// fallback. As with Flutter's `Route.currentResult`, the value is
+    /// resolved when the route actually retires, not when it is pushed.
+    /// An explicit result wins and a local-history-only Back does not
+    /// evaluate the fallback or complete the caller.
+    pub fn push_with_result_or_else<T: 'static>(
+        &self,
+        route: Route,
+        default: impl FnOnce() -> Option<T> + 'static,
+    ) -> PendingRoute<T> {
+        self.push_with_completion(route, Some(Box::new(default)))
+    }
+
+    fn push_with_completion<T: 'static>(
+        &self,
+        route: Route,
+        default: Option<DefaultRouteResult<T>>,
+    ) -> PendingRoute<T> {
         let result = RouteResult::new();
-        let lifetime = RouteLifetime::with_result(result.clone());
+        let lifetime = RouteLifetime::with_result(TypedRouteCompletion {
+            result: result.clone(),
+            default,
+        });
         let id = self.push_entry_with_lifetime(route, None, None, lifetime);
         PendingRoute { id, result }
     }

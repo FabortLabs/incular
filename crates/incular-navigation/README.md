@@ -87,3 +87,7 @@ Retiring the route without a supplied value completes the wait with `None`.
 `Navigator::set_request_focus(false)` disables automatic focus on new
 routes. An explicit route-level focus preference overrides the navigator.
 Changing the preference does not itself move focus.
+
+Use `push_with_result_or_else` when a route should supply its current
+value on dismissal without an explicit result. The fallback runs once
+on retirement, not on push or a local-history-only Back.

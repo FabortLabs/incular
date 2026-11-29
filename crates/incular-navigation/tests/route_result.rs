@@ -428,3 +428,72 @@ fn a_declarative_completion_does_not_pop_lower_local_history() {
     assert_eq!(&*log.borrow(), &["upper"]);
     assert!(entries.iter().all(|entry| !entry.is_attached()));
 }
+
+#[test]
+fn retirement_reads_the_current_fallback_and_explicit_results_bypass_it() {
+    use incular_navigation::{LocalHistoryEntry, Navigator, PopResult, Route};
+    use incular_widgets::SizedBox;
+    use std::{cell::Cell, rc::Rc};
+    for mode in ["pop", "remove", "explicit", "local first", "null"] {
+        let navigator = Navigator::new();
+        navigator.push(Route::new("/", SizedBox::shrink()));
+        let reads = Rc::new(Cell::new(0));
+        let fallback = Rc::new(Cell::new(Some("initial")));
+        let pending =
+            navigator.push_with_result_or_else(Route::new("/result", SizedBox::shrink()), {
+                let reads = reads.clone();
+                let fallback = fallback.clone();
+                move || {
+                    reads.set(reads.get() + 1);
+                    fallback.get()
+                }
+            });
+        let mut result = Box::pin(pending.wait());
+        let mut context = Context::from_waker(Waker::noop());
+        assert_eq!(result.as_mut().poll(&mut context), Poll::Pending);
+        assert_eq!(reads.get(), 0);
+        fallback.set((mode != "null").then_some("updated"));
+        if mode == "local first" {
+            assert!(navigator.add_local_history_entry(pending.id(), LocalHistoryEntry::default()));
+            assert!(matches!(navigator.maybe_pop(), PopResult::HandledLocally));
+            assert_eq!(reads.get(), 0);
+            assert_eq!(result.as_mut().poll(&mut context), Poll::Pending);
+            fallback.set(Some("after local back"));
+        }
+
+        match mode {
+            "remove" => assert!(navigator.remove_route(pending.id()).is_some()),
+            "explicit" => assert!(navigator.pop_with_result("explicit").is_ok()),
+            _ => assert!(navigator.pop().is_some()),
+        }
+        let expected = if mode == "explicit" {
+            Some("explicit")
+        } else {
+            fallback.get()
+        };
+        assert_eq!(result.as_mut().poll(&mut context), Poll::Ready(expected));
+        assert_eq!(reads.get(), usize::from(mode != "explicit"));
+    }
+}
+
+#[test]
+fn a_panicking_default_cannot_keep_the_removed_route_pending() {
+    use incular_navigation::{Navigator, Route};
+    use incular_widgets::SizedBox;
+    let navigator = Navigator::new();
+    let result = navigator
+        .push_with_result_or_else::<String>(Route::new("/result", SizedBox::shrink()), || {
+            panic!("result provider failed")
+        });
+    let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| navigator.pop()));
+    assert!(error.is_err());
+    assert!(navigator.current().is_none());
+    assert!(result.is_complete());
+    let mut awaited = Box::pin(result.wait());
+    assert_eq!(
+        awaited
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop())),
+        Poll::Ready(None)
+    );
+}

@@ -115,3 +115,18 @@ retirement; its fixture has no animated exit. An adjacent
 native test also verifies that a lower page marked for completion
 does not perform those local pops. All 100 focused navigation
 and seven mounted checks passed.
+
+## Route-owned fallback results
+
+This is authored evidence, not an original registration. The pinned
+`navigator_current_result_test.dart` probe passed five cases. Flutter
+reads the mounted route's current fallback on a pop or removal without
+a supplied value, skips it for an explicit result, and does not read
+it on local-history-only Back. A null fallback completes with null.
+
+The native typed route can now supply the same retirement-time value.
+Focused tests verify all five cases, callback invocation counts, and an
+actual mounted tap that changes the value before local Back and final
+removal. A native panic-isolation control confirms a faulty fallback
+cannot strand its caller or postpone route retirement. All 102 core
+navigation and ten mounted checks passed.
