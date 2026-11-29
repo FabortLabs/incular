@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use incular_config::{Axis, Constraints, TargetPlatform, TextDirection};
 use incular_core::{
-    InputEvent, Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, Size,
-    time::Instant,
+    Code, InputEvent, KeyboardEvent, KeyboardKey, Modifiers, NamedKey, Offset,
+    PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, Size, time::Instant,
 };
 use incular_runtime::Runtime;
 use incular_scroll::{ScrollController, ScrollPhysics};
@@ -540,4 +540,134 @@ fn releasing_a_selection_drag_stops_mid_extent_edge_scrolling() {
     assert_eq!(scene.scroll.offset(), stopped);
     scene.advance(300);
     assert_eq!(scene.scroll.offset(), stopped);
+}
+
+fn check_keyboard_selection(axis: Axis, reverse: bool, platform: TargetPlatform) {
+    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
+        return;
+    };
+    const FONT: &str = "Pinned scroll selection Ahem";
+    incular_text::register_application_font_as(FONT, std::fs::read(path).unwrap());
+    let style = TextStyle::new()
+        .font_family(FONT)
+        .font_size(48.)
+        .line_height_absolute(48.);
+    let scroll = ScrollController::new();
+    let list = ListView::builder(100, move |index| {
+        Widget::from(Text::new(format!("Item {index}")).style(style.clone())).with_key(index as u64)
+    })
+    .scroll_direction(axis)
+    .reverse(reverse)
+    .item_extent(if axis == Axis::Vertical { 48. } else { 288. })
+    .controller(scroll.clone());
+    let mut scene = ListSelection::mount_scene(list, scroll);
+    scene.runtime.set_text_target_platform(platform);
+    let expect = |scene: &ListSelection, index, start, end, offset| {
+        let ranges = scene
+            .runtime
+            .tree()
+            .retained_paragraph_selections(scene.item(index));
+        assert_eq!(
+            ranges.len(),
+            1,
+            "{axis:?} reverse={reverse} {platform:?}, item {index}"
+        );
+        let range = ranges[0].range();
+        assert_eq!(
+            (range.start, range.end),
+            (start, end),
+            "{axis:?} reverse={reverse} {platform:?}, item {index}"
+        );
+        assert_eq!(
+            scene.scroll.offset(),
+            offset,
+            "{axis:?} reverse={reverse} {platform:?}, item {index}"
+        );
+    };
+    let (start_item, base, extent, expected_steps): (
+        u64,
+        usize,
+        usize,
+        &[(u64, usize, usize, f32)],
+    ) = match (axis, reverse) {
+        (Axis::Vertical, false) => (
+            9,
+            2,
+            4,
+            &[
+                (10, 0, 4, 0.),
+                (11, 0, 4, 0.),
+                (12, 0, 4, 24.),
+                (13, 0, 4, 72.),
+            ],
+        ),
+        (Axis::Vertical, true) => (
+            9,
+            2,
+            4,
+            &[
+                (10, 2, 7, 0.),
+                (11, 2, 7, 0.),
+                (12, 2, 7, 24.),
+                (13, 2, 7, 72.),
+            ],
+        ),
+        (Axis::Horizontal, false) => (2, 0, 1, &[(2, 0, 6, 64.), (3, 0, 6, 352.)]),
+        (Axis::Horizontal, true) => (1, 5, 4, &[(1, 0, 5, 0.), (2, 0, 6, 64.), (3, 0, 6, 352.)]),
+    };
+    scene.pointer_at(PointerPhase::Down, scene.caret(start_item, base, 5.));
+    scene.frame();
+    scene.drag(start_item, extent, 5.);
+    scene.frame();
+    scene.pointer_at(PointerPhase::Up, scene.caret(start_item, extent, 5.));
+    scene.frame();
+    expect(&scene, start_item, base.min(extent), base.max(extent), 0.);
+
+    let (named, code) = if reverse {
+        (NamedKey::ArrowUp, Code::ArrowUp)
+    } else {
+        (NamedKey::ArrowDown, Code::ArrowDown)
+    };
+    for &(item, start, end, offset) in expected_steps {
+        let mut event = KeyboardEvent::key_down(KeyboardKey::Named(named), code);
+        event.modifiers = Modifiers::SHIFT;
+        let _ = scene
+            .runtime
+            .handle_input_at(InputEvent::Key(event), scene.now);
+        scene.frame();
+        expect(&scene, item, start, end, offset);
+    }
+}
+
+fn check_keyboard_selection_platforms(axis: Axis, reverse: bool) {
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Ios,
+        TargetPlatform::Linux,
+        TargetPlatform::MacOs,
+        TargetPlatform::Windows,
+    ] {
+        check_keyboard_selection(axis, reverse, platform);
+    }
+}
+
+#[test]
+fn keyboard_selection_reveals_vertical_rows_at_the_exact_flutter_offsets() {
+    check_keyboard_selection_platforms(Axis::Vertical, false);
+}
+
+#[test]
+fn keyboard_selection_reveals_reversed_vertical_rows_at_the_exact_flutter_offsets() {
+    check_keyboard_selection_platforms(Axis::Vertical, true);
+}
+
+#[test]
+fn keyboard_selection_reveals_horizontal_items_at_the_exact_flutter_offsets() {
+    check_keyboard_selection_platforms(Axis::Horizontal, false);
+}
+
+#[test]
+fn keyboard_selection_reveals_reversed_horizontal_items_at_the_exact_flutter_offsets() {
+    check_keyboard_selection_platforms(Axis::Horizontal, true);
 }

@@ -2308,6 +2308,70 @@ impl WidgetTree {
         Some((adjusting_extent, baseline))
     }
 
+    /// Reveals just the keyboard-adjusted edge. The horizontal request is
+    /// the text hit position, not a wider painted caret; vertically the
+    /// whole selected line must fit. A range spanning into a scrollable
+    /// from outside should not unexpectedly drive that inner viewport.
+    #[doc(hidden)]
+    pub fn reveal_selectable_keyboard_edge(&self, area: ElementId, adjusting_extent: bool) -> bool {
+        let Some(selection) = self.static_selections.get(&area) else {
+            return false;
+        };
+        let (edge, opposite) = if adjusting_extent {
+            (selection.extent, selection.anchor)
+        } else {
+            (selection.anchor, selection.extent)
+        };
+        let Some(render) = self.render_id(edge.element) else { return false; };
+        let Some(layout) = self.renders.get(render.0).and_then(RenderNode::text_layout) else {
+            return false;
+        };
+        let line_index = line_for_caret(layout.as_ref(), edge.byte, edge.affinity);
+        let Some(line) = layout.get_line(line_index) else { return false; };
+        let x = line_caret_x_for_affinity(layout.as_ref(), line_index, edge.byte, edge.affinity);
+        let transform = self.render_world_transform(render);
+        let Some((viewport, controller, axis, reverse, _)) = self
+            .scrollable_viewport_chain(edge.element)
+            .into_iter()
+            .find(|(viewport, ..)| self.is_ancestor(*viewport, opposite.element))
+        else {
+            return false;
+        };
+        let Some((placement, viewport_size)) = self.element_geometry(viewport) else {
+            return false;
+        };
+        let Some(inverse) = placement.inverse() else { return false; };
+        if !viewport_size.width.is_finite() || !viewport_size.height.is_finite()
+            || viewport_size.width <= 0. || viewport_size.height <= 0.
+        {
+            return false;
+        }
+        let into_viewport = inverse.then(transform);
+        let top = into_viewport.transform_point(Offset::new(x, line.top()));
+        let bottom = into_viewport.transform_point(Offset::new(x, line.top() + line.height()));
+        if ![top.x, top.y, bottom.x, bottom.y].into_iter().all(f32::is_finite) {
+            return false;
+        }
+        let excess = match axis {
+            Axis::Horizontal => top.x - top.x.clamp(0., viewport_size.width),
+            Axis::Vertical => {
+                let first = top.y.min(bottom.y);
+                let last = top.y.max(bottom.y);
+                if first <= 0. && last >= viewport_size.height {
+                    0.
+                } else if last > viewport_size.height {
+                    last - viewport_size.height
+                } else {
+                    first.min(0.)
+                }
+            }
+        };
+        let pixels = controller.offset();
+        let next = (pixels + if reverse { -excess } else { excess })
+            .clamp(controller.min_offset(), controller.max_offset());
+        next != pixels && controller.jump_to_position(next)
+    }
+
     fn selectable_edge_matching_direction(
         &self,
         area: ElementId,

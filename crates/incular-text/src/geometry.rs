@@ -182,6 +182,12 @@ impl<'a> TextLineRef<'a> {
         self.line.top + self.y
     }
 
+    /// The measured height of this visual line, including its line spacing.
+    #[must_use]
+    pub fn height(&self) -> f32 {
+        self.line.height
+    }
+
     #[must_use]
     pub fn baseline(&self) -> f32 {
         self.line.baseline + self.y

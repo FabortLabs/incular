@@ -5985,3 +5985,7 @@ packages/flutter/test/widgets/scrollable_selection_test.dart	1562	paged scrollab
 packages/flutter/test/widgets/scrollable_selection_test.dart	1613	mouse selection drag still edge auto-scrolls a non page-snapping scrollable	paired-match	upstream-scrollable-selection-mouse.md#mouse-selection-scrolls-the-intended-viewport
 packages/flutter/test/widgets/scrollable_selection_test.dart	1661	vertical ListView inside a PageView still edge scrolls during selection	paired-match	upstream-scrollable-selection-mouse.md#mouse-selection-scrolls-the-intended-viewport
 packages/flutter/test/widgets/scrollable_selection_test.dart	1667	horizontal ListView inside a PageView still edge scrolls during selection	paired-match	upstream-scrollable-selection-mouse.md#mouse-selection-scrolls-the-intended-viewport
+packages/flutter/test/widgets/scrollable_selection_test.dart	1084	keyboard selection should auto scroll - vertical	paired-match	upstream-scrollable-selection-keyboard.md
+packages/flutter/test/widgets/scrollable_selection_test.dart	1176	keyboard selection should auto scroll - vertical reversed	paired-match	upstream-scrollable-selection-keyboard.md
+packages/flutter/test/widgets/scrollable_selection_test.dart	1271	keyboard selection should auto scroll - horizontal	paired-match	upstream-scrollable-selection-keyboard.md
+packages/flutter/test/widgets/scrollable_selection_test.dart	1334	keyboard selection should auto scroll - horizontal reversed	paired-match	upstream-scrollable-selection-keyboard.md

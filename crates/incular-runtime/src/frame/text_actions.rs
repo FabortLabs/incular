@@ -1063,7 +1063,8 @@ impl Runtime {
                 })
             };
             self.selectable_keyboard_edge = next;
-            if next.is_some() {
+            if let Some(edge) = next {
+                self.frame_requested |= self.tree.reveal_selectable_keyboard_edge(area, edge.extent);
                 self.notify_selectable_region_completed(target);
             }
         }
