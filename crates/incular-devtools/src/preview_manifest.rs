@@ -129,6 +129,123 @@ impl PreviewManifest {
         )
     }
 
+    /// Replaces a generated scaffold's optional web assets with a
+    /// snapshot of the project root's `web` directory. Record the
+    /// scaffold with [Self::generate] before calling this method. Returns false
+    /// when the project has no custom web directory; generated defaults
+    /// are left intact in that case.
+    ///
+    /// Copies into a sibling staging directory before replacing anything.
+    /// Rejects symlinks and overlapping source and destination trees.
+    /// Preserves files outside the scaffold's `web` child.
+    pub fn sync_host_web_assets(&self) -> Result<bool, PreviewManifestError> {
+        let source = self.root_manifest.with_file_name("web");
+        let source_type = match fs::symlink_metadata(&source) {
+            Ok(metadata) => metadata.file_type(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(Self::io(&source, error)),
+        };
+        if !source_type.is_dir() {
+            return Err(Self::invalid_web_path(
+                &source,
+                "project web assets must be a real directory",
+            ));
+        }
+
+        let scaffold_type = fs::symlink_metadata(&self.scaffold)
+            .map_err(|error| Self::io(&self.scaffold, error))?
+            .file_type();
+        if !scaffold_type.is_dir() {
+            return Err(Self::invalid_web_path(
+                &self.scaffold,
+                "preview scaffold must be a real directory",
+            ));
+        }
+        let source = fs::canonicalize(&source).map_err(|error| Self::io(&source, error))?;
+        let scaffold =
+            fs::canonicalize(&self.scaffold).map_err(|error| Self::io(&self.scaffold, error))?;
+        let destination = scaffold.join("web");
+        if scaffold.starts_with(&source) || source.starts_with(&destination) {
+            return Err(Self::invalid_web_path(
+                &destination,
+                "project web assets overlap the scaffold",
+            ));
+        }
+        let marker = scaffold.join(Self::FILE_NAME);
+        if !fs::symlink_metadata(&marker)
+            .is_ok_and(|metadata| metadata.file_type().is_file())
+        {
+            return Err(Self::invalid_web_path(&marker, "not a generated preview scaffold"));
+        }
+        let replace = match fs::symlink_metadata(&destination) {
+            Ok(metadata) if metadata.file_type().is_dir() => true,
+            Ok(_) => {
+                return Err(Self::invalid_web_path(
+                    &destination,
+                    "scaffold web assets must be a real directory",
+                ));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(error) => return Err(Self::io(&destination, error)),
+        };
+
+        let transaction = tempfile::Builder::new()
+            .prefix(".preview-web-")
+            .tempdir_in(&scaffold)
+            .map_err(|error| Self::io(&scaffold, error))?;
+        let next = transaction.path().join("next");
+        Self::copy_web_directory(&source, &next)?;
+        let previous = transaction.path().join("previous");
+        if replace {
+            fs::rename(&destination, &previous).map_err(|error| Self::io(&destination, error))?;
+        }
+        if let Err(error) = fs::rename(&next, &destination) {
+            if replace && let Err(rollback) = fs::rename(&previous, &destination) {
+                let saved = transaction.keep().join("previous");
+                return Err(Self::io(
+                    &destination,
+                    io::Error::new(
+                        error.kind(),
+                        format!(
+                            "could not install web assets ({error}) or restore the previous copy ({rollback}); the previous copy is at {}",
+                            saved.display(),
+                        ),
+                    ),
+                ));
+            }
+            return Err(Self::io(&destination, error));
+        }
+        Ok(true)
+    }
+
+    fn invalid_web_path(path: &Path, reason: &'static str) -> PreviewManifestError {
+        Self::io(path, io::Error::new(io::ErrorKind::InvalidInput, reason))
+    }
+
+    fn copy_web_directory(source: &Path, destination: &Path) -> Result<(), PreviewManifestError> {
+        let mut folders = vec![(source.to_owned(), destination.to_owned())];
+        while let Some((source, destination)) = folders.pop() {
+            fs::create_dir(&destination).map_err(|error| Self::io(&destination, error))?;
+            for entry in fs::read_dir(&source).map_err(|error| Self::io(&source, error))? {
+                let entry = entry.map_err(|error| Self::io(&source, error))?;
+                let from = entry.path();
+                let to = destination.join(entry.file_name());
+                let kind = entry.file_type().map_err(|error| Self::io(&from, error))?;
+                if kind.is_dir() {
+                    folders.push((from, to));
+                } else if kind.is_file() {
+                    fs::copy(&from, &to).map_err(|error| Self::io(&from, error))?;
+                } else {
+                    return Err(Self::invalid_web_path(
+                        &from,
+                        "web assets must be regular files or directories",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Creates a change router using the same workspace manifests and
     /// generated scaffold path as this cache. It can be configured with
     /// additional Cargo target paths before a host starts watching.
