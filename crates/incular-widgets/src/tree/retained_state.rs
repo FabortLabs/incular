@@ -96,6 +96,13 @@ impl RetainedSlot {
         matches!((&self.factory, &other.factory), (Some(a), Some(b)) if Rc::ptr_eq(a, b))
     }
 
+    pub(crate) fn mounted<T: Any>(&self) -> Option<Rc<T>> {
+        if self.type_id != TypeId::of::<T>() {
+            return None;
+        }
+        self.value.borrow().as_ref()?.clone().downcast().ok()
+    }
+
     /// The slot's state, created by `init` on first use.
     pub(crate) fn get_or_init<S: RetainedState>(
         &self,

@@ -1191,21 +1191,52 @@ impl LookupBoundary {
         context: &BuildContext<'_>,
         mut matches: impl FnMut(&Widget) -> bool,
     ) -> bool {
-        assert!(
-            cfg!(debug_assertions),
-            "ancestor lookup diagnostic requires debug assertions"
-        );
-        let (mut crossed, mut hidden) = (false, false);
-        context.visit_ancestor_elements(|_, widget| {
-            if matches(widget) {
-                hidden = crossed;
-                false
-            } else {
-                crossed |= widget.is_lookup_boundary();
-                true
-            }
-        });
-        hidden
+        context.boundary_hides_ancestor(|_, widget| matches(widget))
+    }
+
+    /// Finds the nearest mounted state of this type before the boundary.
+    #[must_use]
+    pub fn find_ancestor_state<T: Any>(
+        context: &BuildContext<'_>,
+    ) -> Option<crate::MountedState<T>> {
+        context.find_state_ancestor(true, false)
+    }
+
+    /// Finds the furthest mounted state of this type before the boundary.
+    #[must_use]
+    pub fn find_root_ancestor_state<T: Any>(
+        context: &BuildContext<'_>,
+    ) -> Option<crate::MountedState<T>> {
+        context.find_state_ancestor(true, true)
+    }
+
+    /// Finds the nearest matching render object before the boundary.
+    pub fn find_ancestor_render_object(
+        context: &BuildContext<'_>,
+        matches: impl FnMut(&crate::tree::RenderKind) -> bool,
+    ) -> Option<crate::tree::RenderObjectId> {
+        context.find_render_ancestor(true, matches)
+    }
+
+    /// Whether the boundary hides the nearest mounted state of this type.
+    ///
+    /// # Panics
+    /// Panics when debug assertions are disabled.
+    #[must_use]
+    pub fn debug_is_hiding_ancestor_state<T: Any>(context: &BuildContext<'_>) -> bool {
+        context.boundary_hides_ancestor(|_, widget| widget.mounted_state::<T>().is_some())
+    }
+
+    /// Whether the boundary hides the nearest matching render object.
+    ///
+    /// # Panics
+    /// Panics when debug assertions are disabled.
+    #[must_use]
+    pub fn debug_is_hiding_ancestor_render_object(
+        context: &BuildContext<'_>,
+        matches: impl FnMut(&crate::tree::RenderKind) -> bool,
+    ) -> bool {
+        context.boundary_hides_render_ancestor(matches)
     }
 
     /// In debug builds, tells whether a provider exists but is hidden by the

@@ -445,6 +445,102 @@ impl<'a> BuildContext<'a> {
         found
     }
 
+    /// Finds the closest ancestor's application-owned state of this type.
+    /// Scope values and not-yet-mounted state are not candidates.
+    #[must_use]
+    pub fn find_ancestor_state<T: Any>(&self) -> Option<crate::MountedState<T>> {
+        self.find_state_ancestor(false, false)
+    }
+
+    /// Finds the furthest ancestor's application-owned state of this type.
+    #[must_use]
+    pub fn find_root_ancestor_state<T: Any>(&self) -> Option<crate::MountedState<T>> {
+        self.find_state_ancestor(false, true)
+    }
+
+    pub(crate) fn find_state_ancestor<T: Any>(
+        &self,
+        bounded: bool,
+        furthest: bool,
+    ) -> Option<crate::MountedState<T>> {
+        let mut found = None;
+        self.visit_ancestors(bounded, |_, widget| {
+            if let Some(state) = widget.mounted_state() {
+                found = Some(state);
+                furthest
+            } else {
+                true
+            }
+        });
+        found
+    }
+
+    /// Finds the nearest live render object on the ancestor element chain.
+    /// The predicate can select a concrete kind without subscribing to it.
+    pub fn find_ancestor_render_object(
+        &self,
+        matches: impl FnMut(&RenderKind) -> bool,
+    ) -> Option<RenderObjectId> {
+        self.find_render_ancestor(false, matches)
+    }
+
+    pub(crate) fn find_render_ancestor(
+        &self,
+        bounded: bool,
+        mut matches: impl FnMut(&RenderKind) -> bool,
+    ) -> Option<RenderObjectId> {
+        let tree = self.location?.tree;
+        let mut found = None;
+        self.visit_ancestors(bounded, |id, _| {
+            if let Some(render) = tree.render_id(id)
+                && tree.render_object_kind(render).is_some_and(&mut matches)
+            {
+                found = Some(render);
+                false
+            } else {
+                true
+            }
+        });
+        found
+    }
+
+    pub(crate) fn boundary_hides_render_ancestor(
+        &self,
+        mut matches: impl FnMut(&RenderKind) -> bool,
+    ) -> bool {
+        self.boundary_hides_ancestor(|id, _| {
+            self.location.is_some_and(|location| {
+                location.tree.render_id(id).is_some_and(|render| {
+                    location
+                        .tree
+                        .render_object_kind(render)
+                        .is_some_and(&mut matches)
+                })
+            })
+        })
+    }
+
+    pub(crate) fn boundary_hides_ancestor(
+        &self,
+        mut matches: impl FnMut(ElementId, &Widget) -> bool,
+    ) -> bool {
+        assert!(
+            cfg!(debug_assertions),
+            "ancestor lookup diagnostic requires debug assertions"
+        );
+        let (mut crossed, mut hidden) = (false, false);
+        self.visit_ancestor_elements(|id, widget| {
+            if matches(id, widget) {
+                hidden = crossed;
+                false
+            } else {
+                crossed |= widget.is_lookup_boundary();
+                true
+            }
+        });
+        hidden
+    }
+
     pub(crate) fn consumer_id(&self) -> incular_core::ConsumerId {
         self.inner.consumer_id()
     }

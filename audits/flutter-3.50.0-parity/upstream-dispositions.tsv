@@ -5256,3 +5256,20 @@ packages/flutter/test/widgets/lookup_boundary_test.dart	1118	is hiding	paired-ma
 packages/flutter/test/widgets/lookup_boundary_test.dart	1139	is not hiding entity within boundary	paired-match	upstream-lookup-boundary.md#retained-element-traversal-and-widget-search
 packages/flutter/test/widgets/lookup_boundary_test.dart	1164	is not hiding if no boundary exists	paired-match	upstream-lookup-boundary.md#retained-element-traversal-and-widget-search
 packages/flutter/test/widgets/lookup_boundary_test.dart	1181	is not hiding if no boundary and no entity exists	paired-match	upstream-lookup-boundary.md#retained-element-traversal-and-widget-search
+packages/flutter/test/widgets/lookup_boundary_test.dart	603	respects boundary	paired-match	upstream-lookup-boundary.md#mounted-state-and-render-object-search
+packages/flutter/test/widgets/lookup_boundary_test.dart	630	finds right widget before boundary	paired-match	upstream-lookup-boundary.md#mounted-state-and-render-object-search
+packages/flutter/test/widgets/lookup_boundary_test.dart	663	works if nothing is found	paired-match	upstream-lookup-boundary.md#mounted-state-and-render-object-search
+packages/flutter/test/widgets/lookup_boundary_test.dart	734	respects boundary	paired-match	upstream-lookup-boundary.md#mounted-state-and-render-object-search
+packages/flutter/test/widgets/lookup_boundary_test.dart	761	finds right widget before boundary	paired-match	upstream-lookup-boundary.md#mounted-state-and-render-object-search
+packages/flutter/test/widgets/lookup_boundary_test.dart	796	works if nothing is found	paired-match	upstream-lookup-boundary.md#mounted-state-and-render-object-search
+packages/flutter/test/widgets/lookup_boundary_test.dart	869	respects boundary	paired-match	upstream-lookup-boundary.md#mounted-state-and-render-object-search
+packages/flutter/test/widgets/lookup_boundary_test.dart	896	finds right widget before boundary	paired-match	upstream-lookup-boundary.md#mounted-state-and-render-object-search
+packages/flutter/test/widgets/lookup_boundary_test.dart	932	works if nothing is found	paired-match	upstream-lookup-boundary.md#mounted-state-and-render-object-search
+packages/flutter/test/widgets/lookup_boundary_test.dart	1196	is hiding	paired-match	upstream-lookup-boundary.md#mounted-state-and-render-object-search
+packages/flutter/test/widgets/lookup_boundary_test.dart	1216	is not hiding entity within boundary	paired-match	upstream-lookup-boundary.md#mounted-state-and-render-object-search
+packages/flutter/test/widgets/lookup_boundary_test.dart	1238	is not hiding if no boundary exists	paired-match	upstream-lookup-boundary.md#mounted-state-and-render-object-search
+packages/flutter/test/widgets/lookup_boundary_test.dart	1255	is not hiding if no boundary and no entity exists	paired-match	upstream-lookup-boundary.md#mounted-state-and-render-object-search
+packages/flutter/test/widgets/lookup_boundary_test.dart	1272	is hiding	paired-match	upstream-lookup-boundary.md#mounted-state-and-render-object-search
+packages/flutter/test/widgets/lookup_boundary_test.dart	1292	is not hiding entity within boundary	paired-match	upstream-lookup-boundary.md#mounted-state-and-render-object-search
+packages/flutter/test/widgets/lookup_boundary_test.dart	1315	is not hiding if no boundary exists	paired-match	upstream-lookup-boundary.md#mounted-state-and-render-object-search
+packages/flutter/test/widgets/lookup_boundary_test.dart	1333	is not hiding if no boundary and no entity exists	paired-match	upstream-lookup-boundary.md#mounted-state-and-render-object-search

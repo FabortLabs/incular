@@ -60,3 +60,28 @@ test doubles.
 The focused native target and adjacent LayoutBuilder and View context
 targets passed (23 tests). Lifecycle-specific dependency notifications
 on reparenting remain a separate comparison.
+
+## Mounted state and render object search
+
+Seventeen more exact original registrations passed unchanged.
+
+- :603, :630, :663 and :734, :761, :796: both nearest and root state
+  selection honor the boundary. Without it the nearest search can
+  reach the outer state and the root search selects the furthest
+  matching state. A second inside state distinguishes nearest from
+  root: the two bounded queries return different mounted states.
+  The native test checks the actual application-state references for
+  each hit and expects no state when nothing matches.
+- :869, :896, :932: a matching Padding renderer is found above the
+  boundary only by ordinary lookup. When two inside renderers match,
+  the closer actual render ID is returned. Without any match, both
+  searches return None.
+- :1196, :1216, :1238, :1255 and :1272, :1292, :1315, :1333: the debug
+  diagnostics separately exercise hidden, visible, and absent state
+  and render objects. Finding a nearer inside match means the fence
+  is not hiding the relevant object.
+
+All 26 focused native checks across lookup, layout-builder and View
+targets passed. These search operations do not subscribe. The
+remaining originals in this file also assert a state lifecycle callback
+count during reparenting; they are not included here.

@@ -135,7 +135,41 @@ impl<T: 'static> RetainedState for MountedValue<T> {
     fn rebind_revision(&self, _: Rc<Cell<u64>>) {}
 }
 
+/// A typed handle to one mounted widget's application-owned state.
+/// Cloning the handle preserves identity; inspecting it does not subscribe
+/// or rebuild the widget.
+pub struct MountedState<T>(Rc<MountedValue<T>>);
+
+impl<T> Clone for MountedState<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<T> MountedState<T> {
+    #[must_use]
+    pub fn value(&self) -> &T {
+        &self.0.0
+    }
+
+    #[must_use]
+    pub fn same_state(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 impl Widget {
+    pub(crate) fn mounted_state<T: 'static>(&self) -> Option<MountedState<T>> {
+        let crate::tree::WidgetKind::LayoutBuilder {
+            retained: Some(slot),
+            ..
+        } = self.kind()
+        else {
+            return None;
+        };
+        slot.mounted::<MountedValue<T>>().map(MountedState)
+    }
+
     /// Allocates one value for this retained element, not for the reusable
     /// declaration. A compatible update may replace the builder without
     /// replacing its value.

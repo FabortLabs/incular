@@ -311,3 +311,169 @@ fn diagnostic_distinguishes_hidden_ancestors_from_visible_or_missing_ones() {
         assert_eq!(hidden, expected);
     }
 }
+
+#[derive(Debug)]
+struct AppState(u32);
+
+fn mounted_box(
+    tag: u32,
+    seen: &Rc<RefCell<Vec<(u32, *const AppState)>>>,
+    child: impl Into<Widget>,
+) -> Widget {
+    let child = child.into();
+    let seen = seen.clone();
+    Widget::with_mounted_value(
+        move || AppState(tag),
+        move |state, _| {
+            seen.borrow_mut().push((state.0, std::ptr::from_ref(state)));
+            child.clone()
+        },
+    )
+}
+
+#[test]
+fn state_search_finds_nearest_and_root_state_within_the_boundary() {
+    type StateHandle = Option<incular_widgets::MountedState<AppState>>;
+    for (outer, inner) in [(true, false), (true, true), (false, false)] {
+        let mounted = Rc::new(RefCell::new(Vec::new()));
+        let found = Rc::new(RefCell::new(None::<[StateHandle; 4]>));
+        let target: Widget = Builder::new({
+            let found = found.clone();
+            move |context| {
+                *found.borrow_mut() = Some([
+                    context.find_ancestor_state(),
+                    context.find_root_ancestor_state(),
+                    LookupBoundary::find_ancestor_state(context),
+                    LookupBoundary::find_root_ancestor_state(context),
+                ]);
+                SizedBox::shrink().into()
+            }
+        })
+        .into();
+        let target = if inner {
+            mounted_box(2, &mounted, mounted_box(3, &mounted, target))
+        } else {
+            target
+        };
+        let bounded = if outer {
+            keyed_boundary(31, target)
+        } else {
+            target
+        };
+        let scene = if outer {
+            mounted_box(1, &mounted, bounded)
+        } else {
+            bounded
+        };
+        let mut tree = WidgetTree::new();
+        tree.mount(scene).unwrap();
+        frame(&mut tree);
+        let found = found.borrow();
+        let found = found.as_ref().unwrap();
+        let expected = match (outer, inner) {
+            (true, true) => [Some(3), Some(1), Some(3), Some(2)],
+            (true, false) => [Some(1), Some(1), None, None],
+            _ => [None, None, None, None],
+        };
+        for (result, tag) in found.iter().zip(expected) {
+            assert_eq!(result.as_ref().map(|state| state.value().0), tag);
+            if let (Some(result), Some(tag)) = (result, tag) {
+                let mounted = mounted.borrow();
+                let (_, expected_address) =
+                    mounted.iter().find(|(owner, _)| *owner == tag).unwrap();
+                assert_eq!(*expected_address, std::ptr::from_ref(result.value()));
+            }
+        }
+        if let (Some(plain), Some(bounded)) = (&found[0], &found[2]) {
+            assert!(plain.same_state(bounded));
+        }
+    }
+}
+
+#[test]
+fn render_search_compares_actual_retained_render_identities() {
+    use incular_widgets::{
+        Padding,
+        internal::{Key, RenderKind},
+    };
+    for (outer, inner) in [(true, false), (true, true), (false, false)] {
+        let pad = |key, child| Widget::from(Padding::zero(child)).with_key(Key::Value(key));
+        let target_key = Key::Value(43);
+        let result = Rc::new(RefCell::new(None));
+        let target = Widget::from(Builder::new({
+            let result = result.clone();
+            move |context| {
+                let padding = |kind: &RenderKind| matches!(kind, RenderKind::Padding { .. });
+                *result.borrow_mut() = Some((
+                    context.find_ancestor_render_object(padding),
+                    LookupBoundary::find_ancestor_render_object(context, padding),
+                ));
+                SizedBox::shrink().into()
+            }
+        }))
+        .with_key(target_key.clone());
+        let target = if inner {
+            pad(42, pad(44, target))
+        } else {
+            target
+        };
+        let bounded = if outer {
+            keyed_boundary(45, target)
+        } else {
+            target
+        };
+        let scene = if outer { pad(41, bounded) } else { bounded };
+        let mut tree = WidgetTree::new();
+        tree.mount(scene).unwrap();
+        frame(&mut tree);
+        assert!(tree.element_with_key(&target_key).is_some());
+        let render = |key| {
+            tree.element_with_key(&Key::Value(key))
+                .and_then(|id| tree.render_id(id))
+        };
+        let (plain, bounded) = result.borrow().unwrap();
+        assert_eq!(plain, render(44).or(render(41)));
+        assert_eq!(bounded, render(44));
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn state_and_render_diagnostics_distinguish_hidden_matches_from_missing_matches() {
+    use incular_widgets::{
+        Padding,
+        internal::{Key, RenderKind},
+    };
+    for (has_boundary, outer, inner, expected) in [
+        (true, true, false, true),
+        (true, true, true, false),
+        (false, true, false, false),
+        (false, false, false, false),
+    ] {
+        let mounted = Rc::new(RefCell::new(Vec::new()));
+        let pair = |tag, child| mounted_box(tag, &mounted, Padding::zero(child));
+        let target = Widget::from(SizedBox::shrink()).with_key(Key::Value(51));
+        let inner = if inner { pair(2, target) } else { target };
+        let fenced = if has_boundary {
+            keyed_boundary(52, inner)
+        } else {
+            inner
+        };
+        let scene = if outer { pair(1, fenced) } else { fenced };
+        let mut tree = WidgetTree::new();
+        tree.mount(scene).unwrap();
+        frame(&mut tree);
+        let target = tree.element_with_key(&Key::Value(51)).unwrap();
+        let hidden = tree
+            .with_element_context(target, |context| {
+                (
+                    LookupBoundary::debug_is_hiding_ancestor_state::<AppState>(context),
+                    LookupBoundary::debug_is_hiding_ancestor_render_object(context, |kind| {
+                        matches!(kind, RenderKind::Padding { .. })
+                    }),
+                )
+            })
+            .unwrap();
+        assert_eq!(hidden, (expected, expected));
+    }
+}
