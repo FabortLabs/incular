@@ -524,6 +524,8 @@ pub struct CustomScrollView {
     scroll_direction: Axis,
     #[builder(default = false)]
     reverse: bool,
+    #[builder(default)]
+    shrink_wrap: bool,
     #[builder(default, setter(strip_option))]
     physics: Option<ScrollPhysics>,
     /// Overrides the default 50-pixel line and 80%-viewport page increments.
@@ -582,6 +584,7 @@ impl CustomScrollView {
             semantic_child_count: None,
             scroll_direction: WidgetDefaults::DEFAULT.scroll_direction,
             reverse: false,
+            shrink_wrap: false,
             physics: None,
             clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
             keyboard_dismiss_behavior: None,
@@ -622,6 +625,14 @@ impl CustomScrollView {
     #[must_use]
     pub fn reverse(mut self, reverse: bool) -> Self {
         self.reverse = reverse;
+        self
+    }
+
+    /// Sizes the viewport to the slivers along the scroll axis, within
+    /// the incoming constraints. A shrink-wrapped viewport has no center sliver.
+    #[must_use]
+    pub fn shrink_wrap(mut self, shrink_wrap: bool) -> Self {
+        self.shrink_wrap = shrink_wrap;
         self
     }
 
@@ -783,6 +794,10 @@ fn custom_scroll_view_widget(value: CustomScrollView, ambient_horizontal_axis: b
     let controller = value.controller.unwrap_or_default();
     let axis = value.scroll_direction;
     let reverse = value.reverse;
+    debug_assert!(
+        !value.shrink_wrap || (value.center == 0 && value.center_key.is_none()),
+        "a shrink-wrapped scroll view cannot specify a center sliver",
+    );
     let index = value.center_key.as_ref().map_or(value.center, |key| {
         let mut matches = value
             .slivers
@@ -798,7 +813,7 @@ fn custom_scroll_view_widget(value: CustomScrollView, ambient_horizontal_axis: b
     });
     let center = ViewportCenter {
         index,
-        anchor: value.anchor,
+        anchor: if value.shrink_wrap { 0. } else { value.anchor },
     };
     let make_delegate =
         move |slivers: &[Box<dyn Sliver>], controller: &ScrollController, reverse| {
@@ -826,7 +841,7 @@ fn custom_scroll_view_widget(value: CustomScrollView, ambient_horizontal_axis: b
         reverse,
         value.physics.unwrap_or_default(),
         value.cache_extent.value(),
-        false,
+        value.shrink_wrap,
         value.clip_behavior,
         value.drag_start_behavior,
         value.hit_test_behavior,

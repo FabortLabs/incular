@@ -531,9 +531,8 @@ fn scroll_viewports_clip_when_their_content_overflows() {
 }
 
 #[test]
-fn animated_list_mounts_items_at_default_extent() {
-    // The animated collection lays resting items out at its 48px default
-    // item extent.
+fn animated_list_mounts_items_at_their_measured_extent() {
+    // A stable row follows its builder, not the unmeasured 48 px estimate.
     let mut tree = WidgetTree::new();
     let root = mount_tight(
         &mut tree,
@@ -545,8 +544,8 @@ fn animated_list_mounts_items_at_default_extent() {
         child_origins(&tree, root),
         vec![
             Offset::new(0., 0.),
-            Offset::new(0., 48.),
-            Offset::new(0., 96.)
+            Offset::new(0., 40.),
+            Offset::new(0., 80.)
         ]
     );
 }
@@ -643,7 +642,7 @@ fn animated_list_constructors_and_builders_agree() {
 
 #[test]
 fn animated_list_direction_reverse_cache_and_physics() {
-    // Horizontal lays 48px columns; reverse with overflowing content
+    // Horizontal lays the measured 80 px columns; reverse with overflowing content
     // anchors the trailing edge; the never-scrollable policy gates input
     // (the scroll position itself stays internal to the animated list, so
     // only acceptance is asserted here).
@@ -661,8 +660,8 @@ fn animated_list_direction_reverse_cache_and_physics() {
         child_origins(&tree, root),
         vec![
             Offset::new(0., 0.),
-            Offset::new(48., 0.),
-            Offset::new(96., 0.)
+            Offset::new(80., 0.),
+            Offset::new(160., 0.)
         ]
     );
     assert!(!tree.scroll_at(Offset::new(100., 100.), Offset::new(20., 0.)));
@@ -676,11 +675,11 @@ fn animated_list_direction_reverse_cache_and_physics() {
         200.,
         200.,
     );
-    // Flutter 3.41.7 computeAbsolutePaintOffset, AxisDirection.up: the first
-    // 48px item (layoutOffset 0) sits at the bottom edge: 200 - 0 - 48 = 152.
+    // Flutter 3.50.0 computeAbsolutePaintOffset, AxisDirection.up: the first
+    // 40 px item (layoutOffset 0) sits at the bottom edge: 200 - 0 - 40 = 160.
     assert_eq!(
         child_origins(&reverse, reverse_root)[0],
-        Offset::new(0., 152.)
+        Offset::new(0., 160.)
     );
 
     let mut cached = WidgetTree::new();
@@ -693,7 +692,7 @@ fn animated_list_direction_reverse_cache_and_physics() {
         100.,
         100.,
     );
-    assert_eq!(cached.children(cache_root).expect("items").len(), 5);
+    assert_eq!(cached.children(cache_root).expect("items").len(), 3);
     cached
         .update(
             cache_root,

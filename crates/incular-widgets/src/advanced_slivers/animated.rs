@@ -1,4 +1,6 @@
 use super::*;
+use crate::ScrollCacheExtent;
+use incular_config::Clip;
 
 const DEFAULT_ANIMATION_DURATION: Duration = Duration::from_millis(300);
 const DEFAULT_ITEM_EXTENT: f32 = 48.0;
@@ -649,10 +651,14 @@ impl AnimatedCollectionRenderSliver {
                 absorbed_overlap: 0.0,
             };
         }
-        let range = self.index.materialized_range(
-            constraints.scroll_offset,
-            constraints.remaining_paint_extent,
+        // Flutter sliver constraints express one cache window with a
+        // signed leading origin and a length that already includes paint.
+        // Adding it as extra paint extent double-counts visible rows.
+        let cache_start = (constraints.scroll_offset + constraints.cache_origin).max(0.);
+        let range = self.index.flutter_child_range(
+            cache_start,
             constraints.remaining_cache_extent,
+            0.,
         );
         let mut positions = range.collect::<Vec<_>>();
         positions.extend(
@@ -676,10 +682,12 @@ impl AnimatedCollectionRenderSliver {
                     semantic_index: Some(entry.index),
                     offset,
                     cross_offset: 0.0,
-                    constraints: box_constraints(
+                    // The 48 px estimate locates unmeasured children; a
+                    // stable list row is free to choose its real main extent.
+                    constraints: animated_list_row_constraints(
                         constraints.axis,
                         constraints.cross_axis_extent,
-                        extent,
+                        (entry.is_incoming() || entry.is_outgoing()).then_some(extent),
                     ),
                     extent,
                     placement: crate::scrolling::SliverChildPlacement::Flow,
@@ -852,6 +860,16 @@ impl RenderSliver for AnimatedCollectionRenderSliver {
     }
 }
 
+fn animated_list_row_constraints(axis: Axis, cross: f32, extent: Option<f32>) -> Constraints {
+    let cross = cross.max(0.);
+    let min = extent.unwrap_or_default().max(0.);
+    let max = extent.unwrap_or(f32::INFINITY).max(0.);
+    match axis {
+        Axis::Vertical => Constraints::new(cross, cross, min, max),
+        Axis::Horizontal => Constraints::new(min, max, cross, cross),
+    }
+}
+
 fn box_constraints(axis: Axis, cross_axis_extent: f32, main_extent: f32) -> Constraints {
     let cross_axis_extent = cross_axis_extent.max(0.0);
     let main_extent = main_extent.max(0.0);
@@ -921,7 +939,9 @@ pub struct AnimatedList {
     scroll_direction: Axis,
     reverse: bool,
     physics: Option<ScrollPhysics>,
-    cache_extent: f32,
+    cache_extent: Option<ScrollCacheExtent>,
+    clip_behavior: Clip,
+    shrink_wrap: bool,
 }
 
 impl AnimatedList {
@@ -956,7 +976,9 @@ impl AnimatedList {
             scroll_direction: WidgetDefaults::DEFAULT.scroll_direction,
             reverse: false,
             physics: None,
-            cache_extent: WidgetDefaults::DEFAULT.sliver_cache_extent,
+            cache_extent: None,
+            clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
+            shrink_wrap: false,
         }
     }
 
@@ -1005,8 +1027,30 @@ impl AnimatedList {
     }
 
     #[must_use]
-    pub fn cache_extent(mut self, extent: f32) -> Self {
-        self.cache_extent = extent.max(0.0);
+    pub fn cache_extent(self, extent: f32) -> Self {
+        self.scroll_cache_extent(ScrollCacheExtent::pixels(extent.max(0.0)))
+    }
+
+    /// Overrides how much offscreen content the viewport materializes.
+    /// The default is inherited from the viewport. Extent may be pixels
+    /// or a multiple of the viewport.
+    #[must_use]
+    pub fn scroll_cache_extent(mut self, extent: ScrollCacheExtent) -> Self {
+        self.cache_extent = Some(extent);
+        self
+    }
+
+    /// Sets the viewport clip. Children may paint outside it with `Clip::None`.
+    #[must_use]
+    pub fn clip_behavior(mut self, behavior: Clip) -> Self {
+        self.clip_behavior = behavior;
+        self
+    }
+
+    /// Sizes the viewport from the children along the scroll axis.
+    #[must_use]
+    pub fn shrink_wrap(mut self, shrink_wrap: bool) -> Self {
+        self.shrink_wrap = shrink_wrap;
         self
     }
 
@@ -1016,13 +1060,15 @@ impl AnimatedList {
     }
 
     fn viewport(&self, controller: &ScrollController) -> Widget {
-        // Viewport clipping is unconditional, so there is no clip
-        // override to forward here.
         let mut viewport = CustomScrollView::new(vec![Box::new(self.clone()) as Box<dyn Sliver>])
             .controller(controller.clone())
             .scroll_direction(self.scroll_direction)
             .reverse(self.reverse)
-            .cache_extent(self.cache_extent);
+            .clip_behavior(self.clip_behavior)
+            .shrink_wrap(self.shrink_wrap);
+        if let Some(cache_extent) = self.cache_extent {
+            viewport = viewport.scroll_cache_extent(cache_extent);
+        }
         if let Some(physics) = self.physics {
             viewport = viewport.physics(physics);
         }

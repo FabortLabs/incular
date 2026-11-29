@@ -5717,3 +5717,7 @@ packages/flutter/test/widgets/scrollbar_test.dart	3225	Desktop trackpad drag dir
 packages/flutter/test/widgets/scrollbar_test.dart	3318	Desktop trackpad, nested ListViews, no explicit scrollbars, horizontal drag succeeds	paired-match	upstream-raw-scrollbar-trackpad.md#desktop-directions-and-nested-axes
 packages/flutter/test/widgets/scrollbar_test.dart	1814	crossAxisMargin property of RawScrollbar is respected	paired-match	upstream-raw-scrollbar-live-positions.md
 packages/flutter/test/widgets/scrollbar_test.dart	3395	Desktop trackpad, nested ListViews, no explicit scrollbars, horizontal drag succeeds	paired-match	upstream-raw-scrollbar-live-positions.md
+packages/flutter/test/widgets/animated_list_test.dart	624	AnimatedList.clipBehavior is forwarded to its inner CustomScrollView	paired-match	upstream-animated-list-viewport.md
+packages/flutter/test/widgets/animated_list_test.dart	648	AnimatedList.shrinkwrap is forwarded to its inner CustomScrollView	paired-match	upstream-animated-list-viewport.md
+packages/flutter/test/widgets/animated_list_test.dart	673	AnimatedList.scrollCacheExtent is forwarded to its inner CustomScrollView	paired-match	upstream-animated-list-viewport.md
+packages/flutter/test/widgets/animated_list_test.dart	697	AnimatedList.scrollCacheExtent defaults to null	paired-match	upstream-animated-list-viewport.md
