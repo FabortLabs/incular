@@ -1525,6 +1525,22 @@ impl WidgetTree {
     pub fn parent(&self, id: ElementId) -> Option<ElementId> {
         self.elements.get(id.0).and_then(|e| e.parent)
     }
+
+    /// Finds the view that owns this element's platform focus. This
+    /// routing lookup is independent of inherited-widget visibility.
+    #[doc(hidden)]
+    pub fn view_containing_focus(&self, id: ElementId) -> Option<crate::ViewController> {
+        let mut current = Some(id);
+        while let Some(id) = current {
+            let element = self.elements.get(id.0)?;
+            if let Some(controller) = element.widget.environment_value::<crate::ViewController>() {
+                return Some(controller.clone());
+            }
+            current = element.parent;
+        }
+        None
+    }
+
     pub(crate) fn viewport_child_containing(
         &self,
         viewport: ElementId,

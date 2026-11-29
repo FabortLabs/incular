@@ -11,6 +11,7 @@ use crate::BuildContext;
 use crate::Visibility;
 use incular_config::RuntimeEnvironment;
 use incular_core::{Rect, Size};
+use incular_platform::WindowFocusDirection;
 use std::{
     cell::{Cell, RefCell},
     fmt,
@@ -183,6 +184,12 @@ pub enum ViewEvent {
         current: ViewLifecycle,
     },
     FocusChanged(bool),
+    /// A widget in this view took primary focus; the platform should
+    /// activate this view if it is not already the focused one.
+    FocusRequested {
+        view_id: ViewId,
+        direction: WindowFocusDirection,
+    },
     Disposed(ViewId),
 }
 
@@ -244,6 +251,28 @@ impl ViewController {
     #[must_use]
     pub fn id(&self) -> ViewId {
         self.state.borrow().data.id
+    }
+
+    #[doc(hidden)]
+    pub fn same_view(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.state, &other.state)
+    }
+
+    /// Requests platform focus without claiming that the host granted it.
+    /// A host reports the actual result separately with `set_focused`.
+    pub fn request_focus(&self) -> bool {
+        let view_id = {
+            let state = self.state.borrow();
+            if state.data.focused || state.data.is_closed() {
+                return false;
+            }
+            state.data.id
+        };
+        self.notify(ViewEvent::FocusRequested {
+            view_id,
+            direction: WindowFocusDirection::Forward,
+        });
+        true
     }
 
     #[must_use]
@@ -533,7 +562,10 @@ impl View {
                 .into();
             Widget::environment_scope(
                 data.environment.clone(),
-                Widget::environment_scope(data, child),
+                Widget::environment_scope(
+                    retained_controller.clone(),
+                    Widget::environment_scope(data, child),
+                ),
             )
         })
     }

@@ -351,6 +351,7 @@ pub struct Runtime {
     hover_hit_revision: u64,
     pub(crate) focused: Option<ElementId>,
     primary_focus_node: Option<FocusNode>,
+    focused_view_owner: Option<incular_widgets::ViewController>,
     directional_focus_history: Option<DirectionalFocusHistory>,
     primary_focus_changes: incular_core::reactivity::DependencySource,
     parked_focus: Option<ParkedFocus>,
@@ -699,6 +700,7 @@ impl Runtime {
             hover_hit_revision: 0,
             focused: None,
             primary_focus_node: None,
+            focused_view_owner: None,
             directional_focus_history: None,
             primary_focus_changes: incular_core::reactivity::DependencySource::default(),
             parked_focus: None,
@@ -3996,7 +3998,20 @@ impl Runtime {
         // autofocus request, even when it leaves the focused element unchanged.
         self.initial_focus = InitialFocus::Settled;
         let next_node = next.and_then(|element| self.tree.focus_node_at(element));
+        let next_view = next.and_then(|element| self.tree.view_containing_focus(element));
+        let new_view = next_view
+            .as_ref()
+            .filter(|owner| {
+                self.focused_view_owner
+                    .as_ref()
+                    .is_none_or(|previous| !previous.same_view(owner))
+            })
+            .cloned();
+        self.focused_view_owner = next_view;
         if self.focused == next && self.primary_focus_node == next_node {
+            if let Some(view) = new_view {
+                view.request_focus();
+            }
             return;
         }
         if let Some(region) = self.active_selectable_handles
@@ -4083,6 +4098,9 @@ impl Runtime {
         }
         self.frame_requested = true;
         self.sync_text_input_client();
+        if let Some(view) = new_view {
+            view.request_focus();
+        }
         for failure in self.primary_focus_changes.notify_collecting_panics() {
             let message = failure
                 .downcast_ref::<&str>()

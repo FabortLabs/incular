@@ -6082,3 +6082,7 @@ packages/flutter/test/widgets/platform_view_test.dart	3275	FocusNode is disposed
 packages/flutter/test/widgets/semantics_event_test.dart	9	SemanticsEvent.toString	reference-ran-incular-open	upstream-semantics-event-map.md
 packages/flutter/test/widgets/semantics_event_test.dart	18	SemanticsEvent.toMap	reference-ran-incular-open	upstream-semantics-event-map.md
 packages/flutter/test/widgets/semantics_event_test.dart	29	FocusSemanticEvent.toMap	paired-match	upstream-semantics-event-map.md
+packages/flutter/test/widgets/view_test.dart	672	View notifies engine that a view should have focus when a widget focus change occurs.	paired-match	upstream-view-focus-requests.md
+packages/flutter/test/widgets/view_test.dart	717	Switching focus between views yields the correct events.	paired-match	upstream-view-focus-requests.md
+packages/flutter/test/widgets/view_test.dart	809	A view does not request focus when a nested child view is focused	partial-match	upstream-view-focus-requests.md
+packages/flutter/test/widgets/view_test.dart	854	Moving focus from a nested child view to the parent view requests focus for the parent view	partial-match	upstream-view-focus-requests.md
