@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<script type="module">
+  let finished = false;
+  const finish = async (result) => {
+    if (finished) return;
+    finished = true;
+    await fetch("/result", { method: "POST", body: result });
+  };
+  const failure = (error) => "FAIL\n" + (error?.stack ?? String(error));
+  window.addEventListener("error", (event) => void finish(failure(event.error ?? event.message)));
+  try {
+    const { default: init, observe_browser_character_action } = await import("./browser_editor_arrows.js");
+    await init();
+    await finish("PASS\n" + observe_browser_character_action());
+  } catch (error) {
+    await finish(failure(error));
+  }
+</script>

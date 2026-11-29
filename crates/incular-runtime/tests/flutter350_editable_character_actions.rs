@@ -210,10 +210,75 @@ fn both_android_key_transits_call_the_mounted_arrow_action_without_editing() {
 }
 
 #[test]
-#[ignore = "known Flutter web framework ownership gap; shipped DOM editor uses another route"]
 fn both_web_key_transits_leave_arrows_to_the_browser_without_the_ancestor_action() {
     let actual = [false, true].map(|combined| platform_arrow_action_calls(true, combined));
     assert_eq!(actual, [0, 0], "raw-only and combined ancestor calls");
+}
+
+#[test]
+fn the_browser_host_caret_moves_without_a_default_ancestor_action() {
+    let calls = Rc::new(Cell::new(0));
+    let observed = calls.clone();
+    let mut actions = Actions::<ExtendSelectionByCharacterIntent>::typed();
+    actions.register(FORWARD, move || observed.set(observed.get() + 1));
+    let observed = calls.clone();
+    actions.register(
+        ExtendSelectionByCharacterIntent::new(false, true),
+        move || observed.set(observed.get() + 1),
+    );
+    let text = TextEditingController::with_text("test\ntest");
+    let mut runtime = mount(
+        FocusableActionDetector::new(editor(&text))
+            .actions(Rc::new(actions))
+            .into(),
+    );
+    runtime.set_browser_text_input(true);
+    send(
+        &mut runtime,
+        Code::ArrowRight,
+        KeyboardKey::Named(NamedKey::ArrowRight),
+        false,
+    );
+    assert_eq!(calls.get(), 0);
+    assert_eq!(text.selection(), TextSelection::collapsed(1));
+    send(
+        &mut runtime,
+        Code::ArrowLeft,
+        KeyboardKey::Named(NamedKey::ArrowLeft),
+        false,
+    );
+    assert_eq!(calls.get(), 0);
+    assert_eq!(text.selection(), TextSelection::collapsed(0));
+    assert_eq!(text.text(), "test\ntest");
+}
+
+#[test]
+fn the_browser_still_honors_a_shortcut_explicitly_bound_in_the_widget_tree() {
+    let calls = Rc::new(Cell::new(0));
+    let observed = calls.clone();
+    let mut actions = Actions::<ExtendSelectionByCharacterIntent>::typed();
+    actions.register(FORWARD, move || observed.set(observed.get() + 1));
+    let mut shortcuts = Shortcuts::<ExtendSelectionByCharacterIntent>::typed();
+    shortcuts.bind_logical(
+        LogicalShortcutKey::new(KeyboardKey::Named(NamedKey::ArrowRight), Modifiers::empty()),
+        FORWARD,
+    );
+    let text = TextEditingController::with_text("test\ntest");
+    let mut runtime = mount(
+        FocusableActionDetector::new(editor(&text))
+            .actions(Rc::new(actions))
+            .shortcuts(Rc::new(shortcuts))
+            .into(),
+    );
+    runtime.set_browser_text_input(true);
+    send(
+        &mut runtime,
+        Code::ArrowRight,
+        KeyboardKey::Named(NamedKey::ArrowRight),
+        false,
+    );
+    assert_eq!(calls.get(), 1);
+    assert_eq!(text.selection(), TextSelection::collapsed(0));
 }
 
 #[test]

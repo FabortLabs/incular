@@ -1,13 +1,73 @@
 use incular_config::Constraints;
-use incular_core::{Code, InputEvent, KeyboardEvent, KeyboardKey, Modifiers, NamedKey, Size};
+use incular_core::{Code, InputEvent, KeyState, KeyboardEvent, KeyboardKey, Modifiers, NamedKey, Size};
 use incular_platform::TransferReadRequest;
-use incular_runtime::{Runtime, TextShortcutPlatform};
+use incular_runtime::{FlutterEngineKeyData, FlutterEngineKeyEvent, FlutterKeyTransit, Runtime, TextShortcutPlatform};
 use incular_text::{
     FlutterTextSelection, TextEditingController, TextEditingValue, TextRange, TextSelection,
     TextStyle,
 };
-use incular_widgets::{EditableText, FocusNode, ScrollController, TextDirection};
+use incular_widgets::{Actions, EditableText, ExtendSelectionByCharacterIntent, FocusNode, FocusableActionDetector, ScrollController, TextDirection, WebRawKeyData};
 use wasm_bindgen::prelude::*;
+
+/// Separate the Flutter compatibility ingress and the shipped host's
+/// portable keyboard ingress with the same mounted, real editor.
+#[wasm_bindgen]
+pub fn observe_browser_character_action() -> String {
+    use std::{cell::Cell, rc::Rc};
+    std::panic::set_hook(Box::new(|info| wasm_bindgen::throw_str(&info.to_string())));
+    incular_text::register_application_font(include_bytes!(
+        "../../../../crates/incular-web/fonts/Inter-Regular.ttf"
+    ));
+    let event = || KeyboardEvent::key_down(KeyboardKey::Named(NamedKey::ArrowRight), Code::ArrowRight);
+    for mode in ["raw", "combined", "host"] {
+        let calls = Rc::new(Cell::new(0));
+        let captured = calls.clone();
+        let mut actions = Actions::<ExtendSelectionByCharacterIntent>::typed();
+        actions.register(ExtendSelectionByCharacterIntent::new(true, true), move || {
+            captured.set(captured.get() + 1);
+        });
+        let text = TextEditingController::with_text("test\ntest");
+        let focus = FocusNode::new();
+        assert!(text.set_flutter_selection_utf16(FlutterTextSelection::new(0, 0)));
+        let mut runtime = Runtime::new(FocusableActionDetector::new(
+            EditableText::new(text.clone())
+                .autofocus(true)
+                .focus_node(focus.clone())
+                .text_direction(TextDirection::Ltr)
+                .max_lines(Some(10)),
+        ).actions(Rc::new(actions)).into()).unwrap();
+        runtime.set_text_shortcut_platform(TextShortcutPlatform::Linux);
+        EditorArrowProbe::frame_runtime(&mut runtime);
+        assert!(focus.has_primary_focus());
+        if mode == "host" {
+            let _ = runtime.handle_input(InputEvent::Key(event()));
+        } else {
+            let mut transit = FlutterKeyTransit::default();
+            if mode == "combined" {
+                transit.handle_key_data(
+                    FlutterEngineKeyData::Event(FlutterEngineKeyEvent::new(event(), false)),
+                    |message| runtime.dispatch_key_message(message),
+                );
+            }
+            let raw = WebRawKeyData {
+                code: "ArrowRight".into(),
+                key: "ArrowRight".into(),
+                key_code: 39,
+                location: 0,
+                meta_state: 0,
+            }.into_event(KeyState::Down, false, false);
+            transit.handle_raw_key(raw, |message| runtime.dispatch_key_message(message));
+        }
+        EditorArrowProbe::frame_runtime(&mut runtime);
+        assert!(focus.has_primary_focus());
+        assert_eq!(calls.get(), 0, "{mode} shouldn't invoke the default ancestor action");
+        let expected = i64::from(mode == "host");
+        let selection = text.flutter_selection();
+        assert_eq!((selection.base_offset, selection.extent_offset), (expected, expected), "{mode}");
+        assert_eq!(text.text(), "test\ntest");
+    }
+    "Raw and combined compatibility packets leave the caret; host keyboard ingress moves it without firing the ancestor action".into()
+}
 
 #[wasm_bindgen]
 pub struct EditorArrowProbe {

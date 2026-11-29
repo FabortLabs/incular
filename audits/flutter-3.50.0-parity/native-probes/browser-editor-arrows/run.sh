@@ -43,7 +43,9 @@ CARGO_MANIFEST_DIR="$here" CARGO_PKG_NAME=browser_editor_arrows_probe CARGO_PKG_
 "${WASM_BINDGEN:-wasm-bindgen}" --target web --out-name browser_editor_arrows \
   --out-dir "$scratch" "$scratch/raw.wasm"
 fixture=index.html
-if [[ ${INCULAR_WEB_EDITOR_DELEGATION_PROBE:-0} == 1 ]]; then
+if [[ ${INCULAR_WEB_EDITOR_CHARACTER_ACTION_PROBE:-0} == 1 ]]; then
+  fixture=character-action.html
+elif [[ ${INCULAR_WEB_EDITOR_DELEGATION_PROBE:-0} == 1 ]]; then
   fixture=delegation.html
 fi
 cp -- "$here/$fixture" "$scratch/index.html"

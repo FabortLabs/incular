@@ -5467,6 +5467,26 @@ impl Runtime {
         if !event.state.is_down() {
             return false;
         }
+        let browser_owns_character_arrow = self.browser_text_input
+            && self.focused.is_some_and(|id| self.tree.is_text_field(id))
+            && matches!(
+                event.key,
+                incular_core::KeyboardKey::Named(
+                    incular_core::NamedKey::ArrowLeft | incular_core::NamedKey::ArrowRight
+                )
+            )
+            && !event.modifiers.ctrl()
+            && !event.modifiers.alt()
+            && !event.modifiers.shift()
+            && !event.modifiers.meta();
+        // The Flutter compatibility ingress simulates the framework key,
+        // not browser editing, so it leaves this selection to the host.
+        // Incular's browser host hands the real arrow to its retained
+        // editor via the portable ingress. That still moves the caret,
+        // but must not dispatch the browser-owned default app action.
+        if browser_owns_character_arrow && !matches!(message_source, KeyMessageSource::Portable) {
+            return false;
+        }
         // Flutter's editor-local disabling shortcut forwards the key to
         // the Apple text host rather than invoking a second local edit.
         // Native Incular shells without that handler keep their fallback.
@@ -5563,13 +5583,15 @@ impl Runtime {
         if let Some(focused) = self.focused
             && let Some(intent) = intent
         {
-            match self.override_default_text_action(focused, intent) {
-                KeyEventResult::Handled => {
-                    self.frame_requested = true;
-                    return true;
+            if !browser_owns_character_arrow {
+                match self.override_default_text_action(focused, intent) {
+                    KeyEventResult::Handled => {
+                        self.frame_requested = true;
+                        return true;
+                    }
+                    KeyEventResult::SkipRemainingHandlers => return false,
+                    KeyEventResult::Ignored => {}
                 }
-                KeyEventResult::SkipRemainingHandlers => return false,
-                KeyEventResult::Ignored => {}
             }
             if self.tree.is_selectable_region_focus(focused) {
                 if let Some(handled) = self.run_selectable_region_keyboard_intent(focused, intent) {

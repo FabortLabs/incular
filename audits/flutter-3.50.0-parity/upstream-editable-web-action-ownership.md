@@ -11,25 +11,34 @@ with an ancestor action overriding forward character motion.
 | Flutter native (Android packet) | 1 / 1 | Collapsed at 0 |
 | Incular native (Android packet) | 1 / 1 | Collapsed at 0 |
 | Flutter Chromium (web packet) | 0 / 0 | Collapsed at 0 |
-| Incular browser-mode runtime (web packet) | 1 / 1 | Collapsed at 0 |
+| Incular browser-mode runtime before repair | 1 / 1 | Collapsed at 0 |
+| Incular browser-mode runtime after repair | 0 / 0 | Collapsed at 0 |
 
 The Incular fixture mounts the real editor and action scope, then
 routes platform payloads through `FlutterKeyTransit`. The combined
 transit also checks that the typed packet does not fire the action
 before the raw packet joins it. The tests verify the controller and
-primary focus after dispatch. The Android comparison passes. The
-ignored web parity test fails on the two callback counts:
+primary focus after dispatch. The Android comparison remains
+unchanged. The web comparison is now a regular passing test:
 
 ```sh
 cargo test -p incular-runtime --test flutter350_editable_character_actions \
-  both_web_key_transits -- --ignored --test-threads=1
+  both_web_key_transits -- --test-threads=1
 ```
 
-Flutter puts a browser-delegating shortcut inside the default editor
-scope, ahead of the ancestor action. This result is a framework ingress
-difference, not a claim that trusted Chromium ArrowRight leaves the
-visible caret in the wrong place. Incular's shipped DOM bridge forwards
-keys from a placeholder textarea to the retained editor. Disabling the
-runtime's web editing wholesale would break that path. A fix must
-preserve trusted host editing and test it separately. This registration
-remains a partial mismatch and adds no paired credit.
+Flutter's default editor delegates plain horizontal arrows to the
+browser before looking up the default character action. Incular now
+does the same for explicit framework packets. The portable input
+route used by the shipped DOM bridge still moves the retained caret
+without invoking the ancestor's default action. This distinction is
+necessary because the bridge uses a placeholder textarea, not the
+full editor value. The native controls verify both directions and
+confirm that an explicitly bound widget shortcut still runs.
+
+The mounted Wasm replay failed on the original raw callback before
+the repair and now passes raw, combined and host-portable delivery.
+Both compatibility packets leave the caret at zero; the host packet
+moves it to one, also without invoking the app action. These are
+keyboard ingress checks in Chromium, not a change of rendering or
+an assertion that all browser editing chords have been paired.
+The pinned :13179 original now pairs.
