@@ -1682,9 +1682,22 @@ impl WidgetTree {
         moves_anchor: bool,
         point: Offset,
     ) -> Option<bool> {
+        let hit = self.selectable_text_at(point);
+        self.drag_selectable_region_handle_with_hit(area, moves_anchor, point, hit)
+    }
+
+    /// A scrolling handle may hit just inside the viewport while its real
+    /// gesture position is outside. Keep that position for range clamping.
+    #[doc(hidden)]
+    pub fn drag_selectable_region_handle_with_hit(
+        &mut self,
+        area: ElementId,
+        moves_anchor: bool,
+        point: Offset,
+        hit: Option<ElementId>,
+    ) -> Option<bool> {
         let mut selection = *self.static_selections.get(&area)?;
         let edge = if moves_anchor { &mut selection.anchor } else { &mut selection.extent };
-        let hit = self.selectable_text_at(point);
         let target = self.selectable_pointer_drag_target(area, edge.element, hit, point);
         let (byte, affinity, _) = self.selectable_text_affinity_at(target, point, true)?;
         let next = StaticSelectionPoint { element: target, byte, affinity };
@@ -1697,6 +1710,20 @@ impl WidgetTree {
         self.static_selections.insert(area, selection);
         self.sync_static_selection(area);
         Some(changed)
+    }
+
+    /// The scrollable that owned the handle's initial point, independent of
+    /// subsequent edge swaps and lazy child recycling.
+    #[doc(hidden)]
+    pub fn selectable_handle_scroll_owner(
+        &self,
+        area: ElementId,
+        moves_anchor: bool,
+        down: Offset,
+    ) -> Option<ElementId> {
+        let selection = self.static_selections.get(&area)?;
+        let edge = if moves_anchor { selection.anchor } else { selection.extent };
+        self.selection_edge_scroll_owner(edge.element, down).map(|(viewport, _)| viewport)
     }
 
     /// Retained paragraph device pixels per logical pixel.

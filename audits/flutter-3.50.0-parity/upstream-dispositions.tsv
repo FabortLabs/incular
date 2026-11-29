@@ -5995,3 +5995,9 @@ packages/flutter/test/widgets/scrollable_selection_test.dart	1449	Fast drag star
 packages/flutter/test/widgets/scrollable_selection_test.dart	1674	selection starts outside of the scrollable	paired-match	upstream-scrollable-selection-boundaries.md
 packages/flutter/test/widgets/scrollable_selection_test.dart	1822	can copy off screen selection - Apple	paired-match	upstream-scrollable-selection-boundaries.md
 packages/flutter/test/widgets/scrollable_selection_test.dart	1890	can copy off screen selection - non-Apple	paired-match	upstream-scrollable-selection-boundaries.md
+packages/flutter/test/widgets/scrollable_selection_test.dart	801	can select all non-Apple	paired-match	upstream-scrollable-selection-handles.md
+packages/flutter/test/widgets/scrollable_selection_test.dart	847	can select all - Apple	paired-match	upstream-scrollable-selection-handles.md
+packages/flutter/test/widgets/scrollable_selection_test.dart	888	select to scroll by dragging selection handles forward	paired-match	upstream-scrollable-selection-handles.md
+packages/flutter/test/widgets/scrollable_selection_test.dart	961	select to scroll by dragging start selection handle stops scroll when released	paired-match	upstream-scrollable-selection-handles.md
+packages/flutter/test/widgets/scrollable_selection_test.dart	1023	select to scroll by dragging end selection handle stops scroll when released	paired-match	upstream-scrollable-selection-handles.md
+packages/flutter/test/widgets/scrollable_selection_test.dart	1730	nested scrollables keep selection alive	paired-match	upstream-scrollable-selection-handles.md

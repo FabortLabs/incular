@@ -12,8 +12,8 @@ use incular_scroll::{ScrollController, ScrollPhysics};
 use incular_text::{TextSelection, TextStyle};
 use incular_widgets::{
     Align, Center, Column, Directionality, FocusNode, ListView, PageController, PageView,
-    SelectableRegion, SelectionAreaController, SingleChildScrollView, SizedBox, Text, Widget,
-    internal::ElementId,
+    Positioned, SelectableRegion, SelectionAreaController, SelectionHandleType,
+    SingleChildScrollView, SizedBox, Text, Widget, internal::ElementId,
 };
 
 const SIZE: Size = Size {
@@ -814,7 +814,7 @@ fn a_drag_across_a_list_started_outside_selects_visible_rows_but_never_scrolls_i
     assert_eq!(scene.scroll.offset(), 1000.);
 }
 
-fn press_from_padding(scene: &mut ListSelection, phase: PointerPhase, position: Offset) {
+fn touch_pointer(scene: &mut ListSelection, phase: PointerPhase, position: Offset) {
     let _ = scene.runtime.handle_input_at(
         InputEvent::PointerWithMetadata {
             pointer: 1,
@@ -848,11 +848,11 @@ fn holding_in_empty_scroll_padding_then_dragging_to_text_does_not_crash() {
     let padding = Offset::new(20., 20.);
     let text = scene.runtime.tree().element_bounds(scene.item(0)).unwrap();
     let target = text.origin + Offset::new(text.size.width / 2., text.size.height / 2.);
-    press_from_padding(&mut scene, PointerPhase::Down, padding);
+    touch_pointer(&mut scene, PointerPhase::Down, padding);
     scene.advance(500);
-    press_from_padding(&mut scene, PointerPhase::Move, target);
+    touch_pointer(&mut scene, PointerPhase::Move, target);
     scene.frame();
-    press_from_padding(&mut scene, PointerPhase::Up, target);
+    touch_pointer(&mut scene, PointerPhase::Up, target);
     scene.advance(1000);
     assert!(scene.runtime.tree().element_exists(scene.item(0)));
 }
@@ -879,31 +879,252 @@ fn a_long_press_in_padding_can_first_move_past_the_scroll_edge() {
     let down = Offset::new(50., 20.);
     // A short tap on blank padding must not focus/select a paragraph,
     // even after waiting past the former contact's long-press deadline.
-    press_from_padding(&mut scene, PointerPhase::Down, down);
+    touch_pointer(&mut scene, PointerPhase::Down, down);
     scene.advance(100);
-    press_from_padding(&mut scene, PointerPhase::Up, down);
+    touch_pointer(&mut scene, PointerPhase::Up, down);
     scene.advance(500);
     assert!(scene.selection.selected_text().is_empty());
     assert!(scene.runtime.focused_element().is_none());
     assert_eq!(scene.scroll.offset(), 0.);
 
-    press_from_padding(&mut scene, PointerPhase::Down, down);
+    touch_pointer(&mut scene, PointerPhase::Down, down);
     scene.advance(500);
     assert!(
         !scene.selection.selected_text().is_empty(),
         "long press inside padding resolves to an actual selectable word"
     );
-    press_from_padding(&mut scene, PointerPhase::Move, past);
+    touch_pointer(&mut scene, PointerPhase::Move, past);
     scene.frame();
     for _ in 0..3 {
         scene.advance(50);
     }
     let before_release = scene.scroll.offset();
     assert!(before_release > 0. && before_release < scene.scroll.max_offset());
-    press_from_padding(&mut scene, PointerPhase::Up, past);
+    touch_pointer(&mut scene, PointerPhase::Up, past);
     scene.advance(100);
     let settled = scene.scroll.offset();
     assert!((0. ..=20.).contains(&(settled - before_release)));
     scene.advance(1000);
     assert_eq!(scene.scroll.offset(), settled);
+}
+
+fn select_all_in_visible_lazy_list(platform: TargetPlatform) {
+    let scroll = ScrollController::new();
+    let focus = FocusNode::new();
+    let selection = SelectionAreaController::new();
+    let region = SelectableRegion::new(list(Axis::Vertical, 100, 48., scroll.clone(), false))
+        .focus_node(focus.clone())
+        .controller(selection.clone());
+    let mut scene = ListSelection::mount_region(region, scroll, selection);
+    scene.runtime.set_text_target_platform(platform);
+    focus.request_focus();
+    scene.frame();
+    assert!(focus.has_focus());
+    let mut event = KeyboardEvent::key_down(KeyboardKey::Named(NamedKey::Unidentified), Code::KeyA);
+    event.modifiers = if matches!(platform, TargetPlatform::Ios | TargetPlatform::MacOs) {
+        Modifiers::META
+    } else {
+        Modifiers::CONTROL
+    };
+    let _ = scene
+        .runtime
+        .handle_input_at(InputEvent::Key(event), scene.now);
+    scene.frame();
+    for index in 0..13 {
+        scene.expect(index, Some((0, format!("Item {index}").len())));
+    }
+    // Prefetch is allowed, but a non-visible row must not enter the viewport.
+    if let Some(id) = scene.runtime.tree().element_with_key(&13_u64.into()) {
+        assert!(scene.runtime.tree().element_bounds(id).unwrap().origin.y >= SIZE.height);
+    }
+    assert_eq!(scene.scroll.offset(), 0.);
+}
+
+#[test]
+fn apple_select_all_covers_every_visible_lazy_row() {
+    for platform in [TargetPlatform::Ios, TargetPlatform::MacOs] {
+        select_all_in_visible_lazy_list(platform);
+    }
+}
+
+#[test]
+fn non_apple_select_all_covers_every_visible_lazy_row() {
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Windows,
+        TargetPlatform::Linux,
+        TargetPlatform::Fuchsia,
+    ] {
+        select_all_in_visible_lazy_list(platform);
+    }
+}
+
+#[test]
+fn nested_lazy_viewports_keep_selected_rows_when_both_scroll_away() {
+    let inner = ScrollController::new();
+    let outer = ScrollController::new();
+    let view = ListView::builder(100, {
+        let inner = inner.clone();
+        move |index| {
+            if index == 2 {
+                Widget::from(
+                    SizedBox::new().height(700.).child(
+                        ListView::builder(100, |index| {
+                            Widget::from(
+                                Text::new(format!("Iteminner {index}"))
+                                    .style(TextStyle::new().font_size(20.)),
+                            )
+                            .with_key(1000 + index as u64)
+                        })
+                        .item_extent(48.)
+                        .controller(inner.clone()),
+                    ),
+                )
+            } else {
+                Text::new(format!("Item {index}")).into()
+            }
+        }
+    })
+    .item_extent_builder(|i| if i == 2 { 700. } else { 48. })
+    .controller(outer.clone());
+    let mut scene = ListSelection::mount_scene(view, outer.clone());
+    assert!(inner.jump_to(1000.));
+    scene.frame();
+    let first = scene.item(1023);
+    let second = scene.item(1024);
+    let p = scene.caret(1023, 2, 5.);
+    scene.pointer_at(PointerPhase::Down, p);
+    scene.frame();
+    scene.drag(1024, 2, 5.);
+    let p = scene.caret(1024, 2, 5.);
+    scene.pointer_at(PointerPhase::Up, p);
+    scene.frame();
+    scene.expect(1023, Some((2, 12)));
+    scene.expect(1024, Some((0, 2)));
+
+    assert!(inner.jump_to(2000.));
+    scene.frame();
+    assert!(outer.jump_to(2000.));
+    scene.frame();
+    assert!(outer.jump_to(0.));
+    scene.frame();
+    assert_eq!(inner.offset(), 2000.);
+    assert!(inner.jump_to(1000.));
+    scene.frame();
+    assert_eq!((scene.item(1023), scene.item(1024)), (first, second));
+    scene.expect(1023, Some((2, 12)));
+    scene.expect(1024, Some((0, 2)));
+}
+
+fn drag_selection_handle_through_viewport(start: bool, until_end: bool) {
+    let scroll = ScrollController::new();
+    let selection = SelectionAreaController::new();
+    let region = SelectableRegion::new(list(Axis::Vertical, 100, 48., scroll.clone(), false))
+        .controller(selection.clone())
+        .selection_handle_builder(|_, handle| {
+            let rect = handle.rect();
+            let key = match handle.handle_type {
+                SelectionHandleType::Left => "start selection handle",
+                SelectionHandleType::Right => "end selection handle",
+                SelectionHandleType::Collapsed => "collapsed selection handle",
+            };
+            Widget::from(
+                Positioned::new(SizedBox::from_size(rect.size))
+                    .left(rect.origin.x)
+                    .top(rect.origin.y),
+            )
+            .with_key(key)
+        });
+    let mut scene = ListSelection::mount_region(region, scroll, selection);
+    scene
+        .runtime
+        .set_text_target_platform(TargetPlatform::Android);
+    let word = scene.caret(0, 2, 5.);
+    touch_pointer(&mut scene, PointerPhase::Down, word);
+    scene.advance(500);
+    touch_pointer(&mut scene, PointerPhase::Up, word);
+    for _ in 0..3 {
+        scene.advance(160);
+    }
+    scene.expect(0, Some((0, 4)));
+    let handles = scene
+        .runtime
+        .tree()
+        .selectable_region_handles_state(scene.item(0))
+        .unwrap()
+        .handles()
+        .unwrap();
+    let grab = if start {
+        handles.start
+    } else {
+        handles.end.unwrap()
+    }
+    .anchor;
+    let key = if start {
+        "start selection handle"
+    } else {
+        "end selection handle"
+    };
+    assert!(scene.runtime.tree().element_with_key(&key.into()).is_some());
+    touch_pointer(&mut scene, PointerPhase::Down, grab);
+    assert_eq!(scene.scroll.offset(), 0.);
+    touch_pointer(&mut scene, PointerPhase::Move, Offset::new(400., 599.));
+    scene.advance(100);
+    assert_eq!(
+        scene.scroll.offset(),
+        0.,
+        "a handle still inside the viewport does not scroll"
+    );
+
+    let past = Offset::new(800., 640.);
+    touch_pointer(&mut scene, PointerPhase::Move, past);
+    scene.frame();
+    for _ in 0..2 {
+        let previous = scene.scroll.offset();
+        scene.advance(1000);
+        assert!(
+            scene.scroll.offset() > previous,
+            "handle must drive the list while held outside; {previous} -> {}",
+            scene.scroll.offset()
+        );
+        scene.frame();
+    }
+    if until_end {
+        for _ in 0..250 {
+            if scene.scroll.offset() == 4200. {
+                break;
+            }
+            scene.advance(1000);
+        }
+        assert_eq!(scene.scroll.offset(), 4200.);
+        for row in 96..100 {
+            scene.expect(row, Some((0, 7)));
+        }
+    }
+    let before_release = scene.scroll.offset();
+    if !until_end {
+        assert!(before_release < scene.scroll.max_offset());
+    }
+    touch_pointer(&mut scene, PointerPhase::Up, past);
+    scene.frame();
+    scene.advance(1000);
+    let settled = scene.scroll.offset();
+    assert!((0. ..=20.).contains(&(settled - before_release)));
+    scene.advance(1000);
+    assert_eq!(scene.scroll.offset(), settled);
+}
+
+#[test]
+fn dragging_the_end_handle_reaches_and_selects_the_last_row() {
+    drag_selection_handle_through_viewport(false, true);
+}
+
+#[test]
+fn releasing_the_start_handle_stops_the_viewport_mid_extent() {
+    drag_selection_handle_through_viewport(true, false);
+}
+
+#[test]
+fn releasing_the_end_handle_stops_the_viewport_mid_extent() {
+    drag_selection_handle_through_viewport(false, false);
 }

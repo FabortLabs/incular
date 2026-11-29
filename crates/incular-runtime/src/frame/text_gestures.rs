@@ -1030,6 +1030,7 @@ pub(super) struct SelectableRegionHandleDrag {
     moves_anchor: bool,
     down: Offset,
     origin: incular_widgets::TextSelectionHandle,
+    scroll_owner: Option<ElementId>,
     moved: bool,
 }
 
@@ -1080,11 +1081,13 @@ impl Runtime {
                 self.cancel_text_long_press();
                 self.selectable_taps = None;
                 self.selectable_keyboard_edge = None;
+                let moves_anchor = (endpoint == TextSelectionHandleEndpoint::Start) == start_moves_anchor;
                 self.selectable_region_handle_drag = Some(SelectableRegionHandleDrag {
                     region,
-                    moves_anchor: (endpoint == TextSelectionHandleEndpoint::Start) == start_moves_anchor,
+                    moves_anchor,
                     down: point,
                     origin: handles.endpoint(endpoint)?,
+                    scroll_owner: self.tree.selectable_handle_scroll_owner(region, moves_anchor, point),
                     moved: false,
                 });
                 Some(region)
@@ -1119,6 +1122,9 @@ impl Runtime {
                         );
                         self.mark_selectable_gesture_changing(drag.region);
                         self.frame_requested = true;
+                    }
+                    if let Some(owner) = drag.scroll_owner {
+                        self.arm_selection_edge_scroll(owner, drag.down, target, self.input_now());
                     }
                 }
                 Some(drag.region)
@@ -1540,7 +1546,7 @@ impl Runtime {
     pub(super) fn pump_selection_edge_scroll(&mut self, now: Instant) -> Option<(Offset, Offset)> {
         let mut scroll = self.selection_edge_scroll.take()?;
         let controller = scroll.activity.controller();
-        if self.captured_selectable_text.is_none()
+        if (self.captured_selectable_text.is_none() && self.selectable_region_handle_drag.is_none())
             || controller.attachment_id() != Some(scroll.attachment)
             || !scroll.activity.is_current()
         {
@@ -1580,8 +1586,17 @@ impl Runtime {
     /// the inner edge selects the newly materialized paragraph, but its
     /// range is computed from the real pointer beyond that edge.
     pub(super) fn refresh_scrolled_selection(&mut self, sample: Offset, actual: Offset) {
-        let Some(current) = self.captured_selectable_text else { return; };
         let hit = self.tree.selectable_text_at(sample);
+        if let Some(drag) = self.selectable_region_handle_drag {
+            if self.tree.drag_selectable_region_handle_with_hit(
+                drag.region, drag.moves_anchor, actual, hit,
+            ).is_some() {
+                self.show_selectable_region_handles(drag.region);
+                self.mark_selectable_gesture_changing(drag.region);
+            }
+            return;
+        }
+        let Some(current) = self.captured_selectable_text else { return; };
         let target = if let Some(press) = self.text_long_press
             && press.started
             && let (LongPressTarget::Label(anchor), Some(word)) = (press.target, press.anchor_word)
