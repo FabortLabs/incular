@@ -262,6 +262,9 @@ pub enum PaintCommand {
 pub enum ImageSampling {
     #[default]
     Linear,
+    /// Linear interpolation confined to the source rectangle's texels.
+    /// Adjacent nine-slice patches must not bleed across their shared edges.
+    LinearClamped,
     Nearest,
     /// Linear filtering within and between mip levels when minifying.
     LinearMipmap,

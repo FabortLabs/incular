@@ -436,11 +436,17 @@ impl WgpuRenderer {
                         continue;
                     }
                     self.ensure_gpu_image(image)?;
+                    let clamp_to_source = *sampling == ImageSampling::LinearClamped;
+                    let sampler = if clamp_to_source {
+                        ImageSampling::Linear
+                    } else {
+                        *sampling
+                    };
                     append_image(
                         batches,
                         clip,
                         image.id(),
-                        *sampling,
+                        sampler,
                         image_instance(
                             *destination,
                             *source,
@@ -450,7 +456,8 @@ impl WgpuRenderer {
                             scale,
                             transform,
                         )
-                        .with_opacity(self.content_opacity),
+                        .with_opacity(self.content_opacity)
+                        .with_source_clamp(clamp_to_source),
                     );
                 }
                 PaintCommand::PushOpacity {

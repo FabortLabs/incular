@@ -1144,6 +1144,11 @@ pub(crate) fn glyph_instance(
     }
 }
 impl GpuImageInstance {
+    pub(crate) fn with_source_clamp(mut self, clamp: bool) -> Self {
+        self.surface[3] = if clamp { 1. } else { 0. };
+        self
+    }
+
     /// This draw faded by an opacity layer folded into it. The third
     /// surface component carries the fade: zero for an opaque draw.
     pub(crate) fn with_opacity(mut self, opacity: f32) -> Self {

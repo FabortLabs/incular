@@ -115,8 +115,9 @@ omitted; non-default fits and optional settings stay visible.
 
 Two originals remain partial. The native nine-slice fixture keeps
 the source center and full destination, the color filter followed by
-inversion, and the outer opacity. High sampling currently lowers to
-linear; the anti-alias paint flag has not been matched. Without a
+inversion, and the outer opacity. Flutter's nine-slice path reduces
+high quality to linear filtering. That now clamps to each separate
+slice; the anti-alias paint flag itself has not been matched. Without a
 direction the native fixture reports a typed image-direction error
 before painting, but does not reproduce Flutter's four diagnostic
 nodes. These probes passed on pinned Flutter, and all 21 focused
@@ -155,3 +156,26 @@ green can be translucent: at the middle crossfade the center's alpha
 is 192, not 255. The native pixels match this and all transparent gutters
 without changing the original layer contract. The one targeted Vulkan
 readback passed.
+
+## Mixed fits, repeated tiles and nine-slice edges
+
+Pinned `painting/decoration_image_lerp_test.dart:373,885` passed.
+Both locally regenerated original frames are checked against the
+retained wgpu/Vulkan renderer, all 24 cells each. The first is
+576×24 with transparent gutters; the second is 2400×1800 at 3×
+over the original opaque pink backdrop. They cover endpoint fit,
+different repetition axes, opacity, scale and two center slices.
+
+Before the repair, the center-slice texture reads crossed patch
+edges. About 2,300 pixels at 1× and 22,000 at 3× showed the wrong
+neighbor color, in some cases changing a channel by 120 bytes.
+The wgpu sampler now clamps each linear slice at its source texel
+centers. It still shares the ordinary linear sampler and batch
+and adds no per-image instance storage. FilterQuality.none still
+uses nearest and the whole-image fallback is unchanged.
+
+All nine-slice pixels, gutters and alpha remain within one byte.
+Only interpolated RGB inside the ordinary varying-color cells
+allows two bytes at 1× or three at 3× for the two renderers'
+measured filtering/compositing rounding. All three Vulkan frames
+and 21 focused widget tests passed. Hosted Skia Gold was not fetched.

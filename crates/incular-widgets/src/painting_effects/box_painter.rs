@@ -1392,6 +1392,12 @@ fn paint_nine(
         destination.origin.y,
         destination.size.height,
     );
+    // A nine-slice edge stretches only its own source texels. Texture
+    // filtering must not sample a neighboring patch just across that edge.
+    let sampling = match paint.sampling {
+        incular_rendering::ImageSampling::Nearest => incular_rendering::ImageSampling::Nearest,
+        _ => incular_rendering::ImageSampling::LinearClamped,
+    };
     for row in 0..3 {
         for column in 0..3 {
             let source = Rect::from_origin_size(
@@ -1407,7 +1413,7 @@ fn paint_nine(
                 && target.size.width > 0.0
                 && target.size.height > 0.0
             {
-                canvas.image_with_sampling(paint.image.clone(), source, target, paint.sampling);
+                canvas.image_with_sampling(paint.image.clone(), source, target, sampling);
             }
         }
     }

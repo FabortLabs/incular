@@ -158,7 +158,7 @@ fn retained_nine_slice_keeps_geometry_filter_and_opacity_together() {
                 ..
             } => {
                 assert_eq!(image.id(), bitmap.id());
-                assert_eq!(*sampling, ImageSampling::Linear);
+                assert_eq!(*sampling, ImageSampling::LinearClamped);
                 Some((*source, *destination))
             }
             _ => None,
@@ -172,4 +172,33 @@ fn retained_nine_slice_keeps_geometry_filter_and_opacity_together() {
     assert_eq!(tiles[0].1.origin, Offset::ZERO);
     assert_eq!(tiles[8].1, tuple(40., 60., 60., 40.));
     assert_eq!(sample_center(&commands), [128, 0, 255, 255]);
+}
+
+#[test]
+fn nine_slice_selects_nearest_only_for_the_explicit_no_filter_policy() {
+    use incular_rendering::{FilterQuality, ImageSampling};
+
+    let bitmap = ImageHandle::from_rgba8(4, 4, [255, 255, 255, 255].repeat(16)).unwrap();
+    for (quality, expected) in [
+        (FilterQuality::None, ImageSampling::Nearest),
+        (FilterQuality::Low, ImageSampling::LinearClamped),
+        (FilterQuality::Medium, ImageSampling::LinearClamped),
+        (FilterQuality::High, ImageSampling::LinearClamped),
+    ] {
+        let mut image = DecorationImage::new(bitmap.clone());
+        image.center_slice = Some(Rect::from_origin_size(
+            Offset::new(2., 2.),
+            Size::new(1., 1.),
+        ));
+        image.filter_quality = quality;
+        let commands = commands_in(image, Size::new(20., 20.));
+        let draws: Vec<_> = commands
+            .iter()
+            .filter_map(|command| match command {
+                PaintCommand::Image { sampling, .. } => Some(*sampling),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(draws, [expected; 9], "{quality:?}");
+    }
 }

@@ -5166,3 +5166,5 @@ packages/flutter/test/painting/star_border_test.dart	327	StarBorder lerped with 
 packages/flutter/test/painting/star_border_test.dart	405	StarBorder lerped with StadiumBorder	paired-match	upstream-star-border-raster.md#both-directions-of-the-star-morphs-at-original-device-scale
 packages/flutter/test/widgets/editable_text_test.dart	2656	web can show flutter context menu when the browser context menu is disabled	paired-match	upstream-browser-editor-clipboard.md#programmatic-toolbar-after-disabling-the-browser-menu
 packages/flutter/test/painting/decoration_image_lerp_test.dart	21	ImageDecoration.lerp 1	paired-match	upstream-decoration-image-paint.md#repeated-and-nested-image-crossfades
+packages/flutter/test/painting/decoration_image_lerp_test.dart	373	ImageDecoration.lerp 2	paired-match	upstream-decoration-image-paint.md#mixed-fits-repeated-tiles-and-nine-slice-edges
+packages/flutter/test/painting/decoration_image_lerp_test.dart	885	ImageDecoration.lerp with colored background	paired-match	upstream-decoration-image-paint.md#mixed-fits-repeated-tiles-and-nine-slice-edges
