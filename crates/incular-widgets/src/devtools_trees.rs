@@ -137,6 +137,7 @@ fn layer_summary(kind: &LayerKind, world: Transform) -> (&'static str, String, O
             format!("sigma ({:.1}, {:.1})", blur.sigma_x, blur.sigma_y),
             None,
         ),
+        LayerKind::Morphology { filter } => ("Morphology", format!("{filter:?}"), None),
         LayerKind::DropShadow { .. } => ("DropShadow", String::new(), None),
         LayerKind::ColorFilter { .. } => ("ColorFilter", String::new(), None),
         LayerKind::Blend { mode } => ("Blend", format!("{mode:?}"), None),
