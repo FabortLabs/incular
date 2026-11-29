@@ -109,3 +109,14 @@ The pinned :17 tight table also passes and the native size is exactly
 800×600, but the original additionally asserts its detailed Flutter
 render-tree diagnostic string. That case is partial; it is not counted
 as a complete layout-and-diagnostics match.
+
+## Render-object replacement before and after layout
+
+Pinned `widgets/table_test.dart:753,824,854` passed. Native stateful
+table cells independently switch from an empty box to the sole painted
+and semantically exposed text, both with a parent repump and in the
+last slot of a two-row, six-cell table without repumping the parent.
+The live render kind and identity change for that last leaf only; its
+five neighbors are retained. Another case replaces a mounted table
+cell before its first layout, retires the old key, and paints exactly
+one live replacement. Three focused runtime tests passed.
