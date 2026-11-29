@@ -75,6 +75,7 @@ fn second_scope_claim_can_be_made_before_previous_owner_releases_in_same_turn() 
     let store = Arc::new(InMemoryRestorationStore::new());
     let (mut application, root, handle) = open(store.clone());
     let first_scope = root.child_unchecked(key("child1"));
+    root.set_json(&key("child1"), json!("parent value"));
     first_scope.set_json(&key("foo"), json!(22));
     let first = handle.claim_scope(&first_scope).unwrap();
     let sibling = root.child_unchecked(key("child10"));
@@ -102,6 +103,7 @@ fn second_scope_claim_can_be_made_before_previous_owner_releases_in_same_turn() 
         .expect("the previous owner released the path");
     assert_eq!(second.scope().get_json(&key("foo")), None);
     assert_eq!(second.scope().get_json(&key("bar")), Some(json!(55)));
+    assert_eq!(root.get_json(&key("child1")), Some(json!("parent value")));
     assert_eq!(handle.diagnostics().save_requests, before + 1);
     assert_eq!(second.commit().err(), Some(RestorationHandoffError::Closed));
     assert!(handle.claim_scope(&first_scope).is_err());
@@ -109,6 +111,7 @@ fn second_scope_claim_can_be_made_before_previous_owner_releases_in_same_turn() 
 
     let (_application, root, _) = open(store);
     let restored = root.child_unchecked(key("child1"));
+    assert_eq!(root.get_json(&key("child1")), Some(json!("parent value")));
     assert_eq!(restored.get_json(&key("foo")), None);
     assert_eq!(restored.get_json(&key("bar")), Some(json!(55)));
     assert_eq!(
@@ -248,4 +251,38 @@ fn disposing_a_scope_erases_nested_values_and_empty_bucket_metadata() {
     let raw: Value = serde_json::from_slice(&store.load().unwrap().unwrap()).unwrap();
     assert_eq!(raw["state"], json!({}));
     assert!(raw.get("claimed_scopes").is_none());
+}
+
+#[test]
+fn disposing_a_child_scope_keeps_a_same_named_parent_value() {
+    for release_claim in [false, true] {
+        let store = Arc::new(InMemoryRestorationStore::new());
+        let (mut application, root, handle) = open(store.clone());
+        let child_id = key("child1");
+        let nested_value = key("nested");
+        let child = root.child(child_id.clone());
+        let sibling = root.child(key("child10"));
+        root.set_json(&child_id, json!("parent value"));
+        child.set_json(&nested_value, json!(7));
+        sibling.set_json(&nested_value, json!(9));
+
+        let removed = if release_claim {
+            handle.claim_scope(&child).unwrap().dispose()
+        } else {
+            handle.remove_scope(&child)
+        };
+        assert_eq!(removed, 1);
+        assert_eq!(root.get_json(&child_id), Some(json!("parent value")));
+        assert_eq!(child.get_json(&nested_value), None);
+        assert_eq!(sibling.get_json(&nested_value), Some(json!(9)));
+        application.shutdown();
+
+        let (_application, root, _) = open(store);
+        assert_eq!(root.get_json(&child_id), Some(json!("parent value")));
+        assert_eq!(root.child(child_id.clone()).get_json(&nested_value), None);
+        assert_eq!(
+            root.child(key("child10")).get_json(&nested_value),
+            Some(json!(9))
+        );
+    }
 }

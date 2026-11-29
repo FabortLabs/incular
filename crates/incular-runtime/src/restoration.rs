@@ -1181,9 +1181,10 @@ fn remove_snapshot_scope(state: &mut ManagerState, prefix: &str) -> (usize, bool
     let descendants = format!("{prefix}/");
     let before = state.snapshot.state.len();
     let scope_counts = &mut state.scope_counts;
-    let belongs = |key: &str| key == prefix || key.starts_with(&descendants);
     state.snapshot.state.retain(|key, _| {
-        if belongs(key) {
+        // An exact path is a value owned by the parent that shares
+        // the child's ID. Only values below the bucket belong to it.
+        if key.starts_with(&descendants) {
             uncount_scope(scope_counts, key);
             false
         } else {
@@ -1193,7 +1194,7 @@ fn remove_snapshot_scope(state: &mut ManagerState, prefix: &str) -> (usize, bool
     let removed = before - state.snapshot.state.len();
     let scopes_before = state.snapshot.claimed_scopes.len();
     state.snapshot.claimed_scopes.retain(|scope| {
-        if belongs(scope) {
+        if scope == prefix || scope.starts_with(&descendants) {
             decrement_scope(scope_counts, scope);
             false
         } else {

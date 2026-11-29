@@ -61,3 +61,15 @@ JSON document rather than Flutter's engine bucket map, and the child
 does not have Flutter's arbitrary debug-owner object. Sixteen focused
 runtime checks and the default core backend control passed. The
 existing unregistered-restorable regression is tracked separately.
+
+## Same-named child bucket and parent value
+
+The pinned authored probe writes an ordinary value and creates a child
+bucket using the same ID. Disposing the child leaves the parent's value
+and a similarly named sibling intact. Incular's flattened snapshot
+previously removed both the child value and the exact same-named key in
+the parent. Now only descendant value paths are deleted. Exact child
+bucket metadata still goes away, and a replacement claim cannot erase
+the parent's value. The mounted fixtures verify explicit removal,
+claim disposal, handoff and restart. The pinned probe, both nearby
+originals and all eighteen focused native cases passed.
