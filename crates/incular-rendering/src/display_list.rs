@@ -300,11 +300,13 @@ pub enum ImageSampling {
 /// buffer is copied only when a shared list is mutated.
 #[derive(Clone, Default)]
 pub struct DisplayList {
-    commands: Option<std::sync::Arc<Vec<PaintCommand>>>,
+    commands: Option<Arc<Vec<PaintCommand>>>,
+    retired_opacity_sources: Option<Arc<Vec<LayerId>>>,
 }
 impl PartialEq for DisplayList {
     fn eq(&self, other: &Self) -> bool {
         self.same_commands(other)
+            && self.retired_opacity_sources() == other.retired_opacity_sources()
     }
 }
 impl PaintCommand {
@@ -372,8 +374,25 @@ impl std::fmt::Debug for DisplayList {
 impl DisplayList {
     #[must_use]
     pub const fn new() -> Self {
-        Self { commands: None }
+        Self {
+            commands: None,
+            retired_opacity_sources: None,
+        }
     }
+
+    /// Layer-owned opacity sources withdrawn by this published scene.
+    /// This is resource metadata, not drawing work.
+    #[must_use]
+    pub fn retired_opacity_sources(&self) -> &[LayerId] {
+        self.retired_opacity_sources
+            .as_deref()
+            .map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn set_retired_opacity_sources(&mut self, layers: Vec<LayerId>) {
+        self.retired_opacity_sources = (!layers.is_empty()).then(|| Arc::new(layers));
+    }
+
     fn commands_mut(&mut self) -> &mut Vec<PaintCommand> {
         std::sync::Arc::make_mut(
             self.commands
@@ -400,11 +419,9 @@ impl DisplayList {
     /// that it shares with no one.
     pub(crate) fn exact_copy(&self) -> Self {
         let commands = self.commands();
-        if commands.is_empty() {
-            return Self::new();
-        }
         Self {
-            commands: Some(Arc::new(commands.to_vec())),
+            commands: (!commands.is_empty()).then(|| Arc::new(commands.to_vec())),
+            retired_opacity_sources: self.retired_opacity_sources.clone(),
         }
     }
     /// Makes room for `total` commands in one allocation, for a recording
@@ -471,6 +488,14 @@ impl DisplayList {
                 }
             }
         }
+        parent
+            .retired_opacity_sources
+            .clone_from(&self.retired_opacity_sources);
+        for child in detached.values_mut() {
+            child
+                .retired_opacity_sources
+                .clone_from(&self.retired_opacity_sources);
+        }
         (parent, detached)
     }
 
@@ -494,7 +519,9 @@ impl DisplayList {
         {
             return self;
         }
-        Self::lift_partitions_in(self.commands(), None)
+        let mut lifted = Self::lift_partitions_in(self.commands(), None);
+        lifted.retired_opacity_sources = self.retired_opacity_sources;
+        lifted
     }
 
     /// Lifts surface partitions and applies chronological show order among
@@ -508,7 +535,9 @@ impl DisplayList {
         if show_order.len() < 2 {
             return self.lift_surface_partitions();
         }
-        Self::lift_partitions_in(self.commands(), Some(show_order))
+        let mut lifted = Self::lift_partitions_in(self.commands(), Some(show_order));
+        lifted.retired_opacity_sources = self.retired_opacity_sources;
+        lifted
     }
 
     fn lift_partitions_in(
@@ -611,6 +640,9 @@ impl DisplayList {
         output.extend_from(self);
         output.push(PaintCommand::PopTransform);
         output
+            .retired_opacity_sources
+            .clone_from(&self.retired_opacity_sources);
+        output
     }
 
     /// Conservatively proves that the first visual operation covers the entire
@@ -686,6 +718,7 @@ impl DisplayList {
     }
     /// Removes every command, keeping the allocation for the next recording.
     pub fn clear(&mut self) {
+        self.retired_opacity_sources = None;
         if let Some(commands) = self.commands.as_mut() {
             match std::sync::Arc::get_mut(commands) {
                 Some(unique) => unique.clear(),

@@ -665,6 +665,9 @@ impl WgpuRenderer {
     ) -> Result<FrameOutcome, RendererError> {
         #[cfg(not(incular_d3d11))]
         self.soft_clips.clear();
+        // Includes source retirement for this scene in the frame's counters.
+        let before = self.counters;
+        self.release_opacity_sources(list.retired_opacity_sources());
         if !self.window_gpu.presentation.configured {
             // Still driven but presenting nothing (zero-size surface): no
             // frame advances, so age eviction cannot run — but stale shared
@@ -672,9 +675,6 @@ impl WgpuRenderer {
             self.reclaim_stale_textures();
             return Ok(FrameOutcome::Skipped(FrameSkipReason::UnconfiguredSurface));
         }
-        // Profiling deltas: every counter touched between these snapshots is
-        // attributable to this frame without touching individual call sites.
-        let before = self.counters;
         let scale = normalized_scale(scale_factor);
         let promote_destination = commands_have_destination_blend(list.commands());
         let (target_origin, target_width, target_height) =
@@ -946,5 +946,98 @@ impl WgpuRenderer {
             pipelines_created: (after.total_pipeline_creations()
                 - before.total_pipeline_creations()) as u32,
         }))
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32"), not(incular_d3d11)))]
+mod opacity_source_lifetime {
+    use super::*;
+    use incular_core::Color;
+    use incular_rendering::LayerTree;
+
+    #[test]
+    fn withdrawn_opacity_sources_leave_the_live_window_cache_on_the_next_render_attempt() {
+        let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+            Ok(renderer) => renderer,
+            Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+                eprintln!("No GPU renderer for cache retirement: {error}");
+                return;
+            }
+            Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+        };
+        renderer.target_width = 16;
+        renderer.target_height = 16;
+        let mut tree = LayerTree::new();
+        let root = tree.create_transform(Transform::IDENTITY);
+        let retiring = tree.create_opacity(128. / 255.);
+        let other = tree.create_opacity(128. / 255.);
+        let picture = |tree: &mut LayerTree, x| {
+            let rect = Rect::from_origin_size(Offset::new(x, 0.), Size::new(4., 4.));
+            let mut scene = DisplayList::new();
+            scene.push(PaintCommand::Rect {
+                rect,
+                color: Color::WHITE,
+            });
+            tree.create_picture(scene, rect)
+        };
+        let first = picture(&mut tree, 0.);
+        let second = picture(&mut tree, 8.);
+        tree.set_children(retiring, vec![first]);
+        tree.set_children(other, vec![second]);
+        tree.set_children(root, vec![retiring, other]);
+        tree.set_root(root);
+
+        // Lower through the actual window preparation path to populate
+        // its persistent targets. Headless render attempts skip surface
+        // acquisition but must still apply the scene's retirements.
+        let populate = |renderer: &mut WgpuRenderer, list: &DisplayList| {
+            renderer
+                .lower_commands(
+                    list.commands(),
+                    1.,
+                    Transform::IDENTITY,
+                    ClipState::Unbounded,
+                )
+                .unwrap()
+        };
+        populate(&mut renderer, &tree.flatten());
+        assert_eq!(renderer.offscreen_cache.len(), 2);
+        assert!(renderer.offscreen_cache.contains_key(&retiring));
+        assert!(renderer.offscreen_cache.contains_key(&other));
+        let original_bytes = renderer.counters.offscreen_cached_bytes;
+        let misses = renderer.counters.offscreen_group_cache_misses;
+
+        tree.update_opacity(retiring, 200. / 255.);
+        let fractional = tree.flatten();
+        assert!(fractional.retired_opacity_sources().is_empty());
+        populate(&mut renderer, &fractional);
+        assert_eq!(renderer.counters.offscreen_group_cache_misses, misses);
+        assert_eq!(renderer.counters.offscreen_cached_bytes, original_bytes);
+
+        tree.update_opacity(retiring, 1.);
+        let direct = tree.flatten();
+        assert!(matches!(
+            renderer.render(&direct, 1.).unwrap(),
+            FrameOutcome::Skipped(FrameSkipReason::UnconfiguredSurface)
+        ));
+        assert_eq!(renderer.offscreen_cache.len(), 1);
+        assert!(!renderer.offscreen_cache.contains_key(&retiring));
+        let other_bytes = renderer.offscreen_cache[&other].bytes;
+        assert_eq!(renderer.counters.offscreen_cached_bytes, other_bytes);
+
+        tree.update_opacity(retiring, 200. / 255.);
+        populate(&mut renderer, &tree.flatten());
+        assert_eq!(renderer.counters.offscreen_group_cache_misses, misses + 1);
+        assert_eq!(renderer.offscreen_cache.len(), 2);
+
+        tree.set_children(retiring, vec![]);
+        let empty = tree.flatten();
+        let _ = renderer.render(&empty, 1.).unwrap();
+        assert!(!renderer.offscreen_cache.contains_key(&retiring));
+        assert!(renderer.offscreen_cache.contains_key(&other));
+        assert_eq!(renderer.counters.offscreen_cached_bytes, other_bytes);
+        let evictions = renderer.counters.offscreen_texture_evictions;
+        let _ = renderer.render(&empty, 1.).unwrap();
+        assert_eq!(renderer.counters.offscreen_texture_evictions, evictions);
     }
 }

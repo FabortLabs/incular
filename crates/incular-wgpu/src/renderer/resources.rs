@@ -350,6 +350,21 @@ impl WgpuRenderer {
             .evict_unused(self.counters.frames, GRADIENT_CACHE_MAX_UNUSED_FRAMES);
         self.counters.gradient_resource_evictions += dropped as u64;
     }
+    pub(super) fn release_opacity_sources(&mut self, layers: &[incular_painting::LayerId]) {
+        for layer in layers {
+            if let Some(entry) = self.offscreen_cache.remove(layer) {
+                self.counters.offscreen_cached_bytes = self
+                    .counters
+                    .offscreen_cached_bytes
+                    .saturating_sub(entry.bytes);
+                // Remove this layer's pixels and binding immediately. The
+                // underlying allocation can still be reused by the pool.
+                self.offscreen_target_pool.recycle(entry.target);
+                self.counters.offscreen_texture_evictions += 1;
+            }
+        }
+    }
+
     pub(super) fn evict_offscreen_cache(&mut self) {
         let frame = self.counters.frames;
         loop {

@@ -658,6 +658,11 @@ pub struct LayerTree {
     /// Whether any layer changed since the last [`Self::flatten`]. An
     /// unchanged scene hands out the published list without walking it.
     scene_dirty: bool,
+    /// Sources that have been published at fractional opacity. Keep their
+    /// cache during culling or a fade to zero, but retire it when the group
+    /// becomes empty, is removed, or switches to direct painting at one.
+    opacity_sources: std::collections::HashSet<LayerId>,
+    recording_layer_image: bool,
     /// Live layers carrying a surface partition; clearing them is free
     /// while there are none.
     partitioned: Vec<LayerId>,
@@ -716,6 +721,8 @@ impl LayerTree {
             #[cfg(debug_assertions)]
             leader_inside_follower: false,
             scene_dirty: true,
+            opacity_sources: std::collections::HashSet::new(),
+            recording_layer_image: false,
             partitioned: Vec::new(),
             flattened_partitions: Vec::new(),
             partition_scratch: Vec::new(),
@@ -2247,9 +2254,11 @@ impl LayerTree {
         let old_pictures = std::mem::take(&mut self.flattened_pictures);
         let old_matrix_stages = std::mem::take(&mut self.matrix_stages);
         let diagnostics = self.diagnostics;
+        self.recording_layer_image = true;
         self.visit_children(id, false, |tree, child| {
             tree.flatten_layer(child, translation, Some(image_bounds), &mut display_list);
         });
+        self.recording_layer_image = false;
         self.flattened_pictures = old_pictures;
         self.matrix_stages = old_matrix_stages;
         self.diagnostics = diagnostics;
@@ -2285,6 +2294,20 @@ impl LayerTree {
         }
         let mut out = std::mem::take(&mut self.flatten_scratch);
         out.clear();
+        let mut retired = self
+            .opacity_sources
+            .extract_if(|id| {
+                self.layers.get(id.0).is_none_or(|layer| {
+                    !matches!(layer.kind, LayerKind::Opacity { alpha } if alpha < 1.)
+                        || !layer
+                            .children
+                            .iter()
+                            .any(|child| self.layers.contains(child.0))
+                })
+            })
+            .collect::<Vec<_>>();
+        retired.sort_unstable_by_key(|id| id.raw());
+        out.set_retired_opacity_sources(retired);
         // The scratch buffer is gone while a reader still holds the list it
         // was published as; size its replacement from the previous scene.
         out.reserve_total(self.flatten_len_hint);
@@ -2305,7 +2328,7 @@ impl LayerTree {
         self.annotation_scene = annotations;
         self.scene_dirty = false;
         self.flatten_len_hint = out.len();
-        if !out.same_commands(&self.flatten_published) {
+        if out != self.flatten_published {
             // Publish the freshly recorded buffer itself and record the
             // next flatten into the retired one: no copy of the scene, and
             // both buffers keep their capacity once the previous frame's
@@ -2640,7 +2663,12 @@ impl LayerTree {
         };
         // An opacity layer without children has no source to isolate.
         // Keep its retained identity, but do not submit an empty pass.
-        if layer.children.is_empty() && matches!(layer.kind, LayerKind::Opacity { .. }) {
+        if matches!(layer.kind, LayerKind::Opacity { .. })
+            && !layer
+                .children
+                .iter()
+                .any(|child| self.layers.contains(child.0))
+        {
             return;
         }
         let kind = layer.kind.clone();
@@ -2751,6 +2779,9 @@ impl LayerTree {
             }
             LayerKind::Opacity { alpha } => {
                 let invisible = opacity_is_transparent(alpha);
+                if !self.recording_layer_image && !invisible && alpha < 1. {
+                    self.opacity_sources.insert(id);
+                }
                 let bounds = if invisible {
                     Rect::from_origin_size(Offset::ZERO, Size::ZERO)
                 } else {
