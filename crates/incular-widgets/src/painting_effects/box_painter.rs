@@ -809,11 +809,10 @@ fn decorated_with_source(
         // Shadows plus at most three layers pushed below: background, image, border.
         let mut layers = Vec::with_capacity(decoration.box_shadow.len() + 3);
         layers.extend(decoration.box_shadow.iter().map(|shadow| {
-            // A shifted or spread shadow may share its offscreen extent
-            // with unpainted layout pixels. Do not treat that allocation
-            // as the mask until the exact rectangle is carried separately.
-            let fills_source = rectangular && shadow.paint_bounds(rect) == rect;
-            super::box_shadow_values::styled_shadow(size, shadow, fills_source, |paint| {
+            let mask_bounds = rectangular
+                .then(|| shadow.paint_bounds(rect))
+                .filter(|bounds| bounds.size.width > 0. && bounds.size.height > 0.);
+            super::box_shadow_values::styled_shadow(size, shadow, mask_bounds, |paint| {
                 decoration.paint_shadow(size, paint)
             })
         }));

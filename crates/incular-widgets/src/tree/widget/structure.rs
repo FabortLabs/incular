@@ -902,16 +902,24 @@ impl PartialEq for WidgetKind {
                 Self::CustomPaint {
                     size: a,
                     display_list: b,
+                    tight_bounds: left_bounds,
                     painter: p,
                     foreground: left_foreground,
                 },
                 Self::CustomPaint {
                     size: c,
                     display_list: d,
+                    tight_bounds: right_bounds,
                     painter: q,
                     foreground: right_foreground,
                 },
-            ) => a == c && b == d && p == q && left_foreground == right_foreground,
+            ) => {
+                a == c
+                    && b == d
+                    && left_bounds == right_bounds
+                    && p == q
+                    && left_foreground == right_foreground
+            }
             (
                 Self::Limited {
                     max_width: a,

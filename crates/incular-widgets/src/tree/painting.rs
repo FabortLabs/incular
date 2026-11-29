@@ -1396,7 +1396,15 @@ impl WidgetTree {
         // A picture may paint past its box (an offset box shadow, a stroke on
         // the edge); effect layers above it size their input from these
         // bounds, so they cover what was painted, as Flutter's layers do.
-        let bounds = if matches!(&*kind, RenderKind::Image { .. }) {
+        let bounds = if let RenderKind::CustomPaint {
+            tight_bounds: Some(bounds),
+            ..
+        } = &*kind
+        {
+            // Static framework masks specify what they paint independently
+            // of the layout size their siblings use.
+            *bounds
+        } else if matches!(&*kind, RenderKind::Image { .. }) {
             #[cfg(debug_assertions)]
             let bounds = if let Some(transform) = debug_image_flip {
                 let commands = picture.commands();

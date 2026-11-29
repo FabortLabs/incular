@@ -767,6 +767,7 @@ pub(crate) enum WidgetKind {
     CustomPaint {
         size: Option<Size>,
         display_list: DisplayList,
+        tight_bounds: Option<Rect>,
         painter: Option<crate::painting_effects::PainterDelegate>,
         foreground: bool,
     },

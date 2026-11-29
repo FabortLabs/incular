@@ -124,7 +124,7 @@ impl fmt::Display for BoxShadow {
 pub(super) fn styled_shadow(
     size: Size,
     shadow: &BoxShadow,
-    rectangular: bool,
+    rectangle_bounds: Option<Rect>,
     paint: impl FnOnce(&BoxShadow) -> DisplayList,
 ) -> Widget {
     use incular_rendering::BlurProfile;
@@ -135,15 +135,19 @@ pub(super) fn styled_shadow(
     }
     let profile = match shadow.blur_style {
         BlurStyle::Inner | BlurStyle::Outer => BlurProfile::CoverageMask,
-        BlurStyle::Normal | BlurStyle::Solid if rectangular => BlurProfile::RectangleMask,
+        BlurStyle::Normal | BlurStyle::Solid if rectangle_bounds.is_some() => {
+            BlurProfile::RectangleMask
+        }
         _ => BlurProfile::Gaussian,
     };
+    let source = |picture| match (profile, rectangle_bounds) {
+        (BlurProfile::RectangleMask, Some(bounds)) => {
+            Widget::tight_shadow_mask(size, picture, bounds)
+        }
+        _ => CustomPaint::new(size, picture).into(),
+    };
     if shadow.blur_style == BlurStyle::Normal {
-        return Widget::shadow_mask_blur(
-            sigma,
-            profile,
-            CustomPaint::new(size, paint(shadow)).into(),
-        );
+        return Widget::shadow_mask_blur(sigma, profile, source(paint(shadow)));
     }
     let opaque = BoxShadow {
         color: Color {
@@ -152,7 +156,7 @@ pub(super) fn styled_shadow(
         },
         ..*shadow
     };
-    let shape: Widget = CustomPaint::new(size, paint(&opaque)).into();
+    let shape = source(paint(&opaque));
     let blurred = Widget::shadow_mask_blur(sigma, profile, shape.clone());
     let children = match shadow.blur_style {
         BlurStyle::Outer => [blurred, Widget::blend(BlendMode::DstOut, shape)],

@@ -625,7 +625,7 @@ impl From<DecoratedShapeBox> for Widget {
                 let size = constraints.biggest();
                 let mut layers: Vec<Widget> = Vec::with_capacity(decoration.shadows.len() + 3);
                 layers.extend(decoration.shadows.iter().map(|shadow| {
-                    super::box_shadow_values::styled_shadow(size, shadow, false, |paint| {
+                    super::box_shadow_values::styled_shadow(size, shadow, None, |paint| {
                         decoration.paint_shadow(size, paint, direction)
                     })
                 }));

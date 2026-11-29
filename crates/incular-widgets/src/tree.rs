@@ -771,6 +771,7 @@ pub enum RenderKind {
     CustomPaint {
         desired: Option<Size>,
         display_list: DisplayList,
+        tight_bounds: Option<Rect>,
         painter: Option<crate::painting_effects::PainterDelegate>,
     },
     Colored {

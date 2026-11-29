@@ -26,11 +26,13 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
         WidgetKind::CustomPaint {
             size,
             display_list,
+            tight_bounds,
             painter,
             ..
         } => RenderKind::CustomPaint {
             desired: *size,
             display_list: display_list.clone(),
+            tight_bounds: *tight_bounds,
             painter: painter.clone(),
         },
         WidgetKind::Colored { color, is_anti_alias, .. } => RenderKind::Colored {

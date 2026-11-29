@@ -523,15 +523,18 @@ fn delegate_keeps_output(old: &RenderKind, new: &RenderKind) -> bool {
                 desired: old_desired,
                 display_list: old_list,
                 painter: Some(old_painter),
+                tight_bounds: old_bounds,
             },
             RenderKind::CustomPaint {
                 desired: new_desired,
                 display_list: new_list,
                 painter: Some(new_painter),
+                tight_bounds: new_bounds,
             },
         ) => {
             old_desired == new_desired
                 && old_list == new_list
+                && old_bounds == new_bounds
                 && !new_painter.should_repaint_over(old_painter)
         }
         (

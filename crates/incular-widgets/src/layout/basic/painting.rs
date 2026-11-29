@@ -187,6 +187,7 @@ impl From<CustomPaint> for Widget {
             return Widget::from_kind(WidgetKind::CustomPaint {
                 size,
                 display_list,
+                tight_bounds: None,
                 painter,
                 foreground: false,
             });
@@ -200,6 +201,7 @@ impl From<CustomPaint> for Widget {
             Positioned::fill(Widget::from_kind(WidgetKind::CustomPaint {
                 size: None,
                 display_list,
+                tight_bounds: None,
                 painter,
                 foreground,
             }))

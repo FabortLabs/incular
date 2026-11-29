@@ -2008,6 +2008,16 @@ impl Widget {
         )
     }
 
+    pub(crate) fn tight_shadow_mask(size: Size, display_list: DisplayList, bounds: Rect) -> Self {
+        Self::from_kind(WidgetKind::CustomPaint {
+            size: Some(size),
+            display_list,
+            tight_bounds: Some(bounds),
+            painter: None,
+            foreground: false,
+        })
+    }
+
     pub(crate) fn shadow_mask_blur(
         sigma: f32,
         profile: incular_rendering::BlurProfile,

@@ -194,6 +194,7 @@ fn wide_offset_shadow_moves_its_mask_without_adding_a_border_or_moving_the_box_f
         let mut fills = Vec::new();
         let mut modes = Vec::new();
         let mut sigmas = Vec::new();
+        let mut blur_extent = None;
         for command in display.commands() {
             let transform = *transforms.last().unwrap();
             match command {
@@ -211,7 +212,15 @@ fn wide_offset_shadow_moves_its_mask_without_adding_a_border_or_moving_the_box_f
                     brush: Brush::Solid(color),
                 } => fills.push((transform.transform_rect_bbox(rrect.rect), *color)),
                 PaintCommand::PushBlend { mode, .. } => modes.push(*mode),
-                PaintCommand::PushBlur { blur, .. } => sigmas.push((blur.sigma_x, blur.sigma_y)),
+                PaintCommand::PushBlur {
+                    blur,
+                    profile,
+                    bounds,
+                    ..
+                } => {
+                    sigmas.push((blur.sigma_x, blur.sigma_y));
+                    blur_extent = Some((*bounds, *profile));
+                }
                 PaintCommand::Border { .. } | PaintCommand::StrokePath { .. } => {
                     panic!("a shadow must not paint a border: {style:?}, {command:?}")
                 }
@@ -235,6 +244,16 @@ fn wide_offset_shadow_moves_its_mask_without_adding_a_border_or_moving_the_box_f
         let expected = 16. * 0.57735 + 0.5;
         assert!((sigmas[0].0 - expected).abs() < 0.00001);
         assert_eq!(sigmas[0].0, sigmas[0].1);
+        if matches!(style, BlurStyle::Normal | BlurStyle::Solid) {
+            assert_eq!(
+                blur_extent,
+                Some((
+                    form(34., 34., 68., 68.),
+                    incular_rendering::BlurProfile::RectangleMask
+                )),
+                "the filter samples the shifted mask, not its unshifted layout",
+            );
+        }
         if let Some(mask) = mask {
             assert_eq!(modes, [BlendMode::SrcOver, mask]);
         } else {

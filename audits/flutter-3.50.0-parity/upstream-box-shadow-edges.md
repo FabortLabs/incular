@@ -154,3 +154,25 @@ keep the established path until the painted mask is carried separately.
 The four wide comparisons retain their prior exact counts and maximum
 channel deltas. The focused wgpu regressions check all four small
 frames, the earlier offset mask measurements, and wide readback.
+
+### Shifted and spread rectangles retain their painted footprint
+
+Framework-generated sharp normal and solid shadow pictures now
+carry tight paint bounds independent of their layout box. For the
+64×64 offset/spread fixture the source really is the 68×68 mask
+at (34,34), not the union with the unshifted layout rectangle.
+The sibling box fill and hit geometry remain unchanged. This lets
+the analytic wgpu rectangle path handle the original wide normal
+and solid cases without a shifted halo.
+
+| Style | Identical pixels of 16,384 | Pixels differing by more than one channel level | Maximum channel delta |
+| --- | ---: | ---: | ---: |
+| Normal | 12,136 | 0 | 1 |
+| Solid | 11,353 | 0 | 1 |
+
+The four small cases still match every pixel and all original body
+and mask geometry checks remain in force. Wide normal and solid
+improve but remain partial: the colored composite differs on some
+pixels by one channel level. Wide inner and outer are unchanged
+in this pass. The exact-bounds path is restricted to static
+framework masks; ordinary CustomPaint retains its existing bounds.
