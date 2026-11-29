@@ -1,0 +1,281 @@
+#![cfg(not(target_arch = "wasm32"))]
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, VecDeque},
+    rc::Rc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+use incular_animation::scheduler::{has_ready_scheduled_task, run_one_scheduled_task};
+use incular_image::{
+    ImageCacheLimits, ImageConfiguration, ImageError, ImageLoadState, ImageProvider, ImageStream,
+    ImageStreamListener, NetworkImageHttpClient, NetworkImageJob, NetworkImageLoader,
+    NetworkImageRequest, NetworkImageResponse, ResizeImage,
+};
+
+const URL: &str = "https://images.example.invalid/rgba.png";
+const PNG: &[u8] = include_bytes!("fixtures/network_progress_transparent.png");
+
+fn success() -> NetworkImageResponse {
+    NetworkImageResponse::new(
+        200,
+        Some(PNG.len() as u64),
+        PNG.chunks(8).map(|part| Ok(part.to_vec())),
+    )
+}
+
+struct Client {
+    responses: Mutex<VecDeque<Result<NetworkImageResponse, ImageError>>>,
+    calls: AtomicUsize,
+}
+
+impl Client {
+    fn new(
+        responses: impl IntoIterator<Item = Result<NetworkImageResponse, ImageError>>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            responses: Mutex::new(responses.into_iter().collect()),
+            calls: AtomicUsize::new(0),
+        })
+    }
+
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::Relaxed)
+    }
+}
+
+impl NetworkImageHttpClient for Client {
+    fn get(&self, request: &NetworkImageRequest) -> Result<NetworkImageResponse, ImageError> {
+        assert!(request.uri().starts_with("https://images.example.invalid/"));
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.responses
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("an unexpected HTTP request")
+    }
+}
+
+#[derive(Clone, Default)]
+struct Executor(Rc<RefCell<Vec<JoinHandle<()>>>>);
+
+impl Executor {
+    fn loader(&self, client: Arc<Client>) -> NetworkImageLoader {
+        let queue = self.0.clone();
+        NetworkImageLoader::new(client, move |job| {
+            queue.borrow_mut().push(thread::spawn(job));
+            Ok(())
+        })
+    }
+
+    fn join(&self) {
+        for worker in self.0.take() {
+            worker.join().unwrap();
+        }
+    }
+}
+
+fn finish(stream: &ImageStream) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !stream.is_completed() {
+        assert!(Instant::now() < deadline);
+        if has_ready_scheduled_task() {
+            let _ = run_one_scheduled_task();
+        } else {
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+#[test]
+fn non_200_drains_and_evicts_raw_and_resized_pending_requests_before_delivery() {
+    for resized in [false, true] {
+        let drained = Arc::new(AtomicUsize::new(0));
+        let body = (0..3).map({
+            let drained = drained.clone();
+            move |i| {
+                drained.fetch_add(1, Ordering::Relaxed);
+                Ok(vec![i; 8])
+            }
+        });
+        let client = Client::new([
+            Ok(NetworkImageResponse::new(404, Some(24), body)),
+            Ok(success()),
+        ]);
+        let owner = Executor::default();
+        let loader = owner.loader(client.clone());
+        let request = NetworkImageRequest::new(URL);
+        let provider = loader.image(request.clone());
+        let config = ImageConfiguration::empty();
+        let resolve = || {
+            if resized {
+                ResizeImage::new(provider.clone(), Some(5), Some(5)).resolve(&config)
+            } else {
+                provider.resolve(&config)
+            }
+        };
+        assert!(!loader.contains_request(&request));
+        let stream = resolve();
+        assert_eq!(loader.pending_image_count(), 1);
+        if !resized {
+            assert!(loader.contains_request(&request));
+        }
+        let errors = Rc::new(Cell::new(0));
+        let _listener = stream.listen(
+            ImageStreamListener::new(Rc::new(|_, _| panic!("404 was decoded"))).on_error(Rc::new(
+                {
+                    let errors = errors.clone();
+                    let loader = loader.clone();
+                    let drained = drained.clone();
+                    move |error| {
+                        assert_eq!(
+                            error,
+                            ImageError::NetworkStatus {
+                                status: 404,
+                                uri: URL.into()
+                            }
+                        );
+                        assert_eq!(drained.load(Ordering::Relaxed), 3);
+                        assert_eq!(loader.pending_image_count(), 0);
+                        errors.set(errors.get() + 1);
+                    }
+                },
+            )),
+        );
+        finish(&stream);
+        assert_eq!(errors.get(), 1);
+        assert!(!loader.contains_request(&request));
+        assert_eq!(loader.retained(), (0, 0));
+        let retry = resolve();
+        finish(&retry);
+        assert!(matches!(retry.state(), ImageLoadState::Ready(_)));
+        assert_eq!(client.calls(), 2);
+        owner.join();
+    }
+}
+
+#[test]
+fn a_socket_failure_is_untracked_at_delivery_and_the_next_resolution_retries() {
+    let transport = ImageError::Io("socket closed".into());
+    let client = Client::new([Err(transport.clone()), Ok(success())]);
+    let owner = Executor::default();
+    let loader = owner.loader(client.clone());
+    let request = NetworkImageRequest::new(URL);
+    let provider = loader.image(request.clone());
+    let configuration = ImageConfiguration::empty();
+    let stream = provider.resolve(&configuration);
+    assert!(loader.contains_request(&request));
+    assert_eq!(loader.pending_image_count(), 1);
+    let errors = Rc::new(RefCell::new(Vec::new()));
+    let _listener = stream.listen(
+        ImageStreamListener::new(Rc::new(|_, _| panic!("socket failed"))).on_error(Rc::new({
+            let errors = errors.clone();
+            let loader = loader.clone();
+            let request = request.clone();
+            move |error| {
+                assert!(!loader.contains_request(&request));
+                errors.borrow_mut().push(error);
+            }
+        })),
+    );
+    finish(&stream);
+    assert_eq!(errors.borrow().as_slice(), std::slice::from_ref(&transport));
+    assert_eq!(stream.state(), ImageLoadState::Failed(transport));
+    assert_eq!(loader.pending_image_count(), 0);
+    let retry = provider.resolve(&configuration);
+    finish(&retry);
+    assert!(matches!(retry.state(), ImageLoadState::Ready(_)));
+    assert_eq!(client.calls(), 2);
+    owner.join();
+}
+
+#[test]
+fn equal_provider_arguments_reuse_pending_and_ready_work_but_headers_are_significant() {
+    let client = Client::new([Ok(success()), Ok(success())]);
+    let owner = Executor::default();
+    let loader = owner.loader(client.clone());
+    let config = ImageConfiguration::empty();
+    let request = |value: &str| {
+        NetworkImageRequest::new(URL).with_headers(BTreeMap::from([("key".into(), value.into())]))
+    };
+    let first = loader.image(request("value"));
+    let same = loader.image(request("value"));
+    assert_eq!(first, same);
+    assert_eq!(loader.live_image_count(), 0);
+    assert!(same.resolve_cached(&config, None).is_none());
+    let pending = first.resolve(&config);
+    assert_eq!(same.resolve(&config), pending);
+    assert_eq!(loader.pending_image_count(), 1);
+    let _live = pending.listen(ImageStreamListener::new(Rc::new(|_, _| {})));
+    finish(&pending);
+    assert_eq!(loader.retained(), (1, 4));
+    assert_eq!(loader.live_image_count(), 1);
+    assert_eq!(same.resolve(&config), pending);
+    assert_eq!(client.calls(), 1);
+    assert_eq!(loader.live_image_count(), 1);
+
+    let distinct = loader.image(request("different")).resolve(&config);
+    finish(&distinct);
+    assert_ne!(distinct, pending);
+    assert_eq!(client.calls(), 2);
+    assert_eq!(loader.retained(), (2, 8));
+    owner.join();
+}
+
+#[test]
+fn clearing_pending_work_prevents_late_admission_and_budget_preserves_returned_frames() {
+    let client = Client::new([Ok(success()), Ok(success()), Ok(success())]);
+    let jobs = Rc::new(RefCell::new(Vec::<NetworkImageJob>::new()));
+    let loader = NetworkImageLoader::with_limits(
+        client.clone(),
+        {
+            let jobs = jobs.clone();
+            move |job| {
+                jobs.borrow_mut().push(job);
+                Ok(())
+            }
+        },
+        ImageCacheLimits::new(1, 4),
+    );
+    let config = ImageConfiguration::empty();
+    let request = NetworkImageRequest::new(URL);
+    let descriptor = loader.image(request.clone());
+    let stale = descriptor.resolve(&config);
+    loader.clear();
+    assert_eq!(loader.pending_image_count(), 0);
+    let active = descriptor.resolve(&config);
+    let current = thread::spawn(jobs.borrow_mut().pop().unwrap());
+    finish(&active);
+    current.join().unwrap();
+    let old = thread::spawn(jobs.borrow_mut().pop().unwrap());
+    finish(&stale);
+    old.join().unwrap();
+    assert_eq!(descriptor.resolve(&config), active);
+    assert_ne!(stale, active);
+    let live = active.listen(ImageStreamListener::new(Rc::new(|_, _| {})));
+
+    let another = loader.image(NetworkImageRequest::new(
+        "https://images.example.invalid/second.png",
+    ));
+    let last = another.resolve(&config);
+    let worker = thread::spawn(jobs.borrow_mut().pop().unwrap());
+    finish(&last);
+    worker.join().unwrap();
+    assert!(!loader.contains_request(&request));
+    assert!(matches!(active.state(), ImageLoadState::Ready(_)));
+    assert_eq!(loader.retained(), (1, 4));
+    assert_eq!(loader.live_image_count(), 1);
+    assert_eq!(
+        descriptor.resolve_cached(&config, None),
+        Some(active.clone())
+    );
+    drop(live);
+    assert_eq!(loader.live_image_count(), 0);
+    assert!(descriptor.resolve_cached(&config, None).is_none());
+}

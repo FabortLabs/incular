@@ -10,6 +10,8 @@ mod file_worker;
 mod info;
 mod listener;
 mod network_image;
+#[cfg(not(target_arch = "wasm32"))]
+mod network_provider;
 mod playback;
 mod resize;
 mod stream;
@@ -36,6 +38,8 @@ pub use network_image::{
     MAX_NETWORK_IMAGE_ENCODED_BYTES, NetworkImageHttpClient, NetworkImageJob, NetworkImageRequest,
     NetworkImageResponse,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use network_provider::{NetworkImage, NetworkImageLoader};
 pub use playback::{
     DecodedImageFrame, ImageDecodeCompletion, ImageFrameCodec, ImageFrameDemand, ImagePlayback,
     ImagePlaybackIdleSubscription, ImagePlaybackKeepAlive, ImagePlaybackSubscription, WeakImagePlayback,

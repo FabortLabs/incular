@@ -27,6 +27,21 @@ enum Delivery {
     Finished(Result<ImageHandle, ImageError>),
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct PendingNetworkImageJob {
+    job: NetworkImageJob,
+    errors: tokio::sync::mpsc::Sender<Delivery>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl PendingNetworkImageJob {
+    pub(crate) fn submit(self, submit: impl FnOnce(NetworkImageJob) -> Result<(), ImageError>) {
+        if let Err(error) = submit(self.job) {
+            let _ = self.errors.try_send(Delivery::Finished(Err(error)));
+        }
+    }
+}
+
 /// An image request's resolved URI, optional headers and decoded pixel scale.
 /// Header order does not affect request identity; absent and explicitly empty
 /// headers are distinct, as in Flutter.
@@ -113,6 +128,16 @@ impl NetworkImageRequest {
         client: Arc<dyn NetworkImageHttpClient>,
         submit: impl FnOnce(NetworkImageJob) -> Result<(), ImageError>,
     ) -> ImageStream {
+        let (stream, pending) = self.prepare_resolution(client);
+        pending.submit(submit);
+        stream
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn prepare_resolution(
+        &self,
+        client: Arc<dyn NetworkImageHttpClient>,
+    ) -> (ImageStream, PendingNetworkImageJob) {
         let owner = std::thread::current().id();
         let (stream, completion) = ImageStream::loading();
         let stream = stream.with_debug_label(self.uri.as_str());
@@ -177,10 +202,7 @@ impl NetworkImageRequest {
             });
             let _ = worker.blocking_send(Delivery::Finished(result));
         });
-        if let Err(error) = submit(job) {
-            let _ = send.try_send(Delivery::Finished(Err(error)));
-        }
-        stream
+        (stream, PendingNetworkImageJob { job, errors: send })
     }
 
     fn load_events(
