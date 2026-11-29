@@ -352,7 +352,8 @@ impl NestedScrollViewCoordinator {
     }
 
     fn positions(&self) -> Option<(ScrollController, Option<ScrollController>)> {
-        Some((self.outer()?, self.inner()))
+        let inner = self.inner().filter(ScrollController::has_scrollbar_position);
+        Some((self.outer()?, inner))
     }
 }
 

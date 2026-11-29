@@ -953,7 +953,7 @@ fn a_nested_header_that_resizes_mid_fling_keeps_the_outer_position_in_range() {
     };
     scene.frame(0);
     let initial_max = scene.outer.max_offset();
-    for (ms, y, delta, expected_direction) in [(10, 380., -400., 1), (1_000, 200., 400., 0)] {
+    for (ms, y, delta, expected_direction) in [(10, 300., -400., 1), (1_000, 300., 400., 0)] {
         let released = scene.fling(
             scene.start + Duration::from_millis(ms),
             y,

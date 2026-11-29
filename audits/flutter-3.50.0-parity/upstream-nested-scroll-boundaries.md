@@ -86,11 +86,9 @@ the old touch and starting a new one moves the outer header by exactly
 Flutter :3002 passed for a pinned header changing its maximum extent
 from 340 to 80 px, then back, while a nested pair processes a fling.
 The native fixture keeps the same overlap handle across both rebuilds.
-When the gesture starts over the inner body, it verifies both releases
-leave live scroll activities and the outer position remains within its
-new extent after each resize.
-
-The case is still partial: starting the first fling over an expanded
-header, as Flutter's centered gesture does, does not yet produce an
-active nested fling in this fixture. Incular currently binds the
-inner position through a hit-tested body gesture or wheel route.
+As in Flutter, both flings start at the viewport center. The first
+starts over the expanded header before any prior input binds the body.
+Both releases leave live scroll activities, and the outer position is
+within its new extent after the 500 ms settling step in either direction.
+The same native fixture failed to start a live fling before the nested
+body attached through the header's scope.

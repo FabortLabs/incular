@@ -1008,18 +1008,18 @@ impl NestedScrollView {
 impl From<NestedScrollView> for Widget {
     fn from(value: NestedScrollView) -> Self {
         let controller = value.controller.unwrap_or_default();
-        // The controller is the outer position; the body's scroll view joins
-        // as the inner position when a press over it first reaches the
-        // coordinator (`ScrollController::bind_drag_chain`).
+        // Scope just the body: its first mounted vertical position is
+        // available even when the initial gesture lands over the header.
         let coordinator = controller.nested_outer_coordinator().unwrap_or_else(|| {
             incular_scroll::NestedScrollViewCoordinator::new(value.float_header_slivers)
         });
         coordinator.set_float_header_slivers(value.float_header_slivers);
         coordinator.attach_outer(&controller);
+        let body = Widget::environment_scope(coordinator.clone(), value.body);
         let Some(builder) = value.header_builder else {
             return build_nested_viewport(
                 value.header_slivers,
-                value.body,
+                body,
                 controller,
                 value.clip_behavior,
                 value.physics,
@@ -1029,7 +1029,6 @@ impl From<NestedScrollView> for Widget {
         let inner_scrolled = Rc::new(std::cell::Cell::new(false));
         let dynamic_viewport = Widget::stateful_builder(revision.clone(), {
             let inner_scrolled = inner_scrolled.clone();
-            let body = value.body;
             let (clip, physics) = (value.clip_behavior, value.physics);
             move |context| {
                 build_nested_viewport(

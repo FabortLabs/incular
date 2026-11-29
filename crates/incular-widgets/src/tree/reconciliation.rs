@@ -2972,11 +2972,42 @@ impl WidgetTree {
                 self.scroll_attachments.insert(element, vec![attachment]);
                 if page_position.is_none() {
                     self.bind_scroll_storage(element, controller, true);
+                    self.bind_first_nested_body_position(element, controller);
                 }
                 self.announce_viewport_attachments(element);
                 Ok(())
             }
             Err(conflict) => Err(self.attachment_conflict(conflict, element)),
+        }
+    }
+
+    /// The body scope seeds the position for drags that begin over the
+    /// outer header. A later hit-tested vertical body can still replace it.
+    fn bind_first_nested_body_position(&self, element: ElementId, controller: &ScrollController) {
+        let Some(element) = self.elements.get(element.0) else {
+            return;
+        };
+        let Some(coordinator) = element
+            .render_context
+            .read_shared::<incular_scroll::NestedScrollViewCoordinator>()
+        else {
+            return;
+        };
+        if controller.nested_outer_coordinator().is_some()
+            || coordinator.inner().is_some_and(|inner| inner.has_clients())
+        {
+            return;
+        }
+        let Some(render) = self.renders.get(element.render.0) else {
+            return;
+        };
+        let axis = match render.object.kind() {
+            RenderKind::Scroll { axis, .. } => *axis,
+            RenderKind::SliverViewport { config } => config.axis,
+            _ => return,
+        };
+        if axis == Axis::Vertical {
+            coordinator.bind_inner(controller);
         }
     }
 
@@ -3027,6 +3058,7 @@ impl WidgetTree {
         drop(storage);
         if let Some(controller) = controller {
             self.bind_scroll_storage(element, &controller, true);
+            self.bind_first_nested_body_position(element, &controller);
         }
         self.announce_viewport_attachments(element);
     }
