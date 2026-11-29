@@ -109,6 +109,22 @@ impl<E: std::error::Error + 'static> From<E> for PreviewIdeError<E> {
     }
 }
 
+/// A preview start either fails to obtain an initial analyzer snapshot
+/// or fails while preparing the host from a valid snapshot.
+#[derive(Debug, thiserror::Error)]
+pub enum PreviewIdeStartupError<I, H>
+where
+    I: std::error::Error + 'static,
+    H: std::error::Error + 'static,
+{
+    /// The connected analysis service could not supply the startup snapshot.
+    #[error("Failed to retrieve widget previews from the connected analyzer. Ensure it is running and reachable: {0}")]
+    Analysis(#[source] PreviewIdeError<I>),
+    /// The host could not prepare or launch the preview after analysis succeeded.
+    #[error("preview host startup failed: {0}")]
+    Host(#[source] H),
+}
+
 type Attempt<E> = BoxFuture<'static, Result<(), PreviewIdeError<E>>>;
 
 /// Client for one existing preview analysis connection. Initialization is
@@ -168,6 +184,27 @@ impl<T: PreviewIdeTransport> PreviewIde<T> {
             tokio::time::sleep(delay).await;
         }
         Ok(self.transport.analysis_complete().await?)
+    }
+
+    /// Waits for initial analysis, fetches the workspace snapshot, and
+    /// only then lets the caller prepare and start the preview host.
+    /// The callback is never invoked after an analyzer failure.
+    pub async fn start_with_previews<R, E, F>(
+        &self,
+        start: impl FnOnce(T::Previews) -> F,
+    ) -> Result<R, PreviewIdeStartupError<T::Error, E>>
+    where
+        E: std::error::Error + 'static,
+        F: Future<Output = Result<R, E>>,
+    {
+        self.wait_for_analysis()
+            .await
+            .map_err(PreviewIdeStartupError::Analysis)?;
+        let initial = self
+            .workspace_previews()
+            .await
+            .map_err(PreviewIdeStartupError::Analysis)?;
+        start(initial).await.map_err(PreviewIdeStartupError::Host)
     }
 
     async fn ensure_ready(&self) -> Result<(), PreviewIdeError<T::Error>> {

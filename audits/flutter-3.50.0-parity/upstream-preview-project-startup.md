@@ -41,3 +41,19 @@ scaffold or lockfile. The workspace launch registration at :499 is
 partial: native verifies the actual location and scaffold creation,
 not end-to-end preview startup. Five native resolver tests and six
 adjacent asset tests passed.
+
+## Analyzer readiness and startup errors
+
+Pinned :404 and :654 describe a failed workspace preview lookup and
+waiting for analysis before launch. The exact runner reached :404 and
+finished dependency setup, but timed out before completing the preview
+start; it did not reach the second test. The separate pinned :499 run
+likewise reached dependency setup and timed out before final startup.
+
+The native startup gate waits for analysis, then requests a workspace
+snapshot, then runs the host callback once. A controlled barrier
+confirms neither snapshot lookup nor the host runs early. A failed
+snapshot query produces a recoverable error that names the analyzer
+and never runs the host callback. Twelve focused IDE tests passed.
+These are partial checks of the startup stages, not a complete
+previewer launch or launch-timing comparison.

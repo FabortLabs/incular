@@ -2,17 +2,20 @@
 use std::{
     io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     task::Poll,
     time::Duration,
 };
 
 use futures_util::{StreamExt, poll, stream};
 use incular_devtools::preview_ide::{
-    PreviewIde, PreviewIdeCapability as Cap, PreviewIdeError, PreviewIdeEvent, PreviewIdeTransport,
-    PreviewStreamStatus,
+    PreviewIde, PreviewIdeCapability as Cap, PreviewIdeError, PreviewIdeEvent,
+    PreviewIdeStartupError, PreviewIdeTransport, PreviewStreamStatus,
 };
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 
 type Event = Result<PreviewIdeEvent, io::Error>;
 
@@ -27,6 +30,8 @@ struct Trace {
     barriers: usize,
     already_subscribed: bool,
     refuse_subscribe: bool,
+    refuse_preview_query: bool,
+    startup_barrier: Option<(Arc<Notify>, Arc<Notify>)>,
 }
 
 #[derive(Clone, Default)]
@@ -114,11 +119,22 @@ impl PreviewIdeTransport for Connection {
     async fn previews(&self, document: Option<&Path>) -> io::Result<Self::Previews> {
         let mut trace = self.0.lock().unwrap();
         trace.requested_documents.push(document.map(Path::to_owned));
+        if trace.refuse_preview_query {
+            return Err(io::ErrorKind::ConnectionReset.into());
+        }
         Ok(trace.preview_result.clone())
     }
 
     async fn analysis_complete(&self) -> io::Result<()> {
-        self.0.lock().unwrap().barriers += 1;
+        let pending = {
+            let mut trace = self.0.lock().unwrap();
+            trace.barriers += 1;
+            trace.startup_barrier.clone()
+        };
+        if let Some((entered, release)) = pending {
+            entered.notify_one();
+            release.notified().await;
+        }
         Ok(())
     }
 }
@@ -319,4 +335,66 @@ async fn connected_ide_supplies_both_an_explicit_barrier_and_a_source_reload() {
     assert_eq!(trace.barriers, 2);
     assert_eq!(trace.requested_documents, [Some(source)]);
     assert_eq!((trace.subscriptions, trace.registry_queries), (1, 1));
+}
+
+#[tokio::test]
+async fn startup_does_not_request_or_launch_before_analysis_finishes() {
+    let connection = Connection::ready();
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    {
+        let mut trace = connection.0.lock().unwrap();
+        trace.startup_barrier = Some((entered.clone(), release.clone()));
+        trace.preview_result = vec![PathBuf::from("src/first.rs")];
+    }
+    let ide = PreviewIde::new(connection.clone());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut start = Box::pin(ide.start_with_previews({
+        let calls = calls.clone();
+        move |previews| async move {
+            calls.fetch_add(1, Ordering::Relaxed);
+            Ok::<_, io::Error>(previews)
+        }
+    }));
+    tokio::select! {
+        result = &mut start => panic!("startup bypassed analysis: {result:?}"),
+        entered = tokio::time::timeout(Duration::from_secs(2), entered.notified()) => {
+            entered.expect("the initial analysis barrier was never entered");
+        }
+    }
+    let trace = connection.0.lock().unwrap();
+    assert_eq!(trace.barriers, 1);
+    assert!(trace.requested_documents.is_empty());
+    drop(trace);
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+
+    release.notify_one();
+    let result = start.await.unwrap();
+    assert_eq!(result, [PathBuf::from("src/first.rs")]);
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert_eq!(connection.0.lock().unwrap().requested_documents, [None]);
+}
+
+#[tokio::test]
+async fn a_failed_workspace_lookup_does_not_run_the_host_callback() {
+    let connection = Connection::ready();
+    connection.0.lock().unwrap().refuse_preview_query = true;
+    let ide = PreviewIde::new(connection.clone());
+    let calls = AtomicUsize::new(0);
+    let result = ide
+        .start_with_previews(|_snapshot| async {
+            calls.fetch_add(1, Ordering::Relaxed);
+            Ok::<(), io::Error>(())
+        })
+        .await;
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    assert!(matches!(
+        &result,
+        Err(PreviewIdeStartupError::Analysis(PreviewIdeError::Transport(error)))
+            if error.kind() == io::ErrorKind::ConnectionReset
+    ));
+    let message = result.unwrap_err().to_string();
+    assert!(message.contains("Failed to retrieve widget previews"));
+    assert!(message.contains("running and reachable"));
+    assert_eq!(connection.0.lock().unwrap().barriers, 1);
 }
