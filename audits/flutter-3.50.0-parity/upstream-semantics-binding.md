@@ -211,3 +211,22 @@ Thirty-seven focused native tests passed. A separate
 accessibility-focus-block test fails at its Focus action inventory
 assertion on the previous published revision too, and was excluded
 from this verification rather than counted as passing.
+
+## The labelled node does not own its child's Focus action
+
+A follow-up pinned Flutter probe uses a real FocusNode with semantics
+included beneath the explicitly labelled semantic container. The label
+describes focus but does not advertise an input Focus action. The
+distinct focus child owns the action; both flags disappear under
+a subtree block without removing real keyboard focus. Flutter still
+includes the child action in its framework data when blocked; Incular
+keeps that action out of the blocked native inventory and rejects
+dispatch. Neither system moves the actual keyboard focus for that
+block.
+
+The old native fixture asserted ownership on the label itself. The
+corrected test now checks both boundaries, dispatches Focus to the
+actual child, verifies Activate on the label, and sends physical
+keys through all three block modes. All 25 focused activation and
+binding tests passed without exclusions. This authored comparison
+does not add original-registration credit.

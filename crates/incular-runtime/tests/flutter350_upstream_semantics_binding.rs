@@ -158,13 +158,24 @@ fn accessibility_focus_block_updates_children_without_changing_real_keyboard_foc
         );
         assert_eq!(child_node.state.focused, !inherited);
         assert_eq!(child_node.state.focusable, !inherited);
+        // The explicit label describes focus but does not own the child's
+        // actual keyboard target. Flutter publishes those as separate nodes.
+        assert!(!child_node.actions.contains(&SemanticActionKind::Focus));
+        assert!(child_node.actions.contains(&SemanticActionKind::Activate));
+        let [keyboard_semantic] = child_node.children.as_slice() else {
+            panic!("one actual keyboard-focus boundary below the label: {child_node:?}");
+        };
+        let keyboard_semantic = *keyboard_semantic;
+        let keyboard_node = tree.node(keyboard_semantic).unwrap();
+        assert!(keyboard_node.label.is_none());
+        assert_eq!(keyboard_node.state.focused, !inherited);
         assert_eq!(
-            child_node.actions.contains(&SemanticActionKind::Focus),
+            keyboard_node.actions.contains(&SemanticActionKind::Focus),
             !inherited
         );
-        assert!(child_node.actions.contains(&SemanticActionKind::Activate));
+        assert!(!runtime.dispatch_semantic_action(child, SemanticAction::Focus));
         assert_eq!(
-            runtime.dispatch_semantic_action(child, SemanticAction::Focus),
+            runtime.dispatch_semantic_action(keyboard_semantic, SemanticAction::Focus),
             !inherited
         );
         assert!(runtime.dispatch_semantic_action(child, SemanticAction::Activate));
