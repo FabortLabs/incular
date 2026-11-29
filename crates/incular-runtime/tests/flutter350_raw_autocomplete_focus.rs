@@ -1,0 +1,292 @@
+//! Raw autocomplete opens from actual focus and keeps options out of Tab traversal.
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+use incular_config::{Alignment, Constraints, TargetPlatform, TextDirection};
+use incular_core::{
+    Code, InputEvent, KeyboardEvent, KeyboardKey, NamedKey, Offset, PRIMARY_POINTER_BUTTON,
+    PointerDeviceKind, PointerPhase, Size,
+};
+use incular_runtime::Runtime;
+use incular_text::{TextEditingController, TextEditingValue, TextSelection};
+use incular_widgets::{
+    Align, Column, EditableText, ExcludeFocus, Expanded, Focus, FocusNode, GestureDetector,
+    ListView, RawAutocomplete, Row, SizedBox, Text, Widget, WidgetsApp,
+};
+
+const ANIMALS: &[&str] = &[
+    "aardvark",
+    "bobcat",
+    "chameleon",
+    "dingo",
+    "elephant",
+    "flamingo",
+    "goose",
+    "hippopotamus",
+    "iguana",
+    "jaguar",
+    "koala",
+    "lemur",
+    "mouse",
+    "northern white rhinoceros",
+];
+
+type Binding = Rc<RefCell<Option<(TextEditingController, FocusNode)>>>;
+type Shown = Rc<RefCell<Vec<&'static str>>>;
+
+fn raw(
+    options: &'static [&'static str],
+    no_empty_query: bool,
+    focusable_options: bool,
+    binding: Binding,
+    shown: Shown,
+) -> RawAutocomplete<&'static str> {
+    RawAutocomplete::new(options.iter().copied(), |option| (*option).to_owned())
+        .options_builder(move |value| {
+            if no_empty_query && value.text.is_empty() {
+                return Vec::new();
+            }
+            let query = value.text.to_lowercase();
+            options
+                .iter()
+                .copied()
+                .filter(|option| option.contains(&query))
+                .collect()
+        })
+        .field_view_builder(move |_, controller, focus, submitted| {
+            binding.replace(Some((controller.clone(), focus.clone())));
+            Widget::from(
+                EditableText::new(controller.clone())
+                    .focus_node(focus.clone())
+                    .text_direction(TextDirection::Ltr)
+                    .size(Size::new(800., 30.))
+                    .on_submit(move |_| submitted()),
+            )
+            .with_key("autocomplete field")
+        })
+        .options_view_builder(move |_, select, values| {
+            let values = values.to_vec();
+            shown.replace(values.clone());
+            Widget::from(
+                ListView::builder(values.len(), move |index| {
+                    let value = values[index];
+                    let select = select.clone();
+                    let text = Widget::from(Text::new(value)).with_key(value);
+                    let content = if focusable_options {
+                        Widget::from(Focus::new(text))
+                    } else {
+                        text
+                    };
+                    GestureDetector::new(content).on_tap(move || select(value))
+                })
+                .shrink_wrap(focusable_options),
+            )
+            .with_key("options")
+        })
+}
+
+fn frame(runtime: &mut Runtime) {
+    runtime
+        .run_frame(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+}
+
+fn app(widget: impl Into<Widget>) -> Runtime {
+    let mut runtime = Runtime::new(WidgetsApp::new(widget).into()).unwrap();
+    runtime.set_text_target_platform(TargetPlatform::Android);
+    frame(&mut runtime);
+    runtime
+}
+
+fn shown(runtime: &Runtime, key: &str) -> bool {
+    runtime.tree().element_with_key(&key.into()).is_some()
+}
+
+fn tap(runtime: &mut Runtime, key: &str) {
+    let tree = runtime.tree();
+    let element = tree
+        .element_with_key(&key.into())
+        .unwrap_or_else(|| panic!("missing {key}"));
+    let rect = tree.element_bounds(element).unwrap();
+    let position = rect.origin + Offset::new(rect.size.width / 2., rect.size.height / 2.);
+    for phase in [PointerPhase::Down, PointerPhase::Up] {
+        let _ = runtime.handle_input(InputEvent::PointerWithMetadata {
+            pointer: 1,
+            device: 3,
+            kind: PointerDeviceKind::Mouse,
+            buttons: if phase == PointerPhase::Up {
+                0
+            } else {
+                PRIMARY_POINTER_BUTTON
+            },
+            button: Some(PRIMARY_POINTER_BUTTON),
+            phase,
+            position,
+            sample: Default::default(),
+        });
+    }
+}
+
+#[test]
+fn options_are_visible_on_the_first_frame_after_tapping_the_field() {
+    let scene = raw(
+        ANIMALS,
+        false,
+        false,
+        Default::default(),
+        Default::default(),
+    );
+    let mut runtime = app(Align::new(Alignment::TOP_CENTER, scene));
+    assert!(shown(&runtime, "autocomplete field"));
+    assert!(!shown(&runtime, "options"));
+    assert!(!shown(&runtime, "aardvark"));
+    tap(&mut runtime, "autocomplete field");
+    frame(&mut runtime);
+    assert!(shown(&runtime, "autocomplete field"));
+    assert!(shown(&runtime, "options"));
+    assert!(shown(&runtime, "aardvark"));
+}
+
+#[test]
+fn an_empty_query_result_stays_closed_until_a_real_match() {
+    let binding = Binding::default();
+    let visible = Shown::default();
+    let scene = raw(ANIMALS, true, false, binding.clone(), visible.clone());
+    let mut runtime = app(scene);
+    assert!(shown(&runtime, "autocomplete field"));
+    assert!(!shown(&runtime, "options"));
+    let (controller, focus) = binding.borrow().clone().unwrap();
+    focus.request_focus();
+    controller.set_value(TextEditingValue::new("").with_selection(TextSelection::collapsed(0)));
+    frame(&mut runtime);
+    assert!(focus.has_focus());
+    assert!(!shown(&runtime, "options"));
+    controller.set_value(TextEditingValue::new("ele").with_selection(TextSelection::collapsed(3)));
+    frame(&mut runtime);
+    assert!(shown(&runtime, "autocomplete field"));
+    assert!(shown(&runtime, "options"));
+    assert_eq!(*visible.borrow(), ["chameleon", "elephant"]);
+}
+
+#[test]
+fn replacing_a_keyed_autocomplete_with_no_displayed_overlay_keeps_the_editor_usable() {
+    let controller = TextEditingController::new();
+    let focus = FocusNode::new();
+    let revision = Rc::new(Cell::new(0));
+    let scene = Widget::stateful_builder(revision.clone(), {
+        let (controller, focus, revision) = (controller.clone(), focus.clone(), revision.clone());
+        move |_| {
+            let key = if revision.get() == 0 {
+                "initial"
+            } else {
+                "new-key"
+            };
+            Widget::from(
+                raw(&[], false, false, Default::default(), Default::default())
+                    .text_editing_controller(controller.clone())
+                    .focus_node(focus.clone()),
+            )
+            .with_key(key)
+        }
+    });
+    let mut runtime = app(scene);
+    assert!(shown(&runtime, "initial"));
+    assert!(!shown(&runtime, "options"));
+    revision.set(1);
+    frame(&mut runtime);
+    assert!(!shown(&runtime, "initial"));
+    assert!(shown(&runtime, "new-key"));
+    tap(&mut runtime, "autocomplete field");
+    let _ = runtime.handle_input(InputEvent::Text("trigger".to_owned()));
+    frame(&mut runtime);
+    assert_eq!(controller.text(), "trigger");
+    assert!(!shown(&runtime, "options"));
+}
+
+#[test]
+fn the_same_option_can_be_tapped_again_after_clear_and_refocus() {
+    let controller = TextEditingController::new();
+    let focus = FocusNode::new();
+    let picked = Rc::new(RefCell::new(Vec::new()));
+    let list = raw(
+        &["test", "abc", "dexter"],
+        false,
+        false,
+        Default::default(),
+        Default::default(),
+    )
+    .text_editing_controller(controller.clone())
+    .focus_node(focus.clone())
+    .on_selected({
+        let picked = picked.clone();
+        move |option| picked.borrow_mut().push(*option)
+    });
+    let clear = GestureDetector::new(
+        SizedBox::new()
+            .width(80.)
+            .height(30.)
+            .child(Text::new("Clear")),
+    )
+    .on_tap({
+        let controller = controller.clone();
+        move || controller.set_text("")
+    });
+    let mut runtime = app(Align::new(
+        Alignment::TOP_LEFT,
+        Row::new([
+            Expanded::new(list).into(),
+            Widget::from(clear).with_key("clear"),
+        ]),
+    ));
+    tap(&mut runtime, "autocomplete field");
+    frame(&mut runtime);
+    assert!(shown(&runtime, "test"));
+    tap(&mut runtime, "test");
+    frame(&mut runtime);
+    assert_eq!(controller.text(), "test");
+
+    tap(&mut runtime, "clear");
+    focus.unfocus();
+    frame(&mut runtime);
+    assert_eq!(controller.text(), "");
+    assert!(!shown(&runtime, "options"));
+
+    tap(&mut runtime, "autocomplete field");
+    frame(&mut runtime);
+    assert!(shown(&runtime, "test"));
+    tap(&mut runtime, "test");
+    frame(&mut runtime);
+    assert_eq!(controller.text(), "test");
+    assert_eq!(*picked.borrow(), ["test", "test"]);
+}
+
+#[test]
+fn tab_skips_focusable_popup_children_and_the_excluded_field() {
+    let target = FocusNode::new();
+    let scene = Column::new([
+        Widget::from(raw(
+            ANIMALS,
+            false,
+            true,
+            Default::default(),
+            Default::default(),
+        )),
+        ExcludeFocus::new(EditableText::new(TextEditingController::new())).into(),
+        EditableText::new(TextEditingController::new())
+            .focus_node(target.clone())
+            .into(),
+    ]);
+    let mut runtime = app(scene);
+    tap(&mut runtime, "autocomplete field");
+    frame(&mut runtime);
+    assert!(shown(&runtime, "options"));
+    assert!(!target.has_focus());
+    let tab = KeyboardKey::Named(NamedKey::Tab);
+    let _ = runtime.dispatch_keyboard_event(KeyboardEvent::key_down(tab.clone(), Code::Tab));
+    let _ = runtime.dispatch_keyboard_event(KeyboardEvent::key_up(tab, Code::Tab));
+    frame(&mut runtime);
+    assert!(target.has_focus());
+    assert!(!shown(&runtime, "options"));
+}

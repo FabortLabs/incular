@@ -1363,7 +1363,11 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                                 .height(below)
                                 .child(crate::Align::new(
                                     incular_config::Alignment::TOP_LEFT,
-                                    crate::TextFieldTapRegion::new(content),
+                                    // Options use the field's arrow-key
+                                    // selection, not ambient Tab traversal.
+                                    crate::TextFieldTapRegion::new(crate::ExcludeFocus::new(
+                                        content,
+                                    )),
                                 ))
                                 .build()])
                             .into()
