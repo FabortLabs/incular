@@ -12,6 +12,114 @@ use super::rendering::{
 };
 use super::text::with_text_field_display;
 
+/// Width negotiation shared by dry and live RenderEditable layout.
+struct EditableWidthPlan {
+    available: f32,
+    probe: f32,
+    shrink: bool,
+    inset: f32,
+    padding: f32,
+}
+
+impl EditableWidthPlan {
+    fn new(field: &TextFieldRender, constraints: Constraints) -> Self {
+        let shrink = !field.force_line && field.desired.width == 0.;
+        let requested = if field.desired.width > 0. {
+            field.desired.width
+        } else if constraints.is_width_bounded() || shrink {
+            constraints.max_width()
+        } else {
+            260.
+        };
+        let available = requested.clamp(constraints.min_width(), constraints.max_width());
+        let probe = if shrink && field.text_width_basis == incular_text::TextWidthBasis::Parent {
+            f32::INFINITY
+        } else {
+            available
+        };
+        let padding = field.content_padding.horizontal();
+        Self {
+            available,
+            probe,
+            shrink,
+            padding,
+            inset: padding + super::text::editable_caret_margin(field),
+        }
+    }
+
+    fn text_width(&self, box_width: f32) -> Option<f32> {
+        box_width
+            .is_finite()
+            .then(|| (box_width - self.inset).max(0.))
+    }
+
+    fn finish_width(&self, metrics: incular_text::TextMetrics, constraints: Constraints) -> f32 {
+        if !self.shrink {
+            return self.available;
+        }
+        // Only the paragraph maximum reserves the caret gutter before
+        // shaping. A 100 px minimum can become a 103 px editable.
+        let minimum = (constraints.min_width() - self.padding)
+            .max(0.)
+            .min((self.available - self.inset).max(0.));
+        (metrics.size.width.max(minimum) + self.inset)
+            .clamp(constraints.min_width(), constraints.max_width())
+    }
+}
+
+fn editable_size_for_metrics(
+    field: &TextFieldRender,
+    constraints: Constraints,
+    width: f32,
+    metrics: incular_text::TextMetrics,
+) -> Size {
+    let line_height = if field.max_lines == Some(1) && !field.multiline {
+        metrics.size.height.max(1.)
+    } else {
+        metrics.line_height.max(1.)
+    };
+    let minimum_lines = field.min_lines.or(field.max_lines).unwrap_or(1).max(1) as f32;
+    let padding = field.content_padding.vertical();
+    let minimum_height = line_height * minimum_lines + padding;
+    let content_height = metrics.size.height.max(line_height);
+    let height = if field.desired.height > 0. {
+        field.desired.height
+    } else if field.expands && constraints.is_height_bounded() {
+        constraints.max_height()
+    } else if field.multiline {
+        field.max_lines.map_or(content_height, |lines| {
+            content_height.min(line_height * lines as f32)
+        }) + padding
+    } else {
+        content_height + padding
+    };
+    constraints.constrain(Size::new(width, height.max(minimum_height)))
+}
+
+fn editable_paragraph_options(
+    engine: &mut TextEngine,
+    field: &TextFieldRender,
+    width: Option<f32>,
+) -> TextLayoutOptions {
+    let strut = field
+        .strut
+        .as_deref()
+        .map(|strut| engine.resolve_strut(strut, &field.style));
+    TextLayoutOptions::new(
+        width,
+        rendering::physical_text_align(field.text_align, field.text_direction),
+    )
+    .text_direction(field.text_direction)
+    .soft_wrap(field.multiline)
+    .max_lines(if field.multiline {
+        None
+    } else {
+        field.max_lines
+    })
+    .height_behavior(field.text_height_behavior.unwrap_or_default())
+    .strut(strut)
+}
+
 fn transformed_unconstrained_bounds(
     parent: Constraints,
     constrained_axis: Option<Axis>,

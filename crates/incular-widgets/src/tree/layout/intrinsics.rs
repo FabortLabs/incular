@@ -358,6 +358,7 @@ impl WidgetTree {
             RenderKind::Text { .. } => self
                 .dry_paragraph_metrics(id, constraints)
                 .map(|(size, _)| size),
+            RenderKind::TextField(field) => self.dry_editable_layout_size(node, field, constraints),
             RenderKind::ProxyLayout {
                 mode: ChildLayoutMode::QuarterTurns(turns),
             } => {
@@ -546,6 +547,68 @@ impl WidgetTree {
         Some((
             constraints.constrain(Size::new(paragraph_width, layout.metrics.size.height)),
             Some(layout.metrics.baseline),
+        ))
+    }
+
+    fn dry_editable_layout_size(
+        &self,
+        node: &RenderNode,
+        field: &TextFieldRender,
+        constraints: Constraints,
+    ) -> Option<Size> {
+        let width_plan = EditableWidthPlan::new(field, constraints);
+        let rich = field
+            .literal_spans
+            .as_ref()
+            .filter(|spans| !field.obscure_text && spans.is_current(&field.controller));
+        let inline = rich.and(field.inline.as_ref());
+        let child_bounds = Constraints::at_most(constraints.max_width(), f32::INFINITY);
+        let placeholders = self.measured_dry_placeholders(node, inline, |child, box_| {
+            let needs_baseline = box_.alignment == incular_text::WidgetSpanAlignment::Baseline;
+            self.dry_size_and_baseline(child, child_bounds, needs_baseline)
+        })?;
+        let runs = rich.map(|spans| spans.hits.root.flatten(&field.style));
+        let mut engine = self.text_engine.borrow_mut();
+        if engine.has_pending_application_fonts() {
+            self.dry_shape_refreshed_fonts.set(true);
+        }
+        let mut shape = |box_width: f32| {
+            let options =
+                editable_paragraph_options(&mut engine, field, width_plan.text_width(box_width));
+            with_text_field_display(
+                &field.controller,
+                &field.placeholder,
+                field.obscure_text.then_some(field.obscuring_character),
+                |display| {
+                    if let Some(runs) = runs.as_deref()
+                        && rich.is_some_and(|spans| spans.plain == display)
+                    {
+                        engine
+                            .layout_rich_with_options(display, runs, &placeholders, options)
+                            .metrics
+                    } else if field.paragraph_layout && field.multiline && field.max_lines.is_none()
+                    {
+                        engine
+                            .layout_paragraphs(display, &field.style, options)
+                            .metrics
+                    } else {
+                        engine
+                            .layout_with_options(display, &field.style, options)
+                            .metrics
+                    }
+                },
+            )
+        };
+        let mut metrics = shape(width_plan.probe);
+        let width = width_plan.finish_width(metrics, constraints);
+        if width_plan.shrink && width != width_plan.probe {
+            metrics = shape(width);
+        }
+        Some(editable_size_for_metrics(
+            field,
+            constraints,
+            width,
+            metrics,
         ))
     }
 

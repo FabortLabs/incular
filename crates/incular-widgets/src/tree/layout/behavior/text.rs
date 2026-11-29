@@ -174,20 +174,7 @@ impl WidgetTree {
     fn editable_measurement_options(
         &mut self, field: &TextFieldRender, width: Option<f32>,
     ) -> TextLayoutOptions {
-        let strut = field.strut.as_deref().map(|strut| {
-            self.text_engine
-                .get_mut()
-                .resolve_strut(strut, &field.style)
-        });
-        TextLayoutOptions::new(
-            width,
-            rendering::physical_text_align(field.text_align, field.text_direction),
-        )
-        .text_direction(field.text_direction)
-        .soft_wrap(field.multiline)
-        .max_lines(if field.multiline { None } else { field.max_lines })
-        .height_behavior(field.text_height_behavior.unwrap_or_default())
-        .strut(strut)
+        editable_paragraph_options(self.text_engine.get_mut(), field, width)
     }
 
     /// Publishes the editor viewport's metrics and moves its position to the
@@ -436,11 +423,8 @@ impl WidgetTree {
                     ref style,
                     ref placeholder,
                     multiline,
-                    min_lines,
                     max_lines,
-                    expands,
                     force_line,
-                    text_width_basis,
                     obscure_text,
                     obscuring_character,
                     paragraph_layout,
@@ -499,25 +483,12 @@ impl WidgetTree {
                     }
                     _ => (0, None),
                 };
-                let shrink_width = !force_line && desired.width == 0.;
-                let requested_width = if desired.width > 0. {
-                    desired.width
-                } else if constraints.is_width_bounded() || shrink_width {
-                    constraints.max_width()
-                } else {
-                    260.
-                };
-                // RenderEditable subtracts the cursor width and one-pixel
-                // gap for alignment and wrapping in both line modes.
-                let available_width =
-                    requested_width.clamp(constraints.min_width(), constraints.max_width());
-                let padding_width = content_padding.horizontal();
-                let horizontal_inset = padding_width + crate::tree::text::editable_caret_margin(field);
+                let width_plan = EditableWidthPlan::new(field, constraints);
                 let mask = obscure_text.then_some(obscuring_character);
                 let shape = |tree: &mut Self, width: f32| {
                     // A multiline cap restricts the viewport, not the
                     // paragraph: later lines remain scrollable.
-                    let text_width = width.is_finite().then(|| (width - horizontal_inset).max(0.));
+                    let text_width = width_plan.text_width(width);
                     let options = tree.editable_measurement_options(field, text_width);
                     with_text_field_display(controller, placeholder, mask, |display| {
                         let _external_call = tree
@@ -576,26 +547,9 @@ impl WidgetTree {
                         }
                     })
                 };
-                let measure_width =
-                    if shrink_width && text_width_basis == incular_text::TextWidthBasis::Parent {
-                        f32::INFINITY
-                    } else {
-                        available_width
-                    };
-                let (mut metrics, mut layout, mut document) = shape(self, measure_width);
-                let width = if shrink_width {
-                    // Flutter's paragraph minimum does not subtract the
-                    // caret gutter. Only the maximum reserves the gutter
-                    // before shaping, so a 100 px minimum can become 103 px.
-                    let minimum_text_width = (constraints.min_width() - padding_width)
-                        .max(0.)
-                        .min((available_width - horizontal_inset).max(0.));
-                    (metrics.size.width.max(minimum_text_width) + horizontal_inset)
-                        .clamp(constraints.min_width(), constraints.max_width())
-                } else {
-                    available_width
-                };
-                if shrink_width && width != measure_width {
+                let (mut metrics, mut layout, mut document) = shape(self, width_plan.probe);
+                let width = width_plan.finish_width(metrics, constraints);
+                if width_plan.shrink && width != width_plan.probe {
                     // Align inside the retained width, not inside the original
                     // measurement bound that was just discarded.
                     (metrics, layout, document) = shape(self, width);
@@ -608,38 +562,7 @@ impl WidgetTree {
                     spell_runs.as_ref(),
                     !read_only && self.text_field_state_live(id).focused,
                 );
-                // A one-line editor uses the paragraph's actual height.
-                // Its first ascent and final descent may trim leading,
-                // unlike the reusable line-height estimate for multiline.
-                let line_height = if max_lines == Some(1) && !multiline {
-                    metrics.size.height.max(1.0)
-                } else {
-                    metrics.line_height.max(1.0)
-                };
-                // editable.dart _preferredHeight: minLines ?? maxLines. The
-                // editor itself has no inset; a wrapper's content padding adds
-                // to it.
-                let minimum_lines = min_lines.or(max_lines).unwrap_or(1).max(1) as f32;
-                let minimum_height = line_height * minimum_lines + content_padding.vertical();
-                let intrinsic_height = if desired.height > 0.0 {
-                    desired.height
-                } else if expands && constraints.is_height_bounded() {
-                    constraints.max_height()
-                } else {
-                    let content_height = metrics.size.height.max(line_height);
-                    let preferred_height = if multiline {
-                        max_lines.map_or(content_height, |lines| {
-                            content_height.min(line_height * lines as f32)
-                        })
-                    } else {
-                        content_height
-                    };
-                    preferred_height + content_padding.vertical()
-                };
-                let size = constraints.constrain(Size::new(
-                    width,
-                    intrinsic_height.max(minimum_height),
-                ));
+                let size = editable_size_for_metrics(field, constraints, width, metrics);
                 if field.scroll_controller.is_some()
                     || self.element_for_render(id)
                         .is_some_and(|element| self.scroll_attachments.contains_key(&element))

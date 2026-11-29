@@ -24,7 +24,8 @@ existing forced path still shapes once; the natural-width route reshapes
 only if the measured width is not the final alignment width.
 
 Pinned `rendering/editable_test.dart:2007`, “does not skip TextPainter.layout
-because of invalid cache,” passes. Its default and shrunken sizing direction
-is cross-checked in live Rust layout, not via a separate native dry layout
-operation, so that original registration stays partial. The two authored
-pinned widget cases and 18 focused Rust tests pass.
+because of invalid cache,” passes. The native fixture now queries actual dry
+layout after switching `force_line` from true to false on the same retained
+editor. The dry width changes from 500 to 103 before live layout; its retained
+rectangle and layout counters stay untouched until the regular layout pass.
+The 25 focused native editable-defaults and span tests all pass.

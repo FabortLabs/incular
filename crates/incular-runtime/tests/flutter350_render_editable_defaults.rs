@@ -629,3 +629,54 @@ fn editable_leaders_rebind_and_retire_with_the_live_selection() {
     frame(&mut runtime);
     assert_eq!(positioned(&runtime, &replacement), [None; 2]);
 }
+
+#[test]
+fn dry_layout_recomputes_width_after_force_line_changes_without_touching_live_geometry() {
+    use incular_text::TextHeightBehavior;
+    use incular_widgets::Widget;
+    let Some(style) = ahem_style(10.) else {
+        return;
+    };
+    let controller = TextEditingController::with_text("A");
+    let scene = |force| -> Widget {
+        EditableText::new(controller.clone())
+            .text_direction(TextDirection::Ltr)
+            .style(style.clone().height(Some(1.)))
+            .text_height_behavior(TextHeightBehavior::default())
+            .fixed_scroll_offset(10.)
+            .force_line(force)
+            .into()
+    };
+    let mut runtime = Runtime::new(scene(true)).unwrap();
+    let constraints = Constraints::new(100., 500., 0., f32::INFINITY);
+    runtime.run_frame(constraints).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let render = runtime.tree().render_id(root).unwrap();
+    assert_eq!(
+        runtime.tree().dry_layout_size(render, constraints),
+        Some(Size::new(500., 10.))
+    );
+    let layouts = runtime.tree().diagnostics().layouts;
+
+    runtime.tree_mut().update(root, scene(false)).unwrap();
+    assert_eq!(runtime.tree().render_id(root), Some(render));
+    assert_eq!(
+        runtime.tree().dry_layout_size(render, constraints),
+        Some(Size::new(103., 10.))
+    );
+    assert_eq!(
+        runtime.tree().element_layout_size(root),
+        Some(Size::new(500., 10.))
+    );
+    assert_eq!(runtime.tree().diagnostics().layouts, layouts);
+
+    runtime.run_frame(constraints).unwrap();
+    assert_eq!(
+        runtime.tree().element_layout_size(root),
+        Some(Size::new(103., 10.))
+    );
+    assert_eq!(
+        runtime.tree().dry_layout_size(render, constraints),
+        Some(Size::new(103., 10.))
+    );
+}
