@@ -42,8 +42,10 @@ fn visible(r: &Runtime) -> Vec<u64> {
         .collect()
 }
 fn drive(r: &mut Runtime, c: &PageController) -> Vec<Vec<u64>> {
+    assert!(c.scroll_controller().has_clients());
     (0..3)
         .map(|p| {
+            // Jumping to the page already shown is a valid no-op.
             let _ = c.jump_to_page(p);
             frame(r);
             visible(r)
@@ -52,6 +54,20 @@ fn drive(r: &mut Runtime, c: &PageController) -> Vec<Vec<u64>> {
 }
 fn assert_owned(r: &mut Runtime, c: &PageController) {
     assert_eq!(drive(r, c), [vec![0], vec![1], vec![2]]);
+}
+
+fn assert_detached_does_not_move_view(r: &mut Runtime, controller: &PageController) {
+    assert!(!controller.scroll_controller().has_clients());
+    assert_eq!(controller.page(), None);
+    let before = visible(r);
+    for page in 0..3 {
+        assert!(
+            !controller.jump_to_page(page),
+            "detached page {page} request"
+        );
+        frame(r);
+        assert_eq!(visible(r), before);
+    }
 }
 
 #[test]
@@ -67,9 +83,7 @@ fn previous_controller_loses_visual_authority_when_replaced() {
     let mut r = mounted(Some(&a));
     assert_owned(&mut r, &a);
     replace(&mut r, show(Some(&b)));
-    let initial = visible(&r);
-    let while_detached = drive(&mut r, &a);
-    assert_eq!(while_detached, [initial.clone(), initial.clone(), initial]);
+    assert_detached_does_not_move_view(&mut r, &a);
     assert_owned(&mut r, &b);
 }
 #[test]
@@ -78,11 +92,7 @@ fn prior_external_controller_cannot_move_a_now_controllerless_view() {
     let mut r = mounted(Some(&c));
     assert_owned(&mut r, &c);
     replace(&mut r, show(None));
-    let initial = visible(&r);
-    assert_eq!(
-        drive(&mut r, &c),
-        [initial.clone(), initial.clone(), initial]
-    );
+    assert_detached_does_not_move_view(&mut r, &c);
 }
 #[test]
 fn controllerless_page_view_can_rebuild_with_no_external_controller_again() {
@@ -373,4 +383,82 @@ fn controller_attachment_hooks_follow_the_live_position_across_rebuild_swap_and_
             (true, "a")
         ]
     );
+}
+
+#[test]
+fn covered_route_accepts_a_page_command_before_its_first_layout() {
+    use incular_core::{Color, time::Instant};
+    use incular_navigation::{Navigator, Route};
+    use incular_rendering::PaintCommand;
+    use incular_runtime::RouteOutlet;
+    use incular_widgets::{SizedBox, Stack};
+
+    const FIRST: Color = Color::rgba(53, 7, 29, 255);
+    const SECOND: Color = Color::rgba(17, 192, 33, 255);
+    let viewport = Constraints::tight(Size::new(800., 600.));
+
+    for animated in [false, true] {
+        let c = PageController::new();
+        let page =
+            |color, key| Widget::box_(Size::new(800., 600.), color).with_key(Key::Value(key));
+        let bottom = Directionality::new(
+            TextDirection::Ltr,
+            PageView::new([page(FIRST, 901), page(SECOND, 902)]).controller(c.clone()),
+        );
+        let navigator = Navigator::new();
+        let lower_id = navigator.push(Route::new("/pages", bottom));
+        let upper_id = navigator.push(Route::new("/cover", SizedBox::shrink()));
+        let mut runtime = Runtime::new(Stack::new(Vec::<Widget>::new()).into()).unwrap();
+        let outlet = Rc::new(RefCell::new(RouteOutlet::new(
+            &navigator,
+            &runtime.spawner().scope(),
+        )));
+        let mount = runtime.tree().root().unwrap();
+        runtime
+            .register_builder(mount, {
+                let outlet = outlet.clone();
+                move || Stack::new([outlet.borrow().widget()]).into()
+            })
+            .unwrap();
+        let now = Instant::now();
+        runtime.run_frame_at(viewport, now).unwrap();
+        RouteOutlet::attach(&outlet, &mut runtime).unwrap();
+        let (covered, _) =
+            RouteOutlet::present_frame_at(&outlet, &mut runtime, viewport, now).unwrap();
+        let paints = |list: &incular_rendering::DisplayList, expected| {
+            list.commands().iter().any(|command| {
+                matches!(command,
+                PaintCommand::Rect { color, .. } if *color == expected)
+            })
+        };
+        assert_eq!(navigator.current().unwrap().id, upper_id);
+        assert!(!paints(&covered, FIRST) && !paints(&covered, SECOND));
+        assert!(c.scroll_controller().has_clients());
+        assert_eq!(c.page(), None, "covered route has no viewport dimension");
+        assert!(
+            if animated {
+                c.animate_to_page(1, Duration::from_millis(50), Curve::EaseInBounce)
+            } else {
+                c.jump_to_page(1)
+            },
+            "a mounted but unlaid PageView accepts the pending command",
+        );
+        assert_eq!(c.page(), None);
+
+        navigator.remove_route(upper_id).unwrap();
+        let mut visible = covered;
+        for step in 1..=12 {
+            visible = RouteOutlet::present_frame_at(
+                &outlet,
+                &mut runtime,
+                viewport,
+                now + Duration::from_millis(step * 16),
+            )
+            .unwrap()
+            .0;
+        }
+        assert_eq!(navigator.current().unwrap().id, lower_id);
+        assert_eq!(c.page(), Some(1.));
+        assert!(paints(&visible, SECOND) && !paints(&visible, FIRST));
+    }
 }

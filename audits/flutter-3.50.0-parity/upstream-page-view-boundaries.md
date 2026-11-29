@@ -12,9 +12,12 @@ All eleven pinned originals selected here pass. Rust boundary target passes 3/3;
 ## Retained controllers
 
 - :1384 and :1413 match. An added controller can drive pages 0, 1, 2; rebuilding without an external controller is safe and shows page 0 when no prior selection was made.
-- :1392 and :1404 partially match. A replaced/removed controller cannot move the live view; the replacement can drive it. Dart also asserts on commands sent to the detached controller, whereas Rust can defer commands. These rows compare actual visible authority, not identical API errors or the selection transfer tested separately at :591.
+- :1392 and :1404 now compare rejection after swapping or removing the
+  controller, and verify that all three pages remain controllable only by
+  the live attachment.
 - :1572 partial mismatch. Flutter's first child build reads a null page while content dimensions are unavailable, then sees a number after rebuild. Incular's child builder already reads Some(0) on the first invocation and still reads Some(0) after rebuilding. Rust schedules an equivalent descriptor rebuild programmatically instead of tapping the fixture button.
-- :1624 and :1650 partial match. A request issued after constructing the view but before its first runtime frame completes without throwing, then displays page 1, for both animate/jump. Flutter tests a covered Navigator page; the Rust fixtures test the command timing directly and do not claim equivalent Navigator layout suppression.
+- :1624 and :1650 now use an actual mounted Navigator underlay and
+  compare attachment before its first layout.
 
 Run cargo test --locked -p incular-runtime --test flutter350_upstream_page_boundary_layout and cargo test --locked -p incular-runtime --test flutter350_upstream_page_controller_edges.
 
@@ -175,3 +178,25 @@ a full page exactly at the paint boundary. Only the full page
 retains the conservative clip. All five boundary and nine implicit
 cache tests passed, with no additional credit for the authored
 control.
+
+## Controller handoff and covered layout
+
+All four pinned originals passed. For :1392 and :1404 a removed
+controller has no client or page. Its attempts to jump to each of
+three positions return false and leave the actual visible page unchanged.
+The live controller drives all three pages. Rust's typed rejection
+is the equivalent control for the Dart debug assertion.
+
+The :1624 and :1650 test places the editor-independent PageView below
+a real opaque Navigator route. The covered route has a live attachment
+but no viewport dimensions and emits no paint. Both a jump and a 50ms
+bounce-in request succeed while covered without reporting a completed
+layout. Removing the cover shows only page 1, and the controller then
+reports page 1. The supplemental pinned Flutter probe confirms the
+same attachment and first-layout conditions.
+
+Retained route entries now skip hidden measurement while allowing
+constraint-independent builders to mount. A cold builder that needs
+actual constraints still waits, and the normal Visibility/Offstage
+measurement behavior is unchanged. All eleven controller, six
+navigation-focus and one route-paint checks passed.

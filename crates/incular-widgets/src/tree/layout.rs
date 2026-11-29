@@ -355,16 +355,16 @@ impl WidgetTree {
         }
     }
 
-    /// A covered, retained overlay entry skips layout. Its previously
-    /// laid-out builders can still rebuild with their last constraints.
-    /// A previously unlaid-out builder cannot run until first shown.
-    fn materialize_previously_laid_out_hidden_builders(
-        &mut self,
-        root: RenderObjectId,
-    ) -> Result<(), TreeError> {
-        if !self.renders.get(root.0).is_some_and(|node| {
-            node.constraints.is_some() && node.dirty.contains(DirtyFlags::LAYOUT)
-        }) {
+    /// Covered retained routes and overlay entries skip measurement.
+    /// Builders that need constraints may reuse an earlier layout but
+    /// cannot run cold. Constraint-independent state builders still mount
+    /// normally, including PageView's attachment before its dimensions.
+    fn prepare_retained_hidden_subtree(&mut self, root: RenderObjectId) -> Result<(), TreeError> {
+        if !self
+            .renders
+            .get(root.0)
+            .is_some_and(|node| node.dirty.contains(DirtyFlags::LAYOUT))
+        {
             return Ok(());
         }
         let mut pending = vec![root];
@@ -372,14 +372,33 @@ impl WidgetTree {
             let Some(node) = self.renders.get(id.0) else {
                 continue;
             };
-            let Some(constraints) = node.constraints else {
-                continue;
-            };
             if !node.dirty.contains(DirtyFlags::LAYOUT) {
                 continue;
             }
-            if matches!(node.object.kind(), RenderKind::LayoutBuilder) {
-                self.materialize_layout_builder(id, constraints)?;
+            let kind = node.object.kind();
+            let element = self.element_for_render(id);
+            if matches!(kind, RenderKind::LayoutBuilder) {
+                let constraints = node.constraints.or_else(|| {
+                    let element = self.elements.get(element?.0)?;
+                    matches!(
+                        element.widget.kind(),
+                        WidgetKind::LayoutBuilder {
+                            constraint_dependent: false,
+                            ..
+                        }
+                    )
+                    .then_some(Constraints::tight(Size::ZERO))
+                });
+                if let Some(constraints) = constraints {
+                    self.materialize_layout_builder(id, constraints)?;
+                }
+            } else if node.constraints.is_none()
+                && let RenderKind::SliverViewport { config } = kind
+                && config.physics.page_geometry_fraction().is_some()
+                && let Some(element) = element
+            {
+                let controller = config.controller.clone();
+                self.claim_scroll_viewport(element, &controller, Some(true))?;
             }
             if let Some(node) = self.renders.get(id.0) {
                 pending.extend(node.children.iter().rev().copied());

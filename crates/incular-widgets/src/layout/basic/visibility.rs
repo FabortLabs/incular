@@ -36,6 +36,10 @@ pub struct Visibility {
     maintain_interactivity: bool,
     #[builder(default)]
     maintain_focusability: bool,
+    // Stacked route/overlay entries retain state but do not measure
+    // obscured content. Ordinary Visibility and Offstage still measure.
+    #[builder(default, setter(skip))]
+    defer_hidden_layout: bool,
     #[builder(default, setter(strip_option, into))]
     replacement: Option<Widget>,
     #[builder(setter(into))]
@@ -54,6 +58,7 @@ impl Visibility {
             maintain_semantics: false,
             maintain_interactivity: false,
             maintain_focusability: false,
+            defer_hidden_layout: false,
             replacement: None,
             child: child.into(),
         }
@@ -117,6 +122,15 @@ impl Visibility {
     #[must_use]
     pub fn maintain_focusability(mut self, maintain: bool) -> Self {
         self.maintain_focusability = maintain;
+        self
+    }
+
+    /// Used for retained route entries whose layout is deferred until
+    /// they are onstage. Explicit size preservation still takes priority.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn defer_layout_while_hidden(mut self) -> Self {
+        self.defer_hidden_layout = true;
         self
     }
 
@@ -196,6 +210,8 @@ impl Visibility {
             hidden: crate::tree::HiddenVisibility {
                 layout: if self.maintain_size || self.maintain_interactivity {
                     crate::tree::HiddenLayout::PreserveSpace
+                } else if self.defer_hidden_layout {
+                    crate::tree::HiddenLayout::SkipMeasure
                 } else {
                     crate::tree::HiddenLayout::Offstage
                 },

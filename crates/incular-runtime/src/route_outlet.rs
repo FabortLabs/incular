@@ -1141,6 +1141,7 @@ impl RouteOutlet {
         let mut wrapped: Widget = Visibility::new(content)
             .visible(visible)
             .maintain_state(true)
+            .defer_layout_while_hidden()
             .maintain_focusability(retained_focus)
             .into();
         if !visible {

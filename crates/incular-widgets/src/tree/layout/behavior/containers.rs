@@ -699,7 +699,7 @@ impl WidgetTree {
             } => {
                 if let Some(&child) = children.first() {
                     if !visible && skip_hidden_measure {
-                        self.materialize_previously_laid_out_hidden_builders(child)?;
+                        self.prepare_retained_hidden_subtree(child)?;
                         return Ok((constraints.smallest(), ChildOffsets::One(Offset::ZERO)));
                     }
                     // A proxy, like Flutter's `RenderOffstage` and `Visibility`.
