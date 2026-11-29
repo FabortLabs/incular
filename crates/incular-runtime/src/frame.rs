@@ -1833,6 +1833,11 @@ impl Runtime {
         if !kind.is_accessibility_focus_notification() && self.tree.pointer_actions_blocked(element) {
             return false;
         }
+        if let SemanticAction::ScrollToOffset { x, y } = &action
+            && (!x.is_finite() || !y.is_finite())
+        {
+            return false;
+        }
         if matches!(action, SemanticAction::Activate | SemanticAction::LongPress)
             && let Some(bounds) = self.tree.semantics().node(node).map(|node| node.bounds)
         {
@@ -1846,6 +1851,7 @@ impl Runtime {
             action,
             SemanticAction::Focus
                 | SemanticAction::ShowOnScreen
+                | SemanticAction::ScrollToOffset { .. }
                 | SemanticAction::DidGainAccessibilityFocus
                 | SemanticAction::DidLoseAccessibilityFocus
                 | SemanticAction::SetText(_)

@@ -60,3 +60,27 @@ swapping paint order, and dispatching the resulting topmost action.
 The three adjacent rendering pipeline checks passed as well. Text
 format and generational identifiers are native, not Flutter's dump
 syntax.
+
+## Configuration and transformed diagnostics
+
+Pinned :703 and :970 passed. The mounted native diagnostic control
+publishes the reference local 20×30 rectangle at translated world
+(60,20), checked=false, selected=true and Button independently, with
+RTL, ordinal order 1, long press, scroll-up and show-on-screen. Scaling
+the same retained node by 10 publishes (500,100) with size 200×300,
+while keeping its identity. Native reports the active label in its
+own diagnostics, not Dart's detached-owner/STALE formatting or
+unflattened matrix data.
+
+The configuration control checks unset values before mounting and
+simultaneously publishes the independent Button, Link and TextField
+flags, explicit enable/check/focus and selected state. A direct
+`Semantics::on_scroll_to_offset` callback now works independently
+of a built-in scroll controller. Its real mounted action advertises
+only while configured, delivers both coordinates without narrowing
+their f64 values, rejects nonfinite input, and stops dispatching
+after removal on the same node. These registrations remain partial:
+the native tests exercise descriptor values and real action dispatch,
+not the full Dart configuration object's callback getter identities.
+Three focused configuration and 15 adjacent action dispatch tests
+passed.

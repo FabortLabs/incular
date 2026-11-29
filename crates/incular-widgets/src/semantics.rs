@@ -1000,6 +1000,17 @@ impl Semantics {
         self.action(SemanticAction::Decrement)
     }
 
+    /// Handles a semantic ScrollToOffset action without requiring the
+    /// annotated widget to own a built-in scroll controller.
+    #[must_use]
+    pub fn on_scroll_to_offset(self, callback: impl Fn(f64, f64) + 'static) -> Self {
+        self.with_bound_callback(SemanticAction::ScrollToOffset { x: 0., y: 0. }, move |action| {
+            if let SemanticAction::ScrollToOffset { x, y } = action {
+                callback(x, y);
+            }
+        })
+    }
+
     #[must_use]
     pub fn on_scroll_left(mut self, callback: impl Fn() + 'static) -> Self {
         self.on_scroll_left = Some(Rc::new(callback));
