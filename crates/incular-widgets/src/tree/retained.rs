@@ -1562,8 +1562,9 @@ impl WidgetTree {
         )
     }
     /// Where every mounted [`PlatformViewSurface`](crate::PlatformViewSurface)
-    /// with nonempty layout is, in element order. The visible bounds clip the
-    /// view to its ancestors; a clipped view still has a valid layout size.
+    /// with nonempty layout is, in element order, plus explicitly requested
+    /// layoutless creations. The visible bounds clip a placed view to its
+    /// ancestors; a clipped view still has a valid layout size.
     #[must_use]
     pub fn platform_view_placements(&self) -> Vec<crate::PlatformViewPlacement> {
         let mut placements: Vec<crate::PlatformViewPlacement> =
@@ -1588,13 +1589,18 @@ impl WidgetTree {
             let Some(measured) = self.element_layout_size(id) else {
                 continue;
             };
-            if !(measured.width > 0. && measured.height > 0.) {
+            let laid_out = measured.width > 0. && measured.height > 0.;
+            if !laid_out && !marker.controller.has_unissued_layoutless_create() {
                 continue;
             }
-            let Some(bounds) = self.element_bounds(id) else {
+            let Some((transform, _)) = self.element_geometry(id) else {
                 continue;
             };
-            let mut visible = Some(bounds);
+            let bounds =
+                transform.transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, measured));
+            let initial_layout = laid_out
+                .then(|| Rect::from_origin_size(transform.transform_point(Offset::ZERO), measured));
+            let mut visible = laid_out.then_some(bounds);
             let mut ancestor = element.parent;
             while let (Some(parent), Some(rect)) = (ancestor, visible) {
                 if let Some(parent_bounds) = self.element_bounds(parent) {
@@ -1608,6 +1614,7 @@ impl WidgetTree {
             let mut placement = crate::PlatformViewPlacement {
                 controller: marker.controller.clone(),
                 focus_node: marker.focus_node.clone(),
+                initial_layout,
                 bounds,
                 visible_bounds: visible
                     .filter(|rect| rect.size.width > 0. && rect.size.height > 0.),

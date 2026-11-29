@@ -53,6 +53,7 @@ struct ControllerState {
     layout_direction: Cell<TextDirection>,
     disposed: Cell<bool>,
     created: Cell<bool>,
+    create_without_layout: Cell<bool>,
     on_created: RefCell<Option<PlatformViewCreatedCallback>>,
     commands: RefCell<VecDeque<PlatformViewCommand>>,
     gestures: RefCell<BTreeMap<u64, PlatformPointer>>,
@@ -105,6 +106,7 @@ impl PlatformViewController {
             view_type: view_type.clone(),
             creation_params,
             layout_direction,
+            initial_layout: None,
         };
         Self {
             state: Rc::new(ControllerState {
@@ -113,6 +115,7 @@ impl PlatformViewController {
                 layout_direction: Cell::new(layout_direction),
                 disposed: Cell::new(false),
                 created: Cell::new(false),
+                create_without_layout: Cell::new(false),
                 on_created: RefCell::new(None),
                 commands: RefCell::new(VecDeque::from([create])),
                 gestures: RefCell::new(BTreeMap::new()),
@@ -149,10 +152,37 @@ impl PlatformViewController {
     pub fn awaiting_creation(&self) -> bool {
         !self.is_disposed()
             && !self.is_created()
+            && !self.state.create_without_layout.get()
             && matches!(
                 self.state.commands.borrow().front(),
                 Some(PlatformViewCommand::Create { .. })
             )
+    }
+
+    /// Starts creation without requiring a layout size, for an adapter
+    /// that supports it. The mounted link issues the request only once.
+    pub fn create_without_layout(&self) -> bool {
+        self.awaiting_creation() && !self.state.create_without_layout.replace(true)
+    }
+
+    pub(crate) fn has_unissued_layoutless_create(&self) -> bool {
+        self.state.create_without_layout.get()
+            && matches!(
+                self.state.commands.borrow().front(),
+                Some(PlatformViewCommand::Create { .. })
+            )
+    }
+
+    #[doc(hidden)]
+    pub fn record_initial_layout(&self, bounds: Option<Rect>) {
+        if self.state.create_without_layout.get() {
+            return;
+        }
+        if let Some(PlatformViewCommand::Create { initial_layout, .. }) =
+            self.state.commands.borrow_mut().front_mut()
+        {
+            *initial_layout = bounds;
+        }
     }
 
     /// Whether the host has acknowledged creation and the view is live.
@@ -1023,7 +1053,10 @@ pub struct PlatformViewPlacement {
     pub controller: PlatformViewController,
     /// The mounted framework focus boundary, if enabled for this surface.
     pub focus_node: Option<FocusNode>,
-    /// The view's bounds.
+    /// The window-space origin and untransformed local size. An explicitly
+    /// layoutless request can appear before useful layout exists.
+    pub initial_layout: Option<Rect>,
+    /// The view's transformed bounds after layout.
     pub bounds: Rect,
     /// The part of `bounds` inside every ancestor's bounds, which is also
     /// where hit testing reaches it; `None` when nothing is left.

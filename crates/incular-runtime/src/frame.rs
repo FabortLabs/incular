@@ -6688,7 +6688,7 @@ impl Runtime {
         let Some(record) = self.platform_views.get(&event.id()) else {
             return;
         };
-        if record.controller.is_disposed() || record.placed.is_none() {
+        if record.controller.is_disposed() {
             return;
         }
         match event {
@@ -6736,14 +6736,14 @@ impl Runtime {
                 continue;
             }
             let id = placement.controller.id();
-            let place = PlatformViewCommand::Place {
+            let place = placement.initial_layout.map(|_| PlatformViewCommand::Place {
                 id,
                 bounds: placement.bounds,
                 visible_bounds: placement
                     .visible_bounds
                     .unwrap_or(Rect::from_origin_size(placement.bounds.origin, Size::ZERO)),
                 visible: placement.visible_bounds.is_some(),
-            };
+            });
             let record = self
                 .platform_views
                 .entry(id)
@@ -6756,9 +6756,14 @@ impl Runtime {
                 });
             record.mounted = true;
             record.focus_node = placement.focus_node;
-            // Creation precedes the first placement.
+            // Creation includes its first local size and window position
+            // when it was deferred, and precedes the first Place.
+            record.controller.record_initial_layout(placement.initial_layout);
             self.platform_view_commands
                 .extend(record.controller.take_commands());
+            let Some(place) = place else {
+                continue;
+            };
             if record.placed.as_ref() == Some(&place) {
                 continue;
             }

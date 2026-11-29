@@ -248,6 +248,7 @@ fn a_zero_size_view_waits_for_nonempty_layout_before_creating_on_the_host() {
                 view_type: "webview".to_owned(),
                 creation_params: vec![1, 2],
                 layout_direction: TextDirection::Ltr,
+                initial_layout: Some(rect(300., 250., 200., 100.)),
             },
             place(&view, rect(300., 250., 200., 100.), true),
         ],
@@ -1217,6 +1218,7 @@ fn host_creation(
                 view_type,
                 creation_params,
                 layout_direction,
+                ..
             },
             PlatformViewCommand::Place {
                 id: placed,
@@ -1701,4 +1703,193 @@ fn a_link_which_has_presented_its_first_view_builds_replacements_before_the_next
             .any(|(_, node)| { node.state.platform_view_id == Some(second.0) })
     );
     assert!(runtime.take_platform_view_commands().is_empty());
+}
+
+#[test]
+fn the_pending_link_creation_carries_local_size_and_its_window_offset() {
+    use incular_config::Alignment;
+    use incular_platform::PlatformViewHostEvent;
+    use incular_widgets::{Align, PlatformViewLink};
+    use std::{cell::RefCell, rc::Rc};
+
+    let controller = Rc::new(RefCell::new(None::<PlatformViewController>));
+    let link = PlatformViewLink::new(
+        "webview",
+        {
+            let controller = controller.clone();
+            move |params| {
+                let view = params.create_controller(Vec::new(), TextDirection::Ltr);
+                assert!(view.awaiting_creation());
+                *controller.borrow_mut() = Some(view.clone());
+                view
+            }
+        },
+        |_, controller| PlatformViewSurface::new(controller).into(),
+    );
+    let layout = Constraints::tight(Size::new(400., 200.));
+    let mut runtime = Runtime::new(
+        Align::new(
+            Alignment::CENTER,
+            SizedBox::new().width(100.).height(50.).child(link),
+        )
+        .into(),
+    )
+    .unwrap();
+    runtime.run_frame(layout).unwrap();
+    let commands = runtime.take_platform_view_commands();
+    let (id, _, _, _, placement) = host_creation(&commands);
+    assert_eq!(placement, rect(150., 75., 100., 50.));
+    assert!(matches!(
+        commands[0],
+        PlatformViewCommand::Create { initial_layout: Some(bounds), .. }
+            if bounds == rect(150., 75., 100., 50.)
+    ));
+    let handle = controller.borrow().as_ref().unwrap().clone();
+    assert!(!handle.awaiting_creation());
+    assert!(!handle.is_created());
+    let _ = runtime.handle_platform_event(incular_platform::PlatformEvent::PlatformView(
+        PlatformViewHostEvent::Created(id),
+    ));
+    runtime.run_frame(layout).unwrap();
+    assert!(handle.is_created());
+    assert!(runtime.take_platform_view_commands().is_empty());
+}
+
+#[test]
+fn a_link_can_issue_layoutless_creation_once_even_in_a_zero_size_slot() {
+    use incular_config::Alignment;
+    use incular_platform::PlatformViewHostEvent;
+    use incular_widgets::{Align, PlatformViewLink};
+
+    for initial_height in [0., 100.] {
+        let link = PlatformViewLink::new(
+            "webview",
+            |params| {
+                let controller = params.create_controller(Vec::new(), TextDirection::Ltr);
+                assert!(controller.create_without_layout());
+                assert!(!controller.awaiting_creation());
+                assert!(!controller.create_without_layout());
+                controller
+            },
+            |_, controller| PlatformViewSurface::new(controller).into(),
+        );
+        let scene = |height: f32| -> Widget {
+            Align::new(
+                Alignment::CENTER,
+                SizedBox::new()
+                    .width(200.)
+                    .height(height)
+                    .child(link.clone()),
+            )
+            .into()
+        };
+        let mut runtime = Runtime::new(scene(initial_height)).unwrap();
+        runtime.run_frame(desktop_constraints()).unwrap();
+        let commands = runtime.take_platform_view_commands();
+        let [
+            PlatformViewCommand::Create {
+                id,
+                initial_layout: None,
+                ..
+            },
+            rest @ ..,
+        ] = commands.as_slice()
+        else {
+            panic!("expected one independent Create and optional Place: {commands:?}");
+        };
+        if initial_height == 0. {
+            assert!(rest.is_empty());
+        } else {
+            assert_eq!(
+                rest,
+                [PlatformViewCommand::Place {
+                    id: *id,
+                    bounds: rect(300., 250., 200., 100.),
+                    visible_bounds: rect(300., 250., 200., 100.),
+                    visible: true
+                }]
+            );
+        }
+        send_view_event(&mut runtime, PlatformViewHostEvent::Created(*id));
+        assert!(runtime.take_platform_view_commands().is_empty());
+
+        let root = runtime.tree().root().unwrap();
+        runtime.schedule_update(root, scene(100.)).unwrap();
+        runtime.run_frame(desktop_constraints()).unwrap();
+        let commands = runtime.take_platform_view_commands();
+        if initial_height == 0. {
+            assert!(
+                matches!(commands.as_slice(), [PlatformViewCommand::Place {id: placed, ..}] if placed == id)
+            );
+        } else {
+            assert!(commands.is_empty());
+        }
+    }
+}
+
+#[test]
+fn unacknowledged_link_placeholders_can_be_evicted_by_a_long_lazy_list_jump() {
+    use incular_widgets::{Directionality, ListView, PlatformViewLink, ScrollController};
+    use std::collections::HashSet;
+
+    let scroll = ScrollController::new();
+    let list = ListView::builder(200, |_| -> Widget {
+        SizedBox::new()
+            .height(100.)
+            .child(PlatformViewLink::new(
+                "webview",
+                |params| params.create_controller(Vec::new(), TextDirection::Ltr),
+                |_, _| panic!("these controllers never receive a creation acknowledgement"),
+            ))
+            .into()
+    })
+    .controller(scroll.clone());
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, list).into()).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    let initial: HashSet<_> = runtime
+        .take_platform_view_commands()
+        .into_iter()
+        .filter_map(|command| match command {
+            PlatformViewCommand::Create { id, .. } => Some(id),
+            _ => None,
+        })
+        .collect();
+    assert!(!initial.is_empty());
+    scroll.jump_to(5000.);
+    runtime.run_frame(desktop_constraints()).unwrap();
+    let after = runtime.take_platform_view_commands();
+    assert!(after.iter().any(|command| {
+        matches!(command, PlatformViewCommand::Dispose { id } if initial.contains(id))
+    }));
+    assert!(after.iter().any(|command| {
+        matches!(command, PlatformViewCommand::Create { id, .. } if !initial.contains(id))
+    }));
+}
+
+#[test]
+fn keyed_android_view_keeps_its_id_when_rebuilt_in_the_same_location() {
+    use incular_config::Alignment;
+    use incular_widgets::{Align, AndroidView, GlobalKey};
+
+    let key = GlobalKey::new();
+    let scene = || -> Widget {
+        let view = Widget::from(AndroidView::new("webview").layout_direction(TextDirection::Ltr))
+            .with_key(key);
+        Align::new(
+            Alignment::CENTER,
+            SizedBox::new().width(200.).height(100.).child(view),
+        )
+        .into()
+    };
+    let mut runtime = Runtime::new(scene()).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    let id = host_creation(&runtime.take_platform_view_commands()).0;
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene()).unwrap();
+    runtime.run_frame(desktop_constraints()).unwrap();
+    assert!(runtime.take_platform_view_commands().is_empty());
+    assert_eq!(
+        runtime.tree().platform_view_placements()[0].controller.id(),
+        id
+    );
 }

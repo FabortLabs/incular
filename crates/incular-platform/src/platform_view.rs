@@ -98,6 +98,9 @@ pub enum PlatformViewCommand {
         creation_params: Vec<u8>,
         /// Layout direction for the native view.
         layout_direction: TextDirection,
+        /// Logical layout size and window-space origin at creation. None
+        /// means the adapter explicitly begins creation without layout.
+        initial_layout: Option<Rect>,
     },
     /// Flutter `resize` and `offset`, plus visibility: where the view is in
     /// the window, in logical pixels, after layout. `visible` is `false`

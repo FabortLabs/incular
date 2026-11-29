@@ -181,6 +181,7 @@ fn unissued_creation_has_the_latest_direction_and_live_direction_is_sent_once() 
             view_type: "map".into(),
             creation_params: vec![1, 2],
             layout_direction: TextDirection::Rtl,
+            initial_layout: None,
         }],
     );
     view.set_layout_direction(TextDirection::Ltr);

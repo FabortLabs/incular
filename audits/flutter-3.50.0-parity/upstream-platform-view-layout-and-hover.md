@@ -204,3 +204,23 @@ the link clears native focus and then selects that view ID again,
 matching Flutter's link (unlike AndroidView). Forty-one focused
 native platform-view and hit-path cases passed. No physical native
 layer compositing is credited for these cases.
+
+## Initial creation carries its geometry and survives lazy eviction
+
+Pinned `widgets/platform_view_test.dart:280,3697,3757,3799,3907` passed.
+A layout-deferred link now includes the local 100×50 size and its
+window origin (150,75) in Create itself for a centered slot in a
+400×200 window, not merely in an eventual Place. The waiting controller
+transitions from awaiting layout to creation in flight and settles on
+acknowledgement. An explicit layoutless request never emits a second
+Create from layout; with an empty slot it sends no Place, accepts its
+acknowledgement, and later expands using the same view ID.
+
+A lazy variable-height ListView of 200 pending links jumps directly
+5,000 logical pixels. The old placeholders are disposed, new ones
+request creation, and no unacknowledged surface factory runs or crashes.
+Rebuilding a keyed AndroidView in the same position retains its host ID.
+The paired evidence covers the host request and lifecycle, not actual
+Android texture or hybrid compositing.
+
+Fifty focused native runtime, widget-controller and hit-path tests passed.
