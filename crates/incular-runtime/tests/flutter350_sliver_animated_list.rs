@@ -99,3 +99,138 @@ fn inserting_at_the_front_animates_new_rows_and_keeps_the_original_row_full_heig
         assert_eq!(rect.origin.y + rect.size.height, (index + 1) as f32 * 100.);
     }
 }
+
+#[test]
+fn a_batch_insert_uses_the_same_clock_and_custom_duration_for_both_rows() {
+    let controller = SliverAnimatedListController::new(0);
+    let mut runtime = mounted(
+        SliverAnimatedList::animated(0, |i, item| row(i, 100. * item.value))
+            .controller(controller.clone()),
+    );
+    let at = Instant::now();
+    frame(&mut runtime, at);
+    assert_eq!(
+        controller.insert_all_at(
+            0,
+            2,
+            at + Duration::from_millis(10),
+            Duration::from_millis(100),
+        ),
+        2
+    );
+    for (ms, size) in [(10, 0.), (60, 50.), (110, 100.)] {
+        frame(&mut runtime, at + Duration::from_millis(ms));
+        for index in 0..2 {
+            let bounds = bounds(&runtime, index).unwrap();
+            assert_eq!(bounds.size.height, size);
+            assert_eq!(bounds.origin.y, index as f32 * size);
+        }
+    }
+}
+
+#[test]
+fn a_removed_row_retains_its_builder_while_live_indices_shift_immediately() {
+    let controller = SliverAnimatedListController::new(3);
+    let items = Rc::new(RefCell::new(vec![0, 1, 2]));
+    let mut runtime = mounted(
+        SliverAnimatedList::animated(3, {
+            let items = items.clone();
+            move |i, item| row(items.borrow()[i], 100. * item.value)
+        })
+        .controller(controller.clone()),
+    );
+    let at = Instant::now();
+    frame(&mut runtime, at);
+    items.borrow_mut().remove(0);
+    assert!(controller.remove_at_with_builder_and_duration(
+        0,
+        at + Duration::from_millis(10),
+        Duration::from_millis(100),
+        |item| row(0, 100. * item.value),
+    ));
+    assert_eq!(controller.live_item_count(), 2);
+    for (ms, first_size) in [(10, 100.), (60, 50.)] {
+        frame(&mut runtime, at + Duration::from_millis(ms));
+        let former = bounds(&runtime, 0).unwrap();
+        assert_eq!((former.origin.y, former.size.height), (0., first_size));
+        assert_eq!(bounds(&runtime, 1).unwrap().origin.y, first_size);
+        assert_eq!(bounds(&runtime, 2).unwrap().origin.y, first_size + 100.);
+    }
+    frame(&mut runtime, at + Duration::from_millis(111));
+    assert_eq!(bounds(&runtime, 0), None);
+    assert_eq!(bounds(&runtime, 1).unwrap().origin.y, 0.);
+    assert_eq!(bounds(&runtime, 2).unwrap().origin.y, 100.);
+}
+
+#[test]
+fn removing_all_drops_live_items_and_animates_every_outgoing_slot() {
+    let controller = SliverAnimatedListController::new(3);
+    let mut runtime = mounted(
+        SliverAnimatedList::animated(3, |i, item| row(i, 100. * item.value))
+            .controller(controller.clone()),
+    );
+    let at = Instant::now();
+    frame(&mut runtime, at);
+    assert_eq!(
+        controller.remove_all_at_with_builder_and_duration(
+            at + Duration::from_millis(10),
+            Duration::from_millis(100),
+            |item| row(10 + item.index, 100. * item.value),
+        ),
+        3
+    );
+    assert_eq!(controller.live_item_count(), 0);
+    frame(&mut runtime, at + Duration::from_millis(60));
+    for index in 0..3 {
+        assert_eq!(bounds(&runtime, index), None);
+        let outgoing = bounds(&runtime, 10 + index).unwrap();
+        assert_eq!(
+            (outgoing.origin.y, outgoing.size.height),
+            (50. * index as f32, 50.)
+        );
+    }
+    frame(&mut runtime, at + Duration::from_millis(111));
+    assert_eq!(controller.item_count(), 0);
+    for index in 10..13 {
+        assert_eq!(bounds(&runtime, index), None);
+    }
+}
+
+#[test]
+fn animation_corrections_respect_the_extent_of_preceding_slivers() {
+    use incular_widgets::SliverList;
+
+    let controller = SliverAnimatedListController::new(3);
+    let child: Box<dyn Sliver> = Box::new(
+        SliverAnimatedList::animated(3, |i, _| row(i, 100.)).controller(controller.clone()),
+    );
+    let prefix: Box<dyn Sliver> = Box::new(SliverList::builder(2, |_| {
+        Widget::box_(Size::new(800., 100.), Color::WHITE)
+    }));
+    let mut runtime = Runtime::new(
+        Directionality::new(TextDirection::Ltr, CustomScrollView::new([prefix, child])).into(),
+    )
+    .unwrap();
+    let at = Instant::now();
+    frame(&mut runtime, at);
+    assert_eq!(bounds(&runtime, 0).unwrap().origin.y, 200.);
+    assert_eq!(bounds(&runtime, 1).unwrap().origin.y, 300.);
+    assert!(controller.insert_at(3, at + Duration::from_millis(1)));
+    frame(&mut runtime, at + Duration::from_millis(350));
+    assert_eq!(bounds(&runtime, 3).unwrap().origin.y, 500.);
+
+    assert!(controller.remove_at_with_builder_and_duration(
+        0,
+        at + Duration::from_millis(400),
+        Duration::from_secs(1),
+        |item| row(9, 100. * item.value),
+    ));
+    frame(&mut runtime, at + Duration::from_millis(400));
+    assert_eq!(bounds(&runtime, 3), None);
+    frame(&mut runtime, at + Duration::from_millis(900));
+    assert_eq!(bounds(&runtime, 9).unwrap().size.height, 50.);
+    assert_eq!(bounds(&runtime, 0).unwrap().origin.y, 250.);
+    frame(&mut runtime, at + Duration::from_millis(1401));
+    assert_eq!(bounds(&runtime, 9), None);
+    assert_eq!(bounds(&runtime, 0).unwrap().origin.y, 200.);
+}

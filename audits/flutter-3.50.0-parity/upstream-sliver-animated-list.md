@@ -17,3 +17,14 @@ imposed it as a fixed layout constraint, even for builders that sized
 their own widgets. It now measures those builders' actual heights. The
 animation-blind convenience still supplies automatic scaling for the
 transition; its resting rows also keep their measured sizes.
+
+## Batch edits and composition
+
+The grouped originals at :283, :336, :411 and :460 also passed. The
+native controller now starts a batch on a single frame clock, maps
+logical indices past still-outgoing slots, and retains each explicit
+removal builder while its animation runs. The native checks exercise
+0/50/100 px batch insertion, the shrinking outgoing row in front of two
+live rows, three independent 50 px outgoing rows during a bulk removal,
+and correct offsets before, during, and after removal when two 100 px
+rows in a separate sliver precede the animated list.

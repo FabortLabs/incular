@@ -3,7 +3,7 @@ use super::{
     layout::{LayoutExtentPrefix, PrototypeExtent},
     reorderable,
 };
-use crate::advanced_slivers::{AnimatedItem, AnimatedItemBuilder, AnimatedItemPhase};
+use crate::advanced_slivers::{AnimatedItem, AnimatedItemBuilder, AnimatedItemPhase, AnimatedRemovedItemBuilder};
 use incular_scroll::FixedExtentSliverMetrics;
 
 /// Retained state for a reorderable sliver. The order stores logical item
@@ -1104,6 +1104,8 @@ struct AnimatedListEntry {
     id: u64,
     animation: AnimationController,
     removing: bool,
+    outgoing_index: usize,
+    removed_builder: Option<AnimatedRemovedItemBuilder>,
 }
 
 #[derive(Clone, Copy)]
@@ -1112,6 +1114,8 @@ struct AnimatedListEntrySnapshot {
     value: f32,
     removing: bool,
     incoming: bool,
+    logical_index: usize,
+    builder_controls_size: bool,
 }
 
 struct SliverAnimatedListState {
@@ -1146,6 +1150,8 @@ impl SliverAnimatedListController {
                     id: id as u64,
                     animation,
                     removing: false,
+                    outgoing_index: 0,
+                    removed_builder: None,
                 }
             })
             .collect();
@@ -1175,6 +1181,17 @@ impl SliverAnimatedListController {
         self.state.borrow().revision
     }
 
+    /// Number of logical items, excluding retained outgoing slots.
+    #[must_use]
+    pub fn live_item_count(&self) -> usize {
+        self.state
+            .borrow()
+            .entries
+            .iter()
+            .filter(|entry| !entry.removing)
+            .count()
+    }
+
     /// Inserts one logical item and starts its expansion from zero extent.
     pub fn insert(&self, index: usize) -> bool {
         self.insert_at(index, Instant::now())
@@ -1182,30 +1199,52 @@ impl SliverAnimatedListController {
 
     /// Deterministic-clock form of [`Self::insert`], useful for tests.
     pub fn insert_at(&self, index: usize, now: Instant) -> bool {
+        self.insert_all_at(index, 1, now, self.duration()) == 1
+    }
+
+    /// Inserts a consecutive batch on the same frame clock and duration.
+    pub fn insert_all_at(
+        &self,
+        index: usize,
+        count: usize,
+        now: Instant,
+        duration: Duration,
+    ) -> usize {
+        if count == 0 {
+            return 0;
+        }
         let mut state = self.state.borrow_mut();
-        let duration = state.duration;
-        let id = state.next_id;
-        state.next_id = state
-            .next_id
-            .checked_add(1)
+        let position = state
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| !entry.removing)
+            .nth(index)
+            .map_or(state.entries.len(), |(position, _)| position);
+        let first_id = state.next_id;
+        state.next_id = first_id
+            .checked_add(u64::try_from(count).expect("animated list batch length"))
             .expect("animated list identity space exhausted");
-        let animation = AnimationController::new(duration);
-        animation.forward(now);
-        let index = index.min(state.entries.len());
-        state.entries.insert(
-            index,
-            AnimatedListEntry {
-                id,
-                animation,
-                removing: false,
-            },
+        state.entries.splice(
+            position..position,
+            (0..count).map(|relative| {
+                let animation = AnimationController::new(duration);
+                animation.forward(now);
+                AnimatedListEntry {
+                    id: first_id + relative as u64,
+                    animation,
+                    removing: false,
+                    outgoing_index: 0,
+                    removed_builder: None,
+                }
+            }),
         );
         state.revision = state.revision.checked_add(1).expect("revision exhausted");
         state.structure_revision = state
             .structure_revision
             .checked_add(1)
             .expect("structure revision exhausted");
-        true
+        count
     }
 
     /// Starts shrinking the item at `index`. It remains in the sliver until
@@ -1217,27 +1256,91 @@ impl SliverAnimatedListController {
 
     /// Deterministic-clock form of [`Self::remove`], useful for tests.
     pub fn remove_at(&self, index: usize, now: Instant) -> bool {
-        let state = self.state.borrow_mut();
-        let Some(entry) = state.entries.get(index) else {
-            return false;
-        };
-        if entry.removing {
-            return false;
-        }
-        entry.animation.reverse(now);
-        drop(state);
-        let mut state = self.state.borrow_mut();
-        if let Some(entry) = state.entries.get_mut(index) {
+        self.begin_removal(index, now, self.duration(), None)
+    }
+
+    /// Replaces the logical item with its outgoing builder until its
+    /// frame-clock animation finishes.
+    pub fn remove_at_with_builder_and_duration<W, F>(
+        &self,
+        index: usize,
+        now: Instant,
+        duration: Duration,
+        builder: F,
+    ) -> bool
+    where
+        W: Into<Widget> + 'static,
+        F: Fn(AnimatedItem) -> W + 'static,
+    {
+        self.begin_removal(
+            index,
+            now,
+            duration,
+            Some(Rc::new(move |item| builder(item).into())),
+        )
+    }
+
+    /// Removes all live items, without modifying existing outgoing slots.
+    pub fn remove_all_at_with_builder_and_duration<W, F>(
+        &self,
+        now: Instant,
+        duration: Duration,
+        builder: F,
+    ) -> usize
+    where
+        W: Into<Widget> + 'static,
+        F: Fn(AnimatedItem) -> W + 'static,
+    {
+        let builder: AnimatedRemovedItemBuilder = Rc::new(move |item| builder(item).into());
+        (0..self.live_item_count())
+            .rev()
+            .filter(|&index| self.begin_removal(index, now, duration, Some(builder.clone())))
+            .count()
+    }
+
+    fn begin_removal(
+        &self,
+        index: usize,
+        now: Instant,
+        duration: Duration,
+        builder: Option<AnimatedRemovedItemBuilder>,
+    ) -> bool {
+        let (animation, already_animating) = {
+            let mut state = self.state.borrow_mut();
+            let Some(entry) = state
+                .entries
+                .iter_mut()
+                .filter(|entry| !entry.removing)
+                .nth(index)
+            else {
+                return false;
+            };
             entry.removing = true;
+            entry.outgoing_index = index;
+            entry.removed_builder = builder;
+            let animation = entry.animation.clone();
+            let already_animating = animation.is_active();
             state.revision = state.revision.checked_add(1).expect("revision exhausted");
             state.structure_revision = state
                 .structure_revision
                 .checked_add(1)
                 .expect("structure revision exhausted");
-            true
-        } else {
-            false
+            (animation, already_animating)
+        };
+        if !already_animating {
+            animation.set_duration(duration);
         }
+        animation.reverse(now);
+        true
+    }
+
+    fn outgoing_builder(&self, id: u64) -> Option<AnimatedRemovedItemBuilder> {
+        self.state
+            .borrow()
+            .entries
+            .iter()
+            .find(|entry| entry.id == id)
+            .and_then(|entry| entry.removed_builder.clone())
     }
 
     /// Advances all active insert/remove transitions and removes entries that
@@ -1280,18 +1383,24 @@ impl SliverAnimatedListController {
 
     fn snapshot_into(&self, out: &mut Vec<AnimatedListEntrySnapshot>) {
         out.clear();
-        out.extend(
-            self.state
-                .borrow()
-                .entries
-                .iter()
-                .map(|entry| AnimatedListEntrySnapshot {
-                    id: entry.id,
-                    value: entry.animation.value().clamp(0., 1.),
-                    removing: entry.removing,
-                    incoming: !entry.removing && entry.animation.is_active(),
-                }),
-        );
+        let mut next_live_index = 0;
+        out.extend(self.state.borrow().entries.iter().map(|entry| {
+            let logical_index = if entry.removing {
+                entry.outgoing_index
+            } else {
+                let index = next_live_index;
+                next_live_index += 1;
+                index
+            };
+            AnimatedListEntrySnapshot {
+                id: entry.id,
+                value: entry.animation.value().clamp(0., 1.),
+                removing: entry.removing,
+                incoming: !entry.removing && entry.animation.is_active(),
+                logical_index,
+                builder_controls_size: entry.removed_builder.is_some(),
+            }
+        }));
     }
 
     /// The animation driving the entry with stable identity `id`.
@@ -1374,7 +1483,7 @@ impl AnimatedExtentRenderSliver {
             );
             for (position, entry) in next.iter().enumerate() {
                 let measured = self.base_extents.get(&entry.id).copied();
-                let extent = if self.builder.animated {
+                let extent = if self.builder.animated || entry.builder_controls_size {
                     measured.unwrap_or(self.estimated_extent * entry.value)
                 } else {
                     measured.unwrap_or(self.estimated_extent) * entry.value
@@ -1384,7 +1493,7 @@ impl AnimatedExtentRenderSliver {
             self.structure_revision = structure_revision;
         } else if !self.builder.animated {
             for (position, (old, next)) in self.entries.iter().zip(&next).enumerate() {
-                if (old.value - next.value).abs() > f32::EPSILON {
+                if !next.builder_controls_size && (old.value - next.value).abs() > f32::EPSILON {
                     let base = self
                         .base_extents
                         .get(&next.id)
@@ -1397,13 +1506,13 @@ impl AnimatedExtentRenderSliver {
         self.spare_entries = std::mem::replace(&mut self.entries, next);
     }
 
-    fn child_widget(&mut self, position: usize, entry: AnimatedListEntrySnapshot) -> Widget {
+    fn child_widget(&mut self, entry: AnimatedListEntrySnapshot) -> Widget {
         // Flutter `AnimatedItemBuilder(context, index, animation)`: an
         // animated builder sees the entry's progress, so it is rebuilt when
         // that changes; an index-only builder is built once per entry.
         let item = AnimatedItem {
             id: entry.id,
-            index: position,
+            index: entry.logical_index,
             value: entry.value,
             phase: if entry.removing {
                 AnimatedItemPhase::Outgoing
@@ -1414,11 +1523,17 @@ impl AnimatedExtentRenderSliver {
             },
         };
         if let Some((built, widget)) = self.widgets.get(&entry.id)
-            && (!self.builder.animated || *built == item)
+            && ((!self.builder.animated && !entry.builder_controls_size) || *built == item)
         {
             return widget.clone();
         }
-        let widget = (self.builder.build)(position, item);
+        let widget = if entry.builder_controls_size {
+            self.controller
+                .outgoing_builder(entry.id)
+                .expect("committed removal builder")(item)
+        } else {
+            (self.builder.build)(entry.logical_index, item)
+        };
         self.widgets.insert(entry.id, (item, widget.clone()));
         widget
     }
@@ -1457,14 +1572,16 @@ impl RenderSliver for AnimatedExtentRenderSliver {
                 let extent = (self.index.offset_for_index(position + 1) - offset).max(0.);
                 SliverChildLayout {
                     id: SliverChildId::list_item(entry.id as usize),
-                    widget: self.child_widget(position, entry),
+                    widget: self.child_widget(entry),
                     semantic_index: Some(position),
                     offset,
                     cross_offset: 0.,
                     constraints: sliver_child_constraints(
                         constraints.axis,
                         constraints.cross_axis_extent,
-                        (!self.builder.animated && (entry.incoming || entry.removing))
+                        (!self.builder.animated
+                            && !entry.builder_controls_size
+                            && (entry.incoming || entry.removing))
                             .then_some(extent),
                     ),
                     extent,
@@ -1490,11 +1607,13 @@ impl RenderSliver for AnimatedExtentRenderSliver {
         let entry = self.entries[position];
         if !extent.is_finite()
             || extent < 0.
-            || (!self.builder.animated && entry.value <= f32::EPSILON)
+            || (!self.builder.animated
+                && !entry.builder_controls_size
+                && entry.value <= f32::EPSILON)
         {
             return false;
         }
-        let base = if self.builder.animated {
+        let base = if self.builder.animated || entry.builder_controls_size {
             extent
         } else {
             (extent / entry.value).max(0.)
