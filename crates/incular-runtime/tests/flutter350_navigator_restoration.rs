@@ -5,7 +5,7 @@ use incular_core::{
     InputEvent, Offset, PointerPhase, RestorationKey, RestorationScope, Size, time::Instant,
 };
 use incular_navigation::{
-    ModalRoute, Navigator, NavigatorRestoration, PageRouteBuilder, RestorableRoute,
+    ModalRoute, Navigator, NavigatorRestoration, Page, PageKey, PageRouteBuilder, RestorableRoute,
     RestorableRouteBuildError, RestorableRouteFuture, RestorableRouteFutureError,
     RestorableRouteId, Route, RouteRegistry, RouteScopeKey, RouteSettings,
 };
@@ -108,9 +108,57 @@ fn counter_route_with_scope(
     Ok(route.settings(settings))
 }
 
+type PageList = Restorable<Vec<(String, bool)>>;
+
+fn page_descriptors(pages: &PageList) -> Vec<Page> {
+    pages
+        .get()
+        .into_iter()
+        .map(|(name, saved)| {
+            let name = match name.as_str() {
+                "home" => "home",
+                "bar" => "bar",
+                "p1" => "p1",
+                "p2" => "p2",
+                "p3" => "p3",
+                unexpected => panic!("unknown fixture page {unexpected}"),
+            };
+            let content = Widget::with_mounted_value(
+                move || {
+                    let counter = Restorable::detached(key("count"), 0_u32);
+                    let control = Builder::new({
+                        let counter = counter.clone();
+                        move |_| {
+                            let increment = counter.clone();
+                            GestureDetector::new(SizedBox::expand().child(Text::new(label(
+                                name,
+                                None,
+                                counter.get(),
+                            ))))
+                            .behavior(HitTestBehavior::Opaque)
+                            .on_tap(move || increment.update(|value| *value += 1))
+                            .into()
+                        }
+                    });
+                    counter.bind_to_ambient_scope(control)
+                },
+                |mounted, _| mounted.clone(),
+            )
+            .with_key(name);
+            let page = Page::new(name, content).key(PageKey::new(name).unwrap());
+            if saved {
+                page.restoration_id(RouteScopeKey::new(name).unwrap())
+            } else {
+                page
+            }
+        })
+        .collect()
+}
+
 struct App {
     backing: Application,
     binding: Option<NavigatorRestoration>,
+    pages: Option<PageList>,
     scope: RestorationScope,
     registry: Rc<RouteRegistry>,
     nav: Navigator,
@@ -126,11 +174,15 @@ impl App {
     }
 
     fn start_with_transitions(store: Arc<InMemoryRestorationStore>, animated: bool) -> Self {
-        Self::start_with_options(store, animated, true, false)
+        Self::start_with_options(store, animated, true, false, false)
     }
 
     fn start_scoped(store: Arc<InMemoryRestorationStore>, bound: bool) -> Self {
-        Self::start_with_options(store, false, bound, true)
+        Self::start_with_options(store, false, bound, true, false)
+    }
+
+    fn start_paged(store: Arc<InMemoryRestorationStore>) -> Self {
+        Self::start_with_options(store, false, true, true, true)
     }
 
     fn start_with_options(
@@ -138,6 +190,7 @@ impl App {
         animated: bool,
         restore_navigator: bool,
         ambient_counters: bool,
+        paged: bool,
     ) -> Self {
         let captured = Rc::new(RefCell::new(None));
         let backing = Application::new_with_restoration(
@@ -156,7 +209,8 @@ impl App {
         let scope = captured.borrow_mut().take().unwrap();
         let registry = Rc::new(RouteRegistry::default());
         for name in [
-            "home", "Foo", "Bar", "Anchor", "route1", "route2", "route3", "route4", "route5",
+            "home", "Foo", "Bar", "Anchor", "route1", "route2", "route3", "route4", "route5", "r1",
+            "r2", "r3",
         ] {
             let state = scope.clone();
             registry
@@ -240,6 +294,20 @@ impl App {
             .unwrap();
 
         let nav = Navigator::new();
+        let pages = paged.then(|| {
+            Restorable::from_scope(
+                scope.child(key("page-router")),
+                key("pages"),
+                vec![("home".to_owned(), true)],
+            )
+        });
+        if let Some(list) = &pages {
+            nav.set_on_did_remove_page({
+                let list = list.clone();
+                move |page| list.update(|pages| pages.retain(|(name, _)| *name != page.name))
+            });
+            nav.set_declarative_pages(page_descriptors(list)).unwrap();
+        }
         let binding = if restore_navigator {
             let (binding, report) =
                 NavigatorRestoration::bind(&nav, &registry, scope.child(key("navigator")));
@@ -273,6 +341,7 @@ impl App {
         let mut app = Self {
             backing,
             binding,
+            pages,
             scope,
             registry,
             nav,
@@ -286,6 +355,39 @@ impl App {
             app.frame();
         }
         app
+    }
+
+    fn add_page(&mut self, name: &str, restore_state: bool) {
+        let list = self.pages.as_ref().unwrap();
+        list.update(|pages| pages.push((name.to_owned(), restore_state)));
+        self.nav
+            .set_declarative_pages(page_descriptors(list))
+            .unwrap();
+        self.frame();
+        self.frame();
+    }
+
+    fn remove_page(&mut self, name: &str) {
+        let list = self.pages.as_ref().unwrap();
+        list.update(|pages| pages.retain(|(page, _)| page != name));
+        self.nav
+            .set_declarative_pages(page_descriptors(list))
+            .unwrap();
+        self.frame();
+        self.frame();
+    }
+
+    fn push_page_attachment(&mut self, name: &str) {
+        let route = RestorableRoute::new(RestorableRouteId::new(name).unwrap(), Value::Null);
+        self.registry.navigate_restorable(&self.nav, route).unwrap();
+        self.frame();
+        self.frame();
+    }
+
+    fn pop_page_or_attachment(&mut self) {
+        self.nav.pop().expect("mounted route");
+        self.frame();
+        self.frame();
     }
 
     fn save(mut self) {
@@ -1207,4 +1309,97 @@ fn moving_a_navigator_in_and_out_of_a_scope_keeps_live_routes_but_changes_restar
     let app = App::start_scoped(store, false);
     assert!(!app.mounted("Foo"));
     app.expect_counter("home", None, 0);
+}
+
+#[test]
+fn restoring_a_declarative_page_reconnects_its_own_pageless_routes() {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let mut app = App::start_paged(store.clone());
+    app.expect_counter("home", None, 0);
+    app.tap();
+    app.expect_counter("home", None, 1);
+    app.push_page_attachment("Foo");
+    app.tap();
+    app.tap();
+    app.expect_counter("Foo", None, 2);
+    app.save();
+    let checkpoint = store.bytes().unwrap();
+
+    let mut app = App::start_paged(store.clone());
+    app.expect_counter("Foo", None, 2);
+    app.pop_page_or_attachment();
+    app.expect_counter("home", None, 1);
+    app.add_page("bar", true);
+    app.tap();
+    app.expect_counter("bar", None, 1);
+    app.push_page_attachment("Foo");
+    app.expect_counter("Foo", None, 0);
+    app.save();
+
+    store.set_bytes(Some(checkpoint));
+    let mut app = App::start_paged(store);
+    assert!(!app.mounted("bar"));
+    app.expect_counter("Foo", None, 2);
+    app.pop_page_or_attachment();
+    app.expect_counter("home", None, 1);
+    app.add_page("bar", true);
+    app.expect_counter("bar", None, 0);
+}
+
+#[test]
+fn following_a_non_restoring_page_a_new_page_can_restore_its_pageless_routes() {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let mut app = App::start_paged(store.clone());
+    app.tap();
+    app.expect_counter("home", None, 1);
+    for (page, restore, child) in [("p1", true, "r1"), ("p2", false, "r2"), ("p3", true, "r3")] {
+        app.add_page(page, restore);
+        app.tap();
+        app.expect_counter(page, None, 1);
+        app.push_page_attachment(child);
+        app.tap();
+        app.expect_counter(child, None, 1);
+        let id = app.nav.current().unwrap().restoration_scope_id().unwrap();
+        assert_eq!(id.get().is_some(), restore);
+    }
+    app.save();
+
+    let mut app = App::start_paged(store);
+    assert!(!app.mounted("r2"));
+    app.expect_counter("r3", None, 1);
+    for (page, count) in [("p3", 1), ("p2", 0), ("r1", 1), ("p1", 1), ("home", 1)] {
+        app.pop_page_or_attachment();
+        app.expect_counter(page, None, count);
+    }
+}
+
+#[test]
+fn removing_a_page_retires_its_pageless_stack_and_its_restoration_bucket() {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let mut app = App::start_paged(store.clone());
+    app.tap();
+    app.expect_counter("home", None, 1);
+    app.add_page("p1", true);
+    app.tap();
+    app.expect_counter("p1", None, 1);
+    app.push_page_attachment("r1");
+    app.tap();
+    app.expect_counter("r1", None, 1);
+    app.add_page("p2", true);
+    app.tap();
+    app.expect_counter("p2", None, 1);
+    app.remove_page("p1");
+    assert!(app.mounted("home"));
+    assert!(!app.mounted("p1"));
+    assert!(!app.mounted("r1"));
+    app.expect_counter("p2", None, 1);
+    app.save();
+
+    let mut app = App::start_paged(store);
+    assert!(app.mounted("home"));
+    assert!(!app.mounted("p1"));
+    assert!(!app.mounted("r1"));
+    app.expect_counter("p2", None, 1);
+    app.add_page("p1", true);
+    app.expect_counter("p1", None, 0);
 }

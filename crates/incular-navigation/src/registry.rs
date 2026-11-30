@@ -8,7 +8,7 @@ use incular_core::{
 use incular_widgets::InitialRouteWarning;
 use serde_json::{Value, json};
 
-use super::route_data::normalize_location;
+use super::route_data::{PageRestorationGroup, normalize_location};
 use super::{
     NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigationRestoreReport, Navigator, NavigatorSnapshot, Page,
     PageKey, PendingRoute, RestorableNavigationError, RestorableRoute, RestorableRouteBuildError,
@@ -691,6 +691,53 @@ impl RouteRegistry {
             presentation,
             route.with_registered_scope_cleanup(definition.clear_scope_on_pop),
         ))
+    }
+
+    pub(crate) fn restore_attached_page_routes(
+        &self,
+        navigator: &Navigator,
+        leading: Option<&NavigatorSnapshot>,
+        saved_pages: &[PageRestorationGroup],
+    ) -> NavigationRestoreReport {
+        let mut report = NavigationRestoreReport::default();
+        let mut build = |recipes: &[RestorableRoute]| {
+            let mut rebuilt = Vec::new();
+            for (index, recipe) in recipes.iter().enumerate() {
+                let Ok((presentation, recipe)) = self.build_restorable(recipe.clone()) else {
+                    report.invalid_routes += recipes.len() - index;
+                    break;
+                };
+                rebuilt.push((presentation.route, recipe, presentation.key));
+            }
+            rebuilt
+        };
+        let leading_routes = match leading {
+            Some(snapshot) if snapshot.format_version == NAVIGATOR_SNAPSHOT_FORMAT_VERSION => {
+                let len = match snapshot.active_route {
+                    Some(index) if index < snapshot.routes.len() => index + 1,
+                    None => snapshot.routes.len(),
+                    _ => 0,
+                };
+                build(&snapshot.routes[..len])
+            }
+            _ => Vec::new(),
+        };
+        let live_pages: std::collections::HashSet<_> = navigator.page_restoration_groups().into_iter().map(|page| page.page).collect();
+        let mut groups = HashMap::new();
+        for page in saved_pages {
+            if live_pages.contains(&page.page) {
+                groups.entry(page.page.clone()).or_insert_with(|| build(&page.routes));
+            }
+        }
+        report.restored_routes = navigator.restore_page_attachments(leading_routes, groups);
+        if let Some(snapshot) = leading {
+            report.unsupported_format = snapshot.format_version != NAVIGATOR_SNAPSHOT_FORMAT_VERSION;
+            if report.unsupported_format
+                || snapshot.active_route.is_some_and(|index| index >= snapshot.routes.len()) {
+                report.invalid_routes += snapshot.routes.len();
+            }
+        }
+        report
     }
 
     /// Restores the longest valid prefix of `snapshot` into `navigator`.

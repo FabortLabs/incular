@@ -121,3 +121,17 @@ focused Flutter runs. Native route scope changes are scheduled through
 different stored value is available on the following frame. All 29 current
 mounted Navigator tests and all 23 tests in the dedicated runtime restoration
 target passed. No full-workspace tests were run.
+
+## Declarative pages and their pageless routes
+
+| Original line and registration | Native test | Comparison |
+| --- | --- | --- |
+| 938 `Restoring pages` | `restoring_a_declarative_page_reconnects_its_own_pageless_routes` | The mounted Home counter restores at 1 and the attached Foo at 2. A new Bar has its own counter and the next Foo starts at 0. Reopening the older checkpoint drops Bar, returns Foo at 2, and resets a re-added Bar. |
+| 980 `Unrestorable pages` | `following_a_non_restoring_page_a_new_page_can_restore_its_pageless_routes` | A declarative page without a restoration ID remains in the app's independently saved page list but not in Navigator state. Its counter resets and its pageless child is absent. The next restorable anchor starts a new group; ordinary pops reveal every remaining counter in order. |
+| 1036 `removed page is not restored` | `removing_a_page_retires_its_pageless_stack_and_its_restoration_bucket` | Removing p1 also removes the actual mounted r1 underneath p2, without disturbing p2's counter. Neither reappears on restart, and adding p1 again creates a fresh count 0 under the same public Page restoration ID. |
+
+The paged fixture persists its own app-owned list of Page descriptors, just
+as the pinned Flutter fixture does. Navigator owns only the pageless recipes
+anchored to those pages. Page and imperative route storage namespaces are
+independent, and retired page buckets are cleaned without deleting siblings.
+All three original registrations passed unchanged in the focused Flutter run.

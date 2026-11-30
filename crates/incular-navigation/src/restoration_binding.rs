@@ -1,5 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
+    collections::HashSet,
     rc::Rc,
 };
 
@@ -8,6 +9,7 @@ use incular_core::{RestorationKey, RestorationScope};
 use crate::{
     NavigationRestoreReport, Navigator, NavigatorSnapshot, RouteRegistry,
     navigator::{RestorationListener, WeakNavigator},
+    route_data::PageRestorationGroup,
 };
 
 /// Connects a navigator to one persistent restoration scope.
@@ -26,6 +28,8 @@ pub struct NavigatorRestoration {
 impl NavigatorRestoration {
     /// Recovers the saved stack and persists subsequent committed changes.
     ///
+    /// Reconcile any app-owned declarative pages before binding; their
+    /// saved imperative attachments are inserted below the next page.
     /// This supersedes any previous binding on the same navigator. The
     /// restoration scope's backing store controls when bytes are flushed.
     pub fn bind(
@@ -42,6 +46,14 @@ impl NavigatorRestoration {
             None => (None, false),
         };
 
+        let pages_key = RestorationKey::new("page-routes").expect("valid page storage key");
+        let (saved_pages, malformed_pages) = match scope.get_json(&pages_key) {
+            Some(value) => match serde_json::from_value::<Vec<PageRestorationGroup>>(value) {
+                Ok(groups) => (groups, false),
+                Err(_) => (Vec::new(), true),
+            },
+            None => (Vec::new(), false),
+        };
         let counter_key =
             RestorationKey::new("next-route-id").expect("valid navigator storage key");
         let saved_next = scope
@@ -53,6 +65,7 @@ impl NavigatorRestoration {
             .iter()
             .flat_map(|snapshot| &snapshot.routes)
             .chain(&live.routes)
+            .chain(saved_pages.iter().flat_map(|page| &page.routes))
             .filter_map(|route| {
                 route
                     .scope_key
@@ -70,6 +83,7 @@ impl NavigatorRestoration {
         // Install a paused writer first, so rebuilding the live stack cannot
         // overwrite a previous binding or save intermediate startup routes.
         let previous = RefCell::new(None::<NavigatorSnapshot>);
+        let previous_pages = RefCell::new(saved_pages.clone());
         let active = Rc::new(Cell::new(false));
         let listener: Rc<RestorationListener> = Rc::new({
             let scope = scope.clone();
@@ -89,6 +103,36 @@ impl NavigatorRestoration {
                 {
                     scope.set_json(&counter_key, next.into());
                 }
+                let page_routes = navigator.page_restoration_groups();
+                let retired = {
+                    let mut previous_pages = previous_pages.borrow_mut();
+                    if *previous_pages == page_routes {
+                        None
+                    } else {
+                        Some(std::mem::replace(&mut *previous_pages, page_routes.clone()))
+                    }
+                };
+                if let Some(retired) = retired {
+                    let remaining: HashSet<_> = page_routes.iter().map(|page| &page.page).collect();
+                    let pages_scope = scope
+                        .child(RestorationKey::new("pages").expect("valid page scope prefix"));
+                    for old in retired {
+                        if !remaining.contains(&old.page) {
+                            let id =
+                                RestorationKey::new(old.page.as_str()).expect("valid page scope");
+                            pages_scope.child(id).clear();
+                        }
+                    }
+                    if page_routes.is_empty() {
+                        scope.remove(&pages_key);
+                    } else {
+                        scope.set_json(
+                            &pages_key,
+                            serde_json::to_value(page_routes)
+                                .expect("page routes contain JSON data"),
+                        );
+                    }
+                }
                 let snapshot = navigator.restoration_snapshot();
                 {
                     let mut previous = previous.borrow_mut();
@@ -104,15 +148,20 @@ impl NavigatorRestoration {
         });
 
         navigator.set_restoration_listener(&listener, scope.clone());
-        let report = saved
-            .as_ref()
-            .map_or_else(NavigationRestoreReport::default, |saved| {
-                registry.restore_navigator(navigator, saved)
-            });
+        let report = if navigator.has_declarative_pages() {
+            registry.restore_attached_page_routes(navigator, saved.as_ref(), &saved_pages)
+        } else {
+            saved
+                .as_ref()
+                .map_or_else(NavigationRestoreReport::default, |saved| {
+                    registry.restore_navigator(navigator, saved)
+                })
+        };
         scope.note_restoration_outcome(
             report.restored_routes as u64,
             report.invalid_routes as u64
-                + u64::from(malformed || (report.unsupported_format && report.invalid_routes == 0)),
+                + u64::from(malformed || (report.unsupported_format && report.invalid_routes == 0))
+                + u64::from(malformed_pages),
         );
         active.set(true);
         listener(navigator);

@@ -1423,6 +1423,10 @@ impl RestorationBackend for RestorationManager {
         let _ = self.take(path);
     }
 
+    fn remove_scope(&self, path: &[RestorationKey]) -> usize {
+        RestorationManager::remove_scope(self, path)
+    }
+
     fn take_value(&self, path: &[RestorationKey]) -> Option<Value> {
         self.take(path)
     }

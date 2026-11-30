@@ -42,6 +42,7 @@ use super::{
 use crate::pop_error::{RouteResultType, diagnose_type_mismatch};
 use crate::presentation::PagePopPolicy;
 use crate::route_observer::{ModalAspect, ModalAspectValues, ModalAspects};
+use crate::route_data::{PageRestorationGroup, RebuiltRestorableRoute};
 use crate::transition_delegate::{PageTransition, PageTransitionDecisions, TransitionDelegate};
 
 mod observations;
@@ -696,6 +697,7 @@ impl RouteEntry {
                 name: route.name.clone(),
                 child: route.child.clone(),
                 key: self.key.clone(),
+                restoration_id: route.page_restoration_key.clone(),
                 presentation: route.presentation.clone(),
                 transition: route.transition.clone(),
                 request_focus: route.request_focus,
@@ -1671,6 +1673,7 @@ impl Navigator {
                         barrier_builder: None,
                         page_pop_policy: Default::default(),
                         restoration_id: None,
+                        page_restoration_key: None,
                     },
                     restorable: None,
                     key: None,
@@ -1757,9 +1760,14 @@ impl Navigator {
             return None;
         }
         Some(root.and_then(|root| {
-            let route_key = RestorationKey::new(status?.get()?.as_str()).ok()?;
-            let routes_key = RestorationKey::new("routes").expect("valid route scope prefix");
-            Some(root.child(routes_key).child(route_key))
+            let eligible = status?.get()?;
+            let (namespace, id) = match &route.page_restoration_key {
+                Some(page) => ("pages", page.as_str()),
+                None => ("routes", eligible.as_str()),
+            };
+            let key = RestorationKey::new(id).ok()?;
+            let namespace = RestorationKey::new(namespace).expect("valid route scope prefix");
+            Some(root.child(namespace).child(key))
         }))
     }
 
@@ -1813,9 +1821,19 @@ impl Navigator {
             let mut active = Vec::new();
             let mut notifications = Vec::new();
             if state.restoration_listener.as_ref().is_some_and(|listener| listener.strong_count() != 0) {
+                let mut eligible = true;
                 for entry in &state.routes {
-                    let Some(recipe) = &entry.restorable else { break };
-                    if let Some((key, id)) = recipe.scope_key.clone().zip(entry.route.restoration_id.as_ref()) {
+                    let key = if entry.page_based {
+                        let key = entry.route.page_restoration_key.as_ref().map(|key| {
+                            RouteScopeKey::new(format!("p+{}", key.as_str())).expect("valid page scope")
+                        });
+                        eligible = key.is_some();
+                        key
+                    } else {
+                        eligible &= entry.restorable.is_some();
+                        eligible.then(|| entry.restorable.as_ref()?.scope_key.clone()).flatten()
+                    };
+                    if let Some((key, id)) = key.zip(entry.route.restoration_id.as_ref()) {
                         notifications.extend(id.set_without_notifying(Some(key)));
                         active.push((entry.route.id, id.clone()));
                     }
@@ -1835,9 +1853,91 @@ impl Navigator {
         }
     }
 
+    pub(crate) fn page_restoration_groups(&self) -> Vec<PageRestorationGroup> {
+        let state = self.state.borrow();
+        let mut groups = Vec::<PageRestorationGroup>::new();
+        let mut collect = false;
+        for entry in &state.routes {
+            if entry.page_based {
+                collect = false;
+                if let Some(page) = entry.route.page_restoration_key.clone() {
+                    groups.push(PageRestorationGroup { page, routes: Vec::new() });
+                    collect = true;
+                }
+            } else if collect {
+                if let Some(recipe) = &entry.restorable {
+                    groups.last_mut().expect("eligible page").routes.push(recipe.clone());
+                } else {
+                    collect = false;
+                }
+            }
+        }
+        groups
+    }
+
+    pub(crate) fn has_declarative_pages(&self) -> bool {
+        self.state.borrow().routes.iter().any(|entry| entry.page_based)
+    }
+
+    pub(crate) fn restore_page_attachments(
+        &self,
+        leading: Vec<RebuiltRestorableRoute>,
+        mut groups: HashMap<RouteScopeKey, Vec<RebuiltRestorableRoute>>,
+    ) -> usize {
+        let (previous, current, retired, restored) = {
+            let mut state = self.state.borrow_mut();
+            let existing_pages = state.routes.iter().filter(|entry| entry.page_based);
+            let any = !leading.is_empty() || existing_pages
+                .filter_map(|entry| entry.route.page_restoration_key.as_ref())
+                .any(|key| groups.get(key).is_some_and(|recipes| !recipes.is_empty()));
+            if !any { return 0; }
+
+            let previous = state.routes.last().map(|entry| entry.route.clone());
+            let before = std::mem::take(&mut state.routes);
+            let mut next = Vec::with_capacity(before.len() + leading.len());
+            let mut retired = Vec::new();
+            let append = |state: &mut NavigatorState, routes: Vec<RebuiltRestorableRoute>, next: &mut Vec<RouteEntry>| {
+                let count = routes.len();
+                next.extend(routes.into_iter().map(|(mut route, recipe, key)| {
+                    route.assign_identity(next_route_id(state));
+                    route.restoration_id = Some(RouteRestorationId::default());
+                    RouteEntry { route, restorable: Some(recipe), key, page_based: false, lifetime: RouteLifetime::new() }
+                }));
+                count
+            };
+            let mut restored = append(&mut state, leading, &mut next);
+            for previous in before {
+                if previous.page_based {
+                    let children = previous.route.page_restoration_key.as_ref().and_then(|key| groups.remove(key));
+                    next.push(previous);
+                    if let Some(children) = children {
+                        restored += append(&mut state, children, &mut next);
+                    }
+                } else {
+                    retired.push(previous);
+                }
+            }
+            state.routes = next;
+            state.revision = state.revision.checked_add(1).expect("revision exhausted");
+            let current = state.routes.last().map(|entry| entry.route.clone());
+            (previous, current, retired, restored)
+        };
+        let mut effects = CommitEffects::default();
+        effects.lifetimes.extend(retired.iter().map(|entry| RouteRetirement::from(entry.lifetime.clone())));
+        drop(retired);
+        effects.events.extend(Self::active_transition(previous, current));
+        self.dispatch_effects(effects);
+        restored
+    }
+
     pub(crate) fn route_for_restoration_id(&self, scope_key: &RouteScopeKey) -> Option<RouteId> {
-        self.state.borrow().active_restoration_ids.iter().find_map(|(id, scope)| {
-            (scope.get().as_ref() == Some(scope_key)).then_some(*id)
+        let state = self.state.borrow();
+        state.active_restoration_ids.iter().find_map(|(id, scope)| {
+            if scope.get().as_ref() != Some(scope_key) {
+                return None;
+            }
+            let index = route_index(&state, *id)?;
+            (!state.routes[index].page_based).then_some(*id)
         })
     }
 
@@ -2023,6 +2123,10 @@ impl Navigator {
                     entry.page_based = true;
                     entry.route.name = page.name.clone();
                     entry.route.settings.rename(page.name.clone());
+                    entry.route.page_restoration_key = page.restoration_id;
+                    if entry.route.page_restoration_key.is_some() {
+                        entry.route.restoration_id.get_or_insert_with(RouteRestorationId::default);
+                    }
                     entry.route.request_focus = page.request_focus;
                     entry.route.general_dialog = false;
                     // Delay drops of custom closures until the navigator's
@@ -2043,6 +2147,7 @@ impl Navigator {
                 } else {
                     added.push(true);
                     let id = next_route_id(&mut state);
+                    let restoration_id = page.restoration_id.as_ref().map(|_| RouteRestorationId::default());
                     next.push(RouteEntry {
                         route: Route {
                             id,
@@ -2061,7 +2166,8 @@ impl Navigator {
                             barrier_curve: None,
                             barrier_builder: None,
                             page_pop_policy: page.pop_policy,
-                            restoration_id: None,
+                            restoration_id,
+                            page_restoration_key: page.restoration_id,
                         },
                         restorable: None,
                         key: page.key,

@@ -6667,3 +6667,6 @@ packages/flutter/test/widgets/navigator_restoration_test.dart	683	RestorableRout
 packages/flutter/test/widgets/navigator_restoration_test.dart	723	RestorableRouteFuture in unrestorable context	paired-match	upstream-navigator-restoration.md
 packages/flutter/test/widgets/navigator_restoration_test.dart	754	Illegal arguments throw	partial-match	upstream-navigator-restoration.md
 packages/flutter/test/widgets/navigator_restoration_test.dart	894	Moving scopes	paired-match	upstream-navigator-restoration.md
+packages/flutter/test/widgets/navigator_restoration_test.dart	938	Restoring pages	paired-match	upstream-navigator-restoration.md
+packages/flutter/test/widgets/navigator_restoration_test.dart	980	Unrestorable pages	paired-match	upstream-navigator-restoration.md
+packages/flutter/test/widgets/navigator_restoration_test.dart	1036	removed page is not restored	paired-match	upstream-navigator-restoration.md

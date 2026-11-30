@@ -16,7 +16,7 @@ use incular_widgets::{
 };
 use typed_builder::TypedBuilder;
 
-use super::{PageKey, RouteBarrierBuilder, RouteId, RouteRestorationId, RouteSettings};
+use super::{PageKey, RouteBarrierBuilder, RouteId, RouteRestorationId, RouteScopeKey, RouteSettings};
 use crate::{pop_error::RouteResultType, route_secondary::RouteSecondary};
 
 type PageResultCallback = Rc<dyn Fn(bool, Option<&dyn Any>)>;
@@ -69,6 +69,9 @@ pub struct Page {
     pub child: Widget,
     #[builder(default, setter(strip_option))]
     pub key: Option<PageKey>,
+    /// Identifies this page's bucket and the restorable routes anchored to it.
+    #[builder(default, setter(strip_option))]
+    pub restoration_id: Option<RouteScopeKey>,
     /// How the route presents: pages, popups, and modals are all
     /// expressible here, so transparent and veiled routes need no
     /// imperative construction.
@@ -205,6 +208,7 @@ impl Page {
             name: name.into(),
             child: child.into(),
             key: None,
+            restoration_id: None,
             presentation: RoutePresentation::default(),
             transition: RouteTransition::None,
             request_focus: None,
@@ -247,6 +251,14 @@ impl Page {
     #[must_use]
     pub fn key(mut self, key: PageKey) -> Self {
         self.key = Some(key);
+        self
+    }
+
+    /// Allows the declarative page and its attached routes to restore
+    /// state. The ID must be stable and unique in this navigator.
+    #[must_use]
+    pub fn restoration_id(mut self, id: RouteScopeKey) -> Self {
+        self.restoration_id = Some(id);
         self
     }
 
@@ -325,6 +337,8 @@ pub struct Route {
     pub(crate) page_pop_policy: PagePopPolicy,
     #[builder(default, setter(skip))]
     pub(crate) restoration_id: Option<RouteRestorationId>,
+    #[builder(default, setter(skip))]
+    pub(crate) page_restoration_key: Option<RouteScopeKey>,
 }
 
 impl Route {
@@ -349,6 +363,7 @@ impl Route {
             barrier_builder: None,
             page_pop_policy: PagePopPolicy::default(),
             restoration_id: None,
+            page_restoration_key: None,
         }
     }
     pub(crate) fn assign_identity(&mut self, id: RouteId) {

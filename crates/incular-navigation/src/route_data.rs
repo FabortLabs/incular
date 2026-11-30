@@ -268,6 +268,14 @@ fn is_json_null(value: &Value) -> bool {
     value.is_null()
 }
 
+pub(crate) type RebuiltRestorableRoute = (crate::Route, RestorableRoute, Option<PageKey>);
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct PageRestorationGroup {
+    pub(crate) page: RouteScopeKey,
+    pub(crate) routes: Vec<RestorableRoute>,
+}
+
 /// A versioned, serde-compatible navigator persistence payload.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NavigatorSnapshot {

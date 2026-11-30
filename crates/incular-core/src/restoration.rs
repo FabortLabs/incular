@@ -112,6 +112,12 @@ pub trait RestorationBackend {
     /// Removes a value at the fully-qualified path.
     fn remove_value(&self, path: &[RestorationKey]);
 
+    /// Removes stored descendant values under this fully-qualified scope.
+    /// Backends without subtree support may leave this unimplemented.
+    fn remove_scope(&self, _path: &[RestorationKey]) -> usize {
+        0
+    }
+
     /// Removes a value and returns the previous contents, if present.
     /// Backends with transactional storage can override this default.
     fn take_value(&self, path: &[RestorationKey]) -> Option<Value> {
@@ -237,6 +243,11 @@ impl RestorationScope {
     /// persistence policy determines when an asynchronous disk save occurs.
     pub fn set_json(&self, key: &RestorationKey, value: Value) {
         self.backend.write_value(&self.value_path(key), value);
+    }
+
+    /// Clears all stored values rooted in this scope and leaves siblings intact.
+    pub fn clear(&self) -> usize {
+        self.backend.remove_scope(&self.path)
     }
 
     /// Removes the JSON value stored under a stable value key.
