@@ -9,8 +9,8 @@ use std::{
 use incular_core::{ChangeNotifier, ChangeNotifierSubscription, Color};
 use incular_widgets::internal::{OpacityController, RouteHeroes, TranslationController};
 use incular_widgets::{
-    AnimationController, DoubleAnimation, FadeTransition, ProxyAnimation, SlideTransition,
-    TraversalEdgeBehavior, Widget, always_dismissed,
+    AnimationController, Curve, Curves, DoubleAnimation, FadeTransition, ProxyAnimation,
+    SlideTransition, TraversalEdgeBehavior, Widget, always_dismissed,
 };
 use typed_builder::TypedBuilder;
 
@@ -247,6 +247,8 @@ pub struct Route {
     pub(crate) announcements: Option<crate::navigator::RouteAnnouncementCallback>,
     #[builder(default, setter(skip))]
     pub(crate) general_dialog: bool,
+    #[builder(default, setter(skip))]
+    pub(crate) barrier_curve: Option<Rc<Curve>>,
 }
 
 impl Route {
@@ -265,6 +267,7 @@ impl Route {
             heroes: RouteHeroes::new(),
             announcements: None,
             general_dialog: false,
+            barrier_curve: None,
         }
     }
     /// Observes changes to this route's predecessor or successor and a
@@ -310,6 +313,20 @@ impl Route {
     pub fn requests_focus(&self) -> bool {
         self.request_focus
             .unwrap_or(self.general_dialog || matches!(self.presentation, RoutePresentation::Page { .. }))
+    }
+
+    /// Sets the curve for the animated barrier of a popup or modal route.
+    /// Changes the barrier's fade, not the dialog content's animation.
+    #[must_use]
+    pub fn barrier_curve(mut self, curve: Curve) -> Self {
+        self.barrier_curve = Some(Rc::new(curve));
+        self
+    }
+
+    /// Flutter's `ModalRoute.barrierCurve` defaults to ease.
+    #[must_use]
+    pub fn modal_barrier_curve(&self) -> Curve {
+        self.barrier_curve.as_deref().cloned().unwrap_or(Curves::EASE)
     }
 
     #[must_use]

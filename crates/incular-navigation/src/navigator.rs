@@ -1092,6 +1092,7 @@ impl Navigator {
                         heroes: RouteHeroes::new(),
                         announcements: None,
                         general_dialog: false,
+                        barrier_curve: None,
                     },
                     restorable: Some(route),
                     key: None,
@@ -1137,6 +1138,7 @@ impl Navigator {
                         heroes: RouteHeroes::new(),
                         announcements: None,
                         general_dialog: false,
+                        barrier_curve: None,
                     },
                     restorable: None,
                     key: None,
@@ -1308,7 +1310,7 @@ impl Navigator {
             // non-top children. Transitions and presentations retire the
             // same way: overlay entries own widgets with the same hazard.
             let mut retired_children: Vec<Widget> = Vec::new();
-            let mut retired_owned: Vec<(RouteTransition, RoutePresentation)> = Vec::new();
+            let mut retired_owned = Vec::new();
             for (page_index, page) in pages.into_iter().enumerate() {
                 let claimed = match &page.key {
                     Some(key) => by_key.get(key).copied(),
@@ -1326,6 +1328,9 @@ impl Navigator {
                     entry.route.settings.rename(page.name.clone());
                     entry.route.request_focus = page.request_focus;
                     entry.route.general_dialog = false;
+                    // Moving the old curve out delays drops of custom closures
+                    // until the navigator's exclusive borrow ends.
+                    let old_curve = entry.route.barrier_curve.take();
                     entry.route.directional_traversal_edge_behavior =
                         page.directional_traversal_edge_behavior;
                     retired_children.push(std::mem::replace(&mut entry.route.child, page.child));
@@ -1333,7 +1338,7 @@ impl Navigator {
                         std::mem::replace(&mut entry.route.transition, page.transition);
                     let old_presentation =
                         std::mem::replace(&mut entry.route.presentation, page.presentation);
-                    retired_owned.push((old_transition, old_presentation));
+                    retired_owned.push((old_transition, old_presentation, old_curve));
                     next.push(entry);
                     added.push(false);
                 } else {
@@ -1352,6 +1357,7 @@ impl Navigator {
                             heroes: RouteHeroes::new(),
                             announcements: None,
                             general_dialog: false,
+                            barrier_curve: None,
                         },
                         restorable: None,
                         key: page.key,

@@ -47,18 +47,18 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use incular_animation::AnimationController;
+use incular_animation::{Animation, AnimationController, TweenValue};
 use incular_config::Constraints;
 use incular_core::IdGenerator;
 use incular_navigation::{
-    ModalBarrier, ModalRoute, Navigator, PageEntering, Route, RouteId, RoutePresentation,
+    ModalBarrier, ModalRoute, Navigator, PageEntering, PopResult, Route, RouteId, RoutePresentation,
     RouteTransition,
 };
 use incular_rendering::DisplayList;
 use incular_widgets::{
-    DoubleAnimation, ExcludeFocus, ExcludeFocusTraversal, FocusScope, FocusScopeNode, GlobalKey,
-    IgnorePointer, LayoutBuilder, ModalBarrier as ModalBarrierWidget, SizedBox, Stack, Visibility,
-    Widget, always_dismissed,
+    AnimatedModalBarrier, DoubleAnimation, ExcludeFocus, ExcludeFocusTraversal, FocusScope,
+    FocusScopeNode, GlobalKey, IgnorePointer, LayoutBuilder, ModalBarrier as ModalBarrierWidget,
+    SizedBox, Stack, Visibility, Widget, always_dismissed,
     internal::{
         ElementId, Key, ModalBarrierDismissScope, TapRegionRouteCurrent, TreeError, WidgetTree,
     },
@@ -1084,7 +1084,7 @@ impl RouteOutlet {
             .iter()
             .filter(|leaving| leaving.placement == ExitPlacement::Bottom)
         {
-            children.push(self.exiting_widget(&leaving.route));
+            self.append_exiting_widgets(&mut children, &leaving.route);
         }
         for (route, visible) in routes.iter().zip(visible) {
             // Unhosted overlay entries never mount here: `present_frame`
@@ -1107,7 +1107,7 @@ impl RouteOutlet {
                 // not an active veil — the veil would dim and intercept input
                 // for content the user can no longer see.
                 if visible && let Some(barrier) = barrier {
-                    children.push(self.veil_widget(route.id, &barrier));
+                    children.push(self.route_veil_widget(route, &barrier, false));
                 }
                 if entering_before_dependents && attempt.active == Some(route.id) {
                     navigation_prebuild_slot = Some(children.len());
@@ -1126,7 +1126,7 @@ impl RouteOutlet {
                 .iter()
                 .filter(|leaving| leaving.placement == ExitPlacement::Above(route.id))
             {
-                children.push(self.exiting_widget(&leaving.route));
+                self.append_exiting_widgets(&mut children, &leaving.route);
             }
         }
         // Popped routes animate out on top.
@@ -1134,7 +1134,7 @@ impl RouteOutlet {
             .iter()
             .filter(|leaving| leaving.placement == ExitPlacement::Top)
         {
-            children.push(self.exiting_widget(&leaving.route));
+            self.append_exiting_widgets(&mut children, &leaving.route);
         }
         // The outlet root carries the mount tag so `attach` locates it;
         // route tags live on the per-route wrappers inside. A stable scope
@@ -1282,7 +1282,7 @@ impl RouteOutlet {
         let mut layers = Vec::with_capacity(entries.len() * 2);
         for entry in entries {
             if let Some(barrier) = &entry.barrier {
-                layers.push(self.veil_widget(route.id, barrier));
+                layers.push(self.veil_widget(route.id, barrier, None, false));
             }
             layers.push(entry.child.clone());
         }
@@ -1293,10 +1293,16 @@ impl RouteOutlet {
         )
     }
 
-    /// A popped or replaced route still animating: its content under its
-    /// old tag, so it keeps its state, without input or focus.
-    fn exiting_widget(&self, route: &Route) -> Widget {
-        self.content_widget(route, true, false, false, true)
+    /// Retains a popped or replaced route's paint and content until its
+    /// animation ends. Its barrier stays below its old content, and
+    /// neither layer takes input or focus from the new current route.
+    fn append_exiting_widgets(&self, children: &mut Vec<Widget>, route: &Route) {
+        if matches!(route.transition, RouteTransition::Animated(_))
+            && let Some(barrier) = route.presentation.barrier()
+        {
+            children.push(self.route_veil_widget(route, barrier, true));
+        }
+        children.push(self.content_widget(route, true, false, false, true));
     }
 
     /// Flutter's route animation lifecycle, once per frame before
@@ -1460,38 +1466,77 @@ impl RouteOutlet {
     /// route's own content stays visible; it is sized to the outlet area
     /// because an unsized barrier container collapses and lets taps fall
     /// through to the supposedly blocked content.
-    fn veil_widget(&self, route: RouteId, barrier: &ModalBarrier) -> Widget {
+    fn route_veil_widget(&self, route: &Route, barrier: &ModalBarrier, exiting: bool) -> Widget {
+        let (animation, ignoring) = match &route.transition {
+            RouteTransition::Animated(route_animation) => {
+                let controller = route_animation.animation();
+                let ignoring = exiting || !controller.is_forward_or_completed();
+                let animation = (barrier.color.alpha != 0).then(|| {
+                    let mut transparent = barrier.color;
+                    transparent.alpha = 0;
+                    Animation::new(
+                        controller,
+                        TweenValue::curved(transparent, barrier.color, route.modal_barrier_curve()),
+                    )
+                });
+                (animation, ignoring)
+            }
+            _ => (None, exiting),
+        };
+        self.veil_widget(route.id, barrier, animation, ignoring)
+    }
+
+    fn veil_widget(
+        &self,
+        route: RouteId,
+        barrier: &ModalBarrier,
+        animation: Option<Animation<incular_core::Color>>,
+        ignoring: bool,
+    ) -> Widget {
         let navigator = self.navigator.clone();
         let barrier = barrier.clone();
-        Widget::from(LayoutBuilder::new(move |_, constraints| {
+        let widget = Widget::from(LayoutBuilder::new(move |_, constraints| {
             // Bounded hosts (windows, dialogs) size the veil to the outlet
             // area; unbounded heights fall back to the raw veil, which still
             // blocks its own content but cannot cover an unknown area.
             let size = constraints.biggest();
             let navigator = navigator.clone();
-            let mut veil = ModalBarrierWidget::new()
-                .color(barrier.color)
-                .dismissible(barrier.dismissible);
-            if let Some(label) = barrier.label.clone() {
-                veil = veil.semantics_label(label);
-            }
-            let veiled: Widget = veil
-                .on_dismiss(move || {
-                    if navigator
-                        .current()
-                        .is_some_and(|current| current.id == route)
-                    {
-                        navigator.pop();
-                    }
-                })
-                .into();
+            let dismiss = move || {
+                navigator.current().is_some_and(|current| current.id == route)
+                    && !matches!(navigator.maybe_pop(), PopResult::Empty)
+            };
+            let veiled: Widget = if let Some(animation) = &animation {
+                let mut veil = AnimatedModalBarrier::with_color(animation.clone())
+                    .dismissible(barrier.dismissible)
+                    .dismissal_handler(dismiss);
+                if let Some(label) = &barrier.label {
+                    veil = veil.semantics_label(label.clone());
+                }
+                veil.into()
+            } else {
+                let mut veil = ModalBarrierWidget::new()
+                    .color((barrier.color.alpha != 0).then_some(barrier.color))
+                    .dismissible(barrier.dismissible)
+                    .dismissal_handler(dismiss);
+                if let Some(label) = &barrier.label {
+                    veil = veil.semantics_label(label.clone());
+                }
+                veil.into()
+            };
             if size.width.is_finite() && size.height.is_finite() {
                 SizedBox::from_dimensions(Some(size.width), Some(size.height), Some(veiled)).into()
             } else {
                 veiled
             }
         }))
-        .block_semantics()
+        .block_semantics();
+        // The reverse veil keeps painting above the previous page, but it
+        // no longer takes pointer input or dismisses a different route.
+        if ignoring {
+            IgnorePointer::new(widget).into()
+        } else {
+            widget
+        }
     }
 
     /// Returns the route task scope for spawning route-bound work, if the

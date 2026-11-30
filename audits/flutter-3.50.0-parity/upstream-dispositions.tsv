@@ -6185,3 +6185,9 @@ packages/flutter/test/widgets/routes_test.dart	1127	showGeneralDialog uses neste
 packages/flutter/test/widgets/routes_test.dart	1169	showGeneralDialog default argument values	paired-match	upstream-general-dialog-escape.md#public-helper-defaults-and-navigator-selection
 packages/flutter/test/widgets/routes_test.dart	2580	can be dismissed with escape keyboard shortcut	paired-match	upstream-general-dialog-escape.md#public-helper-defaults-and-navigator-selection
 packages/flutter/test/widgets/routes_test.dart	2602	can not be dismissed with escape keyboard shortcut if barrier not dismissible	paired-match	upstream-general-dialog-escape.md#public-helper-defaults-and-navigator-selection
+packages/flutter/test/widgets/routes_test.dart	974	showGeneralDialog handles transparent barrier color	paired-match	upstream-general-dialog-escape.md#mounted-barrier-fade-and-dismissal
+packages/flutter/test/widgets/routes_test.dart	1010	showGeneralDialog adds non-dismissible barrier when barrierDismissible is false	paired-match	upstream-general-dialog-escape.md#mounted-barrier-fade-and-dismissal
+packages/flutter/test/widgets/routes_test.dart	1049	showGeneralDialog uses null as a barrierLabel by default	paired-match	upstream-general-dialog-escape.md#mounted-barrier-fade-and-dismissal
+packages/flutter/test/widgets/routes_test.dart	1661	default barrierCurve	paired-match	upstream-general-dialog-escape.md#mounted-barrier-fade-and-dismissal
+packages/flutter/test/widgets/routes_test.dart	1723	custom barrierCurve	paired-match	upstream-general-dialog-escape.md#mounted-barrier-fade-and-dismissal
+packages/flutter/test/widgets/routes_test.dart	1786	white barrierColor	paired-match	upstream-general-dialog-escape.md#mounted-barrier-fade-and-dismissal

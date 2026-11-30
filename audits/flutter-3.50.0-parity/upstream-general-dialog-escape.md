@@ -37,3 +37,24 @@ invalid labels and inherited/overridden route focus policy.
 This closes only those original scenarios. Animated barrier color and
 barrier behavior during exit, custom barrier builders, and positioning
 within display features are separate checks.
+
+## Mounted barrier fade and dismissal
+
+Pinned original `routes_test.dart:974,1010,1049,1661,1723,1786`
+all passed. Native mounted popup barriers previously painted fully
+opaque on their initial frame and vanished immediately on pop. They now
+sample the route's controller in both directions, using `Curves.ease`
+by default and an independent configurable curve. While reversing, a
+veil keeps painting below its former dialog content but cannot receive
+pointer events. A fully transparent barrier intercepts input without
+painting a fill. Barrier taps use the current route's `maybe_pop` so
+they cannot bypass mounted PopScope or pop a different route.
+
+Native tests checked real outlet paint commands at 0%, 25%, 50%,
+75%, and completion, with packed alpha within one byte of the Flutter
+expectation and preserved white RGB. They also drove transparent and
+locked barriers with real pointer down/up events, verified the default
+barrier has no label/dismiss action and disappears on explicit pop,
+and checked a mounted PopScope veto. All 13 focused cases and 36
+nearby controls passed. These cases verify sampled paint commands, not
+GPU blend rounding, native accessibility order, or predictive back.

@@ -5,12 +5,17 @@ use std::{
 };
 
 use incular_config::Constraints;
-use incular_core::{Code, KeyboardEvent, KeyboardKey, NamedKey, Size, time::Instant};
-use incular_navigation::{
-    GeneralDialog, GeneralDialogError, NavigationEvent, Navigator, Route, RouteId,
+use incular_core::{
+    Code, Color, InputEvent, KeyboardEvent, KeyboardKey, NamedKey, Offset, PointerPhase, Size,
+    time::Instant,
 };
+use incular_navigation::{
+    GeneralDialog, GeneralDialogError, ModalBarrier, NavigationEvent, Navigator, PageRouteBuilder,
+    Route, RouteId, RoutePresentation,
+};
+use incular_rendering::{Brush, DisplayList, PaintCommand};
 use incular_runtime::{RouteOutlet, Runtime};
-use incular_widgets::{SizedBox, Stack, Widget};
+use incular_widgets::{Curves, PopScope, SizedBox, Stack, Widget};
 
 struct Fixture {
     navigator: Navigator,
@@ -69,14 +74,28 @@ impl Fixture {
         this
     }
 
-    fn draw(&mut self, ms: u64) {
+    fn draw(&mut self, ms: u64) -> DisplayList {
         RouteOutlet::present_frame_at(
             &self.outlet,
             &mut self.runtime,
             self.constraints,
             self.start + Duration::from_millis(ms),
         )
-        .unwrap();
+        .unwrap()
+        .0
+    }
+
+    fn tap_barrier(&mut self, ms: u64) {
+        for (phase, delay) in [(PointerPhase::Down, 0), (PointerPhase::Up, 1)] {
+            let _ = self.runtime.handle_input_at(
+                InputEvent::PointerWithId {
+                    phase,
+                    position: Offset::new(3., 3.),
+                    pointer: 7,
+                },
+                self.start + Duration::from_millis(ms + delay),
+            );
+        }
     }
 
     fn show(&self, dialog: GeneralDialog) -> Result<RouteId, GeneralDialogError> {
@@ -251,4 +270,180 @@ fn the_dialog_inherits_the_selected_navigators_focus_policy_unless_overridden() 
         let route = fixture.navigator.current().unwrap();
         assert_eq!(fixture.navigator.route_requests_focus(&route), expected);
     }
+}
+
+fn veil_alpha(list: &DisplayList, base: Color) -> u8 {
+    let expected_size = Size::new(320., 240.);
+    let color = list.commands().iter().find_map(|command| {
+        let (rect, color) = match command {
+            PaintCommand::Rect { rect, color } => (*rect, *color),
+            PaintCommand::RRect {
+                rrect,
+                brush: Brush::Solid(color),
+            } => (rrect.rect, *color),
+            _ => return None,
+        };
+        (rect.size == expected_size
+            && [color.red, color.green, color.blue] == [base.red, base.green, base.blue])
+        .then_some(color)
+    });
+    color.map_or(0, |color| color.alpha)
+}
+
+/// routes_test.dart:1661
+#[test]
+fn a_pushed_popup_barrier_samples_the_default_ease_curve_and_fades_on_pop() {
+    let mut fixture = Fixture::new(false);
+    fixture.navigator.push(popup_with_barrier(Color::BLACK));
+    for (time, expected) in [(2, 0u8), (27, 104), (52, 205), (77, 245), (103, 255)] {
+        let alpha = veil_alpha(&fixture.draw(time), Color::BLACK);
+        assert!(
+            alpha.abs_diff(expected) <= 1,
+            "forward {time}ms: {alpha}, expected {expected}"
+        );
+    }
+    fixture.navigator.pop().unwrap();
+    for (time, expected) in [(104, 255u8), (129, 245), (154, 205), (179, 104), (205, 0)] {
+        let alpha = veil_alpha(&fixture.draw(time), Color::BLACK);
+        assert!(
+            alpha.abs_diff(expected) <= 1,
+            "reverse {time}ms: {alpha}, expected {expected}"
+        );
+    }
+}
+
+/// routes_test.dart:974
+#[test]
+fn a_fully_transparent_barrier_still_catches_and_dismisses_on_a_real_tap() {
+    let mut fixture = Fixture::new(false);
+    let id = fixture
+        .show(
+            dialog()
+                .barrier_dismissible(true)
+                .barrier_label("Dismiss")
+                .barrier_color(Color::TRANSPARENT)
+                .transition_duration(Duration::ZERO),
+        )
+        .unwrap();
+    assert_eq!(veil_alpha(&fixture.draw(2), Color::BLACK), 0);
+    assert_eq!(fixture.navigator.current().unwrap().id, id);
+    assert!(
+        fixture
+            .runtime
+            .tree()
+            .element_with_key(&"dialog".into())
+            .is_some()
+    );
+    fixture.tap_barrier(3);
+    fixture.draw(5);
+    assert_eq!(fixture.navigator.current().unwrap().id, fixture.home);
+    assert!(
+        fixture
+            .runtime
+            .tree()
+            .element_with_key(&"dialog".into())
+            .is_none()
+    );
+}
+
+/// routes_test.dart:1010 and :1049
+#[test]
+fn the_default_barrier_has_no_label_and_ignores_a_tap_without_popping() {
+    let mut fixture = Fixture::new(false);
+    let id = fixture
+        .show(dialog().transition_duration(Duration::ZERO))
+        .unwrap();
+    let list = fixture.draw(2);
+    assert_eq!(veil_alpha(&list, Color::BLACK), 128);
+    let route = fixture.navigator.current().unwrap();
+    let barrier = route.presentation.barrier().unwrap();
+    assert!(!barrier.dismissible);
+    assert_eq!(barrier.label, None);
+    assert!(!fixture.runtime.tree().semantics().iter().any(|(_, node)| {
+        node.actions
+            .contains(&incular_semantics::SemanticActionKind::Dismiss)
+    }));
+    fixture.tap_barrier(3);
+    fixture.draw(5);
+    assert_eq!(fixture.navigator.current().unwrap().id, id);
+    assert!(
+        fixture
+            .runtime
+            .tree()
+            .element_with_key(&"dialog".into())
+            .is_some()
+    );
+    fixture.navigator.pop().unwrap();
+    let list = fixture.draw(7);
+    assert_eq!(veil_alpha(&list, Color::BLACK), 0);
+    assert!(
+        fixture
+            .runtime
+            .tree()
+            .element_with_key(&"dialog".into())
+            .is_none()
+    );
+}
+
+fn popup_with_barrier(color: Color) -> Route {
+    PageRouteBuilder::new("/popup", SizedBox::square(80.))
+        .presentation(RoutePresentation::popup(Some(ModalBarrier {
+            color,
+            dismissible: true,
+            label: None,
+        })))
+        .transition_duration(Duration::from_millis(100))
+        .reverse_transition_duration(Duration::from_millis(100))
+        .build()
+}
+
+/// routes_test.dart:1723
+#[test]
+fn a_custom_linear_barrier_curve_is_not_eased() {
+    let mut fixture = Fixture::new(false);
+    fixture
+        .navigator
+        .push(popup_with_barrier(Color::BLACK).barrier_curve(Curves::LINEAR));
+    for (time, expected) in [(2, 0), (27, 64), (52, 128), (77, 191), (103, 255)] {
+        assert_eq!(veil_alpha(&fixture.draw(time), Color::BLACK), expected);
+    }
+}
+
+/// routes_test.dart:1786
+#[test]
+fn a_white_barrier_changes_alpha_without_changing_rgb() {
+    let mut fixture = Fixture::new(false);
+    fixture.navigator.push(popup_with_barrier(Color::WHITE));
+    for (time, expected) in [(2, 0u8), (27, 104), (52, 205), (77, 245), (103, 255)] {
+        let alpha = veil_alpha(&fixture.draw(time), Color::WHITE);
+        assert!(
+            alpha.abs_diff(expected) <= 1,
+            "{time}ms: {alpha}, expected {expected}"
+        );
+    }
+}
+
+#[test]
+fn barrier_taps_respect_the_same_mounted_pop_scope_as_the_keyboard() {
+    let mut fixture = Fixture::new(false);
+    let called = Rc::new(RefCell::new(Vec::new()));
+    let child = PopScope::new(SizedBox::square(80.))
+        .can_pop(false)
+        .on_pop_invoked({
+            let called = called.clone();
+            move |did_pop| called.borrow_mut().push(did_pop)
+        });
+    let id = fixture
+        .show(
+            GeneralDialog::new(child)
+                .barrier_dismissible(true)
+                .barrier_label("Dismiss")
+                .transition_duration(Duration::ZERO),
+        )
+        .unwrap();
+    fixture.draw(2);
+    fixture.tap_barrier(3);
+    fixture.draw(5);
+    assert_eq!(called.borrow().as_slice(), [false]);
+    assert_eq!(fixture.navigator.current().unwrap().id, id);
 }
