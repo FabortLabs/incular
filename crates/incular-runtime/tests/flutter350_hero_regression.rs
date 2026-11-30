@@ -517,3 +517,26 @@ fn duplicate_enabled_tags_are_reported_during_flight_collection() {
         assert!(error.to_string_deep().contains("├# Here is the subtree for one of the offending heroes: Hero"));
     }
 }
+
+/// heroes_test.dart:782, :3483, and :3497 exercise these five mounted
+/// configurations at each quarter. These numbers come from the pinned
+/// Flutter curve implementation, not Incular's Curve::apply.
+#[test]
+fn all_five_pinned_curves_drive_exact_push_explicit_pop_and_default_pop_sizes() {
+    use incular_widgets::Curve;
+
+    let cases: [(Curve, [f32; 3]); 5] = [
+        (Curve::Linear, [0.25, 0.5, 0.75]),
+        (Curve::Ease, [0.409494728, 0.801992255, 0.960549487]),
+        (Curve::LinearToEaseOut, [0.623721856, 0.919804198, 0.982636446]),
+        (Curve::EaseInOutCubicEmphasized, [0.771492726, 0.950837326, 0.991445313]),
+        (Curve::FastOutSlowIn, [0.236986041, 0.775580481, 0.959560275]),
+    ];
+
+    for (curve, samples) in cases {
+        let pinned = |time: f32| samples[(time * 4.) as usize - 1];
+        assert_curve_flight(false, true, curve.clone(), None, pinned);
+        assert_curve_flight(true, true, Curve::Linear, Some(curve.clone().flipped()), pinned);
+        assert_curve_flight(true, true, curve, None, pinned);
+    }
+}

@@ -6627,3 +6627,6 @@ packages/flutter/test/widgets/heroes_test.dart	1881	Hero createRectTween for Nav
 packages/flutter/test/widgets/heroes_test.dart	2483	Can push/pop on outer Navigator if nested Navigator contains Heroes	paired-match	upstream-hero-nested-selection.md
 packages/flutter/test/widgets/heroes_test.dart	2559	Can hero from route in root Navigator to route in nested Navigator	paired-match	upstream-hero-nested-selection.md
 packages/flutter/test/widgets/heroes_test.dart	2656	Can push/pop on outer Navigator if nested Navigators contains same Heroes	paired-match	upstream-hero-nested-selection.md
+packages/flutter/test/widgets/heroes_test.dart	782	'Heroes animation curve is customizable with curve=$curve'	paired-match	frame-hero-return-flight.md#full-curve-matrix
+packages/flutter/test/widgets/heroes_test.dart	3483	'popped hero curve is customizable with reverseCurve=$reverseCurve'	paired-match	frame-hero-return-flight.md#full-curve-matrix
+packages/flutter/test/widgets/heroes_test.dart	3497	'popped hero uses flipped curve=$curve when reverseCurve is not specified'	paired-match	frame-hero-return-flight.md#full-curve-matrix

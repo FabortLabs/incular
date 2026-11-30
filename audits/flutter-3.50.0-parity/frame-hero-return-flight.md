@@ -124,3 +124,26 @@ bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe hero_rect_tween_c
 cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_hero_rect_tween_coords -- --test-threads=1
 ```
+
+## Full curve matrix
+
+All fifteen expanded Flutter cases for the three registrations
+:782, :3483, and :3497 passed. Each registration expands through
+Linear, Ease, LinearToEaseOut, EaseInOutCubicEmphasized, and
+FastOutSlowIn. Native samples actual mounted and painted shuttle
+geometry at 25%, 50%, and 75% for each curve in three modes: forward
+push, explicitly configured reverse, and implied flipped reverse.
+The expected progress values come from pinned Flutter, not from
+an Incular method compared against itself. Width, height, and both
+center coordinates agree to 0.001 logical pixels.
+
+`hero_curve_quarter_samples_test.dart` prints the numeric reference
+and Flutter's exact dynamic names, including the trailing space
+in ThreePointCubic. Those names were used to run each five-case
+pinned group without running the whole file.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe hero_curve_quarter_samples_test.dart
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_hero_regression all_five_pinned_curves -- --test-threads=1
+```
