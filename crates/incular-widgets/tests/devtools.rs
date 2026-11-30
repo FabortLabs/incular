@@ -422,3 +422,23 @@ fn page_view_inspection_keeps_the_cache_extent_value_and_unit() {
         );
     }
 }
+
+#[test]
+fn inspector_displays_unique_keys_without_aliasing_equal_numeric_values() {
+    let key = incular_core::UniqueKey::new();
+    let make = || Widget::box_(Size::new(10., 10.), Color::WHITE);
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(
+            incular_widgets::Column::new([make().with_key(key), make().with_key(key.id())]).into(),
+        )
+        .unwrap();
+    let (nodes, _) = tree.devtools_snapshot(root, false);
+    let names: Vec<_> = nodes
+        .iter()
+        .filter_map(|node| node.key.as_deref())
+        .collect();
+    let unique = format!("{key:?}");
+    let numeric = format!("<{}>", key.id());
+    assert_eq!(names, [unique.as_str(), numeric.as_str()]);
+}

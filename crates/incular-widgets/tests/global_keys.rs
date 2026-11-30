@@ -222,3 +222,128 @@ fn local_keys_are_unchanged_by_the_global_registry() {
         "a local key does not move across parents"
     );
 }
+
+#[test]
+fn global_key_crosses_the_layout_builder_boundary_in_both_directions() {
+    use incular_config::TextDirection;
+    use incular_widgets::{Container, LayoutBuilder, SizedBox, Stack};
+    for initially_in_builder in [false, true] {
+        let key = GlobalKey::new();
+        let keyed = move || Widget::from(SizedBox::square(10.)).with_key(key);
+        let compose = |in_builder: bool| -> Widget {
+            let ordinary = if in_builder {
+                Widget::from(SizedBox::square(4.))
+            } else {
+                keyed()
+            };
+            let left = Widget::from(Container::new().child(ordinary)).with_key(1_u64);
+            let right = Widget::from(LayoutBuilder::new(move |_, _| {
+                if in_builder {
+                    keyed()
+                } else {
+                    SizedBox::square(4.).into()
+                }
+            }))
+            .with_key(2_u64);
+            Stack::new([left, right])
+                .text_direction(TextDirection::Ltr)
+                .into()
+        };
+
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(compose(initially_in_builder)).unwrap();
+        tree.layout(constraints()).unwrap();
+        let element = located(&tree, key).0;
+        let render = tree.render_id(element).expect("keyed render object");
+        let parents = [1, 2].map(|n| tree.element_with_key(&Key::Value(n)).unwrap());
+        let under = |tree: &WidgetTree, child, parent| {
+            let mut current = tree.parent(child);
+            while let Some(id) = current {
+                if id == parent {
+                    return true;
+                }
+                current = tree.parent(id);
+            }
+            false
+        };
+        let first = parents[usize::from(initially_in_builder)];
+        let second = parents[usize::from(!initially_in_builder)];
+        assert!(under(&tree, element, first));
+        tree.update(root, compose(!initially_in_builder)).unwrap();
+        tree.layout(constraints()).unwrap();
+
+        assert_eq!(located(&tree, key).0, element);
+        assert_eq!(tree.render_id(element), Some(render));
+        assert!(under(&tree, element, second));
+        assert!(!under(&tree, element, first));
+        assert_eq!(
+            tree.element_bounds(element).unwrap().size,
+            Size::new(10., 10.)
+        );
+    }
+}
+
+#[test]
+fn unique_keys_have_single_line_descriptions_and_never_share_identity() {
+    let first = incular_core::UniqueKey::new();
+    let next = incular_core::UniqueKey::new();
+    assert_eq!(format!("{first:?}").lines().count(), 1);
+    assert_ne!(first, next);
+    assert_ne!(Key::from(first), Key::Value(first.id()));
+    let make_root = move |key: incular_core::UniqueKey| {
+        column(vec![
+            Widget::box_(Size::new(10., 10.), Color::WHITE).with_key(key),
+        ])
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(make_root(first)).unwrap();
+    tree.layout(constraints()).unwrap();
+    let child = tree.children(root).unwrap()[0];
+    tree.update(root, make_root(first)).unwrap();
+    tree.layout(constraints()).unwrap();
+    assert_eq!(tree.children(root).unwrap(), [child]);
+    tree.update(root, make_root(next)).unwrap();
+    tree.layout(constraints()).unwrap();
+    assert_ne!(tree.children(root).unwrap(), [child]);
+}
+
+#[test]
+fn two_distinct_widget_types_cannot_mount_under_one_global_key() {
+    use incular_config::TextDirection;
+    use incular_widgets::{Container, Placeholder, SizedBox, Stack};
+    let key = GlobalKey::new();
+    let first = SizedBox::square(10.).into();
+    let other = Placeholder::new().into();
+    let parent = |slot, child: Widget| {
+        Widget::from(Container::new().child(child.with_key(key))).with_key(slot)
+    };
+    let stack =
+        Stack::new([parent(1_u64, first), parent(2_u64, other)]).text_direction(TextDirection::Ltr);
+    let mut tree = WidgetTree::new();
+    assert!(matches!(
+        tree.mount(stack.into()),
+        Err(TreeError::DuplicateGlobalKey { key: Key::Global(found) }) if found == key
+    ));
+    assert_eq!(tree.element_count(), 0);
+}
+
+#[test]
+fn separate_container_identity_does_not_hide_keyed_expanded_parent_data() {
+    use incular_config::TextDirection;
+    use incular_widgets::{Container, Expanded, Row, SizedBox};
+    let key = GlobalKey::new();
+    let expanded = Widget::from(Expanded::new(SizedBox::square(10.))).with_key(key);
+    let wrapped = Widget::from(Container::new().child(expanded)).with_key("container");
+    let leaf = Widget::from(SizedBox::square(10.)).with_key("inflexible");
+    let row = Row::new([wrapped, leaf]).text_direction(TextDirection::Ltr);
+    let mut tree = WidgetTree::new();
+    tree.mount(row.into()).unwrap();
+    tree.layout(Constraints::at_most(100., 100.)).unwrap();
+    let wrapper = tree.element_with_key(&"container".into()).unwrap();
+    let (expanded, parent) = located(&tree, key);
+    assert_eq!(parent, Some(wrapper));
+    assert_eq!(
+        tree.element_bounds(expanded).unwrap().size,
+        Size::new(90., 10.)
+    );
+}

@@ -33,6 +33,26 @@ impl WidgetTree {
             .kind()
         {
             RenderKind::Flexible { flex, fit } => (*flex, *fit),
+            RenderKind::LayoutBuilder => {
+                let Some(element) = self.element_for_render(id) else {
+                    return (0, FlexFit::Loose);
+                };
+                let mut widget = &self
+                    .element_live(element, "flex child element remains live")
+                    .widget;
+                while let WidgetKind::LayoutBuilder {
+                    constraint_dependent: false,
+                    static_child: Some(child),
+                    ..
+                } = widget.kind()
+                {
+                    widget = child;
+                }
+                match widget.kind() {
+                    WidgetKind::Flexible { flex, fit, .. } => (*flex, *fit),
+                    _ => (0, FlexFit::Loose),
+                }
+            }
             _ => (0, FlexFit::Loose),
         }
     }

@@ -6322,3 +6322,8 @@ packages/flutter/test/widgets/fade_in_image_test.dart	623	defaults to image labe
 packages/flutter/test/widgets/fade_in_image_test.dart	654	is empty without any specified semantics labels	paired-match	upstream-fade-in-image-transitions.md#semantics-and-paint-options
 packages/flutter/test/widgets/fade_in_image_test.dart	682	should be the image's BoxFit when not set	paired-match	upstream-fade-in-image-transitions.md#semantics-and-paint-options
 packages/flutter/test/widgets/fade_in_image_test.dart	697	should be the given value when set	paired-match	upstream-fade-in-image-transitions.md#semantics-and-paint-options
+packages/flutter/test/widgets/framework_test.dart	28	UniqueKey control test	paired-match	upstream-framework-widget-keys.md
+packages/flutter/test/widgets/framework_test.dart	72	GlobalKey correct case 1 - can move global key from container widget to layoutbuilder	paired-match	upstream-framework-widget-keys.md
+packages/flutter/test/widgets/framework_test.dart	111	GlobalKey correct case 2 - can move global key from layoutbuilder to container widget	paired-match	upstream-framework-widget-keys.md
+packages/flutter/test/widgets/framework_test.dart	374	GlobalKey duplication 1 - double appearance	partial-match	upstream-framework-widget-keys.md
+packages/flutter/test/widgets/framework_test.dart	1111	GlobalKey - detach and re-attach child to different parents	reference-ran-incular-open	upstream-framework-widget-keys.md

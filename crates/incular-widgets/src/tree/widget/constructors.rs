@@ -1321,6 +1321,24 @@ impl Widget {
         })
     }
 
+    /// Gives a composition widget its own key slot without changing layout.
+    pub(crate) fn with_separate_identity(child: Self) -> Self {
+        Self::from_kind(WidgetKind::LayoutBuilder {
+            preview_layout: Default::default(),
+            builder: Rc::new({
+                let child = child.clone();
+                move |_, _| child.clone()
+            }),
+            environment: None,
+            environment_boundary: false,
+            revision: None,
+            constraint_dependent: false,
+            retained: None,
+            static_child: Some(child),
+            direction_requirement: None,
+        })
+    }
+
     /// True when this widget is a lookup-only ancestor boundary, not a
     /// hard inherited environment reset.
     #[must_use]

@@ -955,6 +955,7 @@ fn element_is_internal(element: &crate::tree::Element) -> bool {
 fn key_display(key: &Key) -> String {
     match key {
         Key::Value(value) => format!("<{value}>"),
+        Key::Unique(key) => format!("{key:?}"),
         Key::GridCell(index) => format!("<grid cell {index}>"),
         Key::TableDecoration(index) => format!("<table decoration {index}>"),
         Key::SwitcherEntry(index) => format!("<switcher entry {index}>"),

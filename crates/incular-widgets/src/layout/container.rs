@@ -226,6 +226,7 @@ impl From<Container> for Widget {
 
 impl Container {
     fn build_widget(mut value: Self, direction: Option<incular_config::TextDirection>) -> Widget {
+        let original_child = value.child.clone();
         // Layout and child clipping need physical radii, but a full painter
         // keeps the original logical decoration as its cache identity.
         let logical_paint = if let Some(direction) = direction {
@@ -404,6 +405,13 @@ impl Container {
             };
         }
 
-        current
+        if original_child.is_some_and(|child| child.ptr_eq(&current)) {
+            // A no-op Container still owns its identity. Otherwise keying
+            // it would rename its child, and giving or removing a child key
+            // could replace the mounted Container.
+            Widget::with_separate_identity(current)
+        } else {
+            current
+        }
     }
 }
