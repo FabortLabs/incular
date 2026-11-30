@@ -121,3 +121,22 @@ obstruction to its siblings in the outer sequence.
 Four exact Flutter registrations and the native tests passed. The
 remaining failure in the separate sliver semantics target was the
 same pre-existing child attachment case noted above.
+
+## Pointer and reveal coordinates
+
+The 30px viewport and two 20px children report the same child
+index, local coordinates, and unchanged global coordinates on all
+12 touch taps, with both scroll directions before and after the
+10px jump. In reverse, x=0 at y=10 misses the 50px gesture region
+while y=69 hits it. The reversed 20px adapter's local origin maps
+to (0, 310) in both layout bounds and local-to-global coordinates.
+
+Default ensure-visible moves an offscreen 100px adapter to (0, 0).
+At 4,320px deep in three nested 60-row groups, a tap routed to the
+first 72px row in group two resolves that same row; explicitly
+requesting its reveal leaves the scroll offset unchanged. This
+pairs the exact Flutter regression, whose fixture uses tap and
+ensureVisible, not an actual text input.
+
+All five original Flutter widgets cases passed. All 22 native group
+tests passed on the published implementation without another fix.

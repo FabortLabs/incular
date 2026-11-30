@@ -863,3 +863,220 @@ fn show_on_screen_reserves_the_pinned_header_space_inside_a_group() {
     let _ = advance_frame(&mut tree, size, now, 32);
     assert_eq!(bounds(&tree, 0, 1).unwrap().origin, Offset::new(0., 50.));
 }
+
+#[test]
+fn grouped_ensure_visible_aligns_a_cached_target_to_the_leading_edge() {
+    use incular_widgets::{EnsureVisible, Scrollable, SizedBox};
+    let scroll = ScrollController::new();
+    let group = SliverMainAxisGroup::new([
+        Box::new(SliverToBoxAdapter::new(SizedBox::new().height(300.))) as Box<dyn Sliver>,
+        Box::new(SliverToBoxAdapter::new(
+            Widget::from(SizedBox::new().height(100.)).with_key(1_u64),
+        )),
+        Box::new(SliverToBoxAdapter::new(SizedBox::new().height(300.))),
+    ]);
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        CustomScrollView::new([Box::new(group) as Box<dyn Sliver>])
+            .controller(scroll.clone())
+            .into(),
+    )
+    .unwrap();
+    let size = Size::new(300., 300.);
+    let now = incular_core::time::Instant::now();
+    let _ = advance_frame(&mut tree, size, now, 0);
+    let target = tree.element_with_key(&Key::Value(1)).unwrap();
+    assert_eq!(
+        Scrollable::ensure_visible(&tree, target, EnsureVisible::new()),
+        1
+    );
+    let _ = advance_frame(&mut tree, size, now, 16);
+    assert_eq!(scroll.offset(), 300.);
+    assert_eq!(bounds(&tree, 0, 1).unwrap().origin, Offset::ZERO);
+}
+
+#[test]
+fn reversed_group_maps_its_child_origin_to_global_coordinates() {
+    let group =
+        SliverMainAxisGroup::new([70., 20., 700.].into_iter().enumerate().map(|(i, height)| {
+            Box::new(SliverToBoxAdapter::new(
+                Widget::box_(Size::new(300., height), Color::BLACK).with_key(i as u64),
+            )) as Box<dyn Sliver>
+        }));
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        CustomScrollView::new([Box::new(group) as Box<dyn Sliver>])
+            .reverse(true)
+            .into(),
+    )
+    .unwrap();
+    let _ = advance_frame(
+        &mut tree,
+        Size::new(300., 400.),
+        incular_core::time::Instant::now(),
+        0,
+    );
+    let target = tree.element_with_key(&Key::Value(1)).unwrap();
+    let expected = Offset::new(0., 310.);
+    assert_eq!(
+        tree.element_local_to_global(target, Offset::ZERO, None),
+        Ok(expected)
+    );
+    assert_eq!(bounds(&tree, 0, 1).unwrap().origin, expected);
+}
+
+#[test]
+fn grouped_tap_down_reports_exact_local_and_global_positions() {
+    use incular_core::PointerPhase;
+    use incular_gestures::PointerEvent;
+    use incular_widgets::{GestureDetector, HitTestBehavior, PointerDeviceKind, SizedBox};
+    use std::{cell::RefCell, time::Duration};
+
+    let scenarios = [
+        (false, 0., [(0, 5.), (0, 15.), (1, 5.)]),
+        (false, 10., [(0, 15.), (1, 5.), (1, 15.)]),
+        (true, 0., [(1, 15.), (0, 5.), (0, 15.)]),
+        (true, 10., [(1, 5.), (1, 15.), (0, 5.)]),
+    ];
+    for reverse in [false, true] {
+        let received = Rc::new(RefCell::new(Vec::new()));
+        let group = SliverMainAxisGroup::new((0..2).map(|index| {
+            let received = received.clone();
+            let target = GestureDetector::new(SizedBox::new().height(20.))
+                .behavior(HitTestBehavior::Opaque)
+                .on_tap_down(move |d| {
+                    received
+                        .borrow_mut()
+                        .push((index, d.local_position, d.global_position));
+                });
+            Box::new(SliverToBoxAdapter::new(target)) as Box<dyn Sliver>
+        }));
+        let scroll = ScrollController::new();
+        let mut tree = WidgetTree::new();
+        tree.mount(
+            CustomScrollView::new([Box::new(group) as Box<dyn Sliver>])
+                .controller(scroll.clone())
+                .reverse(reverse)
+                .into(),
+        )
+        .unwrap();
+        let now = incular_core::time::Instant::now();
+        let size = Size::new(30., 30.);
+        for (_, offset, expected) in scenarios.into_iter().filter(|(r, _, _)| *r == reverse) {
+            if offset > 0. {
+                assert!(scroll.jump_to(offset));
+            }
+            let base = now + Duration::from_millis(offset as u64 * 100);
+            let _ = advance_frame(&mut tree, size, base, 0);
+            for (i, ((index, local_y), y)) in expected.into_iter().zip([5., 15., 25.]).enumerate() {
+                let position = Offset::new(15., y);
+                for (phase, ms) in [(PointerPhase::Down, 0), (PointerPhase::Up, 20)] {
+                    tree.dispatch_pointer_gesture_in_window(
+                        0,
+                        1,
+                        PointerDeviceKind::Touch,
+                        PointerEvent {
+                            pointer: 1,
+                            position,
+                            phase,
+                            time: base + Duration::from_millis(i as u64 * 150 + 50 + ms),
+                        },
+                    );
+                }
+                assert_eq!(
+                    received.borrow_mut().drain(..).collect::<Vec<_>>(),
+                    vec![(index, Offset::new(15., local_y), position)],
+                    "reverse={reverse}, offset={offset}, y={y}",
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_tap_to_reveal_the_first_row_of_a_nested_group_does_not_scroll() {
+    use incular_core::PointerPhase;
+    use incular_gestures::PointerEvent;
+    use incular_widgets::{EnsureVisible, GestureDetector, HitTestBehavior, Scrollable, SizedBox};
+
+    let scroll = ScrollController::new();
+    let clicked = Rc::new(Cell::new(None));
+    let group = SliverMainAxisGroup::new((1..=3).map(|group| {
+        let clicked = clicked.clone();
+        let list = SliverList::builder(60, move |index| {
+            let clicked = clicked.clone();
+            let row = GestureDetector::new(SizedBox::new().height(72.))
+                .behavior(HitTestBehavior::Opaque)
+                .on_tap(move || clicked.set(Some((group, index))));
+            Widget::from(row).with_key(group as u64 * 100 + index as u64)
+        });
+        Box::new(SliverMainAxisGroup::new(
+            [Box::new(list) as Box<dyn Sliver>],
+        )) as Box<dyn Sliver>
+    }));
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        CustomScrollView::new([Box::new(group) as Box<dyn Sliver>])
+            .controller(scroll.clone())
+            .into(),
+    )
+    .unwrap();
+    let now = incular_core::time::Instant::now();
+    let size = Size::new(800., 600.);
+    let _ = advance_frame(&mut tree, size, now, 0);
+    assert!(scroll.jump_to(4320.));
+    let _ = advance_frame(&mut tree, size, now, 16);
+    let row = tree.element_with_key(&Key::Value(200)).unwrap();
+    assert_eq!(tree.element_bounds(row).unwrap().origin, Offset::ZERO);
+    for (phase, ms) in [(PointerPhase::Down, 30), (PointerPhase::Up, 50)] {
+        tree.dispatch_gesture(PointerEvent {
+            pointer: 1,
+            position: Offset::new(400., 36.),
+            phase,
+            time: now + std::time::Duration::from_millis(ms),
+        });
+    }
+    assert_eq!(clicked.get(), Some((2, 0)));
+    assert_eq!(
+        Scrollable::ensure_visible(&tree, row, EnsureVisible::new()),
+        0
+    );
+    let _ = advance_frame(&mut tree, size, now, 64);
+    assert_eq!(scroll.offset(), 4320.);
+}
+
+#[test]
+fn reversed_group_hits_only_the_gesture_region_near_the_trailing_edge() {
+    use incular_core::PointerPhase;
+    use incular_gestures::PointerEvent;
+    use incular_widgets::{GestureDetector, HitTestBehavior, SizedBox};
+    let taps = Rc::new(Cell::new(0));
+    let tally = taps.clone();
+    let child = GestureDetector::new(SizedBox::new().height(50.))
+        .behavior(HitTestBehavior::Opaque)
+        .on_tap(move || tally.set(tally.get() + 1));
+    let group = SliverMainAxisGroup::new([
+        Box::new(SliverToBoxAdapter::new(child)) as Box<dyn Sliver>,
+        Box::new(SliverToBoxAdapter::new(SizedBox::new().height(20.))),
+    ]);
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        CustomScrollView::new([Box::new(group) as Box<dyn Sliver>])
+            .reverse(true)
+            .into(),
+    )
+    .unwrap();
+    let now = incular_core::time::Instant::now();
+    let _ = advance_frame(&mut tree, Size::new(300., 70.), now, 0);
+    for (y, start, expected) in [(10., 10, 0), (69., 200, 1)] {
+        for (phase, ms) in [(PointerPhase::Down, 0), (PointerPhase::Up, 20)] {
+            tree.dispatch_gesture(PointerEvent {
+                pointer: 1,
+                position: Offset::new(0., y),
+                phase,
+                time: now + std::time::Duration::from_millis(start + ms),
+            });
+        }
+        assert_eq!(taps.get(), expected, "tap at x=0, y={y}");
+    }
+}
