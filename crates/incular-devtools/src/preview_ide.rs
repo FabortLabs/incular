@@ -118,7 +118,9 @@ where
     H: std::error::Error + 'static,
 {
     /// The connected analysis service could not supply the startup snapshot.
-    #[error("Failed to retrieve widget previews from the connected analyzer. Ensure it is running and reachable: {0}")]
+    #[error(
+        "Failed to retrieve widget previews from the connected analyzer. Ensure it is running and reachable: {0}"
+    )]
     Analysis(#[source] PreviewIdeError<I>),
     /// The host could not prepare or launch the preview after analysis succeeded.
     #[error("preview host startup failed: {0}")]
@@ -275,6 +277,12 @@ where
     /// The destination rejected the new preview snapshot.
     #[error("preview publication failed: {0}")]
     Publication(#[source] P),
+    /// The generated host's Cargo manifest could not be rebuilt.
+    #[error(transparent)]
+    Dependencies(#[from] crate::preview_dependencies::PreviewDependenciesError),
+    /// The preview scaffold must be generated before refreshing dependencies.
+    #[error("no compatible preview scaffold to refresh")]
+    ScaffoldUnavailable,
     /// Refreshed manifest hashes could not be written.
     #[error(transparent)]
     Manifest(#[from] crate::preview_manifest::PreviewManifestError),
@@ -283,24 +291,30 @@ where
 /// An existing IDE connection feeding source reloads and an output callback.
 ///
 /// Source events wait for analysis and then request previews for the changed
-/// document. Manifest events refresh project hashes without any IDE request.
+/// document. Manifest events regenerate the host's Cargo inputs before
+/// recording their hashes, without making any IDE requests.
 pub struct PreviewIdeReloadHost<T: PreviewIdeTransport, Publish> {
     ide: PreviewIde<T>,
     manifest: crate::preview_manifest::PreviewManifest,
+    scaffold_template: String,
     publish: Publish,
 }
 
 impl<T: PreviewIdeTransport, Publish> PreviewIdeReloadHost<T, Publish> {
-    /// Binds a connected IDE, project manifest and nonblocking publication
-    /// callback. Construction does not start or wait for analysis.
+    /// Binds a connected IDE, project manifest, unmodified host Cargo template
+    /// and nonblocking publication callback. The template is reused rather
+    /// than reading the already-expanded scaffold as the next input.
+    /// Construction does not start or wait for analysis.
     pub fn new(
         ide: PreviewIde<T>,
         manifest: crate::preview_manifest::PreviewManifest,
+        scaffold_template: impl Into<String>,
         publish: Publish,
     ) -> Self {
         Self {
             ide,
             manifest,
+            scaffold_template: scaffold_template.into(),
             publish,
         }
     }
@@ -338,7 +352,19 @@ where
     }
 
     async fn refresh_manifest(&mut self, _manifest: &Path) -> Result<(), Self::Error> {
-        self.manifest.update_project_hashes()?;
+        use crate::preview_manifest::PreviewRegeneration;
+
+        if matches!(
+            self.manifest.regeneration()?,
+            PreviewRegeneration::Scaffold(_)
+        ) {
+            return Err(PreviewIdeReloadError::ScaffoldUnavailable);
+        }
+        self.manifest
+            .write_scaffold_dependencies(&self.scaffold_template)?;
+        if !self.manifest.update_project_hashes()? {
+            return Err(PreviewIdeReloadError::ScaffoldUnavailable);
+        }
         Ok(())
     }
 }

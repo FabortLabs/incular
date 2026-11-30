@@ -17,6 +17,9 @@ use incular_devtools::preview_ide::{
 };
 use tokio::sync::{Notify, mpsc};
 
+const HOST_TEMPLATE: &str =
+    "[package]\nname='preview-host'\nversion='0.1.0'\n[dependencies]\nbase='1.2.3'\n";
+
 type Event = Result<PreviewIdeEvent, io::Error>;
 
 #[derive(Default)]
@@ -298,6 +301,7 @@ async fn connected_ide_supplies_both_an_explicit_barrier_and_a_source_reload() {
     let host = PreviewIdeReloadHost::new(
         PreviewIde::new(connection.clone()),
         manifest.clone(),
+        HOST_TEMPLATE,
         move |source: &Path, previews: &Vec<PathBuf>| {
             snapshot
                 .lock()
@@ -397,4 +401,107 @@ async fn a_failed_workspace_lookup_does_not_run_the_host_callback() {
     assert!(message.contains("Failed to retrieve widget previews"));
     assert!(message.contains("running and reachable"));
     assert_eq!(connection.0.lock().unwrap().barriers, 1);
+}
+
+#[cfg(feature = "preview-watch")]
+#[tokio::test]
+async fn native_manifest_change_updates_the_live_preview_build_inputs_before_restart() {
+    use std::fs;
+
+    use incular_devtools::{
+        preview_changes::PreviewChange,
+        preview_execution::{PreviewExecution, PreviewExecutionKind},
+        preview_ide::PreviewIdeReloadHost,
+        preview_manifest::{PreviewManifest, PreviewRegeneration},
+        preview_reload::{PreviewReload, PreviewReloadCoordinator, PreviewReloadError},
+        preview_watcher::{PreviewWatchUpdate, PreviewWatcher},
+    };
+    use tokio::time::timeout;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let cargo = root.join("Cargo.toml");
+    let scaffold = root.join(".widget_preview");
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("src/lib.rs"), "pub fn preview() {}").unwrap();
+    fs::write(&cargo, "[package]\nname='original'\nversion='0.1.0'\n").unwrap();
+    let manifest = PreviewManifest::new(&scaffold, "pinned", &cargo);
+    manifest.write_scaffold_dependencies(HOST_TEMPLATE).unwrap();
+    manifest.generate().unwrap();
+    let output = scaffold.join("Cargo.toml");
+    let old_manifest = fs::read(manifest.path()).unwrap();
+
+    let connection = Connection::ready();
+    let ide = PreviewIde::new(connection.clone());
+    ide.start_with_previews(|previews| async move {
+        assert!(previews.is_empty());
+        Ok::<(), io::Error>(())
+    })
+    .await
+    .unwrap();
+    let host = PreviewIdeReloadHost::new(
+        ide,
+        manifest.clone(),
+        HOST_TEMPLATE,
+        |_: &Path, _: &Vec<PathBuf>| -> io::Result<()> {
+            panic!("manifest edits do not publish source previews")
+        },
+    );
+    let mut execution = PreviewExecution::new();
+    let requests = execution.requests();
+    assert!(requests.connected());
+    let router = manifest.change_router().unwrap();
+    let mut watcher = PreviewWatcher::start(router.clone()).unwrap();
+    let coordinator = PreviewReloadCoordinator::new(router, host).with_execution_requests(requests);
+
+    fs::write(&cargo, "[package]\nname='renamed'\nversion='0.1.0'\n").unwrap();
+    assert_eq!(
+        timeout(Duration::from_secs(5), watcher.next_update())
+            .await
+            .expect("native watcher did not report the Cargo manifest")
+            .unwrap(),
+        Some(PreviewWatchUpdate::Change(PreviewChange::Manifest(
+            cargo.clone()
+        )))
+    );
+    assert_eq!(
+        coordinator.handle(&cargo).await.unwrap(),
+        PreviewReload::ManifestRefreshed(cargo.clone())
+    );
+
+    let applied = timeout(
+        Duration::from_secs(1),
+        execution.perform_next(|operation| {
+            let contents = fs::read_to_string(&output).unwrap();
+            let generated: toml::Table = contents.parse().unwrap();
+            for entries in [&generated["dependencies"], &generated["patch"]["crates-io"]] {
+                let entries = entries.as_table().unwrap();
+                assert!(!entries.contains_key("original"));
+                let path = entries["renamed"]["path"].as_str().unwrap();
+                assert_eq!(Path::new(path).canonicalize().unwrap(), root);
+            }
+            assert_eq!(generated["dependencies"]["base"].as_str(), Some("1.2.3"));
+            assert_ne!(fs::read(manifest.path()).unwrap(), old_manifest);
+            assert_eq!(manifest.regeneration().unwrap(), PreviewRegeneration::None);
+            std::future::ready(operation)
+        }),
+    )
+    .await
+    .expect("preview host did not get a restart request");
+    assert_eq!(applied, Some(PreviewExecutionKind::HotRestart));
+
+    let current_cargo = fs::read(&output).unwrap();
+    let current_manifest = fs::read(manifest.path()).unwrap();
+    fs::write(&cargo, "[broken").unwrap();
+    assert!(matches!(
+        coordinator.handle(&cargo).await,
+        Err(PreviewReloadError::Manifest(_))
+    ));
+    assert_eq!(fs::read(&output).unwrap(), current_cargo);
+    assert_eq!(fs::read(manifest.path()).unwrap(), current_manifest);
+    let next = execution.perform_next(std::future::ready);
+    assert!(poll!(std::pin::pin!(next)).is_pending());
+    let trace = connection.0.lock().unwrap();
+    assert_eq!(trace.barriers, 1); // Startup only.
+    assert_eq!(trace.requested_documents, [None]);
 }

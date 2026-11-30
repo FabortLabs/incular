@@ -63,6 +63,10 @@ a version and date when publishing.
 
 ### Changed
 
+- Connected widget previews refresh the generated Cargo inputs before requesting
+  a restart. Pass the unmodified host Cargo template to
+  `PreviewIdeReloadHost::new` before the publication callback.
+
 - **Breaking (`incular-navigation`):** Exhaustive matches on `PopResult`
   must handle `HandledLocally`. It means back consumed a local history
   entry without popping or completing its route.

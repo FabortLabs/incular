@@ -15,6 +15,7 @@ usage() {
     '       bash run-reference-linux.sh web-focus widgets/focus_traversal_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-paragraph rendering/paragraph_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh tooling WIDGET_PREVIEW_FILE_test.dart "Exact full test name" [...]' \
+    '       CHROME_EXECUTABLE=/path/to/chrome bash run-reference-linux.sh tooling-integration WIDGET_PREVIEW_FILE_test.dart "Exact full test name"' \
     '       bash run-reference-linux.sh web-scaffold WIDGET_PREVIEW_FILE_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh scaffold WIDGET_PREVIEW_FILE_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh scaffold-cli dtd_services_test.dart "Exact full test name" [...]' \
@@ -41,9 +42,21 @@ case "$mode" in
     [[ "$test_file" =~ ^[a-z0-9_]+_test\.dart$ ]] || usage
     fixture="$audit/reference-probes/test/$test_file"
     ;;
-  upstream|web-raw-keyboard|web-text-input|web-editable|web-editable-shortcuts|web-semantics|web-basic|web-selectable|web-selectable-menu|web-focus|web-paragraph|web-scaffold|tooling|scaffold|scaffold-cli|scaffold-probe)
+  upstream|web-raw-keyboard|web-text-input|web-editable|web-editable-shortcuts|web-semantics|web-basic|web-selectable|web-selectable-menu|web-focus|web-paragraph|web-scaffold|tooling|tooling-integration|scaffold|scaffold-cli|scaffold-probe)
     (( $# >= 1 && $# <= 5 )) || usage
-    if [[ "$mode" == tooling ]]; then
+    if [[ "$mode" == tooling-integration ]]; then
+      (( $# == 1 )) || usage
+      case "$test_file" in
+        widget_preview_detection_test.dart|widget_preview_pubspec_test.dart) ;;
+        *) usage ;;
+      esac
+      [[ -n ${CHROME_EXECUTABLE:-} && -x ${CHROME_EXECUTABLE:-} ]] || {
+        printf '%s\n' 'Set CHROME_EXECUTABLE to an executable Chrome or Chromium browser.' >&2
+        exit 1
+      }
+      tool_root="$flutter_root/packages/flutter_tools"
+      fixture="$tool_root/test/integration.shard/$test_file"
+    elif [[ "$mode" == tooling ]]; then
       [[ "$test_file" =~ ^([a-z0-9_]+/)*[a-z0-9_]+_test\.dart$ ]] || usage
       tool_root="$flutter_root/packages/flutter_tools"
       case "$test_file" in
@@ -213,7 +226,7 @@ if [[ ${INCULAR_BOOTSTRAP_PUB:-0} == 1 ]]; then
   pub_args=()
 fi
 cd "$scratch"
-if [[ "$mode" == tooling ]]; then
+if [[ "$mode" == tooling || "$mode" == tooling-integration ]]; then
   package_config="$tool_root/.dart_tool/package_config.json"
   if [[ ! -f "$package_config" ]]; then
     printf '%s\n' 'Initialize the pinned flutter_tools package and its Dart test dependencies first.' >&2
@@ -239,7 +252,12 @@ CONFIG
   (
     cd "$tool_root"
     export FLUTTER_ROOT="$flutter_root"
-    "$flutter_root/bin/cache/dart-sdk/bin/dart" --packages="$package_config" "$runner" \
+    deadline=()
+    if [[ "$mode" == tooling-integration ]]; then
+      export FLUTTER_SKIP_UPDATE_CHECK=true
+      deadline=(timeout --kill-after=15s 240s)
+    fi
+    "${deadline[@]}" "$flutter_root/bin/cache/dart-sdk/bin/dart" --packages="$package_config" "$runner" \
       --concurrency=1 --reporter expanded --name "$pattern" "$fixture"
   ) 2>&1 | tee result.log
 else
@@ -316,6 +334,6 @@ fi
 
 # Logs and source probes are the evidence. Don't accumulate a compiled
 # Dart kernel for every successful isolated reference runner invocation.
-if [[ "$mode" != tooling && ${INCULAR_AUDIT_KEEP_DART_BUILD:-0} != 1 ]]; then
+if [[ "$mode" != tooling && "$mode" != tooling-integration && ${INCULAR_AUDIT_KEEP_DART_BUILD:-0} != 1 ]]; then
   rm -rf -- "$scratch/build"
 fi

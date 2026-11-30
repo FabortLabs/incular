@@ -354,3 +354,31 @@ All 51 focused native gallery, diagnostic, composition, sizing, and hot-reload
 checks passed. This covers the scaffold's stated behavior, not Material
 TextField or its decorations, Dart stack-frame decoding, or panics in the
 framework itself.
+
+## Manifest edits refresh live build inputs before restart
+
+The unchanged pinned `widget_preview_pubspec_test.dart:31` launched the
+headless Chrome preview with a real Dart analysis connection, reported
+`Done loading previews.`, then detected an on-disk pubspec asset-list edit
+and reported the restart request. This fixture checks detection and the
+restart request, not completion of the subsequent app rebuild.
+
+Incular's native filesystem watcher saw a real `Cargo.toml` edit after the
+preview IDE startup handshake. The actual IDE adapter rebuilt the host's
+direct dependencies and local patches from its unmodified template,
+removed the old package name, and wrote the new input fingerprints before
+the connected execution gate received `HotRestart`. A malformed follow-up
+manifest neither changed the generated files nor queued an operation.
+The transport and restart consumer are controlled in the Rust fixture:
+this is not a claim about Dart LSP compatibility, completed recompilation,
+or using Chromium as Incular's native preview host. The six focused
+Incular targets passed 43 tests.
+
+```bash
+CHROME_EXECUTABLE=/path/to/chrome bash audits/flutter-3.50.0-parity/run-reference-linux.sh \
+  tooling-integration widget_preview_pubspec_test.dart 'Modified pubspec.yaml is detected (LSP)'
+cargo test --locked --offline -j1 -p incular-devtools --features preview-watch \
+  --test flutter350_preview_ide --test flutter350_preview_watcher \
+  --test flutter350_preview_reload --test flutter350_preview_execution \
+  --test flutter350_preview_dependencies --test flutter350_preview_manifest -- --test-threads=1
+```

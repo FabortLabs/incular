@@ -6468,3 +6468,4 @@ packages/flutter/test/painting/notched_shapes_test.dart	78	AutomaticNotchedShape
 packages/flutter/test/painting/notched_shapes_test.dart	102	AutomaticNotchedShape - no guest	paired-match	upstream-circular-notched-rectangle.md#automatic-notches-and-negative-coordinates
 packages/flutter/test/widgets/binding_test.dart	479	handleViewFocusChanged callback	paired-match	upstream-view-focus-observers.md
 packages/flutter/test/widgets/binding_test.dart	1123	didChangeViewFocus	paired-match	upstream-view-focus-observers.md
+packages/flutter_tools/test/integration.shard/widget_preview_pubspec_test.dart	31	Modified pubspec.yaml is detected (LSP)	paired-match	upstream-widget-previews-runtime.md#manifest-edits-refresh-live-build-inputs-before-restart
