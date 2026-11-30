@@ -5932,7 +5932,7 @@ packages/flutter/test/rendering/layers_test.dart	544	ContainerLayer.toImageSync 
 packages/flutter/test/rendering/layers_test.dart	374	BackdropFilterLayer prints filter and blendMode in debug info	paired-match	upstream-retained-layer-mutations.md#backdrop-diagnostics
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	841	Center child is magnified	partial-mismatch	upstream-list-wheel-defaults.md#original-placeholder-image-comparisons
 packages/flutter/test/widgets/list_wheel_scroll_view_test.dart	903	Curve the wheel to the left	partial-mismatch	upstream-list-wheel-defaults.md#original-placeholder-image-comparisons
-packages/flutter/test/semantics/semantics_test.dart	703	debug properties	partial-match	upstream-semantics-dump-properties.md#configuration-and-transformed-diagnostics
+packages/flutter/test/semantics/semantics_test.dart	703	debug properties	paired-match	upstream-semantics-dump-properties.md#complete-detached-diagnostic-inventory
 packages/flutter/test/semantics/semantics_test.dart	970	SemanticsConfiguration getter/setter	partial-match	upstream-semantics-dump-properties.md#configuration-and-transformed-diagnostics
 packages/flutter/test/animation/tween_test.dart	12	throws flutter error when tweening types that do not fully satisfy tween requirements - Object	partial-match	upstream-tween-style.md#typed-interpolation-contracts
 packages/flutter/test/animation/tween_test.dart	31	throws flutter error when tweening types that do not fully satisfy tween requirements - Color	partial-match	upstream-tween-style.md#typed-interpolation-contracts

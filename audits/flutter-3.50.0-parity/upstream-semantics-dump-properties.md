@@ -107,3 +107,18 @@ local bounds and their exact affine entries in the serialized 4×4
 geometry. The adjacent 27 native tests passed. The original remains
 partial until the full hidden-property, flag, action, and data-dump
 assertions are matched.
+
+### Complete detached diagnostic inventory
+
+The same `:703` original now pairs in full. The native draft exposes
+the minimal default dump and the complete hidden-property dump from
+real default state. A translated node reports its merge boundary,
+actions in engine bit order, independent checked/selected/button
+flags, label, RTL, and ordinal key. Its data dump retains the local
+rectangle and matrix. A scaled node reports the 10× factor and keeps
+its exact local data. The ordinal key identifier is a value-derived
+native token, not an address; the original ignores this field.
+
+The public draft consumes the actual portable flags/actions and permits
+optional local transforms. It leaves the size or memory layout of the
+mounted node unchanged. All 31 focused semantics tests passed.

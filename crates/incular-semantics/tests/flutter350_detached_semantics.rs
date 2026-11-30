@@ -231,3 +231,141 @@ fn fresh_translated_and_scaled_nodes_keep_their_original_geometry_for_publicatio
         "Rect.fromLTRB(50.0, 10.0, 70.0, 40.0), [10.0,0.0,0.0,0.0; 0.0,10.0,0.0,0.0; 0.0,0.0,1.0,0.0; 0.0,0.0,0.0,1.0]"
     );
 }
+
+#[test]
+fn default_hidden_and_live_debug_properties_match_the_pinned_semantics_inventory() {
+    use incular_core::DiagnosticLevel;
+    use incular_semantics::{
+        CheckedState, OrdinalSortKey, SemanticActionKind, SemanticAnnotationFlag, SemanticState,
+        TextDirection,
+    };
+
+    let mut draft = DetachedSemantics::new();
+    let default = draft
+        .insert(DetachedSemanticNode::new(rect(0., 0., 0., 0.)))
+        .unwrap();
+    assert_eq!(
+        draft.to_string_deep(default).unwrap(),
+        "SemanticsNode#1\n   Rect.fromLTRB(0.0, 0.0, 0.0, 0.0)\n   invisible\n"
+    );
+    assert_eq!(
+        draft
+            .to_string_deep_with_level(default, DiagnosticLevel::Hidden)
+            .unwrap(),
+        concat!(
+            "SemanticsNode#1\n",
+            "   owner: null\n",
+            "   isMergedIntoParent: false\n",
+            "   mergeAllDescendantsIntoThisNode: false\n",
+            "   Rect.fromLTRB(0.0, 0.0, 0.0, 0.0)\n",
+            "   tags: null\n",
+            "   actions: []\n",
+            "   customActions: []\n",
+            "   flags: []\n",
+            "   invisible\n",
+            "   isHidden: false\n",
+            "   identifier: \"\"\n",
+            "   traversalParentIdentifier: null\n",
+            "   traversalChildIdentifier: null\n",
+            "   label: \"\"\n",
+            "   value: \"\"\n",
+            "   increasedValue: \"\"\n",
+            "   decreasedValue: \"\"\n",
+            "   hint: \"\"\n",
+            "   tooltip: \"\"\n",
+            "   textDirection: null\n",
+            "   sortKey: null\n",
+            "   platformViewId: null\n",
+            "   maxValueLength: null\n",
+            "   currentValueLength: null\n",
+            "   scrollChildren: null\n",
+            "   scrollIndex: null\n",
+            "   scrollExtentMin: null\n",
+            "   scrollPosition: null\n",
+            "   scrollExtentMax: null\n",
+            "   indexInParent: null\n",
+            "   headingLevel: 0\n",
+            "   minValue: null\n",
+            "   maxValue: null\n",
+        ),
+    );
+
+    let mut config = SemanticsConfiguration::new();
+    config.set_label("Use all the properties");
+    let mut state = SemanticState {
+        checked: Some(CheckedState::Unchecked),
+        selected: true,
+        has_selected_state: true,
+        container: true,
+        text_direction: Some(TextDirection::Rtl),
+        sort_key: Some(OrdinalSortKey::new(1.)),
+        ..SemanticState::default()
+    };
+    state
+        .annotation_flags
+        .set(SemanticAnnotationFlag::Button, true);
+    let mut translated = DetachedSemanticNode::new(rect(50., 10., 20., 30.))
+        .with_configuration(&config)
+        .with_semantic_state(
+            state,
+            [
+                SemanticActionKind::ScrollUp,
+                SemanticActionKind::LongPress,
+                SemanticActionKind::ShowOnScreen,
+            ],
+            true,
+        );
+    translated.transform = Some(Transform::translation(Offset::new(10., 10.)));
+    let translated = draft.insert(translated).unwrap();
+    let mut dump = draft.to_string_deep(translated).unwrap();
+    let prefix = "OrdinalSortKey#";
+    let start = dump.find(prefix).unwrap() + prefix.len();
+    let hash_len = dump[start..].find('(').unwrap();
+    assert_eq!(hash_len, 5);
+    assert!(
+        dump[start..start + hash_len]
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit())
+    );
+    dump.replace_range(start..start + hash_len, "00000");
+    assert_eq!(
+        dump,
+        concat!(
+            "SemanticsNode#2\n",
+            "   STALE\n",
+            "   owner: null\n",
+            "   merge boundary ⛔️\n",
+            "   Rect.fromLTRB(60.0, 20.0, 80.0, 50.0)\n",
+            "   actions: longPress, scrollUp, showOnScreen\n",
+            "   flags: hasCheckedState, isSelected, isButton, hasSelectedState\n",
+            "   label: \"Use all the properties\"\n",
+            "   textDirection: rtl\n",
+            "   sortKey: OrdinalSortKey#00000(order: 1.0)\n",
+        ),
+    );
+    assert_eq!(
+        draft.data_description(translated).unwrap(),
+        concat!(
+            "SemanticsData(Rect.fromLTRB(50.0, 10.0, 70.0, 40.0), ",
+            "[1.0,0.0,0.0,10.0; 0.0,1.0,0.0,10.0; 0.0,0.0,1.0,0.0; 0.0,0.0,0.0,1.0], ",
+            "actions: [longPress, scrollUp, showOnScreen], ",
+            "flags: [hasCheckedState, isSelected, isButton, hasSelectedState], ",
+            "label: \"Use all the properties\", textDirection: rtl)",
+        ),
+    );
+
+    let mut scaled = DetachedSemanticNode::new(rect(50., 10., 20., 30.));
+    scaled.transform = Some(Transform::scale(10.));
+    let scaled = draft.insert(scaled).unwrap();
+    assert_eq!(
+        draft.to_string_deep(scaled).unwrap(),
+        "SemanticsNode#3\n   STALE\n   owner: null\n   Rect.fromLTRB(50.0, 10.0, 70.0, 40.0) scaled by 10.0x\n"
+    );
+    assert_eq!(
+        draft.data_description(scaled).unwrap(),
+        concat!(
+            "SemanticsData(Rect.fromLTRB(50.0, 10.0, 70.0, 40.0), ",
+            "[10.0,0.0,0.0,0.0; 0.0,10.0,0.0,0.0; 0.0,0.0,1.0,0.0; 0.0,0.0,0.0,1.0])",
+        ),
+    );
+}
