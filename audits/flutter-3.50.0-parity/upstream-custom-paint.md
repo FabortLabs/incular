@@ -6,7 +6,7 @@ All eight originals in widgets/custom_paint_test.dart passed against pinned Flut
 - :124: six retained updates measure respectively 0×0, 800×600, 20×20, 800×100, 800×600, 0×0. The optional child overrides the preferred size and a preferred width of 2000 clamps to the available width.
 - :198 and :206 match both IntrinsicWidth/IntrinsicHeight layout and, after the follow-up below, all four direct intrinsic queries.
 - :214 matches the zero-area geometry and completes painting. This covers zero constraints, not a native window resize.
-- :58, :166 and :193 remain reference-only. Incular painters return an independent display list, not Flutter's shared Canvas, and no equivalent public isComplex/willChange setter is present on this widget. Renderer performance or cache correspondence is not claimed.
+- :166 and :193 remain reference-only. No equivalent public isComplex/willChange setter is present on this widget. Renderer performance or cache correspondence is not claimed.
 
 Run Rust with cargo test --locked -p incular-widgets --test flutter350_custom_paint_parity -- --nocapture.
 
@@ -131,3 +131,17 @@ size and 0 × 0 for fill-to-constraints, Incular's counterpart to
 Flutter's infinite preferred size. The native queries run before
 layout and do not invoke the painter. The mounted intrinsic parent
 checks still pass; this does not change children or paint order.
+
+## Unbalanced recording isolation
+
+The pinned :58 original passed. Its companion invokes a retained
+CustomPaint with actual playback commands for all four imbalances:
+one and two extra saves, and one and two extra restores. Each produces
+one rendering error with the correct count and matching corrective
+hint. The malformed list cannot alter the real child's drawing.
+An authored foreground case exercises the real Canvas.finish panic:
+the child still paints and the next frame can install a valid recording.
+The 11 focused sizing, recording, hit, and repaint tests passed.
+
+Seven existing painter semantics tests also reproduced failures at the
+unchanged baseline; their accessibility boundaries are audited separately.

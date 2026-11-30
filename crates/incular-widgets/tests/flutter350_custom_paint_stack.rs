@@ -1,0 +1,153 @@
+//! Real CustomPaint recording boundaries, not a fake canvas save counter.
+use std::{cell::RefCell, rc::Rc};
+
+use incular_config::Constraints;
+use incular_core::{Color, FlutterError, Offset, Rect, Size, Transform};
+use incular_rendering::{Canvas, DisplayList, PaintCommand};
+use incular_widgets::{CustomPaint, CustomPainter, Widget, internal::WidgetTree};
+
+const VIEW: Size = Size {
+    width: 70.,
+    height: 40.,
+};
+const BAD_COLOR: Color = Color::rgba(196, 56, 40, 255);
+const CHILD_COLOR: Color = Color::rgba(29, 186, 70, 255);
+const RECOVERED_COLOR: Color = Color::rgba(82, 99, 232, 255);
+
+#[derive(Clone, Copy)]
+struct Broken(i32);
+
+impl CustomPainter for Broken {
+    fn paint(&self, _: Size) -> DisplayList {
+        let mut list = DisplayList::new();
+        for _ in 0..self.0.unsigned_abs() {
+            list.push(if self.0 > 0 {
+                PaintCommand::PushTransform {
+                    transform: Transform::translation(Offset::new(30., 0.)),
+                }
+            } else {
+                PaintCommand::PopTransform
+            });
+        }
+        list.push(PaintCommand::Rect {
+            rect: Rect::from_origin_size(Offset::ZERO, Size::new(11., 9.)),
+            color: BAD_COLOR,
+        });
+        list
+    }
+
+    fn should_repaint(&self, old: &Self) -> bool {
+        self.0 != old.0
+    }
+}
+
+fn has_color(list: &DisplayList, color: Color) -> bool {
+    list.commands().iter().any(
+        |command| matches!(command, PaintCommand::Rect { color: actual, .. } if *actual == color),
+    )
+}
+
+#[test]
+fn recording_reports_extra_saves_and_restores_without_poisoning_its_child() {
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    FlutterError::with_error_handler(
+        {
+            let reports = reports.clone();
+            move |details| reports.borrow_mut().push(details.to_string())
+        },
+        || {
+            for delta in [1_i32, -1, 2, -2] {
+                let painter = CustomPaint::from_painter(VIEW, Broken(delta))
+                    .child(Widget::box_(VIEW, CHILD_COLOR));
+                let mut tree = WidgetTree::new();
+                tree.mount(painter.into()).unwrap();
+                tree.layout(Constraints::tight(VIEW)).unwrap();
+                let list = tree.paint();
+                let reports = reports.take();
+                assert_eq!(reports.len(), 1, "delta {delta}");
+                let report = &reports[0];
+                assert!(report.contains("during paint()"), "{report}");
+                assert!(report.contains("Broken"), "{report}");
+                assert!(
+                    report.contains(if delta.abs() == 1 {
+                        "1 more time"
+                    } else {
+                        "2 more times"
+                    }),
+                    "{report}"
+                );
+                assert!(
+                    report.contains(if delta > 0 {
+                        "pair each call to save"
+                    } else {
+                        "only call restore()"
+                    }),
+                    "{report}"
+                );
+                assert!(has_color(&list, CHILD_COLOR));
+                assert!(!has_color(&list, BAD_COLOR));
+            }
+        },
+    );
+}
+
+struct PanicsWhileFinishing;
+
+impl CustomPainter for PanicsWhileFinishing {
+    fn paint(&self, _: Size) -> DisplayList {
+        let mut canvas = Canvas::default();
+        canvas.save_clip(Rect::from_origin_size(Offset::ZERO, Size::new(1., 1.)));
+        canvas.finish()
+    }
+
+    fn should_repaint(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn a_real_canvas_failure_discards_only_the_foreground_and_next_frame_recovers() {
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let child = || Widget::box_(VIEW, CHILD_COLOR);
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(
+            CustomPaint::new(VIEW, DisplayList::new())
+                .foreground_painter(PanicsWhileFinishing)
+                .child(child())
+                .into(),
+        )
+        .unwrap();
+    tree.layout(Constraints::tight(VIEW)).unwrap();
+    let first = FlutterError::with_error_handler(
+        {
+            let reports = reports.clone();
+            move |details| {
+                reports
+                    .borrow_mut()
+                    .push(details.summary().as_str().to_owned())
+            }
+        },
+        || tree.paint(),
+    );
+    assert!(has_color(&first, CHILD_COLOR));
+    assert!(
+        reports
+            .borrow()
+            .iter()
+            .any(|report| report.contains("balanced display list"))
+    );
+
+    let mut good = Canvas::default();
+    good.rect(
+        Rect::from_origin_size(Offset::ZERO, Size::new(20., 40.)),
+        RECOVERED_COLOR,
+    );
+    tree.update(
+        root,
+        CustomPaint::new(VIEW, good.finish()).child(child()).into(),
+    )
+    .unwrap();
+    tree.layout(Constraints::tight(VIEW)).unwrap();
+    assert!(has_color(&tree.paint(), RECOVERED_COLOR));
+}

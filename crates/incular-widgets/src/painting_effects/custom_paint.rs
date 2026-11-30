@@ -1,10 +1,16 @@
 //! Renderer-independent custom painting contract.
 
-use std::any::Any;
-use std::rc::Rc;
+use std::{
+    any::{Any, type_name},
+    panic::{AssertUnwindSafe, catch_unwind},
+    rc::Rc,
+};
 
-use incular_core::{Offset, Rect, Size};
-use incular_rendering::DisplayList;
+use incular_core::{
+    DiagnosticLevel, ErrorDescription, ErrorDiagnostic, FlutterError, FlutterErrorDetails, Offset,
+    Rect, Size,
+};
+use incular_rendering::{DisplayList, PaintCommand};
 
 use crate::Semantics;
 use crate::tree::Key;
@@ -124,12 +130,139 @@ fn paint_erased<P: CustomPainter + 'static>(
     painter: &dyn Any,
     size: incular_core::Size,
 ) -> DisplayList {
-    painter
-        .downcast_ref::<P>()
-        .map_or_else(DisplayList::default, |painter| painter.paint(size))
+    let Some(painter) = painter.downcast_ref::<P>() else {
+        return DisplayList::default();
+    };
+    let painter_name = type_name::<P>()
+        .rsplit("::")
+        .next()
+        .unwrap_or("CustomPainter");
+    match catch_unwind(AssertUnwindSafe(|| painter.paint(size))) {
+        Ok(list) => match canvas_scope_violation(&list) {
+            None => list,
+            Some(violation) => {
+                report_scope_violation(painter_name, violation);
+                DisplayList::default()
+            }
+        },
+        Err(payload) => {
+            let message = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("custom painter panicked");
+            FlutterError::report_error(&paint_error(format!(
+                "The {painter_name} custom painter failed: {message}",
+            )));
+            DisplayList::default()
+        }
+    }
 }
 
-fn hit_test_erased<P: CustomPainter + 'static>(painter: &dyn Any, position: Offset) -> Option<bool> {
+#[derive(Clone, Copy)]
+enum ScopeViolation {
+    ExtraSaves(usize),
+    ExtraRestores(usize),
+}
+
+fn canvas_scope_violation(list: &DisplayList) -> Option<ScopeViolation> {
+    let mut depths = [0_usize; 5];
+    let mut underflows = 0usize;
+    for command in list.commands() {
+        let (scope, opens) = match command {
+            PaintCommand::PushTransform { .. } => (0, true),
+            PaintCommand::PopTransform => (0, false),
+            PaintCommand::PushClip { .. }
+            | PaintCommand::PushClipRRect { .. }
+            | PaintCommand::PushClipOval { .. }
+            | PaintCommand::PushClipPath { .. } => (1, true),
+            PaintCommand::PopClip => (1, false),
+            PaintCommand::PushOpacity { .. } => (2, true),
+            PaintCommand::PopOpacity => (2, false),
+            PaintCommand::PushBlur { .. }
+            | PaintCommand::PushMorphology { .. }
+            | PaintCommand::PushDropShadow { .. }
+            | PaintCommand::PushColorFilter { .. }
+            | PaintCommand::PushBlend { .. }
+            | PaintCommand::PushShaderMask { .. }
+            | PaintCommand::PushBackdropFilter { .. }
+            | PaintCommand::PushMatrixFilter { .. }
+            | PaintCommand::PushProjectiveTransform { .. } => (3, true),
+            PaintCommand::PopEffect => (3, false),
+            PaintCommand::PushSurfacePartition { .. } => (4, true),
+            PaintCommand::PopSurfacePartition => (4, false),
+            PaintCommand::Rect { .. }
+            | PaintCommand::HardEdgeRect { .. }
+            | PaintCommand::RRect { .. }
+            | PaintCommand::Border { .. }
+            | PaintCommand::FillPath { .. }
+            | PaintCommand::StrokePath { .. }
+            | PaintCommand::Image { .. }
+            | PaintCommand::GlyphRun { .. } => continue,
+        };
+        let depth = &mut depths[scope];
+        if opens {
+            *depth += 1;
+        } else if *depth == 0 {
+            underflows += 1;
+        } else {
+            *depth -= 1;
+        }
+    }
+    // Even an underflow canceled by a later save crossed the recording
+    // boundary: it might pop a clip or transform owned by another widget.
+    if underflows != 0 {
+        return Some(ScopeViolation::ExtraRestores(underflows));
+    }
+    let unclosed = depths.into_iter().sum();
+    (unclosed != 0).then_some(ScopeViolation::ExtraSaves(unclosed))
+}
+
+#[cold]
+fn paint_error(message: String) -> FlutterErrorDetails {
+    FlutterErrorDetails::new(message)
+        .library("rendering library")
+        .context(ErrorDescription::new("during paint()"))
+        .capture_native_stack()
+}
+
+#[cold]
+fn report_scope_violation(painter: &str, violation: ScopeViolation) {
+    let (count, saves) = match violation {
+        ScopeViolation::ExtraSaves(count) => (count, true),
+        ScopeViolation::ExtraRestores(count) => (count, false),
+    };
+    let times = if count == 1 { "time" } else { "times" };
+    let (summary, hint) = if saves {
+        (
+            format!(
+                "The {painter} custom painter called canvas.save() or canvas.saveLayer() at least {count} more {times} than it called canvas.restore().",
+            ),
+            "You must pair each call to save()/saveLayer() with a later matching call to restore().",
+        )
+    } else {
+        (
+            format!(
+                "The {painter} custom painter called canvas.restore() {count} more {times} than it called canvas.save() or canvas.saveLayer().",
+            ),
+            "You should only call restore() if you first called save() or saveLayer().",
+        )
+    };
+    FlutterError::report_error(&paint_error(summary).information_collector(move || {
+        vec![
+            ErrorDiagnostic::new(
+                "This leaves the canvas in an inconsistent state and can result in broken display.",
+                DiagnosticLevel::Info,
+            ),
+            ErrorDiagnostic::new(hint, DiagnosticLevel::Hint),
+        ]
+    }));
+}
+
+fn hit_test_erased<P: CustomPainter + 'static>(
+    painter: &dyn Any,
+    position: Offset,
+) -> Option<bool> {
     painter.downcast_ref::<P>()?.hit_test(position)
 }
 
@@ -140,7 +273,10 @@ fn should_repaint_erased<P: CustomPainter + 'static>(new: &dyn Any, old: &dyn An
     }
 }
 
-fn should_rebuild_semantics_erased<P: CustomPainter + 'static>(new: &dyn Any, old: &dyn Any) -> bool {
+fn should_rebuild_semantics_erased<P: CustomPainter + 'static>(
+    new: &dyn Any,
+    old: &dyn Any,
+) -> bool {
     match (new.downcast_ref::<P>(), old.downcast_ref::<P>()) {
         (Some(new), Some(old)) => new.should_rebuild_semantics(old),
         _ => true,
