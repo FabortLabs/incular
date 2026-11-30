@@ -1,7 +1,8 @@
 use std::{
+    cell::{Cell, RefCell},
     fmt,
     hash::{Hash, Hasher},
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
 use crate::{
@@ -95,31 +96,88 @@ impl fmt::Debug for ImageStreamListener {
     }
 }
 
+struct Registrations {
+    descriptor: ImageStreamListener,
+    frame: Option<ImageFrameSubscription>,
+    _chunks: Option<ImageChunkSubscription>,
+    _live: crate::stream::ImageStreamLiveUse,
+}
+
+struct ListenerGroup(RefCell<Option<Registrations>>);
+
+#[derive(Default)]
+pub(crate) struct ListenerGroups {
+    groups: RefCell<Vec<Weak<ListenerGroup>>>,
+    next_sweep: Cell<usize>,
+}
+
+impl ListenerGroups {
+    fn insert(&self, group: &Rc<ListenerGroup>) {
+        let mut groups = self.groups.borrow_mut();
+        if groups.len() >= self.next_sweep.get() {
+            groups.retain(|entry| entry.strong_count() != 0);
+            self.next_sweep.set(groups.len().saturating_mul(2).max(16));
+        }
+        groups.push(Rc::downgrade(group));
+    }
+
+    fn take_first(&self, descriptor: &ImageStreamListener) -> Option<Rc<ListenerGroup>> {
+        let mut groups = self.groups.borrow_mut();
+        let mut matched = None;
+        groups.retain(|entry| {
+            let Some(group) = entry.upgrade() else {
+                return false;
+            };
+            if matched.is_none()
+                && group
+                    .0
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|active| active.descriptor.eq(descriptor))
+            {
+                matched = Some(group);
+                false
+            } else {
+                true
+            }
+        });
+        matched
+    }
+}
+
 /// Holds the frame and progress registrations for one stream listener.
 #[must_use = "keep the subscription while the image is being resolved"]
 pub struct ImageStreamSubscription {
-    _frame: ImageFrameSubscription,
-    _chunks: Option<ImageChunkSubscription>,
-    _live: crate::stream::ImageStreamLiveUse,
+    _group: Rc<ListenerGroup>,
 }
 
 impl ImageStream {
     /// Registers the handlers for one provider resolution. A previously
     /// ready frame is delivered synchronously; progress is never replayed.
     /// An error without an error handler is still available in stream state.
+    /// Separate registrations of the same descriptor each receive a result.
     pub fn listen(&self, listener: ImageStreamListener) -> ImageStreamSubscription {
         let ImageStreamListener {
             on_image,
             on_chunk,
             on_error,
             report_errors,
-        } = listener;
+        } = listener.clone();
         if !report_errors {
             self.suppress_unhandled_errors();
         }
         let live = self.retain_listener_group();
         let handles_error = on_error.is_some();
         let chunks = on_chunk.map(|handle| self.listen_chunks(move |event| handle(event)));
+        let group = Rc::new(ListenerGroup(RefCell::new(Some(Registrations {
+            descriptor: listener,
+            frame: None,
+            _chunks: chunks,
+            _live: live,
+        }))));
+        // Register before attaching the frame callback. An already-resolved
+        // stream calls it now, and the callback can remove itself by tuple.
+        self.listener_groups().insert(&group);
         let source = self.clone();
         let frame =
             self.listen_frame_with_error_handler(handles_error, move |result, synchronous| {
@@ -139,11 +197,24 @@ impl ImageStream {
                     }
                 }
             });
-        ImageStreamSubscription {
-            _frame: frame,
-            _chunks: chunks,
-            _live: live,
+        if let Some(active) = group.0.borrow_mut().as_mut() {
+            active.frame = Some(frame);
         }
+        ImageStreamSubscription { _group: group }
+    }
+
+    /// Removes only the earliest active registration with the same
+    /// callbacks and error-reporting policy. Registrations captured in an
+    /// event already in progress still receive that event.
+    pub fn remove_listener(&self, listener: &ImageStreamListener) -> bool {
+        let Some(group) = self.listener_groups().take_first(listener) else {
+            return false;
+        };
+        // User callback captures can drop other listeners when destroyed.
+        // Release them outside the registry and group borrows.
+        let registration = group.0.borrow_mut().take();
+        drop(registration);
+        true
     }
 }
 

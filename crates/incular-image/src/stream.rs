@@ -71,6 +71,7 @@ struct StreamCell {
     changes: DependencySource,
     frame_changes: OnceCell<DependencySource>,
     pending_frames: OnceCell<PendingFrameListeners>,
+    listener_groups: OnceCell<crate::listener::ListenerGroups>,
     chunks: OnceCell<ChunkListeners>,
     unhandled_errors: OnceCell<UnhandledImageErrors>,
     completed: Cell<bool>,
@@ -140,6 +141,10 @@ impl ImageStream {
         WeakImageStream(Rc::downgrade(&self.cell))
     }
 
+    pub(crate) fn listener_groups(&self) -> &crate::listener::ListenerGroups {
+        self.cell.listener_groups.get_or_init(Default::default)
+    }
+
     pub(crate) fn retain_listener_group(&self) -> ImageStreamLiveUse {
         self.adjust_live_listeners(1, true);
         ImageStreamLiveUse(self.clone())
@@ -191,6 +196,7 @@ impl ImageStream {
                 changes: DependencySource::default(),
                 frame_changes: OnceCell::new(),
                 pending_frames: OnceCell::new(),
+                listener_groups: OnceCell::new(),
                 chunks: OnceCell::new(),
                 unhandled_errors: OnceCell::new(),
                 completed: Cell::new(completed),

@@ -6915,3 +6915,9 @@ packages/flutter/test/widgets/image_test.dart	2909	Image.network forwards useLog
 packages/flutter/test/widgets/image_test.dart	2925	Image.asset forwards useLogicalCacheSize to ResizeImage	paired-match	upstream-image-constructor-cache-size.md
 packages/flutter/test/widgets/image_test.dart	2941	Image.memory forwards useLogicalCacheSize to ResizeImage	paired-match	upstream-image-constructor-cache-size.md
 packages/flutter/test/widgets/image_test.dart	2953	Image.file forwards useLogicalCacheSize to ResizeImage	paired-match	upstream-image-constructor-cache-size.md
+packages/flutter/test/widgets/image_test.dart	467	Stream completer errors can be listened to by attaching before resolving	paired-mismatch	upstream-widget-image-listener-errors.md
+packages/flutter/test/widgets/image_test.dart	512	Stream completer errors can be listened to by attaching after resolving	paired-mismatch	upstream-widget-image-listener-errors.md
+packages/flutter/test/widgets/image_test.dart	567	Duplicate listener registration does not affect error listeners	paired-mismatch	upstream-widget-image-listener-errors.md
+packages/flutter/test/widgets/image_test.dart	614	Duplicate error listeners are all called	paired-mismatch	upstream-widget-image-listener-errors.md
+packages/flutter/test/widgets/image_test.dart	664	Listeners are only removed if callback tuple matches	paired-mismatch	upstream-widget-image-listener-errors.md
+packages/flutter/test/widgets/image_test.dart	711	Removing listener removes one listener and error listener	paired-match	upstream-widget-image-listener-errors.md
