@@ -8,9 +8,9 @@
 //! its dependency direction intact.
 
 use super::{
-    BackCallbackSubscription, CheckedModeBanner, Directionality, ErrorWidget, Localizations,
+    CheckedModeBanner, Directionality, ErrorWidget, Localizations,
     MediaQuery, MemoryRouteInformationProvider, NavigationNotification, NavigationNotificationKind,
-    NavigationNotificationListener, NavigationNotificationSubscription, RootBackButtonDispatcher,
+    NavigationNotificationListener, NavigationNotificationSubscription,
     RouteInformation, RouteInformationProvider, RouteInformationReportingType, Router, RouterError,
     SizedBox, Title, TitleController, Widget, WindowChromeSink,
 };
@@ -145,8 +145,6 @@ impl AppRouteEntry {
 struct WidgetsAppState {
     provider: MemoryRouteInformationProvider,
     provider_subscription: Option<super::RouteInformationSubscription>,
-    root_back_dispatcher: RootBackButtonDispatcher,
-    back_subscription: Option<BackCallbackSubscription>,
     home: Option<HomeBuilder>,
     routes: BTreeMap<String, RouteBuilder>,
     generate_route: Option<GenerateRoute>,
@@ -190,8 +188,6 @@ impl WidgetsAppController {
         let inner = Rc::new(RefCell::new(WidgetsAppState {
             provider: provider.clone(),
             provider_subscription: None,
-            root_back_dispatcher: RootBackButtonDispatcher::new(),
-            back_subscription: None,
             home: None,
             routes: BTreeMap::new(),
             generate_route: None,
@@ -211,16 +207,7 @@ impl WidgetsAppController {
                 WidgetsAppController::receive_platform_route(&inner, information);
             }
         }));
-        let weak = Rc::downgrade(&inner);
-        let back_subscription = inner.borrow().root_back_dispatcher.add_callback(move || {
-            weak.upgrade()
-                .is_some_and(|inner| WidgetsAppController::pop_inner(&inner))
-        });
-        {
-            let mut state = inner.borrow_mut();
-            state.provider_subscription = Some(provider_subscription);
-            state.back_subscription = Some(back_subscription);
-        }
+        inner.borrow_mut().provider_subscription = Some(provider_subscription);
         Self { inner }
     }
 
@@ -381,10 +368,7 @@ impl WidgetsAppController {
     #[must_use]
     pub fn dispatch_back(&self) -> bool {
         Self::ensure_initialized(&self.inner);
-        // Clone the handle so no borrow is held while back callbacks run;
-        // the root callback pops the stack through `inner.borrow_mut()`.
-        let dispatcher = self.inner.borrow().root_back_dispatcher.clone();
-        dispatcher.dispatch_back()
+        Self::pop_inner(&self.inner)
     }
 
     /// Builds the currently selected named-route subtree.
@@ -407,7 +391,7 @@ impl WidgetsAppController {
     pub fn into_widget(self) -> Widget {
         let revision = self.inner.borrow().revision.clone();
         let retained = self.clone();
-        Widget::stateful_builder(revision, move |_| {
+        let body = Widget::stateful_builder(revision, move |_| {
             let information = retained.current_route();
             let data = WidgetsAppData {
                 current_route: information,
@@ -437,7 +421,11 @@ impl WidgetsAppController {
                 current_revision.get() == mounted_revision
             })
             .wrap(Widget::environment_scope(data, stack.into()))
-        })
+        });
+        // Ordinary Back is a mounted view action. Expose this controller
+        // at its actual branch instead of making every constructed
+        // controller a thread-wide platform observer.
+        Widget::shared_environment_scope(Rc::new(self), body)
     }
 
     /// Alias for [`Self::into_widget`].

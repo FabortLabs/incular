@@ -38,3 +38,20 @@ new covering route midway through the swipe, and a later inner-only
 commit after the cover is dismissed. It passed alongside 20 focused
 Back, keyboard, input, and predictive transition controls. Android
 transport and Flutter design-system transitions are separate.
+
+## Named WidgetsApp controllers
+
+The named application path had equivalent failures: creation order
+could pop an outer page instead of the active child, let a hidden
+child consume Back, or allow a controller with no mounted application
+at all to intercept a different view's Back. Named controllers now
+publish their actual mounted scope and use the same inside-out order
+as animated navigators. Direct controller calls still work without a
+view, but they do not automatically subscribe to platform Back.
+
+An animated parent does not follow a swipe while its active named child
+can consume Back but has no interactive transition. The ordinary Back
+fallback pops that child; when the child reaches its root, the parent
+can follow the next swipe. Four focused native cases and 40 controls
+passed. These are supplemental cases, with the mounted path compared
+to the Flutter visibility probe above.

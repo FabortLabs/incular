@@ -4,11 +4,32 @@ use std::rc::Rc;
 
 use incular_navigation::Navigator;
 use incular_widgets::{
-    BackGestureEvent, BackGestureNotification as Notification,
-    internal::{ElementId, run_mounted_back_callback},
+    BackGestureEvent, BackGestureNotification as Notification, WidgetsAppController,
+    internal::{ElementId, dispatch_mounted_pop_route, run_mounted_back_callback},
 };
 
 use super::Runtime;
+
+enum MountedPopRoute {
+    Animated(Rc<Navigator>),
+    Named(Rc<WidgetsAppController>),
+}
+
+impl MountedPopRoute {
+    fn can_pop(&self) -> bool {
+        match self {
+            Self::Animated(navigator) => navigator.can_pop(),
+            Self::Named(controller) => controller.can_pop(),
+        }
+    }
+
+    fn dispatch(self) -> bool {
+        match self {
+            Self::Animated(navigator) => navigator.handle_mounted_pop_route(),
+            Self::Named(controller) => controller.dispatch_back(),
+        }
+    }
+}
 
 struct Follower {
     mount: ElementId,
@@ -40,17 +61,36 @@ impl Drop for MountedBackGesture {
 }
 
 impl Runtime {
+    fn mounted_pop_routes(&self) -> Vec<(ElementId, MountedPopRoute)> {
+        self.tree.active_pop_scopes(|value| {
+            if value.is::<Navigator>() {
+                value.clone().downcast().ok().map(MountedPopRoute::Animated)
+            } else if value.is::<WidgetsAppController>() {
+                value.clone().downcast().ok().map(MountedPopRoute::Named)
+            } else {
+                None
+            }
+        })
+    }
+
+    pub(super) fn dispatch_mounted_back_button(&self) -> bool {
+        dispatch_mounted_pop_route(
+            self.mounted_pop_routes()
+                .into_iter()
+                .map(|(_, route)| move || route.dispatch()),
+        )
+    }
+
     pub(super) fn handle_mounted_predictive_back(&mut self, event: BackGestureEvent) -> bool {
         if let BackGestureEvent::Start(start) = event {
             self.frame_requested |= self.predictive_navigation.cancel();
             if start.is_button_event() {
                 return false;
             }
-            let Some((mount, navigator)) = self
-                .tree
-                .active_pop_scopes::<Navigator>()
+            let Some((mount, MountedPopRoute::Animated(navigator))) = self
+                .mounted_pop_routes()
                 .into_iter()
-                .find(|(_, navigator)| navigator.can_pop())
+                .find(|(_, route)| route.can_pop())
             else {
                 return false;
             };

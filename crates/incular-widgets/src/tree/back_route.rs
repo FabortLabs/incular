@@ -10,10 +10,13 @@ impl WidgetTree {
     /// their elements and their navigator states remain mounted. The
     /// scan only runs after an actual unhandled back action.
     #[doc(hidden)]
-    pub fn active_pop_scopes<T: Any>(&self) -> Vec<(ElementId, Rc<T>)> {
+    pub fn active_pop_scopes<T>(
+        &self,
+        mut select: impl FnMut(&Rc<dyn Any>) -> Option<T>,
+    ) -> Vec<(ElementId, T)> {
         enum Visit<T> {
             Enter(ElementId),
-            Leave(ElementId, Rc<T>),
+            Leave(ElementId, T),
         }
 
         let mut active = Vec::new();
@@ -36,10 +39,8 @@ impl WidgetTree {
             if !Self::pop_branch_is_current(element) {
                 continue;
             }
-            if let Some(scope) = scope.filter(|scope| scope.is::<T>()) {
-                if let Ok(scope) = scope.clone().downcast::<T>() {
-                    pending.push(Visit::Leave(id, scope));
-                }
+            if let Some(scope) = scope.and_then(&mut select) {
+                pending.push(Visit::Leave(id, scope));
             }
             pending.extend(element.children.iter().copied().map(Visit::Enter));
         }

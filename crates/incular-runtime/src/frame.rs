@@ -5780,12 +5780,7 @@ impl Runtime {
             .dispatch_keyboard(self.focused, key(incular_core::KeyState::Up));
         let handled = handled
             || self.dismiss_transients(incular_widgets::TransientDismissReason::Escape)
-            || incular_widgets::internal::dispatch_mounted_pop_route(
-                self.tree
-                    .active_pop_scopes::<incular_navigation::Navigator>()
-                    .into_iter()
-                    .map(|(_, navigator)| move || navigator.handle_mounted_pop_route()),
-            );
+            || self.dispatch_mounted_back_button();
         if handled {
             self.frame_requested = true;
         }
