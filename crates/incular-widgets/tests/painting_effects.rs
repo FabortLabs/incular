@@ -77,7 +77,9 @@ fn composition_builders_accept_arbitrary_widgets_and_keep_lowering_inputs() {
         .child(Text::new("physical"))
         .build();
     let expected = PhysicalModel::new(Color::WHITE, Text::new("physical"));
-    assert_eq!(Widget::from(physical), Widget::from(expected));
+    // Lowering creates a fresh retained clip closure, which is not a
+    // configuration difference. Compare the descriptors before lowering.
+    assert_eq!(physical, expected);
 
     let physical_shape = PhysicalShape::builder()
         .clipper(Arc::new(Path::builder().build()))
