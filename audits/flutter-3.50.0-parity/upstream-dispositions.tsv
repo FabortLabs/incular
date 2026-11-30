@@ -6241,3 +6241,52 @@ packages/flutter/test/painting/system_fonts_test.dart	173	RangeSlider relayout u
 packages/flutter/test/painting/system_fonts_test.dart	200	Slider relayout upon system fonts changes	scope-excluded	upstream-painting-design-system-exclusions.md
 packages/flutter/test/painting/system_fonts_test.dart	245	TimePicker relayout upon system fonts changes	scope-excluded	upstream-painting-design-system-exclusions.md
 packages/flutter/test/painting/flutter_logo_test.dart	85	Flutter Logo golden test	paired-mismatch	upstream-flutter-logo-decoration.md#full-default-golden-measured-raster-mismatch
+packages/flutter/test/widgets/row_test.dart	31	Row with one Flexible child - no textDirection	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	66	Row with default main axis parameters - no textDirection	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	101	Row with MainAxisAlignment.center - no textDirection	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	133	Row with MainAxisAlignment.end - no textDirection	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	167	Row with MainAxisAlignment.spaceBetween - no textDirection	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	203	Row with MainAxisAlignment.spaceAround - no textDirection	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	241	Row with MainAxisAlignment.spaceEvenly - no textDirection	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	277	Row and MainAxisSize.min - no textDirection	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	309	Row MainAxisSize.min layout at zero size - no textDirection	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	335	Row with one Flexible child - LTR	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	389	Row with default main axis parameters - LTR	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	441	Row with MainAxisAlignment.center - LTR	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	485	Row with MainAxisAlignment.end - LTR	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	537	Row with MainAxisAlignment.spaceBetween - LTR	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	589	Row with MainAxisAlignment.spaceAround - LTR	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	649	Row with MainAxisAlignment.spaceEvenly - LTR	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	701	Row and MainAxisSize.min - LTR	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	745	Row MainAxisSize.min layout at zero size - LTR	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	769	Row with one Flexible child - RTL	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	823	Row with default main axis parameters - RTL	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	875	Row with MainAxisAlignment.center - RTL	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	919	Row with MainAxisAlignment.end - RTL	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	971	Row with MainAxisAlignment.spaceBetween - RTL	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	1023	Row with MainAxisAlignment.spaceAround - RTL	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	1083	Row with MainAxisAlignment.spaceEvenly - RTL	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	1135	Row and MainAxisSize.min - RTL	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	1179	Row MainAxisSize.min layout at zero size - RTL	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	1201	Default Row.spacing value	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/row_test.dart	1207	Can update Row.spacing value	paired-match	upstream-row-column.md#row
+packages/flutter/test/widgets/column_test.dart	12	Column with one flexible child	paired-match	upstream-row-column.md#column
+packages/flutter/test/widgets/column_test.dart	60	Column with default main axis parameters	paired-match	upstream-row-column.md#column
+packages/flutter/test/widgets/column_test.dart	108	Column with MainAxisAlignment.center	paired-match	upstream-row-column.md#column
+packages/flutter/test/widgets/column_test.dart	148	Column with MainAxisAlignment.end	paired-match	upstream-row-column.md#column
+packages/flutter/test/widgets/column_test.dart	196	Column with MainAxisAlignment.spaceBetween	paired-match	upstream-row-column.md#column
+packages/flutter/test/widgets/column_test.dart	244	Column with MainAxisAlignment.spaceAround	paired-match	upstream-row-column.md#column
+packages/flutter/test/widgets/column_test.dart	300	Column with MainAxisAlignment.spaceEvenly	paired-match	upstream-row-column.md#column
+packages/flutter/test/widgets/column_test.dart	348	Column and MainAxisSize.min	paired-match	upstream-row-column.md#column
+packages/flutter/test/widgets/column_test.dart	385	Column MainAxisSize.min layout at zero size	paired-match	upstream-row-column.md#column
+packages/flutter/test/widgets/column_test.dart	407	Column with one flexible child	paired-match	upstream-row-column.md#column
+packages/flutter/test/widgets/column_test.dart	456	Column with default main axis parameters	paired-match	upstream-row-column.md#column
+packages/flutter/test/widgets/column_test.dart	505	Column with MainAxisAlignment.center	paired-match	upstream-row-column.md#column
+packages/flutter/test/widgets/column_test.dart	546	Column with MainAxisAlignment.end	paired-match	upstream-row-column.md#column
+packages/flutter/test/widgets/column_test.dart	595	Column with MainAxisAlignment.spaceBetween	paired-match	upstream-row-column.md#column
+packages/flutter/test/widgets/column_test.dart	644	Column with MainAxisAlignment.spaceAround	paired-match	upstream-row-column.md#column
+packages/flutter/test/widgets/column_test.dart	701	Column with MainAxisAlignment.spaceEvenly	paired-match	upstream-row-column.md#column
+packages/flutter/test/widgets/column_test.dart	750	Column and MainAxisSize.min	paired-match	upstream-row-column.md#column
+packages/flutter/test/widgets/column_test.dart	789	Column MainAxisSize.min layout at zero size	paired-match	upstream-row-column.md#column
+packages/flutter/test/widgets/column_test.dart	809	Default Column.spacing value	paired-match	upstream-row-column.md#column
+packages/flutter/test/widgets/column_test.dart	817	Can update Column.spacing value	paired-match	upstream-row-column.md#column
