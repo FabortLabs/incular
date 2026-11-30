@@ -30,6 +30,8 @@ pub use bundled_cache::{
 #[doc(hidden)]
 pub use file_worker::{FileImageWorker, FileImageWorkerScope};
 pub use info::ImageInfo;
+#[doc(hidden)]
+pub use stream::ImageStreamLiveUse;
 pub use webp_animation::AnimatedWebpDecoder;
 pub use gif_animation::{AnimatedGifDecoder, has_gif_signature};
 pub use listener::{

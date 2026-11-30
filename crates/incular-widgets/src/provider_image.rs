@@ -16,7 +16,7 @@ use incular_image::{
     AnyImageProvider, ImageChunkEvent, ImageChunkSubscription, ImageConfiguration, ImageError,
     ImageHandle, ImageInfo,
     ImageLoadState, ImagePlayback, ImagePlaybackKeepAlive, ImagePlaybackSubscription,
-    ImageProvider, ImageResizeOptions, ImageStream, ResizeImage,
+    ImageProvider, ImageResizeOptions, ImageStream, ImageStreamLiveUse, ResizeImage,
 };
 
 use crate::scroll_aware_image_provider::{ScrollAwareContext, ScrollAwareImageProvider};
@@ -337,6 +337,8 @@ struct ProviderImageState {
     resolved: RefCell<Option<(AnyImageProvider, ImageConfiguration, ImageResizeOptions)>>,
     stream: RefCell<Option<ImageStream>>,
     chunk_binding: RefCell<Option<ChunkBinding>>,
+    live: RefCell<Option<ImageStreamLiveUse>>,
+    error: RefCell<Option<ImageError>>,
     /// `_imageInfo`: the image last shown, kept across providers when the
     /// playback is gapless.
     image: RefCell<Option<ImageHandle>>,
@@ -347,7 +349,7 @@ struct ProviderImageState {
     /// The stream was complete when this state subscribed to it (Flutter's
     /// `synchronousCall`).
     complete_on_subscribe: Cell<bool>,
-    frames_before_subscription: Cell<u64>,
+    last_frames_seen: Cell<u64>,
     /// `_scrollAwareContext` of the current resolution.
     scroll_context: RefCell<Option<ScrollAwareContext>>,
 }
@@ -356,17 +358,31 @@ impl Drop for ProviderImageState {
     /// `_ImageState.dispose` disposes `_scrollAwareContext`, so a deferred
     /// resolution never starts.
     fn drop(&mut self) {
-        if let Some(context) = self.scroll_context.get_mut() {
-            context.dispose();
-        }
+        self.dispose_mount();
     }
 }
 
 impl RetainedState for ProviderImageState {
+    const DISPOSE_ON_UNMOUNT: bool = true;
+
+    fn dispose(&self) {
+        self.dispose_mount();
+    }
+
     fn rebind_revision(&self, _revision: Rc<Cell<u64>>) {}
 }
 
 impl ProviderImageState {
+    fn dispose_mount(&self) {
+        self.live.borrow_mut().take();
+        self.stop_observing_chunks();
+        self.stream.borrow_mut().take();
+        self.image.borrow_mut().take();
+        if let Some(context) = self.scroll_context.borrow_mut().take() {
+            context.dispose();
+        }
+    }
+
     /// `_resolveImage` and `_updateSourceStream`: a new stream when the
     /// provider or configuration changed.
     fn stream(
@@ -398,6 +414,8 @@ impl ProviderImageState {
         }
         self.frame.set(None);
         self.synchronous.set(false);
+        self.error.borrow_mut().take();
+        self.live.borrow_mut().take();
         self.stop_observing_chunks();
         // `_resolveImage` wraps the provider in a `ScrollAwareImageProvider`.
         // A new resolution disposes the previous context, so a deferred
@@ -422,7 +440,7 @@ impl ProviderImageState {
         let next = ScrollAwareImageProvider::new(scroll_context, provider).resolve(&key.1);
         let synchronous = next.has_ready_frame();
         self.complete_on_subscribe.set(synchronous);
-        self.frames_before_subscription.set(
+        self.last_frames_seen.set(
             next.frames_published().saturating_sub(u64::from(synchronous)),
         );
         *resolved = Some(key);
@@ -465,36 +483,69 @@ impl ProviderImageState {
         if config.error_builder.is_some() {
             stream.suppress_unhandled_errors();
         }
-        // Decoded frames and errors always matter. Download events only
-        // wake a widget with a loading builder, and old events are not
-        // replayed when it installs that builder on an existing stream.
-        let (progress, error) = match stream.frame_state() {
-            ImageLoadState::Loading(_) if config.loading_builder.is_some() => {
-                (self.loading_progress(&stream), None)
+        let paused = playback_paused(context);
+        let has_frame = self.frame.get().is_some();
+        let active = self.live.borrow().is_some();
+        let resuming = !paused && !active && has_frame;
+        let frozen = paused && has_frame;
+        let mut progress = None;
+        if frozen {
+            // Retain the stream and displayed pixels, but stop listening.
+            self.live.borrow_mut().take();
+            self.stop_observing_chunks();
+        } else {
+            if !active {
+                self.live.replace(Some(stream.retain_listener_group()));
             }
-            ImageLoadState::Loading(_) => {
-                self.stop_observing_chunks();
-                (None, None)
-            }
-            ImageLoadState::Ready(image) => {
-                self.stop_observing_chunks();
-                // `_handleImageFrame`.
-                let index = stream
-                    .frames_published()
-                    .saturating_sub(self.frames_before_subscription.get())
-                    .saturating_sub(1);
-                if self.image.borrow().as_ref() != Some(&image) {
-                    *self.image.borrow_mut() = Some(image);
+            // A muted image still needs its first frame. If it is already
+            // here, don't track another future frame just to accept this one.
+            let state = if paused && stream.has_ready_frame() {
+                stream.untracked_state()
+            } else {
+                stream.frame_state()
+            };
+            match state {
+                ImageLoadState::Loading(_) => {
+                    if config.loading_builder.is_some() {
+                        progress = self.loading_progress(&stream);
+                    } else {
+                        self.stop_observing_chunks();
+                    }
                 }
-                self.frame.set(Some(u32::try_from(index).unwrap_or(u32::MAX)));
-                self.synchronous.set(self.complete_on_subscribe.get());
-                (None, None)
+                ImageLoadState::Ready(image) => {
+                    self.stop_observing_chunks();
+                    self.error.borrow_mut().take();
+                    if paused {
+                        self.live.borrow_mut().take();
+                    }
+                    let total = stream.frames_published();
+                    let delta = if resuming {
+                        // Reattaching to a warm stream replays its most recent
+                        // frame, not every event emitted while muted.
+                        1
+                    } else {
+                        total.saturating_sub(self.last_frames_seen.get())
+                    };
+                    self.last_frames_seen.set(total);
+                    let index = self.frame.get().map_or_else(
+                        || delta.saturating_sub(1),
+                        |previous| u64::from(previous).saturating_add(delta),
+                    );
+                    self.frame.set(Some(u32::try_from(index).unwrap_or(u32::MAX)));
+                    self.synchronous.set(
+                        self.synchronous.get() || self.complete_on_subscribe.get() || resuming,
+                    );
+                    if self.image.borrow().as_ref() != Some(&image) {
+                        *self.image.borrow_mut() = Some(image);
+                    }
+                }
+                ImageLoadState::Failed(error) => {
+                    self.stop_observing_chunks();
+                    self.error.replace(Some(error));
+                }
             }
-            ImageLoadState::Failed(error) => {
-                self.stop_observing_chunks();
-                (None, Some(error))
-            }
-        };
+        }
+        let error = self.error.borrow().clone();
         if let (Some(error), Some(builder)) = (&error, &config.error_builder) {
             return builder(context, error);
         }
@@ -506,6 +557,13 @@ impl ProviderImageState {
             progress,
         )
     }
+}
+
+fn playback_paused(context: &BuildContext<'_>) -> bool {
+    !context.ticker_mode_enabled()
+        || context
+            .media_query_disable_animations()
+            .unwrap_or_else(|| context.disable_animations())
 }
 
 #[derive(Default)]
@@ -606,12 +664,7 @@ impl PlaybackImageState {
                 ..PlaybackFrame::default()
             };
         }
-        self.paused.set(
-            !context.ticker_mode_enabled()
-                || context
-                    .media_query_disable_animations()
-                    .unwrap_or_else(|| context.disable_animations()),
-        );
+        self.paused.set(playback_paused(context));
         if self.paused.get() && self.displayed.borrow().frame.is_some() {
             self.unlisten();
         } else if self.subscription.borrow().is_none() {
@@ -793,10 +846,9 @@ impl From<ProviderImage> for Widget {
         match &config.source {
             ImageWidgetSource::Provider(provider) => {
                 let provider = provider.clone();
-                Widget::retained_builder(
+                Widget::mount_scoped_builder(
                     |_| ProviderImageState::default(),
-                    move |state, context, _| state.build(&config, &provider, context),
-                    false,
+                    move |state, context| state.build(&config, &provider, context),
                 )
             }
             ImageWidgetSource::AnimatedMemory { bytes, fallback } => {

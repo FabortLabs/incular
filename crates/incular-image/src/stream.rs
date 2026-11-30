@@ -100,7 +100,8 @@ pub struct ImageStream {
 pub(crate) struct WeakImageStream(Weak<StreamCell>);
 
 /// An active listener group retains the stream after its first frame.
-pub(crate) struct ImageStreamLiveUse(ImageStream);
+#[doc(hidden)]
+pub struct ImageStreamLiveUse(ImageStream);
 
 impl Drop for ImageStreamLiveUse {
     fn drop(&mut self) {
@@ -145,13 +146,22 @@ impl ImageStream {
         self.cell.listener_groups.get_or_init(Default::default)
     }
 
-    pub(crate) fn retain_listener_group(&self) -> ImageStreamLiveUse {
+    /// Keeps this stream live on behalf of an observing framework element.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn retain_listener_group(&self) -> ImageStreamLiveUse {
         self.adjust_live_listeners(1, true);
         ImageStreamLiveUse(self.clone())
     }
 
+    /// Number of actively observing listener groups, including widgets.
+    #[must_use]
+    pub fn live_listener_count(&self) -> usize {
+        self.cell.live_listeners.get()
+    }
+
     pub(crate) fn has_live_listeners(&self) -> bool {
-        self.cell.live_listeners.get() != 0
+        self.live_listener_count() != 0
     }
 
     pub(crate) fn has_live_image_observers(&self) -> bool {
@@ -548,7 +558,9 @@ impl ImageStream {
         *listeners.upstream.borrow_mut() = Some(upstream);
     }
 
-    pub(crate) fn untracked_state(&self) -> ImageLoadState {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn untracked_state(&self) -> ImageLoadState {
         self.read_state(false, false)
     }
 

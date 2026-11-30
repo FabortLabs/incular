@@ -6921,3 +6921,9 @@ packages/flutter/test/widgets/image_test.dart	567	Duplicate listener registratio
 packages/flutter/test/widgets/image_test.dart	614	Duplicate error listeners are all called	paired-mismatch	upstream-widget-image-listener-errors.md
 packages/flutter/test/widgets/image_test.dart	664	Listeners are only removed if callback tuple matches	paired-mismatch	upstream-widget-image-listener-errors.md
 packages/flutter/test/widgets/image_test.dart	711	Removing listener removes one listener and error listener	paired-match	upstream-widget-image-listener-errors.md
+packages/flutter/test/widgets/image_test.dart	434	Verify Image stops listening to ImageStream	paired-mismatch	upstream-mounted-image-stream.md
+packages/flutter/test/widgets/image_test.dart	883	TickerMode controls stream registration	paired-mismatch	upstream-mounted-image-stream.md
+packages/flutter/test/widgets/image_test.dart	917	MediaQuery.disableAnimations controls stream registration	paired-mismatch	upstream-mounted-image-stream.md
+packages/flutter/test/widgets/image_test.dart	2365	Same image provider in multiple parts of the tree, no cache room left	paired-mismatch	upstream-mounted-image-stream.md
+packages/flutter/test/widgets/image_test.dart	2756	Keeps stream alive when ticker mode is disabled	paired-match	upstream-mounted-image-stream.md
+packages/flutter/test/widgets/image_test.dart	2772	Keeps stream alive when animations are disabled	paired-match	upstream-mounted-image-stream.md
