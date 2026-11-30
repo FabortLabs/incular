@@ -308,3 +308,18 @@ behavior beginning at precisely 500 ms with a nonzero anchor. The pinned
 verified but Dart's subclass and constructor member reflection are
 not duplicated, so it remains partial. All 12 focused native checks
 passed; the outside-view diagnostic was separately ignored.
+
+## Source and overlay lifetime
+
+Pinned :2708 and :3840 pass in both runtimes. Real mounted fixtures
+tear down a pending pointer recognizer before its up, or tear down the
+whole overlay during an established drag before another move and up.
+Neither path leaves a stale tap or visible feedback. The retained
+tree is validated after every phase.
+
+Pinned :2849 passes in Flutter but fails the exact native sequence:
+removing just the source also removes its already-mounted feedback
+even though the target and overlay stay live. The native expected
+failure is tracked as an opt-in regression. It requires the feedback
+and ongoing pointer contact to outlive their source; simply
+suppressing a teardown error does not fix the case.
