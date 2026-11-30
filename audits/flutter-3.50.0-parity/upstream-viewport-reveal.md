@@ -343,6 +343,34 @@ pair those original text-containing golden registrations (:2423 and :2452).
 mkdir -p .tmp/viewport-shrink-raster
 export INCULAR_VIEWPORT_CAPTURE_DIR="$(pwd)/.tmp/viewport-shrink-raster"
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe shrinkwrap_viewport_clip_pixels_test.dart
-INCULAR_WGPU_REQUIRE_GPU=1 cargo test --locked --offline -j1 -p incular-desktop \
-  --test flutter350_shrinkwrap_clip_pixels -- --test-threads=1
+INCULAR_WGPU_REQUIRE_GPU=1 cargo test --locked --offline -j1 -p incular-parity-harness \
+  --test shrinkwrap_clip_pixels -- --test-threads=1 \
+  --exact clipped_overscrolled_content_does_not_paint_through_translucent_siblings
+```
+
+### Remaining glyph hinting mismatch in the original text scenes
+
+The reference probe also replays the original measured `Text('Item n')`
+rows, default tester text, translucency, clip, and gesture. It verifies the
+original first/last row positions and collects complete frames. The native
+harness uses the exact embedded FlutterTest font, not Ahem, and matches
+the tester's 14-pixel white text on this view. Of the 2,880,000 pixels
+checked, 2,876,430 match exactly. The remaining differences are exclusively
+glyph edge samples (all x < 84): 770 before and after the drag for each
+layout, 210 during the unbounded drag, and 280 during the constrained drag.
+The sibling rows and clip geometry are exact throughout.
+
+The opt-in native text comparison remains deliberately strict and currently
+fails with the unmodified font. It is not counted as two paired originals.
+See [the existing FlutterTest hinting diagnosis](upstream-editable-selection-paint.md#why-the-last-glyph-rows-differ).
+The reference dump, production glyph path, and fonts are not modified to
+make the test pass.
+
+```bash
+python3 audits/flutter-3.50.0-parity/extract-flutter-test-font.py \
+  .tmp/flutter .tmp/viewport-shrink-raster/FlutterTest-embedded.ttf
+export INCULAR_FLUTTER_TEST_FONT_PATH="$(pwd)/.tmp/viewport-shrink-raster/FlutterTest-embedded.ttf"
+INCULAR_WGPU_REQUIRE_GPU=1 cargo test --locked --offline -j1 -p incular-parity-harness \
+  --test shrinkwrap_clip_pixels -- --test-threads=1 \
+  --exact clipped_overscrolled_text_matches_the_pinned_flutter_frame
 ```
