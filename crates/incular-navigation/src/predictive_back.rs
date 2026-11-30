@@ -26,13 +26,22 @@ impl Navigator {
     /// Floats at the first route so system Back can bubble out of this host.
     #[doc(hidden)]
     pub fn handle_mounted_pop_route(&self) -> bool {
-        self.can_pop()
-            && matches!(
-                self.maybe_pop(),
-                crate::PopResult::Popped(_)
-                    | crate::PopResult::HandledLocally
-                    | crate::PopResult::Blocked
-            )
+        self.mounted_pop_attempt().handled
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn mounted_pop_attempt(&self) -> incular_widgets::PopAttempt {
+        use incular_widgets::PopAttempt;
+        if !self.can_pop() {
+            return PopAttempt::unhandled();
+        }
+        match self.maybe_pop() {
+            crate::PopResult::Popped(_) => PopAttempt::popped(None),
+            crate::PopResult::HandledLocally => PopAttempt::rejected(),
+            crate::PopResult::Blocked => PopAttempt::blocked(),
+            crate::PopResult::Empty => PopAttempt::unhandled(),
+        }
     }
 
     /// Flutter `NavigatorState.userGestureInProgress`: whether a user

@@ -149,6 +149,7 @@ struct DispatcherState {
     children: Vec<ChildEntry>,
     pop_guards: Vec<PopGuardEntry>,
     fallback: Option<Fallback>,
+    is_current_route: Option<Rc<dyn Fn() -> bool>>,
     parent: Option<Weak<RefCell<DispatcherState>>>,
     parent_link: Option<BackRegistration>,
 }
@@ -161,6 +162,7 @@ impl Default for DispatcherState {
             children: Vec::new(),
             pop_guards: Vec::new(),
             fallback: None,
+            is_current_route: None,
             parent: None,
             parent_link: None,
         }
@@ -272,6 +274,41 @@ impl BackButtonDispatcher {
         let dispatcher = Self::new();
         dispatcher.set_fallback(fallback);
         dispatcher
+    }
+
+    /// A dispatcher owned by one mounted route. Its guards are separate
+    /// from those on retained but noncurrent routes in the same navigator.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn for_mounted_route(
+        is_current: impl Fn() -> bool + 'static,
+        fallback: impl Fn() -> PopAttempt + 'static,
+    ) -> Self {
+        let dispatcher = Self::with_fallback(fallback);
+        dispatcher.state.borrow_mut().is_current_route = Some(Rc::new(is_current));
+        dispatcher
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn is_current_mounted_route(&self) -> bool {
+        let is_current = self.state.borrow().is_current_route.clone();
+        is_current.is_some_and(|is_current| is_current())
+    }
+
+    /// Whether a route guard will consume ordinary Back without popping.
+    /// Used before handing an interactive swipe to an animated ancestor.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_blocking_pop_guard(&self) -> bool {
+        let guards: Vec<_> = self
+            .state
+            .borrow()
+            .pop_guards
+            .iter()
+            .map(|entry| entry.can_pop.clone())
+            .collect();
+        guards.iter().any(|can_pop| !can_pop())
     }
 
     /// Installs the final navigation fallback.  The navigation crate's

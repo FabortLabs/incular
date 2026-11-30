@@ -116,6 +116,7 @@ struct AppRouteEntry {
     information: RouteInformation,
     generated: Option<Widget>,
     named_widget: Rc<OnceCell<Widget>>,
+    back_scope: Rc<OnceCell<Rc<crate::NavigationBackButtonDispatcher>>>,
 }
 
 impl AppRouteEntry {
@@ -125,11 +126,37 @@ impl AppRouteEntry {
             information,
             generated,
             named_widget: Rc::default(),
+            back_scope: Rc::default(),
         }
     }
 
     fn named(information: RouteInformation) -> Self {
         Self::new(information, None)
+    }
+
+    fn mounted_back_scope(
+        &self,
+        controller: &WidgetsAppController,
+    ) -> Rc<crate::NavigationBackButtonDispatcher> {
+        self.back_scope.get_or_init(|| {
+            let owner = Rc::downgrade(&controller.inner);
+            let key = self.key;
+            Rc::new(crate::NavigationBackButtonDispatcher::for_mounted_route(
+                {
+                    let owner = owner.clone();
+                    move || owner.upgrade().is_some_and(|inner| {
+                        inner.borrow().stack.last().is_some_and(|entry| entry.key == key)
+                    })
+                },
+                move || {
+                    if owner.upgrade().is_some_and(|inner| WidgetsAppController::pop_inner(&inner)) {
+                        crate::PopAttempt::popped(None)
+                    } else {
+                        crate::PopAttempt::unhandled()
+                    }
+                },
+            ))
+        }).clone()
     }
 
     fn mounted_widget(&self, controller: &WidgetsAppController) -> Widget {
@@ -406,7 +433,10 @@ impl WidgetsAppController {
                 let current = Some(index) == active;
                 let child = Widget::environment_scope(
                     crate::internal::TapRegionRouteCurrent(current),
-                    entry.mounted_widget(&retained),
+                    Widget::shared_environment_scope(
+                        entry.mounted_back_scope(&retained),
+                        entry.mounted_widget(&retained),
+                    ),
                 );
                 Widget::from(
                     crate::Semantics::new(child)

@@ -380,6 +380,7 @@ pub struct RouteOutlet {
     bindings: HashMap<RouteId, RouteTaskBinding>,
     tags: Rc<RefCell<HashMap<RouteId, Key>>>,
     route_focus_scopes: RefCell<HashMap<RouteId, MountedRouteFocusScope>>,
+    route_back_scopes: RefCell<HashMap<RouteId, Rc<incular_widgets::NavigationBackButtonDispatcher>>>,
     /// Directly nested outlets, weakest first. Elements inside a nested
     /// outlet belong to it even when an outer tag sits above them;
     /// transitivity follows containment, so only direct children register.
@@ -532,6 +533,7 @@ impl RouteOutlet {
             bindings: HashMap::new(),
             tags,
             route_focus_scopes: RefCell::default(),
+            route_back_scopes: RefCell::default(),
             nested,
             modal_route_scopes: true,
             host_overlay_routes: true,
@@ -1216,6 +1218,8 @@ impl RouteOutlet {
                 content,
             );
         }
+        let back = self.route_back_scope(route.id);
+        let content = incular_widgets::internal::shared_environment_scope(back, content);
         // A retiring page is still the same mounted subtree for the rest
         // of its animation. Toggle policies on the persistent wrappers
         // rather than replacing the route's scope and rebuilding its body.
@@ -1237,6 +1241,23 @@ impl RouteOutlet {
             wrapped = wrapped.block_semantics();
         }
         wrapped.with_key(self.tag_for(route.id))
+    }
+
+    fn route_back_scope(&self, id: RouteId) -> Rc<incular_widgets::NavigationBackButtonDispatcher> {
+        self.route_back_scopes
+            .borrow_mut()
+            .entry(id)
+            .or_insert_with(|| {
+                let navigator = self.navigator.clone();
+                Rc::new(incular_widgets::NavigationBackButtonDispatcher::for_mounted_route(
+                    move || navigator.current().is_some_and(|route| route.id == id),
+                    {
+                        let navigator = self.navigator.clone();
+                        move || navigator.mounted_pop_attempt()
+                    },
+                ))
+            })
+            .clone()
     }
 
     /// What a mounted route presents: its child, or for a hosted overlay
@@ -1760,6 +1781,9 @@ impl RouteOutlet {
         });
         let tags = self.tags.borrow();
         self.route_focus_scopes
+            .get_mut()
+            .retain(|id, _| tags.contains_key(id));
+        self.route_back_scopes
             .get_mut()
             .retain(|id, _| tags.contains_key(id));
     }

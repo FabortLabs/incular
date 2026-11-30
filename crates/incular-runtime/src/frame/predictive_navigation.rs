@@ -4,7 +4,8 @@ use std::rc::Rc;
 
 use incular_navigation::Navigator;
 use incular_widgets::{
-    BackGestureEvent, BackGestureNotification as Notification, WidgetsAppController,
+    BackGestureEvent, BackGestureNotification as Notification, NavigationBackButtonDispatcher,
+    WidgetsAppController,
     internal::{ElementId, dispatch_mounted_pop_route, run_mounted_back_callback},
 };
 
@@ -13,6 +14,7 @@ use super::Runtime;
 enum MountedPopRoute {
     Animated(Rc<Navigator>),
     Named(Rc<WidgetsAppController>),
+    Guarded(Rc<NavigationBackButtonDispatcher>),
 }
 
 impl MountedPopRoute {
@@ -20,6 +22,7 @@ impl MountedPopRoute {
         match self {
             Self::Animated(navigator) => navigator.can_pop(),
             Self::Named(controller) => controller.can_pop(),
+            Self::Guarded(dispatcher) => dispatcher.has_blocking_pop_guard(),
         }
     }
 
@@ -27,6 +30,7 @@ impl MountedPopRoute {
         match self {
             Self::Animated(navigator) => navigator.handle_mounted_pop_route(),
             Self::Named(controller) => controller.dispatch_back(),
+            Self::Guarded(dispatcher) => dispatcher.dispatch_back().handled,
         }
     }
 }
@@ -67,6 +71,11 @@ impl Runtime {
                 value.clone().downcast().ok().map(MountedPopRoute::Animated)
             } else if value.is::<WidgetsAppController>() {
                 value.clone().downcast().ok().map(MountedPopRoute::Named)
+            } else if value
+                .downcast_ref::<NavigationBackButtonDispatcher>()
+                .is_some_and(NavigationBackButtonDispatcher::is_current_mounted_route)
+            {
+                value.clone().downcast().ok().map(MountedPopRoute::Guarded)
             } else {
                 None
             }

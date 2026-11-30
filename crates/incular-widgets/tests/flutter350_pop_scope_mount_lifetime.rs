@@ -59,7 +59,7 @@ fn two_identical_pop_scopes_keep_independent_mount_registrations() {
     );
 }
 
-/// pop_scope_test.dart:416, portable nested back routing only.
+/// pop_scope_test.dart:415, portable nested back routing only.
 #[test]
 fn an_outer_root_veto_still_handles_back_when_a_nested_root_cannot_pop() {
     let outer = Dispatcher::new();

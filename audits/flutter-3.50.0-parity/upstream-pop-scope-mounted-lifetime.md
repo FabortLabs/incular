@@ -14,7 +14,7 @@ drop their tokens at removal, and move an existing binding when its
 inherited dispatcher changes. Disabling a BackButtonListener releases
 its registration immediately, before the replacement child lays out.
 
-The unchanged :416 nested original ran on Linux; its Android-only
+The unchanged :415 nested original ran on Linux; its Android-only
 platform-message assertion is not active in that run. In the native
 portable fixture an inner root declines Back, the outer root veto
 claims it without popping, and changing the veto to allow makes Back
@@ -24,3 +24,22 @@ Both registrations stay partial. The portable dispatcher report is
 not the Android host message `SystemNavigator.setFrameworkHandlesBack`,
 and the nested native fixture uses an explicitly bound portable
 dispatcher rather than claiming automatic platform setup.
+
+## Connecting the veto to an actual route
+
+An authored Flutter probe confirms that a mounted root veto consumes
+system Back while its nested root stays visible, then bubbles when
+allowed. On a detail route the same kind of scope reports denial and
+then a successful pop. The native baseline missed both cases: mounting
+a PopScope without a manually supplied dispatcher did not register it
+with the route host.
+
+Animated outlets and named WidgetsApp pages now each give their
+current route a retained scoped dispatcher. Normal system Back reaches
+that route's guards and passes the actual pop outcome to mounted
+callbacks. A hidden guard does not affect the foreground route; the
+revealed root can immediately become a veto again. A mounted veto
+also prevents predictive motion from starting on that route.
+Four direct tests and 34 nearby native controls passed. Programmatic
+opaque result delivery and Android's host capability reporting remain
+separate checks.
