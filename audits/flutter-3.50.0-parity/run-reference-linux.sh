@@ -17,6 +17,7 @@ usage() {
     '       bash run-reference-linux.sh tooling WIDGET_PREVIEW_FILE_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-scaffold WIDGET_PREVIEW_FILE_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh scaffold WIDGET_PREVIEW_FILE_test.dart "Exact full test name" [...]' \
+    '       bash run-reference-linux.sh scaffold-cli dtd_services_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh scaffold-probe FILE_test.dart "Exact full test name" [...]' >&2
   exit 2
 }
@@ -40,7 +41,7 @@ case "$mode" in
     [[ "$test_file" =~ ^[a-z0-9_]+_test\.dart$ ]] || usage
     fixture="$audit/reference-probes/test/$test_file"
     ;;
-  upstream|web-raw-keyboard|web-text-input|web-editable|web-editable-shortcuts|web-semantics|web-basic|web-selectable|web-selectable-menu|web-focus|web-paragraph|web-scaffold|tooling|scaffold|scaffold-probe)
+  upstream|web-raw-keyboard|web-text-input|web-editable|web-editable-shortcuts|web-semantics|web-basic|web-selectable|web-selectable-menu|web-focus|web-paragraph|web-scaffold|tooling|scaffold|scaffold-cli|scaffold-probe)
     (( $# >= 1 && $# <= 5 )) || usage
     if [[ "$mode" == tooling ]]; then
       [[ "$test_file" =~ ^([a-z0-9_]+/)*[a-z0-9_]+_test\.dart$ ]] || usage
@@ -56,6 +57,15 @@ case "$mode" in
           fixture="$tool_root/test/commands.shard/hermetic/widget_preview/$test_file"
           ;;
       esac
+    elif [[ "$mode" == scaffold-cli ]]; then
+      [[ "$test_file" == dtd_services_test.dart ]] || usage
+      scaffold_root="$flutter_root/dev/integration_tests/widget_preview_scaffold"
+      fixture="$scaffold_root/test/$test_file"
+      package_config="$flutter_root/packages/flutter_tools/.dart_tool/package_config.json"
+      if [[ ! -f "$package_config" ]]; then
+        printf '%s\n' 'Initialize the pinned flutter_tools package first.' >&2
+        exit 1
+      fi
     elif [[ "$mode" == scaffold || "$mode" == web-scaffold || "$mode" == scaffold-probe ]]; then
       [[ "$test_file" =~ ^[a-z0-9_]+_test\.dart$ ]] || usage
       scaffold_root="$flutter_root/dev/integration_tests/widget_preview_scaffold"
@@ -105,6 +115,19 @@ if [[ "$mode" == probe ]]; then
   cp -- "$audit/reference-probes/pubspec.yaml" "$scratch/pubspec.yaml"
   cp -- "$fixture" "$scratch/test/$test_file"
   fixture="test/$test_file"
+elif [[ "$mode" == scaffold-cli ]]; then
+  cat > "$scratch/pubspec.yaml" <<'YAML'
+name: incular_preview_dtd_reference
+publish_to: none
+environment:
+  sdk: ^3.13.0-0
+dependencies:
+  flutter:
+    sdk: flutter
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+YAML
 elif [[ "$mode" == scaffold || "$mode" == web-scaffold || "$mode" == scaffold-probe ]]; then
   cp -R -- "$scaffold_root/lib" "$scaffold_root/test" "$scratch/"
   if [[ "$mode" == scaffold-probe ]]; then
@@ -224,12 +247,43 @@ else
     cat pub.log >&2
     exit 1
   fi
+  if [[ "$mode" == scaffold-cli ]]; then
+    # The preview DTD fixture needs both the Flutter test engine (for
+    # framework listenables) and the pinned CLI packages (for the real
+    # daemon). Resolve relative URIs at their original configs, then
+    # overlay newer tool packages without modifying either checkout.
+    python3 - .dart_tool/package_config.json "$package_config" "$scaffold_root" <<'CONFIG'
+import json
+import sys
+from pathlib import Path
+from urllib.parse import urljoin
+
+framework, cli, scaffold = map(Path, sys.argv[1:])
+combined = {}
+for path in (framework, cli):
+    source = json.loads(path.read_text(encoding="utf-8"))
+    for package in source["packages"]:
+        package["rootUri"] = urljoin(path.resolve().as_uri(), package["rootUri"])
+        combined[package["name"]] = package
+combined["widget_preview_scaffold"] = {
+    "name": "widget_preview_scaffold",
+    "rootUri": scaffold.resolve().as_uri() + "/",
+    "packageUri": "lib/",
+    "languageVersion": "3.12",
+}
+framework.write_text(
+    json.dumps({"configVersion": 2, "packages": list(combined.values())}),
+    encoding="utf-8",
+)
+CONFIG
+    export FLUTTER_ROOT="$flutter_root"
+  fi
 
   test_args=(--no-pub --concurrency=1 --reporter expanded)
   if [[ "$mode" == web-* ]]; then
     test_args=(--no-pub --platform chrome --reporter expanded)
   fi
-  if [[ "$mode" == upstream || "$mode" == web-* || "$mode" == scaffold || "$mode" == scaffold-probe ]]; then
+  if [[ "$mode" == upstream || "$mode" == web-* || "$mode" == scaffold || "$mode" == scaffold-cli || "$mode" == scaffold-probe ]]; then
     test_args+=(--name "$pattern")
   fi
   "$flutter" test "${test_args[@]}" "$fixture" 2>&1 | tee result.log

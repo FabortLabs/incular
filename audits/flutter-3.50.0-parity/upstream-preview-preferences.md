@@ -13,12 +13,11 @@ the JSON before replacing the previous file; a failed publication
 leaves the working snapshot unchanged. Two preference tests and
 twelve adjacent preview IDE tests passed.
 
-The original scaffold DTD registration at :122 is partial. The
-isolated scaffold runner rejects CLI-internal imports, and a direct
-Dart VM attempt with the tooling packages could not load the
-scaffold's Flutter foundation dependency. The authored fixture
-verifies Flutter's real storage class and the native tests verify the
-local store, not a live service invocation or UI connection.
+The first isolated scaffold runner rejected CLI-internal imports, while
+the direct Dart VM could not load the scaffold's Flutter foundation
+dependency. The authored fixture verifies Flutter's real storage class
+and the native tests verify the local store. The exact source now also
+runs through the combined runner below.
 
 ## Host request and response
 
@@ -34,5 +33,26 @@ The native host handler passed two focused tests for response shape, error
 distinctions, and the resulting disk contents; two adjacent storage tests
 also passed. The handler accepts host-routed calls but does not itself own a
 network connection or the preview client's startup. The original fixture is
-still partial: the actual Flutter client and the native live transport were
-not exercised by these probes. The paired count is unchanged.
+still partial on Incular: the native live transport was not exercised.
+The paired count is unchanged.
+
+
+## Exact Flutter scaffold with the real daemon
+
+The combined runner loads the pinned CLI dependencies into an isolated
+Flutter engine test process. It runs the unchanged original scaffold
+fixture, including the actual Flutter preview client and a real Dart
+Tooling Daemon. These three exact registrations passed: :78 exercises
+the restart callback, :100 requests the inspector URI before the host
+sets it, and :122 writes and reads the native preference file over the
+connection.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh scaffold-cli dtd_services_test.dart \
+  'WidgetPreviewDtdServices handles hotRestartPreviewer invocations' \
+  'WidgetPreviewDtdServices handles getDevToolsUri invocation' \
+  'WidgetPreviewDtdServices can set and retreive values from PersistentPreferences'
+```
+
+A pinned Flutter tools package configuration and the engine cache are
+prerequisites. Neither the CLI checkout nor the scaffold fixture is modified.
