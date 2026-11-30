@@ -3,6 +3,7 @@ set -euo pipefail
 
 usage() {
   printf '%s\n' 'Usage: bash run-reference-linux.sh probe FILE_test.dart' \
+    '       CHROME_EXECUTABLE=/path/to/chrome bash run-reference-linux.sh web-probe FILE_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh upstream LIBRARY/FILE_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-raw-keyboard services/raw_keyboard_test.dart "Exact full test name" [...]' \
     '       bash run-reference-linux.sh web-text-input services/text_input_test.dart "Exact full test name" [...]' \
@@ -42,9 +43,12 @@ case "$mode" in
     [[ "$test_file" =~ ^[a-z0-9_]+_test\.dart$ ]] || usage
     fixture="$audit/reference-probes/test/$test_file"
     ;;
-  upstream|web-raw-keyboard|web-text-input|web-editable|web-editable-shortcuts|web-semantics|web-basic|web-selectable|web-selectable-menu|web-focus|web-paragraph|web-scaffold|tooling|tooling-integration|scaffold|scaffold-cli|scaffold-probe)
+  upstream|web-probe|web-raw-keyboard|web-text-input|web-editable|web-editable-shortcuts|web-semantics|web-basic|web-selectable|web-selectable-menu|web-focus|web-paragraph|web-scaffold|tooling|tooling-integration|scaffold|scaffold-cli|scaffold-probe)
     (( $# >= 1 && $# <= 5 )) || usage
-    if [[ "$mode" == tooling-integration ]]; then
+    if [[ "$mode" == web-probe ]]; then
+      [[ "$test_file" =~ ^[a-z0-9_]+_test\.dart$ ]] || usage
+      fixture="$audit/reference-probes/test/$test_file"
+    elif [[ "$mode" == tooling-integration ]]; then
       (( $# == 1 )) || usage
       case "$test_file" in
         widget_preview_detection_test.dart|widget_preview_pubspec_test.dart) ;;
@@ -123,7 +127,7 @@ esac
 scratch_root="$root/.tmp/flutter350-full-audit"
 mkdir -p "$scratch_root"
 scratch=$(mktemp -d "$scratch_root/linux-${mode}-XXXXXXXX")
-if [[ "$mode" == probe ]]; then
+if [[ "$mode" == probe || "$mode" == web-probe ]]; then
   mkdir "$scratch/test"
   cp -- "$audit/reference-probes/pubspec.yaml" "$scratch/pubspec.yaml"
   cp -- "$fixture" "$scratch/test/$test_file"

@@ -2218,6 +2218,7 @@ name = "incular-core"
 version = "0.1.5"
 dependencies = [
  "bitflags 2.13.1",
+ "futures-channel",
  "futures-core",
  "indexmap",
  "keyboard-types 0.8.3",
@@ -2228,6 +2229,7 @@ dependencies = [
  "smallvec",
  "subsecond",
  "thiserror 2.0.20",
+ "wasm-bindgen-futures",
  "web-time",
 ]
 

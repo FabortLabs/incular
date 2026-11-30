@@ -18,3 +18,30 @@ package configuration fixed the lookup without changing the pinned tests.
 Native tests: five cases in `flutter350_compute` and four targeted
 compile-fail doctests. No runtime, executor or workspace-wide test
 suite was needed.
+
+## Browser scheduling
+
+Pinned Flutter's `_isolates_web.dart` yields before calling user code on
+the browser event loop. Its returned future isn't responsible for
+starting work: ignoring the reply still runs the callback. The authored
+Flutter test passed in headless Chrome, checking the deferred callback,
+exact result, detached side effect, and preserved error.
+
+The same browser host ran the compiled Incular WASM. Before the fix an
+immediate first poll ran the callback, making the probe fail. After the
+fix the first poll is pending without invoking the callback, awaiting
+returns 42, discarding the result still runs the callback exactly once,
+and a callback that itself suspends can resume with local state intact.
+The browser executor owns the scheduled callback independently of the
+reply channel. This is not a Web Worker or a promise of a rendered frame
+before compute. The native worker behavior remains covered separately.
+The two browser probes are authored follow-ups and add no paired
+upstream registration credit.
+
+```sh
+CHROME_EXECUTABLE=/path/to/chrome \
+  bash audits/flutter-3.50.0-parity/run-reference-linux.sh web-probe \
+  foundation_compute_web_test.dart 'compute yields and runs even when its result is discarded'
+bash audits/flutter-3.50.0-parity/native-probes/browser-compute/run.sh /path/to/chrome
+cargo test --locked --offline -j1 -p incular-core --test flutter350_compute -- --test-threads=1
+```

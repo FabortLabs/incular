@@ -34,6 +34,8 @@ impl ComputeOptions {
     }
 
     /// Runs a synchronous function off the caller's thread on native targets.
+    /// In a browser, the callback starts on a later microtask on the current
+    /// event loop; it does not run in a Web Worker.
     pub fn spawn<M, T, E>(
         self,
         message: M,
@@ -47,8 +49,8 @@ impl ComputeOptions {
         self.spawn_async(message, move |message| async move { work(message) })
     }
 
-    /// Runs an async callback on its worker, constructing the future on
-    /// that same worker. Platform-specific executors are not inherited.
+    /// Runs an async callback on its native worker or the browser's event loop,
+    /// constructing the future there. Native platform executors are not inherited.
     pub fn spawn_async<M, T, E, F>(
         self,
         message: M,
@@ -63,7 +65,18 @@ impl ComputeOptions {
         #[cfg(not(target_arch = "wasm32"))]
         return native::launch(self.debug_label, move || native::block_on(work(message)));
 
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        {
+            let (sender, receiver) = futures_channel::oneshot::channel();
+            wasm_bindgen_futures::spawn_local(async move {
+                let result = work(message).await.map_err(ComputeError::Callback);
+                // The scheduled callback owns its work even if nobody needs the reply.
+                let _ = sender.send(result);
+            });
+            ComputeTask { receiver }
+        }
+
+        #[cfg(all(target_arch = "wasm32", not(target_os = "unknown")))]
         {
             let _ = self;
             ComputeTask {
@@ -75,7 +88,8 @@ impl ComputeOptions {
 
 /// Schedules an owned computation with default options. Awaiting its
 /// result does not block the caller. Dropping the result handle discards
-/// the reply; it does not forcibly interrupt work already running.
+/// the reply; it does not interrupt work scheduled on a native worker or
+/// browser event loop.
 ///
 /// Ownership makes unsupported transfers a compile-time error:
 /// ```compile_fail
@@ -117,7 +131,9 @@ where
 pub struct ComputeTask<T, E> {
     #[cfg(not(target_arch = "wasm32"))]
     state: std::sync::Arc<std::sync::Mutex<native::Completion<T, E>>>,
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    receiver: futures_channel::oneshot::Receiver<Result<T, ComputeError<E>>>,
+    #[cfg(all(target_arch = "wasm32", not(target_os = "unknown")))]
     local: Pin<Box<dyn Future<Output = Result<T, ComputeError<E>>>>>,
 }
 
@@ -145,7 +161,19 @@ impl<T, E> Future for ComputeTask<T, E> {
             drop(stale);
             Poll::Pending
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        {
+            Pin::new(&mut self.get_mut().receiver)
+                .poll(context)
+                .map(|result| {
+                    result.unwrap_or_else(|_| {
+                        Err(ComputeError::Panicked(
+                            "browser compute callback ended without a result".into(),
+                        ))
+                    })
+                })
+        }
+        #[cfg(all(target_arch = "wasm32", not(target_os = "unknown")))]
         self.get_mut().local.as_mut().poll(context)
     }
 }
