@@ -37,6 +37,7 @@ mod route_tasks;
 mod semantics_activation;
 mod simulation;
 mod system_assets;
+pub use system_assets::MemoryPressureSubscription;
 mod tasks;
 mod text_shortcuts;
 mod timing_callbacks;

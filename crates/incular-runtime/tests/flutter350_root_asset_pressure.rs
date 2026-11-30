@@ -77,7 +77,25 @@ fn platform_memory_pressure_clears_then_rewarms_the_root_asset_cache() {
     both();
     assert_eq!(source.reads(), 2);
 
+    let observer_reads = std::rc::Rc::new(std::cell::Cell::new(None));
+    let _observer = app.observe_memory_pressure({
+        let source = source.clone();
+        let bundle = bundle.clone();
+        let observer_reads = observer_reads.clone();
+        move || {
+            assert_eq!(
+                &*bundle.load_string("test_asset", true).unwrap(),
+                "test_asset"
+            );
+            observer_reads.set(Some(source.reads()));
+        }
+    });
     assert!(app.handle_system_message("flutter/system", br#"{"type":"memoryPressure"}"#));
+    assert_eq!(
+        observer_reads.get(),
+        Some(3),
+        "cache was cleared before dispatch"
+    );
     assert_eq!(
         &*bundle.load_string("test_asset", true).unwrap(),
         "test_asset"

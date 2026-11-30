@@ -164,6 +164,7 @@ pub struct Application {
     pub(crate) should_exit: bool,
     pub(crate) close_request: Option<Box<dyn FnMut(WindowId) -> bool>>,
     window_focus_observers: Vec<Weak<WindowFocusHandler>>,
+    pub(crate) memory_pressure_observers: crate::system_assets::MemoryPressureObservers,
     pub(crate) restoration: Option<restoration::RestorationManager>,
     restoration_frame_barrier: Option<RestorationFrameBarrier>,
     pub(crate) restoration_window_factories:
@@ -344,6 +345,7 @@ impl Application {
             should_exit: false,
             close_request: None,
             window_focus_observers: Vec::new(),
+            memory_pressure_observers: Default::default(),
             restoration,
             restoration_frame_barrier: None,
             restoration_window_factories: HashMap::new(),

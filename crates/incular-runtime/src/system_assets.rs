@@ -1,7 +1,13 @@
 //! Flutter-compatible application system notifications.
 
+use std::{
+    cell::RefCell,
+    rc::{Rc, Weak},
+};
+
 use crate::Application;
 use incular_assets::root_asset_bundle;
+use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails};
 use incular_image::{
     clear_shared_bundle_image_cache, clear_shared_bundle_live_images,
     clear_shared_memory_image_cache,
@@ -13,7 +19,68 @@ struct SystemNotice {
     kind: String,
 }
 
+type MemoryPressureListener = dyn Fn();
+
+/// Removes the memory-pressure callback when dropped.
+#[must_use = "retain the subscription to receive memory-pressure events"]
+pub struct MemoryPressureSubscription {
+    _listener: Rc<MemoryPressureListener>,
+}
+
+#[derive(Default)]
+pub(crate) struct MemoryPressureObservers {
+    listeners: RefCell<Vec<Weak<MemoryPressureListener>>>,
+}
+
+impl MemoryPressureObservers {
+    fn add(&self, callback: impl Fn() + 'static) -> MemoryPressureSubscription {
+        let listener: Rc<MemoryPressureListener> = Rc::new(callback);
+        let mut listeners = self.listeners.borrow_mut();
+        listeners.retain(|listener| listener.strong_count() != 0);
+        listeners.push(Rc::downgrade(&listener));
+        MemoryPressureSubscription {
+            _listener: listener,
+        }
+    }
+
+    fn notify(&self) {
+        let snapshot: Vec<_> = {
+            let mut listeners = self.listeners.borrow_mut();
+            listeners.retain(|listener| listener.strong_count() != 0);
+            listeners.iter().filter_map(Weak::upgrade).collect()
+        };
+        // Snapshot registrations so callbacks may register or drop observers
+        // without delaying the underlying host event or borrowing the list.
+        for callback in snapshot {
+            if let Err(payload) =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback()))
+            {
+                let message = payload
+                    .downcast_ref::<&str>()
+                    .copied()
+                    .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                    .unwrap_or("memory-pressure observer panicked");
+                FlutterError::report_error(
+                    &FlutterErrorDetails::new(message)
+                        .library("widgets library")
+                        .context(ErrorDescription::new(
+                            "while dispatching notifications for WidgetsBindingObserver.didHaveMemoryPressure",
+                        )),
+                );
+            }
+        }
+    }
+}
+
 impl Application {
+    /// Observes memory warnings after retained asset caches are trimmed.
+    pub fn observe_memory_pressure(
+        &self,
+        listener: impl Fn() + 'static,
+    ) -> MemoryPressureSubscription {
+        self.memory_pressure_observers.add(listener)
+    }
+
     /// Drops cached root asset strings and structured values on a host
     /// memory warning, and frees retained decoded bundle and memory images. Handles
     /// still used by mounted widgets remain valid.
@@ -21,6 +88,7 @@ impl Application {
         root_asset_bundle().clear();
         clear_shared_bundle_image_cache();
         clear_shared_memory_image_cache();
+        self.memory_pressure_observers.notify();
     }
 
     /// Evicts a replaced root-bundle asset and clears both retained and
