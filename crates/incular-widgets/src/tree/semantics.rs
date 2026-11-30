@@ -1322,9 +1322,16 @@ impl WidgetTree {
         let semantic_bounds = || {
             let bounds = cached_bounds
                 .unwrap_or_else(|| self.semantic_bounds(render_id, world, child_world));
-            semantic_bounds_clip.map_or(bounds, |clip| {
+            let bounds = semantic_bounds_clip.map_or(bounds, |clip| {
                 clip.intersection(bounds).unwrap_or_default()
-            })
+            });
+            // A partly visible viewport child exposes only its painted
+            // portion. A wholly offscreen cached child keeps its location
+            // for show-on-screen and is marked hidden separately.
+            viewport_clip
+                .and_then(|clip| clip.intersection(bounds))
+                .filter(|visible| visible.size.width > 0. && visible.size.height > 0.)
+                .unwrap_or(bounds)
         };
         let child_bounds_clip = if let Some(local_clip) = render
             .object

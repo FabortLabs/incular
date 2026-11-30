@@ -963,3 +963,53 @@ fn a_side_views_root_portal_is_owned_and_painted_only_by_its_auxiliary_host() {
         command, incular_rendering::PaintCommand::Rect { color, .. } if *color == Color::WHITE
     )));
 }
+
+#[test]
+fn partially_visible_anchor_and_popup_use_their_own_viewport_semantic_clips() {
+    use incular_widgets::{ListView, OverlayHost, Positioned, Semantics, Stack};
+
+    // Fixed 10-pixel rows reproduce the pinned test's text geometry
+    // independently of system font discovery.
+    let label = |name: &'static str| Semantics::new(SizedBox::new().height(10.)).label(name);
+    let portal = portal(label("A"))
+        .overlay_child_layout_builder(move |_, _| {
+            let inner = ListView::new([
+                Widget::from(SizedBox::new().height(3.)),
+                Widget::from(label("B")),
+            ]);
+            Stack::new([Positioned::new(inner)
+                .left(0.)
+                .right(0.)
+                .top(0.)
+                .height(10.)])
+            .into()
+        })
+        .show(true);
+    let outer = ListView::new([
+        Widget::from(SizedBox::new().height(595.)),
+        Widget::from(
+            Semantics::new(portal)
+                .container(true)
+                .explicit_child_nodes(true),
+        ),
+    ]);
+    let mut host =
+        Host::mount(Directionality::new(TextDirection::Ltr, OverlayHost::new(outer)).into());
+    host.runtime.set_platform_semantics_enabled(true);
+    host.frame();
+    let tree = host.runtime.tree().semantics();
+    let bounds = ["A", "B"].map(|name| {
+        let mut matching = tree.iter().filter(|(_, node)| node.label.as_deref() == Some(name));
+        let (_, node) = matching.next().expect("visible semantics label");
+        assert!(matching.next().is_none(), "label {name} must appear once");
+        assert!(!node.state.hidden);
+        node.bounds
+    });
+    assert_eq!(
+        bounds,
+        [
+            Rect::from_origin_size(Offset::new(0., 595.), Size::new(800., 5.)),
+            Rect::from_origin_size(Offset::new(0., 3.), Size::new(800., 7.)),
+        ],
+    );
+}
