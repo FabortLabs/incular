@@ -1426,7 +1426,10 @@ struct ActiveRawGesture {
 struct ActiveDrag {
     session: DragSessionId,
     source: Rc<dyn RetainedDragSource>,
-    source_element: ElementId,
+    member: GestureArenaMember,
+    /// The source can disappear while its owning overlay is still mounted.
+    source_element: Option<ElementId>,
+    feedback_host: Option<ElementId>,
     /// The target that accepted the payload (Flutter `_activeTarget`).
     target: Option<(ElementId, Rc<dyn RetainedDragTarget>)>,
     /// Every target the pointer has entered, innermost first, including the

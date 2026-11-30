@@ -222,6 +222,8 @@ pub use custom_layout::{
 pub use dismissible::{DismissDirection, DismissUpdateDetails, Dismissible};
 pub use display_feature_sub_screen::DisplayFeatureSubScreen;
 pub use drag_boundary::{DragBoundary, DragBoundaryDelegate, RectDragBoundary};
+#[doc(hidden)]
+pub use drag_drop::{DragFeedbackEntry, DragFeedbackHost};
 pub use drag_drop::{
     DragAnchorStrategy, DragDropContext, DragTarget, DragTargetDetails, Draggable,
     DraggableDetails, LongPressDraggable,

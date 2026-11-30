@@ -134,7 +134,6 @@ fn removing_the_entire_overlay_hides_feedback_and_keeps_queued_moves_safe() {
 }
 
 #[test]
-#[ignore = "source-owned feedback currently disappears when the source unmounts"]
 fn removing_only_a_source_keeps_its_feedback_and_captured_contact_until_drop() {
     let context = DragDropContext::new();
     let removed = Rc::new(Cell::new(0_u64));
@@ -214,4 +213,61 @@ fn removing_only_a_source_keeps_its_feedback_and_captured_contact_until_drop() {
     assert!(host.point("source", Offset::ZERO).is_none());
     assert!(host.point("target", Offset::ZERO).is_some());
     assert!(!context.is_dragging());
+}
+
+fn exercise_overlay_selection(delayed: bool) {
+    use incular_widgets::{LongPressDraggable, SizedBox};
+
+    for root_overlay in [true, false] {
+        let context = DragDropContext::new();
+        let source = shape("source", 84., 14.);
+        let feedback = shape("feedback", 112., 14.);
+        let source: Widget = if delayed {
+            LongPressDraggable::new(context.clone(), 1, source)
+                .feedback_widget(feedback)
+                .root_overlay(root_overlay)
+                .into()
+        } else {
+            Draggable::new(context.clone(), 1, source)
+                .feedback_widget(feedback)
+                .root_overlay(root_overlay)
+                .into()
+        };
+        let inner = Overlay::wrap(Align::new(Alignment::TOP_LEFT, source)).with_key("inner");
+        let target = Widget::from(DragTarget::new(context, shape("target", 84., 300.)));
+        let base = Column::new([SizedBox::new().height(200.).child(inner).into(), target])
+            .text_direction(TextDirection::Ltr);
+        let mut host = Host::mount(Overlay::wrap(base).with_key("outer"));
+        let press = host.point("source", Offset::new(42., 7.)).unwrap();
+        let end = host.point("target", Offset::new(42., 150.)).unwrap();
+        let down = host.now;
+        host.pointer(PointerPhase::Down, press);
+        if delayed {
+            host.now = down + Duration::from_millis(500);
+            host.frame();
+        }
+        host.pointer(PointerPhase::Move, end);
+        let tree = host.runtime.tree();
+        let find = |key| tree.element_with_key(&Key::from(key)).unwrap();
+        let mut parent = tree.parent(find("feedback"));
+        let mut ancestry = Vec::new();
+        while let Some(element) = parent {
+            ancestry.push(element);
+            parent = tree.parent(element);
+        }
+        assert!(ancestry.contains(&find("outer")));
+        assert_eq!(ancestry.contains(&find("inner")), !root_overlay);
+        host.pointer(PointerPhase::Up, end);
+        assert!(host.point("feedback", Offset::ZERO).is_none());
+    }
+}
+
+#[test]
+fn a_regular_draggable_mounts_feedback_in_its_selected_overlay() {
+    exercise_overlay_selection(false);
+}
+
+#[test]
+fn a_long_press_draggable_mounts_feedback_in_its_selected_overlay() {
+    exercise_overlay_selection(true);
 }

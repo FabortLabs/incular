@@ -1305,6 +1305,27 @@ impl Widget {
         })
     }
 
+    /// Adds navigation's drag feedback backend to the original Overlay
+    /// scope without inserting another retained layout or semantics node.
+    #[must_use]
+    #[doc(hidden)]
+    pub fn with_drag_feedback_host(mut self, host: crate::DragFeedbackHost) -> Self {
+        let WidgetKind::LayoutBuilder { environment: Some(scope), .. } = self.kind_mut()
+        else {
+            panic!("drag feedback requires an inherited overlay scope");
+        };
+        scope.drag_feedback = Some(host);
+        self
+    }
+
+    pub(crate) fn drag_feedback_host(&self) -> Option<&crate::DragFeedbackHost> {
+        if let WidgetKind::LayoutBuilder { environment: Some(scope), .. } = self.kind() {
+            scope.drag_feedback.as_ref()
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn shared_environment_scope<T: Any>(value: Rc<T>, child: Self) -> Self {
         Self::from_node(WidgetNode {
             key: None,

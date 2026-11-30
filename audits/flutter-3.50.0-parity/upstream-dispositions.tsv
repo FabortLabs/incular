@@ -4179,7 +4179,7 @@ packages/flutter/test/widgets/draggable_test.dart	1322	Horizontal axis onDragUpd
 packages/flutter/test/widgets/draggable_test.dart	2173	DragTarget does not call onDragEnd when remove from the tree	paired-match	upstream-draggable-target-path.md#detaching-an-entered-target-while-dragging
 packages/flutter/test/widgets/draggable_test.dart	2514	Drag and drop - maxSimultaneousDrags	paired-match	upstream-draggable-target-path.md#independent-active-contacts-and-the-drag-limit
 packages/flutter/test/widgets/draggable_test.dart	2789	DragTarget does not set state when remove from the tree	paired-match	upstream-draggable-target-path.md#detaching-an-entered-target-while-dragging
-packages/flutter/test/widgets/draggable_test.dart	2849	Drag and drop - remove draggable	paired-mismatch	upstream-draggable-target-path.md#source-and-overlay-lifetime
+packages/flutter/test/widgets/draggable_test.dart	2849	Drag and drop - remove draggable	paired-match	upstream-draggable-target-path.md#source-and-overlay-lifetime
 packages/flutter/test/widgets/draggable_test.dart	15	Drag and drop - control test	paired-match	upstream-draggable-target-path.md#typed-payload-movement-and-leave-callbacks
 packages/flutter/test/widgets/draggable_test.dart	256	Drag and drop - onLeave callback fires correctly with generic parameter	paired-match	upstream-draggable-target-path.md#typed-payload-movement-and-leave-callbacks
 packages/flutter/test/widgets/draggable_test.dart	328	Drag and drop - onLeave callback fires correctly	paired-match	upstream-draggable-target-path.md#typed-payload-movement-and-leave-callbacks
@@ -6511,3 +6511,5 @@ packages/flutter/test/widgets/draggable_test.dart	3713	Drag and drop - when a dr
 packages/flutter/test/widgets/draggable_test.dart	4027	LongPressDraggable.dragAnchorStrategy	partial-match	upstream-draggable-target-path.md#custom-anchors-and-data-free-start
 packages/flutter/test/widgets/draggable_test.dart	2708	Draggable disposes recognizer	paired-match	upstream-draggable-target-path.md#source-and-overlay-lifetime
 packages/flutter/test/widgets/draggable_test.dart	3840	Drag and drop - unmounting overlay ends drag gracefully	paired-match	upstream-draggable-target-path.md#source-and-overlay-lifetime
+packages/flutter/test/widgets/draggable_test.dart	3266	Drag feedback is put on root overlay with [rootOverlay] flag	paired-match	upstream-draggable-target-path.md#source-and-overlay-lifetime
+packages/flutter/test/widgets/draggable_test.dart	3331	Drag feedback is put on root overlay with [rootOverlay] flag	paired-match	upstream-draggable-target-path.md#source-and-overlay-lifetime

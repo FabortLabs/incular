@@ -1471,7 +1471,22 @@ impl Overlay {
                 .clip_behavior(clip)
                 .into()
         });
+        let weak_owner = Rc::downgrade(&self.store);
+        let feedback_host = incular_widgets::DragFeedbackHost::new(move |feedback| {
+            let Some(store) = weak_owner.upgrade() else {
+                return incular_widgets::DragFeedbackEntry::new(|| {});
+            };
+            let owner = Self { store };
+            let entry = owner.insert(OverlayEntry::new(feedback));
+            let weak_owner = weak_owner.clone();
+            incular_widgets::DragFeedbackEntry::new(move || {
+                if let Some(store) = weak_owner.upgrade() {
+                    let _ = Self { store }.remove(entry);
+                }
+            })
+        });
         Widget::environment_scope(self.clone(), content.into())
+            .with_drag_feedback_host(feedback_host)
     }
 
     /// Returns the nearest manual overlay host, if one encloses this

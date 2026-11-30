@@ -3520,7 +3520,9 @@ impl WidgetTree {
         | GestureAction::HorizontalDragEnd(details)
         | GestureAction::VerticalDragEnd(details) = action
         {
-            if let Some(active) = self.input.active_drags.get_mut(&key) {
+            if let Some(active) = self.input.active_drags.get_mut(&key)
+                && active.member == member
+            {
                 active.velocity = details.velocity;
             }
             return;
@@ -3548,6 +3550,14 @@ impl WidgetTree {
         if self.input.active_gestures.get(&key).is_some_and(|gesture| gesture.drag_refused) {
             return;
         }
+        if let Some(active) = self.input.active_drags.get_mut(&key) {
+            if active.member == member
+                && let Some(position) = active.source.update(active.session, position)
+            {
+                self.update_drag_target(key, position);
+            }
+            return;
+        }
         let Some((source, start, element)) =
             self.input.active_gestures.get(&key).and_then(|active| {
                 active
@@ -3564,45 +3574,64 @@ impl WidgetTree {
         };
         // Down-time eligibility only decides whether the recognizer can
         // compete. Another pending contact may win first and fill the limit.
-        let starting = !self.input.active_drags.contains_key(&key);
-        if starting && !source.can_start() {
+        if !source.can_start() {
             if let Some(gesture) = self.input.active_gestures.get_mut(&key) {
                 gesture.drag_refused = true;
             }
             return;
         }
-        let anchor = if starting {
-            let Some(context) = BuildContext::for_element(self, element) else {
-                return;
-            };
-            let local = self.element_global_to_local(element, start, None)
-                .unwrap_or(Offset::ZERO);
-            source.anchor(&context, start, local)
-        } else {
-            Offset::ZERO
+        let Some(context) = BuildContext::for_element(self, element) else {
+            return;
         };
-        let active = self.input.active_drags.entry(key).or_insert_with(|| {
-            let session = DragSessionId::next();
-            source.start(session, start, anchor);
-            ActiveDrag {
-                session,
-                source: source.clone(),
-                source_element: element,
-                target: None,
-                entered: Vec::new(),
-                feedback_origin: start,
-                velocity: crate::gestures::Velocity::ZERO,
-            }
+        let local = self.element_global_to_local(element, start, None).unwrap_or(Offset::ZERO);
+        let anchor = source.anchor(&context, start, local);
+        let feedback_host = self.drag_feedback_host_for(element, source.root_overlay());
+        let session = DragSessionId::next();
+        source.start(session, start, anchor, feedback_host.as_ref().map(|(_, host)| host.clone()));
+        self.input.active_drags.insert(key, ActiveDrag {
+            session,
+            source: source.clone(),
+            member,
+            source_element: Some(element),
+            feedback_host: feedback_host.map(|(element, _)| element),
+            target: None,
+            entered: Vec::new(),
+            feedback_origin: start,
+            velocity: crate::gestures::Velocity::ZERO,
         });
-        if starting && active.source.haptic_feedback_on_start()
-            && let Some(handler) = &self.haptic_feedback_handler
-        {
+        if source.haptic_feedback_on_start() && let Some(handler) = &self.haptic_feedback_handler {
             handler(incular_platform::HapticFeedbackType::SelectionClick);
         }
-        if let Some(position) = active.source.update(active.session, position) {
+        if let Some(position) = source.update(session, position) {
             self.update_drag_target(key, position);
         }
     }
+
+    fn drag_feedback_host_for(
+        &self,
+        source: ElementId,
+        root: bool,
+    ) -> Option<(ElementId, crate::DragFeedbackHost)> {
+        let mut found = None;
+        let mut parent = self.parent(source);
+        while let Some(id) = parent {
+            let ancestor = self.elements.get(id.0)?;
+            if ancestor.widget.environment_value::<crate::ViewData>().is_some()
+                || ancestor.widget.environment_value::<crate::environment::LookupBoundaryScope>().is_some()
+            {
+                break;
+            }
+            if let Some(host) = ancestor.widget.drag_feedback_host() {
+                found = Some((id, host.clone()));
+                if !root {
+                    break;
+                }
+            }
+            parent = ancestor.parent;
+        }
+        found
+    }
+
     #[doc(hidden)]
     pub fn emit_haptic_feedback(&self, effect: incular_platform::HapticFeedbackType) {
         if let Some(handler) = &self.haptic_feedback_handler {
@@ -3725,12 +3754,24 @@ impl WidgetTree {
     pub(super) fn detach_gesture_member(&mut self, element: ElementId) {
         let mut cancel = Vec::new();
         let mut retarget = Vec::new();
+        let mut detach_sources = Vec::new();
         for (&key, active) in &self.input.active_gestures {
+            let drag = self.input.active_drags.get(&key);
+            if drag.is_some_and(|drag| drag.feedback_host == Some(element)) {
+                cancel.push(key);
+                continue;
+            }
+            if let Some(drag) = drag
+                && drag.source_element == Some(element)
+                && let Some(host) = drag.feedback_host.filter(|host| self.elements.contains(host.0))
+            {
+                detach_sources.push((key, host));
+                continue;
+            }
             let was_member = active.members.iter().any(|candidate| candidate.element == element);
             if !was_member && active.element != element {
                 continue;
             }
-            let drag = self.input.active_drags.get(&key);
             let bracket = self.input.scroll_brackets.get(&key);
             if !was_member && drag.is_none() && bracket.is_none() {
                 continue;
@@ -3740,9 +3781,9 @@ impl WidgetTree {
             };
             let owner = drag
                 .filter(|drag| active.members.iter().any(|candidate| {
-                    candidate.element == drag.source_element && accepted(candidate.member)
+                    candidate.member == drag.member && accepted(candidate.member)
                 }))
-                .map(|drag| drag.source_element)
+                .and_then(|drag| drag.source_element.or(drag.feedback_host))
                 .or_else(|| {
                     let bracket = bracket?;
                     let member = bracket.member;
@@ -3767,6 +3808,23 @@ impl WidgetTree {
             } else {
                 cancel.push(key);
             }
+        }
+        for (key, host) in detach_sources {
+            let drag = self.input.active_drags.get_mut(&key).expect("live captured drag");
+            drag.source.source_detached(drag.session);
+            drag.source_element = None;
+            let member = drag.member;
+            let active = self.input.active_gestures.get_mut(&key).expect("live captured contact");
+            // Capture belongs to the ongoing contact and overlay, not to the
+            // retired widget. The already-won recognizer keeps its samples.
+            active.members.retain(|candidate| candidate.member == member || candidate.element != element);
+            let winner = active.members.iter_mut().find(|candidate| candidate.member == member)
+                .expect("captured drag has a winning recognizer");
+            winner.element = host;
+            active.quiet_taps.retain(|candidate| *candidate != element);
+            active.cancelled_elements.remove(&element);
+            active.element = host;
+            self.input.pointer_captures.insert(key, host);
         }
         for (key, owner) in retarget {
             // A lazy viewport can recycle the original touched row after

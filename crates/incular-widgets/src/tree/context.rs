@@ -1195,6 +1195,7 @@ pub(super) fn update_runtime_environment(
 #[doc(hidden)]
 pub struct InheritedScopeValue {
     pub(crate) value: Rc<dyn Any>,
+    pub(crate) drag_feedback: Option<crate::DragFeedbackHost>,
 }
 
 impl InheritedScopeValue {
@@ -1207,10 +1208,11 @@ impl InheritedScopeValue {
     pub(super) fn new<T: Any>(value: T) -> Self {
         Self {
             value: Rc::new(value),
+            drag_feedback: None,
         }
     }
 
     pub(super) fn from_shared<T: Any>(value: Rc<T>) -> Self {
-        Self { value }
+        Self { value, drag_feedback: None }
     }
 }

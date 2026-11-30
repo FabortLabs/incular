@@ -43,6 +43,42 @@ impl DragSessionId {
     }
 }
 
+/// Bridge from widgets to a mounted navigation Overlay. This keeps an
+/// avatar in the real overlay entry order, independently of its source.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct DragFeedbackHost(Rc<dyn Fn(Widget) -> DragFeedbackEntry>);
+
+impl DragFeedbackHost {
+    #[must_use]
+    pub fn new(insert: impl Fn(Widget) -> DragFeedbackEntry + 'static) -> Self {
+        Self(Rc::new(insert))
+    }
+
+    fn insert(&self, child: Widget) -> DragFeedbackEntry {
+        (self.0)(child)
+    }
+}
+
+/// A live overlay entry owned by a drag session.
+#[doc(hidden)]
+pub struct DragFeedbackEntry(Option<Box<dyn FnOnce()>>);
+
+impl DragFeedbackEntry {
+    #[must_use]
+    pub fn new(remove: impl FnOnce() + 'static) -> Self {
+        Self(Some(Box::new(remove)))
+    }
+}
+
+impl Drop for DragFeedbackEntry {
+    fn drop(&mut self) {
+        if let Some(remove) = self.0.take() {
+            remove();
+        }
+    }
+}
+
 struct DragState<T> {
     id: DragSessionId,
     source: Rc<Cell<u64>>,
@@ -51,6 +87,13 @@ struct DragState<T> {
     position: Offset,
     pointer: Offset,
     feedback: Option<Widget>,
+    feedback_entry: Option<ManagedDragFeedback>,
+    source_mounted: bool,
+}
+
+struct ManagedDragFeedback {
+    _entry: DragFeedbackEntry,
+    revision: Rc<Cell<u64>>,
 }
 
 /// Typed local state shared by related drag sources and targets.
@@ -97,21 +140,28 @@ impl<T> DragDropContext<T> {
         self.state
             .borrow()
             .iter()
-            .filter(|drag| Rc::ptr_eq(&drag.source, source))
-            .filter_map(|drag| {
-                let feedback = drag.feedback.clone()?;
-                let child =
-                    ExcludeSemantics::new(IgnorePointer::new(feedback).ignoring(ignoring_pointer))
-                        .excluding(ignoring_semantics)
-                        .into();
-                Some(DragAvatarPlacement {
-                    id: drag.id,
-                    position: drag.position,
-                    anchor: drag.anchor,
-                    child,
-                })
-            })
+            .filter(|drag| Rc::ptr_eq(&drag.source, source) && drag.feedback_entry.is_none())
+            .filter_map(|drag| drag.feedback_placement(ignoring_pointer, ignoring_semantics))
             .collect()
+    }
+}
+
+impl<T> DragState<T> {
+    fn feedback_placement(
+        &self,
+        ignoring_pointer: bool,
+        ignoring_semantics: bool,
+    ) -> Option<DragAvatarPlacement> {
+        let feedback = self.feedback.clone()?;
+        let child = ExcludeSemantics::new(IgnorePointer::new(feedback).ignoring(ignoring_pointer))
+            .excluding(ignoring_semantics)
+            .into();
+        Some(DragAvatarPlacement {
+            id: self.id,
+            position: self.position,
+            anchor: self.anchor,
+            child,
+        })
     }
 }
 
@@ -168,8 +218,17 @@ pub trait RetainedDragSource {
     }
     /// Computes the drag offset while the source's mounted context is live.
     fn anchor(&self, context: &BuildContext<'_>, position: Offset, local: Offset) -> Offset;
+    fn root_overlay(&self) -> bool;
     /// Starts the avatar with the already-resolved feedback anchor.
-    fn start(&self, session: DragSessionId, position: Offset, anchor: Offset);
+    fn start(
+        &self,
+        session: DragSessionId,
+        position: Offset,
+        anchor: Offset,
+        feedback_host: Option<DragFeedbackHost>,
+    );
+    /// Stops issuing callbacks that require the source to still be mounted.
+    fn source_detached(&self, session: DragSessionId);
     fn update(&self, session: DragSessionId, position: Offset) -> Option<DragPosition>;
     /// The drag ended; `accepted` when a target took the payload.
     fn finish(&self, session: DragSessionId, accepted: bool, velocity: Velocity);
@@ -451,6 +510,9 @@ struct DragSourceBinding<T: Clone + 'static> {
     context: DragDropContext<T>,
     payload: Option<T>,
     feedback: Option<DragFeedbackBuilder<T>>,
+    ignoring_feedback_pointer: bool,
+    ignoring_feedback_semantics: bool,
+    root_overlay: bool,
     axis: Option<Axis>,
     affinity: Option<Axis>,
     allowed_buttons_filter: Option<Rc<dyn Fn(u32) -> bool>>,
@@ -486,17 +548,19 @@ impl<T: Clone + 'static> DragSourceBinding<T> {
         self.active.set(active);
         self.revision.set(self.revision.get().wrapping_add(1));
     }
-    fn end(&self, session: DragSessionId, accepted: bool, velocity: Velocity) -> bool {
-        let offset = {
+    fn end(&self, session: DragSessionId, accepted: bool, velocity: Velocity) -> Option<bool> {
+        let drag = {
             let mut state = self.context.state.borrow_mut();
-            let Some(index) = state.iter().position(|drag| drag.id == session) else {
-                return false;
-            };
-            let drag = state.remove(index);
-            drag.position - drag.anchor
+            let index = state.iter().position(|drag| drag.id == session)?;
+            state.remove(index)
         };
+        let offset = drag.position - drag.anchor;
+        let source_mounted = drag.source_mounted;
+        // Removing an overlay entry notifies the owning overlay. Drop the
+        // entry without holding the context's mutable drag-state borrow.
+        drop(drag);
         self.set_active(self.active.get().saturating_sub(1));
-        if let Some(callback) = &self.on_drag_end {
+        if source_mounted && let Some(callback) = &self.on_drag_end {
             callback(DraggableDetails {
                 was_accepted: accepted,
                 velocity,
@@ -510,7 +574,39 @@ impl<T: Clone + 'static> DragSourceBinding<T> {
         } else if let Some(callback) = &self.on_draggable_canceled {
             callback(velocity, offset);
         }
-        true
+        Some(source_mounted)
+    }
+
+    fn overlay_avatar(&self, session: DragSessionId, revision: Rc<Cell<u64>>) -> Widget {
+        let weak = Rc::downgrade(&self.context.state);
+        let ignoring_pointer = self.ignoring_feedback_pointer;
+        let ignoring_semantics = self.ignoring_feedback_semantics;
+        Widget::stateful_builder(revision, move |_| {
+            let Some(state) = weak.upgrade() else {
+                return crate::SizedBox::shrink().into();
+            };
+            let avatar = state
+                .borrow()
+                .iter()
+                .find(|drag| drag.id == session)
+                .and_then(|drag| drag.feedback_placement(ignoring_pointer, ignoring_semantics));
+            let Some(avatar) = avatar else {
+                return crate::SizedBox::shrink().into();
+            };
+            // This portal is inside the actual owning Overlay entry, not
+            // below the draggable. It tracks the host's paint coordinates
+            // even if the source moves or unmounts.
+            OverlayPortal::new(crate::SizedBox::shrink())
+                .presentation(incular_config::TransientPresentation::Overlay)
+                .show(true)
+                .overlay_child_geometry_builder(move |_, geometry| {
+                    let view_to_overlay = geometry
+                        .and_then(|geometry| geometry.view_to_overlay)
+                        .unwrap_or(incular_core::Transform::IDENTITY);
+                    Stack::new([avatar.in_overlay(view_to_overlay)]).into()
+                })
+                .into()
+        })
     }
 }
 impl<T: Clone + 'static> RetainedDragSource for DragSourceBinding<T> {
@@ -545,12 +641,23 @@ impl<T: Clone + 'static> RetainedDragSource for DragSourceBinding<T> {
         }
     }
 
-    fn start(&self, session: DragSessionId, position: Offset, anchor: Offset) {
+    fn root_overlay(&self) -> bool {
+        self.root_overlay
+    }
+
+    fn start(
+        &self,
+        session: DragSessionId,
+        position: Offset,
+        anchor: Offset,
+        feedback_host: Option<DragFeedbackHost>,
+    ) {
         self.set_active(self.active.get() + 1);
         let feedback = self
             .feedback
             .as_ref()
             .and_then(|builder| builder(self.payload.clone()));
+        let has_feedback = feedback.is_some();
         self.context.state.borrow_mut().push(DragState {
             id: session,
             source: self.revision.clone(),
@@ -559,7 +666,25 @@ impl<T: Clone + 'static> RetainedDragSource for DragSourceBinding<T> {
             position,
             pointer: position,
             feedback,
+            feedback_entry: None,
+            source_mounted: true,
         });
+        if has_feedback && let Some(host) = feedback_host {
+            let revision = Rc::new(Cell::new(0));
+            let entry = host.insert(self.overlay_avatar(session, revision.clone()));
+            if let Some(drag) = self
+                .context
+                .state
+                .borrow_mut()
+                .iter_mut()
+                .find(|drag| drag.id == session)
+            {
+                drag.feedback_entry = Some(ManagedDragFeedback {
+                    _entry: entry,
+                    revision,
+                });
+            }
+        }
         if let Some(callback) = &self.on_drag_started {
             callback();
         }
@@ -567,26 +692,48 @@ impl<T: Clone + 'static> RetainedDragSource for DragSourceBinding<T> {
             callback(payload.clone());
         }
     }
+    fn source_detached(&self, session: DragSessionId) {
+        if let Some(drag) = self
+            .context
+            .state
+            .borrow_mut()
+            .iter_mut()
+            .find(|drag| drag.id == session)
+        {
+            drag.source_mounted = false;
+        }
+    }
+
     fn update(&self, session: DragSessionId, pointer: Offset) -> Option<DragPosition> {
-        let (delta, moved, position, feedback_origin) = {
+        let (delta, moved, position, feedback_origin, source_mounted) = {
             let mut state = self.context.state.borrow_mut();
             let drag = state.iter_mut().find(|drag| drag.id == session)?;
             let delta = pointer - drag.pointer;
             let old = drag.position;
             drag.pointer = pointer;
             drag.position = old + self.restrict(delta);
+            let moved = drag.position != old;
+            if moved && drag.feedback.is_some() {
+                // A managed entry animates independently. Only fallback
+                // feedback needs to rebuild the draggable's own subtree.
+                let revision = drag
+                    .feedback_entry
+                    .as_ref()
+                    .map_or(&self.revision, |entry| &entry.revision);
+                revision.set(revision.get().wrapping_add(1));
+            }
             (
                 delta,
-                drag.position != old,
+                moved,
                 drag.position,
                 drag.position - drag.anchor,
+                drag.source_mounted,
             )
         };
-        if moved {
-            // The feedback overlay follows the pointer: rebuild it.
-            self.revision.set(self.revision.get().wrapping_add(1));
-        }
-        if moved && let Some(callback) = &self.on_drag_update {
+        if moved
+            && source_mounted
+            && let Some(callback) = &self.on_drag_update
+        {
             callback(delta);
         }
         Some(DragPosition {
@@ -596,14 +743,14 @@ impl<T: Clone + 'static> RetainedDragSource for DragSourceBinding<T> {
     }
     fn finish(&self, session: DragSessionId, accepted: bool, velocity: Velocity) {
         let velocity = Velocity::new(self.restrict(velocity.pixels_per_second));
-        if self.end(session, accepted, velocity)
+        if self.end(session, accepted, velocity) == Some(true)
             && let (Some(callback), Some(payload)) = (&self.on_end, &self.payload)
         {
             callback(payload.clone());
         }
     }
     fn cancel(&self, session: DragSessionId) {
-        if self.end(session, false, Velocity::ZERO)
+        if self.end(session, false, Velocity::ZERO) == Some(true)
             && let (Some(callback), Some(payload)) = (&self.on_cancel, &self.payload)
         {
             callback(payload.clone());
@@ -671,6 +818,9 @@ impl<T: Clone + 'static> From<Draggable<T>> for Widget {
                 context: value.context,
                 payload: value.payload,
                 feedback: value.feedback,
+                ignoring_feedback_pointer: value.ignoring_feedback_pointer,
+                ignoring_feedback_semantics: value.ignoring_feedback_semantics,
+                root_overlay: value.root_overlay,
                 axis: value.axis,
                 affinity: value.affinity,
                 allowed_buttons_filter: value.allowed_buttons_filter,

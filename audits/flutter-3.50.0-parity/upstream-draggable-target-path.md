@@ -317,9 +317,17 @@ whole overlay during an established drag before another move and up.
 Neither path leaves a stale tap or visible feedback. The retained
 tree is validated after every phase.
 
-Pinned :2849 passes in Flutter but fails the exact native sequence:
-removing just the source also removes its already-mounted feedback
-even though the target and overlay stay live. The native expected
-failure is tracked as an opt-in regression. It requires the feedback
-and ongoing pointer contact to outlive their source; simply
-suppressing a teardown error does not fix the case.
+Pinned :2849 now matches in both runtimes. Removing just the source
+keeps the overlay entry and winning pointer recognizer alive. The
+remaining target receives payload 1 and detailed offset (358,43)
+exactly once. Completion still fires, but the detached source's
+mounted-only end callback does not.
+
+Both pinned :3266 and :3331 now match actual logical ancestry, not
+only paint order. Normal and long-press drags with the root flag own
+an entry under the outer Overlay and not under the nested one; the
+nearest-overlay control stays inside the nested Overlay. The managed
+entry advances independently on a move, without rebuilding the
+source subtree or inserting an extra clip/layout node. Controls
+covered overlay clipping, entry ordering, pointer and accessibility
+filters, concurrent contacts, and complete teardown.

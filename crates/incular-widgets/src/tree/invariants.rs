@@ -792,18 +792,23 @@ impl WidgetTree {
                 None,
             ));
         }
-        if let Some(drag) = self
-            .input
-            .active_drags
-            .values()
-            .find(|drag| !live(&drag.source_element))
-        {
-            return Err(Self::invariant_error(
-                InvariantCategory::Interaction,
-                "active drag source references a dead element",
-                Some(drag.source_element),
-                None,
-            ));
+        for drag in self.input.active_drags.values() {
+            if drag.source_element.is_none() && drag.feedback_host.is_none() {
+                return Err(Self::invariant_error(
+                    InvariantCategory::Interaction,
+                    "active drag has neither a source nor an overlay host",
+                    None,
+                    None,
+                ));
+            }
+            if let Some(element) = drag.source_element.into_iter().chain(drag.feedback_host).find(|element| !live(element)) {
+                return Err(Self::invariant_error(
+                    InvariantCategory::Interaction,
+                    "active drag source or overlay host references a dead element",
+                    Some(element),
+                    None,
+                ));
+            }
         }
         if let Some((element, _)) = self
             .input
