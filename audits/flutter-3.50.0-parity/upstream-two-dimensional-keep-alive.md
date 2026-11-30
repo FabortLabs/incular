@@ -26,7 +26,10 @@ retention in a 2D grid are not covered by these registrations.
 
 Native targets: `flutter350_two_dimensional_keep_alive`,
 `flutter350_two_dimensional_viewport_resize`,
-`flutter350_two_dimensional_repaint_boundaries`,
-`flutter350_sliver_cross_axis_focus` and the Runtime
+`flutter350_two_dimensional_repaint_boundaries` and the Runtime
 `flutter350_automatic_keep_alive` test, run offline with one Cargo job
 and single-threaded test binaries.
+
+The grouped-sliver focus test initially failed identically with and without
+the 2D changes. Its separate correction is covered by the cross-axis editor
+retention evidence.

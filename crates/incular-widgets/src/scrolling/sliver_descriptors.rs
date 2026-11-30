@@ -2190,12 +2190,27 @@ impl RenderSliver for CrossAxisGroupRenderSliver {
         grid_tile: Option<usize>,
         keep_alive: bool,
     ) -> bool {
-        // The retained viewport addresses a flattened row. Restore the
-        // lane-local ID before its lazy delegate handles editor focus.
+        self.update_child_retention(
+            child,
+            grid_tile,
+            super::SliverKeepAliveSource::Focus,
+            keep_alive,
+        )
+    }
+
+    fn update_child_retention(
+        &mut self,
+        child: SliverChildId,
+        grid_tile: Option<usize>,
+        source: super::SliverKeepAliveSource,
+        keep_alive: bool,
+    ) -> bool {
+        // The viewport addresses a flattened row. Strip this lane's scope
+        // and forward the same retention source to its actual materializer.
         self.children
             .get_mut(child.scope())
             .is_some_and(|(sliver, _)| {
-                sliver.set_child_focus_keep_alive(child.local(), grid_tile, keep_alive)
+                sliver.update_child_retention(child.local(), grid_tile, source, keep_alive)
             })
     }
 
