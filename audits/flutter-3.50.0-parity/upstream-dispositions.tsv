@@ -6775,3 +6775,8 @@ packages/flutter/test/rendering/pipeline_owner_tree_test.dart	482	can hold on to
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	564	attach update semanticsOwner	partial-match	upstream-pipeline-owner-tree-lifetimes.md
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	605	adopting creates semantics owner if necessary	partial-match	upstream-pipeline-owner-tree-lifetimes.md
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	649	dropping destroys semantics owner if necessary	partial-match	upstream-pipeline-owner-tree-lifetimes.md
+packages/flutter/test/rendering/pipeline_owner_tree_test.dart	17	onNeedVisualUpdate takes precedence over manifold	partial-match	upstream-pipeline-owner-phase-order.md
+packages/flutter/test/rendering/pipeline_owner_tree_test.dart	67	parent's render objects are laid out before child's render objects	partial-match	upstream-pipeline-owner-phase-order.md
+packages/flutter/test/rendering/pipeline_owner_tree_test.dart	123	updates compositing bits on children	partial-match	upstream-pipeline-owner-phase-order.md
+packages/flutter/test/rendering/pipeline_owner_tree_test.dart	146	parent's render objects are painted before child's render objects	partial-match	upstream-pipeline-owner-phase-order.md
+packages/flutter/test/rendering/pipeline_owner_tree_test.dart	215	parent's render objects do semantics before child's render objects	partial-match	upstream-pipeline-owner-phase-order.md
