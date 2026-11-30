@@ -299,7 +299,8 @@ fn a_closed_host_connection_cannot_refocus_the_retained_editor_while_a_route_cov
 
 fn assert_navigator_tab_order(widget_order_parent: bool, expected: usize) {
     use incular_core::{Code, KeyboardEvent, KeyboardKey, NamedKey};
-    use incular_widgets::{Positioned, Stack};
+    use incular_widgets::{Builder, FocusTraversalPolicyKind, Positioned, Stack};
+    use std::cell::Cell;
 
     let navigator = Navigator::new();
     let nodes = std::array::from_fn::<_, 3, _>(|_| FocusNode::new());
@@ -311,9 +312,17 @@ fn assert_navigator_tab_order(widget_order_parent: bool, expected: usize) {
     };
     // Give widget declaration order and left-to-right reading order
     // different next stops, so choosing the wrong policy actually fails.
+    let observed_policy = Rc::new(Cell::new(None));
+    let child = Widget::from(Stack::new([spot(0, 10.), spot(1, 160.), spot(2, 85.)]));
     navigator.push_page(Page::new(
         "/focus-order",
-        Stack::new([spot(0, 10.), spot(1, 160.), spot(2, 85.)]),
+        Builder::new({
+            let observed_policy = observed_policy.clone();
+            move |context| {
+                observed_policy.set(Some(FocusTraversalGroup::of(context).kind()));
+                child.clone()
+            }
+        }),
     ));
     let (mut runtime, outlet) = build_outlet(&navigator, move |outlet| {
         let child = outlet.borrow().widget();
@@ -325,6 +334,15 @@ fn assert_navigator_tab_order(widget_order_parent: bool, expected: usize) {
         Directionality::new(TextDirection::Ltr, child).into()
     });
     settle(&mut runtime, &outlet);
+    assert_eq!(
+        observed_policy.get(),
+        Some(if widget_order_parent {
+            FocusTraversalPolicyKind::WidgetOrder
+        } else {
+            FocusTraversalPolicyKind::ReadingOrder
+        }),
+        "queried directly by the mounted page during build"
+    );
     nodes[0].request_focus();
     settle(&mut runtime, &outlet);
     assert!(nodes[0].has_primary_focus());
@@ -338,11 +356,13 @@ fn assert_navigator_tab_order(widget_order_parent: bool, expected: usize) {
     }
 }
 
+/// navigator_test.dart:5180
 #[test]
 fn navigator_tab_preserves_an_ancestors_widget_order_policy() {
     assert_navigator_tab_order(true, 1);
 }
 
+/// navigator_test.dart:5205
 #[test]
 fn navigator_tab_uses_visual_reading_order_without_an_ancestor_policy() {
     assert_navigator_tab_order(false, 2);

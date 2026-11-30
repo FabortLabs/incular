@@ -20,14 +20,18 @@ checks all of these properties.
 
 ## Inherited and default Tab order
 
-Pinned originals :5180 and :5205 passed. A real Incular route with
-two candidates declared in the reverse of their visual order follows
-its ancestor's widget-order policy. Without the ancestor, Tab selects
-the visually earlier candidate under the retained default. These are
-partial matches: Flutter's originals also distinguish the mounted
-group by querying it directly, and the Incular default is supplied by
-the tree rather than a separately inserted Navigator traversal group.
+Pinned originals :5180 and :5205 passed. Navigator now inserts an
+actual mounted traversal group, using the nearest applicable policy
+or reading order if none applies. The page's own builder queries
+the mounted group through FocusTraversalGroup::of without subscribing
+to future rebuilds. It sees widget order with an explicit ancestor
+and reading order without one.
 
-All 33 focused route-focus, focus-edge, route-result and route-semantics
-tests passed. The comparison uses the pinned Linux Flutter harness;
-it does not cover the browser-specific shortcuts in the original.
+Both fixtures also dispatch real Tab keys to three targets in
+deliberately different widget and visual orders. The tests verify the
+same policy that the page sees is the one that moves focus. The group
+copies custom policy and focus-request handles without creating an
+alternative order for inherited policies.
+
+Twenty-four focused focus tests and sixty-two neighboring mounted
+navigation and dialog regressions passed.

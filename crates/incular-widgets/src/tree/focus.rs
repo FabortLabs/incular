@@ -579,11 +579,24 @@ impl WidgetTree {
         &self,
         element: ElementId,
     ) -> Option<crate::CustomFocusTraversalPolicy> {
+        self.focus_traversal_policy_of(element)?.custom
+    }
+
+    pub(crate) fn focus_traversal_policy_of(
+        &self,
+        element: ElementId,
+    ) -> Option<crate::FocusTraversalPolicyData> {
         let mut current = self.parent(element);
         while let Some(id) = current {
             let properties = self.elements.get(id.0)?.widget.semantic_properties();
             if properties.owns_focus_group {
-                return properties.custom_focus_policy.clone();
+                return Some(crate::FocusTraversalPolicyData {
+                    kind: properties
+                        .focus_traversal_policy
+                        .unwrap_or(incular_gestures::FocusTraversalPolicyKind::ReadingOrder),
+                    custom: properties.custom_focus_policy.clone(),
+                    request: properties.custom_focus_request.clone(),
+                });
             }
             current = self.mounted_focus_parent(id);
         }

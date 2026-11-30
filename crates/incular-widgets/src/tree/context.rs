@@ -366,6 +366,11 @@ impl<'a> BuildContext<'a> {
         })
     }
 
+    pub(crate) fn focus_traversal_policy(&self) -> Option<crate::FocusTraversalPolicyData> {
+        let location = self.location?;
+        location.tree.focus_traversal_policy_of(location.element)
+    }
+
     /// Visits still-mounted ancestors from nearest to farthest. Returning
     /// false stops the walk. This does not subscribe to ancestor changes.
     pub fn visit_ancestor_elements(&self, visitor: impl FnMut(ElementId, &Widget) -> bool) {

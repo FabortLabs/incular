@@ -1932,6 +1932,37 @@ impl PartialEq for CustomFocusRequest {
     }
 }
 
+/// The policy used by a mounted focus traversal group.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FocusTraversalPolicyData {
+    pub(crate) kind: FocusTraversalPolicyKind,
+    pub(crate) custom: Option<CustomFocusTraversalPolicy>,
+    pub(crate) request: Option<CustomFocusRequest>,
+}
+
+impl Default for FocusTraversalPolicyData {
+    fn default() -> Self {
+        Self {
+            kind: FocusTraversalPolicyKind::ReadingOrder,
+            custom: None,
+            request: None,
+        }
+    }
+}
+
+impl FocusTraversalPolicyData {
+    /// The standard policy, or the base policy when a custom sorter is set.
+    #[must_use]
+    pub fn kind(&self) -> FocusTraversalPolicyKind {
+        self.kind
+    }
+
+    #[must_use]
+    pub fn custom_policy(&self) -> Option<&CustomFocusTraversalPolicy> {
+        self.custom.as_ref()
+    }
+}
+
 /// Establishes a focus traversal policy group for its descendants.
 #[derive(Clone)]
 pub struct FocusTraversalGroup {
@@ -2024,6 +2055,41 @@ impl FocusTraversalGroup {
     pub fn custom_policy(mut self, policy: CustomFocusTraversalPolicy) -> Self {
         self.custom_policy = Some(policy);
         self
+    }
+
+    /// Reads the policy of the nearest mounted group in the focus ancestry.
+    /// Like Flutter, this lookup does not create a rebuild dependency.
+    #[must_use]
+    pub fn maybe_of(context: &crate::BuildContext<'_>) -> Option<FocusTraversalPolicyData> {
+        context.focus_traversal_policy()
+    }
+
+    /// Reads the applicable mounted policy.
+    ///
+    /// # Panics
+    /// Panics if no focus traversal group applies to this context.
+    #[must_use]
+    pub fn of(context: &crate::BuildContext<'_>) -> FocusTraversalPolicyData {
+        Self::maybe_of(context).expect("FocusTraversalGroup::of found no mounted traversal policy")
+    }
+
+    /// Establishes a real focus group with the ancestor's policy, or
+    /// Flutter's reading-order default when no group applies.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_inherited_policy(child: impl Into<Widget>) -> Widget {
+        let child = child.into();
+        crate::Builder::new(move |ctx| {
+            let policy = Self::maybe_of(ctx).unwrap_or_default();
+            Self {
+                policy: policy.kind,
+                custom_policy: policy.custom,
+                request_focus_callback: policy.request,
+                ..Self::new(child.clone())
+            }
+            .into()
+        })
+        .into()
     }
 
     /// Reads the nearest mounted focus group's custom policy. An explicitly

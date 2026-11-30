@@ -58,7 +58,8 @@ use incular_navigation::{
 use incular_rendering::DisplayList;
 use incular_widgets::{
     AnimatedModalBarrier, ExcludeFocus, ExcludeFocusTraversal, FocusScope,
-    FocusScopeNode, GlobalKey, IgnorePointer, LayoutBuilder, ModalBarrier as ModalBarrierWidget,
+    FocusScopeNode, FocusTraversalGroup, GlobalKey, IgnorePointer, LayoutBuilder,
+    ModalBarrier as ModalBarrierWidget,
     NavigationNotification, NavigationNotificationKind, NotificationDispatcher, OptionalColorAnimation,
     SizedBox, Stack, Visibility, Widget,
     internal::{
@@ -1173,7 +1174,7 @@ impl RouteOutlet {
         } else {
             stack
         };
-        let root = self.barrier_dismiss_scope.wrap(stack);
+        let root = self.barrier_dismiss_scope.wrap(FocusTraversalGroup::with_inherited_policy(stack));
         let root = incular_widgets::internal::RouteInputFence::new({
             let navigator = self.navigator.clone();
             move || navigator.input_epoch() == input_epoch

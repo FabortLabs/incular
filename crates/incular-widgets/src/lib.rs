@@ -269,7 +269,7 @@ pub use focus_keyboard::{
     ExtendSelectionToLineBreakIntent, ExtendSelectionToNextParagraphBoundaryIntent,
     ExtendSelectionToNextWordBoundaryIntent, ExtendSelectionVerticallyToAdjacentLineIntent,
     ExtendSelectionVerticallyToAdjacentPageIntent, Focus, FocusManager, FocusNode,
-    FocusOrder, FocusScope, FocusScopeNode, FocusScopeSubscription, FocusTraversalCandidate, FocusTraversalGroup,
+    FocusOrder, FocusScope, FocusScopeNode, FocusScopeSubscription, FocusTraversalCandidate, FocusTraversalGroup, FocusTraversalPolicyData,
     FocusTraversalOrder, FocusTraversalPolicy, FocusTraversalPolicyKind, FocusTraversalRequest, FocusableActionDetector,
     Intent, KeyEventResult, KeyboardListener, LockState, LogicalKeySet, LogicalShortcutKey,
     NextFocusAction, NextFocusIntent, PasteTextIntent, PreviousFocusAction, PreviousFocusIntent, RedoTextIntent, UndoTextIntent,
