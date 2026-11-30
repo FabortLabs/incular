@@ -112,3 +112,107 @@ fn system_back_never_pops_a_navigator_that_is_not_mounted_in_this_view() {
     assert!(!runtime.handle_back_button());
     assert_eq!(navigator.current().unwrap().id, detail);
 }
+
+#[test]
+fn a_predictive_swipe_tracks_only_the_active_branch_in_the_mounted_tree() {
+    use incular_core::{Offset, time::Instant};
+    use incular_widgets::{BackGestureEvent, PredictiveBackEvent, SwipeEdge};
+    use std::time::Duration;
+
+    let outer = Navigator::new();
+    let inner = Navigator::new();
+    let mut runtime = Runtime::new(Stack::new(Vec::<Widget>::new()).into()).unwrap();
+    let scope = runtime.spawner().scope();
+    let outer_outlet = Rc::new(RefCell::new(RouteOutlet::new(&outer, &scope)));
+    let inner_outlet = Rc::new(RefCell::new(RouteOutlet::new(&inner, &scope)));
+
+    let animated = |name| {
+        PageRouteBuilder::new(name, SizedBox::expand())
+            .transition_duration(Duration::from_millis(100))
+            .reverse_transition_duration(Duration::ZERO)
+            .build()
+    };
+    let inner_home = inner.push(page("inner home"));
+    let inner_detail_route = animated("inner detail");
+    let nested_animation = inner_detail_route.transition.animation().unwrap();
+    let inner_detail = inner.push(inner_detail_route);
+    outer.push(page("outer base"));
+    let outer_nested = outer.push(Route::new(
+        "outer nested",
+        RouteOutlet::nested_widget(&inner_outlet),
+    ));
+    runtime
+        .register_builder(runtime.tree().root().unwrap(), {
+            let outlet = outer_outlet.clone();
+            move || Stack::new([outlet.borrow().widget()]).into()
+        })
+        .unwrap();
+
+    let now = Instant::now();
+    let constraints = Constraints::tight(VIEW);
+    runtime.run_frame_at(constraints, now).unwrap();
+    RouteOutlet::attach(&outer_outlet, &mut runtime).unwrap();
+    RouteOutlet::attach_nested(&outer_outlet, &inner_outlet).unwrap();
+    let draw = |runtime: &mut Runtime, ms| {
+        RouteOutlet::present_frame_at(
+            &outer_outlet,
+            runtime,
+            constraints,
+            now + Duration::from_millis(ms),
+        )
+        .unwrap();
+    };
+    draw(&mut runtime, 1);
+    assert!(nested_animation.is_completed());
+
+    let cover = animated("cover");
+    let cover_animation = cover.transition.animation().unwrap();
+    let cover_id = outer.push(cover);
+    draw(&mut runtime, 2);
+    draw(&mut runtime, 150);
+    assert!(cover_animation.is_completed());
+    let swipe = |progress| {
+        PredictiveBackEvent::new(Some(Offset::new(12., 100.)), progress, SwipeEdge::Left)
+    };
+
+    assert!(runtime.handle_back_gesture(BackGestureEvent::Start(swipe(0.))));
+    assert!(outer.user_gesture_in_progress());
+    assert!(
+        !inner.user_gesture_in_progress(),
+        "the hidden child cannot follow this swipe"
+    );
+    assert!(runtime.handle_back_gesture(BackGestureEvent::Update(swipe(0.25))));
+    assert!((cover_animation.value() - 0.75).abs() < 1e-5);
+    assert_eq!(nested_animation.value(), 1.);
+    assert!(runtime.handle_back_gesture(BackGestureEvent::Commit));
+    assert_eq!(outer.current().unwrap().id, outer_nested);
+    assert_eq!(inner.current().unwrap().id, inner_detail);
+    assert!(!outer.user_gesture_in_progress());
+
+    draw(&mut runtime, 151);
+    assert!(runtime.handle_back_gesture(BackGestureEvent::Start(swipe(0.))));
+    assert!(!outer.user_gesture_in_progress());
+    assert!(inner.user_gesture_in_progress());
+    assert!(runtime.handle_back_gesture(BackGestureEvent::Update(swipe(0.50))));
+    assert!((nested_animation.value() - 0.50).abs() < 1e-5);
+    // Another navigation can cover the follower while the finger is
+    // down. A late sample/commit must cancel that follower, not pop it.
+    outer.push(page("interrupting cover"));
+    draw(&mut runtime, 152);
+    assert!(!runtime.handle_back_gesture(BackGestureEvent::Update(swipe(0.75))));
+    assert!(!runtime.handle_back_gesture(BackGestureEvent::Commit));
+    assert!(!inner.user_gesture_in_progress());
+    assert_eq!(inner.current().unwrap().id, inner_detail);
+    assert_eq!(outer.current().unwrap().name, "interrupting cover");
+    assert!(runtime.handle_back_button());
+    draw(&mut runtime, 153);
+    draw(&mut runtime, 350);
+
+    assert!(runtime.handle_back_gesture(BackGestureEvent::Start(swipe(0.))));
+    assert!(inner.user_gesture_in_progress());
+    assert!(runtime.handle_back_gesture(BackGestureEvent::Commit));
+    assert_eq!(inner.current().unwrap().id, inner_home);
+    assert_eq!(outer.current().unwrap().id, outer_nested);
+    assert!(!inner.user_gesture_in_progress());
+    assert_ne!(outer.current().unwrap().id, cover_id);
+}

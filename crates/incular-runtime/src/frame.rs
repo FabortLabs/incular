@@ -70,6 +70,7 @@ mod autofill;
 mod text_gestures;
 mod touch_resampling;
 mod navigation_pointer;
+mod predictive_navigation;
 use navigation_pointer::NavigationPointerState;
 
 /// Sequence numbering runtime driver domains so outlet ownership errors
@@ -342,6 +343,7 @@ pub struct Runtime {
     pub(crate) legacy_pointer: Option<(u64, u64)>,
     packet_contacts: HashMap<PacketContactKey, RawPointerEvent>,
     navigation_pointers: NavigationPointerState,
+    predictive_navigation: predictive_navigation::MountedBackGesture,
     deferred_packet_events: VecDeque<ConvertedPointerEvent>,
     warm_up_packet_lock: bool,
     warm_up_packets: VecDeque<WarmUpPacketInput>,
@@ -692,6 +694,7 @@ impl Runtime {
             legacy_pointer: None,
             packet_contacts: HashMap::new(),
             navigation_pointers: NavigationPointerState::default(),
+            predictive_navigation: predictive_navigation::MountedBackGesture::default(),
             deferred_packet_events: VecDeque::new(),
             warm_up_packet_lock: false,
             warm_up_packets: VecDeque::new(),
@@ -1655,6 +1658,7 @@ impl Runtime {
         self.tree.cancel_all_gesture_streams();
         self.packet_contacts.clear();
         self.navigation_pointers = NavigationPointerState::default();
+        self.predictive_navigation.cancel();
         self.deferred_packet_events.clear();
         self.warm_up_packets.clear();
         self.warm_up_packet_lock = false;
@@ -1693,6 +1697,7 @@ impl Runtime {
         self.tree.cancel_all_gesture_streams();
         self.packet_contacts.clear();
         self.navigation_pointers = NavigationPointerState::default();
+        self.predictive_navigation.cancel();
         self.deferred_packet_events.clear();
         self.warm_up_packets.clear();
         self.warm_up_packet_lock = false;
@@ -5735,15 +5740,16 @@ impl Runtime {
     }
 
     /// Flutter's `WidgetsBinding` back gesture handlers: delivers one stage
-    /// of a system predictive back gesture to the back gesture observers,
-    /// such as navigators (which register themselves when created), and
-    /// requests a frame so a route
+    /// of a system predictive back gesture to one mounted current
+    /// navigator and any explicit platform observers, and requests a frame
+    /// so a route
     /// following the gesture repaints. Returns whether an observer follows
     /// the gesture. Incular has no system pop-route channel, so a commit
     /// nobody followed (`false`) is left to the host, which reports it as
     /// its ordinary back; Flutter falls back to `handlePopRoute`.
     pub fn handle_back_gesture(&mut self, event: BackGestureEvent) -> bool {
-        let followed = incular_widgets::dispatch_back_gesture(&event);
+        let mounted = self.handle_mounted_predictive_back(event);
+        let followed = incular_widgets::internal::dispatch_non_navigator_back_gesture(&event) || mounted;
         if followed {
             self.frame_requested = true;
         }
@@ -5778,7 +5784,7 @@ impl Runtime {
                 self.tree
                     .active_pop_scopes::<incular_navigation::Navigator>()
                     .into_iter()
-                    .map(|navigator| move || navigator.handle_mounted_pop_route()),
+                    .map(|(_, navigator)| move || navigator.handle_mounted_pop_route()),
             );
         if handled {
             self.frame_requested = true;

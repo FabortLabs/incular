@@ -20,3 +20,21 @@ other explicit platform observers still get the fallback. Both
 authored reference variants and 26 focused native checks passed.
 This does not cover predictive swipes or Android's platform capability
 reporting, and adds no original registration credits.
+
+## Predictive swipes
+
+The portable native gesture path used to start both an outer covering
+route's animation and the hidden inner route's animation. The mounted
+view now picks one current branch, captures its retained scope and
+navigation generation, and uses those for progress, commit, and cancel.
+A noninteractive child that owns Back does not accidentally animate its
+parent; a newly covered, replaced, or detached follower is cancelled
+rather than receiving a late commit. Explicit platform observers are
+still isolated and receive their usual gesture notifications.
+
+The native fixture holds two real animated stacks. It compares the
+outer-only progress at 25%, inner-only progress at 50%, the outcome of a
+new covering route midway through the swipe, and a later inner-only
+commit after the cover is dismissed. It passed alongside 20 focused
+Back, keyboard, input, and predictive transition controls. Android
+transport and Flutter design-system transitions are separate.

@@ -1,0 +1,107 @@
+//! A platform swipe follows one mounted route branch in the owning view.
+
+use std::rc::Rc;
+
+use incular_navigation::Navigator;
+use incular_widgets::{
+    BackGestureEvent, BackGestureNotification as Notification,
+    internal::{ElementId, run_mounted_back_callback},
+};
+
+use super::Runtime;
+
+struct Follower {
+    mount: ElementId,
+    navigator: Rc<Navigator>,
+    input_epoch: u64,
+}
+
+#[derive(Default)]
+pub(super) struct MountedBackGesture {
+    follower: Option<Follower>,
+}
+
+impl MountedBackGesture {
+    pub(super) fn cancel(&mut self) -> bool {
+        let Some(follower) = self.follower.take() else {
+            return false;
+        };
+        run_mounted_back_callback(Notification::Cancel, || {
+            follower.navigator.handle_cancel_back_gesture();
+        });
+        true
+    }
+}
+
+impl Drop for MountedBackGesture {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+impl Runtime {
+    pub(super) fn handle_mounted_predictive_back(&mut self, event: BackGestureEvent) -> bool {
+        if let BackGestureEvent::Start(start) = event {
+            self.frame_requested |= self.predictive_navigation.cancel();
+            if start.is_button_event() {
+                return false;
+            }
+            let Some((mount, navigator)) = self
+                .tree
+                .active_pop_scopes::<Navigator>()
+                .into_iter()
+                .find(|(_, navigator)| navigator.can_pop())
+            else {
+                return false;
+            };
+            // A child that can consume Back owns it even if it has no
+            // interactive transition or a pop guard vetoes its gesture.
+            let input_epoch = navigator.input_epoch();
+            let followed = run_mounted_back_callback(Notification::Start, || {
+                navigator.pop_gesture_enabled()
+                    && navigator.handle_start_back_gesture(1. - start.progress)
+            })
+            .unwrap_or(false);
+            if followed {
+                self.predictive_navigation.follower = Some(Follower {
+                    mount,
+                    navigator,
+                    input_epoch,
+                });
+            }
+            return followed;
+        }
+
+        let Some(follower) = &self.predictive_navigation.follower else {
+            return false;
+        };
+        if follower.navigator.input_epoch() != follower.input_epoch
+            || !self
+                .tree
+                .is_active_pop_scope(follower.mount, &*follower.navigator)
+        {
+            self.frame_requested |= self.predictive_navigation.cancel();
+            return false;
+        }
+        match event {
+            BackGestureEvent::Update(event) => {
+                run_mounted_back_callback(Notification::Update, || {
+                    follower
+                        .navigator
+                        .handle_update_back_gesture_progress(1. - event.progress);
+                });
+            }
+            BackGestureEvent::Commit => {
+                let follower = self.predictive_navigation.follower.take().unwrap();
+                run_mounted_back_callback(Notification::Commit, || {
+                    follower.navigator.handle_commit_back_gesture();
+                });
+            }
+            BackGestureEvent::Cancel => {
+                self.predictive_navigation.cancel();
+            }
+            BackGestureEvent::Start(_) => unreachable!(),
+        }
+        true
+    }
+}
