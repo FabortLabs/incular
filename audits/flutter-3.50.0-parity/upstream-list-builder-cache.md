@@ -176,3 +176,18 @@ semantics, laziness, and explicit-count checks remain in the native tests.
 All 12 reference checks and 172 focused native tests passed, including
 all 39 tests in the prior failing sliver transfer suite and all 100
 viewport list tests. No original registration was added to the ledger.
+
+## A fixed-extent shrink-wrapping ListView in an unbounded parent
+
+The unchanged `widgets/list_view_test.dart:351` passed in pinned Flutter.
+A vertical `SingleChildScrollView` gives a shrink-wrapping `ListView` an
+unbounded main axis. With 20 text rows and `itemExtent: 100.0`, both the
+first and last rows are present. The native mounted counterpart verifies
+all twenty laid-out rows, their exact 100 px extent, and the distinction
+between the inner position (no scroll extent) and the outer position
+(1400 px on an 800×600 surface). Moving the outer position to the end keeps
+the same last element and moves its top to y=500. This is a finite list
+in an unbounded layout, not an unbounded item builder.
+
+The focused ListView cache, viewport constraint, and semantics targets
+passed 16 native tests.

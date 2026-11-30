@@ -6476,3 +6476,4 @@ dev/integration_tests/widget_preview_scaffold/test/widget_inspector_test.dart	63
 packages/flutter/test/widgets/windowing_test.dart	1426	Can access WindowScope.maybeIsMinimizedOf for regular windows	paired-match	upstream-native-window-scope.md#optional-window-mode-lookups
 packages/flutter/test/widgets/windowing_test.dart	1624	Can access WindowScope.maybeIsMaximizedOf for regular windows	paired-match	upstream-native-window-scope.md#optional-window-mode-lookups
 packages/flutter/test/widgets/windowing_test.dart	1844	Can access WindowScope.maybeIsFullscreenOf for regular windows	paired-match	upstream-native-window-scope.md#optional-window-mode-lookups
+packages/flutter/test/widgets/list_view_test.dart	351	ListView with itemExtent in unbounded context	paired-match	upstream-list-builder-cache.md#a-fixed-extent-shrink-wrapping-listview-in-an-unbounded-parent

@@ -332,3 +332,48 @@ fn verify_separated_rebuild(sliver: bool) {
         }
     }
 }
+
+#[test]
+fn fixed_extent_shrink_wrapping_list_lays_out_all_twenty_items_in_unbounded_main_axis() {
+    let outer = ScrollController::new();
+    let inner = ScrollController::new();
+    let rows = (0..20_u64)
+        .map(|index| Widget::from(Text::new(index.to_string())).with_key(Key::Value(index)));
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        Directionality::new(
+            TextDirection::Ltr,
+            SingleChildScrollView::new(
+                ListView::new(rows)
+                    .item_extent(100.)
+                    .shrink_wrap(true)
+                    .controller(inner.clone()),
+            )
+            .controller(outer.clone()),
+        )
+        .into(),
+    )
+    .unwrap();
+    frame(&mut tree);
+
+    let items = (0..20_u64)
+        .map(|i| tree.element_with_key(&Key::Value(i)).expect("mounted row"))
+        .collect::<Vec<_>>();
+    for (index, item) in items.iter().enumerate() {
+        assert_eq!(
+            tree.element_bounds(*item),
+            Some(Rect::from_origin_size(
+                Offset::new(0., index as f32 * 100.),
+                Size::new(800., 100.),
+            ))
+        );
+    }
+    assert_eq!(inner.max_offset(), 0.);
+    assert_eq!(outer.max_offset(), 1400.);
+    assert!(outer.jump_to(1400.));
+    frame(&mut tree);
+    let last = tree.element_with_key(&Key::Value(19)).unwrap();
+    assert_eq!(last, items[19]);
+    assert_eq!(tree.element_bounds(last).unwrap().origin.y, 500.);
+    assert_eq!(inner.offset(), 0.);
+}
