@@ -827,6 +827,17 @@ impl WidgetTree {
         self.dismiss_transients_matching(reason, |_| true)
     }
 
+    /// Whether a committed, visible transient would consume this dismissal.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_dismissible_transient(&self, reason: crate::TransientDismissReason) -> bool {
+        self.ordered_transient_portal_entries()
+            .into_iter()
+            .any(|(_, marker, _, _, _, _)| {
+                marker.dismiss_policy.allows(reason) && marker.on_dismiss.is_some()
+            })
+    }
+
     fn for_each_tooltip_controller(&self, mut visit: impl FnMut(&crate::RawTooltipController)) {
         for id in &self.tracked.transient_portals {
             let controller = self

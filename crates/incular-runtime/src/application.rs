@@ -1711,6 +1711,28 @@ impl Application {
         .unwrap_or(false)
     }
 
+    /// Reads Back availability from the mounted tree of exactly one view.
+    #[must_use]
+    pub fn window_framework_handles_back(&self, window_id: WindowId) -> bool {
+        self.registry
+            .borrow()
+            .get(window_id)
+            .is_some_and(|record| record.runtime.framework_handles_back())
+    }
+
+    /// Sends a native predictive Back stage to the owning window.
+    pub fn handle_window_back_gesture(
+        &mut self,
+        window_id: WindowId,
+        event: incular_platform::BackGestureEvent,
+    ) -> bool {
+        self.with_window_mut(window_id, |record| {
+            record.input_events = record.input_events.wrapping_add(1);
+            record.runtime.handle_back_gesture(event)
+        })
+        .unwrap_or(false)
+    }
+
     /// Returns the window's service so a native host can bind playback.
     #[doc(hidden)]
     #[must_use]

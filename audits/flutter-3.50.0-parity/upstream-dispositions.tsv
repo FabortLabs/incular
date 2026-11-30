@@ -6556,3 +6556,8 @@ packages/flutter/test/widgets/navigator_test.dart	1126	pushReplacement sets seco
 packages/flutter/test/widgets/navigator_test.dart	1191	new route removed from navigator history during pushReplacement transition	paired-match	upstream-navigator-replacement-secondary.md
 packages/flutter/test/widgets/navigator_test.dart	1244	pushReplacement triggers secondaryAnimation	paired-match	upstream-navigator-replacement-secondary.md
 packages/flutter/test/widgets/navigator_test.dart	2194	replacing route can be observed	paired-match	upstream-navigator-replacement-secondary.md
+packages/flutter/test/widgets/navigator_test.dart	5359	a single route is already defaulted to false	partial-match	upstream-navigator-android-back-ownership.md
+packages/flutter/test/widgets/navigator_test.dart	5370	navigating around a single Navigator with .pop	partial-match	upstream-navigator-android-back-ownership.md
+packages/flutter/test/widgets/navigator_test.dart	5447	navigating around a single Navigator with system back	partial-match	upstream-navigator-android-back-ownership.md
+packages/flutter/test/widgets/navigator_test.dart	5524	a single Navigator with a PopScope that defaults to enabled	partial-match	upstream-navigator-android-back-ownership.md
+packages/flutter/test/widgets/navigator_test.dart	5563	a single Navigator with a PopScope that defaults to disabled	partial-match	upstream-navigator-android-back-ownership.md

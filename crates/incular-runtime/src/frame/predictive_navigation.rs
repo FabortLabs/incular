@@ -26,6 +26,11 @@ impl MountedPopRoute {
         }
     }
 
+    fn can_handle_host_back(&self) -> bool {
+        self.can_pop()
+            || matches!(self, Self::Animated(navigator) if navigator.current_page_blocks_pop())
+    }
+
     fn dispatch(self) -> bool {
         match self {
             Self::Animated(navigator) => navigator.handle_mounted_pop_route(),
@@ -80,6 +85,15 @@ impl Runtime {
                 None
             }
         })
+    }
+
+    /// Whether the mounted view is responsible for the next Back gesture.
+    /// A PopScope veto still consumes Back even though it cannot retire a
+    /// route. Offstage and foreign-window stacks do not grant ownership.
+    #[must_use]
+    pub fn framework_handles_back(&self) -> bool {
+        self.tree.has_dismissible_transient(incular_widgets::TransientDismissReason::Escape)
+            || self.mounted_pop_routes().into_iter().any(|(_, route)| route.can_handle_host_back())
     }
 
     pub(super) fn dispatch_mounted_back_button(&self) -> bool {

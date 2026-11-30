@@ -273,6 +273,21 @@ impl MobileEngine {
             .is_some_and(|window| self.application.handle_window_back_button(window.id))
     }
 
+    /// Whether the mounted framework will consume a Back action.
+    #[must_use]
+    pub fn framework_handles_back(&self) -> bool {
+        self.window.as_ref().is_some_and(|window| {
+            self.application.window_framework_handles_back(window.id)
+        })
+    }
+
+    /// Sends a single predictive Back stage to the mounted window.
+    pub fn back_gesture(&mut self, event: incular_platform::BackGestureEvent) -> bool {
+        self.window.as_ref().is_some_and(|window| {
+            self.application.handle_window_back_gesture(window.id, event)
+        })
+    }
+
     /// Takes the text input commands (show the keyboard for a field, its new
     /// state, hide it) the runtime queued since the last call.
     pub fn take_text_input_commands(&mut self) -> Vec<TextInputCommand> {
