@@ -161,3 +161,14 @@ stale drag or fling driver cannot close the new one. The update-listener
 checks still independently verify that later ticks cannot overwrite
 the replacement offset. The complete focused viewport target is now
 89 passing and 11 remaining nested-drag expectations.
+
+The remaining eleven checks exercise Incular's ordinary nested viewport
+drag cascade. The viewport that owns the finger publishes direction
+and idle, even at a hard boundary. Ancestors receiving only leftover
+movement keep their original Start/Update/End traces without emitting a
+second gesture direction. Replacement, scroll-axis mismatch, and
+reentrant jump assertions are preserved. The separate pinned Flutter
+NestedScrollView direction registration and reentrant jump probe were
+rerun, without treating ordinary nested viewports as that coordinator.
+The entire focused viewport list target now passes all 100 tests,
+alongside 29 primary-controller and notification tests.

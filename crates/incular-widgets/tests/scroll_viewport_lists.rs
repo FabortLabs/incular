@@ -3057,7 +3057,7 @@ fn nested_drag_inner_consumes_all() {
     // update, so the move to y=26 is the first update; the release comes after a pause so no
     // fling is sampled.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let outer = ScrollController::new();
     let inner = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -3075,7 +3075,7 @@ fn nested_drag_inner_consumes_all() {
     touch(&mut tree, 1, Offset::new(50., 26.), Up, 2_000);
     assert_eq!(inner.offset(), 22.);
     assert_eq!(outer.offset(), 0.);
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, Update, End]);
+    assert_eq!(inner_events.borrow().as_slice(), &[Start, UserScroll, Update, End, UserScroll]);
     assert!(outer_events.borrow().is_empty());
 }
 
@@ -3087,7 +3087,7 @@ fn nested_drag_partial_then_boundary_spills_outward() {
     // and spills 12 outside; the second (y=4) spills all 22. Input (-44) equals consumed (-10,
     // -34) plus remainder (0): every pixel is accounted, each viewport under its own activity.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let outer = ScrollController::new();
     let inner = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -3112,7 +3112,7 @@ fn nested_drag_partial_then_boundary_spills_outward() {
         44.,
         "input displacement is fully consumed"
     );
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, Update, End]);
+    assert_eq!(inner_events.borrow().as_slice(), &[Start, UserScroll, Update, End, UserScroll]);
     assert_eq!(
         outer_events.borrow().as_slice(),
         &[Start, Update, Update, End]
@@ -3127,7 +3127,7 @@ fn nested_drag_inner_at_boundary_spills_all_outward() {
     // (y=48) starts both drags with no update (Flutter 3.41.7
     // gestures/monodrag.dart), so the single update is the move to y=26.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let outer = ScrollController::new();
     let inner = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -3146,7 +3146,7 @@ fn nested_drag_inner_at_boundary_spills_all_outward() {
     touch(&mut tree, 1, Offset::new(50., 26.), Up, 2_000);
     assert_eq!(inner.offset(), 150.);
     assert_eq!(outer.offset(), 22.);
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, End]);
+    assert_eq!(inner_events.borrow().as_slice(), &[Start, UserScroll, End, UserScroll]);
     assert_eq!(outer_events.borrow().as_slice(), &[Start, Update, End]);
 }
 
@@ -3158,7 +3158,7 @@ fn nested_drag_both_pinned_moves_nothing_but_brackets_both() {
     // travel, zero Updates. Acceptance brackets; consumption is a
     // separate fact.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start};
+    use incular_scroll::ScrollNotificationType::{End, Start, UserScroll};
     let outer = ScrollController::new();
     let inner = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -3178,7 +3178,7 @@ fn nested_drag_both_pinned_moves_nothing_but_brackets_both() {
     touch(&mut tree, 1, Offset::new(50., 26.), Up, 2_000);
     assert_eq!(inner.offset(), 150.);
     assert_eq!(outer.offset(), 90.);
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, End]);
+    assert_eq!(inner_events.borrow().as_slice(), &[Start, UserScroll, End, UserScroll]);
     assert_eq!(outer_events.borrow().as_slice(), &[Start, End]);
 }
 
@@ -3190,7 +3190,7 @@ fn nested_drag_reversed_pair_converts_signs_once() {
     // hitSlop 18) with Start and no update, so the updates are the moves to y=114 and y=136
     // (finger down 22 each).
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let outer = ScrollController::new();
     let inner = ScrollController::new();
     let inner_scroll: Widget =
@@ -3235,7 +3235,7 @@ fn nested_drag_reversed_pair_converts_signs_once() {
         44.,
         "reversed units convert exactly once per viewport"
     );
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, Update, End]);
+    assert_eq!(inner_events.borrow().as_slice(), &[Start, UserScroll, Update, End, UserScroll]);
     assert_eq!(
         outer_events.borrow().as_slice(),
         &[Start, Update, Update, End]
@@ -3249,7 +3249,7 @@ fn nested_drag_mixed_reversal_spills_with_opposite_sign() {
     // negative logical delta — outer 50 -> 28 while content follows
     // the finger downward on screen.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let outer = ScrollController::new();
     let inner = ScrollController::new();
     let inner_scroll: Widget =
@@ -3290,7 +3290,7 @@ fn nested_drag_mixed_reversal_spills_with_opposite_sign() {
     touch(&mut tree, 1, Offset::new(50., 114.), Up, 2_000);
     assert_eq!(inner.offset(), 150.);
     assert_eq!(outer.offset(), 28.);
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, End]);
+    assert_eq!(inner_events.borrow().as_slice(), &[Start, UserScroll, End, UserScroll]);
     assert_eq!(outer_events.borrow().as_slice(), &[Start, Update, End]);
 }
 
@@ -3348,7 +3348,7 @@ fn nested_drag_cancel_closes_every_bracket() {
     // propagated outer bracket first, then the gesture's own — spilled
     // offsets stay, nothing flings, later pumps idle.
     use incular_core::PointerPhase::{Cancel, Down, Move};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     use std::time::Duration;
     let outer = ScrollController::new();
     let inner = ScrollController::new();
@@ -3371,7 +3371,7 @@ fn nested_drag_cancel_closes_every_bracket() {
     fling_touch(&mut tree, base, 1, Offset::new(50., 26.), Cancel, 30);
     assert_eq!(inner.offset(), 150.);
     assert_eq!(outer.offset(), 22.);
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, End]);
+    assert_eq!(inner_events.borrow().as_slice(), &[Start, UserScroll, End, UserScroll]);
     assert_eq!(outer_events.borrow().as_slice(), &[Start, Update, End]);
     assert!(!tree.pump_scroll_flings(base + Duration::from_millis(46), false));
 }
@@ -3383,7 +3383,7 @@ fn nested_drag_unmount_inner_midstream_completes_coherently() {
     // offsets intact, and later moves and release stay silent without
     // panicking.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let outer = ScrollController::new();
     let inner = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -3425,7 +3425,7 @@ fn nested_drag_unmount_inner_midstream_completes_coherently() {
     touch(&mut tree, 1, Offset::new(50., 4.), Up, 2_000);
     assert_eq!(inner.offset(), 150.);
     assert_eq!(outer.offset(), 22., "spilled offset survives");
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, End]);
+    assert_eq!(inner_events.borrow().as_slice(), &[Start, UserScroll, End, UserScroll]);
     assert_eq!(outer_events.borrow().as_slice(), &[Start, Update, End]);
 }
 
@@ -3438,7 +3438,7 @@ fn nested_drag_outer_replacement_stops_routing() {
     // of resurrecting activity there. The remainder stops, the inner
     // viewport keeps driving.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start};
+    use incular_scroll::ScrollNotificationType::{End, Start, UserScroll};
     let outer = ScrollController::new();
     let fresh_outer = ScrollController::new();
     let inner = ScrollController::new();
@@ -3477,7 +3477,7 @@ fn nested_drag_outer_replacement_stops_routing() {
             .count(),
         1
     );
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, End]);
+    assert_eq!(inner_events.borrow().as_slice(), &[Start, UserScroll, End, UserScroll]);
 }
 
 #[test]
@@ -3495,7 +3495,7 @@ fn nested_drag_shared_controller_rejected_and_inert() {
     // structurally. Recovering with distinct controllers then drives
     // normally, proving the rejected pass stuck nothing.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let outer = ScrollController::new();
     let inner = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -3577,7 +3577,7 @@ fn nested_drag_shared_controller_rejected_and_inert() {
     touch(&mut tree, 1, Offset::new(50., 4.), Up, 5_000);
     assert_eq!(inner.offset(), 150.);
     assert_eq!(outer.offset(), 44.);
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, End]);
+    assert_eq!(inner_events.borrow().as_slice(), &[Start, UserScroll, End, UserScroll]);
     assert_eq!(
         outer_events.borrow().as_slice(),
         &[Start, Update, Update, End]
@@ -3591,7 +3591,7 @@ fn nested_drag_outer_start_listener_jump_keeps_one_tenure() {
     // spill keeps driving under it. One Start, one End, and the final
     // offset composes the jump with the remaining spill exactly.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let outer = ScrollController::new();
     let inner = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -3629,7 +3629,7 @@ fn nested_drag_outer_start_listener_jump_keeps_one_tenure() {
         outer_events.borrow().as_slice(),
         &[Update, Start, Update, End]
     );
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, End]);
+    assert_eq!(inner_events.borrow().as_slice(), &[Start, UserScroll, End, UserScroll]);
 }
 
 #[test]
