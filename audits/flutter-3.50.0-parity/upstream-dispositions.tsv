@@ -6906,3 +6906,6 @@ packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2254	asserts vi
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2286	asserts that content dimensions have been applied	reference-ran-incular-open	upstream-two-dimensional-delegate-and-render-contracts.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2339	asserts the layoutOffset has been set by the subclass	reference-ran-incular-open	upstream-two-dimensional-delegate-and-render-contracts.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2363	asserts the children have a size after layoutChildSequence	reference-ran-incular-open	upstream-two-dimensional-delegate-and-render-contracts.md
+packages/flutter/test/widgets/image_test.dart	760	Image.memory control test	paired-match	upstream-provider-image-paint-options.md
+packages/flutter/test/widgets/image_test.dart	766	Image color and colorBlend parameters	paired-match	upstream-provider-image-paint-options.md
+packages/flutter/test/widgets/image_test.dart	780	Image opacity parameter	paired-match	upstream-provider-image-paint-options.md

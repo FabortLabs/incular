@@ -248,7 +248,14 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
             center_slice,
             match_text_direction,
             source_effects,
+            opacity_animation,
         } => {
+            let mut source_effects = *source_effects;
+            if let Some(opacity) = opacity_animation {
+                use incular_animation::AnimationSource;
+                opacity.changes().track();
+                source_effects.opacity = incular_rendering::normalize_opacity(opacity.value());
+            }
             let direction = if *match_text_direction
                 || !matches!(alignment, crate::AlignmentGeometry::Physical(_))
             {
@@ -269,7 +276,7 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
                 blend_mode: *blend_mode,
                 center_slice: *center_slice,
                 flip_horizontally: *match_text_direction && direction == TextDirection::Rtl,
-                source_effects: *source_effects,
+                source_effects,
             }
         },
         WidgetKind::TextField(spec) => {

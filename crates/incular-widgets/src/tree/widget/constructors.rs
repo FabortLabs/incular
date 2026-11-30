@@ -1042,7 +1042,8 @@ impl Widget {
         } else {
             ImageFit::ScaleDown
         });
-        Self::from_node(WidgetNode {
+        let opacity_animation = options.opacity_animation;
+        let mut widget = Self::from_node(WidgetNode {
             key: None,
             kind: WidgetKind::Image {
                 image,
@@ -1057,6 +1058,7 @@ impl Widget {
                 blend_mode: options.destination_blend_mode,
                 center_slice: options.center_slice,
                 match_text_direction: options.match_text_direction,
+                opacity_animation: opacity_animation.clone(),
                 source_effects: RasterSourceEffects {
                     color: options.color,
                     color_blend_mode: options.color_blend_mode,
@@ -1065,7 +1067,13 @@ impl Widget {
                 },
             },
             semantics: None,
-        })
+        });
+        if let Some(opacity) = opacity_animation {
+            for controller in opacity.controllers().into_iter().rev() {
+                widget = Self::animation_ticker(controller, widget);
+            }
+        }
+        widget
     }
     #[doc(hidden)]
     #[must_use]

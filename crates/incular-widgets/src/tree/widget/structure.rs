@@ -133,6 +133,7 @@ impl std::fmt::Debug for WidgetKind {
                 center_slice,
                 match_text_direction,
                 source_effects,
+                opacity_animation,
             } => f
                 .debug_struct("Image")
                 .field("id", &image.as_ref().map(incular_image::ImageHandle::id))
@@ -147,6 +148,7 @@ impl std::fmt::Debug for WidgetKind {
                 .field("center_slice", center_slice)
                 .field("match_text_direction", match_text_direction)
                 .field("source_effects", source_effects)
+                .field("opacity_animation", opacity_animation)
                 .finish(),
             Self::TextField(spec) => f
                 .debug_struct("TextField")
@@ -1352,6 +1354,7 @@ impl PartialEq for WidgetKind {
                     center_slice: q,
                     match_text_direction: u,
                     source_effects: m_effects,
+                    opacity_animation: old_opacity,
                 },
                 Self::Image {
                     image: f,
@@ -1367,6 +1370,7 @@ impl PartialEq for WidgetKind {
                     center_slice: r,
                     match_text_direction: v,
                     source_effects: n_effects,
+                    opacity_animation: new_opacity,
                 },
             ) => {
                 a == f
@@ -1382,6 +1386,7 @@ impl PartialEq for WidgetKind {
                     && u == v
                     && a_label == f_label
                     && m_effects == n_effects
+                    && old_opacity == new_opacity
             }
             (Self::TextField(left), Self::TextField(right)) => left == right,
             (

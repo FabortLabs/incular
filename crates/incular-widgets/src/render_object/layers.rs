@@ -155,8 +155,13 @@ impl LayerSpec {
                 image: Some(_),
                 blend_mode,
                 source_effects,
+                opacity_animation,
                 ..
-            } => raster_attachment_spec(source_effects.raster_paint_sources(*blend_mode)),
+            } => raster_attachment_spec(image_raster_sources(
+                *source_effects,
+                *blend_mode,
+                opacity_animation.as_ref().map(|_| 1.0),
+            )),
             WidgetKind::ShaderMask { child: Some(_), .. } => AttachmentSpec::ShaderMask,
             WidgetKind::BackdropFilter { child: Some(_), .. } => AttachmentSpec::BackdropFilter,
             WidgetKind::AnnotatedRegion { .. } => AttachmentSpec::Annotation,
@@ -170,6 +175,26 @@ impl LayerSpec {
             attachment,
         }
     }
+}
+
+fn untracked_image_opacity(animation: &incular_animation::DoubleAnimation) -> f32 {
+    // The render dependency belongs to the image, not its parent builder.
+    let _untracked = incular_core::reactivity::TrackingGuard::enter(|_| {});
+    animation.value()
+}
+
+fn image_raster_sources(
+    effects: crate::tree::RasterSourceEffects,
+    blend: incular_rendering::BlendMode,
+    animated_opacity: Option<f32>,
+) -> RasterPaintSources {
+    let mut source = effects.raster_paint_sources(blend);
+    // Reserve the stage even at alpha 1, so a later animation sample
+    // only updates the compositor and never replaces the picture.
+    if let Some(alpha) = animated_opacity {
+        source.opacity = Some(incular_rendering::normalize_opacity(alpha));
+    }
+    source
 }
 
 fn raster_attachment_spec(source: RasterPaintSources) -> AttachmentSpec {
@@ -258,8 +283,8 @@ impl RasterEffectLayers {
         if let (Some(layer), Some(filter)) = (self.filter, source.filter) {
             compositor.update_color_filter(layer, filter);
         }
-        if let (Some(layer), Some(opacity)) = (self.opacity, source.opacity) {
-            compositor.update_opacity(layer, opacity);
+        if let Some(layer) = self.opacity {
+            compositor.update_opacity(layer, source.opacity.unwrap_or(1.0));
         }
         if let (Some(layer), Some(blend)) = (self.blend, source.blend) {
             compositor.update_blend(layer, blend);
@@ -603,10 +628,18 @@ impl RenderLayers {
             WidgetKind::Image {
                 blend_mode,
                 source_effects,
+                opacity_animation,
                 ..
             } if matches!(spec.attachment, AttachmentSpec::RasterEffects(_)) => {
                 let mut raster = RasterEffectLayers::default();
-                raster.reconcile(compositor, source_effects.raster_paint_sources(*blend_mode));
+                raster.reconcile(
+                    compositor,
+                    image_raster_sources(
+                        *source_effects,
+                        *blend_mode,
+                        opacity_animation.as_ref().map(untracked_image_opacity),
+                    ),
+                );
                 raster.attach(compositor, root, picture);
                 LayerAttachment::RasterEffects(Rc::new(raster))
             }
@@ -823,6 +856,7 @@ impl RenderLayers {
             image,
             blend_mode,
             source_effects,
+            opacity_animation,
             ..
         } = widget
         {
@@ -834,7 +868,11 @@ impl RenderLayers {
                 _ => Rc::new(RasterEffectLayers::default()),
             };
             let source = if image.is_some() {
-                source_effects.raster_paint_sources(*blend_mode)
+                image_raster_sources(
+                        *source_effects,
+                        *blend_mode,
+                        opacity_animation.as_ref().map(untracked_image_opacity),
+                    )
             } else {
                 RasterPaintSources {
                     blend: None,

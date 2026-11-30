@@ -54,6 +54,7 @@ pub(crate) struct ImageOptions {
     pub(crate) destination_blend_mode: BlendMode,
     pub(crate) invert_colors: bool,
     pub(crate) opacity: f32,
+    pub(crate) opacity_animation: Option<incular_animation::DoubleAnimation>,
 }
 
 impl Default for ImageOptions {
@@ -74,6 +75,7 @@ impl Default for ImageOptions {
             destination_blend_mode: BlendMode::SrcOver,
             invert_colors: false,
             opacity: 1.0,
+            opacity_animation: None,
         }
     }
 }
@@ -155,6 +157,13 @@ macro_rules! image_option_setters {
         #[must_use]
         pub fn match_text_direction(mut self, matches: bool) -> Self {
             self.options.match_text_direction = matches;
+            self
+        }
+        /// Flutter's image opacity, sampled as a paint effect, not a
+        /// layout or image-provider change. Accepts a constant or an animation.
+        #[must_use]
+        pub fn opacity(mut self, opacity: impl Into<incular_animation::DoubleAnimation>) -> Self {
+            self.options.opacity_animation = Some(opacity.into());
             self
         }
         /// Flutter `color`: blends this color over the image with

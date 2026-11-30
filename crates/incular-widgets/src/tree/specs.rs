@@ -907,6 +907,7 @@ pub(crate) enum WidgetKind {
         center_slice: Option<Rect>,
         match_text_direction: bool,
         source_effects: RasterSourceEffects,
+        opacity_animation: Option<incular_animation::DoubleAnimation>,
     },
     TextField(Box<TextFieldSpec>),
     Padding {
