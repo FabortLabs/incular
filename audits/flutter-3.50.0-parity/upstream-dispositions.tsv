@@ -7385,3 +7385,8 @@ packages/flutter/test/widgets/scrollable_test.dart	963	Can recommendDeferredLoad
 packages/flutter/test/widgets/scrollable_test.dart	1341	Updated content dimensions correctly reflect in semantics	paired-match	upstream-scrollable-semantics-lifecycle.md
 packages/flutter/test/widgets/scrollable_test.dart	1411	Two panel semantics is added to the sibling nodes of direct children	paired-match	upstream-scrollable-semantics-lifecycle.md
 packages/flutter/test/widgets/scrollable_test.dart	1798	Scrollable short-circuits shouldUpdate when physics reference is identical	paired-mismatch	upstream-scrollable-semantics-lifecycle.md
+packages/flutter/test/widgets/list_view_test.dart	149	ListView default control	paired-match	upstream-list-view-cache-lifecycle.md
+packages/flutter/test/widgets/list_view_test.dart	158	ListView itemExtent control test	paired-match	upstream-list-view-cache-lifecycle.md
+packages/flutter/test/widgets/list_view_test.dart	202	ListView large scroll jump	paired-mismatch	upstream-list-view-cache-lifecycle.md
+packages/flutter/test/widgets/list_view_test.dart	283	ListView can build out of underflow	paired-match	upstream-list-view-cache-lifecycle.md
+packages/flutter/test/widgets/list_view_test.dart	334	ListView can build out of overflow padding	paired-match	upstream-list-view-cache-lifecycle.md
