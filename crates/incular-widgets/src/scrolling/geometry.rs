@@ -138,6 +138,44 @@ pub struct SliverChildLayout {
     pub placement: SliverChildPlacement,
 }
 
+/// The layout position and keep-alive parent data of a sliver box child.
+/// Unattached children do not yet have an index or a layout offset.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SliverMultiBoxAdaptorParentData {
+    pub index: Option<isize>,
+    pub layout_offset: Option<f32>,
+    pub keep_alive: bool,
+}
+
+impl std::fmt::Display for SliverMultiBoxAdaptorParentData {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.index {
+            Some(index) => write!(output, "index={index}; ")?,
+            None => write!(output, "index=null; ")?,
+        }
+        if self.keep_alive {
+            write!(output, "keepAlive; ")?;
+        }
+        match self.layout_offset {
+            Some(offset) => write!(output, "layoutOffset={offset:?}"),
+            None => write!(output, "layoutOffset=None"),
+        }
+    }
+}
+
+impl SliverChildLayout {
+    /// Layout parent data before viewport paint transforms. The physical
+    /// child index includes separators; it is not its accessibility index.
+    #[must_use]
+    pub fn parent_data(&self) -> SliverMultiBoxAdaptorParentData {
+        SliverMultiBoxAdaptorParentData {
+            index: self.id.item_index().and_then(|index| isize::try_from(index).ok()),
+            layout_offset: Some(self.offset),
+            keep_alive: self.widget.keep_alive_request(),
+        }
+    }
+}
+
 /// Retained placement of a sliver child relative to ordinary content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SliverChildPlacement {

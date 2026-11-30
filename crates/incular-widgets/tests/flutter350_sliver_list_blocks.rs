@@ -84,3 +84,32 @@ fn up_list_positions_and_evicts_the_exact_rows_with_no_cache() {
         ],
     );
 }
+
+#[test]
+fn sliver_box_parent_data_formats_unattached_and_laid_out_values() {
+    use incular_config::Axis;
+    use incular_scroll::SliverConstraints;
+    use incular_widgets::{SliverFixedExtentList, SliverMultiBoxAdaptorParentData};
+
+    let mut candidate = SliverMultiBoxAdaptorParentData::default();
+    assert!(!candidate.keep_alive);
+    assert_eq!(candidate.index, None);
+    assert_eq!(candidate.to_string(), "index=null; layoutOffset=None");
+    candidate.keep_alive = true;
+    assert_eq!(candidate.to_string(), "index=null; keepAlive; layoutOffset=None");
+    candidate.keep_alive = false;
+    for index in [0, 1, -1] {
+        candidate.index = Some(index);
+        assert_eq!(candidate.to_string(), format!("index={index}; layoutOffset=None"));
+    }
+    candidate.layout_offset = Some(100.);
+    assert_eq!(candidate.to_string(), "index=-1; layoutOffset=100.0");
+
+    let sliver = SliverFixedExtentList::new(3, 100., |_| SizedBox::shrink());
+    let mut render = sliver.create_render_sliver(&ScrollController::new(), Axis::Vertical, false);
+    let layout = render.perform_layout(SliverConstraints::new(
+        Axis::Vertical, false, 100., 0., 0., 100., 800., 100., 100., 0.,
+    ));
+    assert_eq!(layout.children.len(), 1);
+    assert_eq!(layout.children[0].parent_data().to_string(), "index=1; layoutOffset=100.0");
+}

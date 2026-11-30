@@ -472,7 +472,7 @@ pub use scrolling::{
     PersistentHeaderShowOnScreenConfiguration,
     SliverGridDelegate, SliverGridGeometry, SliverGridRegularTileLayout,
     SliverHeaderOverscrollBehavior, SliverHeaderScrollBehavior,
-    SliverIgnorePointer, SliverLayout, SliverLayoutBuilder, SliverList, SliverMainAxisGroup,
+    SliverIgnorePointer, SliverLayout, SliverLayoutBuilder, SliverList, SliverMainAxisGroup, SliverMultiBoxAdaptorParentData,
     SliverNaturalHeader, SliverOffstage, SliverOpacity, SliverOverlapAbsorber, SliverOverlapHandle,
     SliverOverlapInjector, SliverPadding, SliverPaintOrder, SliverPersistentHeader,
     SliverPrototypeExtentList, SliverReorderController, SliverReorderableList,

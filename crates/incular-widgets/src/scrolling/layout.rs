@@ -5656,3 +5656,138 @@ fn apply_pinned_offsets(children: &mut [SliverChildLayout], scroll: f32, viewpor
         }
     }
 }
+
+#[cfg(test)]
+mod flutter350_sliver_reentry_corrections {
+    use super::*;
+    use crate::tree::{WidgetKind, WidgetTree};
+
+    /// Lets the test perturb retained row geometry after its initial layout,
+    /// as the upstream rendering test does by editing box parent data.
+    /// The real variable-extent sliver and viewport still perform the layout.
+    struct ObserveReentry {
+        list: VariableExtentRenderSliver,
+        injected_bias: Rc<Cell<Option<f32>>>,
+        corrections: Rc<RefCell<Vec<f32>>>,
+    }
+
+    impl RenderSliver for ObserveReentry {
+        fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
+            if let Some(bias) = self.injected_bias.take() {
+                self.list.known_static_bias = Some(bias);
+            }
+            let layout = self.list.perform_layout(constraints);
+            if let Some(delta) = layout.geometry.scroll_offset_correction {
+                self.corrections.borrow_mut().push(delta);
+            }
+            layout
+        }
+
+        fn set_child_extent(&mut self, child: SliverChildId, extent: f32) -> bool {
+            self.list.set_child_extent(child, extent)
+        }
+
+        fn child_count(&self) -> Option<usize> {
+            self.list.child_count()
+        }
+
+        fn scroll_layout_dependency(&self) -> SliverScrollDependency {
+            self.list.scroll_layout_dependency()
+        }
+    }
+
+    type CorrectionFixture = (
+        WidgetTree,
+        ScrollController,
+        Rc<Cell<Option<f32>>>,
+        Rc<RefCell<Vec<f32>>>,
+    );
+
+    fn fixture() -> CorrectionFixture {
+        let bias = Rc::new(Cell::new(None));
+        let corrections = Rc::new(RefCell::new(Vec::new()));
+        let position = ScrollController::new();
+        let list = VariableExtentRenderSliver::new(
+            MeasuredExtentIndex::new(5, 400.),
+            Rc::new(|index| {
+                Widget::from(SizedBox::new().width(100.).height(400.))
+                    .with_key(index as u64)
+            }),
+        );
+        let delegate = SequenceViewportDelegate::new(vec![Box::new(ObserveReentry {
+            list,
+            injected_bias: bias.clone(),
+            corrections: corrections.clone(),
+        })]);
+        let widget = Widget::sliver_viewport_with_delegate_options(
+            position.clone(),
+            Axis::Vertical,
+            false,
+            ScrollPhysics::default(),
+            0.,
+            false,
+            Clip::HardEdge,
+            DragStartBehavior::Start,
+            crate::gestures::HitTestBehavior::DeferToChild,
+            Rc::new(delegate),
+        );
+        assert!(matches!(widget.kind(), WidgetKind::SliverViewport { .. }));
+        let mut tree = WidgetTree::new();
+        tree.mount(widget).unwrap();
+        (tree, position, bias, corrections)
+    }
+
+    const VIEW: Size = Size { width: 800., height: 600. };
+
+    fn check_reentry(perturbation: f32) {
+        let (mut tree, position, bias, corrections) = fixture();
+        let bounds = Constraints::tight(VIEW);
+        let first = WidgetKey::Value(0);
+        tree.layout(bounds).unwrap();
+        let original = tree.element_with_key(&first).unwrap();
+        assert_eq!(tree.element_bounds(original).unwrap().origin.y, 0.);
+
+        bias.set(Some(perturbation));
+        assert!(position.jump_to(900.));
+        tree.layout(bounds).unwrap();
+        assert!(bias.get().is_none(), "the perturbation reached actual layout");
+        assert!(!tree.element_exists(original));
+        let second = tree.element_with_key(&WidgetKey::Value(2)).unwrap();
+        let painted = tree.element_bounds(second).unwrap().origin.y;
+        assert!((painted - (-100. + perturbation)).abs() < 0.0001);
+
+        corrections.borrow_mut().clear();
+        assert!(position.jump_to(0.));
+        tree.layout(bounds).unwrap();
+        let returned = tree.element_with_key(&first).unwrap();
+        assert_ne!(returned, original);
+        assert_eq!(position.offset(), 0.);
+        assert!(tree.element_bounds(returned).unwrap().origin.y.abs() < 1e-10);
+        assert!(corrections.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_positive_origin_perturbation_does_not_emit_zero_on_reentry() {
+        check_reentry(0.001);
+    }
+
+    #[test]
+    fn a_tiny_negative_origin_perturbation_is_not_a_scroll_correction() {
+        check_reentry(-0.0000000000001);
+    }
+
+    #[test]
+    fn the_probe_observes_a_nonzero_correction_when_the_origin_really_shifts() {
+        let (mut tree, position, bias, corrections) = fixture();
+        let bounds = Constraints::tight(VIEW);
+        tree.layout(bounds).unwrap();
+        bias.set(Some(0.001));
+        assert!(position.jump_to(0.0005));
+        // This tiny move stays in the same cache window and may be
+        // compositor-only. Resize to force the actual layout callback.
+        tree.layout(Constraints::tight(Size::new(800., 599.))).unwrap();
+        assert!(bias.get().is_none());
+        assert_eq!(corrections.borrow().as_slice(), &[-0.0005]);
+        assert_eq!(position.offset(), 0.);
+    }
+}

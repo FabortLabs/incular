@@ -138,6 +138,7 @@ pub use geometry::SliverKeepAliveSource;
 pub use grid_geometry::{SliverGridGeometry, SliverGridRegularTileLayout};
 pub use geometry::{
     RenderSliver, ScrollCacheExtent, SliverChildId, SliverChildLayout, SliverChildPlacement,
+    SliverMultiBoxAdaptorParentData,
     SliverLayout, SliverPaddingExtents, SliverPaintOrder, SliverScrollDependency,
     SliverViewportConfig,
 };
