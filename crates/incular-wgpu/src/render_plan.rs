@@ -64,6 +64,7 @@ pub(crate) enum DrawBatch {
         instances: Vec<RectangleInstance>,
     },
     Glyphs {
+        clear: bool,
         page: u16,
         clip: ClipState,
         instances: Vec<GpuGlyphInstance>,
@@ -725,20 +726,24 @@ pub(crate) fn append_rectangle(
 pub(crate) fn append_glyph(
     batches: &mut Vec<DrawBatch>,
     clip: ClipState,
+    clear: bool,
     page: u16,
     instance: GpuGlyphInstance,
 ) {
     if let Some(DrawBatch::Glyphs {
+        clear: old_clear,
         page: old_page,
         clip: old_clip,
         instances,
     }) = batches.last_mut()
         && *old_page == page
         && *old_clip == clip
+        && *old_clear == clear
     {
         instances.push(instance);
     } else {
         batches.push(DrawBatch::Glyphs {
+            clear,
             page,
             clip,
             instances: vec![instance],

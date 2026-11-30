@@ -74,3 +74,10 @@ same coverage rule, with at most one alpha-byte difference and no
 changes away from the glyph. This measures the existing renderer building
 block, not a public GlyphIcon foreground setting. The original :392
 registration stays open.
+
+The wgpu renderer also supports a direct glyph-mask clear draw. It reuses
+the normal glyph atlas, clip coverage, and painter order and multiplies
+the destination by one minus glyph coverage. It uses a separate lazy
+pipeline only when requested, not an offscreen rectangular clear. The
+native readback compares the direct path to the isolated mask at every
+pixel.

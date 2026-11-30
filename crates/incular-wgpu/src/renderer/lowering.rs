@@ -351,7 +351,11 @@ impl WgpuRenderer {
                         self.append_path(batches, clip, path, kind, brush, placement);
                     }
                 }
-                PaintCommand::GlyphRun { run, color } => {
+                PaintCommand::GlyphRun { run, .. } | PaintCommand::ClearGlyphRun { run } => {
+                    let (color, clear) = match command {
+                        PaintCommand::GlyphRun { color, .. } => (*color, false),
+                        _ => (Color::WHITE, true),
+                    };
                     // Encoding discards a batch with an empty device scissor.
                     // Skip it before rasterizing glyphs or sizing instance buffers.
                     if scissor_rect(clip, self.target_width, self.target_height, scale).is_none() {
@@ -372,7 +376,7 @@ impl WgpuRenderer {
                         height: self.target_height as f32,
                         scale,
                     };
-                    let paint = GlyphRunPaint::new(*color, glyph_surface);
+                    let paint = GlyphRunPaint::new(color, glyph_surface);
                     // Bindings to build once the run is resolved: the
                     // resolver holds the shared lock that building one takes.
                     let mut stale_pages: Vec<(u16, u64)> = Vec::new();
@@ -414,6 +418,7 @@ impl WgpuRenderer {
                         append_glyph(
                             batches,
                             clip,
+                            clear,
                             entry.page,
                             glyph_instance(run, glyph.offset, entry, &paint, glyph_surface, origin),
                         );

@@ -274,7 +274,7 @@ pub(crate) fn display_list_composition_bounds(
                     add_composition_bounds(&mut bounds, candidate);
                 }
             }
-            PaintCommand::GlyphRun { run, .. } => {
+            PaintCommand::GlyphRun { run, .. } | PaintCommand::ClearGlyphRun { run } => {
                 if let Some((left, top, right, bottom)) = run
                     .glyphs
                     .iter()

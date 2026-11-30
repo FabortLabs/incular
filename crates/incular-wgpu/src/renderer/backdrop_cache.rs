@@ -211,6 +211,7 @@ impl WgpuRenderer {
             DrawBatch::Glyphs {
                 page,
                 clip,
+                clear,
                 instances,
             } if visible(*clip) => {
                 let mut header = Header::new(1, *clip);
@@ -219,6 +220,7 @@ impl WgpuRenderer {
                     if bounds_touch(bounds, region) {
                         if header.write(hasher) {
                             page.hash(hasher);
+                            clear.hash(hasher);
                             source.glyph_generations.get(page).hash(hasher);
                         }
                         hasher.write(bytemuck::bytes_of(instance));

@@ -198,7 +198,8 @@ fn canvas_scope_violation(list: &DisplayList) -> Option<ScopeViolation> {
             | PaintCommand::FillPath { .. }
             | PaintCommand::StrokePath { .. }
             | PaintCommand::Image { .. }
-            | PaintCommand::GlyphRun { .. } => continue,
+            | PaintCommand::GlyphRun { .. }
+            | PaintCommand::ClearGlyphRun { .. } => continue,
         };
         let depth = &mut depths[scope];
         if opens {

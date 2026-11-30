@@ -147,6 +147,10 @@ pub enum PaintCommand {
         run: Arc<GlyphRun>,
         color: Color,
     },
+    /// Erases the destination only where the glyph mask has coverage.
+    ClearGlyphRun {
+        run: Arc<GlyphRun>,
+    },
     PushClip {
         rect: Rect,
     },
@@ -334,6 +338,9 @@ impl PaintCommand {
             Arc::ptr_eq(a, b) || a == b
         }
         match (self, other) {
+            (Self::ClearGlyphRun { run: a }, Self::ClearGlyphRun { run: b }) => {
+                Arc::ptr_eq(a, b) || a == b
+            }
             (Self::GlyphRun { run: a, color: ca }, Self::GlyphRun { run: b, color: cb }) => {
                 ca == cb && shared(a, b)
             }
@@ -872,6 +879,11 @@ impl Canvas {
     }
     pub fn glyph_run(&mut self, run: Arc<GlyphRun>, color: Color) {
         self.list.push(PaintCommand::GlyphRun { run, color });
+    }
+
+    /// Clears the covered pixels without affecting transparent glyph bounds.
+    pub fn clear_glyph_run(&mut self, run: Arc<GlyphRun>) {
+        self.list.push(PaintCommand::ClearGlyphRun { run });
     }
     pub fn save_transform(&mut self, transform: Transform) {
         self.saves.push(SaveKind::Transform);

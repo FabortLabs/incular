@@ -1,8 +1,8 @@
 #![cfg(target_os = "linux")]
 
 use incular_config::{Constraints, TextDirection};
-use incular_core::{Color, Size};
-use incular_rendering::BlendMode;
+use incular_core::{Color, Offset, Rect, Size, Transform};
+use incular_rendering::{BlendMode, DisplayList, LayerTree, PaintCommand};
 use incular_wgpu::WgpuRenderer;
 use incular_widgets::{
     Center, ColoredBox, Directionality, GlyphIcon, IconData, RepaintBoundary, SizedBox, Stack,
@@ -13,7 +13,7 @@ use incular_widgets::{
 const BACKGROUND: Color = Color::rgba(33, 165, 153, 255);
 
 #[test]
-fn opaque_glyph_destination_out_is_a_coverage_mask_on_wgpu() {
+fn direct_glyph_clear_matches_destination_out_and_glyph_coverage_on_wgpu() {
     let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
         Ok(renderer) => renderer,
         Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
@@ -44,16 +44,41 @@ fn opaque_glyph_destination_out_is_a_coverage_mask_on_wgpu() {
             .unwrap();
         tree.layout(Constraints::tight(Size::new(80., 80.)))
             .unwrap();
-        let _ = tree.paint();
+        let commands = tree.paint();
         let record = tree
             .record_repaint_boundary_for_image(boundary, 1.)
             .unwrap();
         let frame = renderer.capture_layer_image(&record).unwrap();
         assert_eq!((frame.width, frame.height), (80, 80));
-        frame.rgba8
+        (frame.rgba8, commands)
     };
-    let cover = sample(&mut renderer, false);
-    let clear = sample(&mut renderer, true);
+    let (cover, normal) = sample(&mut renderer, false);
+    let (isolated_clear, _) = sample(&mut renderer, true);
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(80., 80.));
+    let mut direct = DisplayList::new();
+    direct.push(PaintCommand::Rect {
+        rect: bounds,
+        color: BACKGROUND,
+    });
+    for command in normal.commands() {
+        if let PaintCommand::GlyphRun { run, .. } = command {
+            direct.push(PaintCommand::ClearGlyphRun { run: run.clone() });
+        } else {
+            direct.push(command.clone());
+        }
+    }
+    let mut layers = LayerTree::new();
+    let root = layers.create_transform(Transform::IDENTITY);
+    let picture = layers.create_picture(direct, bounds);
+    layers.set_root(root);
+    layers.set_children(root, vec![picture]);
+    let record = layers
+        .record_offset_layer_for_image(root, bounds, 1.)
+        .unwrap();
+    let frame = renderer.capture_layer_image(&record).unwrap();
+    assert_eq!((frame.width, frame.height), (80, 80));
+    let clear = frame.rgba8;
+    assert_eq!(clear, isolated_clear);
     let mask: Vec<_> = cover.chunks_exact(4).map(|px| px[3]).collect();
     assert!(mask.iter().filter(|&&a| a == 255).count() > 50);
     assert!(mask.iter().filter(|&&a| a > 0 && a < 255).count() > 10);

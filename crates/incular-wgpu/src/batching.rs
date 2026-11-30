@@ -66,6 +66,7 @@ impl BatchPlan {
                 | PaintCommand::PushClipPath { .. }
                 | PaintCommand::PopClip
                 | PaintCommand::GlyphRun { .. }
+                | PaintCommand::ClearGlyphRun { .. }
                 | PaintCommand::PushOpacity { .. }
                 | PaintCommand::PopOpacity
                 | PaintCommand::PushBlur { .. }

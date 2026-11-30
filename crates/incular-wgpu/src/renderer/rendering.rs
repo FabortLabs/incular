@@ -6,6 +6,14 @@ use crate::d3d11 as wgpu;
 const STAGING_RETAIN_BYTES: usize = 256 * 1024;
 
 impl WgpuRenderer {
+    fn glyph_pipeline(&self, clear: bool) -> &DeferredPipeline {
+        if clear {
+            &self.clear_text_pipeline
+        } else {
+            &self.text_pipeline
+        }
+    }
+
     pub(super) fn ensure_rectangle_capacity(&mut self, required: usize) -> bool {
         if required <= self.instance_capacity {
             return false;
@@ -170,7 +178,7 @@ impl WgpuRenderer {
         for batch in batches.iter() {
             let pipeline = match batch {
                 DrawBatch::Rectangles { .. } => &self.rectangle_pipeline,
-                DrawBatch::Glyphs { .. } => &self.text_pipeline,
+                DrawBatch::Glyphs { clear, .. } => self.glyph_pipeline(*clear),
                 DrawBatch::Images { .. } => &self.image_pipeline,
                 DrawBatch::RoundedRects { instances, .. } => {
                     if instances.iter().any(is_square_rect) {
@@ -378,7 +386,7 @@ impl WgpuRenderer {
                     draw_calls += 1;
                 }
                 DrawBatch::Glyphs {
-                    page, instances, ..
+                    page, clear, instances, ..
                 } if !instances.is_empty() => {
                     let start = glyph_offset;
                     glyph_offset +=
@@ -386,7 +394,7 @@ impl WgpuRenderer {
                     let Some(atlas_page) = self.atlas_pages.get(*page) else {
                         continue;
                     };
-                    pass.set_pipeline(self.text_pipeline.get_for(stenciled)?);
+                    pass.set_pipeline(self.glyph_pipeline(*clear).get_for(stenciled)?);
                     pass.set_bind_group(0, &atlas_page.bind_group, &[]);
                     if !quad_bound {
                         quad_bound = true;

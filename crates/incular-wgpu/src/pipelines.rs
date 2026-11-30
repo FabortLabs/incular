@@ -252,6 +252,7 @@ pub(crate) struct GpuImage {
 pub(crate) struct SharedPipelineResources {
     pub(crate) rectangle_pipeline: DeferredPipeline,
     pub(crate) text_pipeline: DeferredPipeline,
+    pub(crate) clear_text_pipeline: DeferredPipeline,
     pub(crate) image_pipeline: DeferredPipeline,
     pub(crate) rounded_rect_pipeline: DeferredPipeline,
     pub(crate) square_rect_pipeline: DeferredPipeline,
@@ -295,6 +296,7 @@ impl SharedPipelineResources {
         [
             &self.rectangle_pipeline,
             &self.text_pipeline,
+            &self.clear_text_pipeline,
             &self.image_pipeline,
             &self.rounded_rect_pipeline,
             &self.square_rect_pipeline,
@@ -339,6 +341,7 @@ impl From<ClipStencilDirection> for wgpu::StencilOperation {
 pub(crate) enum PipelineClass {
     Rectangle,
     Text,
+    ClearText,
     Image,
     RoundedRect,
     /// Rounded-rectangle instances without corner radii: the same streams
@@ -492,6 +495,19 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
             resources: ResourceSet::GlyphAtlas,
             streams: VertexStreams::GlyphInstances,
             blend: ColorBlend::StraightAlpha,
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
+            class: PipelineClass::ClearText,
+            label: "incular glyph coverage clear pipeline",
+            shader_module_label: "incular text pipeline",
+            shader: TEXT_SHADER,
+            resources: ResourceSet::GlyphAtlas,
+            streams: VertexStreams::GlyphInstances,
+            // With an opaque input, source alpha is precisely the glyph
+            // coverage. DstOut multiplies destination by its complement.
+            blend: ColorBlend::FixedPorterDuff(BlendMode::DstOut),
             stencil: StencilRequirement::ContentEqualKeep,
             color_writes: wgpu::ColorWrites::ALL,
         },
@@ -931,6 +947,7 @@ pub(crate) fn create_contract_pipeline(
             contract.class,
             PipelineClass::Rectangle
                 | PipelineClass::Text
+                | PipelineClass::ClearText
                 | PipelineClass::Image
                 | PipelineClass::RoundedRect
                 | PipelineClass::SquareRect
@@ -1147,6 +1164,7 @@ pub(crate) async fn create_shared_pipeline_resources(
     };
     let rectangle_pipeline = take_pipeline(PipelineClass::Rectangle);
     let text_pipeline = take_pipeline(PipelineClass::Text);
+    let clear_text_pipeline = take_pipeline(PipelineClass::ClearText);
     let image_pipeline = take_pipeline(PipelineClass::Image);
     let rounded_rect_pipeline = take_pipeline(PipelineClass::RoundedRect);
     let square_rect_pipeline = take_pipeline(PipelineClass::SquareRect);
@@ -1174,6 +1192,7 @@ pub(crate) async fn create_shared_pipeline_resources(
     Ok(SharedPipelineResources {
         rectangle_pipeline,
         text_pipeline,
+        clear_text_pipeline,
         image_pipeline,
         rounded_rect_pipeline,
         square_rect_pipeline,
