@@ -83,3 +83,44 @@ fn raw_pointer_brief_and_full_descriptions_are_single_line_and_read_live_fields(
     assert!(transformed.contains("kind: touch, device: 27, buttons: 1"));
     assert!(transformed.ends_with("down: true, synthesized)"));
 }
+
+#[test]
+fn a_released_tap_is_ready_but_retains_its_final_position_until_dispatch() {
+    use incular_gestures::{GestureAction, GestureDecision};
+
+    let calls = Rc::new(Cell::new(0));
+    let mut tap = PointerGestureRecognizer::new(GestureCallbacks {
+        on_tap: Some(Rc::new({
+            let calls = calls.clone();
+            move || calls.set(calls.get() + 1)
+        })),
+        ..GestureCallbacks::default()
+    });
+    let at = Instant::now();
+    tap.observe_raw(press(at));
+    assert_eq!(tap.tap_diagnostics().state, TapTrackingState::Possible);
+    let release = RawPointerEvent::new(
+        1,
+        0,
+        PointerDeviceKind::Touch,
+        0,
+        Offset::new(12., 8.),
+        PointerPhase::Up,
+        at + Duration::from_millis(10),
+    );
+    assert!(matches!(
+        tap.observe_raw(release),
+        GestureDecision::Accept(GestureAction::Tap)
+    ));
+    assert_eq!(calls.get(), 0);
+    assert_eq!(
+        tap.tap_diagnostics().to_string(),
+        "TapGestureRecognizer(state: ready, finalPosition: Offset(12.0, 8.0), button: 1)"
+    );
+    tap.dispatch(GestureAction::Tap);
+    assert_eq!(calls.get(), 1);
+    assert_eq!(
+        tap.tap_diagnostics().to_string(),
+        "TapGestureRecognizer(state: ready)"
+    );
+}

@@ -53,3 +53,12 @@ pointer sequences verify the real tap and pan recognizers retain
 `Some(Unknown)`; they do not switch to omitted metadata. The other
 callback types still require a device or omit the field as specified by
 their existing contracts. All 76 targeted gesture checks passed.
+
+## The pending release is no longer a tracked press
+
+After the actual pointer-up is routed, the recognizer reports `ready`
+while its final global/local position and original button remain
+available to the arena's winner diagnostics. It does not invoke the tap
+until dispatch; afterwards the final position is cleared. That snapshot
+is compared with the pinned winner stage in `debug_test.dart:10`. The
+complete formatted arena and callback traces still remain partial.
