@@ -717,6 +717,8 @@ impl Manifest {
 struct Flight {
     manifest: Manifest,
     tween: HeroRectTween,
+    // A new push can pick up a pop partway through its reversed tween.
+    redirected_progress: Option<f32>,
     // Flutter retains the overlay child on a reversal. Keep the original
     // shuttle inputs (including its animation) so both the retained child
     // key and its direction survive this change of flight manifest.
@@ -738,10 +740,17 @@ impl Flight {
         Self {
             manifest,
             tween,
+            redirected_progress: None,
             retained_shuttle: None,
             fade_from: None,
             aborted: false,
         }
+    }
+
+    fn progress(&self) -> f32 {
+        let progress = self.manifest.progress();
+        self.redirected_progress
+            .map_or(progress, |begin| begin + (1. - begin) * progress)
     }
 
     /// A changed route redirects an existing flight. A pop that
@@ -755,6 +764,7 @@ impl Flight {
             && Rc::ptr_eq(&self.manifest.to_route.0, &manifest.from_route.0);
         if retrace {
             self.tween = self.tween.reversed();
+            self.redirected_progress = None;
             self.retained_shuttle
                 .get_or_insert_with(|| self.manifest.clone());
             // An outlet may replace its wrapper as a route leaves. Ensure
@@ -769,8 +779,33 @@ impl Flight {
             self.manifest = manifest;
             return;
         }
+        if self.manifest.direction == HeroFlightDirection::Pop
+            && manifest.direction == HeroFlightDirection::Push
+            && Rc::ptr_eq(&self.manifest.to_route.0, &manifest.from_route.0)
+        {
+            // Continue at the previous route's curved animation value,
+            // moving toward one on the new push. The already mounted
+            // shuttle stays in its overlay entry.
+            self.redirected_progress = Some(self.manifest.value());
+            self.retained_shuttle
+                .get_or_insert_with(|| self.manifest.clone());
+            let end = if Rc::ptr_eq(&self.manifest.from_hero, &manifest.to_hero) {
+                self.tween.begin()
+            } else {
+                self.manifest.from_hero.end_flight(true);
+                to
+            };
+            self.tween = self.manifest.tween(self.tween.end(), end);
+            manifest
+                .from_hero
+                .start_flight(self.manifest.to_hero.include_child.get());
+            manifest.to_hero.start_flight(false);
+            self.manifest = manifest;
+            return;
+        }
         self.retained_shuttle = None;
-        let here = self.tween.transform(self.manifest.progress());
+        let here = self.tween.transform(self.progress());
+        self.redirected_progress = None;
         self.tween = self.manifest.tween(here, to);
         self.manifest.from_hero.end_flight(true);
         self.manifest.to_hero.end_flight(true);
@@ -803,7 +838,7 @@ impl Flight {
                 }
             }
             None if self.fade_from.is_none() => {
-                self.fade_from = Some(self.manifest.progress());
+                self.fade_from = Some(self.progress());
             }
             None => {}
         }
@@ -815,7 +850,7 @@ impl Flight {
         let Some(start) = self.fade_from else {
             return 1.;
         };
-        let value = self.manifest.progress();
+        let value = self.progress();
         if start >= 1. {
             return 0.;
         }
@@ -1071,7 +1106,7 @@ impl HeroFlights {
         let mut shuttles = Vec::with_capacity(flights.len());
         for flight in flights.values_mut() {
             flight.tick();
-            let rect = flight.tween.transform(flight.manifest.progress());
+            let rect = flight.tween.transform(flight.progress());
             shuttles.push(Widget::from(
                 Positioned::new(IgnorePointer::new(Opacity::new(
                     flight.opacity(),

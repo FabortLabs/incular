@@ -143,7 +143,7 @@ impl Scene {
 
     fn laid_out(&self, name: &str) -> Size {
         let tree = self.runtime.tree();
-        tree.element_geometry(tree.element_with_key(&Key::from(name)).unwrap())
+        tree.element_geometry(tree.element_with_key(&Key::from(name)).unwrap_or_else(|| panic!("missing mounted {name}")))
             .unwrap()
             .1
     }
@@ -449,4 +449,164 @@ fn source_destination_and_flying_hero_are_not_interactive_during_navigation() {
     scene.frame(350);
     scene.tap_at(destination);
     assert_eq!(taps.take(), ["second"]);
+}
+
+fn sized_endpoint(name: &'static str, size: f32, body: Color, x: f32) -> Widget {
+    let endpoint = endpoint(body, size).with_key(Key::String(format!("{name} endpoint")));
+    let hero = Hero::new("sized", endpoint)
+        .curve(incular_widgets::Curve::Linear)
+        .flight_shuttle_builder(move |_, _| {
+            Widget::from(ColoredBox::new(SHUTTLE, SizedBox::expand()))
+                .with_key(Key::String(format!("{name} shuttle")))
+        });
+    positioned_hero(hero, x)
+}
+
+fn assert_height(scene: &Scene, key: &str, expected: f32) {
+    let height = scene.laid_out(key).height;
+    assert!(
+        (height - expected).abs() < 0.02,
+        "{key}: {height} vs {expected}"
+    );
+}
+
+fn settled_two_heroes() -> Scene {
+    let nav = Navigator::new();
+    nav.push(Route::new("home", sized_endpoint("home", 100., BLUE, 10.)));
+    let mut scene = Scene::with_navigator(nav.clone());
+    assert!(paints(&scene.frame(0), BLUE));
+    nav.push(
+        PageRouteBuilder::new("details", sized_endpoint("details", 200., ORANGE, 130.)).build(),
+    );
+    scene.frame(1);
+    assert!(paints(&scene.frame(17), SHUTTLE));
+    assert!(paints(&scene.frame(331), ORANGE));
+    assert!(!scene.has("details shuttle"));
+    scene
+}
+
+/// heroes_test.dart:1064
+#[test]
+fn a_push_interrupted_by_pop_returns_through_the_same_mounted_shuttle_sizes() {
+    let nav = Navigator::new();
+    nav.push(Route::new("home", sized_endpoint("home", 100., BLUE, 10.)));
+    let mut scene = Scene::with_navigator(nav.clone());
+    assert!(paints(&scene.frame(0), BLUE));
+    nav.push(
+        PageRouteBuilder::new("details", sized_endpoint("details", 200., ORANGE, 130.)).build(),
+    );
+    scene.frame(1);
+    assert_height(&scene, "details endpoint", 200.);
+    scene.frame(1);
+    assert_height(&scene, "details shuttle", 100.);
+    let key = Key::from("details shuttle");
+    let mounted = scene.runtime.tree().element_with_key(&key).unwrap();
+    let midway = scene.frame(151);
+    assert!(paints(&midway, SHUTTLE));
+    assert!(!paints(&midway, BLUE) && !paints(&midway, ORANGE));
+    assert_height(&scene, "details shuttle", 150.);
+
+    nav.pop().unwrap();
+    scene.frame(151);
+    assert_height(&scene, "details shuttle", 150.);
+    scene.frame(201);
+    assert_height(&scene, "details shuttle", 133.33333);
+    assert_eq!(scene.runtime.tree().element_with_key(&key), Some(mounted));
+    scene.frame(300);
+    assert_height(&scene, "details shuttle", 100.33333);
+    assert!(paints(&scene.frame(302), BLUE));
+    assert!(!scene.has("details shuttle") && !scene.has("details endpoint"));
+}
+
+/// heroes_test.dart:1137
+#[test]
+fn a_return_flight_redirected_by_a_new_push_keeps_the_current_size_and_shuttle() {
+    let mut scene = settled_two_heroes();
+    scene.nav.pop().unwrap();
+    scene.frame(350);
+    scene.frame(350);
+    assert_height(&scene, "home shuttle", 200.);
+    scene.frame(500);
+    assert_height(&scene, "home shuttle", 150.);
+    let home = Key::from("home shuttle");
+    let existing = scene.runtime.tree().element_with_key(&home).unwrap();
+
+    let new = scene.nav.push(
+        PageRouteBuilder::new(
+            "next details",
+            sized_endpoint("next details", 200., ORANGE, 130.),
+        )
+        .build(),
+    );
+    scene.frame(500);
+    scene.frame(500);
+    assert_height(&scene, "home shuttle", 150.);
+    let reversing = scene.frame(550);
+    assert!(paints(&reversing, SHUTTLE));
+    assert_height(&scene, "home shuttle", 158.33333);
+    assert_eq!(scene.runtime.tree().element_with_key(&home), Some(existing));
+    assert!(!scene.has("next details shuttle"));
+    scene.frame(650);
+    assert_height(&scene, "home shuttle", 175.);
+    let final_frame = scene.frame(820);
+    assert!(paints(&final_frame, ORANGE));
+    assert_eq!(scene.nav.current().unwrap().id, new);
+    assert!(!scene.has("home shuttle") && !scene.has("next details shuttle"));
+}
+
+/// heroes_test.dart:970
+#[test]
+fn overlapping_pops_do_not_leave_a_hero_after_a_long_frame_gap() {
+    let mut scene = settled_two_heroes();
+    scene
+        .nav
+        .push(PageRouteBuilder::new("third", sized_endpoint("third", 180., PURPLE, 175.)).build());
+    scene.frame(350);
+    assert!(paints(&scene.frame(675), PURPLE));
+
+    scene.nav.pop().unwrap();
+    scene.frame(690);
+    scene.nav.pop().unwrap();
+    scene.frame(3_600_690);
+    let settled = scene.frame(3_601_005);
+    assert_eq!(scene.nav.routes().len(), 1);
+    assert!(paints(&settled, BLUE));
+    assert!(!paints(&settled, ORANGE) && !paints(&settled, PURPLE) && !paints(&settled, SHUTTLE));
+    assert!(!scene.has("home shuttle") && !scene.has("details shuttle"));
+}
+
+/// heroes_test.dart:1234
+#[test]
+fn removing_the_departing_hero_midway_through_a_pop_does_not_break_the_return() {
+    use incular_core::ValueNotifier;
+    use incular_widgets::ValueListenableBuilder;
+
+    let nav = Navigator::new();
+    nav.push(Route::new("home", sized_endpoint("home", 100., BLUE, 10.)));
+    let mut scene = Scene::with_navigator(nav.clone());
+    assert!(paints(&scene.frame(0), BLUE));
+    let show_departing = ValueNotifier::new(true);
+    let departing = ValueListenableBuilder::new(show_departing.clone(), |_, visible, _| {
+        if visible {
+            sized_endpoint("details", 200., ORANGE, 130.)
+        } else {
+            SizedBox::square(200.).into()
+        }
+    });
+    nav.push(PageRouteBuilder::new("details", departing).build());
+    scene.frame(1);
+    scene.frame(11);
+    assert_height(&scene, "details shuttle", 103.33333);
+    scene.frame(331);
+    assert_height(&scene, "details endpoint", 200.);
+    nav.pop().unwrap();
+    scene.frame(400);
+    scene.frame(410);
+    assert_height(&scene, "home shuttle", 196.66667);
+    assert!(show_departing.set_value(false));
+    scene.frame(410);
+    let final_frame = scene.frame(720);
+    assert_height(&scene, "home endpoint", 100.);
+    assert!(paints(&final_frame, BLUE) && !paints(&final_frame, SHUTTLE));
+    assert!(!scene.has("details endpoint") && !scene.has("home shuttle"));
 }

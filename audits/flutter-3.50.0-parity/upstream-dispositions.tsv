@@ -6603,3 +6603,7 @@ packages/flutter/test/widgets/heroes_test.dart	2114	Can override flight shuttle 
 packages/flutter/test/widgets/heroes_test.dart	2166	Can override flight shuttle in from hero	paired-match	upstream-hero-visibility.md#pointer-blocking-shuttle-builders-and-launch-pads
 packages/flutter/test/widgets/heroes_test.dart	2219	toHero's shuttle builder over fromHero's shuttle builder	paired-match	upstream-hero-visibility.md#pointer-blocking-shuttle-builders-and-launch-pads
 packages/flutter/test/widgets/heroes_test.dart	2287	Can override flight launch pads	paired-match	upstream-hero-visibility.md#pointer-blocking-shuttle-builders-and-launch-pads
+packages/flutter/test/widgets/heroes_test.dart	970	Overlapping starting and ending a hero transition works ok	paired-match	frame-hero-return-flight.md#overlapping-and-redirected-flights
+packages/flutter/test/widgets/heroes_test.dart	1064	Hero push transition interrupted by a pop	paired-match	frame-hero-return-flight.md#overlapping-and-redirected-flights
+packages/flutter/test/widgets/heroes_test.dart	1137	Hero pop transition interrupted by a push	paired-match	frame-hero-return-flight.md#overlapping-and-redirected-flights
+packages/flutter/test/widgets/heroes_test.dart	1234	Destination hero disappears mid-flight	paired-match	frame-hero-return-flight.md#overlapping-and-redirected-flights
