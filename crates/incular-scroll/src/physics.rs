@@ -405,6 +405,13 @@ impl ScrollPhysics {
         }
     }
 
+    /// Whether replacing the previous resolved physics changes the policy.
+    /// Rust scroll policies are values, not a chain of runtime subclasses.
+    #[must_use]
+    pub fn should_update(&self, previous: &Self) -> bool {
+        self != previous
+    }
+
     /// Whether selection may start edge scrolling. Snapping page physics
     /// prohibit it independently of ordinary gestures and explicit commands.
     /// Callers also need to check whether the position accepts user offsets.

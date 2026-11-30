@@ -46,7 +46,7 @@ pub mod scroll {
     };
     pub use incular_scroll::{
         BoundaryPhysics, ClampingScrollPhysics, DragStartBehavior, FixedExtentSliverMetrics,
-        PageMetrics, PageMetricsUpdate,
+        PageMetrics, PageMetricsUpdate, RedundantBoundaryRequest, ScrollDecelerationRate,
         ScrollAnimation, ScrollAnimationCompletion,
         ScrollController, ScrollMetrics, ScrollNotification, ScrollNotificationSubscription,
         ScrollNotificationType, ScrollPhysics, ScrollViewKeyboardDismissBehavior, Scrollability,

@@ -92,3 +92,12 @@ fn direct_clamping_boundary_rejects_only_the_signed_unusable_part() {
         );
     }
 }
+
+#[test]
+fn same_resolved_physics_does_not_request_a_position_update() {
+    let physics = ScrollPhysics::BOUNCING;
+    assert!(!physics.should_update(&physics));
+    assert!(!physics.should_update(&ScrollPhysics::clamping().bouncing()));
+    assert!(physics.should_update(&ScrollPhysics::BOUNCING.always_scrollable()));
+    assert!(physics.should_update(&ScrollPhysics::BOUNCING.range_maintaining()));
+}

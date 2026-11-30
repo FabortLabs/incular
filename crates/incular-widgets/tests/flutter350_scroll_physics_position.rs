@@ -1,0 +1,190 @@
+use std::time::{Duration, Instant};
+
+use incular_config::{Constraints, TextDirection};
+use incular_core::{Color, Offset, PointerDeviceKind, PointerPhase, Size};
+use incular_gestures::PointerEvent;
+use incular_scroll::{
+    FlingSimulation, ScrollController, ScrollDecelerationRate, ScrollMetrics, ScrollPhysics,
+};
+use incular_widgets::{
+    Directionality, ListView, NestedScrollView, Sliver, SliverToBoxAdapter, Widget,
+    internal::{ElementId, WidgetTree},
+};
+
+const WINDOW: Size = Size {
+    width: 800.,
+    height: 600.,
+};
+
+fn layout(tree: &mut WidgetTree) {
+    tree.layout(Constraints::tight(WINDOW)).unwrap();
+}
+
+fn mount(widget: impl Into<Widget>) -> (WidgetTree, ElementId) {
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(Directionality::new(TextDirection::Ltr, widget).into())
+        .unwrap();
+    layout(&mut tree);
+    (tree, root)
+}
+
+#[test]
+fn page_physics_flings_take_nested_header_and_body_without_invalid_metrics() {
+    let outer = ScrollController::new();
+    let inner = ScrollController::new().with_nested_scope_participation(true);
+    let header = Box::new(SliverToBoxAdapter::new(Widget::box_(
+        Size::new(800., 300.),
+        Color::rgba(0, 0, 255, 255),
+    ))) as Box<dyn Sliver>;
+    let rows = (0..100).map(|_| Widget::box_(Size::new(800., 14.), Color::WHITE));
+    let body = ListView::new(rows.collect::<Vec<_>>()).controller(inner.clone());
+    let (mut tree, _) = mount(
+        NestedScrollView::new([header], body)
+            .controller(outer.clone())
+            .physics(ScrollPhysics::CLAMPING.page()),
+    );
+    assert_eq!((outer.offset(), inner.offset()), (0., 0.));
+    assert_eq!(outer.max_offset(), 300.);
+    let start = Instant::now();
+    for i in 0..=51u64 {
+        let phase = if i == 0 {
+            PointerPhase::Down
+        } else if i == 51 {
+            PointerPhase::Up
+        } else {
+            PointerPhase::Move
+        };
+        tree.dispatch_pointer_gesture_in_window(
+            0,
+            1,
+            PointerDeviceKind::Touch,
+            PointerEvent {
+                phase,
+                pointer: 1,
+                position: Offset::new(400., 335. - 6. * i.min(50) as f32),
+                time: start + Duration::from_micros(i * 600),
+            },
+        );
+        if i == 27 {
+            layout(&mut tree);
+        }
+    }
+    for i in 0..120 {
+        let now = start + Duration::from_millis(32 + i * 16);
+        let active = tree.pump_scroll_flings(now, false);
+        layout(&mut tree);
+        assert!((0. ..=outer.max_offset()).contains(&outer.offset()));
+        assert!((0. ..=inner.max_offset()).contains(&inner.offset()));
+        if !active {
+            break;
+        }
+        assert_ne!(i, 119, "the fling should settle");
+    }
+    assert_eq!(outer.offset(), 300.);
+    assert!(inner.offset() > 0.);
+}
+
+fn configured_list(controller: &ScrollController, physics: ScrollPhysics) -> ListView {
+    let rows = (0..10).map(|_| Widget::box_(Size::new(800., 140.), Color::WHITE));
+    ListView::new(rows.collect::<Vec<_>>())
+        .controller(controller.clone())
+        .physics(physics)
+}
+
+fn update(
+    tree: &mut WidgetTree,
+    root: ElementId,
+    controller: &ScrollController,
+    physics: ScrollPhysics,
+) {
+    tree.update(
+        root,
+        Directionality::new(TextDirection::Ltr, configured_list(controller, physics)).into(),
+    )
+    .unwrap();
+    layout(tree);
+}
+
+fn slow_factory(metrics: ScrollMetrics, velocity: f32) -> Option<FlingSimulation> {
+    ScrollPhysics::clamping().ballistic_simulation(
+        metrics.pixels,
+        velocity,
+        metrics.min_scroll_extent,
+        metrics.max_scroll_extent,
+    )
+}
+
+fn stop_factory(_metrics: ScrollMetrics, _velocity: f32) -> Option<FlingSimulation> {
+    None
+}
+
+#[test]
+fn replacing_custom_release_policy_updates_physics_without_a_new_attachment() {
+    let controller = ScrollController::new();
+    let first_policy = ScrollPhysics::CLAMPING.with_ballistic_factory(slow_factory);
+    let new_policy = ScrollPhysics::CLAMPING.with_ballistic_factory(stop_factory);
+    let (mut tree, root) = mount(configured_list(&controller, first_policy));
+    let lease = controller.attachment_id();
+    assert!(lease.is_some());
+    assert!(controller.jump_to(100.));
+    layout(&mut tree);
+
+    update(&mut tree, root, &controller, first_policy);
+    assert!(!controller.attached_physics().should_update(&first_policy));
+    assert_eq!(controller.attachment_id(), lease);
+    let metrics = controller.metrics();
+    let ballistic = controller
+        .attached_physics()
+        .release_for_metrics(metrics, 800.);
+    assert!(ballistic.unwrap().x(0.1) > metrics.pixels);
+
+    update(&mut tree, root, &controller, new_policy);
+    assert!(controller.attached_physics().should_update(&first_policy));
+    assert!(
+        controller
+            .attached_physics()
+            .release_for_metrics(controller.metrics(), 800.)
+            .is_none()
+    );
+    assert_eq!(
+        controller.attachment_id(),
+        lease,
+        "Incular preserves the position attachment"
+    );
+    assert_eq!(controller.offset(), 100.);
+}
+
+#[test]
+fn changing_bounce_rate_reconfigures_the_retained_position() {
+    let controller = ScrollController::new();
+    let normal = ScrollPhysics::BOUNCING;
+    let fast = ScrollPhysics::CLAMPING.bouncing_with(ScrollDecelerationRate::Fast);
+    let (mut tree, root) = mount(configured_list(&controller, normal));
+    let lease = controller.attachment_id();
+    assert!(lease.is_some());
+    assert!(controller.jump_to(100.));
+    layout(&mut tree);
+
+    update(&mut tree, root, &controller, normal);
+    let original = controller.attached_physics();
+    assert!(!original.should_update(&normal));
+    assert_eq!(original.deceleration_rate(), ScrollDecelerationRate::Normal);
+    let before = original
+        .release_for_metrics(controller.metrics(), 800.)
+        .unwrap();
+
+    update(&mut tree, root, &controller, fast);
+    let changed = controller.attached_physics();
+    assert!(changed.should_update(&normal));
+    assert_eq!(changed.deceleration_rate(), ScrollDecelerationRate::Fast);
+    let after = changed
+        .release_for_metrics(controller.metrics(), 800.)
+        .unwrap();
+    assert!(
+        after.x(0.1) < before.x(0.1),
+        "fast physics decelerates more rapidly"
+    );
+    assert_eq!(controller.attachment_id(), lease);
+    assert_eq!(controller.offset(), 100.);
+}

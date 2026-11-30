@@ -7325,3 +7325,8 @@ packages/flutter/test/widgets/scroll_physics_test.dart	179	easing an overscroll 
 packages/flutter/test/widgets/scroll_physics_test.dart	198	no resistance when not overscrolled	paired-match	upstream-scroll-physics.md#boundary-primitives
 packages/flutter/test/widgets/scroll_physics_test.dart	287	frictionFactor	paired-match	upstream-scroll-physics.md#boundary-primitives
 packages/flutter/test/widgets/scroll_physics_test.dart	302	ClampingScrollPhysics assertion test	paired-match	upstream-scroll-physics.md#boundary-primitives
+packages/flutter/test/widgets/scroll_physics_test.dart	353	PageScrollPhysics work with NestedScrollView	paired-match	upstream-scroll-physics.md#position-reconfiguration
+packages/flutter/test/widgets/scroll_physics_test.dart	439	ScrollPhysics updates position when shouldUpdate returns true	paired-mismatch	upstream-scroll-physics.md#position-reconfiguration
+packages/flutter/test/widgets/scroll_physics_test.dart	479	BouncingScrollPhysics updates position when decelerationRate changes	paired-mismatch	upstream-scroll-physics.md#position-reconfiguration
+packages/flutter/test/widgets/scroll_physics_test.dart	538	ScrollPhysics.shouldUpdate handles parent change to physics with covariant parameter without TypeError	reference-ran-incular-open	upstream-scroll-physics.md#position-reconfiguration
+packages/flutter/test/widgets/scroll_physics_test.dart	570	ScrollPhysics.shouldUpdate returns false immediately for identical instances	paired-match	upstream-scroll-physics.md#position-reconfiguration
