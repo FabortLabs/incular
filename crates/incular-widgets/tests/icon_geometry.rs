@@ -131,3 +131,107 @@ fn path_view_is_public_and_paints_fill_and_stroke() {
             .any(|command| matches!(command, PaintCommand::StrokePath { .. }))
     );
 }
+
+#[test]
+fn scoped_icon_size_precedence_matches_flutter() {
+    use incular_widgets::{Center, IconTheme};
+
+    for (theme, specified, expected) in [
+        (None, None, 24.),
+        (None, Some(96.), 96.),
+        (Some(Some(36.)), None, 36.),
+        (Some(Some(36.)), Some(48.), 48.),
+        (Some(None), None, 24.),
+    ] {
+        let mut icon = Icon::new(Path::builder().build());
+        if let Some(size) = specified {
+            icon = icon.size(size);
+        }
+        let key = incular_widgets::internal::Key::Value(1);
+        let mut child = Widget::from(icon).with_key(key.clone());
+        if let Some(theme) = theme {
+            let mut scope = IconTheme::new(child);
+            if let Some(size) = theme {
+                scope = scope.size(size);
+            }
+            child = scope.into();
+        }
+        let mut tree = WidgetTree::new();
+        tree.mount(Center::new(child).into()).unwrap();
+        tree.layout(Constraints::tight(Size::new(800., 600.)))
+            .unwrap();
+        let id = tree.element_with_key(&key).unwrap();
+        assert_eq!(
+            tree.element_bounds(id).unwrap().size,
+            Size::new(expected, expected)
+        );
+    }
+}
+
+#[test]
+fn icon_scope_updates_retained_geometry_and_multiplies_color_opacity() {
+    use incular_rendering::Brush;
+    use incular_widgets::IconTheme;
+
+    let icon = Icon::new(padded_square());
+    let key = incular_widgets::internal::Key::Value(1);
+    let gray = Color::rgba(102, 102, 102, 255);
+    let explicit = Color::rgba(255, 0, 0, 127);
+    let child = Widget::from(icon.clone()).with_key(key.clone());
+    let first = IconTheme::new(child.clone())
+        .color(gray)
+        .opacity(0.5)
+        .size(36.);
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(first.into()).unwrap();
+    let constraints = Constraints::loose(Size::new(800., 600.));
+    tree.layout(constraints).unwrap();
+    let id = tree.element_with_key(&key).unwrap();
+    let paint = |tree: &mut WidgetTree| {
+        tree.paint()
+            .commands()
+            .iter()
+            .find_map(|command| match command {
+                PaintCommand::FillPath {
+                    path,
+                    brush: Brush::Solid(color),
+                    ..
+                } => Some((path.bounds().unwrap(), *color)),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(tree.element_bounds(id).unwrap().size, Size::new(36., 36.));
+    let (bounds, color) = paint(&mut tree);
+    assert_eq!(bounds.size, Size::new(36., 36.));
+    assert_eq!(color, Color::rgba(102, 102, 102, 128));
+
+    let changed = IconTheme::new(child)
+        .color(Color::WHITE)
+        .opacity(0.25)
+        .size(20.);
+    tree.update(root, changed.into()).unwrap();
+    tree.layout(constraints).unwrap();
+    assert_eq!(tree.element_with_key(&key), Some(id));
+    assert_eq!(tree.element_bounds(id).unwrap().size, Size::new(20., 20.));
+    assert_eq!(paint(&mut tree).1, Color::rgba(255, 255, 255, 64));
+
+    let next = IconTheme::new(Widget::from(icon.clone().brush(explicit)).with_key(key.clone()))
+        .color(gray)
+        .opacity(0.5)
+        .size(48.);
+    tree.update(root, next.into()).unwrap();
+    tree.layout(constraints).unwrap();
+    assert_eq!(tree.element_with_key(&key), Some(id));
+    assert_eq!(tree.element_bounds(id).unwrap().size, Size::new(48., 48.));
+    let (bounds, color) = paint(&mut tree);
+    assert_eq!(bounds.size, Size::new(48., 48.));
+    assert_eq!(color, Color::rgba(255, 0, 0, 64));
+
+    let defaults = IconTheme::new(Widget::from(icon).with_key(key.clone()));
+    tree.update(root, defaults.into()).unwrap();
+    tree.layout(constraints).unwrap();
+    assert_eq!(tree.element_with_key(&key), Some(id));
+    assert_eq!(tree.element_bounds(id).unwrap().size, Size::new(24., 24.));
+    assert_eq!(paint(&mut tree).1, Color::BLACK);
+}

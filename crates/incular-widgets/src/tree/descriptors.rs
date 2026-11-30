@@ -316,8 +316,8 @@ impl From<PathView> for Widget {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Icon {
     path: Arc<Path>,
-    size: f32,
-    brush: Brush,
+    size: Option<f32>,
+    brush: Option<Brush>,
     view_box: Option<Rect>,
     stroke: Option<Stroke>,
     fill: bool,
@@ -327,9 +327,8 @@ impl Icon {
     pub fn new(path: impl Into<Arc<Path>>) -> Self {
         Self {
             path: path.into(),
-            size: 24.,
-            // Flutter's IconThemeData.fallback() colour is opaque black.
-            brush: Color::BLACK.into(),
+            size: None,
+            brush: None,
             view_box: None,
             stroke: None,
             fill: true,
@@ -337,12 +336,12 @@ impl Icon {
     }
     #[must_use]
     pub fn size(mut self, size: f32) -> Self {
-        self.size = size.max(0.);
+        self.size = Some(size.max(0.));
         self
     }
     #[must_use]
     pub fn brush(mut self, brush: impl Into<Brush>) -> Self {
-        self.brush = brush.into();
+        self.brush = Some(brush.into());
         self
     }
     /// The canvas the path is authored on (for example `0,0 24x24`). It is
@@ -371,28 +370,65 @@ impl Icon {
 }
 impl From<Icon> for Widget {
     fn from(value: Icon) -> Self {
+        crate::Builder::new(move |context| {
+            let theme = context.depend_on::<crate::IconTheme>();
+            let size = value
+                .size
+                .or_else(|| theme.as_ref().and_then(|theme| theme.icon_size()))
+                .unwrap_or(24.);
+            let mut brush = value.brush.clone().unwrap_or_else(|| {
+                theme
+                    .as_ref()
+                    .and_then(|theme| theme.icon_color())
+                    .unwrap_or(Color::BLACK)
+                    .into()
+            });
+            let opacity = theme.as_ref().map_or(1., |theme| theme.icon_opacity());
+            if opacity != 1. {
+                match &mut brush {
+                    Brush::Solid(color) => {
+                        color.alpha = (f32::from(color.alpha) * opacity).round() as u8;
+                    }
+                    Brush::LinearGradient(gradient) => {
+                        gradient.stops = gradient.stops.scale_opacity(opacity);
+                    }
+                    Brush::RadialGradient(gradient) => {
+                        gradient.stops = gradient.stops.scale_opacity(opacity);
+                    }
+                    Brush::SweepGradient(gradient) => {
+                        gradient.stops = gradient.stops.scale_opacity(opacity);
+                    }
+                }
+            }
+            value.path_widget(size, brush)
+        })
+        .into()
+    }
+}
+
+impl Icon {
+    fn path_widget(&self, size: f32, brush: Brush) -> Widget {
         // A PathView's `size` controls layout only, so the geometry itself
         // is mapped into the square: a 12px check authored on a 24px canvas
         // must paint at 1.5..10.5, not at 3..21. Without a view box the
         // path's own bounds are the canvas.
-        let canvas = value.view_box.or_else(|| {
-            value
-                .path
+        let canvas = self.view_box.or_else(|| {
+            self.path
                 .bounds()
                 .filter(|bounds| bounds.size.width > 0. && bounds.size.height > 0.)
         });
         let (path, scale) = canvas.map_or_else(
-            || (value.path.clone(), 1.),
+            || (self.path.clone(), 1.),
             |canvas| {
-                let scale = (value.size / canvas.size.width).min(value.size / canvas.size.height);
+                let scale = (size / canvas.size.width).min(size / canvas.size.height);
                 let fitted = Size::new(canvas.size.width * scale, canvas.size.height * scale);
                 let offset = Offset::new(
-                    (value.size - fitted.width) * 0.5 - canvas.origin.x * scale,
-                    (value.size - fitted.height) * 0.5 - canvas.origin.y * scale,
+                    (size - fitted.width) * 0.5 - canvas.origin.x * scale,
+                    (size - fitted.height) * 0.5 - canvas.origin.y * scale,
                 );
                 (
                     Arc::new(
-                        value.path.transformed(
+                        self.path.transformed(
                             CoreTransform::translation(offset)
                                 .then(CoreTransform::scale_non_uniform(scale, scale)),
                         ),
@@ -401,13 +437,13 @@ impl From<Icon> for Widget {
                 )
             },
         );
-        let mut view = PathView::new(path).size(Size::new(value.size, value.size));
-        if value.fill {
-            view = view.fill(value.brush.clone());
+        let mut view = PathView::new(path).size(Size::new(size, size));
+        if self.fill {
+            view = view.fill(brush.clone());
         }
-        if let Some(stroke) = value.stroke {
+        if let Some(stroke) = self.stroke {
             view = view.stroke(
-                value.brush,
+                brush,
                 Stroke {
                     width: stroke.width * scale,
                     ..stroke

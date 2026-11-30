@@ -288,12 +288,20 @@ fn plain_text_uses_the_documented_natural_default_style() {
 #[test]
 fn icons_fit_and_center_their_declared_logical_box() {
     let icon: Widget = Icon::new(icons::check()).size(12.).into();
-    let context = incular_core::BuildContext::new();
-    let RenderKind::Shape { path, desired, .. } = render_kind(&icon, &context) else {
-        panic!("Icon should retain a shape render kind");
-    };
-    let bounds = path.bounds().expect("check path has geometry");
-    assert_eq!(desired, Size::new(12., 12.));
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(icon).unwrap();
+    tree.layout(Constraints::loose(Size::new(100., 100.)))
+        .unwrap();
+    let display = tree.paint();
+    let bounds = display
+        .commands()
+        .iter()
+        .find_map(|command| match command {
+            PaintCommand::FillPath { path, .. } => path.bounds(),
+            _ => None,
+        })
+        .expect("check path has geometry");
+    assert_eq!(tree.element_bounds(root).unwrap().size, Size::new(12., 12.));
     assert!(bounds.origin.x.abs() < 0.001);
     assert!(bounds.size.width <= 12.001);
     assert!(bounds.size.height <= 12.001);

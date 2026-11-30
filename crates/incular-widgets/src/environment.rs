@@ -826,6 +826,17 @@ impl IconTheme {
     pub(crate) const fn icon_size(&self) -> Option<f32> {
         self.size
     }
+
+    pub(crate) const fn icon_color(&self) -> Option<Color> {
+        self.color
+    }
+
+    pub(crate) const fn icon_opacity(&self) -> f32 {
+        match self.opacity {
+            Some(opacity) => opacity,
+            None => 1.,
+        }
+    }
 }
 
 impl From<IconTheme> for Widget {

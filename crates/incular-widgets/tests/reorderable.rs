@@ -1218,6 +1218,141 @@ fn sliver_reorderable_releases_fixed_height_items_at_reference_drop_positions() 
     }
 }
 
+#[test]
+fn sliver_reorder_proxy_preserves_ambient_text_and_icon_paint() {
+    use incular_config::CrossAxisAlignment;
+    use incular_rendering::{Brush, PaintCommand, Path};
+    use incular_text::TextStyle;
+    use incular_widgets::internal::Key;
+    use incular_widgets::{
+        CustomScrollView, DefaultTextStyle, Directionality, Icon, IconTheme, Row, SizedBox, Sliver,
+        SliverReorderableList, Text, TextDirection,
+    };
+
+    let blue = Color::rgba(0, 0, 255, 255);
+    let size = Size::new(800., 600.);
+    let list = SliverReorderableList::new(1, |index| {
+        let mut path = Path::builder();
+        path.move_to(Offset::new(2., 8.));
+        path.line_to(Offset::new(22., 8.));
+        path.line_to(Offset::new(22., 16.));
+        path.line_to(Offset::new(2., 16.));
+        path.close();
+        let label = Widget::from(Text::new("item 0")).with_key(1000_u64);
+        let icon = Icon::new(path.build());
+        let row = Row::new([label, icon.into()]).cross_axis_alignment(CrossAxisAlignment::Start);
+        Widget::from(
+            SizedBox::new()
+                .height(100.)
+                .child(ReorderableDragStartListener::new(index, row)),
+        )
+        .with_key(0_u64)
+    });
+    let slivers: Vec<Box<dyn Sliver>> = vec![Box::new(list)];
+    let content = DefaultTextStyle::new(
+        TextStyle::new().color(Color::WHITE),
+        IconTheme::new(CustomScrollView::new(slivers)).color(blue),
+    );
+    let mut tree = WidgetTree::new();
+    tree.mount(Directionality::new(TextDirection::Ltr, content).into())
+        .unwrap();
+    tree.layout(Constraints::tight(size)).unwrap();
+    let check = |tree: &mut WidgetTree, y| {
+        assert_eq!(row_y(tree, 0), y);
+        let paint = tree.paint();
+        let mut text = Vec::new();
+        let mut icons = Vec::new();
+        for command in paint.commands() {
+            match command {
+                PaintCommand::GlyphRun { color, .. } => text.push(*color),
+                PaintCommand::FillPath {
+                    brush: Brush::Solid(color),
+                    ..
+                } => icons.push(*color),
+                _ => {}
+            }
+        }
+        assert_eq!(text, [Color::WHITE]);
+        icons
+    };
+    let before = check(&mut tree, 0.);
+    let start = row_center(&tree, &Key::Value(1000));
+    let move_at = std::time::Instant::now();
+    dispatch(&mut tree, 1, move_at, PointerPhase::Down, start);
+    let held = move_at + Duration::from_millis(100);
+    let _ = tree.pump_gesture_timers(held);
+    let end = start + Offset::new(0., 50.);
+    dispatch(&mut tree, 1, held, PointerPhase::Move, end);
+    let released = held + Duration::from_millis(100);
+    let _ = tree.tick_animations(released);
+    tree.layout(Constraints::tight(size)).unwrap();
+    let during = check(&mut tree, 50.);
+    dispatch(&mut tree, 1, released, PointerPhase::Up, end);
+    settle(&mut tree, released, size);
+    let after = check(&mut tree, 0.);
+    assert_eq!(
+        [before, during, after],
+        [vec![blue], vec![blue], vec![blue]]
+    );
+}
+
+#[test]
+fn reorder_drag_keeps_a_safe_area_nested_shrinkwrapped_list_laid_out() {
+    use incular_config::{EdgeInsets, RuntimeEnvironment};
+    use incular_scroll::ScrollPhysics;
+    use incular_widgets::internal::Key;
+    use incular_widgets::{Column, Directionality, ListView, MediaQuery, Text, TextDirection};
+
+    let list = ReorderableList::new(10, |index| {
+        let lines = [0_u64, 1, 2].map(|line| {
+            Widget::from(Text::new("Other data")).with_key(1000 + index as u64 * 3 + line)
+        });
+        let nested = ListView::new(lines)
+            .shrink_wrap(true)
+            .physics(ScrollPhysics::clamping());
+        Widget::from(ReorderableDragStartListener::new(
+            index,
+            Column::new([nested]),
+        ))
+        .with_key(index as u64)
+    })
+    .on_reorder_item(|_, _| {});
+    let size = Size::new(800., 600.);
+    let scope = MediaQuery::new(
+        RuntimeEnvironment {
+            safe_insets: EdgeInsets::only(0., 50., 0., 0.),
+            ..Default::default()
+        },
+        list,
+    );
+    let mut tree = WidgetTree::new();
+    tree.mount(Directionality::new(TextDirection::Ltr, scope).into())
+        .unwrap();
+    tree.layout(Constraints::tight(size)).unwrap();
+    let key = Key::Value(0);
+    let item = tree.element_with_key(&key).unwrap();
+    let bounds = tree.element_bounds(item).unwrap();
+    let original = row_y(&tree, 0);
+    let start = row_center(&tree, &key);
+    let now = std::time::Instant::now();
+    dispatch(&mut tree, 1, now, PointerPhase::Down, start);
+    let held = now + Duration::from_millis(100);
+    let _ = tree.pump_gesture_timers(held);
+    dispatch(
+        &mut tree,
+        1,
+        held,
+        PointerPhase::Move,
+        start + Offset::new(0., 50.),
+    );
+    settle(&mut tree, held, size);
+    assert_eq!(tree.element_with_key(&key), Some(item));
+    assert_eq!(tree.element_bounds(item).unwrap().size, bounds.size);
+    assert_eq!(row_y(&tree, 0), original + 50.);
+    assert!(row_y(&tree, 1) > row_y(&tree, 0));
+    assert!(row_y(&tree, 2) > row_y(&tree, 1));
+}
+
 fn callback_row(index: usize) -> Widget {
     Widget::from(incular_widgets::SizedBox::new().height(100.).child(
         ReorderableDragStartListener::new(index, Widget::box_(Size::new(120., 100.), Color::BLACK)),
