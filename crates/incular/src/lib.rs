@@ -209,6 +209,7 @@ pub mod prelude {
         WindowLifecycle, WindowObservedState, WindowOperation, WindowOptions, WindowOptionsError,
         WindowRequestedState,
     };
+    pub use incular_rendering::{PathBooleanError, PathOperation};
     pub use incular_rendering::{
         BackdropKey, BlendMode, Border as RenderBorder, Brush, Canvas, ColorFilter, ColorMatrix,
         CornerRadii, Decoration, DisplayList, DropShadowEffect, Effect, EffectChain, FillRule,
@@ -275,7 +276,8 @@ pub mod prelude {
     pub use incular_widgets::UndoHistoryController as WidgetUndoHistoryController;
     pub use incular_widgets::{RedoTextIntent, UndoTextIntent};
     pub use incular_widgets::{
-        BoxRadialGradient, BoxSweepGradient, CircularNotchedRectangle, NotchedShape,
+        AutomaticNotchedShape, BoxRadialGradient, BoxSweepGradient, CircularNotchedRectangle,
+        NotchedShape,
     };
     pub use incular_widgets::extensions::ExternalDropTarget;
     pub use incular_widgets::ModalBarrier as ModalBarrierWidget;

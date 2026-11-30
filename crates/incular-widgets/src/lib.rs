@@ -402,7 +402,7 @@ pub use painting_effects::{
     BorderRadiusDirectional, BorderRadiusGeometry, BorderRadiusResolutionError, BorderSide,
     BorderStyle, BoxBorder, BoxBorderLayer, BoxBorderOutline, BoxBorderStack, BoxBorderValue,
     BoxDecoration, BoxLinearGradient, BoxRadialGradient, BoxShadow, BoxShape, BoxSweepGradient,
-    CircleBorder, CircularNotchedRectangle, ClipRSuperellipse, CompoundBorder, ContinuousRectangleBorder, CustomBoxBorder, CustomBoxBorderHandle, CustomPainter,
+    AutomaticNotchedShape, CircleBorder, CircularNotchedRectangle, ClipRSuperellipse, CompoundBorder, ContinuousRectangleBorder, CustomBoxBorder, CustomBoxBorderHandle, CustomPainter,
     CustomPainterSemantics, DecoratedShapeBox, DecorationImage, DecorationImageErrorHandler, DecorationImageSource, DecorationPosition, GridPaper,
     EllipticalRoundedRect, ImageFiltered, ImageIcon, LinearBorder, LinearBorderEdge, NotchedShape, OvalBorder,
     PhysicalModel, PhysicalShape, Radius, RawImage, RoundedCircleOutline, RoundedRectangleBorder, RoundedSuperellipseBorder,

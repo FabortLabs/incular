@@ -28,6 +28,7 @@ incular-config = { workspace = true }
 incular-assets = { workspace = true }
 incular-image = { workspace = true }
 kurbo = { workspace = true }
+i_curve = { workspace = true }
 
 [dev-dependencies]
 criterion = { workspace = true }

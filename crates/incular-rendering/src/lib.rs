@@ -57,6 +57,8 @@ pub use image_filter_config::{ImageFilterConfig, ImageFilterContext, SampledBlur
 pub use paint::{
     Border, Decoration, FillRule, LineCap, LineJoin, Paint, PaintStyle, Shadow, Stroke,
 };
+mod path_boolean;
+pub use path_boolean::{PathBooleanError, PathOperation};
 pub use paths::{Path, PathBuilder, PathId};
 pub use rsuperellipse::rounded_superellipse_contains;
 pub use selection::{SelectionResult, SelectionUtils};
