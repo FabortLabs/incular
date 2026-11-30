@@ -136,3 +136,119 @@ fn a_real_stationary_sample_rearms_the_apple_threshold_without_ending_the_drag()
         ]);
     }
 }
+
+impl ScrollRig {
+    fn pump(&mut self, elapsed_ms: u64) -> bool {
+        self.time_ms += elapsed_ms;
+        let now = self.base + Duration::from_millis(self.time_ms);
+        let active = self.tree.pump_scroll_flings(now, false);
+        self.tree.update_compositor(now).unwrap();
+        self.tree.layout(Constraints::tight(WINDOW)).unwrap();
+        active
+    }
+
+    fn fling(&mut self, dy: f32, speed: f32) -> f32 {
+        let step_ms = (1000. * dy.abs() / (50. * speed)).round() as u64;
+        let start = self.time_ms;
+        self.touch(PointerPhase::Down, 300., start);
+        let mut frame = 0;
+        for i in 0..=50 {
+            let y = 300. + dy * (i as f32 / 50.);
+            let elapsed = i * step_ms;
+            self.touch(PointerPhase::Move, y, start + elapsed);
+            if elapsed - frame >= 16 {
+                self.pump(0);
+                frame = elapsed;
+            }
+        }
+        self.touch(PointerPhase::Up, 300. + dy, start + 51 * step_ms);
+        assert!(
+            self.pump(0),
+            "fling with dy {dy} and speed {speed} did not start"
+        );
+        self.controller.activity_velocity()
+    }
+}
+
+#[test]
+fn repeated_flings_build_momentum_on_apple_and_not_on_android() {
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Ios,
+        TargetPlatform::MacOs,
+    ] {
+        let mut scene = ScrollRig::new(platform);
+        let first = scene.fling(-200., 1000.);
+        assert!((first - 1000.).abs() < 0.01, "{platform:?}: first {first}");
+        scene.pump(10);
+        let repeated = scene.fling(-200., 1000.);
+        if platform.is_apple() {
+            assert!(repeated > 1100., "{platform:?}: {repeated}");
+        } else {
+            assert!((repeated - 1000.).abs() < 0.01, "{platform:?}: {repeated}");
+        }
+    }
+}
+
+#[test]
+fn a_slow_release_or_opposite_fling_does_not_get_carried_apple_momentum() {
+    for platform in [TargetPlatform::Ios, TargetPlatform::MacOs] {
+        let mut scene = ScrollRig::new(platform);
+        scene.fling(-200., 1000.);
+        scene.pump(10);
+        assert!(scene.fling(-200., 1000.) > 1100.);
+        scene.pump(10);
+        let _ = scene.fling(-200., 200.);
+        scene.pump(10);
+        let slow = scene.controller.activity_velocity();
+        assert!(
+            (0. ..200.).contains(&slow),
+            "{platform:?}: slow sample {slow}"
+        );
+
+        let mut scene = ScrollRig::new(platform);
+        scene.fling(-200., 1000.);
+        scene.pump(10);
+        let opposite = scene.fling(200., 1000.);
+        assert!(
+            (opposite + 1000.).abs() < 0.01,
+            "{platform:?}: opposite {opposite}"
+        );
+    }
+}
+
+#[test]
+fn holding_a_running_fling_discards_momentum_and_a_held_rebound_can_restart() {
+    for platform in [TargetPlatform::Ios, TargetPlatform::MacOs] {
+        let mut scene = ScrollRig::new(platform);
+        scene.fling(-200., 1000.);
+        scene.pump(10);
+        assert!(scene.controller.activity_velocity() > 0.);
+        let held_from = scene.controller.offset();
+        scene.touch(PointerPhase::Down, 300., scene.time_ms);
+        assert!(!scene.pump(40));
+        scene.touch(PointerPhase::Up, 300., scene.time_ms);
+        assert_eq!(scene.controller.activity_velocity(), 0.);
+        assert_eq!(scene.controller.offset(), held_from);
+
+        let mut scene = ScrollRig::new(platform);
+        scene.touch(PointerPhase::Down, 300., 0);
+        scene.touch(PointerPhase::Move, 500., 0);
+        scene.touch(PointerPhase::Up, 500., 0);
+        assert_eq!(scene.controller.offset(), -200.);
+        assert!(scene.pump(0));
+        assert!(scene.pump(10));
+        let held = scene.controller.offset();
+        assert!((-200. ..0.).contains(&held));
+        scene.touch(PointerPhase::Down, 300., scene.time_ms);
+        assert!(!scene.pump(100));
+        assert_eq!(scene.controller.offset(), held);
+        scene.touch(PointerPhase::Up, 300., scene.time_ms);
+        assert!(
+            scene.pump(60_000),
+            "a release without dragging must restart the rebound"
+        );
+        assert!(!scene.pump(60_000));
+        assert_eq!(scene.controller.offset(), 0.);
+    }
+}
