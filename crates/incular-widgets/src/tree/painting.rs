@@ -5,6 +5,67 @@ use std::fmt::Write as _;
 
 mod behavior;
 
+#[cfg(all(test, debug_assertions))]
+mod paint_phase_tests {
+    use super::*;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    #[test]
+    fn a_reentered_live_render_is_reported_then_can_paint_after_unwinding() {
+        let mut tree = WidgetTree::new();
+        let directory =
+            std::env::temp_dir().join(format!("incular-reentrant-paint-{}", std::process::id()));
+        tree.set_recursion_report_directory(&directory);
+        let bounds = Constraints::tight(Size::new(100., 100.));
+        let root = tree
+            .mount(Widget::box_(Size::new(100., 100.), Color::WHITE))
+            .unwrap();
+        tree.layout(bounds).unwrap();
+        let render = tree.render_id(root).unwrap();
+        let failure = catch_unwind(AssertUnwindSafe(|| {
+            let _active = tree.guard_render(FramePhase::Paint, render, Some(bounds));
+            let _ = tree.paint();
+        }));
+        assert!(failure.is_err());
+        let report = tree.last_recursion_report().expect("structured report");
+        assert_eq!(report.phase, FramePhase::Paint);
+        assert!(report.reentered);
+        assert!(report.reason.contains("same retained node re-entered"));
+        assert_eq!(
+            report.constraints.as_deref(),
+            Some(format!("{bounds:?}").as_str())
+        );
+        assert!(!report.backtrace.is_empty());
+        let _ = std::fs::remove_dir_all(directory);
+
+        let list = tree.paint();
+        assert!(list.commands().iter().any(|command| matches!(
+            command, PaintCommand::Rect { rect, color: Color::WHITE, .. }
+            if rect.size == Size::new(100., 100.)
+        )));
+    }
+
+    #[test]
+    fn a_retained_boundary_paints_without_an_external_compositing_bits_step() {
+        let mut tree = WidgetTree::new();
+        tree.mount(
+            crate::RepaintBoundary::new(Widget::box_(Size::new(80., 60.), Color::WHITE)).into(),
+        )
+        .unwrap();
+        tree.layout(Constraints::tight(Size::new(80., 60.)))
+            .unwrap();
+        let before = tree.try_paint().unwrap();
+        assert!(before.commands().iter().any(|command| matches!(
+            command, PaintCommand::Rect { rect, color: Color::WHITE, .. }
+            if rect.size == Size::new(80., 60.)
+        )));
+        tree.update_compositor(incular_core::time::Instant::now())
+            .unwrap();
+        let after = tree.try_paint().unwrap();
+        assert_eq!(before.commands(), after.commands());
+    }
+}
+
 use super::rendering::{image_fit_rects_scaled, image_repeat_destinations};
 use super::text::{
     selection_rects, text_field_caret_geometry, text_field_content_top, text_field_display_offset,
