@@ -155,3 +155,172 @@ fn generated_registry_does_not_write_through_a_symlinked_source_directory() {
         "do not touch"
     );
 }
+
+#[cfg(feature = "preview-watch")]
+#[tokio::test]
+async fn a_new_module_is_published_before_the_host_gets_the_reload_request() {
+    use std::{num::NonZeroU8, time::Duration};
+
+    use incular_devtools::{
+        preview_changes::PreviewChange,
+        preview_execution::{PreviewExecution, PreviewExecutionKind},
+        preview_reload::{
+            PreviewReload, PreviewReloadCoordinator, PreviewReloadError, PreviewReloadPolicy,
+        },
+        preview_source_scaffold::PreviewSourceReloadHost,
+        preview_watcher::{PreviewWatchUpdate, PreviewWatcher},
+    };
+    use tokio::time::timeout;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    put(
+        &root,
+        "Cargo.toml",
+        "[package]\nname='live-preview'\nversion='0.1.0'\n[lib]\npath='custom/lib.rs'\n",
+    );
+    put(&root, "custom/lib.rs", "pub fn ordinary() {}");
+    let project = PreviewProject::locate(&root, &[]).unwrap();
+    let (host, startup) = PreviewSourceReloadHost::prepare(project, "sdk", HOST).unwrap();
+    assert_eq!(startup.preview_count, 0);
+    let router = host.change_router().unwrap();
+    let mut watcher = PreviewWatcher::start(router.clone()).unwrap();
+    let mut execution = PreviewExecution::new();
+    let requests = execution.requests();
+    assert!(requests.connected());
+    let coordinator = PreviewReloadCoordinator::with_policy(
+        router,
+        host,
+        PreviewReloadPolicy {
+            lookup_attempts: NonZeroU8::MIN,
+            ..PreviewReloadPolicy::default()
+        },
+    )
+    .with_execution_requests(requests);
+
+    let module = root.join("custom/new_preview.rs");
+    put(
+        &root,
+        "custom/new_preview.rs",
+        "incular::widget_preview! { \"Original\"; pub fn sample() { todo!() } }",
+    );
+    put(&root, "custom/lib.rs", "pub mod new_preview;");
+    timeout(Duration::from_secs(5), async {
+        loop {
+            if watcher.next_update().await.unwrap().unwrap()
+                == PreviewWatchUpdate::Change(PreviewChange::Source(module.clone()))
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("watcher did not report the new Rust file");
+
+    let registry = startup.registry_path;
+    assert!(matches!(
+        coordinator.handle(&module).await.unwrap(),
+        PreviewReload::Reloaded { previews, .. } if previews.preview_count() == 1
+    ));
+    let original = timeout(
+        Duration::from_secs(2),
+        execution.perform_next(|operation| {
+            let generated = fs::read_to_string(&registry).unwrap();
+            assert!(generated.contains("use ::live_preview::new_preview as _i1;"));
+            assert!(generated.contains("name: Some(\"Original\"), build: _i1::sample"));
+            std::future::ready((operation, generated))
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(original.0, PreviewExecutionKind::HotReload);
+
+    put(
+        &root,
+        "custom/new_preview.rs",
+        "incular::widget_preview! { invalid",
+    );
+    assert!(matches!(
+        coordinator.handle(&module).await,
+        Err(PreviewReloadError::Lookup { attempts: 1, .. })
+    ));
+    assert_eq!(fs::read_to_string(&registry).unwrap(), original.1);
+    assert!(
+        timeout(
+            Duration::from_millis(75),
+            execution.perform_next(std::future::ready)
+        )
+        .await
+        .is_err(),
+        "failed discovery must not trigger a reload"
+    );
+
+    put(
+        &root,
+        "custom/new_preview.rs",
+        "incular::widget_preview! { \"Updated\"; pub fn sample() { todo!() } }",
+    );
+    coordinator.handle(&module).await.unwrap();
+    assert_eq!(
+        timeout(
+            Duration::from_secs(2),
+            execution.perform_next(|operation| {
+                let generated = fs::read_to_string(&registry).unwrap();
+                assert!(generated.contains("name: Some(\"Updated\"), build: _i1::sample"));
+                assert!(!generated.contains("Original"));
+                std::future::ready(operation)
+            })
+        )
+        .await
+        .unwrap(),
+        Some(PreviewExecutionKind::HotReload)
+    );
+
+    put(
+        &root,
+        "Cargo.toml",
+        "[package]\nname='changed-name'\nversion='0.1.0'\n[lib]\nname='live_preview'\npath='custom/lib.rs'\n",
+    );
+    let manifest = root.join("Cargo.toml");
+    assert_eq!(
+        coordinator.handle(&manifest).await.unwrap(),
+        PreviewReload::ManifestRefreshed(manifest)
+    );
+    assert_eq!(
+        timeout(
+            Duration::from_secs(2),
+            execution.perform_next(|operation| {
+                let generated = fs::read_to_string(&registry).unwrap();
+                assert!(generated.contains("package: \"changed-name\""));
+                std::future::ready(operation)
+            })
+        )
+        .await
+        .unwrap(),
+        Some(PreviewExecutionKind::HotRestart)
+    );
+
+    put(&root, "custom/lib.rs", "pub fn ordinary() {}");
+    fs::remove_file(&module).unwrap();
+    assert!(matches!(
+        coordinator.handle(&module).await.unwrap(),
+        PreviewReload::Reloaded { previews, .. } if previews.preview_count() == 0
+    ));
+    assert_eq!(
+        timeout(
+            Duration::from_secs(2),
+            execution.perform_next(|operation| {
+                assert!(
+                    !fs::read_to_string(&registry)
+                        .unwrap()
+                        .contains("_i1::sample")
+                );
+                std::future::ready(operation)
+            })
+        )
+        .await
+        .unwrap(),
+        Some(PreviewExecutionKind::HotReload)
+    );
+}

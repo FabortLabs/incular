@@ -2,19 +2,23 @@
 
 use std::{
     collections::HashSet,
+    io,
     path::{Path, PathBuf},
     process::Command,
+    sync::Arc,
 };
 
 use serde_json::Value;
 
 use crate::{
+    preview_changes::PreviewChangeRouter,
     preview_codegen::{PreviewCodegenError, generate_preview_registry},
     preview_discovery::{PreviewDiscoveryError, discover_library_previews},
     preview_manifest::{
-        PreviewManifestError, PreviewRegeneration, PreviewScaffoldPreparationError,
+        PreviewManifest, PreviewManifestError, PreviewRegeneration, PreviewScaffoldPreparationError,
     },
     preview_project::{PreviewProject, PreviewProjectError},
+    preview_reload::PreviewReloadHost,
 };
 
 /// How an invocation changed the generated preview project.
@@ -51,6 +55,12 @@ pub enum PreviewSourceScaffoldError {
     /// The generated registry file could not be updated.
     #[error(transparent)]
     Registry(#[from] PreviewManifestError),
+    /// The declared library directories could not be registered for watching.
+    #[error("could not read native preview watch scope: {0}")]
+    WatchScope(#[source] io::Error),
+    /// A background analysis task terminated without returning a snapshot.
+    #[error("native preview analysis task failed: {0}")]
+    AnalysisTask(#[from] tokio::task::JoinError),
 }
 
 impl PreviewProject {
@@ -64,9 +74,18 @@ impl PreviewProject {
         sdk_version: impl Into<String>,
         host_cargo_template: &str,
     ) -> Result<PreviewSourcePreparation, PreviewSourceScaffoldError> {
+        let inputs = self.source_inputs(sdk_version)?;
+        let registry = inputs.registry()?;
+        inputs.prepare(host_cargo_template, &registry)
+    }
+
+    fn source_inputs(
+        &self,
+        sdk_version: impl Into<String>,
+    ) -> Result<SourceInputs, PreviewSourceScaffoldError> {
         let metadata = self.source_metadata()?;
         let mut manifests = Vec::new();
-        let mut previews = Vec::new();
+        let mut libraries = Vec::new();
         for package in metadata.packages()? {
             let name = string(package, "name")?;
             let manifest = PathBuf::from(string(package, "manifest_path")?);
@@ -87,22 +106,22 @@ impl PreviewProject {
                 if !source.is_absolute() {
                     return Err(PreviewSourceScaffoldError::InvalidMetadata);
                 }
-                previews.extend(discover_library_previews(name, library, directory, source)?);
+                libraries.push(LibraryInput {
+                    package: name.to_owned(),
+                    library: library.to_owned(),
+                    directory: directory.to_path_buf(),
+                    source: source.to_path_buf(),
+                });
             }
             if manifest != self.root_manifest() {
                 manifests.push(manifest);
             }
         }
-        let source = generate_preview_registry([], &previews)?;
-        let scaffold = self
-            .preview_manifest(sdk_version)
-            .workspace_members(manifests);
-        let cargo = scaffold.prepare_cargo_scaffold(host_cargo_template)?;
-        let registry_changed = scaffold.write_preview_registry(&source)?;
-        Ok(PreviewSourcePreparation {
-            cargo,
-            registry_changed,
-            preview_count: previews.len(),
+        Ok(SourceInputs {
+            libraries: libraries.into(),
+            manifest: self
+                .preview_manifest(sdk_version)
+                .workspace_members(manifests),
             registry_path: self.scaffold_path().join("src/generated_previews.rs"),
         })
     }
@@ -139,6 +158,174 @@ impl PreviewProject {
             return Err(PreviewSourceScaffoldError::InvalidMetadata);
         }
         Ok(Metadata(output))
+    }
+}
+
+/// A complete source scan. Nothing is published until every library parsed
+/// and the registry generator accepted every detected factory.
+#[derive(Debug, Default, Eq, PartialEq)]
+pub struct PreviewRegistrySnapshot {
+    source: String,
+    count: usize,
+}
+
+impl PreviewRegistrySnapshot {
+    /// The number of factories the new registry will expose.
+    #[must_use]
+    pub const fn preview_count(&self) -> usize {
+        self.count
+    }
+
+    /// Generated Rust registry module for this snapshot.
+    #[must_use]
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+}
+
+/// Feeds native source snapshots into the existing preview reload coordinator.
+///
+/// Startup prepares the Cargo scaffold and first registry. A later source
+/// edit scans the watched library tree on a background worker and publishes
+/// the registry before the coordinator requests a reload. Cargo metadata is
+/// refreshed only for manifest events, never for each save of a source file.
+pub struct PreviewSourceReloadHost {
+    project: PreviewProject,
+    sdk_version: String,
+    host_cargo_template: String,
+    inputs: SourceInputs,
+}
+
+impl PreviewSourceReloadHost {
+    /// Binds the project and writes its initial scaffold and preview registry.
+    /// Does not start building project code or launch a preview process.
+    pub fn prepare(
+        project: PreviewProject,
+        sdk_version: impl Into<String>,
+        host_cargo_template: impl Into<String>,
+    ) -> Result<(Self, PreviewSourcePreparation), PreviewSourceScaffoldError> {
+        let sdk_version = sdk_version.into();
+        let host_cargo_template = host_cargo_template.into();
+        let inputs = project.source_inputs(&sdk_version)?;
+        let registry = inputs.registry()?;
+        let prepared = inputs.prepare(&host_cargo_template, &registry)?;
+        Ok((
+            Self {
+                project,
+                sdk_version,
+                host_cargo_template,
+                inputs,
+            },
+            prepared,
+        ))
+    }
+
+    /// Source and manifest locations for a coordinator or a native watcher.
+    /// Includes custom Cargo library directories in addition to `src`.
+    /// Rebuild the router if a manifest edit changes the watched locations.
+    pub fn change_router(&self) -> Result<PreviewChangeRouter, PreviewSourceScaffoldError> {
+        let mut router = self
+            .inputs
+            .manifest
+            .change_router()
+            .map_err(PreviewSourceScaffoldError::WatchScope)?;
+        for library in self.inputs.libraries.iter() {
+            let directory = library
+                .source
+                .parent()
+                .ok_or(PreviewSourceScaffoldError::InvalidMetadata)?;
+            router
+                .include_source_directory(directory)
+                .map_err(PreviewSourceScaffoldError::WatchScope)?;
+        }
+        Ok(router)
+    }
+}
+
+impl PreviewReloadHost for PreviewSourceReloadHost {
+    type Previews = PreviewRegistrySnapshot;
+    type Error = PreviewSourceScaffoldError;
+
+    async fn wait_for_analysis(&mut self) -> Result<(), Self::Error> {
+        // Static discovery has no independent language-server barrier.
+        Ok(())
+    }
+
+    async fn load_previews(&mut self, _source: &Path) -> Result<Self::Previews, Self::Error> {
+        let inputs = self.inputs.clone();
+        tokio::task::spawn_blocking(move || inputs.registry()).await?
+    }
+
+    async fn publish_previews(
+        &mut self,
+        _source: &Path,
+        previews: &Self::Previews,
+    ) -> Result<(), Self::Error> {
+        self.inputs
+            .manifest
+            .write_preview_registry(previews.source())?;
+        Ok(())
+    }
+
+    async fn refresh_manifest(&mut self, _manifest: &Path) -> Result<(), Self::Error> {
+        let project = self.project.clone();
+        let sdk_version = self.sdk_version.clone();
+        let (inputs, registry) = tokio::task::spawn_blocking(move || {
+            let inputs = project.source_inputs(sdk_version)?;
+            let registry = inputs.registry()?;
+            Ok::<_, PreviewSourceScaffoldError>((inputs, registry))
+        })
+        .await??;
+        inputs.prepare(&self.host_cargo_template, &registry)?;
+        self.inputs = inputs;
+        Ok(())
+    }
+}
+
+struct LibraryInput {
+    package: String,
+    library: String,
+    directory: PathBuf,
+    source: PathBuf,
+}
+
+#[derive(Clone)]
+struct SourceInputs {
+    libraries: Arc<[LibraryInput]>,
+    manifest: PreviewManifest,
+    registry_path: PathBuf,
+}
+
+impl SourceInputs {
+    fn registry(&self) -> Result<PreviewRegistrySnapshot, PreviewSourceScaffoldError> {
+        let mut previews = Vec::new();
+        for library in self.libraries.iter() {
+            previews.extend(discover_library_previews(
+                &library.package,
+                &library.library,
+                &library.directory,
+                &library.source,
+            )?);
+        }
+        Ok(PreviewRegistrySnapshot {
+            source: generate_preview_registry([], &previews)?,
+            count: previews.len(),
+        })
+    }
+
+    fn prepare(
+        &self,
+        host_cargo_template: &str,
+        registry: &PreviewRegistrySnapshot,
+    ) -> Result<PreviewSourcePreparation, PreviewSourceScaffoldError> {
+        let cargo = self.manifest.prepare_cargo_scaffold(host_cargo_template)?;
+        let registry_changed = self.manifest.write_preview_registry(registry.source())?;
+        Ok(PreviewSourcePreparation {
+            cargo,
+            registry_changed,
+            preview_count: registry.preview_count(),
+            registry_path: self.registry_path.clone(),
+        })
     }
 }
 
