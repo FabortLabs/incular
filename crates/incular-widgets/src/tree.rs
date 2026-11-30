@@ -1924,7 +1924,7 @@ pub struct WidgetTree {
     lifted_scene: Option<(
         DisplayList,
         DisplayList,
-        Option<std::collections::HashMap<incular_rendering::SurfacePartitionId, u64>>,
+        Option<retained::TransientPaintOrder>,
     )>,
     static_selections: FastHashMap<ElementId, StaticSelection>,
     selection_keep_alives: FastHashMap<ElementId, Vec<SelectionKeepAlive>>,

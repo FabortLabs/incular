@@ -549,3 +549,132 @@ fn moving_positioned_one_pixel_popup_updates_hits_without_leaving_a_stale_region
     pointer(&mut runtime, Offset::new(50., 50.));
     assert_eq!(hits.get(), 3);
 }
+
+#[test]
+fn inverting_two_live_global_keyed_portals_reorders_distinct_paint_markers() {
+    check_keyed_inversion(
+        incular_widgets::TransientPresentation::Overlay,
+        false,
+        [1, 3, 2, 4],
+        2,
+    );
+}
+
+#[test]
+fn native_auto_presentation_keeps_its_parent_popup_order() {
+    check_keyed_inversion(
+        incular_widgets::TransientPresentation::Auto,
+        false,
+        [1, 2, 3, 4],
+        3,
+    );
+}
+
+#[test]
+fn an_explicit_nested_overlay_host_keeps_a_separate_paint_scope() {
+    check_keyed_inversion(
+        incular_widgets::TransientPresentation::Overlay,
+        true,
+        [1, 2, 3, 4],
+        3,
+    );
+}
+
+fn check_keyed_inversion(
+    presentation: incular_widgets::TransientPresentation,
+    nested_host: bool,
+    after: [usize; 4],
+    after_hit: usize,
+) {
+    use incular_widgets::{GlobalKey, OverlayHost};
+
+    const MARKERS: [Color; 4] = [
+        Color::rgba(210, 30, 40, 255),
+        Color::rgba(30, 160, 50, 255),
+        Color::rgba(35, 55, 215, 255),
+        Color::rgba(158, 110, 35, 255),
+    ];
+    let controllers = std::array::from_fn::<_, 4, _>(|_| {
+        let controller = OverlayPortalController::new();
+        controller.show();
+        controller
+    });
+    let keys = [GlobalKey::new(), GlobalKey::new()];
+    let blank = || Widget::from(SizedBox::square(8.));
+    let hits = Rc::new(RefCell::new(Vec::new()));
+    let marker = |index: usize| {
+        let box_ = Widget::box_(Size::new(20., 20.), MARKERS[index]);
+        let key = Key::Value(900 + index as u64);
+        if index == 1 || index == 2 {
+            Widget::from(GestureDetector::new(box_).on_tap({
+                let hits = hits.clone();
+                move || hits.borrow_mut().push(index + 1)
+            }))
+            .with_key(key)
+        } else {
+            box_.with_key(key)
+        }
+    };
+    let portal = |index: usize, child: Widget, popup: Widget| {
+        Widget::from(
+            OverlayPortal::new(child)
+                .controller(controllers[index].clone())
+                .presentation(presentation)
+                .anchor_point(Offset::new([5., 32., 32., 80.][index], 25.))
+                .overlay_child(popup),
+        )
+    };
+    let scene = |swapped| {
+        let (outer, inner) = if swapped { (2, 1) } else { (1, 2) };
+        let inner_body = portal(inner, marker(1), marker(2)).with_key(keys[inner - 1]);
+        let inner_body = if nested_host {
+            OverlayHost::new(inner_body).into()
+        } else {
+            inner_body
+        };
+        let nested = portal(outer, blank(), inner_body).with_key(keys[outer - 1]);
+        Widget::from(Column::new([
+            portal(0, blank(), marker(0)),
+            nested,
+            portal(3, blank(), marker(3)),
+        ]))
+    };
+    let labels = |list: DisplayList| {
+        list.commands()
+            .iter()
+            .filter_map(|command| match command {
+                PaintCommand::Rect { color, .. } => {
+                    MARKERS.iter().position(|x| x == color).map(|i| i + 1)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let bounds = Size::new(200., 200.);
+    let mut runtime = Runtime::new(scene(false)).unwrap();
+    let overlap = |runtime: &Runtime| {
+        let rect = |i| {
+            let id = runtime.tree().element_with_key(&Key::Value(i)).unwrap();
+            runtime.tree().element_bounds(id).unwrap()
+        };
+        let overlap = rect(901).intersection(rect(902)).unwrap();
+        assert!(overlap.size.width > 0. && overlap.size.height > 0.);
+        overlap.origin + Offset::new(overlap.size.width / 2., overlap.size.height / 2.)
+    };
+    assert_eq!(labels(frame(&mut runtime, bounds)), [1, 2, 3, 4]);
+    let point = overlap(&runtime);
+    pointer(&mut runtime, point);
+    assert_eq!(*hits.borrow(), [3]);
+    let ids = keys.map(|key| runtime.tree().element_with_key(&key.into()).unwrap());
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), scene(true))
+        .unwrap();
+    assert_eq!(labels(frame(&mut runtime, bounds)), after);
+    let point = overlap(&runtime);
+    pointer(&mut runtime, point);
+    assert_eq!(*hits.borrow(), [3, after_hit]);
+    assert_eq!(
+        keys.map(|key| runtime.tree().element_with_key(&key.into()).unwrap()),
+        ids
+    );
+}

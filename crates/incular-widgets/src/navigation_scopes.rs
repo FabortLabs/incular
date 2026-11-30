@@ -163,7 +163,7 @@ struct OverlayInsets {
 }
 
 #[derive(Clone, Copy)]
-struct OverlayHosts {
+pub(crate) struct OverlayHosts {
     view: Option<crate::ViewId>,
     nearest: OverlayInsets,
     root: OverlayInsets,

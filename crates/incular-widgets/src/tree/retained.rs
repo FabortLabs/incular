@@ -20,6 +20,12 @@ pub(super) struct DetachedOverlayCompositor {
     pub(super) popup_layers: HashMap<ElementId, (ElementId, incular_rendering::LayerId)>,
 }
 
+#[derive(Default, PartialEq, Eq)]
+pub(super) struct TransientPaintOrder {
+    pub(super) sequence: HashMap<incular_rendering::SurfacePartitionId, u64>,
+    pub(super) hoisted: HashSet<incular_rendering::SurfacePartitionId>,
+}
+
 pub(super) struct DetachedOverlayRoot {
     pub(super) stack: ElementId,
     pub(super) popup: ElementId,
@@ -889,9 +895,7 @@ impl WidgetTree {
         detached
     }
 
-    pub(super) fn sync_transient_surface_partitions(
-        &mut self,
-    ) -> Option<HashMap<incular_rendering::SurfacePartitionId, u64>> {
+    pub(super) fn sync_transient_surface_partitions(&mut self) -> Option<TransientPaintOrder> {
         let entries = self.transient_surface_entries();
         self.compositor.clear_surface_partitions();
         let mut order = None;
@@ -900,10 +904,120 @@ impl WidgetTree {
             self.compositor
                 .set_surface_partition(layer, Some(partition));
             if let Some(show_order) = show_order {
-                order.get_or_insert_with(HashMap::new).insert(partition, show_order);
+                let order = order.get_or_insert_with(TransientPaintOrder::default);
+                order.sequence.insert(partition, show_order);
+                if snapshot
+                    .parent
+                    .is_some_and(|parent| self.shares_overlay_paint_scope(snapshot.id, parent))
+                {
+                    order.hoisted.insert(partition);
+                }
             }
         }
         order
+    }
+
+    fn ordered_in_view_portal(&self, id: ElementId) -> Option<&TransientPortalMarker> {
+        self.elements
+            .get(id.0)?
+            .environment_override
+            .as_ref()?
+            .value
+            .downcast_ref::<TransientPortalMarker>()
+            .filter(|marker| {
+                marker.presentation == crate::TransientPresentation::Overlay
+                    && marker.show
+                    && marker.show_order.is_some()
+            })
+    }
+
+    /// During the ordinary tree walk, skip a popup only when it was
+    /// lifted to the same stacking scope as its parent. The separate
+    /// overlay hit pass visits it in that scope's paint order.
+    pub(super) fn independent_overlay_popup_child(
+        &self,
+        stack: RenderObjectId,
+    ) -> Option<RenderObjectId> {
+        let stack = self.elements.get(self.element_for_render(stack)?.0)?;
+        let scope = stack.parent?;
+        let marker = self.ordered_in_view_portal(scope)?;
+        if marker.root_overlay {
+            return None;
+        }
+        let mut ancestor = self.elements.get(scope.0)?.parent;
+        while let Some(id) = ancestor {
+            let entry = self.elements.get(id.0)?;
+            if entry
+                .environment_override
+                .as_ref()
+                .and_then(|scope| scope.value.downcast_ref::<TransientPortalMarker>())
+                .is_some_and(|marker| marker.show)
+            {
+                let to_surface = |element: ElementId| {
+                    TransientSurfaceId::from_parts(element.0.index(), element.0.generation())
+                };
+                if !self.shares_overlay_paint_scope(to_surface(scope), to_surface(id)) {
+                    return None;
+                }
+                return self.render_id(*stack.children.get(marker.popup_child_index)?);
+            }
+            ancestor = entry.parent;
+        }
+        None
+    }
+
+    fn overlay_paint_scope(
+        &self,
+        id: ElementId,
+        root: bool,
+    ) -> (Option<ElementId>, Option<ElementId>) {
+        let mut owner = None;
+        let mut parent = self.elements.get(id.0).and_then(|element| element.parent);
+        while let Some(id) = parent {
+            let Some(ancestor) = self.elements.get(id.0) else {
+                break;
+            };
+            if ancestor
+                .widget
+                .environment_value::<crate::ViewData>()
+                .is_some()
+                || ancestor
+                    .widget
+                    .environment_value::<crate::environment::LookupBoundaryScope>()
+                    .is_some()
+            {
+                return (Some(id), owner);
+            }
+            if (owner.is_none() || root)
+                && ancestor
+                    .widget
+                    .environment_value::<crate::navigation_scopes::OverlayHosts>()
+                    .is_some()
+            {
+                owner = Some(id);
+            }
+            parent = ancestor.parent;
+        }
+        (None, owner)
+    }
+
+    fn shares_overlay_paint_scope(
+        &self,
+        child: TransientSurfaceId,
+        parent: TransientSurfaceId,
+    ) -> bool {
+        let element = |surface: TransientSurfaceId| {
+            ElementId(ArenaId::from_parts(surface.index(), surface.generation()))
+        };
+        let (child, parent) = (element(child), element(parent));
+        let Some(a) = self.ordered_in_view_portal(child) else {
+            return false;
+        };
+        let Some(b) = self.ordered_in_view_portal(parent) else {
+            return false;
+        };
+        self.overlay_paint_scope(child, a.root_overlay)
+            == self.overlay_paint_scope(parent, b.root_overlay)
     }
 
     fn transient_surface_entries(
@@ -1077,10 +1191,24 @@ impl WidgetTree {
         {
             return entries;
         }
+        let mut parents = None;
         let mut groups = HashMap::<_, Vec<usize>>::new();
         for (index, entry) in entries.iter().enumerate() {
             if entry.1.show_order.is_some() {
-                groups.entry(entry.2).or_default().push(index);
+                let (mut child, mut parent) = (entry.0, entry.2);
+                while let Some(owner) =
+                    parent.filter(|&parent| self.shares_overlay_paint_scope(child, parent))
+                {
+                    child = owner;
+                    let links = parents.get_or_insert_with(|| {
+                        entries
+                            .iter()
+                            .map(|entry| (entry.0, entry.2))
+                            .collect::<HashMap<_, _>>()
+                    });
+                    parent = links.get(&owner).copied().flatten();
+                }
+                groups.entry(parent).or_default().push(index);
             }
         }
         for slots in groups.into_values().filter(|slots| slots.len() > 1) {

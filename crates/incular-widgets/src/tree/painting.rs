@@ -729,7 +729,9 @@ impl WidgetTree {
             lifted.clone()
         } else {
             let lifted = match show_order.as_ref() {
-                Some(order) => scene.clone().lift_surface_partitions_with_order(order),
+                Some(order) => scene
+                    .clone()
+                    .lift_surface_partitions_with_hoisted_order(&order.sequence, &order.hoisted),
                 None => scene.clone().lift_surface_partitions(),
             };
             self.lifted_scene = Some((scene, lifted.clone(), show_order));
@@ -2533,6 +2535,12 @@ impl WidgetTree {
             || self.viewport_ignores_child_pointers(id, node.object.kind())
         {
             return std::borrow::Cow::Borrowed(&[]);
+        }
+        if matches!(node.object.kind(), RenderKind::Stack { .. })
+            && let Some(popup) = self.independent_overlay_popup_child(id)
+        {
+            return visible_paint_children(node).iter()
+                .copied().filter(|&child| child != popup).collect::<Vec<_>>().into();
         }
         if let Some(slots) = self.viewport_paint_slots(id, node) {
             slots

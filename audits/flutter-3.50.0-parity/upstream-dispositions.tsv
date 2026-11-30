@@ -6119,3 +6119,4 @@ packages/flutter/test/widgets/overlay_portal_test.dart	500	Safe to hide overlay 
 packages/flutter/test/widgets/overlay_portal_test.dart	536	Overlay child remains accessible via tree walk when there is no relayout boundary between OverlayPortal and Overlay	paired-match	upstream-overlay-reactivation.md
 packages/flutter/test/widgets/overlay_portal_test.dart	1793	Root location uses view boundary	paired-match	upstream-overlay-view-boundaries.md
 packages/flutter/test/widgets/overlay_portal_test.dart	3149	OverlayPortal overlay child clipping	paired-match	upstream-overlay-semantic-clips.md
+packages/flutter/test/widgets/overlay_portal_test.dart	2345	Paint order	paired-match	upstream-overlay-keyed-paint-order.md
