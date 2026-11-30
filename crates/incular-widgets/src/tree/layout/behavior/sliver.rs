@@ -304,7 +304,50 @@ impl WidgetTree {
                     )?;
                 }
                 let mut last_published: Option<PublishedViewportAttempt> = None;
+                let structural_probe = std::cell::Cell::new(false);
+                let stabilize_range = |tree: &mut Self,
+                                       last_published: &mut Option<PublishedViewportAttempt>,
+                                       (size, viewport): (Size, f32),
+                                       candidate: crate::scrolling::SliverViewportLayout| {
+                    let offset = config.controller.offset();
+                    let estimated_end = (candidate.geometry.scroll_extent - viewport).max(0.);
+                    if !config.shrink_wrap
+                        && !uses_page_geometry
+                        && config.physics.is_range_maintaining()
+                        && offset <= config.controller.max_offset()
+                        && offset > estimated_end
+                    {
+                        // Reconciliation can invalidate a rebuilt lazy
+                        // delegate's retained estimates. Sample the reachable
+                        // end before a provisional clamp loses the old
+                        // pixels, then lay out again at the measured range.
+                        let probe = perform_layout(estimated_end, viewport)?;
+                        let (_, mapping) = tree.measure_sliver_children(id, config, &probe, true)?;
+                        structural_probe.set(structural_probe.get() || mapping);
+                        tree.publish_sliver_attempt(
+                            viewport_element,
+                            config,
+                            last_published,
+                            (size, viewport),
+                            None,
+                            perform_layout(estimated_end, viewport)?,
+                        );
+                        perform_layout(config.controller.offset(), viewport)
+                    } else {
+                        Ok(candidate)
+                    }
+                };
                 let initial_layout = perform_layout(config.controller.offset(), viewport_extent)?;
+                let initial_layout = if handoff.is_none() {
+                    stabilize_range(
+                        self,
+                        &mut last_published,
+                        (size, viewport_extent),
+                        initial_layout,
+                    )?
+                } else {
+                    initial_layout
+                };
                 // Content extent the current size/viewport were computed
                 // from. Fixed-size viewports never consult it; shrink-wrap
                 // viewports keep it in sync below as measurement converges.
@@ -353,13 +396,20 @@ impl WidgetTree {
                 // guesses. Seeds the structural flag: keyed moves keep
                 // pixels for the whole call, refinements still correct.
                 let mut structural = self.reconcile_sliver_children(id, config, &sliver_layout)?;
+                let candidate = stabilize_range(
+                    self,
+                    &mut last_published,
+                    (size, viewport_extent),
+                    perform_layout(config.controller.offset(), viewport_extent)?,
+                )?;
+                structural |= structural_probe.get();
                 sliver_layout = self.publish_sliver_attempt(
                     viewport_element,
                     config,
                     &mut last_published,
                     (size, viewport_extent),
                     None,
-                    perform_layout(config.controller.offset(), viewport_extent)?,
+                    candidate,
                 );
 
                 const ORDINARY_SWEEPS: usize = 3;
@@ -400,13 +450,20 @@ impl WidgetTree {
                         converged = true;
                         break;
                     }
+                    let candidate = stabilize_range(
+                        self,
+                        &mut last_published,
+                        (size, viewport_extent),
+                        perform_layout(offset_before, viewport_extent)?,
+                    )?;
+                    structural |= structural_probe.get();
                     let mut next_layout = self.publish_sliver_attempt(
                         viewport_element,
                         config,
                         &mut last_published,
                         (size, viewport_extent),
                         None,
-                        perform_layout(offset_before, viewport_extent)?,
+                        candidate,
                     );
                     // Publishing the measured extents may clamp the offset.
                     // Recompute the layout after updating extents before

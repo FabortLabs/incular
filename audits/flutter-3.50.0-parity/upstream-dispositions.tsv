@@ -7330,3 +7330,8 @@ packages/flutter/test/widgets/scroll_physics_test.dart	439	ScrollPhysics updates
 packages/flutter/test/widgets/scroll_physics_test.dart	479	BouncingScrollPhysics updates position when decelerationRate changes	paired-mismatch	upstream-scroll-physics.md#position-reconfiguration
 packages/flutter/test/widgets/scroll_physics_test.dart	538	ScrollPhysics.shouldUpdate handles parent change to physics with covariant parameter without TypeError	reference-ran-incular-open	upstream-scroll-physics.md#position-reconfiguration
 packages/flutter/test/widgets/scroll_physics_test.dart	570	ScrollPhysics.shouldUpdate returns false immediately for identical instances	paired-match	upstream-scroll-physics.md#position-reconfiguration
+packages/flutter/test/widgets/range_maintaining_scroll_physics_test.dart	59	shrink listview	paired-match	upstream-range-maintaining-scroll.md#shrinking-lists-with-live-or-idle-input
+packages/flutter/test/widgets/range_maintaining_scroll_physics_test.dart	106	shrink listview while dragging	paired-match	upstream-range-maintaining-scroll.md#shrinking-lists-with-live-or-idle-input
+packages/flutter/test/widgets/range_maintaining_scroll_physics_test.dart	169	shrink listview while ballistic	paired-match	upstream-range-maintaining-scroll.md#shrinking-lists-with-live-or-idle-input
+packages/flutter/test/widgets/range_maintaining_scroll_physics_test.dart	238	expanding page views	paired-match	upstream-range-maintaining-scroll.md#viewport-size-changes
+packages/flutter/test/widgets/range_maintaining_scroll_physics_test.dart	251	changing the size of the viewport when overscrolled	paired-match	upstream-range-maintaining-scroll.md#viewport-size-changes

@@ -1383,8 +1383,6 @@ impl ScrollController {
             }
             None
         } else {
-            let extents_changed = (max - old_max_offset).abs() > f32::EPSILON
-                || (min - old_min_offset).abs() > f32::EPSILON;
             let resize_fraction = page_fraction
                 .filter(|_| old_viewport > 0. && (old_viewport - viewport).abs() > f32::EPSILON);
             let next = if let Some(fraction) = resize_fraction {
@@ -1398,7 +1396,6 @@ impl ScrollController {
                 );
                 crate::pixels_for_page(page, viewport, fraction).clamp(min, max)
             } else if update.physics.is_range_maintaining()
-                && extents_changed
                 && (old_offset < old_min_offset || old_offset > old_max_offset)
             {
                 // Flutter `RangeMaintainingScrollPhysics
@@ -1408,7 +1405,9 @@ impl ScrollController {
                 // in-range position keeps its pixels and is clamped to the new
                 // extents (`enforceBoundary`) below; it does not follow the
                 // trailing edge.
-                if old_offset > old_max_offset && max < old_max_offset {
+                if old_offset < old_min_offset && min > old_min_offset {
+                    min - (old_min_offset - old_offset)
+                } else if old_offset > old_max_offset && max < old_max_offset {
                     max + (old_offset - old_max_offset)
                 } else {
                     old_offset

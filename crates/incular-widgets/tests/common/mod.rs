@@ -77,6 +77,7 @@ pub(super) fn rect_origins(list: &DisplayList) -> Vec<Offset> {
                 origins.push(rect.origin + *transforms.last().unwrap());
             }
             PaintCommand::GlyphRun { .. }
+            | PaintCommand::ClearGlyphRun { .. }
             | PaintCommand::PushSurfacePartition { .. }
             | PaintCommand::PopSurfacePartition
             | PaintCommand::Image { .. }
@@ -116,7 +117,7 @@ pub(super) fn glyph_origins(list: &DisplayList) -> Vec<Offset> {
             PaintCommand::PopTransform => {
                 transforms.pop();
             }
-            PaintCommand::GlyphRun { run, .. } => {
+            PaintCommand::GlyphRun { run, .. } | PaintCommand::ClearGlyphRun { run, .. } => {
                 origins.push(run.origin + *transforms.last().unwrap());
             }
             PaintCommand::Rect { .. }
