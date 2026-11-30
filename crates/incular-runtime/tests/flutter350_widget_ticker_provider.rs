@@ -247,3 +247,65 @@ fn unmounting_a_subtree_that_owns_running_tickers_drops_its_scheduler_callbacks(
         assert_eq!(transient_callback_count(), 0);
     }
 }
+
+/// navigator_test.dart:3290
+#[test]
+fn wrapping_ticker_mode_mutes_a_real_route_then_delivers_one_tick_per_frame() {
+    use incular_widgets::Stack;
+
+    let bounds = Constraints::tight(SIZE);
+    let now = Instant::now();
+    let controller = AnimationController::new(Duration::from_secs(20)).with_vsync();
+    let navigator = Navigator::new();
+    navigator.push_page(Page::new(
+        "root",
+        ticking(&controller).with_key("retained route ticker"),
+    ));
+    let mut runtime = Runtime::new(Stack::new(Vec::<Widget>::new()).into()).unwrap();
+    let outlet = Rc::new(RefCell::new(RouteOutlet::new(
+        &navigator,
+        &runtime.spawner().scope(),
+    )));
+    let root = runtime.tree().root().unwrap();
+    let scene = |enabled, outlet: &Rc<RefCell<RouteOutlet>>| {
+        Widget::from(Stack::new([TickerMode::new(
+            enabled,
+            outlet.borrow().widget(),
+        )]))
+    };
+    runtime
+        .register_builder(root, {
+            let outlet = outlet.clone();
+            move || scene(false, &outlet)
+        })
+        .unwrap();
+    runtime.run_frame_at(bounds, now).unwrap();
+    RouteOutlet::attach(&outlet, &mut runtime).unwrap();
+    let draw = |runtime: &mut Runtime, elapsed| {
+        RouteOutlet::present_frame_at(&outlet, runtime, bounds, now + elapsed).unwrap();
+    };
+    draw(&mut runtime, Duration::from_millis(1));
+    let key = "retained route ticker".into();
+    let retained = runtime.tree().element_with_key(&key).unwrap();
+    let _run = controller.repeat(now + Duration::from_millis(1), false);
+    let ticks = Rc::new(Cell::new(0));
+    controller.add_listener({
+        let ticks = ticks.clone();
+        move |_| ticks.set(ticks.get() + 1)
+    });
+
+    assert_eq!(ticks.get(), 0);
+    for seconds in 1..=4 {
+        draw(&mut runtime, Duration::from_secs(seconds));
+        assert_eq!(ticks.get(), 0);
+    }
+    runtime.schedule_update(root, scene(true, &outlet)).unwrap();
+    draw(&mut runtime, Duration::from_millis(4001));
+    assert_eq!(ticks.get(), 0, "enabling only schedules the next tick");
+    assert_eq!(runtime.tree().element_with_key(&key), Some(retained));
+    for seconds in 5..=8 {
+        draw(&mut runtime, Duration::from_secs(seconds));
+        assert_eq!(ticks.get(), seconds - 4);
+    }
+    controller.dispose();
+}

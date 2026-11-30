@@ -4126,7 +4126,8 @@ impl WidgetTree {
             }
             // A self-ticking controller follows the `TickerMode` around the
             // node that ticks it, as Flutter's widget ticker providers do.
-            if controller.has_vsync() {
+            let scheduler_owned = controller.has_vsync();
+            if scheduler_owned {
                 controller.set_ticker_muted(muted);
                 controller.set_ticker_force_frames(self.animation_forces_frames(element));
             }
@@ -4145,7 +4146,7 @@ impl WidgetTree {
             {
                 controller.forward(now);
             }
-            if controller.tick(now) {
+            if !scheduler_owned && controller.tick(now) {
                 changed = true;
                 revision.set(revision.get().checked_add(1).expect("revision exhausted"));
                 self.diagnostics.animation_ticks += 1;
@@ -4528,9 +4529,12 @@ impl WidgetTree {
                     ref revision,
                     ..
                 } => {
-                    // After the build: a `TickerMode` change mutes or unmutes a
-                    // self-ticking controller before the next frame ticks it.
-                    if controller.has_vsync() {
+                    // After build, propagate TickerMode without ticking a
+                    // scheduler-owned controller. Unmuting schedules its
+                    // next transient callback, not an extra value callback
+                    // on the frame that performed the unmute.
+                    let scheduler_owned = controller.has_vsync();
+                    if scheduler_owned {
                         controller.set_ticker_muted(!ticking!());
                         controller.set_ticker_force_frames(self.animation_forces_frames(element));
                     }
@@ -4548,7 +4552,7 @@ impl WidgetTree {
                             controller.forward(now);
                         }
                     }
-                    if controller.is_active() && ticking!() && controller.tick(now) {
+                    if !scheduler_owned && controller.is_active() && ticking!() && controller.tick(now) {
                         changed = true;
                         revision.set(revision.get().checked_add(1).expect("revision exhausted"));
                         self.diagnostics.animation_ticks += 1;
