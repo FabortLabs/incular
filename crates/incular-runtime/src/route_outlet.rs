@@ -1321,6 +1321,7 @@ impl RouteOutlet {
         if let Some(scope) = self.navigator.route_restoration_context(route) {
             content = UnmanagedRestorationScope::with_optional_scope(scope, content).into();
         }
+        content = route.observe_presented_widget(content);
         let back = self.route_back_scope(route.id);
         let content = incular_widgets::internal::shared_environment_scope(back, content);
         // A retiring page is still the same mounted subtree for the rest

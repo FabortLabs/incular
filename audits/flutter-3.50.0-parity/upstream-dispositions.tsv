@@ -6671,3 +6671,7 @@ packages/flutter/test/widgets/navigator_restoration_test.dart	938	Restoring page
 packages/flutter/test/widgets/navigator_restoration_test.dart	980	Unrestorable pages	paired-match	upstream-navigator-restoration.md
 packages/flutter/test/widgets/navigator_restoration_test.dart	1036	removed page is not restored	paired-match	upstream-navigator-restoration.md
 packages/flutter/test/widgets/navigator_restoration_test.dart	1076	Helpful assert thrown all routes in onGenerateInitialRoutes are not restorable	paired-match	upstream-navigator-restoration.md
+packages/flutter/test/widgets/routes_test.dart	137	Route management - push, replace, pop sequence	paired-match	upstream-route-lifecycle.md
+packages/flutter/test/widgets/routes_test.dart	227	Route management - push, remove, pop	paired-match	upstream-route-lifecycle.md
+packages/flutter/test/widgets/routes_test.dart	325	Route management - push, replace, popUntil	paired-match	upstream-route-lifecycle.md
+packages/flutter/test/widgets/routes_test.dart	377	Route localHistory - popUntil	paired-match	upstream-route-lifecycle.md

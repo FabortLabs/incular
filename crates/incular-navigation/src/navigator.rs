@@ -43,6 +43,7 @@ use crate::pop_error::{RouteResultType, diagnose_type_mismatch};
 use crate::presentation::PagePopPolicy;
 use crate::route_observer::{ModalAspect, ModalAspectValues, ModalAspects};
 use crate::route_data::{PageRestorationGroup, RebuiltRestorableRoute};
+use crate::{RouteLifecycle, route_lifecycle::RouteLifecycleBinding};
 use crate::transition_delegate::{PageTransition, PageTransitionDecisions, TransitionDelegate};
 
 mod observations;
@@ -210,6 +211,8 @@ struct CommitEffects {
     reported_pop_scope: Option<Rc<incular_widgets::NavigationBackButtonDispatcher>>,
     reported_page_pop: Option<PagePopPolicy>,
     events: Vec<NavigationEvent>,
+    initial_adds: bool,
+    restored_adds: Vec<Route>,
 }
 
 fn report_page_pop_failure(
@@ -236,6 +239,7 @@ struct RouteRetirement {
     lifetime: RouteLifetime,
     result: Option<Box<dyn Any>>,
     pop_local_history: bool,
+    notify_pop: bool,
 }
 
 impl From<RouteLifetime> for RouteRetirement {
@@ -244,6 +248,7 @@ impl From<RouteLifetime> for RouteRetirement {
             lifetime,
             result: None,
             pop_local_history: false,
+            notify_pop: false,
         }
     }
 }
@@ -266,6 +271,7 @@ struct RouteLifetimeState {
     callbacks: Vec<std::rc::Weak<dyn Fn()>>,
     result: Option<Box<dyn RouteCompletion>>,
     local_history: Vec<LocalHistoryEntry>,
+    route_lifecycle: Option<RouteLifecycleBinding>,
 }
 
 trait RouteCompletion {
@@ -356,8 +362,20 @@ impl RouteLifetime {
                 callbacks: Vec::new(),
                 result: None,
                 local_history: Vec::new(),
+                route_lifecycle: None,
             })),
         }
+    }
+
+    fn with_lifecycle(self, route: &Route) -> Self {
+        if let Some(lifecycle) = &route.lifecycle {
+            self.state.borrow_mut().route_lifecycle = Some(lifecycle.clone());
+        }
+        self
+    }
+
+    fn route_lifecycle(&self) -> Option<RouteLifecycleBinding> {
+        self.state.borrow().route_lifecycle.clone()
     }
 
     fn with_pending_result<T: 'static>(
@@ -875,6 +893,11 @@ impl Drop for NavigatorState {
         for entry in &self.routes {
             deliver_isolated(&mut pending, || entry.lifetime.end());
         }
+        for entry in self.routes.iter().rev() {
+            if let Some(lifecycle) = &entry.route.lifecycle {
+                deliver_isolated(&mut pending, || lifecycle.retire());
+            }
+        }
         resume_isolated(pending);
     }
 }
@@ -1181,12 +1204,40 @@ impl Navigator {
         self.publish_restoration(&mut pending);
         self.publish_restoration_ids(&mut pending);
         self.publish_modal_changes(&mut pending);
+        for route in &effects.restored_adds {
+            if let Some(lifecycle) = &route.lifecycle {
+                deliver_isolated(&mut pending, || lifecycle.notify(RouteLifecycle::Installed));
+                deliver_isolated(&mut pending, || lifecycle.notify(RouteLifecycle::Added));
+            }
+        }
+        for event in &effects.events {
+            let (route, action) = match event {
+                NavigationEvent::Pushed { route, .. } =>
+                    (route, if effects.initial_adds { RouteLifecycle::Added } else { RouteLifecycle::Pushed }),
+                NavigationEvent::Replaced { route, previous } => (route, RouteLifecycle::Replaced(previous)),
+                _ => continue,
+            };
+            if let Some(lifecycle) = &route.lifecycle {
+                deliver_isolated(&mut pending, || lifecycle.notify(RouteLifecycle::Installed));
+                deliver_isolated(&mut pending, || lifecycle.notify(action));
+            }
+        }
         for (scope_key, cleanup) in effects.cleanups {
             deliver_isolated(&mut pending, move || cleanup(&scope_key));
         }
         let mut reported_scope = effects.reported_pop_scope;
         let mut reported_page = effects.reported_page_pop;
+        let mut retired_lifecycles = Vec::new();
         for retired in effects.lifetimes {
+            if let Some(lifecycle) = retired.lifetime.route_lifecycle() {
+                if retired.notify_pop {
+                    deliver_isolated(&mut pending, || lifecycle.notify(RouteLifecycle::Popped {
+                        result: retired.result.as_deref(),
+                        handled_locally: false,
+                    }));
+                }
+                retired_lifecycles.push(lifecycle);
+            }
             // The ended mark is visible before both result observers and
             // other application callbacks. The waiter still receives its
             // original owned value even if an observer panics.
@@ -1210,6 +1261,9 @@ impl Navigator {
             self.notify(event, &mut pending);
         }
         announcements.dispatch_neighbors(&mut pending);
+        for lifecycle in retired_lifecycles {
+            deliver_isolated(&mut pending, || lifecycle.retire());
+        }
         resume_isolated(pending);
     }
 
@@ -1384,7 +1438,7 @@ impl Navigator {
         &self,
         routes: impl IntoIterator<Item = (Route, Option<PageKey>, Option<RestorableRoute>)>,
     ) -> Option<Vec<RouteId>> {
-        let mut effects = CommitEffects::default();
+        let mut effects = CommitEffects { initial_adds: true, ..Default::default() };
         let mut ids = Vec::new();
         {
             let mut state = self.state.borrow_mut();
@@ -1400,12 +1454,13 @@ impl Navigator {
                     route: route.clone(),
                     previous: previous.replace(route.clone()),
                 });
+                let lifetime = RouteLifetime::new().with_lifecycle(&route);
                 state.routes.push(RouteEntry {
                     route,
                     restorable,
                     key,
                     page_based: false,
-                    lifetime: RouteLifetime::new(),
+                    lifetime,
                 });
             }
             effects.events.extend(Self::active_transition(
@@ -1509,6 +1564,7 @@ impl Navigator {
             route.assign_identity(next_route_id(&mut state));
             route.restoration_id = restorable.as_ref().map(|_| RouteRestorationId::default());
             let id = route.id;
+            let lifetime = lifetime.with_lifecycle(&route);
             state.routes.push(RouteEntry {
                 route: route.clone(),
                 restorable,
@@ -1615,27 +1671,30 @@ impl Navigator {
         debug_assert!(!routes.is_empty());
         // Retired entries drop after the borrow ends: route children may
         // own application values whose destructors reenter the navigator.
-        let (previous, current, retired) = {
+        let (previous, current, retired, restored_adds) = {
             let mut state = self.state.borrow_mut();
             let previous = state.routes.last().map(|entry| entry.route.clone());
             let mut next = Vec::with_capacity(routes.len());
+            let mut restored_adds = Vec::new();
             for (mut route, recipe) in routes {
                 route.assign_identity(next_route_id(&mut state));
                 route.restoration_id = Some(RouteRestorationId::default());
+                let lifetime = RouteLifetime::new().with_lifecycle(&route);
+                if route.lifecycle.is_some() { restored_adds.push(route.clone()); }
                 next.push(RouteEntry {
                     route,
                     restorable: Some(recipe),
                     key: None,
                     page_based: false,
-                    lifetime: RouteLifetime::new(),
+                    lifetime,
                 });
             }
             let retired = std::mem::replace(&mut state.routes, next);
             state.revision = state.revision.checked_add(1).expect("revision exhausted");
             let current = state.routes.last().map(|entry| entry.route.clone());
-            (previous, current, retired)
+            (previous, current, retired, restored_adds)
         };
-        let mut effects = CommitEffects::default();
+        let mut effects = CommitEffects { restored_adds, ..Default::default() };
         effects.lifetimes.extend(
             retired
                 .iter()
@@ -1675,6 +1734,7 @@ impl Navigator {
                         page_pop_policy: Default::default(),
                         restoration_id: None,
                         page_restoration_key: None,
+                        lifecycle: None,
                     },
                     restorable: None,
                     key: None,
@@ -1885,7 +1945,7 @@ impl Navigator {
         leading: Vec<RebuiltRestorableRoute>,
         mut groups: HashMap<RouteScopeKey, Vec<RebuiltRestorableRoute>>,
     ) -> usize {
-        let (previous, current, retired, restored) = {
+        let (previous, current, retired, restored, restored_adds) = {
             let mut state = self.state.borrow_mut();
             // The caller has a real checkpoint. Its attached-route list is
             // authoritative even when each listed page has zero attachments.
@@ -1893,12 +1953,15 @@ impl Navigator {
             let before = std::mem::take(&mut state.routes);
             let mut next = Vec::with_capacity(before.len() + leading.len());
             let mut retired = Vec::new();
-            let append = |state: &mut NavigatorState, routes: Vec<RebuiltRestorableRoute>, next: &mut Vec<RouteEntry>| {
+            let mut restored_adds = Vec::new();
+            let mut append = |state: &mut NavigatorState, routes: Vec<RebuiltRestorableRoute>, next: &mut Vec<RouteEntry>| {
                 let count = routes.len();
                 next.extend(routes.into_iter().map(|(mut route, recipe, key)| {
                     route.assign_identity(next_route_id(state));
                     route.restoration_id = Some(RouteRestorationId::default());
-                    RouteEntry { route, restorable: Some(recipe), key, page_based: false, lifetime: RouteLifetime::new() }
+                    let lifetime = RouteLifetime::new().with_lifecycle(&route);
+                    if route.lifecycle.is_some() { restored_adds.push(route.clone()); }
+                    RouteEntry { route, restorable: Some(recipe), key, page_based: false, lifetime }
                 }));
                 count
             };
@@ -1917,9 +1980,9 @@ impl Navigator {
             state.routes = next;
             state.revision = state.revision.checked_add(1).expect("revision exhausted");
             let current = state.routes.last().map(|entry| entry.route.clone());
-            (previous, current, retired, restored)
+            (previous, current, retired, restored, restored_adds)
         };
-        let mut effects = CommitEffects::default();
+        let mut effects = CommitEffects { restored_adds, ..Default::default() };
         effects.lifetimes.extend(retired.iter().map(|entry| RouteRetirement::from(entry.lifetime.clone())));
         drop(retired);
         effects.events.extend(Self::active_transition(previous, current));
@@ -2165,6 +2228,7 @@ impl Navigator {
                             page_pop_policy: page.pop_policy,
                             restoration_id,
                             page_restoration_key: page.restoration_id,
+                            lifecycle: None,
                         },
                         restorable: None,
                         key: page.key,
@@ -2286,6 +2350,7 @@ impl Navigator {
                 lifetime: entry.lifetime.clone(),
                 result: None,
                 pop_local_history,
+                notify_pop: false,
             });
         }
         if let Some(decisions) = decisions {
@@ -2539,6 +2604,12 @@ impl Navigator {
                 drop(state);
                 let mut pending = None;
                 self.publish_modal_changes(&mut pending);
+                if let Some(lifecycle) = &candidate.lifecycle {
+                    deliver_isolated(&mut pending, || lifecycle.notify(RouteLifecycle::Popped {
+                        result: result.as_deref(),
+                        handled_locally: true,
+                    }));
+                }
                 deliver_isolated(&mut pending, move || local.notify_removed());
                 resume_isolated(pending);
                 return Ok(PopResult::HandledLocally);
@@ -2568,6 +2639,7 @@ impl Navigator {
             lifetime,
             result: result.take(),
             pop_local_history: false,
+            notify_pop: true,
         });
         effects.events.push(NavigationEvent::Popped {
             route: route.clone(),
@@ -2622,6 +2694,25 @@ impl Navigator {
     pub fn replace_route(&self, old: RouteId, route: Route) -> Option<Route> {
         self.replace_at(route, |state| route_index(state, old), true, (None, None))
             .map(|(previous, _)| previous)
+    }
+
+    /// Replaces a live route in place and exposes the incoming route's
+    /// independently typed result, without an entrance animation.
+    pub fn replace_route_with_pending_result<T: 'static>(
+        &self,
+        old: RouteId,
+        route: Route,
+    ) -> Option<PendingRoute<T>> {
+        let (lifetime, result) = RouteLifetime::with_pending_result(None);
+        let (_, id) = self.replace_at_with_results(
+            route,
+            |state| route_index(state, old),
+            true,
+            (None, None),
+            lifetime,
+            &mut None,
+        )?;
+        Some(PendingRoute { id, result })
     }
 
     /// Replaces the route immediately below the live anchor, leaving the
@@ -2721,6 +2812,7 @@ impl Navigator {
             let cleanup = scope_cleanup(&state, &state.routes[index]);
             route.assign_identity(next_route_id(&mut state));
             route.restoration_id = restorable.as_ref().map(|_| RouteRestorationId::default());
+            let lifetime = lifetime.with_lifecycle(&route);
             let previous = std::mem::replace(
                 &mut state.routes[index],
                 RouteEntry {
@@ -2760,6 +2852,7 @@ impl Navigator {
             lifetime: previous_lifetime,
             result: outgoing.take(),
             pop_local_history: false,
+            notify_pop: false,
         });
         let new = route.id;
         effects.events.push(NavigationEvent::Replaced {
@@ -2859,6 +2952,7 @@ impl Navigator {
             lifetime,
             result: result.take(),
             pop_local_history: false,
+            notify_pop: false,
         });
         effects.events.push(NavigationEvent::Removed {
             route: route.clone(),
@@ -3050,6 +3144,7 @@ impl Navigator {
                     state.bulk_visual_retirements.extend(removed.iter().map(|(entry, _)| (entry.route.id, id)));
                 }
             }
+            let lifetime = lifetime.with_lifecycle(&route);
             state.routes.push(RouteEntry {
                 route: route.clone(),
                 restorable,

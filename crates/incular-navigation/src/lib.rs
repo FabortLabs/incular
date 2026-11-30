@@ -13,6 +13,7 @@ mod presentation;
 mod registry;
 mod restoration_binding;
 mod route_data;
+mod route_lifecycle;
 mod route_observer;
 mod route_result;
 mod route_restoration_id;
@@ -64,4 +65,5 @@ pub use transition_delegate::{
 };
 
 pub use route_restoration_id::RouteRestorationId;
+pub use route_lifecycle::RouteLifecycle;
 pub use route_result::RouteResult;

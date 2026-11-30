@@ -17,7 +17,7 @@ use incular_widgets::{
 use typed_builder::TypedBuilder;
 
 use super::{PageKey, RouteBarrierBuilder, RouteId, RouteRestorationId, RouteScopeKey, RouteSettings};
-use crate::{pop_error::RouteResultType, route_secondary::RouteSecondary};
+use crate::{RouteLifecycle, pop_error::RouteResultType, route_lifecycle::RouteLifecycleBinding, route_secondary::RouteSecondary};
 
 type PageResultCallback = Rc<dyn Fn(bool, Option<&dyn Any>)>;
 
@@ -339,6 +339,8 @@ pub struct Route {
     pub(crate) restoration_id: Option<RouteRestorationId>,
     #[builder(default, setter(skip))]
     pub(crate) page_restoration_key: Option<RouteScopeKey>,
+    #[builder(default, setter(skip))]
+    pub(crate) lifecycle: Option<RouteLifecycleBinding>,
 }
 
 impl Route {
@@ -364,11 +366,33 @@ impl Route {
             page_pop_policy: PagePopPolicy::default(),
             restoration_id: None,
             page_restoration_key: None,
+            lifecycle: None,
         }
     }
     pub(crate) fn assign_identity(&mut self, id: RouteId) {
         self.id = id;
+        self.lifecycle = self.lifecycle.as_ref().map(RouteLifecycleBinding::new_installation);
         self.transition_content_key = Some(GlobalKey::new());
+    }
+
+    /// Observes this route's own installation, navigation and disposal.
+    /// Separate installations of the descriptor have independent lifetimes.
+    #[must_use]
+    pub fn on_lifecycle(mut self, observer: impl for<'a> Fn(RouteLifecycle<'a>) + 'static) -> Self {
+        self.lifecycle = Some(RouteLifecycleBinding::new(observer));
+        self
+    }
+
+    /// Gives the runtime's mounted presenter a visual lifetime separate
+    /// from the committed navigator entry.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn observe_presented_widget(&self, content: Widget) -> Widget {
+        if let Some(binding) = &self.lifecycle {
+            binding.observe_widget(content)
+        } else {
+            content
+        }
     }
 
     /// Returns the live restoration-ID observer for a registered route.
