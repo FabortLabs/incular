@@ -24,3 +24,21 @@ Flutter Android defaults to glow without a design-system override
 (:134). A real held drag paints one glow path and no stretch filter,
 both with the automatic policy and when explicitly applying the
 public decorator to a scroll view with automatic decoration disabled.
+
+## Live multitouch
+
+All 12 platform variants of the three original registrations passed.
+The native test uses two simultaneously held touch contacts and
+checks the real scroll offset before and after updating the retained
+configuration. Every platform moves 50 px by default and 150 px after
+switching to sum-all (:151). Non-Apple platforms start at 40 px and
+stop at 110 px after switching to average-boundary (:211); Apple
+platforms start at 50 px and stop at 90 px after switching to latest
+pointer (:290). None of the switches replaces the scroll attachment.
+
+The secondary Apple contact previously applied the 3.5 px bouncing
+start threshold a second time. Its resolved 10 px increment became
+1.1667 px, producing 41.1667 px rather than 50 px. A single scroll
+activity now owns the threshold across all contacts. The focused
+physics test verifies that it still re-arms after stationary input,
+resets for a fresh activity, and preserves deliberate flings.

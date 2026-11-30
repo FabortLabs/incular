@@ -481,3 +481,125 @@ fn the_android_widget_default_paints_a_glow_not_a_stretch() {
         assert_eq!(controller.offset(), 0.);
     }
 }
+
+#[test]
+fn live_multitouch_policy_changes_the_same_drag_on_every_platform() {
+    use incular_config::TextDirection;
+    use incular_widgets::Directionality;
+
+    let apple = [TargetPlatform::Ios, TargetPlatform::MacOs];
+    let other = [
+        TargetPlatform::Android,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Linux,
+        TargetPlatform::Windows,
+    ];
+    for platform in apple.into_iter().chain(other) {
+        let default = on(platform);
+        let (first_moves, default_offset) = if platform.is_apple() {
+            ([-40., -50.], 50.)
+        } else {
+            ([-50., -40.], 40.)
+        };
+        let cases = [
+            (
+                [-50., -50.],
+                50.,
+                MultitouchDragStrategy::SumAllPointers,
+                [-50., -50.],
+                150.,
+            ),
+            if platform.is_apple() {
+                (
+                    first_moves,
+                    default_offset,
+                    MultitouchDragStrategy::LatestPointer,
+                    [-50., -40.],
+                    90.,
+                )
+            } else {
+                (
+                    first_moves,
+                    default_offset,
+                    MultitouchDragStrategy::AverageBoundaryPointers,
+                    [-70., -60.],
+                    110.,
+                )
+            },
+        ];
+        for (first, before, strategy, after, final_offset) in cases {
+            let controller = ScrollController::new();
+            let child = Widget::from(
+                ListView::new(vec![Widget::box_(Size::new(1000., 1000.), Color::WHITE)])
+                    .controller(controller.clone()),
+            );
+            let make = |policy| {
+                Widget::from(Directionality::new(
+                    TextDirection::Ltr,
+                    ScrollConfiguration::new(child.clone()).behavior(policy),
+                ))
+            };
+            let mut tree = WidgetTree::new();
+            let root = tree.mount(make(default.clone())).unwrap();
+            let limits = Constraints::tight(Size::new(800., 600.));
+            tree.layout(limits).unwrap();
+            let attached = controller.attachment_id();
+            assert_eq!(controller.offset(), 0.);
+            let start = Instant::now();
+            let mut frame = 0;
+            let mut touch = |tree: &mut WidgetTree, pointer, phase, y| {
+                frame += 1;
+                let time = start + Duration::from_millis(frame * 16);
+                // Flutter's zero-duration pumps share one system-frame stamp.
+                tree.set_scroll_drag_frame_time(start);
+                tree.dispatch_pointer_gesture_in_window(
+                    0,
+                    1,
+                    PointerDeviceKind::Touch,
+                    incular_gestures::PointerEvent {
+                        pointer,
+                        position: Offset::new(400., y),
+                        phase,
+                        time,
+                    },
+                );
+                tree.update_compositor(time).unwrap();
+                tree.layout(limits).unwrap();
+            };
+            for pointer in [1, 2] {
+                touch(&mut tree, pointer, PointerPhase::Down, 300.);
+            }
+            for (i, movement) in first.into_iter().enumerate() {
+                touch(&mut tree, i as u64 + 1, PointerPhase::Move, 300. + movement);
+            }
+            assert_eq!(
+                controller.offset(),
+                before,
+                "{platform:?} default before switching to {strategy:?}"
+            );
+            tree.update(
+                root,
+                make(default.clone().multitouch_drag_strategy(strategy)),
+            )
+            .unwrap();
+            tree.layout(limits).unwrap();
+            assert_eq!(controller.attachment_id(), attached);
+            for (i, movement) in after.into_iter().enumerate() {
+                touch(
+                    &mut tree,
+                    i as u64 + 1,
+                    PointerPhase::Move,
+                    300. + first[i] + movement,
+                );
+            }
+            assert_eq!(
+                controller.offset(),
+                final_offset,
+                "{platform:?} after switching to {strategy:?}"
+            );
+            for pointer in [1, 2] {
+                touch(&mut tree, pointer, PointerPhase::Cancel, 300.);
+            }
+        }
+    }
+}

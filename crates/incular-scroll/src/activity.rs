@@ -1,3 +1,5 @@
+use incular_core::time::Instant;
+
 use crate::{
     controller::{ScrollController, ScrollState},
     notifications::{ScrollDragDetails, ScrollNotificationType},
@@ -37,6 +39,72 @@ pub enum ActivityOrigin {
     /// A programmatic [`ScrollController::animate_to`] owns the bracket
     /// (Flutter's `DrivenScrollActivity`).
     Animation,
+}
+
+/// Flutter's one ScrollDragController serves every accepted touch contact
+/// on a position. Its distance threshold and last-movement time belong to
+/// the activity, not to the individual recognizer feeding it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ScrollDragMotion {
+    generation: u64,
+    offset_since_last_stop: Option<f32>,
+    last_non_stationary: Option<Instant>,
+}
+
+impl ScrollController {
+    /// Applies the start threshold once for the current physical drag,
+    /// including updates contributed by secondary contacts.
+    #[doc(hidden)]
+    pub fn adjust_scroll_drag_start(
+        &self,
+        offset: f32,
+        timestamp: Option<Instant>,
+        threshold: Option<f32>,
+    ) -> f32 {
+        use std::time::Duration;
+        let (Some(timestamp), Some(threshold)) = (timestamp, threshold) else {
+            return offset;
+        };
+        let mut state = self.state.borrow_mut();
+        let generation = state.activity_generation;
+        let motion = state.drag_motion.get_or_insert(ScrollDragMotion {
+            generation,
+            offset_since_last_stop: Some(0.),
+            last_non_stationary: None,
+        });
+        if motion.generation != generation {
+            *motion = ScrollDragMotion {
+                generation,
+                offset_since_last_stop: Some(0.),
+                last_non_stationary: None,
+            };
+        }
+        if offset == 0. {
+            if motion.offset_since_last_stop.is_none()
+                && motion.last_non_stationary.is_some_and(|previous| {
+                    timestamp.saturating_duration_since(previous) > Duration::from_millis(50)
+                })
+            {
+                motion.offset_since_last_stop = Some(0.);
+            }
+            return 0.;
+        }
+        motion.last_non_stationary = Some(timestamp);
+        let Some(previous) = motion.offset_since_last_stop else {
+            return offset;
+        };
+        let distance = previous + offset;
+        if distance.abs() <= threshold {
+            motion.offset_since_last_stop = Some(distance);
+            return 0.;
+        }
+        motion.offset_since_last_stop = None;
+        if offset.abs() > 24. {
+            offset
+        } else {
+            (threshold / 3.).min(offset.abs()) * offset.signum()
+        }
+    }
 }
 
 impl ScrollState {

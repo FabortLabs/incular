@@ -244,6 +244,7 @@ pub(crate) struct ScrollState {
     /// Latest activity generation. Bumped on every bracket start and
     /// every takeover; tokens compare against it to prove currency.
     pub(crate) activity_generation: u64,
+    pub(crate) drag_motion: Option<crate::activity::ScrollDragMotion>,
     /// Flutter `ScrollActivity.velocity` of the activity that set it,
     /// tagged with that activity's generation so it lapses when the
     /// bracket closes or another activity takes over.

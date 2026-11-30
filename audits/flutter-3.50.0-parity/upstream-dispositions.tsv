@@ -7312,3 +7312,6 @@ packages/flutter/test/widgets/scroll_behavior_test.dart	35	Assert in buildScroll
 packages/flutter/test/widgets/scroll_behavior_test.dart	84	_WrappedScrollBehavior shouldNotify test	paired-match	upstream-scroll-behavior.md#inherited-policy-and-decorators
 packages/flutter/test/widgets/scroll_behavior_test.dart	91	Inherited ScrollConfiguration changed	paired-match	upstream-scroll-behavior.md#inherited-policy-and-decorators
 packages/flutter/test/widgets/scroll_behavior_test.dart	134	ScrollBehavior default android overscroll indicator	paired-match	upstream-scroll-behavior.md#inherited-policy-and-decorators
+packages/flutter/test/widgets/scroll_behavior_test.dart	151	ScrollBehavior multitouchDragStrategy test - 1	paired-match	upstream-scroll-behavior.md#live-multitouch
+packages/flutter/test/widgets/scroll_behavior_test.dart	211	ScrollBehavior multitouchDragStrategy test (non-Apple platforms) - 2	paired-match	upstream-scroll-behavior.md#live-multitouch
+packages/flutter/test/widgets/scroll_behavior_test.dart	290	ScrollBehavior multitouchDragStrategy test (Apple platforms) - 3	paired-match	upstream-scroll-behavior.md#live-multitouch

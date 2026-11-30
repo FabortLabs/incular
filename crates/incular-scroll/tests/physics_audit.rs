@@ -537,3 +537,33 @@ fn viewport_page_ballistics_use_fractional_extent_and_centering_origin() {
         );
     }
 }
+
+#[test]
+fn shared_drag_start_threshold_rearms_after_a_pause_and_resets_for_a_new_activity() {
+    use incular_core::time::Instant;
+    use incular_scroll::ActivityOrigin;
+    use std::time::Duration;
+
+    let controller = ScrollController::new();
+    let clock = Instant::now();
+    let threshold = Some(3.5);
+    let apply = |offset, millis| {
+        controller.adjust_scroll_drag_start(
+            offset,
+            Some(clock + Duration::from_millis(millis)),
+            threshold,
+        )
+    };
+    let active = controller.start_owned_activity(ActivityOrigin::Drag);
+    assert_eq!(apply(2., 0), 0.);
+    assert!(approx(apply(2., 10), 3.5 / 3.));
+    // Another contact in this same activity does not reapply the threshold.
+    assert_eq!(apply(5., 20), 5.);
+    assert_eq!(apply(0., 71), 0.);
+    assert_eq!(apply(3., 72), 0.);
+    active.finish();
+    let next = controller.start_owned_activity(ActivityOrigin::Drag);
+    assert_eq!(apply(2., 73), 0., "old accumulated motion must not carry over");
+    assert_eq!(apply(25., 74), 25., "a deliberate fling bypasses easing");
+    next.finish();
+}

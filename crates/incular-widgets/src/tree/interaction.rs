@@ -333,13 +333,10 @@ impl WidgetTree {
         } else {
             physics.drag_start_distance_motion_threshold()
         };
-        let offset_since_last_stop = Rc::new(std::cell::Cell::new(threshold.map(|_| 0.0f32)));
         let last_non_stationary = Rc::new(std::cell::Cell::new(None::<Instant>));
         let start = {
-            let offset_since_last_stop = offset_since_last_stop.clone();
             let last_non_stationary = last_non_stationary.clone();
             Rc::new(move |details: DragStartDetails| {
-                offset_since_last_stop.set(threshold.map(|_| 0.));
                 last_non_stationary.set(details.source_time);
             })
         };
@@ -363,13 +360,7 @@ impl WidgetTree {
             {
                 carried_for_drive.set(None);
             }
-            let step = adjust_for_scroll_start_threshold(
-                primary,
-                details.source_time,
-                threshold,
-                &offset_since_last_stop,
-                &last_non_stationary,
-            );
+            let step = controller.adjust_scroll_drag_start(primary, details.source_time, threshold);
             if step == 0. {
                 remainder.set(0.);
                 return;
@@ -6076,56 +6067,6 @@ impl WidgetTree {
             thumb_top: geometry.main_axis(Offset::ZERO).0,
             scroll_offset: controller.offset(),
         }
-    }
-}
-
-/// Port of `ScrollDragController._adjustForScrollStartThreshold`
-/// (Flutter 3.41 `widgets/scroll_activity.dart`): a drag that starts from rest
-/// on physics with a `motionStartDistanceThreshold` moves nothing until the
-/// accumulated offset exceeds it, then eases in with at most a third of the
-/// threshold — unless the break is a deliberate fling (more than 24 px at
-/// once). A pointer that sits still for over 50 ms re-arms the threshold.
-fn adjust_for_scroll_start_threshold(
-    offset: f32,
-    timestamp: Option<Instant>,
-    threshold: Option<f32>,
-    offset_since_last_stop: &std::cell::Cell<Option<f32>>,
-    last_non_stationary: &std::cell::Cell<Option<Instant>>,
-) -> f32 {
-    /// `ScrollDragController.motionStoppedDurationThreshold`.
-    const MOTION_STOPPED_DURATION: std::time::Duration = std::time::Duration::from_millis(50);
-    /// `ScrollDragController._bigThresholdBreakDistance`.
-    const BIG_THRESHOLD_BREAK_DISTANCE: f32 = 24.;
-    // Without a timestamp thresholds cannot be tracked (proxied drags).
-    let Some(timestamp) = timestamp else {
-        return offset;
-    };
-    if offset == 0. {
-        if threshold.is_some()
-            && offset_since_last_stop.get().is_none()
-            && last_non_stationary.get().is_some_and(|last| {
-                timestamp.saturating_duration_since(last) > MOTION_STOPPED_DURATION
-            })
-        {
-            offset_since_last_stop.set(Some(0.));
-        }
-        return 0.;
-    }
-    let (Some(threshold), Some(since)) = (threshold, offset_since_last_stop.get()) else {
-        // Already in motion, or no threshold behavior as on clamping physics.
-        return offset;
-    };
-    let since = since + offset;
-    if since.abs() > threshold {
-        offset_since_last_stop.set(None);
-        if offset.abs() > BIG_THRESHOLD_BREAK_DISTANCE {
-            offset
-        } else {
-            (threshold / 3.).min(offset.abs()) * offset.signum()
-        }
-    } else {
-        offset_since_last_stop.set(Some(since));
-        0.
     }
 }
 
