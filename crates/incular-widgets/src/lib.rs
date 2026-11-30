@@ -115,11 +115,13 @@ mod transient;
 mod text_formatters;
 mod tree;
 mod tweens;
+mod undo_history;
 mod undo_history_controller;
 mod util;
 mod utilities;
 mod widget_state;
 pub mod widget_previews;
+pub use undo_history::{UndoHistory, UndoHistoryOptions};
 pub use undo_history_controller::{UndoHistoryController, UndoHistoryValue};
 pub use widget_state::{
     WidgetState, WidgetStateBorderSide, WidgetStateColor, WidgetStateDiagnostic,
@@ -280,7 +282,7 @@ pub use forms::{
     CallbackTextInputFormatter,
     FilteringTextInputFormatter, Form, FormController, FormField, FormFieldState, FormState,
     GenericFormField, LengthLimitingTextInputFormatter, MaxLengthEnforcement, OptionsViewOpenDirection,
-    AutocompleteSubmitController, RawAutocomplete, TextInputFormatter, UndoHistory,
+    AutocompleteSubmitController, RawAutocomplete, TextInputFormatter,
 };
 pub use gestures::{
     AbsorbPointer, DragDownDetails, DragEndDetails, DragStartDetails, DragUpdateDetails,

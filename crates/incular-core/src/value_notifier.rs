@@ -57,6 +57,16 @@ impl<T> ValueNotifier<T> {
         T: Clone,
     {
         self.track();
+        self.value_untracked()
+    }
+
+    /// Reads a copy without creating a dependency in the current build.
+    /// Use this when a mounted owner already subscribes explicitly.
+    #[must_use]
+    pub fn value_untracked(&self) -> T
+    where
+        T: Clone,
+    {
         self.inner.cell.borrow().clone()
     }
 

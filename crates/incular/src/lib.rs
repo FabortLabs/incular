@@ -269,6 +269,7 @@ pub mod prelude {
     };
     pub use incular_config::MediaQueryEdges;
     pub use incular_widgets::{StateSetter, StatefulBuilder, SystemSound, SystemSoundType};
+    pub use incular_widgets::UndoHistoryController as WidgetUndoHistoryController;
     pub use incular_widgets::{
         BoxRadialGradient, BoxSweepGradient, CircularNotchedRectangle, NotchedShape,
     };
@@ -417,7 +418,8 @@ pub mod prelude {
         TwoDimensionalChildDelegate, TwoDimensionalChildLayout, TwoDimensionalConstraints,
         TwoDimensionalScrollDelta, TwoDimensionalScrollView, TwoDimensionalScrollable,
         TwoDimensionalViewport, TwoDimensionalViewportLayout, UiCompleter, UiFuture, UiStream,
-        UiStreamController, UiStreamSubscription, UnconstrainedBox, UndoHistory,
+        UiStreamController, UiStreamSubscription, UnconstrainedBox, UndoHistory, UndoHistoryOptions,
+        UndoHistoryValue,
         UnmanagedRestorationScope, View, ViewAnchor, ViewAnchorController, ViewAnchorData,
         ViewAnchorSubscription, ViewController, ViewData, ViewEvent, ViewId, ViewLifecycle,
         ViewMetrics, ViewSubscription, Viewport, Visibility, VoidCallbackAction, VoidCallbackIntent,

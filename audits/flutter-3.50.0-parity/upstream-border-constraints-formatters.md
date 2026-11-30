@@ -380,7 +380,3 @@ half-way rounding. The authored reference pairs default one-place
 formatting with the two-significant-digit override. This is display
 only: physical stroke geometry keeps its original width and alignment.
 Twelve focused native border tests passed.
-
-The pinned :105 identity case also ran. Native lerp preserves the
-equal value, but a copyable Rust border side has no Dart wrapper-object
-identity, so it stays partial.

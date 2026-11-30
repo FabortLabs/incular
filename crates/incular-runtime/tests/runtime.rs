@@ -230,25 +230,39 @@ fn native_text_input_hints_survive_editor_conversion() {
 #[test]
 fn undo_history_widget_configures_runtime_capacity() {
     let controller = TextEditingController::new();
+    controller.set_selection(TextSelection::collapsed(0));
+    let commands = incular_widgets::UndoHistoryController::default();
     let mut runtime = Runtime::new(
         incular_widgets::UndoHistory::new(
             incular_widgets::EditableText::new(controller.clone())
-                .text_direction(incular_widgets::TextDirection::Ltr),
+                .text_direction(incular_widgets::TextDirection::Ltr)
+                .undo_controller(commands.clone()),
         )
         .max_entries(1)
         .into(),
     )
     .unwrap();
     let constraints = Constraints::tight(Size::new(220., 50.));
-    runtime.run_frame(constraints).unwrap();
-    let _ = runtime.handle_input(InputEvent::Pointer {
-        phase: PointerPhase::Down,
-        position: Offset::new(5., 5.),
-    });
-    let _ = runtime.handle_input(InputEvent::Text("one".into()));
-    let _ = runtime.handle_input(InputEvent::Text("two".into()));
-    let _ = runtime.handle_input(InputEvent::Key(shortcut_key_down(Code::KeyZ)));
+    let start = Instant::now();
+    let frame = |runtime: &mut Runtime, millis| {
+        runtime
+            .run_frame_at(constraints, start + Duration::from_millis(millis))
+            .unwrap();
+    };
+    frame(&mut runtime, 0);
+    frame(&mut runtime, 500);
+    for (millis, value) in [(1000, "one"), (1500, "onetwo")] {
+        controller.set_value(
+            incular_text::TextEditingValue::new(value)
+                .with_selection(TextSelection::collapsed(value.len())),
+        );
+        frame(&mut runtime, millis);
+    }
+    assert!(commands.undo());
     assert_eq!(controller.text(), "one");
+    assert!(!commands.undo(), "the earlier empty entry should be evicted");
+    assert!(commands.redo());
+    assert_eq!(controller.text(), "onetwo");
 }
 
 fn picture_origins(list: &DisplayList) -> (Offset, Offset) {
