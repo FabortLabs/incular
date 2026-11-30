@@ -36,24 +36,25 @@ const EXTENT_CHUNK_SIZE: usize = 256;
 struct ExtentChunk {
     /// `None` means the row still uses the index-wide estimate.
     values: Vec<Option<f32>>,
-    extent_sum: f64,
+    measured_sum: f64,
     measured: usize,
 }
 
 impl ExtentChunk {
-    fn unmeasured(count: usize, estimate: f32) -> Self {
+    fn unmeasured(count: usize) -> Self {
         Self {
             values: vec![None; count],
-            extent_sum: f64::from(estimate) * count as f64,
+            measured_sum: 0.,
             measured: 0,
         }
     }
 
-    fn rebuild(&mut self, estimate: f32) {
-        self.extent_sum = self
+    fn rebuild(&mut self) {
+        self.measured_sum = self
             .values
             .iter()
-            .map(|value| f64::from(value.unwrap_or(estimate)))
+            .flatten()
+            .map(|&value| f64::from(value))
             .sum();
         self.measured = self.values.iter().filter(|value| value.is_some()).count();
     }
@@ -98,14 +99,21 @@ impl Fenwick {
     /// First zero-based slot whose inclusive prefix is strictly greater than
     /// `target`; `len` is returned when every prefix is at most the target.
     fn upper_bound(&self, target: f64) -> usize {
+        self.upper_bound_with(target, |_| 0.)
+    }
+
+    fn upper_bound_with(&self, target: f64, additional: impl Fn(usize) -> f64) -> usize {
         let mut index = 0usize;
         let mut accumulated = 0.;
         let mut bit = self.0.len().next_power_of_two() >> 1;
         while bit != 0 {
             let next = index + bit;
-            if next <= self.0.len() && accumulated + self.0[next - 1] <= target {
-                index = next;
-                accumulated += self.0[next - 1];
+            if next <= self.0.len() {
+                let prefix = accumulated + (self.0[next - 1] + additional(next - 1));
+                if prefix <= target {
+                    index = next;
+                    accumulated = prefix;
+                }
             }
             bit >>= 1;
         }
@@ -117,7 +125,8 @@ impl Fenwick {
 struct MeasuredExtentState {
     estimate: f32,
     chunks: Vec<ExtentChunk>,
-    extent_tree: Fenwick,
+    measured_extent_tree: Fenwick,
+    unmeasured_count_tree: Fenwick,
     count_tree: Fenwick,
     revision: u64,
     structure_revision: u64,
@@ -170,13 +179,31 @@ impl ExtentIndexCounters {
 
 impl MeasuredExtentState {
     fn rebuild_trees(&mut self) {
-        self.extent_tree = Fenwick::from_values(self.chunks.iter().map(|chunk| chunk.extent_sum));
+        self.measured_extent_tree =
+            Fenwick::from_values(self.chunks.iter().map(|chunk| chunk.measured_sum));
+        self.unmeasured_count_tree = Fenwick::from_values(
+            self.chunks
+                .iter()
+                .map(|chunk| (chunk.values.len() - chunk.measured) as f64),
+        );
         self.count_tree =
             Fenwick::from_values(self.chunks.iter().map(|chunk| chunk.values.len() as f64));
     }
 
     fn len(&self) -> usize {
         self.count_tree.prefix(self.chunks.len()) as usize
+    }
+
+    fn extent_prefix(&self, end: usize) -> f64 {
+        self.measured_extent_tree.prefix(end)
+            + self.unmeasured_count_tree.prefix(end) * f64::from(self.estimate)
+    }
+
+    fn extent_upper_bound(&self, target: f64) -> usize {
+        let estimate = f64::from(self.estimate);
+        self.measured_extent_tree.upper_bound_with(target, |block| {
+            self.unmeasured_count_tree.0[block] * estimate
+        })
     }
 
     fn locate(&self, index: usize) -> Option<(usize, usize)> {
@@ -205,10 +232,10 @@ impl MeasuredExtentState {
 
     fn offset_for_index(&self, index: usize) -> f64 {
         if index >= self.len() {
-            return self.extent_tree.prefix(self.chunks.len());
+            return self.extent_prefix(self.chunks.len());
         }
         let (chunk_index, local) = self.locate_in_range(index);
-        self.extent_tree.prefix(chunk_index) + self.chunk_prefix(chunk_index, local)
+        self.extent_prefix(chunk_index) + self.chunk_prefix(chunk_index, local)
     }
 
     /// Appends [`Self::offset_for_index`] of every index in
@@ -225,7 +252,7 @@ impl MeasuredExtentState {
         let mut cursor: Option<(usize, usize, f64, f64)> = None;
         for index in range.start..=range.end {
             if index >= len {
-                out.push(self.extent_tree.prefix(self.chunks.len()));
+                out.push(self.extent_prefix(self.chunks.len()));
                 continue;
             }
             let advanced = cursor.and_then(|(chunk, local, before, sum)| {
@@ -242,7 +269,7 @@ impl MeasuredExtentState {
                 (
                     chunk,
                     local,
-                    self.extent_tree.prefix(chunk),
+                    self.extent_prefix(chunk),
                     self.chunk_prefix(chunk, local),
                 )
             });
@@ -263,17 +290,13 @@ impl MeasuredExtentIndex {
         );
         let chunks = (0..item_count)
             .step_by(EXTENT_CHUNK_SIZE)
-            .map(|start| {
-                ExtentChunk::unmeasured(
-                    (item_count - start).min(EXTENT_CHUNK_SIZE),
-                    estimated_extent,
-                )
-            })
+            .map(|start| ExtentChunk::unmeasured((item_count - start).min(EXTENT_CHUNK_SIZE)))
             .collect::<Vec<_>>();
         let mut state = MeasuredExtentState {
             estimate: estimated_extent,
             chunks,
-            extent_tree: Fenwick::default(),
+            measured_extent_tree: Fenwick::default(),
+            unmeasured_count_tree: Fenwick::default(),
             count_tree: Fenwick::default(),
             revision: 0,
             structure_revision: 0,
@@ -322,12 +345,26 @@ impl MeasuredExtentIndex {
     pub fn estimated_extent(&self) -> f32 {
         self.state.borrow().estimate
     }
+    /// Changes the provisional size of unmeasured rows without touching
+    /// any recorded row or rebuilding the index.
+    pub fn set_unmeasured_estimate(&self, estimate: f32) -> bool {
+        if !estimate.is_finite() || estimate <= 0. {
+            return false;
+        }
+        let mut state = self.state.borrow_mut();
+        if state.estimate == estimate {
+            return false;
+        }
+        state.estimate = estimate;
+        state.revision += 1;
+        true
+    }
+
     #[must_use]
     pub fn total_extent(&self) -> f32 {
-        self.state
-            .borrow()
-            .extent_tree
-            .prefix(self.state.borrow().chunks.len())
+        let state = self.state.borrow();
+        state
+            .extent_prefix(state.chunks.len())
             .min(f64::from(f32::MAX)) as f32
     }
     #[must_use]
@@ -422,11 +459,8 @@ impl MeasuredExtentIndex {
             return None;
         }
         let target = f64::from(offset.max(0.));
-        let chunk = state
-            .extent_tree
-            .upper_bound(target)
-            .min(state.chunks.len() - 1);
-        let before_extent = state.extent_tree.prefix(chunk);
+        let chunk = state.extent_upper_bound(target).min(state.chunks.len() - 1);
+        let before_extent = state.extent_prefix(chunk);
         let before_count = state.count_tree.prefix(chunk) as usize;
         let mut cursor = before_extent;
         for (local, value) in state.chunks[chunk].values.iter().enumerate() {
@@ -525,19 +559,21 @@ impl MeasuredExtentIndex {
         let Some((chunk_index, local)) = state.locate(index) else {
             return false;
         };
-        let estimate = state.estimate;
         let chunk = &mut state.chunks[chunk_index];
-        let previous = chunk.values[local].unwrap_or(estimate);
-        if previous == extent && chunk.values[local].is_some() {
+        let previous = chunk.values[local];
+        if previous == Some(extent) {
             return false;
         }
-        if chunk.values[local].is_none() {
+        if previous.is_none() {
             chunk.measured += 1;
         }
         chunk.values[local] = Some(extent);
-        let delta = f64::from(extent - previous);
-        chunk.extent_sum += delta;
-        state.extent_tree.add(chunk_index, delta);
+        let delta = f64::from(extent) - f64::from(previous.unwrap_or(0.));
+        chunk.measured_sum += delta;
+        state.measured_extent_tree.add(chunk_index, delta);
+        if previous.is_none() {
+            state.unmeasured_count_tree.add(chunk_index, -1.);
+        }
         state.revision += 1;
         drop(state);
         self.metrics
@@ -552,15 +588,15 @@ impl MeasuredExtentIndex {
         let Some((chunk_index, local)) = state.locate(index) else {
             return false;
         };
-        let estimate = state.estimate;
         let chunk = &mut state.chunks[chunk_index];
         let Some(previous) = chunk.values[local].take() else {
             return false;
         };
         chunk.measured -= 1;
-        let delta = f64::from(estimate - previous);
-        chunk.extent_sum += delta;
-        state.extent_tree.add(chunk_index, delta);
+        let delta = -f64::from(previous);
+        chunk.measured_sum += delta;
+        state.measured_extent_tree.add(chunk_index, delta);
+        state.unmeasured_count_tree.add(chunk_index, 1.);
         state.revision += 1;
         true
     }
@@ -586,7 +622,6 @@ impl MeasuredExtentIndex {
             return;
         }
         let mut state = self.state.borrow_mut();
-        let estimate = state.estimate;
         let index = index.min(state.len());
         let (chunk_index, local) = state.locate(index).unwrap_or((state.chunks.len(), 0));
         let mut remaining = count;
@@ -595,7 +630,7 @@ impl MeasuredExtentIndex {
             chunk
                 .values
                 .splice(local..local, std::iter::repeat_n(None, take));
-            chunk.rebuild(estimate);
+            chunk.rebuild();
             remaining -= take;
         }
         let mut insert_at = if chunk_index < state.chunks.len() {
@@ -607,7 +642,7 @@ impl MeasuredExtentIndex {
             let take = remaining.min(EXTENT_CHUNK_SIZE);
             state
                 .chunks
-                .insert(insert_at, ExtentChunk::unmeasured(take, estimate));
+                .insert(insert_at, ExtentChunk::unmeasured(take));
             insert_at += 1;
             remaining -= take;
         }
@@ -616,13 +651,13 @@ impl MeasuredExtentIndex {
         while cursor < state.chunks.len() {
             if state.chunks[cursor].values.len() > EXTENT_CHUNK_SIZE * 2 {
                 let tail = state.chunks[cursor].values.split_off(EXTENT_CHUNK_SIZE);
-                state.chunks[cursor].rebuild(estimate);
+                state.chunks[cursor].rebuild();
                 let mut next = ExtentChunk {
                     values: tail,
-                    extent_sum: 0.,
+                    measured_sum: 0.,
                     measured: 0,
                 };
-                next.rebuild(estimate);
+                next.rebuild();
                 state.chunks.insert(cursor + 1, next);
             }
             if cursor > chunk_index + 1 {
@@ -654,10 +689,10 @@ impl MeasuredExtentIndex {
             .map(|values| {
                 let mut chunk = ExtentChunk {
                     values: values.to_vec(),
-                    extent_sum: 0.,
+                    measured_sum: 0.,
                     measured: 0,
                 };
-                chunk.rebuild(state.estimate);
+                chunk.rebuild();
                 chunk
             })
             .collect();
@@ -686,10 +721,10 @@ impl MeasuredExtentIndex {
             .map(|values| {
                 let mut chunk = ExtentChunk {
                     values: values.to_vec(),
-                    extent_sum: 0.,
+                    measured_sum: 0.,
                     measured: 0,
                 };
-                chunk.rebuild(state.estimate);
+                chunk.rebuild();
                 chunk
             })
             .collect();

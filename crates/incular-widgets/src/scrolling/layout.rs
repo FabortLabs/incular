@@ -743,6 +743,7 @@ pub(super) struct VariableExtentRenderSliver {
     /// from this layout's child sample. Explicit Incular ListView extent indexes
     /// retain their own estimates and reconciliation behavior.
     pub(super) sample_scroll_extent: bool,
+    group_placement_estimate: bool,
     last_sampled_extent: Option<f64>,
     /// A fully seeded ListView can preserve the physical origin of its
     /// first retained row while newly declared extents change above it.
@@ -782,6 +783,7 @@ impl VariableExtentRenderSliver {
             transferred: Rc::new(RefCell::new(HashSet::new())),
             tight_main_extent: false,
             sample_scroll_extent: false,
+            group_placement_estimate: false,
             last_sampled_extent: None,
             known_static_bias: None,
             kept: Vec::new(),
@@ -876,6 +878,10 @@ impl VariableExtentRenderSliver {
 }
 
 impl RenderSliver for VariableExtentRenderSliver {
+    fn use_group_placement_estimate(&mut self) {
+        self.group_placement_estimate = true;
+    }
+
     fn update_child_retention(
         &mut self,
         child: SliverChildId,
@@ -915,9 +921,36 @@ impl RenderSliver for VariableExtentRenderSliver {
         let bias = self.known_static_bias.unwrap_or(0.);
         let seek_start = (cache_start - bias).max(0.);
         let seek_end = (cache_end - bias).max(seek_start);
-        let range = self
-            .index
-            .flutter_child_range(seek_start, seek_end - seek_start, 0.);
+        let materialized_range = || {
+            self.index
+                .flutter_child_range(seek_start, seek_end - seek_start, 0.)
+        };
+        let mut range = materialized_range();
+        if self.group_placement_estimate
+            && self.sample_scroll_extent
+            && constraints.scroll_offset <= f32::EPSILON
+            && self.known_static_bias.is_none()
+            && range.start == 0
+            && self.leading_anchor.as_ref().is_none_or(|anchor| anchor.index == 0)
+        {
+            // The same leading sample that forecasts the scroll range can
+            // inform physical placement on a later deep seek. Only use it
+            // when the measured rows agree, while the leading anchor is
+            // still at zero. Mixed samples retain the established estimate
+            // rather than shifting offscreen prefixes during a scroll.
+            let transferred = self.transferred.borrow();
+            let mut measured = range
+                .clone()
+                .filter(|index| !transferred.contains(index))
+                .filter_map(|index| self.index.measured_extent(index));
+            if let Some(extent) = measured.next()
+                && extent != self.index.estimated_extent()
+                && measured.all(|sample| sample == extent)
+                && self.index.set_unmeasured_estimate(extent)
+            {
+                range = materialized_range();
+            }
+        }
         if self.known_static_bias.is_none()
             && let Some(correction) =
                 self.leading_offset_correction(&range, constraints.scroll_offset)

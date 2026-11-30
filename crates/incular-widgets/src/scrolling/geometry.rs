@@ -194,6 +194,11 @@ pub struct SliverPaddingExtents {
 pub trait RenderSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout;
 
+    /// Lets a variable sliver use a measured leading estimate when its
+    /// reported extent also determines where later group members start.
+    #[doc(hidden)]
+    fn use_group_placement_estimate(&mut self) {}
+
     /// Resolved insets for a padding sliver, in its direction of growth.
     /// Before layout and for slivers without their own padding this is absent.
     fn padding_extents(&self) -> Option<SliverPaddingExtents> {

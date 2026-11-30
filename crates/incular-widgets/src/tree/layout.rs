@@ -2362,6 +2362,28 @@ impl WidgetTree {
         object
             .layers
             .update_layout_geometry(&mut self.compositor, object.kind(), size, transform);
+        if let RenderKind::SliverViewport { config } = object.kind()
+            && let Some(content) = object.layers.content()
+        {
+            // Layout may publish a new extent or correct the controller
+            // offset after the compositor tick. In reverse, the extent is
+            // part of the translation even at logical offset zero. Update
+            // the layer in this frame as well as on compositor-only scrolls.
+            let translation = CoreTransform::translation(scroll_translation(
+                &config.controller,
+                config.axis,
+                config.reverse,
+            ));
+            let stretch = self.element_for_render(id).and_then(|element| {
+                self.scroll_overscroll_indicator(element)
+                    .filter(|_| !self.animation_muted(element))
+                    .and_then(|indicator| indicator.stretch_transform(size))
+            });
+            self.compositor.update_transform(
+                content,
+                stretch.map_or(translation, |stretch| stretch.then(translation)),
+            );
+        }
         if let RenderKind::Scroll {
             controller,
             axis,

@@ -6327,3 +6327,8 @@ packages/flutter/test/widgets/framework_test.dart	72	GlobalKey correct case 1 - 
 packages/flutter/test/widgets/framework_test.dart	111	GlobalKey correct case 2 - can move global key from layoutbuilder to container widget	paired-match	upstream-framework-widget-keys.md
 packages/flutter/test/widgets/framework_test.dart	374	GlobalKey duplication 1 - double appearance	partial-match	upstream-framework-widget-keys.md
 packages/flutter/test/widgets/framework_test.dart	1111	GlobalKey - detach and re-attach child to different parents	reference-ran-incular-open	upstream-framework-widget-keys.md
+packages/flutter/test/widgets/sliver_main_axis_group_test.dart	18	SliverMainAxisGroup is laid out properly	paired-match	upstream-sliver-main-axis-group.md
+packages/flutter/test/widgets/sliver_main_axis_group_test.dart	96	SliverMainAxisGroup is laid out properly when reversed	paired-match	upstream-sliver-main-axis-group.md
+packages/flutter/test/widgets/sliver_main_axis_group_test.dart	177	SliverMainAxisGroup is laid out properly when horizontal	paired-match	upstream-sliver-main-axis-group.md
+packages/flutter/test/widgets/sliver_main_axis_group_test.dart	261	SliverMainAxisGroup is laid out properly when horizontal, reversed	paired-match	upstream-sliver-main-axis-group.md
+packages/flutter/test/widgets/sliver_main_axis_group_test.dart	425	applyPaintTransform is implemented properly	paired-match	upstream-sliver-main-axis-group.md

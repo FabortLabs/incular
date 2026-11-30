@@ -1962,7 +1962,11 @@ impl Sliver for SliverMainAxisGroup {
         Box::new(SequenceRenderSliver::new(
             self.slivers
                 .iter()
-                .map(|sliver| sliver.create_render_sliver(controller, axis, reverse))
+                .map(|sliver| {
+                    let mut render = sliver.create_render_sliver(controller, axis, reverse);
+                    render.use_group_placement_estimate();
+                    render
+                })
                 .collect(),
         ))
     }
