@@ -895,8 +895,17 @@ impl WeakImageHandle {
     /// Whether every [`ImageHandle`] to the image has been dropped.
     #[must_use]
     pub fn is_dropped(&self) -> bool {
-        self.0.strong_count() == 0
+        self.strong_handle_count() == 0
     }
+
+    /// Number of owning handles to the currently decoded pixels, without
+    /// creating an owner. Useful to distinguish releasing a painter's
+    /// resource from the eventual retirement of all retained frames.
+    #[must_use]
+    pub fn strong_handle_count(&self) -> usize {
+        self.0.strong_count()
+    }
+
     /// A strong handle, while any other handle still exists.
     #[must_use]
     pub fn upgrade(&self) -> Option<ImageHandle> {

@@ -104,10 +104,17 @@ fn a_pending_decoration_paints_then_retires_its_placeholder() {
     assert_eq!(draw_sizes(&mut runtime), vec![(10, 10.)]);
     assert!(!runtime.frame_requested());
     assert_eq!(&*resolutions.borrow(), &["placeholder"]);
-    assert!(!watched.borrow()[0].is_dropped());
+    let placeholder_resource = watched.borrow()[0].clone();
+    let handles_while_loading = placeholder_resource.strong_handle_count();
+    assert!(handles_while_loading > 0);
 
     assert!(completion.complete(rgba(100)));
     assert!(runtime.frame_requested());
+    assert_eq!(
+        placeholder_resource.strong_handle_count() + 1,
+        handles_while_loading,
+        "completion releases the placeholder painter's handle before another frame"
+    );
     assert_eq!(draw_sizes(&mut runtime), vec![(100, 100.)]);
     assert!(!runtime.frame_requested());
     assert_eq!(&*resolutions.borrow(), &["placeholder"]);

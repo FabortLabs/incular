@@ -179,3 +179,15 @@ Only interpolated RGB inside the ordinary varying-color cells
 allows two bytes at 1× or three at 3× for the two renderers'
 measured filtering/compositing rounding. All three Vulkan frames
 and 21 focused widget tests passed. Hosted Skia Gold was not fetched.
+
+
+## Placeholder ownership at completion
+
+Pinned :847 verifies a single handle is released when the primary
+completes, before another draw. The mounted Incular control now counts
+the decoded resource's owners without acquiring another handle. It
+observes precisely one owner released synchronously on completion. The
+previously retained output remains drawable until the next frame,
+which paints the 100px primary and retires the last 10px placeholder
+pixel owner. A synchronous primary still does not paint the placeholder.
+Both original Flutter cases and 19 focused native tests passed.
