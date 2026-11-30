@@ -127,3 +127,26 @@ restore their predecessor on unwind.
 All 25 narrow tests passed, and the broader list suite retained the
 same 31 older failures. The boundary does not catch layout or
 reconciliation invariants, and applies when Rust is built to unwind.
+
+
+## Constructor validation
+
+Flutter rejects incompatible fixed, prototype, and callback sizing
+policies instead of silently choosing one. Explicit, builder-backed,
+and delegate-backed ListView now reject conflicting fixed/prototype
+configuration before any rows build. The custom declaration stores
+its delegate without invoking it during configuration. This moves
+validation ahead of estimation but does not implement an unbounded
+list during layout.
+
+The optional logical semantic child count rejects a count greater than
+the declared item count. For separated lists the comparison uses the
+number of items, not items plus separators. A legal override is actually
+published on the scrollable semantics node.
+
+All six reference registrations passed. Four have matching native
+debug assertions. The two negative-count registrations are partial:
+Rust's public unsigned counts reject those arguments at compile time,
+verified by two compile-fail doctests, rather than by Flutter's runtime
+assertions. All 38 narrow tests passed; the wider list target retained
+the same 31 older failures.

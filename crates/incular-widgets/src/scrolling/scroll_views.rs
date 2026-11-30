@@ -465,6 +465,7 @@ impl Default for SliverGridDelegate {
 #[derive(Clone)]
 enum ListViewStrategy {
     Children(Vec<Widget>),
+    Custom(Rc<dyn SliverChildDelegate>),
     Builder {
         item_count: usize,
         builder: LazyBoxBuilder,
@@ -525,6 +526,8 @@ pub struct ListView {
     padding: Option<EdgeInsets>,
     #[builder(default, setter(strip_option))]
     cache_extent: Option<f32>,
+    #[builder(default, setter(strip_option))]
+    semantic_child_count: Option<usize>,
     #[builder(default, setter(strip_option))]
     physics: Option<ScrollPhysics>,
     /// Overrides the default 50-pixel line and 80%-viewport page increments.
@@ -590,6 +593,7 @@ impl ListView {
             primary: None,
             padding: None,
             cache_extent: None,
+            semantic_child_count: None,
             physics: None,
             clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
             keyboard_dismiss_behavior: None,
@@ -602,6 +606,12 @@ impl ListView {
 
     /// Creates a lazily virtualized ListView. A builder returning an optional
     /// widget may end the list early with `None`.
+    ///
+    /// The count cannot be negative.
+    /// ```compile_fail
+    /// use incular_widgets::{ListView, SizedBox};
+    /// let _ = ListView::builder(-1, |_| SizedBox::new());
+    /// ```
     #[must_use]
     pub fn builder<W>(item_count: usize, builder: impl Fn(usize) -> W + 'static) -> Self
     where
@@ -626,6 +636,7 @@ impl ListView {
             primary: None,
             padding: None,
             cache_extent: None,
+            semantic_child_count: None,
             physics: None,
             clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
             keyboard_dismiss_behavior: None,
@@ -640,9 +651,12 @@ impl ListView {
     /// supplied by a sliver child delegate (Flutter's `ListView.custom`).
     #[must_use]
     pub fn custom(delegate: impl SliverChildDelegate + 'static) -> Self {
-        let (count, builder) = delegate_builder(Rc::new(delegate));
-        // The delegate already owns repaint, semantics and keep-alive wrappers.
-        Self::builder(count, builder).add_automatic_keep_alives(false)
+        Self {
+            strategy: Some(ListViewStrategy::Custom(Rc::new(delegate))),
+            // The delegate already owns repaint, semantics and keep-alive wrappers.
+            add_automatic_keep_alives: false,
+            ..Self::new(std::iter::empty::<Widget>())
+        }
     }
 
     /// Creates a lazily virtualized ListView with alternating separator items.
@@ -676,6 +690,7 @@ impl ListView {
             primary: None,
             padding: None,
             cache_extent: None,
+            semantic_child_count: None,
             physics: None,
             clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
             keyboard_dismiss_behavior: None,
@@ -839,9 +854,47 @@ impl ListView {
         self
     }
 
+    /// Overrides the number of logical items announced by accessibility.
+    ///
+    /// The count cannot be negative.
+    /// ```compile_fail
+    /// use incular_widgets::{ListView, SizedBox};
+    /// let _ = ListView::builder(1, |_| SizedBox::new()).semantic_child_count(-1);
+    /// ```
+    #[must_use]
+    pub fn semantic_child_count(mut self, count: usize) -> Self {
+        self.semantic_child_count = Some(count);
+        self.assert_valid_semantic_child_count();
+        self
+    }
+
+    fn assert_valid_semantic_child_count(&self) {
+        if let Some(count) = self.semantic_child_count {
+            let bound = match &self.strategy {
+                None => Some(self.children.len()),
+                Some(ListViewStrategy::Children(children)) => Some(children.len()),
+                Some(ListViewStrategy::Custom(_)) => None,
+                Some(ListViewStrategy::Builder { item_count, separated, .. }) => Some(
+                    if *separated { item_count.div_ceil(2) } else { *item_count },
+                ),
+            };
+            debug_assert!(
+                bound.is_none_or(|bound| count <= bound),
+                "semanticChildCount cannot exceed itemCount",
+            );
+        }
+    }
+
+    #[track_caller]
+    fn assert_exclusive_extent(allowed: bool) {
+        debug_assert!(allowed, "only one of itemExtent, prototypeItem, and itemExtentBuilder may be provided");
+    }
+
     /// Sets fixed item extent.
     #[must_use]
+    #[track_caller]
     pub fn item_extent(mut self, extent: f32) -> Self {
+        Self::assert_exclusive_extent(self.prototype_item.is_none() && self.item_extent_builder.is_none());
         self.item_extent = extent.is_finite().then_some(extent.max(0.));
         self.item_extent_builder = None;
         self.prototype_item = None;
@@ -850,7 +903,9 @@ impl ListView {
 
     /// Sets a prototype child item for measuring extent.
     #[must_use]
+    #[track_caller]
     pub fn prototype_item(mut self, prototype: impl Into<Widget>) -> Self {
+        Self::assert_exclusive_extent(self.item_extent.is_none() && self.item_extent_builder.is_none());
         self.prototype_item = Some(prototype.into());
         self.item_extent = None;
         self.item_extent_builder = None;
@@ -860,7 +915,9 @@ impl ListView {
     /// Sets the extent of each child using the same index as the item
     /// builder. The measured index remains internal to the retained sliver.
     #[must_use]
+    #[track_caller]
     pub fn item_extent_builder(mut self, builder: impl Fn(usize) -> f32 + 'static) -> Self {
+        Self::assert_exclusive_extent(self.item_extent.is_none() && self.prototype_item.is_none());
         self.item_extent_builder = Some(ListItemExtentBuilder::Indexed(Rc::new(builder)));
         self.item_extent = None;
         self.prototype_item = None;
@@ -871,10 +928,12 @@ impl ListView {
     /// `None` ends the list at that index. The extent prefix is recomputed when
     /// those dimensions change, but widgets are still built only in cache.
     #[must_use]
+    #[track_caller]
     pub fn item_extent_builder_with_dimensions(
         mut self,
         builder: impl Fn(usize, incular_scroll::SliverLayoutDimensions) -> Option<f32> + 'static,
     ) -> Self {
+        Self::assert_exclusive_extent(self.item_extent.is_none() && self.prototype_item.is_none());
         self.item_extent_builder = Some(ListItemExtentBuilder::WithDimensions(Rc::new(builder)));
         self.item_extent = None;
         self.prototype_item = None;
@@ -884,6 +943,7 @@ impl ListView {
 
 impl From<ListView> for Widget {
     fn from(mut value: ListView) -> Self {
+        value.assert_valid_semantic_child_count();
         let always_scrollable = value.physics.is_none()
             && uses_primary_scrollability(
                 value.controller.is_some(),
@@ -996,6 +1056,23 @@ fn list_view_widget(value: ListView) -> Widget {
                 )
             }
         }
+        ListViewStrategy::Custom(delegate) => {
+            // Delegate callbacks are not touched by constructor validation.
+            let (item_count, builder) = delegate_builder(delegate);
+            build_list_render_sliver(
+                item_count,
+                LazyBoxBuilder::Required(Rc::new(builder))
+                    .recover_child_errors(false)
+                    .with_automatic_keep_alive(automatic),
+                item_extent,
+                item_extent_builder,
+                prototype_item,
+                value.find_child_index.map(|index| ListIndexLookup {
+                    index,
+                    include_active: true,
+                }),
+            )
+        }
         ListViewStrategy::Builder {
             item_count,
             builder,
@@ -1023,8 +1100,10 @@ fn list_view_widget(value: ListView) -> Widget {
             resolved_main_axis: None,
         });
     }
-    let semantic_child_count = sliver.child_count().map(|slots| {
-        if separated { slots.div_ceil(2) } else { slots }
+    let semantic_child_count = value.semantic_child_count.or_else(|| {
+        sliver.child_count().map(|slots| {
+            if separated { slots.div_ceil(2) } else { slots }
+        })
     });
     single_sliver_viewport_with_options(
         SliverViewportOptions {

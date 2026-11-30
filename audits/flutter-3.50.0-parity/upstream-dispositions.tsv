@@ -6417,3 +6417,9 @@ packages/flutter/test/widgets/scroll_view_test.dart	168	PageView supports null i
 packages/flutter/test/widgets/scroll_view_test.dart	193	ListView.separated supports null items in itemBuilder	paired-match	upstream-list-builder-cache.md#nullable-finite-builders
 packages/flutter/test/widgets/scroll_view_test.dart	1471	when itemBuilder throws, creates Error Widget	paired-match	upstream-list-builder-cache.md#child-builder-error-recovery
 packages/flutter/test/widgets/scroll_view_test.dart	1500	when separatorBuilder throws, creates ErrorWidget	paired-match	upstream-list-builder-cache.md#child-builder-error-recovery
+packages/flutter/test/widgets/scroll_view_test.dart	1534	ListView asserts on both non-null itemExtent and prototypeItem	paired-match	upstream-list-builder-cache.md#constructor-validation
+packages/flutter/test/widgets/scroll_view_test.dart	1540	ListView.builder asserts on negative childCount	partial-match	upstream-list-builder-cache.md#constructor-validation
+packages/flutter/test/widgets/scroll_view_test.dart	1552	ListView.builder asserts on negative semanticChildCount	partial-match	upstream-list-builder-cache.md#constructor-validation
+packages/flutter/test/widgets/scroll_view_test.dart	1567	ListView.builder asserts on nonsensical childCount/semanticChildCount	paired-match	upstream-list-builder-cache.md#constructor-validation
+packages/flutter/test/widgets/scroll_view_test.dart	1582	ListView.builder asserts on both non-null itemExtent and prototypeItem	paired-match	upstream-list-builder-cache.md#constructor-validation
+packages/flutter/test/widgets/scroll_view_test.dart	1597	ListView.custom asserts on both non-null itemExtent and prototypeItem	paired-match	upstream-list-builder-cache.md#constructor-validation
