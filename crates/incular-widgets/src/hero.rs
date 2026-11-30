@@ -10,14 +10,13 @@ use std::{
 };
 
 use incular_animation::scheduler::{add_post_frame_callback, schedule_frame};
-use incular_core::{Lerp, Offset, Rect, Size};
-use incular_rendering::LayerLink;
+use incular_core::{Lerp, Offset, Rect, Size, Transform, time::Instant};
 
 use crate::animation_transitions::AnimationListenerState;
-use crate::tree::RetainedState;
+use crate::tree::{FrameDelegate, FrameGeometry, FrameTick, RetainedState};
 use crate::{
-    AnimationController, AnimationStatus, BuildContext, CompositedTransformTarget, Curve,
-    IgnorePointer, Offstage, Opacity, Positioned, SizedBox, Stack, TickerMode, Widget,
+    AnimationController, AnimationStatus, BuildContext, Curve, IgnorePointer, Offstage, Opacity,
+    Positioned, SizedBox, Stack, TickerMode, Widget,
 };
 
 /// A hero's identity: heroes with the same tag in the routes of a
@@ -277,10 +276,55 @@ impl From<HeroMode> for Widget {
     }
 }
 
+/// Records the laid-out box, not just a published paint layer. Flutter
+/// measures a destination hero while its initial transition is invisible.
+struct HeroBoxProbe {
+    frame: FrameDelegate,
+    geometry: Rc<HeroBoxGeometry>,
+}
+
+#[derive(Default)]
+struct HeroBoxGeometry(Cell<Option<(Transform, Size)>>);
+
+impl FrameTick for HeroBoxGeometry {
+    fn tick(&self, _: Instant) -> bool {
+        false
+    }
+    fn is_active(&self) -> bool {
+        false
+    }
+    fn wants_geometry(&self) -> bool {
+        true
+    }
+
+    fn geometry(&self, geometry: FrameGeometry) {
+        self.0
+            .set(Some((geometry.world_transform, geometry.layout_rect.size)));
+    }
+}
+
+impl HeroBoxProbe {
+    fn new() -> Self {
+        let geometry = Rc::new(HeroBoxGeometry::default());
+        Self {
+            frame: FrameDelegate::new(geometry.clone()),
+            geometry,
+        }
+    }
+
+    fn wrap(&self, child: Widget) -> Widget {
+        Widget::frame_ticker(self.frame.clone(), child)
+    }
+
+    fn measured(&self) -> Option<(Transform, Size)> {
+        self.geometry.0.get()
+    }
+}
+
 /// One mounted hero.
 struct HeroEntry {
     config: RefCell<Hero>,
-    link: LayerLink,
+    geometry: HeroBoxProbe,
     route: RefCell<Weak<RouteHeroesInner>>,
     enabled: Cell<bool>,
     /// `_placeholderSize`.
@@ -300,9 +344,8 @@ impl HeroEntry {
     /// `_boundingBoxFor(hero, route.subtreeContext)`.
     fn location(&self) -> Option<Rect> {
         let route = self.route.borrow().upgrade()?;
-        let size = self.link.leader_size()?;
-        let hero = self.link.leader_transform()?;
-        let content = route.content.leader_transform()?.inverse()?;
+        let (hero, size) = self.geometry.measured()?;
+        let content = route.content.measured()?.0.inverse()?;
         let rect = content
             .then(hero)
             .transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, size));
@@ -320,7 +363,7 @@ impl HeroEntry {
     /// `_HeroState.startFlight`.
     fn start_flight(&self, include_child: bool) {
         self.include_child.set(include_child);
-        if let Some(size) = self.link.leader_size() {
+        if let Some((_, size)) = self.geometry.measured() {
             self.placeholder.set(Some(size));
         }
         self.rebuild();
@@ -339,6 +382,13 @@ impl HeroEntry {
 struct HeroState(Rc<HeroEntry>);
 
 impl RetainedState for HeroState {
+    const DISPOSE_ON_UNMOUNT: bool = true;
+
+    fn dispose(&self) {
+        self.0.enabled.set(false);
+        self.0.geometry.geometry.0.set(None);
+    }
+
     fn rebind_revision(&self, revision: Rc<Cell<u64>>) {
         *self.0.revision.borrow_mut() = revision;
     }
@@ -352,7 +402,7 @@ impl From<Hero> for Widget {
                 move |revision| {
                     HeroState(Rc::new(HeroEntry {
                         config: RefCell::new(value.clone()),
-                        link: LayerLink::new(),
+                        geometry: HeroBoxProbe::new(),
                         route: RefCell::new(Weak::new()),
                         enabled: Cell::new(true),
                         placeholder: Cell::new(None),
@@ -370,7 +420,7 @@ impl From<Hero> for Widget {
                 if let Some(route) = context.find_shared::<RouteHeroesScope>() {
                     route.0.register(entry);
                 }
-                CompositedTransformTarget::new(entry.link.clone(), hero_body(entry, context)).into()
+                entry.geometry.wrap(hero_body(entry, context))
             },
             false,
         )
@@ -403,7 +453,7 @@ fn hero_body(entry: &HeroEntry, context: &BuildContext<'_>) -> Widget {
 /// below `ModalRoute.subtreeContext`.
 struct RouteHeroesInner {
     heroes: RefCell<Vec<Weak<HeroEntry>>>,
-    content: LayerLink,
+    content: HeroBoxProbe,
     active: Cell<bool>,
 }
 
@@ -468,7 +518,7 @@ impl RouteHeroes {
     pub fn new() -> Self {
         Self(Rc::new(RouteHeroesInner {
             heroes: RefCell::new(Vec::new()),
-            content: LayerLink::new(),
+            content: HeroBoxProbe::new(),
             active: Cell::new(false),
         }))
     }
@@ -488,7 +538,7 @@ impl RouteHeroes {
         }
         Widget::shared_environment_scope(
             Rc::new(RouteHeroesScope(self.0.clone())),
-            CompositedTransformTarget::new(self.0.content.clone(), child).into(),
+            self.0.content.wrap(child),
         )
     }
 

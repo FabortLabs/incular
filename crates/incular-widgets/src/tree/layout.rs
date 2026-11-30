@@ -1750,7 +1750,8 @@ impl WidgetTree {
             cursor = node.parent;
         }
         let local = Rect::from_origin_size(Offset::ZERO, size);
-        let visual = self.render_world_transform(id).transform_rect_bbox(local);
+        let world_transform = self.render_world_transform(id);
+        let visual = world_transform.transform_rect_bbox(local);
         let own = self.render_live(id, "geometry render must remain live");
         // The nearest ancestor box that differs from the node's own box:
         // single-child wrappers that only pass the size through are skipped.
@@ -1769,6 +1770,7 @@ impl WidgetTree {
             cursor = node.parent;
         }
         FrameGeometry {
+            world_transform,
             content_rect: Rect::from_origin_size(content, size),
             layout_rect: Rect::from_origin_size(layout, size),
             visual_rect: visual,

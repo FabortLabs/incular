@@ -89,6 +89,10 @@ pub trait FrameTick {
 /// Where a ticker node sits after layout.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameGeometry {
+    /// Full affine placement of the render box relative to its view, even
+    /// when a zero-opacity ancestor skips painting it.
+    pub world_transform: CoreTransform,
+
     /// Layout rect relative to the nearest scrollable's content (or the
     /// root), ignoring every compositor transform: stable while scrolling.
     pub content_rect: Rect,
