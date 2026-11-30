@@ -6573,3 +6573,5 @@ packages/flutter/test/widgets/navigator_test.dart	3810	can initialize with pages
 packages/flutter/test/widgets/navigator_test.dart	4315	can work with pageless route	paired-match	upstream-navigator-page-lifetimes.md
 packages/flutter/test/widgets/navigator_test.dart	979	Should not call pop invoked if onPopPage veto	paired-match	upstream-navigator-page-lifetimes.md#page-pop-decisions-and-local-history
 packages/flutter/test/widgets/navigator_test.dart	3983	ModalRoute must comply with willHandlePopInternally when there is a PopScope	paired-match	upstream-navigator-page-lifetimes.md#page-pop-decisions-and-local-history
+packages/flutter/test/widgets/navigator_test.dart	3881	throw if onPopPage callback is not provided	paired-match	upstream-navigator-page-lifetimes.md#explicit-page-configuration
+packages/flutter/test/widgets/navigator_test.dart	3912	throw if page list is empty	paired-match	upstream-navigator-page-lifetimes.md#explicit-page-configuration

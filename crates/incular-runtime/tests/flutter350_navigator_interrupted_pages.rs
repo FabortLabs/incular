@@ -1039,3 +1039,94 @@ fn a_legacy_decision_cannot_pop_an_unrelated_route_pushed_by_its_callback() {
     assert_eq!(nav.pop().unwrap().id, id);
     assert_eq!(records.take(), [true]);
 }
+
+fn capture_page_configuration_error(
+    action: impl FnOnce() -> Result<(), incular_navigation::DeclarativePagesError>,
+) -> (incular_navigation::DeclarativePagesError, Vec<String>) {
+    use incular_core::FlutterError;
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let error = FlutterError::with_error_handler(
+        {
+            let reports = reports.clone();
+            move |details| {
+                reports
+                    .borrow_mut()
+                    .push(details.summary().as_str().to_owned())
+            }
+        },
+        || action().unwrap_err(),
+    );
+    (error, reports.take())
+}
+
+/// navigator_test.dart:3881
+#[test]
+fn explicit_declarative_pages_require_exactly_one_removal_callback() {
+    use incular_navigation::DeclarativePagesError;
+
+    let mut host = Host::mount([]);
+    let revision = host.nav.revision();
+    let (error, reports) = capture_page_configuration_error(|| {
+        host.nav
+            .set_declarative_pages(["initial", "second", "third"].map(page))
+    });
+    assert_eq!(error, DeclarativePagesError::RemovalCallback);
+    if cfg!(debug_assertions) {
+        assert_eq!(reports, [error.to_string()]);
+        assert_eq!(
+            error.to_flutter_error().to_string_deep(),
+            "FlutterError\n   Either onDidRemovePage or onPopPage must be provided to use the\n   Navigator.pages API but not both.\n"
+        );
+    }
+    assert_eq!(host.nav.revision(), revision);
+    assert!(host.nav.routes().is_empty());
+
+    host.nav.set_on_did_remove_page(|_| {});
+    host.nav.set_on_pop_page(|_, _| true);
+    let (error, _) =
+        capture_page_configuration_error(|| host.nav.set_declarative_pages([page("invalid")]));
+    assert_eq!(error, DeclarativePagesError::RemovalCallback);
+    assert_eq!(host.nav.revision(), revision);
+    host.nav.clear_on_pop_page();
+    host.nav.set_declarative_pages([page("initial")]).unwrap();
+    host.settle(1);
+    assert_only_page(&host, "initial", &["initial", "invalid"]);
+}
+
+/// navigator_test.dart:3912
+#[test]
+fn an_explicit_empty_declarative_list_reports_before_callback_validation() {
+    use incular_navigation::DeclarativePagesError;
+
+    let mut host = Host::mount([]);
+    let empty_revision = host.nav.revision();
+    let (error, reports) = capture_page_configuration_error(|| host.nav.set_declarative_pages([]));
+    assert_eq!(error, DeclarativePagesError::Empty);
+    assert_eq!(
+        error.to_string(),
+        "The Navigator.pages must not be empty to use the Navigator.pages API"
+    );
+    if cfg!(debug_assertions) {
+        assert_eq!(reports, [error.to_string()]);
+    }
+    assert_eq!(host.nav.revision(), empty_revision);
+    assert!(host.nav.routes().is_empty());
+
+    host.nav.set_on_pop_page(|_, _| true);
+    host.nav.set_declarative_pages([page("initial")]).unwrap();
+    host.settle(1);
+    let retained = host.id();
+    let retained_element = host
+        .runtime
+        .tree()
+        .element_with_key(&Key::from("initial"))
+        .unwrap();
+    let (error, _) = capture_page_configuration_error(|| host.nav.set_declarative_pages([]));
+    assert_eq!(error, DeclarativePagesError::Empty);
+    host.settle(1_100_000);
+    assert_eq!(host.id(), retained);
+    assert_eq!(
+        host.runtime.tree().element_with_key(&Key::from("initial")),
+        Some(retained_element)
+    );
+}

@@ -669,6 +669,25 @@ impl DuplicatePageKey {
     }
 }
 
+/// Validation failure for the explicit Flutter-style pages configuration.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum DeclarativePagesError {
+    #[error("The Navigator.pages must not be empty to use the Navigator.pages API")]
+    Empty,
+    #[error("Either onDidRemovePage or onPopPage must be provided to use the Navigator.pages API but not both.")]
+    RemovalCallback,
+    #[error(transparent)]
+    DuplicateKey(#[from] DuplicatePageKey),
+}
+
+impl DeclarativePagesError {
+    /// The same diagnostics visible to the framework's debug error handler.
+    #[must_use]
+    pub fn to_flutter_error(&self) -> incular_core::FlutterError {
+        incular_core::FlutterError::new(self.to_string())
+    }
+}
+
 #[derive(Default)]
 struct NavigatorState {
     next_id: u64,
@@ -1561,6 +1580,39 @@ impl Navigator {
         route.state = value;
         state.revision = state.revision.checked_add(1).expect("revision exhausted");
         true
+    }
+
+    /// Applies an explicit Flutter-style pages configuration. The list
+    /// must have at least one page and exactly one removal contract:
+    /// either the legacy onPopPage or the current onDidRemovePage.
+    /// Invalid input is reported in debug builds without changing the
+    /// mounted history. Low-level [Self::set_pages] remains compatible
+    /// with applications that intentionally manage an empty stack.
+    pub fn set_declarative_pages(
+        &self,
+        pages: impl IntoIterator<Item = Page>,
+    ) -> Result<(), DeclarativePagesError> {
+        let pages: Vec<Page> = pages.into_iter().collect();
+        let validation = if pages.is_empty() {
+            Err(DeclarativePagesError::Empty)
+        } else {
+            let state = self.state.borrow();
+            if state.on_did_remove_page.is_some() == state.legacy_on_pop_page.is_some() {
+                Err(DeclarativePagesError::RemovalCallback)
+            } else {
+                Ok(())
+            }
+        };
+        if let Err(error) = validation {
+            if cfg!(debug_assertions) {
+                let details = incular_core::FlutterErrorDetails::from_error(&error.to_flutter_error())
+                    .library("widget library");
+                incular_core::FlutterError::report_error(&details);
+            }
+            return Err(error);
+        }
+        self.set_pages(pages)?;
+        Ok(())
     }
 
     /// Reconciles the stack to declarative pages.

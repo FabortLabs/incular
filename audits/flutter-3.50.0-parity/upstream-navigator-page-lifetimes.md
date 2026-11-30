@@ -41,3 +41,16 @@ the route can still retire it.
 
 The 24 declarative page cases, 19 mounted pop and Android Back
 regressions, and focused widget Back dispatch suites passed.
+
+## Explicit page configuration
+
+Pinned :3881 and :3912 passed. An explicit Flutter-style page list now
+uses `Navigator::set_declarative_pages`, which reports the exact
+framework diagnostics for an empty list or an absent/ambiguous
+onPopPage versus onDidRemovePage callback. The tests verify the
+two-line debug description, ordering of the empty-list check, and
+zero mutations or visible element replacement on rejection. The
+low-level `set_pages` retains Incular's intentional ability to
+manage an empty stack without opting into Flutter's configuration rules.
+
+All 26 focused native page tests passed.
