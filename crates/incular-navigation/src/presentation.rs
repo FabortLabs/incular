@@ -1119,6 +1119,8 @@ struct OverlayEntryIdentity {
     disposed: Cell<bool>,
     dispatch_depth: Cell<usize>,
     mount_notifier: RefCell<Option<ChangeNotifier>>,
+    #[cfg(debug_assertions)]
+    allocation: RefCell<Option<incular_core::memory::allocations::ObjectLifetime>>,
 }
 
 impl OverlayEntryIdentity {
@@ -1133,6 +1135,10 @@ impl OverlayEntryIdentity {
             disposed: Cell::new(false),
             dispatch_depth: Cell::new(0),
             mount_notifier: RefCell::new(None),
+            #[cfg(debug_assertions)]
+            allocation: RefCell::new(Some(
+                incular_core::memory::allocations::ObjectLifetime::new("widgets", "OverlayEntry"),
+            )),
         })
     }
 
@@ -1362,6 +1368,11 @@ impl OverlayEntry {
         }
         self.identity.disposed.set(true);
         self.identity.finish_dispose();
+        #[cfg(debug_assertions)]
+        {
+            let allocation = self.identity.allocation.borrow_mut().take();
+            drop(allocation);
+        }
         Ok(())
     }
 
