@@ -6192,3 +6192,6 @@ packages/flutter/test/widgets/routes_test.dart	1661	default barrierCurve	paired-
 packages/flutter/test/widgets/routes_test.dart	1723	custom barrierCurve	paired-match	upstream-general-dialog-escape.md#mounted-barrier-fade-and-dismissal
 packages/flutter/test/widgets/routes_test.dart	1786	white barrierColor	paired-match	upstream-general-dialog-escape.md#mounted-barrier-fade-and-dismissal
 packages/flutter/test/widgets/routes_test.dart	2821	showGeneralDialog applies custom barrierBuilder	paired-match	upstream-general-dialog-escape.md#custom-barrier-builder
+packages/flutter/test/widgets/routes_test.dart	1208	positioning with anchorPoint	paired-match	upstream-general-dialog-escape.md#placement-on-a-split-display
+packages/flutter/test/widgets/routes_test.dart	1246	positioning with Directionality	paired-match	upstream-general-dialog-escape.md#placement-on-a-split-display
+packages/flutter/test/widgets/routes_test.dart	1283	positioning by default	paired-match	upstream-general-dialog-escape.md#placement-on-a-split-display

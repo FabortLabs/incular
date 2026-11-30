@@ -1,7 +1,9 @@
 use std::{error::Error, fmt, rc::Rc, time::Duration};
 
-use incular_core::Color;
-use incular_widgets::{BuildContext, DoubleAnimation, FadeTransition, Widget};
+use incular_core::{Color, Offset};
+use incular_widgets::{
+    BuildContext, DisplayFeatureSubScreen, DoubleAnimation, FadeTransition, Widget,
+};
 
 use crate::{
     ModalBarrier, Navigator, PageRouteBuilder, PageTransitionBuilder, PendingRoute,
@@ -9,11 +11,14 @@ use crate::{
 };
 
 /// A neutral dialog route with the defaults of Flutter's `showGeneralDialog`.
-/// Its content and transition need no design-system widgets.
+/// Its content and transition need no design-system widgets. Without an
+/// explicit anchor, the dialog uses the mounted Directionality to select
+/// the start-most sub-screen of its view.
 #[must_use]
 #[derive(Clone)]
 pub struct GeneralDialog {
     child: Widget,
+    anchor_point: Option<Offset>,
     barrier: ModalBarrier,
     duration: Duration,
     transition: Option<PageTransitionBuilder>,
@@ -27,6 +32,7 @@ impl GeneralDialog {
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             child: child.into(),
+            anchor_point: None,
             barrier: ModalBarrier {
                 dismissible: false,
                 color: Color::from_argb32(0x80000000),
@@ -39,6 +45,13 @@ impl GeneralDialog {
             request_focus: None,
             settings: None,
         }
+    }
+
+    /// Places dialog content in the sub-screen closest to this view-local point.
+    /// The barrier can still cover the whole navigator.
+    pub fn anchor_point(mut self, anchor: Offset) -> Self {
+        self.anchor_point = Some(anchor);
+        self
     }
 
     pub fn barrier_dismissible(mut self, dismissible: bool) -> Self {
@@ -114,7 +127,12 @@ impl GeneralDialog {
         }
         .ok_or(GeneralDialogError::MissingNavigator)?;
         let transition = self.transition;
-        let mut builder = PageRouteBuilder::new("", self.child)
+        let screen = DisplayFeatureSubScreen::new(self.child);
+        let screen = match self.anchor_point {
+            Some(anchor) => screen.anchor_point(anchor),
+            None => screen,
+        };
+        let mut builder = PageRouteBuilder::new("", screen)
             .presentation(RoutePresentation::modal(self.barrier))
             .transition_duration(self.duration)
             .reverse_transition_duration(self.duration)

@@ -4,7 +4,10 @@ use std::{
     time::Duration,
 };
 
-use incular_config::{Constraints, EdgeInsets};
+use incular_config::{
+    Constraints, DisplayFeature, DisplayFeatureState, DisplayFeatureType, EdgeInsets,
+    RuntimeEnvironment, TextDirection,
+};
 use incular_core::{
     Code, Color, InputEvent, KeyboardEvent, KeyboardKey, NamedKey, Offset, PointerPhase, Rect,
     Size, time::Instant,
@@ -15,7 +18,7 @@ use incular_navigation::{
 };
 use incular_rendering::{Brush, DisplayList, PaintCommand};
 use incular_runtime::{RouteOutlet, Runtime};
-use incular_widgets::{Curves, Padding, PopScope, SizedBox, Stack, Widget};
+use incular_widgets::{Curves, Directionality, Padding, PopScope, SizedBox, Stack, Widget};
 
 struct Fixture {
     navigator: Navigator,
@@ -29,6 +32,20 @@ struct Fixture {
 
 impl Fixture {
     fn new(nested: bool) -> Self {
+        Self::with_view(
+            nested,
+            Size::new(320., 240.),
+            Vec::new(),
+            Some(TextDirection::Ltr),
+        )
+    }
+
+    fn with_view(
+        nested: bool,
+        size: Size,
+        display_features: Vec<DisplayFeature>,
+        direction: Option<TextDirection>,
+    ) -> Self {
         let navigator = Navigator::new();
         let mut runtime = Runtime::new(Stack::new(Vec::<Widget>::new()).into()).unwrap();
         let scope = runtime.spawner().scope();
@@ -50,10 +67,22 @@ impl Fixture {
         runtime
             .register_builder(runtime.tree().root().unwrap(), {
                 let outlet = outlet.clone();
-                move || Stack::new([outlet.borrow().widget()]).into()
+                move || {
+                    let outlet = outlet.borrow().widget();
+                    let child = match direction {
+                        Some(direction) => Directionality::new(direction, outlet).into(),
+                        None => outlet,
+                    };
+                    Stack::new([child]).into()
+                }
             })
             .unwrap();
-        let constraints = Constraints::tight(Size::new(320., 240.));
+        let constraints = Constraints::tight(size);
+        runtime.set_environment(RuntimeEnvironment {
+            viewport: size,
+            display_features,
+            ..RuntimeEnvironment::default()
+        });
         let start = Instant::now();
         runtime.run_frame_at(constraints, start).unwrap();
         RouteOutlet::attach(&outlet, &mut runtime).unwrap();
@@ -509,4 +538,90 @@ fn a_custom_barrier_builder_receives_live_details_and_wraps_the_mounted_barrier(
     fixture.tap_at(6, Offset::new(30., 180.));
     fixture.draw(8);
     assert_eq!(fixture.navigator.current().unwrap().id, fixture.home);
+}
+
+const FOLDABLE_VIEW: Size = Size {
+    width: 800.,
+    height: 600.,
+};
+
+fn display_hinge_fixture(direction: Option<TextDirection>) -> Fixture {
+    Fixture::with_view(
+        false,
+        FOLDABLE_VIEW,
+        vec![DisplayFeature {
+            bounds: Rect::from_origin_size(Offset::new(390., 0.), Size::new(20., 600.)),
+            kind: DisplayFeatureType::Hinge,
+            state: DisplayFeatureState::Unknown,
+        }],
+        direction,
+    )
+}
+
+fn show_hinge_dialog(fixture: &mut Fixture, anchor: Option<Offset>) {
+    let dlg = GeneralDialog::new(Widget::from(SizedBox::expand()).with_key("dialog"));
+    let dlg = match anchor {
+        Some(anchor) => dlg.anchor_point(anchor),
+        None => dlg,
+    };
+    fixture.show(dlg).unwrap();
+    fixture.draw(2);
+    fixture.draw(203);
+}
+
+fn mounted_dialog_bounds(fixture: &Fixture) -> Rect {
+    let tree = fixture.runtime.tree();
+    tree.element_bounds(tree.element_with_key(&"dialog".into()).unwrap())
+        .unwrap()
+}
+
+/// routes_test.dart:1208
+#[test]
+fn a_dialog_anchor_selects_the_screen_on_the_far_side_of_a_vertical_hinge() {
+    let mut fixture = display_hinge_fixture(None);
+    show_hinge_dialog(&mut fixture, Some(Offset::new(1000., 0.)));
+    assert_eq!(
+        mounted_dialog_bounds(&fixture),
+        Rect::from_origin_size(Offset::new(410., 0.), Size::new(390., 600.))
+    );
+}
+
+/// routes_test.dart:1246
+#[test]
+fn a_dialog_without_an_anchor_uses_the_right_screen_in_rtl() {
+    let mut fixture = display_hinge_fixture(Some(TextDirection::Rtl));
+    show_hinge_dialog(&mut fixture, None);
+    assert_eq!(
+        mounted_dialog_bounds(&fixture),
+        Rect::from_origin_size(Offset::new(410., 0.), Size::new(390., 600.))
+    );
+}
+
+/// routes_test.dart:1283
+#[test]
+fn a_dialog_without_an_anchor_uses_the_left_screen_in_ltr() {
+    let mut fixture = display_hinge_fixture(Some(TextDirection::Ltr));
+    show_hinge_dialog(&mut fixture, None);
+    assert_eq!(
+        mounted_dialog_bounds(&fixture),
+        Rect::from_origin_size(Offset::ZERO, Size::new(390., 600.))
+    );
+
+    let dialog = fixture
+        .runtime
+        .tree()
+        .element_with_key(&"dialog".into())
+        .unwrap();
+    let mut environment = fixture.runtime.environment();
+    environment.display_features.clear();
+    assert!(fixture.runtime.set_environment(environment));
+    fixture.draw(204);
+    assert_eq!(
+        mounted_dialog_bounds(&fixture),
+        Rect::from_origin_size(Offset::ZERO, FOLDABLE_VIEW)
+    );
+    assert_eq!(
+        fixture.runtime.tree().element_with_key(&"dialog".into()),
+        Some(dialog)
+    );
 }

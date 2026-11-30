@@ -69,3 +69,17 @@ counterpart wraps the original green barrier in 12 logical pixels of
 padding, verifies the paint, details and actual accessibility bounds,
 then taps both outside and inside the inset to check that only the
 inside tap dismisses the route. All 14 dialog and barrier checks passed.
+
+## Placement on a split display
+
+Pinned original `routes_test.dart:1208,1246,1283` and all 17
+native dialog cases passed. The actual dialog content is now laid out
+within the selected `DisplayFeatureSubScreen`; the anchor does not
+shrink the independent modal barrier. For an 800-by-600 view with a
+vertical hinge spanning x=390 to x=410, an explicit far-right anchor
+or mounted RTL direction places the content in x=[410,800], and LTR
+places it in x=[0,390]. When the display feature is removed while the
+dialog remains open, that same mounted child expands to the full view.
+
+As with the underlying Flutter widget, an omitted anchor requires a
+mounted Directionality. An explicit anchor does not need one.
