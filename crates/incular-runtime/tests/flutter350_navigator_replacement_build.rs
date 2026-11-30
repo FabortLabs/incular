@@ -16,8 +16,9 @@ fn route_pages_do_not_rebuild_when_replacement_animations_advance_or_complete() 
         PageRouteBuilder::new(
             name,
             Widget::from(Builder::new(move |context| {
-                let route = ModalRoute::of(context).expect("the builder sees its own modal route");
-                log.borrow_mut().push((name, route.can_pop()));
+                let can_pop =
+                    ModalRoute::can_pop_of(context).expect("the builder sees its own modal route");
+                log.borrow_mut().push((name, can_pop));
                 SizedBox::expand().into()
             }))
             .with_key(name),

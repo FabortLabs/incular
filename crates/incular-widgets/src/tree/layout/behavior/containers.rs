@@ -593,6 +593,13 @@ impl WidgetTree {
                     StackFit::Expand => Constraints::tight(constraints.biggest()),
                     StackFit::Passthrough => constraints,
                 };
+                if let Some(incoming) = self.element_for_render(id)
+                    .and_then(|element| self.elements.get(element.0))
+                    .and_then(|element| element.widget.semantic_properties().navigation_prebuild_slot)
+                    .and_then(|slot| children.get(slot).copied())
+                {
+                    self.prebuild_incoming_route(incoming, non_positioned_constraints)?;
+                }
                 let mut max_non_pos_w: f32 = 0.0;
                 let mut max_non_pos_h: f32 = 0.0;
                 let mut has_non_positioned = false;
@@ -779,6 +786,35 @@ impl WidgetTree {
     /// Here the parent looks through constraint-independent builders,
     /// materializing them first, and animation tickers: both lay their only
     /// child out unchanged.
+    fn prebuild_incoming_route(
+        &mut self,
+        root: RenderObjectId,
+        constraints: Constraints,
+    ) -> Result<(), TreeError> {
+        let mut pending = vec![root];
+        while let Some(render) = pending.pop() {
+            let Some(node) = self.renders.get(render.0) else {
+                continue;
+            };
+            match node.object.kind() {
+                RenderKind::Visibility { visible: false, .. } => continue,
+                RenderKind::LayoutBuilder => {
+                    // Only ordinary builders can run without the
+                    // constraints of their actual place in route layout.
+                    if !self.forwards_container_parent_data(render) {
+                        continue;
+                    }
+                    self.materialize_layout_builder(render, constraints)?;
+                }
+                _ => {}
+            }
+            if let Some(node) = self.renders.get(render.0) {
+                pending.extend(node.children.iter().rev().copied());
+            }
+        }
+        Ok(())
+    }
+
     fn parent_data_render(
         &mut self,
         child: RenderObjectId,

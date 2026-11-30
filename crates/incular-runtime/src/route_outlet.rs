@@ -1075,6 +1075,10 @@ impl RouteOutlet {
             }
         }
         let mut children = Vec::with_capacity(routes.len() + exiting.len() * 2);
+        let entering_before_dependents = self.presented.is_some_and(|previous| {
+            attempt.active != Some(previous) && self.navigator.observes_modal_currency(previous)
+        });
+        let mut navigation_prebuild_slot = None;
         // A replaced only route stays under its replacement.
         for leaving in exiting
             .iter()
@@ -1105,6 +1109,9 @@ impl RouteOutlet {
                 if visible && let Some(barrier) = barrier {
                     children.push(self.veil_widget(route.id, &barrier));
                 }
+                if entering_before_dependents && attempt.active == Some(route.id) {
+                    navigation_prebuild_slot = Some(children.len());
+                }
                 children.push(self.content_widget(
                     route,
                     visible,
@@ -1133,11 +1140,13 @@ impl RouteOutlet {
         // route tags live on the per-route wrappers inside. A stable scope
         // wraps the stack even when empty, so the nearest
         // nested outlet owns the default dismissal of barriers within it.
-        let root = self.barrier_dismiss_scope.wrap(
-            Stack::new(children)
-                .clip_behavior(self.navigator.clip_behavior())
-                .into(),
-        );
+        let stack = Widget::from(Stack::new(children).clip_behavior(self.navigator.clip_behavior()));
+        let stack = if let Some(slot) = navigation_prebuild_slot {
+            stack.with_navigation_prebuild_slot(slot)
+        } else {
+            stack
+        };
+        let root = self.barrier_dismiss_scope.wrap(stack);
         let root = incular_widgets::internal::RouteInputFence::new({
             let navigator = self.navigator.clone();
             move || navigator.input_epoch() == input_epoch

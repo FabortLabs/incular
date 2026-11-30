@@ -490,6 +490,16 @@ impl Widget {
         self
     }
 
+    /// An incoming route's ordinary builders run before covered routes
+    /// rebuild from the navigation status change. The stack still lays
+    /// out and paints its children in the usual order.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_navigation_prebuild_slot(mut self, slot: usize) -> Self {
+        self.semantic_properties_mut().navigation_prebuild_slot = Some(slot);
+        self
+    }
+
     /// Attaches native text-input hints to the retained editor without making
     /// the renderer-neutral widget depend on a platform window handle.
     #[doc(hidden)]

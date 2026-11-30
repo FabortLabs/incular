@@ -9,6 +9,7 @@ use std::{
     rc::{Rc, Weak},
 };
 
+use incular_core::reactivity::DependencySource;
 use incular_widgets::BuildContext;
 
 use super::{NavigationEvent, Navigator, NavigatorObserver, Route, RouteId, RouteSettings};
@@ -19,6 +20,85 @@ pub enum RoutePopDisposition {
     Pop,
     DoNotPop,
     Bubble,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ModalAspect {
+    All,
+    Current,
+    CanPop,
+    Settings,
+}
+
+struct ObservedAspect<T> {
+    value: T,
+    source: DependencySource,
+}
+
+#[derive(Default)]
+pub(crate) struct ModalAspects {
+    pub(super) revision: u64,
+    current: Option<ObservedAspect<bool>>,
+    can_pop: Option<ObservedAspect<bool>>,
+    settings: Option<ObservedAspect<RouteSettings>>,
+}
+
+impl ModalAspects {
+    pub(super) fn read(
+        &mut self,
+        aspect: ModalAspect,
+        current: bool,
+        can_pop: bool,
+        settings: &RouteSettings,
+    ) {
+        fn track<T>(slot: &mut Option<ObservedAspect<T>>, value: impl FnOnce() -> T) {
+            slot.get_or_insert_with(|| ObservedAspect {
+                value: value(),
+                source: DependencySource::default(),
+            })
+            .source
+            .track();
+        }
+        if matches!(aspect, ModalAspect::Current | ModalAspect::All) {
+            track(&mut self.current, || current);
+        }
+        if matches!(aspect, ModalAspect::CanPop | ModalAspect::All) {
+            track(&mut self.can_pop, || can_pop);
+        }
+        if matches!(aspect, ModalAspect::Settings | ModalAspect::All) {
+            track(&mut self.settings, || settings.clone());
+        }
+    }
+
+    pub(super) fn observes_current(&self) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|aspect| aspect.source.subscriber_count() != 0)
+    }
+
+    pub(super) fn changes(
+        &mut self,
+        current: bool,
+        can_pop: bool,
+        settings: &RouteSettings,
+        out: &mut Vec<DependencySource>,
+    ) {
+        fn note<T: PartialEq + Clone>(
+            slot: &mut Option<ObservedAspect<T>>,
+            value: &T,
+            out: &mut Vec<DependencySource>,
+        ) {
+            if let Some(slot) = slot
+                && slot.value != *value
+            {
+                slot.value = value.clone();
+                out.push(slot.source.clone());
+            }
+        }
+        note(&mut self.current, &current, out);
+        note(&mut self.can_pop, &can_pop, out);
+        note(&mut self.settings, settings, out);
+    }
 }
 
 /// The route presenting a widget, as Flutter's `ModalRoute.of` returns it.
@@ -48,17 +128,42 @@ impl ModalRoute {
         Self { route, navigator }
     }
 
-    /// The route enclosing `context`, if any (Flutter's `ModalRoute.of`,
-    /// which is `maybeOf` here because Incular never panics on lookups).
+    /// The enclosing modal route, tracking its public status aspects
+    /// during a build. As with Flutter, the specific accessor methods
+    /// below subscribe only to the property they expose.
     #[must_use]
     pub fn of(context: &BuildContext<'_>) -> Option<Self> {
+        Self::for_aspect(context, ModalAspect::All)
+    }
+
+    /// Looks up a modal route without creating any status dependencies.
+    #[must_use]
+    pub fn maybe_of(context: &BuildContext<'_>) -> Option<Self> {
         context.find::<Self>()
+    }
+
+    fn for_aspect(context: &BuildContext<'_>, aspect: ModalAspect) -> Option<Self> {
+        let route = Self::maybe_of(context)?;
+        route.navigator.track_modal_aspect(route.id(), aspect);
+        Some(route)
     }
 
     /// Flutter's `ModalRoute.settingsOf`.
     #[must_use]
     pub fn settings_of(context: &BuildContext<'_>) -> Option<RouteSettings> {
-        Self::of(context).map(|route| route.route.settings)
+        Self::for_aspect(context, ModalAspect::Settings).map(|route| route.route.settings)
+    }
+
+    /// Flutter's `ModalRoute.isCurrentOf`.
+    #[must_use]
+    pub fn is_current_of(context: &BuildContext<'_>) -> Option<bool> {
+        Self::for_aspect(context, ModalAspect::Current).map(|route| route.is_current())
+    }
+
+    /// Flutter's `ModalRoute.canPopOf`.
+    #[must_use]
+    pub fn can_pop_of(context: &BuildContext<'_>) -> Option<bool> {
+        Self::for_aspect(context, ModalAspect::CanPop).map(|route| route.can_pop())
     }
 
     #[must_use]

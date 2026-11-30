@@ -305,6 +305,7 @@ pub(crate) struct SemanticProperties {
     pub(super) wraps_focus_scope: bool,
     pub(super) focus_scope_autofocus: crate::focus_keyboard::ScopeAutofocus,
     pub(super) navigation_scope_autofocus: bool,
+    pub(super) navigation_prebuild_slot: Option<usize>,
     pub(super) text_input_type: Option<TextInputTypeHint>,
     pub(super) text_input_action: Option<TextInputActionHint>,
     pub(super) callbacks: SemanticCallbacks,

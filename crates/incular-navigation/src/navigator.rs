@@ -37,6 +37,7 @@ use super::{
     RestorableRoute, Route, RouteId, RoutePresentation, RouteResult, RouteScopeKey, RouteSettings,
     RouteTransition,
 };
+use crate::route_observer::{ModalAspect, ModalAspects};
 use crate::transition_delegate::{PageTransition, PageTransitionDecisions, TransitionDelegate};
 
 /// Observable lifecycle emitted by a [`Navigator`].
@@ -523,6 +524,7 @@ struct NavigatorState {
     revision: u64,
     input_epoch: u64,
     routes: Vec<RouteEntry>,
+    modal_aspects: HashMap<RouteId, ModalAspects>,
     mounted_pop_scopes: std::collections::HashMap<
         RouteId,
         std::rc::Weak<incular_widgets::NavigationBackButtonDispatcher>,
@@ -698,6 +700,56 @@ impl Navigator {
         }
     }
 
+    pub(crate) fn track_modal_aspect(&self, route: RouteId, aspect: ModalAspect) {
+        let mut state = self.state.borrow_mut();
+        let NavigatorState { routes, revision, modal_aspects, .. } = &mut *state;
+        let Some(index) = routes.iter().position(|entry| entry.route.id == route) else {
+            return;
+        };
+        let entry = &routes[index];
+        let observed = modal_aspects.entry(route).or_default();
+        observed.revision = *revision;
+        observed.read(
+            aspect,
+            index + 1 == routes.len(),
+            index != 0 || entry.lifetime.handles_pop_internally(),
+            &entry.route.settings,
+        );
+    }
+
+    /// Whether the still-mounted route has consumers of isCurrent.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn observes_modal_currency(&self, route: RouteId) -> bool {
+        self.state.borrow().modal_aspects.get(&route).is_some_and(ModalAspects::observes_current)
+    }
+
+    fn publish_modal_changes(&self, pending: &mut Option<Box<dyn Any + Send>>) {
+        let mut changed = Vec::new();
+        {
+            let mut state = self.state.borrow_mut();
+            let NavigatorState { routes, revision, modal_aspects, .. } = &mut *state;
+            if modal_aspects.is_empty() {
+                return;
+            }
+            for (index, entry) in routes.iter().enumerate() {
+                if let Some(observed) = modal_aspects.get_mut(&entry.route.id) {
+                    observed.revision = *revision;
+                    observed.changes(
+                        index + 1 == routes.len(),
+                        index != 0 || entry.lifetime.handles_pop_internally(),
+                        &entry.route.settings,
+                        &mut changed,
+                    );
+                }
+            }
+            modal_aspects.retain(|_, observed| observed.revision == *revision);
+        }
+        for source in changed {
+            deliver_isolated(pending, || source.notify());
+        }
+    }
+
     /// Dispatches one commit's effects after its borrow ends: scope
     /// cleanups, then lifetime endings, page removal, and observer events.
     /// All callbacks run isolated, so every removed route ends and every mandatory
@@ -721,6 +773,7 @@ impl Navigator {
                 .expect("navigation input epoch exhausted");
         }
         let mut pending = None;
+        self.publish_modal_changes(&mut pending);
         for (scope_key, cleanup) in effects.cleanups {
             deliver_isolated(&mut pending, move || cleanup(&scope_key));
         }
@@ -1535,7 +1588,10 @@ impl Navigator {
             if let Some(local) = local {
                 state.revision = state.revision.checked_add(1).expect("revision exhausted");
                 drop(state);
-                local.notify_removed();
+                let mut pending = None;
+                self.publish_modal_changes(&mut pending);
+                deliver_isolated(&mut pending, move || local.notify_removed());
+                resume_isolated(pending);
                 return PopResult::HandledLocally;
             }
             let entry = state
@@ -1987,6 +2043,10 @@ impl Navigator {
         }
         owner.lifetime.state.borrow_mut().local_history.push(entry);
         state.revision = state.revision.checked_add(1).expect("revision exhausted");
+        drop(state);
+        let mut pending = None;
+        self.publish_modal_changes(&mut pending);
+        resume_isolated(pending);
         true
     }
 
@@ -2018,7 +2078,10 @@ impl Navigator {
             state.revision = state.revision.checked_add(1).expect("revision exhausted");
             removed
         };
-        removed.notify_removed();
+        let mut pending = None;
+        self.publish_modal_changes(&mut pending);
+        deliver_isolated(&mut pending, move || removed.notify_removed());
+        resume_isolated(pending);
         true
     }
 
