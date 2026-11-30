@@ -6953,3 +6953,8 @@ packages/flutter/test/widgets/image_test.dart	2322	Image defers loading while fa
 packages/flutter/test/widgets/image_test.dart	2657	Image opacity	paired-match	upstream-provider-image-opacity-raster.md
 packages/flutter/test/widgets/image_test.dart	2652	Rotated images	paired-mismatch	upstream-provider-image-edge-and-debug-raster.md#rotated-image-edges
 packages/flutter/test/widgets/image_test.dart	2859	Failed image loads in debug mode	paired-match	upstream-provider-image-edge-and-debug-raster.md#missing-asset-while-debugging
+packages/flutter/test/widgets/windowing_test.dart	458	Window does not throw	paired-match	upstream-native-window-scope.md#confirmed-destruction-for-a-regular-window
+packages/flutter/test/widgets/windowing_test.dart	1981	Can access WindowScope.isDestroyedOf for regular windows	paired-match	upstream-native-window-scope.md#confirmed-destruction-for-a-regular-window
+packages/flutter/test/widgets/windowing_test.dart	2091	Can access WindowScope.maybeIsDestroyedOf for regular windows	paired-match	upstream-native-window-scope.md#confirmed-destruction-for-a-regular-window
+packages/flutter/test/widgets/windowing_test.dart	2201	WindowScope.maybeIsDestroyedOf returns null without a WindowScope ancestor	paired-match	upstream-native-window-scope.md#confirmed-destruction-for-a-regular-window
+packages/flutter/test/widgets/windowing_test.dart	2220	Dependent rebuilds when the window is destroyed	paired-match	upstream-native-window-scope.md#confirmed-destruction-for-a-regular-window

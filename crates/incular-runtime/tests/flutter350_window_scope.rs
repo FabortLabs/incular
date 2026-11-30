@@ -241,3 +241,97 @@ fn optional_window_modes_only_rebuild_for_their_native_acknowledgments() {
         }
     }
 }
+
+#[test]
+fn a_regular_application_window_mounts_and_exposes_both_destroyed_readers_as_false() {
+    let values = Rc::new(RefCell::new(Vec::new()));
+    let observed = values.clone();
+    let mut app = Application::new(move |_| {
+        let observed = observed.clone();
+        Builder::new(move |context| {
+            observed.borrow_mut().push((
+                WindowScope::is_destroyed_of(context),
+                WindowScope::maybe_is_destroyed_of(context),
+            ));
+            SizedBox::shrink().into()
+        })
+        .into()
+    })
+    .unwrap();
+    let window = app.primary_window();
+    frame(&mut app, window);
+    assert!(app.contains_window(window));
+    assert_eq!(*values.borrow(), [(false, Some(false))]);
+}
+
+#[test]
+fn an_unhosted_tree_has_no_window_destruction_state() {
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    let saved = observed.clone();
+    let mut runtime = Runtime::new(
+        Builder::new(move |context| {
+            saved
+                .borrow_mut()
+                .push(WindowScope::maybe_is_destroyed_of(context));
+            SizedBox::shrink().into()
+        })
+        .into(),
+    )
+    .unwrap();
+    runtime
+        .run_frame(Constraints::tight(Size::new(320., 200.)))
+        .unwrap();
+    assert_eq!(*observed.borrow(), [None]);
+}
+
+#[test]
+fn native_close_rebuilds_the_destroyed_reader_once_and_late_focus_does_not_revive_it() {
+    let destroyed = Rc::new(RefCell::new(Vec::new()));
+    let titles = Rc::new(RefCell::new(Vec::new()));
+    let mut app = Application::new_with_options(WindowOptions::new("Inspect close"), {
+        let destroyed = destroyed.clone();
+        let titles = titles.clone();
+        move |_| {
+            let destroyed = destroyed.clone();
+            let titles = titles.clone();
+            Column::new([
+                Builder::new(move |context| {
+                    destroyed
+                        .borrow_mut()
+                        .push(WindowScope::is_destroyed_of(context));
+                    SizedBox::shrink().into()
+                }),
+                Builder::new(move |context| {
+                    titles.borrow_mut().push(WindowScope::title_of(context));
+                    SizedBox::shrink().into()
+                }),
+            ])
+            .into()
+        }
+    })
+    .unwrap();
+    let window = app.primary_window();
+    frame(&mut app, window);
+    assert_eq!(*destroyed.borrow(), [false]);
+    let original_title = titles.borrow().clone();
+
+    app.handle_window_event(WindowEvent::lifecycle(window, WindowLifecycle::Closing));
+    frame(&mut app, window);
+    assert_eq!(*destroyed.borrow(), [false]);
+
+    app.handle_window_event(WindowEvent::lifecycle(window, WindowLifecycle::Closed));
+    // As in Flutter's controller test, explicitly pump the retained tree
+    // after the host notification and before releasing its registry slot.
+    frame(&mut app, window);
+    assert_eq!(*destroyed.borrow(), [false, true]);
+    assert_eq!(*titles.borrow(), original_title);
+
+    app.handle_window_event(WindowEvent::lifecycle(window, WindowLifecycle::Closed));
+    app.handle_window_event(WindowEvent::lifecycle(window, WindowLifecycle::Focused));
+    app.handle_window_event(WindowEvent::lifecycle(window, WindowLifecycle::Visible));
+    frame(&mut app, window);
+    assert_eq!(*destroyed.borrow(), [false, true]);
+    assert_eq!(*titles.borrow(), original_title);
+    assert!(app.close_window(window));
+    assert!(!app.contains_window(window));
+}

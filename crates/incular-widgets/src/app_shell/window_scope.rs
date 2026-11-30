@@ -17,6 +17,8 @@ pub struct WindowScopeData {
     pub is_minimized: bool,
     pub is_maximized: bool,
     pub is_fullscreen: bool,
+    /// Whether the containing native host has finished closing.
+    pub is_destroyed: bool,
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -91,6 +93,13 @@ window_aspects!(
         bool,
         is_fullscreen_of,
         maybe_is_fullscreen_of
+    ),
+    (
+        is_destroyed,
+        DestroyedAspect,
+        bool,
+        is_destroyed_of,
+        maybe_is_destroyed_of
     ),
 );
 

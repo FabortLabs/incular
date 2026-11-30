@@ -130,6 +130,7 @@ impl WindowRecord {
             is_minimized: observed.minimized.unwrap_or(false),
             is_maximized: observed.maximized.unwrap_or(false),
             is_fullscreen: observed.fullscreen.unwrap_or(false),
+            is_destroyed: self.lifecycle == WindowLifecycle::Closed,
         });
     }
 }
@@ -566,6 +567,7 @@ impl WindowManager {
             is_minimized: false,
             is_maximized: false,
             is_fullscreen: false,
+            is_destroyed: false,
         });
         let window_scope = runtime.window_scope.clone();
         let metrics = initial_metrics(&options);

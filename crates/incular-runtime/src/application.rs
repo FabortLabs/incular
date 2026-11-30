@@ -1455,6 +1455,9 @@ impl Application {
     fn handle_window_focus(&mut self, event: WindowFocusEvent, apply_view_entry: bool) {
         if self
             .with_window_mut(event.window_id, |record| {
+                if record.lifecycle == WindowLifecycle::Closed {
+                    return false;
+                }
                 record.lifecycle = if event.focused {
                     WindowLifecycle::Focused
                 } else {
@@ -1474,8 +1477,9 @@ impl Application {
                 if apply_view_entry {
                     record.runtime.handle_view_focus_entry(event.focused, event.direction);
                 }
+                true
             })
-            .is_none()
+            != Some(true)
         {
             return;
         }
@@ -1638,8 +1642,15 @@ impl Application {
                     }
                     _ => {
                         let _ = self.with_window_mut(window_id, |record| {
+                            if record.lifecycle == WindowLifecycle::Closed {
+                                return;
+                            }
                             record.lifecycle = lifecycle;
                             record.runtime.set_host_view_lifecycle(lifecycle);
+                            if lifecycle == WindowLifecycle::Closed {
+                                record.native_focused = false;
+                                record.refresh_window_scope(window_id);
+                            }
                         });
                     }
                 }
@@ -2611,6 +2622,9 @@ impl Application {
             .expect("transient presentation snapshot lock")
             .clear();
         record.scope.cancel();
+        record.lifecycle = WindowLifecycle::Closed;
+        record.native_focused = false;
+        record.refresh_window_scope(window_id);
         record.runtime.set_host_view_lifecycle(WindowLifecycle::Closed);
         record.runtime.dispose_window();
         self.native_commands
