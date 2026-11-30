@@ -110,6 +110,8 @@ mod semantics;
 mod semantics_announcement_host;
 mod semantics_debugger;
 mod shortcut_registry;
+#[cfg(debug_assertions)]
+mod shortcut_scope_diagnostics;
 mod size_changed;
 mod spell_check;
 mod transient;

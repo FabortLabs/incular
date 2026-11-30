@@ -6703,3 +6703,7 @@ packages/flutter/test/widgets/shortcuts_test.dart	691	combination	paired-match	u
 packages/flutter/test/widgets/shortcuts_test.dart	1550	single key	paired-match	upstream-shortcut-activator-diagnostics.md
 packages/flutter/test/widgets/shortcuts_test.dart	1566	no repeats	paired-match	upstream-shortcut-activator-diagnostics.md
 packages/flutter/test/widgets/shortcuts_test.dart	1583	combination	paired-match	upstream-shortcut-activator-diagnostics.md
+packages/flutter/test/widgets/shortcuts_test.dart	1102	Shortcuts diagnostics work.	paired-match	upstream-shortcut-scope-diagnostics.md
+packages/flutter/test/widgets/shortcuts_test.dart	1130	Shortcuts diagnostics work when debugLabel specified.	paired-match	upstream-shortcut-scope-diagnostics.md
+packages/flutter/test/widgets/shortcuts_test.dart	1152	Shortcuts diagnostics work when manager not specified.	paired-match	upstream-shortcut-scope-diagnostics.md
+packages/flutter/test/widgets/shortcuts_test.dart	1176	Shortcuts diagnostics work when manager specified.	paired-match	upstream-shortcut-scope-diagnostics.md

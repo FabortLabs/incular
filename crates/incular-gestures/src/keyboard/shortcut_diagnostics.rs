@@ -2,7 +2,10 @@ use incular_core::{
     DiagnosticsNode, DiagnosticsProperty, KeyboardKey, LogicalKeyboardKey, Modifiers,
 };
 
-use super::{CharacterActivator, LogicalKeySet, SingleActivator};
+use super::{
+    CharacterActivator, CommandId, ErasedIntent, LogicalKeySet, ShortcutActivator, Shortcuts,
+    SingleActivator,
+};
 
 fn logical_label(key: &KeyboardKey) -> String {
     if let KeyboardKey::Character(value) = key {
@@ -16,7 +19,15 @@ fn logical_label(key: &KeyboardKey) -> String {
         return format!("Key {}", value.to_uppercase());
     }
     if let KeyboardKey::Named(named) = key {
-        return format!("{named:?}");
+        return match named {
+            incular_core::NamedKey::ArrowLeft => "Arrow Left".into(),
+            incular_core::NamedKey::ArrowRight => "Arrow Right".into(),
+            incular_core::NamedKey::ArrowUp => "Arrow Up".into(),
+            incular_core::NamedKey::ArrowDown => "Arrow Down".into(),
+            incular_core::NamedKey::PageUp => "Page Up".into(),
+            incular_core::NamedKey::PageDown => "Page Down".into(),
+            _ => format!("{named:?}"),
+        };
     }
     format!("{key:?}")
 }
@@ -120,5 +131,55 @@ impl CharacterActivator {
             self.debug_describe_keys(),
             self.include_repeats,
         )
+    }
+}
+
+/// One real, typed activation entry inspected without running its action.
+#[doc(hidden)]
+pub struct ShortcutBindingDiagnostic {
+    pub keys: String,
+    pub activator: ShortcutActivator,
+    pub activator_type: &'static str,
+    pub activator_id: usize,
+    pub command_type: &'static str,
+    pub command_id: usize,
+    pub intent: ErasedIntent,
+}
+
+impl<C: CommandId> Shortcuts<C> {
+    /// Snapshots the effective Flutter-style activator bindings in order.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn describe_activator_bindings(&self) -> Vec<ShortcutBindingDiagnostic> {
+        let mut seen = std::collections::HashSet::new();
+        self.scopes
+            .iter()
+            .rev()
+            .flat_map(|scope| &scope.activators)
+            .filter(|(activator, _)| seen.insert(activator.clone()))
+            .map(|(activator, intent)| {
+                let (activator_type, keys) = match activator {
+                    ShortcutActivator::LogicalSet(set) => {
+                        ("LogicalKeySet", set.debug_describe_keys())
+                    }
+                    ShortcutActivator::Single(single) => {
+                        ("SingleActivator", single.debug_describe_keys())
+                    }
+                    ShortcutActivator::Character(character) => {
+                        ("CharacterActivator", character.debug_describe_keys())
+                    }
+                    _ => ("ShortcutActivator", format!("{activator:?}")),
+                };
+                ShortcutBindingDiagnostic {
+                    keys,
+                    activator: activator.clone(),
+                    activator_type,
+                    activator_id: std::ptr::from_ref(activator) as usize,
+                    command_type: std::any::type_name::<C>(),
+                    command_id: std::ptr::from_ref(intent) as usize,
+                    intent: ErasedIntent::from_intent(intent),
+                }
+            })
+            .collect()
     }
 }

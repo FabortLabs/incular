@@ -1161,6 +1161,7 @@ pub enum ShortcutMatch {
 
 mod shortcut_manager;
 mod shortcut_diagnostics;
+pub use shortcut_diagnostics::ShortcutBindingDiagnostic;
 pub use shortcut_manager::ShortcutManager;
 
 type ScopedShortcutFinder =
@@ -1195,6 +1196,21 @@ impl ErasedShortcutScope {
                 primary
                     .find_match(event, keyboard)
                     .or_else(|| fallback.find_match(event, keyboard))
+            }),
+            modal: None,
+        })
+    }
+
+    /// Combines two shared typed maps while preserving primary precedence.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_shared_shortcut_sets<A: CommandId, B: CommandId>(
+        primary: Rc<Shortcuts<A>>,
+        fallback: Rc<Shortcuts<B>>,
+    ) -> Rc<Self> {
+        Rc::new(Self {
+            finder: Rc::new(move |event, keyboard| {
+                primary.find_match(event, keyboard).or_else(|| fallback.find_match(event, keyboard))
             }),
             modal: None,
         })

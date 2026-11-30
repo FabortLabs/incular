@@ -77,6 +77,17 @@ impl<C: CommandId> ShortcutManager<C> {
         true
     }
 
+    /// Inspector snapshot without adding a build dependency.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn describe_bindings(&self) -> (usize, Vec<super::ShortcutBindingDiagnostic>) {
+        let bindings = self.0.shortcuts.borrow().clone();
+        (
+            Rc::as_ptr(&self.0) as usize,
+            bindings.describe_activator_bindings(),
+        )
+    }
+
     #[must_use]
     pub fn shortcuts(&self) -> Rc<Shortcuts<C>> {
         self.0.changes.track();

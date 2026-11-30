@@ -109,20 +109,55 @@ pub struct ShortcutScope {
     shortcuts: Rc<incular_gestures::ErasedShortcutScope>,
     include_semantics: bool,
     debug_label: Option<Rc<str>>,
+    #[cfg(debug_assertions)]
+    debug_bindings: Option<Rc<super::shortcut_scope_diagnostics::ReadBindings>>,
     child: Widget,
 }
 
 impl ShortcutScope {
     #[must_use]
     pub fn new<C: CommandId>(shortcuts: Rc<Shortcuts<C>>, child: impl Into<Widget>) -> Self {
-        Self::from_erased(shortcuts.erased_scope(), child.into())
+        let scope = Self::from_erased(shortcuts.erased_scope(), child.into());
+        #[cfg(debug_assertions)]
+        let scope = scope.with_binding_inspector(move || (None, shortcuts.describe_activator_bindings()));
+        scope
     }
 
     /// Installs an externally managed mapping. Changing its bindings does
     /// not remount this focus boundary or its child.
     #[must_use]
     pub fn manager<C: CommandId>(manager: ShortcutManager<C>, child: impl Into<Widget>) -> Self {
-        Self::from_erased(manager.erased_scope(), child.into())
+        let scope = Self::from_erased(manager.erased_scope(), child.into());
+        #[cfg(debug_assertions)]
+        let scope = scope.with_binding_inspector(move || {
+            let (id, bindings) = manager.describe_bindings();
+            (Some(id), bindings)
+        });
+        scope
+    }
+
+    /// Combines two typed maps without forcing unrelated intents into one
+    /// application enum. The primary map has precedence on matching keys.
+    #[must_use]
+    pub fn combine<A: CommandId, B: CommandId>(
+        primary: Rc<Shortcuts<A>>,
+        fallback: Rc<Shortcuts<B>>,
+        child: impl Into<Widget>,
+    ) -> Self {
+        let scope = Self::from_erased(
+            incular_gestures::ErasedShortcutScope::from_shared_shortcut_sets(
+                primary.clone(), fallback.clone(),
+            ),
+            child.into(),
+        );
+        #[cfg(debug_assertions)]
+        let scope = scope.with_binding_inspector(move || {
+            let mut bindings = primary.describe_activator_bindings();
+            let seen: std::collections::HashSet<_> = bindings.iter().map(|binding| binding.activator.clone()).collect();
+            bindings.extend(fallback.describe_activator_bindings().into_iter().filter(|binding| !seen.contains(&binding.activator)));
+            (None, bindings)
+        });
+        scope
     }
 
     pub(crate) fn from_erased(
@@ -133,6 +168,8 @@ impl ShortcutScope {
             shortcuts,
             include_semantics: true,
             debug_label: None,
+            #[cfg(debug_assertions)]
+            debug_bindings: None,
             child,
         }
     }
@@ -140,8 +177,29 @@ impl ShortcutScope {
     /// Sets the diagnostic suffix for the passive focus boundary.
     #[must_use]
     pub fn debug_label(mut self, label: impl AsRef<str>) -> Self {
-        self.debug_label = Some(Rc::from(format!("Shortcuts: {}", label.as_ref())));
+        self.debug_label = Some(Rc::from(label.as_ref()));
         self
+    }
+
+    #[cfg(debug_assertions)]
+    fn with_binding_inspector(
+        mut self,
+        inspect: impl Fn() -> super::shortcut_scope_diagnostics::ShortcutInspection + 'static,
+    ) -> Self {
+        self.debug_bindings = Some(Rc::new(inspect));
+        self
+    }
+
+    /// Debug properties of the effective shortcut map and any external manager.
+    #[must_use]
+    pub fn debug_properties(&self) -> Vec<incular_core::DiagnosticsNode> {
+        #[cfg(debug_assertions)]
+        {
+            let snapshot = self.debug_bindings.as_ref().map(|inspect| inspect()).unwrap_or_default();
+            super::shortcut_scope_diagnostics::properties(self.debug_label.as_deref(), snapshot)
+        }
+        #[cfg(not(debug_assertions))]
+        Vec::new()
     }
 
     /// Controls the passive accessibility annotation, not keyboard routing.
@@ -160,7 +218,10 @@ impl From<ShortcutScope> for Widget {
                 shortcut_scope: Some(scope.shortcuts),
                 ..Default::default()
             },
-            Some(scope.debug_label.unwrap_or_else(|| Rc::from("Shortcuts"))),
+            Some(scope.debug_label.map_or_else(
+                || Rc::from("Shortcuts"),
+                |label| Rc::from(format!("Shortcuts: {label}")),
+            )),
             false,
             scope.include_semantics,
         )

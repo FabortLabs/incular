@@ -74,7 +74,7 @@ pub use force_press::{
     ForceInterpolation, ForcePressDetails, ForcePressGestureRecognizer, ForcePressureSample,
 };
 pub use incular_core::DeviceGestureSettings;
-pub use keyboard::PrioritizedIntents;
+pub use keyboard::{PrioritizedIntents, ShortcutBindingDiagnostic};
 pub use keyboard::{
     ShortcutManager,
     Action, ActionContext, ActionDispatchInvocation, ActionDispatcher, ActionInvocationPhase, ActionInvocationSubscription,
