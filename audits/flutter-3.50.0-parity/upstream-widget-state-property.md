@@ -36,3 +36,25 @@ All eight original registrations pair. The focused native runs passed
 12 runtime cursor cases, four desktop pointer cases and eight widget
 state-property cases. The desktop check tests the adapter request,
 not a separate OS-native cursor readback.
+
+## Actual border pixels through the state transition
+
+The authored Flutter probe and Linux wgpu software-Vulkan readback
+compare an absent border, both transparent transition endpoints,
+a visible hovered border, hover removal, and hover re-entry at DPR
+1 and 2. Both engines reproduce the full baseline RGBA buffer
+whenever the border should be absent. The midpoint only colors a
+two-logical-pixel band. The final opaque border colors exactly four,
+leaving the exterior black and the interior white. The native root
+stays mounted across all updates; no default or residual hairline
+appears.
+
+There is one measured paint difference, not an antialias tolerance:
+Flutter's interpolated exact 0.5 alpha gives [128, 128, 255, 255]
+against white, whereas Incular gives [127, 127, 255, 255].
+Both give [127, 127, 255, 255] for an explicitly packed 0x800000ff
+input. The identical packing of the Flutter midpoint and the explicit
+byte color therefore does not imply identical blending. Retaining
+fractional alpha through paint lowering is still open. The geometry
+test passes, and the separate opt-in exact midpoint test reproduces
+the failure. These authored readbacks add no original registration.
