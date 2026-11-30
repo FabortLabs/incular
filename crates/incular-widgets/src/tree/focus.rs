@@ -2625,6 +2625,17 @@ impl WidgetTree {
         &self,
         current: Option<ElementId>,
     ) -> Option<(Option<ElementId>, bool)> {
+        self.take_native_focus_change(current, false)
+    }
+
+    /// Lets a host distinguish an explicit request for the currently
+    /// remembered node from a silent local focus acknowledgment.
+    #[doc(hidden)]
+    pub fn take_native_focus_change(
+        &self,
+        current: Option<ElementId>,
+        report_repeated_request: bool,
+    ) -> Option<(Option<ElementId>, bool)> {
         if let Some(hosted) = &self.hosted_focus_nodes {
             let epoch = self.focus_epoch();
             let mut requests: Vec<_> = hosted
@@ -2648,7 +2659,7 @@ impl WidgetTree {
                 binding.node().clear_pending_focus_request();
             }
             if let Some((requested, from_editor)) = requested {
-                if Some(requested) != current {
+                if Some(requested) != current || report_repeated_request {
                     return Some((Some(requested), from_editor));
                 }
                 hosted[&requested].node().apply_host_focus(true);

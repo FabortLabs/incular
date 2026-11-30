@@ -130,6 +130,7 @@ impl ApplicationAuxiliaryViewHost {
         if let Some(registry) = self.manager.registry.upgrade() {
             let record = registry.borrow_mut().take(native.id());
             if let Some(mut record) = record {
+                record.auxiliary_parent = Some(self.parent);
                 record.runtime.bind_auxiliary_view(view.clone());
                 record.runtime.set_host_view_lifecycle(record.lifecycle);
                 registry.borrow_mut().restore(native.id(), record);

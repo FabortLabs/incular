@@ -25,6 +25,5 @@ ViewAnchor activation on Win32 or other compositors.
 :672 and :717 pair at the controller boundary. The latter replays
 the mounted activation, platform blur, unrelated view event, and
 explicit refocus, including primary-focus listener deltas of
-1, 1, 0, and 1. :809 and :854 remain partial: the nested test verifies
-the exact owner request each way, but not the auxiliary-host path
-of the original ViewAnchor fixture.
+1, 1, 0, and 1. The separate [native ViewAnchor comparison](upstream-anchored-native-view-focus.md)
+now covers the actual auxiliary-host path for :809 and :854 as well.

@@ -359,6 +359,7 @@ pub struct Runtime {
     primary_focus_node: Option<FocusNode>,
     focused_view_owner: Option<incular_widgets::ViewController>,
     auxiliary_view: Option<incular_widgets::ViewController>,
+    pending_return_from_auxiliary: bool,
     directional_focus_history: Option<DirectionalFocusHistory>,
     primary_focus_changes: incular_core::reactivity::DependencySource,
     parked_focus: Option<ParkedFocus>,
@@ -730,6 +731,7 @@ impl Runtime {
             primary_focus_node: None,
             focused_view_owner: None,
             auxiliary_view: None,
+            pending_return_from_auxiliary: false,
             directional_focus_history: None,
             primary_focus_changes: incular_core::reactivity::DependencySource::default(),
             parked_focus: None,
@@ -868,6 +870,9 @@ impl Runtime {
 
     pub(crate) fn set_host_view_lifecycle(&mut self, lifecycle: WindowLifecycle) {
         use incular_widgets::ViewLifecycle;
+        if matches!(lifecycle, WindowLifecycle::Focused | WindowLifecycle::Unfocused) {
+            self.pending_return_from_auxiliary = false;
+        }
         let lifecycle = match lifecycle {
             WindowLifecycle::Creating => ViewLifecycle::Creating,
             WindowLifecycle::Visible => ViewLifecycle::Visible,
@@ -4328,15 +4333,56 @@ impl Runtime {
     /// node becomes the runtime's focus (releasing the previous one), and an
     /// unfocused current node clears it.
     pub(crate) fn adopt_external_focus_change(&mut self) {
-        if let Some((next, from_editor)) = self.take_external_focus_change() {
+        if let Some((next, from_editor, returns_from_auxiliary)) = self.take_external_focus_change() {
             let same_node = self.primary_focus_node.as_ref().is_some_and(|previous| {
                 next.and_then(|id| self.tree.focus_node_at(id)).as_ref() == Some(previous)
             });
             self.set_focus_with_external_selection(next, !same_node && !from_editor);
+            if returns_from_auxiliary {
+                self.return_focus_from_auxiliary(next);
+            }
         }
     }
 
-    fn take_external_focus_change(&mut self) -> Option<(Option<ElementId>, bool)> {
+    fn has_focused_auxiliary(&self) -> bool {
+        let Some((manager, owner)) = self.window_manager.as_ref().zip(self.window_id) else {
+            return false;
+        };
+        let Some(registry) = manager.registry.upgrade() else {
+            return false;
+        };
+        registry.try_borrow().is_ok_and(|registry| {
+            registry.slots.iter().any(|slot| {
+                slot.record.as_ref().is_some_and(|record| {
+                    record.auxiliary_parent == Some(owner) && record.native_focused
+                })
+            })
+        })
+    }
+
+    fn return_focus_from_auxiliary(&mut self, target: Option<ElementId>) {
+        let Some(target) = target else {
+            return;
+        };
+        if self.pending_return_from_auxiliary
+            || self.focused != Some(target)
+            || self.tree.view_containing_focus(target).is_some()
+        {
+            return;
+        }
+        let Some((manager, window)) = self.window_manager.as_ref().zip(self.window_id) else {
+            return;
+        };
+        self.pending_return_from_auxiliary = manager
+            .bridge
+            .send(incular_platform::WindowCommand::new(
+                window,
+                WindowOperation::RequestFocus,
+            ))
+            .is_ok();
+    }
+
+    fn take_external_focus_change(&mut self) -> Option<(Option<ElementId>, bool, bool)> {
         self.tree.refresh_hosted_scope_membership();
         if let Some((_, host_order)) = self.pending_view_entry
             && self.tree.has_newer_hosted_focus_request(host_order)
@@ -4354,25 +4400,30 @@ impl Runtime {
         // Focus observers can queue another request while a transition is
         // being delivered. Do not acknowledge that newer request here.
         self.adopted_focus_epoch = Some(epoch);
-        self.tree.external_focus_change_with_origin(current).or_else(|| {
-            // Explicit requests have already won. If a widget moved under
-            // a new parent and retained the same FocusNode, preserve that
-            // node's primary focus even though its old ElementId is gone.
-            replaced.then(|| {
-                self.primary_focus_node
-                    .as_ref()
-                    .and_then(|node| {
-                        let old_element_is_gone =
-                            self.focused.is_some_and(|id| !self.tree.element_exists(id));
-                        if old_element_is_gone {
-                            self.tree.reattached_primary_focus_target(node)
-                        } else {
-                            self.tree.reattached_autofocus_target(node)
-                        }
-                    })
-                    .or_else(|| self.tree.focus_fallback_after_node_detached())
-            }).map(|next| (next, false))
-        })
+        let returns_from_auxiliary = self.has_focused_auxiliary();
+        if !returns_from_auxiliary {
+            self.pending_return_from_auxiliary = false;
+        }
+        if let Some((target, from_editor)) = self.tree.take_native_focus_change(current, returns_from_auxiliary) {
+            return Some((target, from_editor, returns_from_auxiliary && !from_editor));
+        }
+        // Explicit requests have already won. If a widget moved under a
+        // new parent with the same FocusNode, keep its primary focus. This
+        // repair is local and must not ask the native window to activate.
+        replaced.then(|| {
+            self.primary_focus_node
+                .as_ref()
+                .and_then(|node| {
+                    let old_element_is_gone =
+                        self.focused.is_some_and(|id| !self.tree.element_exists(id));
+                    if old_element_is_gone {
+                        self.tree.reattached_primary_focus_target(node)
+                    } else {
+                        self.tree.reattached_autofocus_target(node)
+                    }
+                })
+                .or_else(|| self.tree.focus_fallback_after_node_detached())
+        }).map(|next| (next, false, false))
     }
 
     fn settle_scope_autofocus(&mut self, before_build: bool) {
@@ -4383,8 +4434,11 @@ impl Runtime {
         let direct = self.take_external_focus_change();
         if let Some(next) = self.tree.finish_hosted_scope_autofocus(pending) {
             self.set_focus_with_external_selection(Some(next), false);
-        } else if let Some((next, _)) = direct {
+        } else if let Some((next, _, returns_from_auxiliary)) = direct {
             self.set_focus(next);
+            if returns_from_auxiliary {
+                self.return_focus_from_auxiliary(next);
+            }
         }
     }
 

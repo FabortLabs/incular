@@ -6111,7 +6111,7 @@ packages/flutter/test/widgets/semantics_event_test.dart	29	FocusSemanticEvent.to
 packages/flutter/test/widgets/view_test.dart	672	View notifies engine that a view should have focus when a widget focus change occurs.	paired-match	upstream-view-focus-requests.md
 packages/flutter/test/widgets/view_test.dart	717	Switching focus between views yields the correct events.	paired-match	upstream-view-focus-requests.md
 packages/flutter/test/widgets/view_test.dart	809	A view does not request focus when a nested child view is focused	paired-match	upstream-anchored-native-view-focus.md
-packages/flutter/test/widgets/view_test.dart	854	Moving focus from a nested child view to the parent view requests focus for the parent view	partial-match	upstream-view-focus-requests.md
+packages/flutter/test/widgets/view_test.dart	854	Moving focus from a nested child view to the parent view requests focus for the parent view	paired-match	upstream-anchored-native-view-focus.md#returning-from-the-auxiliary-window
 packages/flutter/test/widgets/independent_widget_layout_test.dart	160	RenderObjectToWidgetAdapter.attachToRenderTree does not schedule frame	paired-match	upstream-independent-widget-trees.md
 packages/flutter/test/widgets/independent_widget_layout_test.dart	173	no crosstalk between widget build owners	paired-match	upstream-independent-widget-trees.md
 packages/flutter/test/widgets/independent_widget_layout_test.dart	223	no crosstalk between focus nodes	paired-match	upstream-independent-widget-trees.md

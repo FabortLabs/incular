@@ -5,13 +5,27 @@ use incular_config::{Constraints, RuntimeEnvironment};
 use incular_core::{Color, Size, time::Instant};
 use incular_platform::{
     PhysicalSize, PlatformEvent, WindowEvent, WindowFocusDirection, WindowFocusEvent, WindowId,
-    WindowMetrics, WindowOperation, WindowOptions,
+    WindowLifecycle, WindowMetrics, WindowOperation, WindowOptions,
 };
 use incular_runtime::{Application, NativeWindowCommand, Signal};
 use incular_widgets::{
     Builder, Column, Focus, FocusNode, View, ViewAnchor, ViewAnchorController, ViewController,
     ViewId, ViewLifecycle, ViewMetrics, Widget,
 };
+
+fn native_activation_targets(commands: &[NativeWindowCommand]) -> Vec<WindowId> {
+    commands
+        .iter()
+        .filter_map(|command| match command {
+            NativeWindowCommand::Operate(command)
+                if matches!(command.operation, WindowOperation::RequestFocus) =>
+            {
+                Some(command.window_id)
+            }
+            _ => None,
+        })
+        .collect()
+}
 
 fn frame(app: &mut Application, window: WindowId, size: Size) {
     app.run_window_frame_at(window, Constraints::tight(size), Instant::now())
@@ -24,6 +38,7 @@ fn an_anchored_view_creates_a_real_window_and_activates_only_that_native_window(
     let parent_size = Size::new(250., 150.);
     let visible = Signal::new(true);
     let child_focus = FocusNode::new();
+    let parent_focus = FocusNode::new();
     let child_host_seen = Rc::new(RefCell::new(Vec::new()));
     let view = ViewController::new(
         ViewId::new(931),
@@ -36,6 +51,7 @@ fn an_anchored_view_creates_a_real_window_and_activates_only_that_native_window(
         let view = view.clone();
         let anchor = anchor.clone();
         let child_focus = child_focus.clone();
+        let parent_focus = parent_focus.clone();
         let child_host_seen = child_host_seen.clone();
         let side_child: Widget = Focus::new(Builder::new(move |context| {
             child_host_seen.borrow_mut().push(View::of(context).id);
@@ -44,7 +60,9 @@ fn an_anchored_view_creates_a_real_window_and_activates_only_that_native_window(
         .node(child_focus)
         .into();
         move |context| {
-            let local = Widget::box_(parent_size, Color::BLACK);
+            let local: Widget = Focus::new(Widget::box_(parent_size, Color::BLACK))
+                .node(parent_focus.clone())
+                .into();
             if !visible.get() {
                 return Column::new([local]).into();
             }
@@ -98,21 +116,10 @@ fn an_anchored_view_creates_a_real_window_and_activates_only_that_native_window(
     frame(&mut app, child, Size::new(60., 40.));
     assert!(child_focus.has_primary_focus());
     let commands = app.take_native_window_commands();
-    let activations: Vec<_> = commands
-        .iter()
-        .filter_map(|command| match command {
-            NativeWindowCommand::Operate(command)
-                if matches!(command.operation, WindowOperation::RequestFocus) =>
-            {
-                Some(command.window_id)
-            }
-            _ => None,
-        })
-        .collect();
     assert_eq!(
-        activations,
+        native_activation_targets(&commands),
         [child],
-        "no activation for the surrounding view"
+        "no activation for the surrounding view",
     );
     assert!(!view.data().focused, "a request is not an acknowledgment");
 
@@ -123,6 +130,49 @@ fn an_anchored_view_creates_a_real_window_and_activates_only_that_native_window(
     }));
     assert!(view.data().focused);
     assert_eq!(view.data().lifecycle, ViewLifecycle::Focused);
+
+    // An explicit request in the surrounding view must take native focus
+    // away from the nested window, without requesting child focus again.
+    parent_focus.request_focus();
+    frame(&mut app, parent, parent_size);
+    assert!(parent_focus.has_primary_focus());
+    assert_eq!(
+        native_activation_targets(&app.take_native_window_commands()),
+        [parent]
+    );
+
+    // The parent retains its logical node while waiting; do not make a
+    // second activation request if the same action repeats before ack.
+    parent_focus.request_focus();
+    frame(&mut app, parent, parent_size);
+    assert!(native_activation_targets(&app.take_native_window_commands()).is_empty());
+
+    for (window, focused) in [
+        (child, false),
+        (parent, true),
+        (parent, false),
+        (child, true),
+    ] {
+        app.handle_window_event(WindowEvent::lifecycle(
+            window,
+            if focused {
+                WindowLifecycle::Focused
+            } else {
+                WindowLifecycle::Unfocused
+            },
+        ));
+    }
+    assert!(
+        parent_focus.has_primary_focus(),
+        "local focus survives native blur"
+    );
+    let _ = app.take_native_window_commands();
+    parent_focus.request_focus();
+    frame(&mut app, parent, parent_size);
+    assert_eq!(
+        native_activation_targets(&app.take_native_window_commands()),
+        [parent]
+    );
 
     let metrics = WindowMetrics::new(PhysicalSize::new(120, 80), 2.);
     app.handle_window_event(WindowEvent::platform(
