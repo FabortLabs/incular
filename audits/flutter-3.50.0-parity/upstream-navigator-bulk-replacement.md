@@ -69,3 +69,14 @@ variants retain the earlier offstage widgets until the newest push
 settles. Incular now also carries the already-mounted retiring batch
 across both interruption paths instead of disposing it when the first
 replacement disappears. Neither variant adds an upstream registration.
+
+## Registered restorable replacements
+
+Pinned :2093 and :2144 passed. A registered named page or route factory
+can now perform the same atomic bulk push, retaining its restoration
+recipe and completing both real outgoing String waiters with null.
+The native scene uses mounted taps to acquire those waiters and verifies
+the matching predecessor survives. A separate control rejects invalid
+arguments before the predicate runs and successfully round-trips the
+resulting registered stack and its saved data. Twenty-one focused
+native checks passed.

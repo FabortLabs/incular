@@ -6530,3 +6530,5 @@ packages/flutter/test/widgets/navigator_test.dart	1520	pushAndRemoveUntil trigge
 packages/flutter/test/widgets/navigator_test.dart	1576	pushAndRemoveUntil does not remove routes below the first route that pass the predicate	paired-match	upstream-navigator-bulk-replacement.md#predicate-boundaries-secondary-motion-and-mounted-results
 packages/flutter/test/widgets/navigator_test.dart	2543	route semantics	paired-match	upstream-navigator-bulk-replacement.md#predicate-boundaries-secondary-motion-and-mounted-results
 packages/flutter/test/widgets/navigator_test.dart	3204	pushAndRemove until animates the push	paired-match	upstream-navigator-bulk-replacement.md#predicate-boundaries-secondary-motion-and-mounted-results
+packages/flutter/test/widgets/navigator_test.dart	2093	restorable push named and remove until where routes values are awaited	paired-match	upstream-navigator-bulk-replacement.md#registered-restorable-replacements
+packages/flutter/test/widgets/navigator_test.dart	2144	restorable push and remove until where routes values are awaited	paired-match	upstream-navigator-bulk-replacement.md#registered-restorable-replacements

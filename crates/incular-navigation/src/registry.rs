@@ -195,6 +195,24 @@ impl RouteRegistry {
         Ok(navigator.push_registered_restorable(presentation.route, recipe, presentation.key))
     }
 
+    /// Pushes a registered page or route and retires routes above the
+    /// matching predecessor. A missing registration or invalid recipe
+    /// leaves the previous history and its pending results untouched.
+    pub fn navigate_restorable_and_remove_until(
+        &self,
+        navigator: &Navigator,
+        route: RestorableRoute,
+        predicate: impl Fn(&Route) -> bool,
+    ) -> Result<RouteId, RestorableNavigationError> {
+        let (presentation, recipe) = self.build_restorable(route)?;
+        Ok(navigator.push_and_remove_until_with_recipe(
+            presentation.route,
+            Some(recipe),
+            presentation.key,
+            predicate,
+        ))
+    }
+
     /// Replaces a live route with a registered, persistent route and
     /// completes the previous route's awaiter without a value. A stale
     /// target returns None and does not run the registered builder.

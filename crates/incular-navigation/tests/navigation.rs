@@ -2530,3 +2530,48 @@ fn page_route_builder_defaults_and_options_match_flutter() {
     ));
     assert!(!route.presentation.maintains_state());
 }
+
+#[test]
+fn a_restorable_bulk_replacement_keeps_its_recipe_and_never_mutates_on_bad_arguments() {
+    use std::cell::Cell;
+
+    let registry = RouteRegistry::new();
+    let root = registry.register_restorable("/root", restorable_page).unwrap();
+    let replacement = registry.register_restorable("/replacement", restorable_page).unwrap();
+    let navigator = Navigator::new();
+    let first = registry
+        .navigate_restorable(&navigator, RestorableRoute::new(root, json!({"name": "root"})))
+        .unwrap();
+    let lower = navigator.push_with_result::<String>(Route::new("first outgoing", page()));
+    let upper = navigator.push_with_result::<String>(Route::new("second outgoing", page()));
+    let predicates = Cell::new(0);
+    let invalid = RestorableRoute::new(replacement.clone(), json!({"unexpected": 1}));
+    assert!(registry.navigate_restorable_and_remove_until(&navigator, invalid, |_| {
+        predicates.set(predicates.get() + 1);
+        true
+    }).is_err());
+    assert_eq!(predicates.get(), 0);
+    assert_eq!(navigator.current().unwrap().id, upper.id());
+    assert!(!lower.is_complete() && !upper.is_complete());
+
+    let recipe = RestorableRoute::new(replacement, json!({"name": "replacement"}))
+        .state(json!({"draft": 42}));
+    let new = registry.navigate_restorable_and_remove_until(&navigator, recipe, |route| route.id == first).unwrap();
+    assert_eq!(navigator.current().unwrap().id, new);
+    assert!(lower.is_complete() && upper.is_complete());
+    let snapshot = navigator.restoration_snapshot();
+    assert_eq!(snapshot.active_route, Some(1));
+    assert_eq!(snapshot.routes.len(), 2);
+    assert_eq!(snapshot.routes[1].route_id.as_str(), "/replacement");
+    assert_eq!(snapshot.routes[1].state, json!({"draft": 42}));
+
+    let restored = Navigator::new();
+    let wire = serde_json::to_value(snapshot).unwrap();
+    let round_trip = serde_json::from_value(wire).unwrap();
+    assert_eq!(registry.restore_navigator(&restored, &round_trip).restored_routes, 2);
+    assert_eq!(
+        restored.routes().into_iter().map(|route| route.name).collect::<Vec<_>>(),
+        ["root", "replacement"],
+    );
+    assert_eq!(restored.current_restorable_route().unwrap().state, json!({"draft": 42}));
+}

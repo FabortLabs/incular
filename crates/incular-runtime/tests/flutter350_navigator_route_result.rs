@@ -252,9 +252,20 @@ fn verify_replace_result(restorable: bool) {
 }
 
 #[test]
-fn bulk_removal_resolves_both_retired_callers_for_named_and_direct_pushes() {
-    use incular_navigation::{Page, RouteRegistry};
-    for named in [false, true] {
+fn bulk_removal_resolves_both_retired_callers_for_direct_and_registered_pushes() {
+    use incular_navigation::{Page, RestorableRoute, RouteRegistry};
+    enum Source {
+        Direct,
+        Named,
+        RestorablePage,
+        RestorableFactory,
+    }
+    for source in [
+        Source::Direct,
+        Source::Named,
+        Source::RestorablePage,
+        Source::RestorableFactory,
+    ] {
         let navigator = Navigator::new();
         let routes = RouteRegistry::new();
         let lower = Rc::new(RefCell::new(None::<PendingRoute<String>>));
@@ -301,12 +312,32 @@ fn bulk_removal_resolves_both_retired_callers_for_named_and_direct_pushes() {
         assert_eq!(a.as_mut().poll(&mut context), Poll::Pending);
         assert_eq!(b.as_mut().poll(&mut context), Poll::Pending);
         let at_start = |route: &Route| route.settings.name() == "/";
-        let current = if named {
-            routes
+        let current = match source {
+            Source::Direct => navigator.push_and_remove_until(page("/C", || {}), at_start),
+            Source::Named => routes
                 .navigate_and_remove_until(&navigator, "/C", at_start)
-                .unwrap()
-        } else {
-            navigator.push_and_remove_until(page("/C", || {}), at_start)
+                .unwrap(),
+            Source::RestorablePage | Source::RestorableFactory => {
+                let id = if matches!(source, Source::RestorablePage) {
+                    routes
+                        .register_restorable("/C", |_| Ok(Page::new("/C", page("/C", || {}).child)))
+                        .unwrap()
+                } else {
+                    routes
+                        .register_restorable_route("buildC", |_| Ok(page("/C", || {})))
+                        .unwrap()
+                };
+                let data = serde_json::json!({"from": "bulk"});
+                let recipe = RestorableRoute::new(id, data.clone());
+                let entry = routes
+                    .navigate_restorable_and_remove_until(&navigator, recipe, at_start)
+                    .unwrap();
+                assert_eq!(
+                    navigator.current_restorable_route().unwrap().arguments,
+                    data
+                );
+                entry
+            }
         };
         assert_eq!(a.as_mut().poll(&mut context), Poll::Ready(None));
         assert_eq!(b.as_mut().poll(&mut context), Poll::Ready(None));

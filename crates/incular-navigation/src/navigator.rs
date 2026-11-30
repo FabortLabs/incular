@@ -2125,7 +2125,17 @@ impl Navigator {
     /// outgoing widgets until the new route's animation ends.
     pub fn push_and_remove_until(
         &self,
+        route: Route,
+        predicate: impl Fn(&Route) -> bool,
+    ) -> RouteId {
+        self.push_and_remove_until_with_recipe(route, None, None, predicate)
+    }
+
+    pub(crate) fn push_and_remove_until_with_recipe(
+        &self,
         mut route: Route,
+        restorable: Option<RestorableRoute>,
+        key: Option<PageKey>,
         predicate: impl Fn(&Route) -> bool,
     ) -> RouteId {
         // Predicates run outside the borrow, so they may inspect the navigator.
@@ -2177,8 +2187,8 @@ impl Navigator {
             }
             state.routes.push(RouteEntry {
                 route: route.clone(),
-                restorable: None,
-                key: None,
+                restorable,
+                key,
                 page_based: false,
                 lifetime: RouteLifetime::new(),
             });
