@@ -1,7 +1,8 @@
 //! Flutter 3.50.0 declarative page reconciliation during active transitions.
 
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
+use incular_animation::{AnimationStatus, DoubleAnimation};
 use incular_config::{Constraints, TextDirection};
 use incular_core::{Size, time::Instant};
 use incular_navigation::{
@@ -1129,4 +1130,282 @@ fn an_explicit_empty_declarative_list_reports_before_callback_validation() {
         host.runtime.tree().element_with_key(&Key::from("initial")),
         Some(retained_element)
     );
+}
+
+type Animations = (DoubleAnimation, DoubleAnimation);
+type MountedAnimations = Rc<RefCell<HashMap<&'static str, Animations>>>;
+
+fn animated_page(name: &'static str, mounted: &MountedAnimations) -> Page {
+    let label = Widget::from(Text::new(name)).with_key(name);
+    let transition = PageRouteBuilder::new(name, label.clone())
+        .transitions_builder({
+            let mounted = mounted.clone();
+            move |primary, secondary, child| {
+                mounted
+                    .borrow_mut()
+                    .insert(name, (primary.clone(), secondary.clone()));
+                child
+            }
+        })
+        .build()
+        .transition;
+    Page::new(name, label)
+        .key(PageKey::new(name).unwrap())
+        .transition(transition)
+}
+
+fn assert_primary_sample(animation: &DoubleAnimation, expected: f32) {
+    assert!(
+        (animation.value() - expected).abs() < 1e-7,
+        "{} != {expected}",
+        animation.value()
+    );
+}
+
+fn assert_chain(lower: &Animations, upper: &Animations) {
+    assert_eq!(lower.1.value(), upper.0.value());
+}
+
+/// navigator_test.dart:4007
+#[test]
+fn a_declarative_batch_observes_exact_animation_chains_before_and_after_mounting_the_middle_page() {
+    use AnimationStatus::{Completed, Dismissed, Forward};
+
+    let animations = MountedAnimations::default();
+    let [first, second, third] =
+        ["initial", "second", "third"].map(|name| animated_page(name, &animations));
+    let mut host = Host::mount([first.clone()]);
+    assert_only_page(&host, "initial", &["initial", "second", "third"]);
+
+    host.set([first.clone(), second.clone(), third], 1);
+    host.draw(1);
+    let read = |name| animations.borrow()[name].clone();
+    let initial = read("initial");
+    let last = read("third");
+    assert!(!animations.borrow().contains_key("second"));
+    assert!(!host.mounted("second"));
+    assert_eq!(
+        (initial.0.status(), last.0.status(), last.1.status()),
+        (Completed, Forward, Dismissed)
+    );
+    assert_chain(&initial, &last);
+    host.draw(30_001);
+    assert!(!animations.borrow().contains_key("second") && !host.mounted("second"));
+    assert_primary_sample(&last.0, 0.1);
+    assert_eq!(
+        (initial.0.status(), last.1.status()),
+        (Completed, Dismissed)
+    );
+    assert_chain(&initial, &last);
+
+    host.settle(30_002);
+    assert_only_page(&host, "third", &["initial", "second", "third"]);
+    let middle = read("second");
+    assert!(host.mounted("second"));
+    assert_chain(&initial, &middle);
+    assert_chain(&middle, &last);
+    assert_eq!(
+        (
+            initial.0.status(),
+            middle.0.status(),
+            last.0.status(),
+            last.1.status()
+        ),
+        (Completed, Completed, Completed, Dismissed)
+    );
+
+    host.set([first, second], 1_100_000);
+    host.draw(1_100_000);
+    host.draw(1_130_000);
+    assert_chain(&initial, &middle);
+    assert_chain(&middle, &last);
+    assert_eq!(
+        (initial.0.status(), middle.0.status(), last.1.status()),
+        (Completed, Completed, Dismissed)
+    );
+    assert_primary_sample(&last.0, 0.9);
+    host.settle(1_130_001);
+    assert_chain(&initial, &middle);
+    assert_chain(&middle, &last);
+    assert_eq!(
+        (
+            initial.0.status(),
+            middle.0.status(),
+            last.0.status(),
+            last.1.status()
+        ),
+        (Completed, Completed, Dismissed, Dismissed)
+    );
+}
+
+/// navigator_test.dart:4141
+#[test]
+fn keyed_page_reversal_rechains_live_animations_before_two_exact_pop_samples() {
+    use AnimationStatus::{Completed, Dismissed};
+
+    let animations = MountedAnimations::default();
+    let [first, second, third] =
+        ["initial", "second", "third"].map(|name| animated_page(name, &animations));
+    let mut host = Host::mount([first.clone(), second.clone(), third.clone()]);
+    assert_only_page(&host, "third", &["initial", "second", "third"]);
+    let read = |name| animations.borrow()[name].clone();
+    let [a, b, c] = ["initial", "second", "third"].map(read);
+    assert_chain(&a, &b);
+    assert_chain(&b, &c);
+    assert_eq!(
+        (a.0.status(), b.0.status(), c.0.status(), c.1.status()),
+        (Completed, Completed, Completed, Dismissed)
+    );
+
+    host.set([third, second, first], 1);
+    assert_only_page(&host, "initial", &["initial", "second", "third"]);
+    assert_chain(&c, &b);
+    assert_chain(&b, &a);
+    assert_eq!(
+        (a.0.status(), b.0.status(), c.0.status(), a.1.status()),
+        (Completed, Completed, Completed, Dismissed)
+    );
+
+    assert_eq!(host.nav.pop().unwrap().name, "initial");
+    host.draw(2);
+    host.draw(2);
+    host.draw(30_002);
+    assert_chain(&c, &b);
+    assert_chain(&b, &a);
+    assert_primary_sample(&a.0, 0.9);
+    assert_eq!(
+        (b.0.status(), c.0.status(), a.1.status()),
+        (Completed, Completed, Dismissed)
+    );
+    host.settle(30_003);
+    assert_chain(&c, &b);
+    assert_chain(&b, &a);
+    assert_eq!(
+        (a.0.status(), a.1.status(), b.0.status(), c.0.status()),
+        (Dismissed, Dismissed, Completed, Completed)
+    );
+
+    assert_eq!(host.nav.pop().unwrap().name, "second");
+    host.draw(1_100_000);
+    host.draw(1_100_000);
+    host.draw(1_130_000);
+    assert_chain(&c, &b);
+    assert_chain(&b, &a);
+    assert_primary_sample(&b.0, 0.9);
+    assert_eq!(
+        (a.0.status(), a.1.status(), c.0.status()),
+        (Dismissed, Dismissed, Completed)
+    );
+    host.settle(1_130_001);
+    assert_chain(&c, &b);
+    assert_chain(&b, &a);
+    assert_eq!(
+        (a.0.status(), a.1.status(), b.0.status(), c.0.status()),
+        (Dismissed, Dismissed, Dismissed, Completed)
+    );
+}
+
+fn complete_complex_pageless_sequence(always_complete: bool) {
+    let nav = Navigator::new();
+    if always_complete {
+        nav.set_transition_delegate(|history: &mut incular_navigation::PageTransition| {
+            for entry in history.history_mut() {
+                entry.mark_for_add();
+            }
+            for exit in history.exiting_mut() {
+                exit.mark_for_complete();
+            }
+        });
+    }
+    let [initial, second, third, final_page] = ["initial", "second", "third", "forth"].map(page);
+    let mut host = Host::mount_navigator(nav, [initial.clone()]);
+    let a = host
+        .nav
+        .push_with_result::<()>(Route::from(page("initial-pageless1")));
+    host.settle(1);
+    host.set([initial.clone(), second.clone()], 1_100_000);
+    host.settle(1_100_001);
+    let b = host
+        .nav
+        .push_with_result::<()>(Route::from(page("second-pageless1")));
+    host.settle(2_200_000);
+    let c = host
+        .nav
+        .push_with_result::<()>(Route::from(page("second-pageless2")));
+    host.settle(3_300_000);
+    host.set([initial, second.clone(), third.clone()], 4_400_000);
+    host.settle(4_400_001);
+    let d = host
+        .nav
+        .push_with_result::<()>(Route::from(page("third-pageless1")));
+    host.settle(5_500_000);
+    let waiters = [&a, &b, &c, &d];
+    let completed = || waiters.map(|waiter| waiter.is_complete());
+    assert_eq!(completed(), [false; 4]);
+
+    host.set([third.clone(), second], 6_600_000);
+    assert_eq!(completed(), [true, false, false, false]);
+    host.set([third], 6_600_001);
+    host.settle(6_600_002);
+    assert_eq!(completed(), [true, true, true, false]);
+    host.set([final_page], 7_700_000);
+    assert_eq!(completed(), [true; 4]);
+    if always_complete {
+        host.draw(7_700_000);
+        assert_only_page(&host, "forth", &["initial", "second", "third", "forth"]);
+    } else {
+        host.settle(7_700_001);
+        assert_only_page(&host, "forth", &["initial", "second", "third", "forth"]);
+    }
+}
+
+/// navigator_test.dart:4442
+#[test]
+fn removing_each_page_completes_only_its_pageless_route_results() {
+    complete_complex_pageless_sequence(false);
+}
+
+/// navigator_test.dart:4607
+#[test]
+fn an_always_complete_delegate_retires_the_same_pageless_results_without_a_transition() {
+    complete_complex_pageless_sequence(true);
+}
+
+/// navigator_test.dart:4555
+#[test]
+fn removing_a_different_page_leaves_the_second_pages_pageless_route_undisturbed() {
+    let second = page("second");
+    let mut host = Host::mount([page("initial"), second.clone()]);
+    let removed = Rc::new(RefCell::new(0));
+    host.nav.set_on_did_remove_page({
+        let removed = removed.clone();
+        move |_| *removed.borrow_mut() += 1
+    });
+    assert_only_page(&host, "second", &["initial", "second", "second-pageless1"]);
+    let pending = host
+        .nav
+        .push_with_result::<()>(Route::from(page("second-pageless1")));
+    host.settle(1);
+    assert_only_page(
+        &host,
+        "second-pageless1",
+        &["initial", "second", "second-pageless1"],
+    );
+    let key = Key::from("second-pageless1");
+    let element = host.runtime.tree().element_with_key(&key).unwrap();
+    host.set([second], 1_100_000);
+    host.settle(1_100_001);
+    assert_only_page(
+        &host,
+        "second-pageless1",
+        &["initial", "second", "second-pageless1"],
+    );
+    assert_eq!(host.runtime.tree().element_with_key(&key), Some(element));
+    assert!(!pending.is_complete());
+    host.nav.pop().unwrap();
+    host.settle(2_200_000);
+    assert_only_page(&host, "second", &["initial", "second", "second-pageless1"]);
+    assert!(pending.is_complete());
+    assert_eq!(*removed.borrow(), 0);
+    assert_eq!(host.nav.routes().len(), 1);
 }

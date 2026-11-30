@@ -6575,3 +6575,8 @@ packages/flutter/test/widgets/navigator_test.dart	979	Should not call pop invoke
 packages/flutter/test/widgets/navigator_test.dart	3983	ModalRoute must comply with willHandlePopInternally when there is a PopScope	paired-match	upstream-navigator-page-lifetimes.md#page-pop-decisions-and-local-history
 packages/flutter/test/widgets/navigator_test.dart	3881	throw if onPopPage callback is not provided	paired-match	upstream-navigator-page-lifetimes.md#explicit-page-configuration
 packages/flutter/test/widgets/navigator_test.dart	3912	throw if page list is empty	paired-match	upstream-navigator-page-lifetimes.md#explicit-page-configuration
+packages/flutter/test/widgets/navigator_test.dart	4007	can push and pop pages using page api	paired-match	upstream-navigator-page-lifetimes.md#live-secondary-animations-and-pageless-results
+packages/flutter/test/widgets/navigator_test.dart	4141	can modify routes history and secondary animation still works	paired-match	upstream-navigator-page-lifetimes.md#live-secondary-animations-and-pageless-results
+packages/flutter/test/widgets/navigator_test.dart	4442	complex case 1	paired-match	upstream-navigator-page-lifetimes.md#live-secondary-animations-and-pageless-results
+packages/flutter/test/widgets/navigator_test.dart	4555	Complex case 2	paired-match	upstream-navigator-page-lifetimes.md#live-secondary-animations-and-pageless-results
+packages/flutter/test/widgets/navigator_test.dart	4607	complex case 1 - with always remove transition delegate	paired-match	upstream-navigator-page-lifetimes.md#live-secondary-animations-and-pageless-results

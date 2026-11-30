@@ -54,3 +54,18 @@ low-level `set_pages` retains Incular's intentional ability to
 manage an empty stack without opting into Flutter's configuration rules.
 
 All 26 focused native page tests passed.
+
+## Live secondary animations and pageless results
+
+Pinned cases :4007, :4141, :4442, :4555 and :4607 passed, as did the
+31-test native target. The native probes capture animations from the
+actual route transition builders. They verify the middle page has
+no animation observation until it is allowed to mount, check forward
+0.1 and reverse 0.9 samples at 30 ms, and check all chained primary,
+secondary, complete and dismissed states through the keyed reversal.
+
+Separate mounted stacks verify all four pageless result futures stay
+pending until their owning page retires, under both the standard and
+always-complete delegates. Removing another page preserves both the
+pageless result and its element identity. No production change was
+needed for these five cases.
