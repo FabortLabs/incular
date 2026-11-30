@@ -117,7 +117,7 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
             // Flutter: `textScaler ?? MediaQuery.textScalerOf(context)`.
             let scaler = text_scaler.unwrap_or_else(|| environment_text_scaler(context));
             let uses_ambient = *style_source == crate::tree::specs::TextStyleSource::Inherited;
-            let (defaults, resolved_style) = if uses_ambient {
+            let (defaults, mut resolved_style) = if uses_ambient {
                 (
                     context.depend::<DefaultTextParagraph>().unwrap_or_default(),
                     shared_text_style(style, context, Some(scaler)),
@@ -132,6 +132,30 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
                 };
                 (DefaultTextParagraph::default(), scaled)
             };
+            if resolved_style.locale.is_none()
+                && let Some(locale) = crate::Localizations::maybe_locale_of(&BuildContext::new(context))
+            {
+                Arc::make_mut(&mut resolved_style).locale = Some(locale.to_string());
+            }
+            let spans = spans.as_ref().map(|runs| {
+                runs.iter()
+                    .map(|run| {
+                        let mut style = if uses_ambient {
+                            resolve_text_style(&run.style, context).scaled(scaler)
+                        } else {
+                            run.style.scaled(scaler)
+                        };
+                        if style.locale.is_none() {
+                            style.locale = resolved_style.locale.clone();
+                        }
+                        StyledTextRun {
+                            text: run.text.clone(),
+                            style,
+                            range: run.range.clone(),
+                        }
+                    })
+                    .collect::<Arc<[_]>>()
+            });
             let resolved_overflow = overflow
                 .or_else(|| uses_ambient.then_some(resolved_style.overflow).flatten())
                 .or(defaults.overflow)
@@ -175,19 +199,7 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
                             .flatten()
                     })
                     .unwrap_or_default(),
-                spans: spans.as_ref().map(|runs| {
-                    runs.iter()
-                        .map(|run| StyledTextRun {
-                            text: run.text.clone(),
-                            style: if uses_ambient {
-                                resolve_text_style(&run.style, context).scaled(scaler)
-                            } else {
-                                run.style.scaled(scaler)
-                            },
-                            range: run.range.clone(),
-                        })
-                        .collect::<Arc<[_]>>()
-                }),
+                spans,
                 inline: inline.as_ref().map(|inline| Arc::new(inline.0.clone())),
                 // TextPainter scales the strut font size with the text scaler;
                 // an unset size is SkParagraph's 14.

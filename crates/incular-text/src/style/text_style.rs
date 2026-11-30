@@ -834,6 +834,7 @@ impl TextStyle {
             || self.word_spacing != other.word_spacing
             || self.text_baseline != other.text_baseline
             || self.leading_distribution != other.leading_distribution
+            || self.locale != other.locale
             || self.font_variations != other.font_variations
             || self.font_features != other.font_features
             || self.overflow != other.overflow
@@ -861,6 +862,7 @@ impl TextStyle {
             || self.word_spacing != other.word_spacing
             || self.text_baseline != other.text_baseline
             || self.leading_distribution != other.leading_distribution
+            || self.locale != other.locale
             || self.font_variations != other.font_variations
             || self.font_features != other.font_features
             || self.overflow != other.overflow

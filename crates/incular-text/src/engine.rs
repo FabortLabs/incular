@@ -738,6 +738,7 @@ struct LayoutKey<'a> {
     size: u32,
     weight: u16,
     style: FontStyle,
+    language: Option<parley::style::Language>,
     line_height: Option<(u8, u32)>,
     letter_spacing: u32,
     word_spacing: u32,
@@ -765,6 +766,7 @@ impl<'a> LayoutKey<'a> {
             size: style.size.to_bits(),
             weight: style.weight.0,
             style: style.style,
+            language: shaping_language(style),
             line_height: style.line_height.map(|lh| match lh {
                 crate::LineHeight::Normal => (0, 0),
                 crate::LineHeight::Multiplier(m) => (1, m.to_bits()),
@@ -796,6 +798,7 @@ impl<'a> LayoutKey<'a> {
             size: self.size,
             weight: self.weight,
             style: self.style,
+            language: self.language,
             line_height: self.line_height,
             letter_spacing: self.letter_spacing,
             word_spacing: self.word_spacing,
@@ -2705,6 +2708,10 @@ fn effective_word_spacing(style: &TextStyle) -> f32 {
         .unwrap_or(0.)
 }
 
+fn shaping_language(style: &TextStyle) -> Option<parley::style::Language> {
+    style.locale.as_deref().and_then(|locale| locale.parse().ok())
+}
+
 /// The shaping properties of one style, applied to the whole paragraph or to
 /// one styled byte range.
 fn for_each_style_property(style: &TextStyle, mut push: impl FnMut(StyleProperty<'static, ()>)) {
@@ -2717,6 +2724,10 @@ fn for_each_style_property(style: &TextStyle, mut push: impl FnMut(StyleProperty
         FontStyle::Normal => parley::FontStyle::Normal,
         FontStyle::Italic => parley::FontStyle::Italic,
     }));
+    // Each run carries its effective locale, including None. Leaving a
+    // missing value unset would inherit the first run's language because
+    // the ranged builder uses that run for the paragraph defaults.
+    push(StyleProperty::Locale(shaping_language(style)));
     push(StyleProperty::LetterSpacing(style.letter_spacing));
     push(StyleProperty::WordSpacing(effective_word_spacing(style)));
     if let Some(settings) = &style.font_variations {

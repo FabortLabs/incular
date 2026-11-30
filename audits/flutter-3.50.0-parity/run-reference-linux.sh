@@ -131,6 +131,10 @@ if [[ "$mode" == probe || "$mode" == web-probe ]]; then
   mkdir "$scratch/test"
   cp -- "$audit/reference-probes/pubspec.yaml" "$scratch/pubspec.yaml"
   cp -- "$fixture" "$scratch/test/$test_file"
+  fixture_assets="$audit/reference-probes/fixtures/${test_file%.dart}"
+  if [[ -d "$fixture_assets" ]]; then
+    cp -R -- "$fixture_assets" "$scratch/fixtures"
+  fi
   fixture="test/$test_file"
 elif [[ "$mode" == scaffold-cli ]]; then
   cat > "$scratch/pubspec.yaml" <<'YAML'

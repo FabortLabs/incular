@@ -1166,10 +1166,11 @@ fn span_text_widget(
         ))
     });
     let style = root_style.unwrap_or_else(|| {
-        Arc::new(
-            runs.first()
-                .map_or_else(TextStyle::default, |run| run.style.clone()),
-        )
+        let mut paragraph = runs.first().map_or_else(TextStyle::default, |run| run.style.clone());
+        // The first styled span can supply representative font metrics, but
+        // its language must not become the locale of unrelated siblings.
+        paragraph.locale = span.style.as_ref().and_then(|style| style.locale.clone());
+        Arc::new(paragraph)
     });
     let mut widget = Widget::text_configured(
         span.plain_text(),
