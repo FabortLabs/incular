@@ -533,6 +533,8 @@ pub struct SliverViewportConfig {
     pub(crate) paint_order: SliverPaintOrder,
     pub(crate) delegate: Rc<dyn SliverViewportDelegate>,
     pub(crate) semantic_child_count: Option<usize>,
+    /// Every other physical slot is a separator, not an indexed list item.
+    pub(crate) semantic_indices_skip_separators: bool,
     /// `Some(page)` when the view set no physics: lowering takes the ambient
     /// `ScrollBehavior`'s, with page snapping on top for `page`.
     pub(crate) inherit_physics: Option<bool>,
@@ -635,6 +637,7 @@ impl PartialEq for SliverViewportConfig {
             && self.hit_test_behavior == other.hit_test_behavior
             && self.paint_order == other.paint_order
             && self.semantic_child_count == other.semantic_child_count
+            && self.semantic_indices_skip_separators == other.semantic_indices_skip_separators
             && self.inherit_physics == other.inherit_physics
             && self.keyboard_dismissal == other.keyboard_dismissal
             && self.behavior == other.behavior

@@ -878,6 +878,7 @@ fn list_view_widget(value: ListView) -> Widget {
     let strategy = value
         .strategy
         .unwrap_or_else(|| ListViewStrategy::Children(value.children));
+    let separated = matches!(&strategy, ListViewStrategy::Builder { separated: true, .. });
     let mut sliver: Box<dyn RenderSliver> = match strategy {
         ListViewStrategy::Children(children) => {
             // A plain static ListView remains a variable sliver even if
@@ -987,7 +988,9 @@ fn list_view_widget(value: ListView) -> Widget {
             resolved_main_axis: None,
         });
     }
-    let semantic_child_count = sliver.child_count();
+    let semantic_child_count = sliver.child_count().map(|slots| {
+        if separated { slots.div_ceil(2) } else { slots }
+    });
     single_sliver_viewport_with_options(
         SliverViewportOptions {
             controller,
@@ -1005,6 +1008,7 @@ fn list_view_widget(value: ListView) -> Widget {
     .with_sliver_keyboard_dismissal(value.keyboard_dismiss_behavior)
     .with_ambient_sliver_axis()
     .with_sliver_semantic_child_count(semantic_child_count)
+    .with_sliver_separated_semantics(separated)
 }
 
 pub(super) fn exact_explicit_extent(item: &Widget, axis: Axis) -> Option<f32> {

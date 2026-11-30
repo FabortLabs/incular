@@ -1588,21 +1588,24 @@ impl WidgetTree {
             && let Some((parent, slot)) = direct_sliver
             && let WidgetKind::SliverViewport { config } = parent.widget.kind()
         {
-            collection = Some(SemanticCollectionContext {
-                item_index: parent
-                    .sliver_child_semantic_indices()
-                    .get(slot)
-                    .copied()
-                    .flatten()
-                    .or_else(|| {
+            let index = parent.sliver_child_semantic_indices().get(slot).copied().flatten();
+            let (item_index, set_size) = if config.semantic_indices_skip_separators {
+                // The viewport explicitly left separators unindexed.
+                // Never restore their physical slot through the fallback.
+                (index, index.and(config.semantic_child_count))
+            } else {
+                (
+                    index.or_else(|| {
                         parent
                             .sliver_child_ids()
                             .get(slot)
                             .filter(|id| !crate::scrolling::is_semantics_anchor(**id))
                             .and_then(|id| id.item_index())
                     }),
-                set_size: config.delegate.child_count(),
-            });
+                    config.delegate.child_count(),
+                )
+            };
+            collection = Some(SemanticCollectionContext { item_index, set_size });
         }
         let properties = entry.widget.semantic_properties();
         let (mut role, mut default_label, mut value, mut state, mut actions) = match entry

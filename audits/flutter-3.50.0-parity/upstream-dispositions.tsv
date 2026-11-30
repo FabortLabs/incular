@@ -6371,3 +6371,8 @@ packages/flutter/test/widgets/scroll_notification_test.dart	285	ScrollBar thumb 
 packages/flutter/test/widgets/scroll_view_test.dart	1005	Can jumpTo during drag	paired-match	upstream-scroll-notifications.md#jumping-while-a-finger-is-down
 packages/flutter/test/widgets/scroll_view_test.dart	890	ListView restart ballistic activity out of range	paired-match	upstream-scroll-activity-restore.md
 packages/flutter/test/widgets/scroll_view_test.dart	916	CustomScrollView control test	paired-match	upstream-scroll-activity-restore.md
+packages/flutter/test/widgets/list_view_builder_test.dart	11	ListView.builder mount/dismount smoke test	reference-ran-incular-open	upstream-list-builder-cache.md#open-ended-builders
+packages/flutter/test/widgets/list_view_builder_test.dart	237	ListView.builder 10 items, 2-3 items visible	paired-match	upstream-list-builder-cache.md
+packages/flutter/test/widgets/list_view_builder_test.dart	333	ListView.separated	paired-match	upstream-list-builder-cache.md
+packages/flutter/test/widgets/list_view_builder_test.dart	372	ListView.separated uses correct semanticChildCount	paired-match	upstream-list-builder-cache.md
+packages/flutter/test/widgets/list_view_builder_test.dart	411	ListView.builder and SingleChildScrollView can work well together	paired-match	upstream-list-builder-cache.md

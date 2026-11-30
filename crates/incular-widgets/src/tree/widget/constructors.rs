@@ -1798,6 +1798,7 @@ impl Widget {
                     paint_order: Default::default(),
                     delegate,
                     semantic_child_count: None,
+                    semantic_indices_skip_separators: false,
                     inherit_physics: None,
                     keyboard_dismissal: Default::default(),
                     behavior: Default::default(),
@@ -1837,6 +1838,13 @@ impl Widget {
     pub(crate) fn with_sliver_semantic_child_count(mut self, count: Option<usize>) -> Self {
         if let WidgetKind::SliverViewport { config } = self.kind_mut() {
             Rc::make_mut(config).semantic_child_count = count;
+        }
+        self
+    }
+
+    pub(crate) fn with_sliver_separated_semantics(mut self, separated: bool) -> Self {
+        if separated && let WidgetKind::SliverViewport { config } = self.kind_mut() {
+            Rc::make_mut(config).semantic_indices_skip_separators = true;
         }
         self
     }

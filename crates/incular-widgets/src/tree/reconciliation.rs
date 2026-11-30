@@ -2084,12 +2084,16 @@ impl WidgetTree {
             ) {
                 scrolling.sliver_overlay_ids.insert(child_id);
             }
-            scrolling.sliver_child_semantic_indices.push(
-                child
-                    .semantic_index
+            let semantic_index = if config.semantic_indices_skip_separators {
+                child.semantic_index.or_else(|| child_id.item_index()).and_then(|slot| {
+                    (slot % 2 == 0).then_some(slot / 2)
+                })
+            } else {
+                child.semantic_index
                     .or_else(|| child.widget.semantic_index())
-                    .or_else(|| child_id.item_index()),
-            );
+                    .or_else(|| child_id.item_index())
+            };
+            scrolling.sliver_child_semantic_indices.push(semantic_index);
         }
         scrolling.advanced_child_keys.clear();
         scrolling.sliver_delegate_revision = config.delegate.revision();
