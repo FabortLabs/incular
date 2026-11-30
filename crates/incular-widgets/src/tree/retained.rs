@@ -149,6 +149,8 @@ impl WidgetTree {
             layout_overlay_popups: FastHashSet::default(),
             view_space_overlay_roots: FastHashSet::default(),
             rendered_overlay_spaces: FastHashMap::default(),
+            measured_overlay_declarations: FastHashMap::default(),
+            measured_overlay_slots: FastHashMap::default(),
             detached_overlay_compositor: None,
             recursion_diagnostics: RecursionDiagnostics::new(),
             tracked: TrackedElements::default(),
@@ -487,9 +489,31 @@ impl WidgetTree {
             });
         }
         self.rendered_overlay_spaces.retain(|render, _| self.view_space_overlay_roots.contains(render));
+        self.refresh_measured_overlay_slots();
         self.transient_placements.retain(|id, _| active.contains(id));
         self.native_transient_presentations.retain(|id| active.contains(id));
         Ok(())
+    }
+
+    fn refresh_measured_overlay_slots(&mut self) {
+        let mut slots = std::mem::take(&mut self.measured_overlay_slots);
+        slots.clear();
+        for (&popup, space) in &self.rendered_overlay_spaces {
+            if let Some(graft) = space.graft {
+                slots.entry(graft.stack).or_default().push((graft.entry, popup));
+            }
+        }
+        for ordered in slots.values_mut() {
+            ordered.sort_by_cached_key(|&(_, popup)| {
+                let order = self.transient_popup_marker(popup).and_then(|(_, marker)| marker.show_order);
+                (order, popup.0)
+            });
+        }
+        self.measured_overlay_slots = slots;
+    }
+
+    pub(super) fn popup_is_grafted(&self, popup: RenderObjectId) -> bool {
+        self.rendered_overlay_spaces.get(&popup).is_some_and(|space| space.graft.is_some())
     }
 
     fn transient_layout_tree_revision(&self) -> (u64, u64, u64) {
@@ -616,11 +640,17 @@ impl WidgetTree {
             let previous_space = self.rendered_overlay_spaces.remove(&popup_render);
             let (local_offset, layer_transform) = if let Some((host, _, paint_to_view)) = measured_host {
                 self.view_space_overlay_roots.insert(popup_render);
+                let graft = self.render_id(stack)
+                    .and_then(|declaration| self.manual_overlay_graft(host, declaration));
                 self.rendered_overlay_spaces.insert(
-                    popup_render, RenderedOverlaySpace { host, paint_to_view },
+                    popup_render, RenderedOverlaySpace { host, paint_to_view, graft },
                 );
-                let layer = stack_world.and_then(CoreTransform::inverse)
-                    .map_or(overlay_world, |inverse| inverse.then(overlay_world));
+                let layer = if graft.is_some() {
+                    CoreTransform::IDENTITY
+                } else {
+                    stack_world.and_then(CoreTransform::inverse)
+                        .map_or(overlay_world, |inverse| inverse.then(overlay_world))
+                };
                 (Offset::ZERO, layer)
             } else if let Some(inverse) = stack_world
                 .filter(|world| !world.is_translation())
@@ -1002,6 +1032,11 @@ impl WidgetTree {
                 ancestor = element.parent;
             }
             if parked || cache_only {
+                if self.render_id(*popup).is_some_and(|render| {
+                    self.rendered_overlay_spaces.get(&render).is_some_and(|space| space.graft.is_some())
+                }) {
+                    continue;
+                }
                 detached.push(DetachedOverlayRoot {
                     stack: *stack,
                     popup: *popup,
@@ -1018,7 +1053,15 @@ impl WidgetTree {
         let entries = self.transient_surface_entries();
         self.compositor.clear_surface_partitions();
         let mut order = None;
+        let grafted: FastHashSet<_> = self.measured_overlay_declarations.keys().filter_map(|popup| {
+            self.renders.get(popup.0).map(|node| node.object.layers.root)
+        }).collect();
         for (snapshot, layer, show_order) in entries {
+            // Lifting a popup that already belongs to its target Overlay
+            // would strip its clip and put it above later entries.
+            if grafted.contains(&layer) {
+                continue;
+            }
             let partition = snapshot.id.surface_partition();
             self.compositor
                 .set_surface_partition(layer, Some(partition));
@@ -1118,6 +1161,29 @@ impl WidgetTree {
             parent = ancestor.parent;
         }
         (None, owner)
+    }
+
+    fn manual_overlay_graft(
+        &self,
+        host: RenderObjectId,
+        declaration: RenderObjectId,
+    ) -> Option<MeasuredOverlayGraft> {
+        // The measured inherited scope has exactly the manual Overlay's
+        // paint Stack beneath it, inside the host's own ClipRect.
+        let [stack] = self.renders.get(host.0)?.children.as_slice() else {
+            return None;
+        };
+        if !matches!(self.renders.get(stack.0)?.object.kind(), RenderKind::Stack { .. }) {
+            return None;
+        }
+        let mut entry = declaration;
+        loop {
+            let parent = self.renders.get(entry.0)?.parent?;
+            if parent == *stack {
+                return Some(MeasuredOverlayGraft { declaration, stack: *stack, entry });
+            }
+            entry = parent;
+        }
     }
 
     /// The closest (or root-selected) measured Overlay in this view and

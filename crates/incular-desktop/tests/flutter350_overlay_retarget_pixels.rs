@@ -190,3 +190,84 @@ fn the_manual_overlay_clips_its_own_popup_ink_and_can_disable_that_clip() {
     revision.set(2);
     assert_eq!(read(&mut runtime, &mut renderer), [[ink, [0; 4]]; 2]);
 }
+
+#[test]
+fn later_overlay_entry_stays_above_an_earlier_entrys_popup() {
+    use incular_navigation::OverlayEntry;
+    use incular_widgets::Listener;
+
+    let Some(mut renderer) = headless_renderer() else {
+        return;
+    };
+    let controller = OverlayPortalController::new();
+    controller.show();
+    let hits = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let listener = |id, color| {
+        let hits = hits.clone();
+        Listener::new(Widget::box_(Size::new(20., 20.), color))
+            .behavior(HitTestBehavior::Opaque)
+            .on_pointer_down(move |_| hits.borrow_mut().push(id))
+    };
+    let popup = Widget::from(listener("popup", INK)).with_key("order popup");
+    let covering_color = Color::from_argb32(0xff14c8d2);
+    let later = OverlayEntry::new(
+        Positioned::new(listener("later", covering_color))
+            .left(80.)
+            .top(70.)
+            .width(20.)
+            .height(20.),
+    );
+    let earlier = OverlayEntry::new(
+        OverlayPortal::new(SizedBox::shrink())
+            .controller(controller.clone())
+            .presentation(TransientPresentation::Overlay)
+            .overlay_child_layout_builder(move |_, _| {
+                Stack::new([Widget::from(
+                    Positioned::new(popup.clone()).left(70.).top(70.),
+                )])
+                .into()
+            }),
+    );
+    let overlay = Overlay::new();
+    overlay.insert(earlier);
+    let later_id = overlay.insert(later);
+    let mut runtime = Runtime::new(
+        Align::new(
+            Alignment::TOP_LEFT,
+            SizedBox::square(100.).child(overlay.host()),
+        )
+        .into(),
+    )
+    .unwrap();
+    let render = |runtime: &mut Runtime, renderer: &mut WgpuRenderer| {
+        let list = runtime
+            .run_frame(Constraints::tight(Size::new(240., 240.)))
+            .unwrap()
+            .0;
+        sample(renderer, list, [(75, 75), (85, 75)])
+    };
+    let tap = |runtime: &mut Runtime, x| {
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let _ = runtime.handle_input(InputEvent::Pointer {
+                phase,
+                position: Offset::new(x, 75.),
+            });
+        }
+    };
+    let ink = [192, 53, 161, 255];
+    let cover = [20, 200, 210, 255];
+    assert_eq!(render(&mut runtime, &mut renderer), [[ink, cover]; 2]);
+    tap(&mut runtime, 75.);
+    tap(&mut runtime, 85.);
+    assert_eq!(*hits.borrow(), ["popup", "later"]);
+
+    controller.show();
+    assert_eq!(render(&mut runtime, &mut renderer), [[ink, cover]; 2]);
+    tap(&mut runtime, 85.);
+    assert_eq!(*hits.borrow(), ["popup", "later", "later"]);
+
+    overlay.remove(later_id).unwrap();
+    assert_eq!(render(&mut runtime, &mut renderer), [[ink, ink]; 2]);
+    tap(&mut runtime, 85.);
+    assert_eq!(*hits.borrow(), ["popup", "later", "later", "popup"]);
+}

@@ -16,8 +16,17 @@ HardEdge clips the outside sample, None shows it, and restoring
 HardEdge clips it again. Before the native fix, the outside
 sample was opaque even with HardEdge, at both device pixel ratios.
 
-The in-view popup now carries its selected host's clip inside
-its own retained partition. Declaration clips remain independent
-of the chosen host. This comparison does not claim equivalent
-ordering against every unrelated OverlayEntry or equivalence of
-all ancestor effects.
+The popup links its retained paint layer to the selected manual
+overlay's own stack, after its declaring entry, instead of lifting
+above the entire view. The target host's real clip stays in the
+compositor ancestry; clips around the declaration do not move
+with it. The ordinary element tree and portal state remain retained.
+
+An additional authored Flutter and native WGPU comparison places a
+cyan entry above the magenta popup's declaring entry. Previously,
+the native overlap pixel was magenta at both device pixel ratios.
+The cyan entry now owns that pixel and its pointer hit. Calling
+show again does not cross the unrelated entry; removing it exposes
+the magenta pixel and that popup's hit on the same frame. The three
+native WGPU tests cover clipping, root retargeting and entry ordering;
+the supplemental references add no upstream coverage credit.

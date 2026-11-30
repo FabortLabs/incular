@@ -694,6 +694,49 @@ impl WidgetTree {
         self.detached_overlay_compositor = Some(host);
     }
 
+    fn graft_measured_overlay_layers(&mut self) {
+        if self.rendered_overlay_spaces.is_empty() && self.measured_overlay_declarations.is_empty() {
+            return;
+        }
+        let declarations: FastHashMap<_, _> = self.rendered_overlay_spaces.iter()
+            .filter_map(|(&popup, space)| Some((popup, space.graft?.declaration)))
+            .collect();
+        let previous = std::mem::replace(&mut self.measured_overlay_declarations, declarations);
+        for (popup, declaration) in previous {
+            if !self.measured_overlay_declarations.contains_key(&popup)
+                && self.renders.get(popup.0).is_some()
+                && let Some(element) = self.element_for_render(declaration)
+            {
+                // Returning to an anchored/view portal restores its scene
+                // parent, without remounting the logical popup or its focus.
+                self.sync_render_children(element);
+            }
+        }
+        let roots: Vec<_> = self.measured_overlay_declarations.keys().copied().collect();
+        for popup in roots {
+            self.paint_render(popup);
+        }
+        for (&host, popups) in &self.measured_overlay_slots {
+            let Some(node) = self.renders.get(host.0) else {
+                continue;
+            };
+            let mut layers = Vec::with_capacity(node.children.len() + popups.len());
+            for &entry in &node.children {
+                if let Some(entry_node) = self.renders.get(entry.0)
+                    && entry_node.participates_in_paint()
+                {
+                    layers.push(entry_node.object.layers.root);
+                    layers.extend(popups.iter().filter_map(|(owner, popup)| {
+                        (*owner == entry).then(|| {
+                            self.renders.get(popup.0).map(|node| node.object.layers.root)
+                        }).flatten()
+                    }));
+                }
+            }
+            node.object.layers.set_render_children(&mut self.compositor, node.object.kind(), layers);
+        }
+    }
+
     #[must_use]
     pub fn paint(&mut self) -> DisplayList {
         let phase_guard = self.guard_phase_root(FramePhase::Paint);
@@ -710,8 +753,9 @@ impl WidgetTree {
         }
         #[cfg(debug_assertions)]
         self.finish_image_paint_diagnostics();
-        let show_order = self.sync_transient_surface_partitions();
         self.flush_composited_layer_updates();
+        self.graft_measured_overlay_layers();
+        let show_order = self.sync_transient_surface_partitions();
         let scene = self.compositor.flatten();
         // Open popups paint above everything after their anchors, as
         // entries of Flutter's `Overlay` do. Only a scene with a popup has
@@ -823,8 +867,9 @@ impl WidgetTree {
             let Some(render) = self.render_id(popup) else {
                 continue;
             };
-            if !self.rendered_overlay_spaces.contains_key(&render)
-                && !self.element_bounds(popup).is_some_and(|bounds| bounds.contains(point))
+            if self.popup_is_grafted(render)
+                || (!self.rendered_overlay_spaces.contains_key(&render)
+                    && !self.element_bounds(popup).is_some_and(|bounds| bounds.contains(point)))
             {
                 continue;
             }
@@ -883,8 +928,9 @@ impl WidgetTree {
             let Some(render) = self.render_id(popup) else {
                 continue;
             };
-            if !self.rendered_overlay_spaces.contains_key(&render)
-                && !self.element_bounds(popup).is_some_and(|bounds| bounds.contains(point))
+            if self.popup_is_grafted(render)
+                || (!self.rendered_overlay_spaces.contains_key(&render)
+                    && !self.element_bounds(popup).is_some_and(|bounds| bounds.contains(point)))
             {
                 continue;
             }
@@ -1027,8 +1073,9 @@ impl WidgetTree {
             let Some(render) = self.render_id(popup) else {
                 continue;
             };
-            if !self.rendered_overlay_spaces.contains_key(&render)
-                && !self.element_bounds(popup).is_some_and(|bounds| bounds.contains(point))
+            if self.popup_is_grafted(render)
+                || (!self.rendered_overlay_spaces.contains_key(&render)
+                    && !self.element_bounds(popup).is_some_and(|bounds| bounds.contains(point)))
             {
                 continue;
             }
@@ -1167,6 +1214,7 @@ impl WidgetTree {
         if matches!(node.object.kind(), RenderKind::Positioned { .. }) {
             let mut result = RawHitResult::default();
             let (_, target) = self.collect_pointer_hit_children(
+                id,
                 &node.children,
                 None,
                 point,
@@ -1188,6 +1236,7 @@ impl WidgetTree {
                 ..RawHitResult::default()
             };
             let (child_hit, target) = self.collect_pointer_hit_children(
+                id,
                 &node.children,
                 None,
                 local,
@@ -1212,6 +1261,7 @@ impl WidgetTree {
             ..RawHitResult::default()
         };
         let (child_hit, mut target) = self.collect_pointer_hit_children(
+            id,
             &hit_children,
             node.wheel_state(),
             point,
@@ -1357,6 +1407,7 @@ impl WidgetTree {
     /// any child's bounds held the point, and the retained target.
     fn collect_pointer_hit_children(
         &self,
+        parent: RenderObjectId,
         children: &[RenderObjectId],
         wheel: Option<&crate::render_object::RenderWheelState>,
         point: Offset,
@@ -1368,17 +1419,21 @@ impl WidgetTree {
         let mut child_hit = false;
         let mut target = None;
         let mut coincident_path_blocked = false;
-        let mut children = children
-            .iter()
-            .rev()
-            .filter(|child| !self.view_space_overlay_roots.contains(*child));
+        let mut children = children.iter().rev();
         for child in children.by_ref() {
+            let grafted_here = self.popup_is_grafted_in(*child, parent);
+            if !grafted_here && self.view_space_overlay_roots.contains(child) {
+                continue;
+            }
             let Some(child_point) = wheel_child_hit_point(wheel, *child, point, origin) else {
                 continue;
             };
             let (child_result, child_target) =
-                self.collect_pointer_hit_render(*child, child_point, origin, want_target, precise);
-            child_hit |= if precise {
+                self.collect_pointer_hit_render(*child, child_point, origin, want_target, precise || grafted_here);
+            if grafted_here && !child_result.content_hit {
+                continue;
+            }
+            child_hit |= if precise || grafted_here {
                 child_result.content_hit
             } else {
                 child_result.subtree_hit
@@ -2318,7 +2373,14 @@ impl WidgetTree {
             let Some(child_point) = wheel_child_hit_point(node.wheel_state(), *child, point, child_origin) else {
                 continue;
             };
-            if let Some(hit) = self.hit_test_render(*child, child_point, child_origin) {
+            if self.popup_is_grafted_in(*child, id) {
+                let (result, target) = self.collect_pointer_hit_render(
+                    *child, child_point, child_origin, true, true,
+                );
+                if result.content_hit && target.is_some() {
+                    return target;
+                }
+            } else if let Some(hit) = self.hit_test_render(*child, child_point, child_origin) {
                 return Some(hit);
             }
         }
@@ -2596,6 +2658,12 @@ impl WidgetTree {
             .is_some_and(|element| self.viewport_lease_live(element, controller))
     }
 
+    fn popup_is_grafted_in(&self, popup: RenderObjectId, parent: RenderObjectId) -> bool {
+        self.rendered_overlay_spaces.get(&popup)
+            .and_then(|space| space.graft)
+            .is_some_and(|graft| graft.stack == parent)
+    }
+
     /// Children in paint order, hit-tested in reverse. Sliver viewports paint
     /// whole slivers in their SliverPaintOrder; an indexed stack shows one child.
     fn hit_children<'a>(
@@ -2607,6 +2675,17 @@ impl WidgetTree {
             || self.viewport_ignores_child_pointers(id, node.object.kind())
         {
             return std::borrow::Cow::Borrowed(&[]);
+        }
+        if let Some(popups) = self.measured_overlay_slots.get(&id) {
+            let visible = visible_paint_children(node);
+            let mut combined = Vec::with_capacity(visible.len() + popups.len());
+            for &entry in visible {
+                combined.push(entry);
+                combined.extend(popups.iter().filter_map(|&(owner, popup)| {
+                    (owner == entry).then_some(popup)
+                }));
+            }
+            return std::borrow::Cow::Owned(combined);
         }
         if matches!(node.object.kind(), RenderKind::Stack { .. })
             && let Some(popup) = self.independent_overlay_popup_child(id)
