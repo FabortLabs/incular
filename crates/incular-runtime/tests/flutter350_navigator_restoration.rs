@@ -5,8 +5,9 @@ use incular_core::{
     InputEvent, Offset, PointerPhase, RestorationKey, RestorationScope, Size, time::Instant,
 };
 use incular_navigation::{
-    Navigator, NavigatorRestoration, PageRouteBuilder, RestorableRoute, RestorableRouteBuildError,
-    RestorableRouteId, Route, RouteRegistry, RouteScopeKey, RouteSettings,
+    ModalRoute, Navigator, NavigatorRestoration, PageRouteBuilder, RestorableRoute,
+    RestorableRouteBuildError, RestorableRouteId, Route, RouteRegistry, RouteScopeKey,
+    RouteSettings,
 };
 use incular_platform::WindowOptions;
 use incular_runtime::{
@@ -698,23 +699,117 @@ fn a_restored_push_is_presented_settled_not_replayed() {
     let store = Arc::new(InMemoryRestorationStore::new());
     let mut app = App::start_with_transitions(store.clone(), true);
     app.expect_counter("home", None, 0);
-    push_named_without_arguments(&mut app, "Foo");
+    let unkeyed = RestorableRoute::new(RestorableRouteId::new("Foo").unwrap(), Value::Null);
+    app.registry.navigate_restorable(&app.nav, unkeyed).unwrap();
+    app.frame();
     app.advance(75);
     app.expect_counter("Foo", None, 0);
-    let original = app.nav.current().unwrap().transition.animation().unwrap();
-    assert!(original.value() > 0. && original.value() < 1.);
-    let original_id = app.nav.current_restorable_route().unwrap().scope_key;
-    assert!(original_id.is_some());
+    let original = app.nav.current().unwrap();
+    let animation = original.transition.animation().unwrap();
+    let live = ModalRoute::new(original, app.nav.clone());
+    let id_signal = live.restoration_scope_id().unwrap();
+    let id = id_signal
+        .get()
+        .expect("the bound navigator assigns an automatic ID");
+    assert!(live.is_active());
+    assert!(animation.value() > 0. && animation.value() < 1.);
+    drop(live);
     app.save();
 
     let app = App::start_with_transitions(store, true);
     assert!(app.mounted("home"));
     app.expect_counter("Foo", None, 0);
-    let restored = app.nav.current().unwrap().transition.animation().unwrap();
-    assert!(restored.is_completed());
+    let restored = app.nav.current().unwrap();
+    let restored_animation = restored.transition.animation().unwrap();
+    let live = ModalRoute::new(restored, app.nav.clone());
+    assert!(live.is_active());
+    assert!(restored_animation.is_completed());
+    assert!(
+        animation.value() < 1.,
+        "the new route does not reuse the old controller"
+    );
+    assert_eq!(id_signal.get().as_ref(), Some(&id));
     assert_eq!(
-        app.nav.current_restorable_route().unwrap().scope_key,
-        original_id
+        live.restoration_scope_id().unwrap().get().as_ref(),
+        Some(&id)
+    );
+}
+
+#[test]
+fn a_popping_route_loses_its_id_before_its_exit_animation_ends() {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let mut app = App::start_with_transitions(store.clone(), true);
+    app.tap();
+    app.expect_counter("home", None, 1);
+    push_named_without_arguments(&mut app, "Foo");
+    app.advance(325);
+    app.expect_counter("Foo", None, 0);
+
+    let route = app.nav.current().unwrap();
+    let animation = route.transition.animation().unwrap();
+    let modal = ModalRoute::new(route, app.nav.clone());
+    let live_id = modal.restoration_scope_id().unwrap();
+    assert!(live_id.get().is_some());
+    assert!(modal.is_active());
+    assert!(animation.is_completed());
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let _subscription = live_id.subscribe({
+        let live_id = live_id.clone();
+        let log = log.clone();
+        move || log.borrow_mut().push(live_id.get())
+    });
+    assert!(log.borrow().is_empty());
+
+    assert_eq!(app.nav.pop().unwrap().settings.name(), "Foo");
+    assert_eq!(*log.borrow(), [None]);
+    assert_eq!(live_id.get(), None);
+    assert!(!modal.is_active());
+    app.frame();
+    app.advance(75);
+    assert!(
+        app.mounted("Foo"),
+        "its exit animation still owns the visual"
+    );
+    assert!(animation.value() > 0. && animation.value() < 1.);
+    drop(modal);
+    app.save();
+
+    let app = App::start_with_transitions(store, true);
+    assert!(!app.mounted("Foo"));
+    app.expect_counter("home", None, 1);
+    assert_eq!(*log.borrow(), [None]);
+}
+
+#[test]
+fn automatic_restoration_ids_do_not_reuse_the_popped_id_after_restart() {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let mut app = App::start(store.clone());
+    let unkeyed = || RestorableRoute::new(RestorableRouteId::new("Foo").unwrap(), Value::Null);
+    app.registry
+        .navigate_restorable(&app.nav, unkeyed())
+        .unwrap();
+    app.frame();
+    let retired = app.nav.current().unwrap().restoration_scope_id().unwrap();
+    let old_id = retired.get().unwrap();
+    app.nav.pop().unwrap();
+    assert_eq!(retired.get(), None);
+    app.save();
+
+    let mut app = App::start(store);
+    app.expect_counter("home", None, 0);
+    app.registry
+        .navigate_restorable(&app.nav, unkeyed())
+        .unwrap();
+    app.frame();
+    assert_ne!(
+        app.nav
+            .current()
+            .unwrap()
+            .restoration_scope_id()
+            .unwrap()
+            .get()
+            .unwrap(),
+        old_id
     );
 }
 
@@ -771,10 +866,18 @@ fn removing_an_ordinary_route_makes_the_routes_above_it_restorable() {
     let store = Arc::new(InMemoryRestorationStore::new());
     let mut app = App::start(store.clone());
     let gap = stack_with_a_non_restorable_gap(&mut app, false);
+    let top = app.nav.current().unwrap();
+    let scope = top.restoration_scope_id().unwrap();
+    assert_eq!(
+        scope.get(),
+        None,
+        "the non-restorable gap disables the upper route ID"
+    );
     let upper_key = Key::from("route5");
     let original_upper = app.rt.tree().element_with_key(&upper_key).unwrap();
     let removed = app.nav.remove_route(gap).unwrap();
     assert_eq!(removed.settings.name(), "route3");
+    assert_eq!(scope.get(), Some(RouteScopeKey::new("route5").unwrap()));
     app.frame();
     assert_eq!(
         app.rt.tree().element_with_key(&upper_key),

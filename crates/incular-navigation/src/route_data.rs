@@ -245,6 +245,9 @@ impl RestorableRoute {
     }
 
     /// Assigns a stable scope key to this route instance.
+    ///
+    /// If omitted, a bound [`crate::NavigatorRestoration`] assigns a unique
+    /// stable key when the route enters the navigator.
     #[must_use]
     pub fn scope_key(mut self, key: RouteScopeKey) -> Self {
         self.scope_key = Some(key);

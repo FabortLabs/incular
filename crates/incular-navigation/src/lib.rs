@@ -15,6 +15,7 @@ mod restoration_binding;
 mod route_data;
 mod route_observer;
 mod route_result;
+mod route_restoration_id;
 mod route_secondary;
 mod transition_delegate;
 
@@ -60,4 +61,5 @@ pub use transition_delegate::{
     PageTransition, PageTransitionDecisions, TransitionDelegate,
 };
 
+pub use route_restoration_id::RouteRestorationId;
 pub use route_result::RouteResult;

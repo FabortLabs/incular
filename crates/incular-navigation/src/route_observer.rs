@@ -281,6 +281,12 @@ impl ModalRoute {
         self.route.transition.route_animation()?.received_transition()
     }
 
+    /// The observable restoration scope ID of this mounted route.
+    #[must_use]
+    pub fn restoration_scope_id(&self) -> Option<crate::RouteRestorationId> {
+        self.route.restoration_scope_id()
+    }
+
     /// Flutter's `ModalRoute.requestFocus`: the resolved activation policy.
     #[must_use]
     pub fn request_focus(&self) -> bool {

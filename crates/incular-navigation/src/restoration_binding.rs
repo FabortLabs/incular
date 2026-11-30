@@ -1,4 +1,7 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use incular_core::{RestorationKey, RestorationScope};
 
@@ -38,16 +41,52 @@ impl NavigatorRestoration {
             None => (None, false),
         };
 
+        let counter_key =
+            RestorationKey::new("next-route-id").expect("valid navigator storage key");
+        let saved_next = scope
+            .get_json(&counter_key)
+            .and_then(|value| value.as_u64())
+            .unwrap_or_default();
+        let live = navigator.restoration_snapshot();
+        let min_next = saved
+            .iter()
+            .flat_map(|snapshot| &snapshot.routes)
+            .chain(&live.routes)
+            .filter_map(|route| {
+                route
+                    .scope_key
+                    .as_ref()?
+                    .as_str()
+                    .strip_prefix("r+")?
+                    .parse::<u64>()
+                    .ok()
+            })
+            .filter_map(|id| id.checked_add(1))
+            .max()
+            .unwrap_or_default();
+        let next_id = Cell::new(saved_next.max(min_next));
+
         // Install a paused writer first, so rebuilding the live stack cannot
         // overwrite a previous binding or save intermediate startup routes.
         let previous = RefCell::new(None::<NavigatorSnapshot>);
-        let active = Rc::new(std::cell::Cell::new(false));
+        let active = Rc::new(Cell::new(false));
         let listener: Rc<RestorationListener> = Rc::new({
             let scope = scope.clone();
             let active = active.clone();
             move |navigator| {
                 if !active.get() {
                     return;
+                }
+                let mut next = next_id.get();
+                let _ = navigator.assign_automatic_restoration_ids(&mut next);
+                next_id.set(next);
+                if scope
+                    .get_json(&counter_key)
+                    .and_then(|value| value.as_u64())
+                    != Some(next)
+                    && next != 0
+                {
+                    scope.set_json(&counter_key, next.into());
                 }
                 let snapshot = navigator.restoration_snapshot();
                 {
@@ -76,6 +115,7 @@ impl NavigatorRestoration {
         );
         active.set(true);
         listener(navigator);
+        navigator.refresh_restoration_ids();
         (
             Self {
                 _listener: listener,

@@ -171,7 +171,7 @@ pub mod prelude {
         PageRouteBuilder, PendingRoute, PopDecision, PopResult, RawDialogRoute, RestorableNavigationError,
         RestorableRoute, RestorableRouteBuildError, RestorableRouteId, RestorableRouteIdError,
         RestorableRouteRegistrationError, Route, RouteLifetime, RouteLifetimeSubscription,
-        RouteBarrierBuilder, RouteBarrierDetails, RoutePresentation, RouteRegistry, RouteResult,
+        RouteBarrierBuilder, RouteBarrierDetails, RoutePresentation, RouteRegistry, RouteRestorationId, RouteResult,
         RouteScopeKey, RouteScopeKeyError,
         RouteSettings, RouteTransition,
     };

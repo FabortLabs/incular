@@ -71,11 +71,6 @@ execution remains separate from this neutral native comparison.
 | 484 `popped routes are not restored` | `restarting_after_a_pop_does_not_restore_the_retired_top_route` | A checkpoint taken after Bar is popped restores Foo above the still-mounted Home, without Bar. |
 | 577 `routes are restored in the right order` | `a_restored_stack_reveals_each_mounted_predecessor_in_order` | Four restored routes and Home mount in the original order, and sequential pops reveal each predecessor in reverse order. |
 
-The pinned reference run also passed the in-progress push/pop scenarios.
-An Incular test verifies an in-progress push opens with its animation
-completed instead of replaying. The upstream mid-transition entries are
-not yet credited here: their route restoration ID listener contract is being
-checked separately.
 
 ## Non-restorable routes in the stack
 
@@ -86,3 +81,16 @@ checked separately.
 
 Both originals passed in a focused reference run. No registration credit is
 claimed here for the route future or its argument-validation scenarios.
+
+
+## Restoration during a transition
+
+| Original line and registration | Native test | Comparison |
+| --- | --- | --- |
+| 509 `routes that are in the process of push are restored` | `a_restored_push_is_presented_settled_not_replayed` | At a sampled instant the mounted incoming route is active with its animation strictly between 0 and 1. After relaunch, a new route/controller bears the same automatic restoration ID and starts completed. |
+| 538 `routes that are in the process of pop are not restored` | `a_popping_route_loses_its_id_before_its_exit_animation_ends` | Pop immediately clears the observable ID and emits exactly one listener notification. The inactive route is still mounted partway through its exit animation, but a relaunch brings back only Home and its counter. |
+
+The unchanged Flutter registrations passed in the transition reference run.
+Additional native checks cover generation of a fresh scope ID after popping
+and restarting, and show that removing a non-restorable gap re-enables the
+currently mounted route's ID without replacing its element.

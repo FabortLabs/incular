@@ -16,7 +16,7 @@ use incular_widgets::{
 };
 use typed_builder::TypedBuilder;
 
-use super::{PageKey, RouteBarrierBuilder, RouteId, RouteSettings};
+use super::{PageKey, RouteBarrierBuilder, RouteId, RouteRestorationId, RouteSettings};
 use crate::{pop_error::RouteResultType, route_secondary::RouteSecondary};
 
 type PageResultCallback = Rc<dyn Fn(bool, Option<&dyn Any>)>;
@@ -323,6 +323,8 @@ pub struct Route {
     pub(crate) barrier_builder: Option<RouteBarrierBuilder>,
     #[builder(default, setter(skip))]
     pub(crate) page_pop_policy: PagePopPolicy,
+    #[builder(default, setter(skip))]
+    pub(crate) restoration_id: Option<RouteRestorationId>,
 }
 
 impl Route {
@@ -346,11 +348,21 @@ impl Route {
             barrier_curve: None,
             barrier_builder: None,
             page_pop_policy: PagePopPolicy::default(),
+            restoration_id: None,
         }
     }
     pub(crate) fn assign_identity(&mut self, id: RouteId) {
         self.id = id;
         self.transition_content_key = Some(GlobalKey::new());
+    }
+
+    /// Returns the live restoration-ID observer for a registered route.
+    ///
+    /// Ordinary routes have no restoration observer. Registered routes
+    /// expose their current eligibility through [`RouteRestorationId::get`].
+    #[must_use]
+    pub fn restoration_scope_id(&self) -> Option<RouteRestorationId> {
+        self.restoration_id.clone()
     }
 
     /// Whether this route's presentation currently covers everything below

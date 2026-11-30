@@ -35,7 +35,7 @@ use incular_widgets::{Clip, GlobalKey, TraversalEdgeBehavior, Widget};
 
 use super::{
     LocalHistoryEntry, NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigatorPopResultError, NavigatorSnapshot, Page, PageKey,
-    RestorableRoute, Route, RouteId, RoutePresentation, RouteResult, RouteScopeKey, RouteSettings,
+    RestorableRoute, Route, RouteId, RoutePresentation, RouteRestorationId, RouteResult, RouteScopeKey, RouteSettings,
     RouteTransition,
 };
 use crate::pop_error::{RouteResultType, diagnose_type_mismatch};
@@ -784,6 +784,7 @@ struct NavigatorState {
     >,
     route_scope_cleanup: Option<RouteScopeCleanup>,
     restoration_listener: Option<std::rc::Weak<RestorationListener>>,
+    active_restoration_ids: Vec<(RouteId, RouteRestorationId)>,
     pop_guard: Option<PopGuard>,
     request_focus: Option<bool>,
     clip_behavior: Option<Clip>,
@@ -1152,6 +1153,7 @@ impl Navigator {
         // Capture neighbor identities before any observer can reenter.
         let mut announcements = self.collect_route_announcements(&effects.events);
         self.publish_restoration(&mut pending);
+        self.publish_restoration_ids(&mut pending);
         self.publish_modal_changes(&mut pending);
         for (scope_key, cleanup) in effects.cleanups {
             deliver_isolated(&mut pending, move || cleanup(&scope_key));
@@ -1478,6 +1480,7 @@ impl Navigator {
             let mut state = self.state.borrow_mut();
             let previous = state.routes.last().map(|entry| entry.route.clone());
             route.assign_identity(next_route_id(&mut state));
+            route.restoration_id = restorable.as_ref().map(|_| RouteRestorationId::default());
             let id = route.id;
             state.routes.push(RouteEntry {
                 route: route.clone(),
@@ -1591,6 +1594,7 @@ impl Navigator {
             let mut next = Vec::with_capacity(routes.len());
             for (mut route, recipe) in routes {
                 route.assign_identity(next_route_id(&mut state));
+                route.restoration_id = Some(RouteRestorationId::default());
                 next.push(RouteEntry {
                     route,
                     restorable: Some(recipe),
@@ -1642,6 +1646,7 @@ impl Navigator {
                         barrier_curve: None,
                         barrier_builder: None,
                         page_pop_policy: Default::default(),
+                        restoration_id: None,
                     },
                     restorable: None,
                     key: None,
@@ -1696,6 +1701,71 @@ impl Navigator {
         let listener = self.state.borrow().restoration_listener.as_ref().and_then(std::rc::Weak::upgrade);
         if let Some(listener) = listener {
             deliver_isolated(pending, || listener(self));
+        }
+    }
+
+    pub(crate) fn assign_automatic_restoration_ids(&self, next: &mut u64) -> bool {
+        let mut state = self.state.borrow_mut();
+        if !state.routes.iter().any(|entry| entry.restorable.as_ref().is_some_and(|recipe| recipe.scope_key.is_none())) {
+            return false;
+        }
+        let mut used: HashSet<_> = state.routes.iter().filter_map(|entry| {
+            entry.restorable.as_ref()?.scope_key.clone()
+        }).collect();
+        for entry in &mut state.routes {
+            let Some(recipe) = &mut entry.restorable else { continue };
+            if recipe.scope_key.is_some() {
+                continue;
+            }
+            loop {
+                let key = RouteScopeKey::new(format!("r+{next}")).expect("valid automatic scope key");
+                *next = next.checked_add(1).expect("navigator restoration IDs exhausted");
+                if used.insert(key.clone()) {
+                    recipe.scope_key = Some(key);
+                    break;
+                }
+            }
+        }
+        true
+    }
+
+    pub(crate) fn refresh_restoration_ids(&self) {
+        let mut pending = None;
+        self.publish_restoration_ids(&mut pending);
+        resume_isolated(pending);
+    }
+
+    fn publish_restoration_ids(&self, pending: &mut Option<Box<dyn Any + Send>>) {
+        let notifications = {
+            let mut state = self.state.borrow_mut();
+            if state.restoration_listener.as_ref().is_none_or(|listener| listener.strong_count() == 0)
+                && state.active_restoration_ids.is_empty()
+            {
+                return;
+            }
+            let retired = std::mem::take(&mut state.active_restoration_ids);
+            let mut active = Vec::new();
+            let mut notifications = Vec::new();
+            if state.restoration_listener.as_ref().is_some_and(|listener| listener.strong_count() != 0) {
+                for entry in &state.routes {
+                    let Some(recipe) = &entry.restorable else { break };
+                    if let Some((key, id)) = recipe.scope_key.clone().zip(entry.route.restoration_id.as_ref()) {
+                        notifications.extend(id.set_without_notifying(Some(key)));
+                        active.push((entry.route.id, id.clone()));
+                    }
+                }
+            }
+            let still_active = active.iter().map(|(id, _)| *id).collect::<HashSet<_>>();
+            for (id, status) in retired {
+                if !still_active.contains(&id) {
+                    notifications.extend(status.set_without_notifying(None));
+                }
+            }
+            state.active_restoration_ids = active;
+            notifications
+        };
+        for source in notifications {
+            deliver_isolated(pending, || source.notify());
         }
     }
 
@@ -1914,6 +1984,7 @@ impl Navigator {
                             barrier_curve: None,
                             barrier_builder: None,
                             page_pop_policy: page.pop_policy,
+                            restoration_id: None,
                         },
                         restorable: None,
                         key: page.key,
@@ -2469,6 +2540,7 @@ impl Navigator {
             let previous_top = state.routes.last().map(|entry| entry.route.clone());
             let cleanup = scope_cleanup(&state, &state.routes[index]);
             route.assign_identity(next_route_id(&mut state));
+            route.restoration_id = restorable.as_ref().map(|_| RouteRestorationId::default());
             let previous = std::mem::replace(
                 &mut state.routes[index],
                 RouteEntry {
@@ -2775,6 +2847,7 @@ impl Navigator {
             }
             state.routes = kept;
             route.assign_identity(next_route_id(&mut state));
+            route.restoration_id = restorable.as_ref().map(|_| RouteRestorationId::default());
             let id = route.id;
             if state.records_page_transitions {
                 let animates = route.transition.animation().is_some();
