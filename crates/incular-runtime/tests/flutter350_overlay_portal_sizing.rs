@@ -280,3 +280,88 @@ fn verify_transformed_overlay_input(tight_before_transform: bool, transform_hit_
         "hit at the painted position",
     );
 }
+
+/// overlay_portal_test.dart:1462. The nested overlays share a resizing
+/// entry; both settle before the ordinary popup receives new constraints.
+#[test]
+fn nested_overlay_constraint_changes_only_lay_out_each_branch_once() {
+    use incular_widgets::{LayoutBuilder, Stack, StackFit};
+
+    let dimensions = Rc::new(Cell::new(100.));
+    let revision = Rc::new(Cell::new(0));
+    let seen_base = Rc::new(RefCell::new(Vec::new()));
+    let seen_popup = Rc::new(RefCell::new(Vec::new()));
+    let controller = OverlayPortalController::new();
+    controller.show();
+    let base = LayoutBuilder::new({
+        let seen = seen_base.clone();
+        move |_, constraints| {
+            seen.borrow_mut().push(constraints.biggest());
+            SizedBox::shrink().into()
+        }
+    });
+    let portal = OverlayPortal::new(Widget::from(SizedBox::square(50.)).with_key("resize anchor"))
+        .presentation(TransientPresentation::Overlay)
+        .controller(controller)
+        .overlay_child_builder({
+            let seen = seen_popup.clone();
+            move |_| {
+                let seen = seen.clone();
+                Widget::from(LayoutBuilder::new(move |_, constraints| {
+                    seen.borrow_mut().push(constraints.biggest());
+                    SizedBox::shrink().into()
+                }))
+                .with_key("resize popup")
+            }
+        });
+    let entries =
+        Stack::new([Widget::from(base), Widget::from(Center::new(portal))]).fit(StackFit::Expand);
+    let inner = Overlay::wrap(entries).with_key("inner overlay");
+    let outer = Overlay::wrap(inner).with_key("outer overlay");
+    let root = Widget::stateful_builder(revision.clone(), {
+        let dimensions = dimensions.clone();
+        move |_| Center::new(SizedBox::square(dimensions.get()).child(outer.clone())).into()
+    });
+    let mut runtime = Runtime::new(root).unwrap();
+    let assert_geometry = |runtime: &Runtime, side| {
+        let inner = bounds(runtime, "inner overlay").unwrap();
+        assert_eq!(inner.size, square(side));
+        assert_eq!(bounds(runtime, "outer overlay"), Some(inner));
+        assert_eq!(bounds(runtime, "resize popup"), Some(inner));
+        assert_eq!(bounds(runtime, "resize anchor").unwrap().size, square(50.));
+        let tree = runtime.tree();
+        for key in [
+            "inner overlay",
+            "outer overlay",
+            "resize anchor",
+            "resize popup",
+        ] {
+            let id = tree.element_with_key(&key.into()).unwrap();
+            assert_eq!(
+                tree.render_needs_layout(tree.render_id(id).unwrap()),
+                Some(false)
+            );
+        }
+    };
+    frame(&mut runtime);
+    assert_geometry(&runtime, 100.);
+    assert_eq!(*seen_base.borrow(), [square(100.)]);
+    assert_eq!(*seen_popup.borrow(), [square(100.)]);
+    let popup = runtime
+        .tree()
+        .element_with_key(&"resize popup".into())
+        .unwrap();
+    dimensions.set(150.);
+    revision.set(1);
+    frame(&mut runtime);
+    assert_geometry(&runtime, 150.);
+    assert_eq!(*seen_base.borrow(), [square(100.), square(150.)]);
+    assert_eq!(*seen_popup.borrow(), [square(100.), square(150.)]);
+    assert_eq!(
+        runtime.tree().element_with_key(&"resize popup".into()),
+        Some(popup)
+    );
+    frame(&mut runtime);
+    assert_eq!(seen_base.borrow().len(), 2);
+    assert_eq!(seen_popup.borrow().len(), 2);
+}

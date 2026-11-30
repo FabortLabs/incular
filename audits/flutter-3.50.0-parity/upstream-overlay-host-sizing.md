@@ -35,3 +35,10 @@ position. The old native path missed the valid layout hit and accepted
 the blocked painted hit. It now follows the measured overlay's actual
 hit ancestors for both routing and local event coordinates. All three
 authored Flutter cases and 71 focused native controls passed.
+
+The unchanged :1462 original also passed. Two nested manual Overlays
+resize from 100×100 to 150×150 while a 50×50 anchor remains unchanged.
+Both the independent base-entry LayoutBuilder and the ordinary portal
+popup's LayoutBuilder observe exactly [100×100, 150×150], once per
+dirty frame. The popup stays mounted, both hosts and branches are
+clean after layout, and the next unchanged frame does no extra work.
