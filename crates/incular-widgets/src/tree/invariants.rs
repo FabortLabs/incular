@@ -640,8 +640,11 @@ impl WidgetTree {
                 .parent
                 .and_then(|parent| self.renders.get(parent.0))
                 .is_some_and(|parent| !parent.subtree_needs_paint);
+            // Parked and cache-only sliver children deliberately keep
+            // their pending paint outside the parent's paint traversal.
+            // The reconciliation that reattaches them marks the parent.
             if (render.dirty.contains(DirtyFlags::PAINT) && !render.subtree_needs_paint)
-                || (render.subtree_needs_paint && parent_unmarked)
+                || (render.participates_in_paint() && render.subtree_needs_paint && parent_unmarked)
             {
                 return Err(Self::invariant_error(
                     InvariantCategory::Compositor,

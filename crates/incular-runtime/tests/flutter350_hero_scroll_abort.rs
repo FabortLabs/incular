@@ -101,11 +101,12 @@ struct Scene {
 
 impl Scene {
     fn new() -> Self {
+        Self::with_home(placed([(hero("AB", "source", FIRST, 100.), 200.)]))
+    }
+
+    fn with_home(home: Widget) -> Self {
         let nav = Navigator::new();
-        nav.push(Route::new(
-            "home",
-            placed([(hero("AB", "source", FIRST, 100.), 200.)]),
-        ));
+        nav.push(Route::new("home", home));
         let mut runtime = Runtime::new(Stack::new(Vec::<Widget>::new()).into()).unwrap();
         let outlet = Rc::new(RefCell::new(RouteOutlet::new(
             &nav,
@@ -248,4 +249,94 @@ fn an_unmatched_aborted_flight_fades_while_the_next_tag_keeps_flying() {
     assert_eq!(alpha_of(&settled, BC), None);
     assert_eq!(alpha_of(&settled, SECOND), Some(1.));
     assert_eq!(scene.y("last BC endpoint"), 0.);
+}
+
+/// heroes_test.dart:3649
+#[test]
+fn a_kept_alive_offscreen_source_does_not_start_a_new_flight() {
+    let controller = ScrollController::new();
+    let mut scene = Scene::with_home(scroll_target(controller.clone(), true));
+    assert_eq!(alpha_of(&scene.frame(0), SECOND), Some(1.));
+    assert!(controller.jump_to(400.));
+    let offscreen = scene.frame(15);
+    assert_eq!(alpha_of(&offscreen, SECOND), None);
+    assert!(
+        scene.has("arrival slot"),
+        "the out-of-view child is genuinely retained"
+    );
+
+    scene.nav.push(
+        PageRouteBuilder::new(
+            "new top",
+            placed([(hero("AB", "new top", FIRST, 100.), 200.)]),
+        )
+        .build(),
+    );
+    scene.frame(30);
+    let started = scene.frame(60);
+    assert!(alpha_of(&started, AB).is_none() && !scene.has("AB shuttle"));
+    assert_eq!(alpha_of(&scene.frame(350), FIRST), Some(1.));
+}
+
+/// heroes_test.dart:3698
+#[test]
+fn a_kept_alive_landing_box_becoming_unpaintable_fades_the_existing_return() {
+    let controller = ScrollController::new();
+    let mut scene = Scene::with_home(scroll_target(controller.clone(), true));
+    assert_eq!(alpha_of(&scene.frame(0), SECOND), Some(1.));
+    scene.nav.push(
+        PageRouteBuilder::new(
+            "new top",
+            placed([(hero("AB", "new top", FIRST, 100.), 200.)]),
+        )
+        .build(),
+    );
+    scene.frame(10);
+    assert_eq!(alpha_of(&scene.frame(330), FIRST), Some(1.));
+
+    scene.nav.pop().unwrap();
+    scene.frame(350);
+    assert_eq!(alpha_of(&scene.frame(350), AB), Some(1.));
+    assert!(controller.jump_to(400.));
+    scene.frame(350);
+    scene.frame(360);
+    let fading = scene.frame(460);
+    assert!(scene.has("arrival slot"), "the child never unmounted");
+    let alpha = alpha_of(&fading, AB).expect("shuttle is still present");
+    assert!(alpha > 0. && alpha < 1., "actual opacity: {alpha}");
+    let settled = scene.frame(680);
+    assert_eq!(alpha_of(&settled, SECOND), None);
+    assert_eq!(alpha_of(&settled, AB), None);
+    assert!(!scene.has("AB shuttle"));
+}
+
+/// heroes_test.dart:3770
+#[test]
+fn redirecting_a_flight_to_a_kept_alive_offscreen_destination_does_not_leak_it() {
+    let controller = ScrollController::new();
+    let mut scene = Scene::with_home(scroll_target(controller.clone(), true));
+    scene.frame(0);
+    assert!(controller.jump_to(400.));
+    scene.frame(15);
+    assert!(scene.has("arrival slot"));
+    for (name, color, launch, settle) in [("middle", FIRST, 30, 350), ("last", BC, 370, 700)] {
+        scene.nav.push(
+            PageRouteBuilder::new(name, placed([(hero("AB", name, color, 100.), 200.)])).build(),
+        );
+        scene.frame(launch);
+        assert_eq!(alpha_of(&scene.frame(settle), color), Some(1.));
+    }
+    scene.nav.pop().unwrap();
+    scene.frame(720);
+    assert_eq!(alpha_of(&scene.frame(730), AB), Some(1.));
+    scene.nav.pop().unwrap();
+    scene.frame(730);
+    let continuing = scene.frame(740);
+    assert!(alpha_of(&continuing, AB).is_some());
+    let settled = scene.frame(1060);
+    assert_eq!(scene.nav.current().unwrap().name, "home");
+    assert!(scene.has("arrival slot"));
+    assert_eq!(alpha_of(&settled, SECOND), None);
+    assert_eq!(alpha_of(&settled, AB), None);
+    assert!(!scene.has("AB shuttle"));
 }

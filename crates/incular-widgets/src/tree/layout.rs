@@ -1705,12 +1705,14 @@ impl WidgetTree {
         let mut content = Offset::ZERO;
         let mut layout = Offset::ZERO;
         let mut scroll_scope = 0;
+        let mut in_painting_sliver_range = true;
         let mut in_content = true;
         let mut viewport =
             Rect::from_origin_size(Offset::ZERO, self.root_layout_size().unwrap_or(Size::ZERO));
         let mut cursor = Some(id);
         while let Some(current) = cursor {
             let node = self.render_live(current, "geometry ancestor must remain live");
+            in_painting_sliver_range &= node.participates_in_paint();
             let scroll = match node.object.kind() {
                 RenderKind::Scroll {
                     controller,
@@ -1771,6 +1773,7 @@ impl WidgetTree {
         }
         FrameGeometry {
             world_transform,
+            in_painting_sliver_range,
             content_rect: Rect::from_origin_size(content, size),
             layout_rect: Rect::from_origin_size(layout, size),
             visual_rect: visual,

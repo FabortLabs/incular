@@ -27,3 +27,31 @@ bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/heroes
 cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_hero_scroll_abort -- --test-threads=1
 ```
+
+## Offscreen children retained by KeepAlive
+
+Pinned :3649, :3698, and :3770 passed. Native directly verifies
+that the keyed row remains mounted with zero cache and still
+does not paint. An already offscreen source cannot start a new
+flight. If an active return loses its landing box to KeepAlive,
+it fades rather than chasing stale geometry. Redirecting an
+existing return toward that hidden row also leaves no orphaned
+overlay. The other three scroll/abort controls still pass.
+
+The endpoint probe distinguishes a parked or cache-only sliver
+child from an intentionally invisible route doing a full layout
+for Hero measurement. Invariants now allow a parked child's
+pending paint to remain parked while preserving the check on
+attached paths; reconciliation already marks the parent at
+reattachment. Six Hero and ten adjacent native checks passed.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/heroes_test.dart \
+  'kept alive Hero does not throw when the transition begins' \
+  'toHero becomes unpaintable after the transition begins' \
+  'diverting to a keepalive but unpaintable hero'
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_hero_scroll_abort --test flutter350_local_keep_alive \
+  --test flutter350_fixed_keep_alive --test flutter350_hero_layout_lifetime \
+  -- --test-threads=1
+```

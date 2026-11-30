@@ -93,6 +93,10 @@ pub struct FrameGeometry {
     /// when a zero-opacity ancestor skips painting it.
     pub world_transform: CoreTransform,
 
+    /// False beneath a parked or cache-only sliver child. Unlike paint
+    /// opacity, this means the retained box cannot be a flight endpoint.
+    pub in_painting_sliver_range: bool,
+
     /// Layout rect relative to the nearest scrollable's content (or the
     /// root), ignoring every compositor transform: stable while scrolling.
     pub content_rect: Rect,

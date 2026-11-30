@@ -6635,3 +6635,6 @@ packages/flutter/test/widgets/heroes_test.dart	3081	On an iOS back swipe and sna
 packages/flutter/test/widgets/heroes_test.dart	1349	Destination hero scrolls mid-flight	paired-match	upstream-hero-scroll-abort.md
 packages/flutter/test/widgets/heroes_test.dart	1453	Destination hero scrolls out of view mid-flight	paired-match	upstream-hero-scroll-abort.md
 packages/flutter/test/widgets/heroes_test.dart	1544	Aborted flight	paired-match	upstream-hero-scroll-abort.md
+packages/flutter/test/widgets/heroes_test.dart	3649	kept alive Hero does not throw when the transition begins	paired-match	upstream-hero-scroll-abort.md#offscreen-children-retained-by-keepalive
+packages/flutter/test/widgets/heroes_test.dart	3698	toHero becomes unpaintable after the transition begins	paired-match	upstream-hero-scroll-abort.md#offscreen-children-retained-by-keepalive
+packages/flutter/test/widgets/heroes_test.dart	3770	diverting to a keepalive but unpaintable hero	paired-match	upstream-hero-scroll-abort.md#offscreen-children-retained-by-keepalive

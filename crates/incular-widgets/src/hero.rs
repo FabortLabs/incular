@@ -352,8 +352,11 @@ impl FrameTick for HeroBoxGeometry {
     }
 
     fn geometry(&self, geometry: FrameGeometry) {
-        self.0
-            .set(Some((geometry.world_transform, geometry.layout_rect.size)));
+        self.0.set(
+            geometry
+                .in_painting_sliver_range
+                .then_some((geometry.world_transform, geometry.layout_rect.size)),
+        );
     }
 }
 
