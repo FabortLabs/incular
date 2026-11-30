@@ -20,3 +20,13 @@ passed.
 with a live identity, rather than Dart's controller type; the native
 view also starts unactivated until the host confirms it, unlike the
 reference stub's initial true.
+
+## Optional window mode lookups
+
+The unchanged regular-window originals :1426, :1624 and :1844 return a
+present false value for minimized, maximized and fullscreen, respectively.
+The native retained readers also return `Some(false)` in a mounted host
+and `None` without a host. Confirming each mode in a complete native
+snapshot changes only that mode's reader, leaving the other builders
+untouched. Requests and missing platform observations aren't treated as
+confirmed changes. The three focused targets passed 12 native tests.

@@ -127,6 +127,9 @@ fn optional_lookup_does_not_invent_a_window_for_a_detached_tree() {
             assert!(WindowScope::maybe_of(context).is_none());
             assert!(WindowScope::maybe_title_of(context).is_none());
             assert!(WindowScope::maybe_is_activated_of(context).is_none());
+            assert!(WindowScope::maybe_is_minimized_of(context).is_none());
+            assert!(WindowScope::maybe_is_maximized_of(context).is_none());
+            assert!(WindowScope::maybe_is_fullscreen_of(context).is_none());
             SizedBox::shrink().into()
         })
         .into(),
@@ -180,4 +183,61 @@ fn scope_window_flags_follow_observed_state_not_requested_operations() {
     ));
     frame(&mut app, window);
     assert_eq!(values.take(), [[true, true, false]]);
+}
+
+#[test]
+fn optional_window_modes_only_rebuild_for_their_native_acknowledgments() {
+    use incular_widgets::BuildContext;
+
+    type Reads = Rc<RefCell<Vec<Option<bool>>>>;
+    fn reader(reads: Reads, read: impl Fn(&BuildContext<'_>) -> Option<bool> + 'static) -> Builder {
+        Builder::new(move |context| {
+            reads.borrow_mut().push(read(context));
+            SizedBox::shrink().into()
+        })
+    }
+
+    let modes: [Reads; 3] = std::array::from_fn(|_| Reads::default());
+    let mut app = Application::new({
+        let modes = modes.clone();
+        move |_| {
+            Column::new([
+                reader(modes[0].clone(), WindowScope::maybe_is_minimized_of),
+                reader(modes[1].clone(), WindowScope::maybe_is_maximized_of),
+                reader(modes[2].clone(), WindowScope::maybe_is_fullscreen_of),
+            ])
+            .into()
+        }
+    })
+    .unwrap();
+    let window = app.primary_window();
+    frame(&mut app, window);
+    for mode in &modes {
+        assert_eq!(mode.take(), [Some(false)]);
+    }
+
+    let mut state = WindowObservedState {
+        minimized: Some(false),
+        maximized: Some(false),
+        fullscreen: Some(false),
+        ..WindowObservedState::default()
+    };
+    for changed in 0..modes.len() {
+        // The event contains the complete known state, not a changed-field patch.
+        match changed {
+            0 => state.minimized = Some(true),
+            1 => state.maximized = Some(true),
+            _ => state.fullscreen = Some(true),
+        }
+        app.handle_window_event(WindowEvent::state_changed(window, state));
+        frame(&mut app, window);
+        for (index, mode) in modes.iter().enumerate() {
+            let updates = mode.take();
+            if index == changed {
+                assert_eq!(updates, [Some(true)]);
+            } else {
+                assert!(updates.is_empty(), "unrelated mode {index} rebuilt");
+            }
+        }
+    }
 }
