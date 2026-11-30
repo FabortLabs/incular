@@ -33,9 +33,11 @@ failure for an attached entry, a repeated identity, and a missing
 anchor. An empty group is a no-op. One mounted native test with all
 three placements and three native ownership tests passed.
 
-The originals remain partial: their precise forced builder visitation
-order is not the retained Rust host's contract. Rust can preserve an
-unchanged entry without running its builder again.
+The originals are now paired through the explicit `OverlayEntry::from_builder`
+path. In the real mounted host the exact build order is Base–New1–New2
+at the top, New1–New2–Base below, and Base–New1–New2–Top above Base.
+Rejected batches produce no builder callback. The immutable
+`OverlayEntry::new` descriptor path still preserves its optimized behavior.
 
 ## Rearranging mounted entries
 
@@ -50,9 +52,12 @@ The three authored pinned cases confirm the top hit and original
 element identities. The native store releases extra declarations only
 after installing the new list and releasing its borrow; a destructor
 that reads the overlay sees the already-committed order. Two focused
-mounted tests and four native ownership cases passed. As with batch
-insertion, the originals' forced builder traversal is not an asserted
-native contract, so these three registrations remain partial.
+mounted tests and four native ownership cases passed. The explicit
+builder host now also produces the exact Flutter sequences for
+`rearrange`, `rearrange above` and `rearrange below`: [3, 4, 2, 0, 1],
+[3, 4, 2, 1, 0] and [3, 4, 1, 2, 0]. Reapplying an unchanged order
+does not rebuild entries. All six unchanged originals and the current
+17-test native target passed; all six entries are paired.
 
 ## Mounted lookup and default clip
 

@@ -23,6 +23,24 @@ fn entry(name: &'static str, color: Color, taps: &Rc<RefCell<Vec<&'static str>>>
     OverlayEntry::new(content.with_key(name))
 }
 
+fn building_entry(
+    name: &'static str,
+    color: Color,
+    taps: &Rc<RefCell<Vec<&'static str>>>,
+    builds: &Rc<RefCell<Vec<&'static str>>>,
+) -> OverlayEntry {
+    let taps = taps.clone();
+    let builds = builds.clone();
+    OverlayEntry::from_builder(move |_| {
+        builds.borrow_mut().push(name);
+        let taps = taps.clone();
+        let content: Widget = GestureDetector::new(Widget::box_(Size::new(40., 40.), color))
+            .on_tap(move || taps.borrow_mut().push(name))
+            .into();
+        content.with_key(name)
+    })
+}
+
 fn frame(runtime: &mut Runtime) -> Vec<Color> {
     let (list, _) = runtime
         .run_frame(Constraints::tight(Size::new(800., 600.)))
@@ -42,22 +60,34 @@ fn frame(runtime: &mut Runtime) -> Vec<Color> {
 
 #[test]
 fn mounted_batch_order_and_hits_follow_top_above_and_below() {
-    for (mode, expected, top_name) in [
-        ("top", vec![BASE, NEW1, NEW2], "new 2"),
-        ("below", vec![NEW1, NEW2, BASE], "base"),
-        ("above", vec![BASE, NEW1, NEW2, TOP], "top"),
+    for (mode, expected, expected_builds, top_name) in [
+        (
+            "top",
+            vec![BASE, NEW1, NEW2],
+            vec!["base", "new 1", "new 2"],
+            "new 2",
+        ),
+        (
+            "below",
+            vec![NEW1, NEW2, BASE],
+            vec!["new 1", "new 2", "base"],
+            "base",
+        ),
+        (
+            "above",
+            vec![BASE, NEW1, NEW2, TOP],
+            vec!["base", "new 1", "new 2", "top"],
+            "top",
+        ),
     ] {
         let overlay = Overlay::new();
         let taps = Rc::new(RefCell::new(Vec::new()));
-        let base = overlay.insert(entry("base", BASE, &taps));
+        let builds = Rc::new(RefCell::new(Vec::new()));
+        let base = overlay.insert(building_entry("base", BASE, &taps, &builds));
         if mode == "above" {
-            overlay.insert(entry("top", TOP, &taps));
+            overlay.insert(building_entry("top", TOP, &taps, &builds));
         }
-        let host = Builder::new({
-            let overlay = overlay.clone();
-            move |_| Stack::new(overlay.entries().into_iter().map(|entry| entry.child)).into()
-        });
-        let mut runtime = Runtime::new(host.into()).unwrap();
+        let mut runtime = Runtime::new(overlay.host()).unwrap();
         let old = frame(&mut runtime);
         assert_eq!(
             old,
@@ -65,6 +95,14 @@ fn mounted_batch_order_and_hits_follow_top_above_and_below() {
                 vec![BASE, TOP]
             } else {
                 vec![BASE]
+            }
+        );
+        assert_eq!(
+            std::mem::take(&mut *builds.borrow_mut()),
+            if mode == "above" {
+                vec!["base", "top"]
+            } else {
+                vec!["base"]
             }
         );
         let base_key = Key::from("base");
@@ -79,10 +117,14 @@ fn mounted_batch_order_and_hits_follow_top_above_and_below() {
         overlay
             .try_insert_all(
                 position,
-                [entry("new 1", NEW1, &taps), entry("new 2", NEW2, &taps)],
+                [
+                    building_entry("new 1", NEW1, &taps, &builds),
+                    building_entry("new 2", NEW2, &taps, &builds),
+                ],
             )
             .unwrap();
         assert_eq!(frame(&mut runtime), expected);
+        assert_eq!(std::mem::take(&mut *builds.borrow_mut()), expected_builds);
         assert_eq!(
             runtime.tree().element_with_key(&base_key),
             Some(original_base)
@@ -111,6 +153,7 @@ fn mounted_batch_order_and_hits_follow_top_above_and_below() {
             Err(OverlayInsertError::AlreadyInTarget),
         );
         assert_eq!(frame(&mut runtime), expected);
+        assert!(builds.borrow().is_empty());
         assert_eq!(
             Overlay::new().try_insert(candidate.clone()),
             Ok(candidate.id())
@@ -120,35 +163,51 @@ fn mounted_batch_order_and_hits_follow_top_above_and_below() {
 
 #[test]
 fn rearranging_retains_existing_paint_and_inserts_the_untouched_group_as_a_unit() {
-    for (mode, expected, top_name) in [
-        ("top", [TOP, INSERTED, NEW2, BASE, NEW1], "one"),
-        ("above", [TOP, INSERTED, NEW2, NEW1, BASE], "zero"),
-        ("below", [TOP, INSERTED, NEW1, NEW2, BASE], "zero"),
+    for (mode, expected, expected_builds, top_name) in [
+        (
+            "top",
+            [TOP, INSERTED, NEW2, BASE, NEW1],
+            ["three", "four", "two", "zero", "one"],
+            "one",
+        ),
+        (
+            "above",
+            [TOP, INSERTED, NEW2, NEW1, BASE],
+            ["three", "four", "two", "one", "zero"],
+            "zero",
+        ),
+        (
+            "below",
+            [TOP, INSERTED, NEW1, NEW2, BASE],
+            ["three", "four", "one", "two", "zero"],
+            "zero",
+        ),
     ] {
         let overlay = Overlay::new();
         let taps = Rc::new(RefCell::new(Vec::new()));
+        let builds = Rc::new(RefCell::new(Vec::new()));
         let entries = [
-            entry("zero", BASE, &taps),
-            entry("one", NEW1, &taps),
-            entry("two", NEW2, &taps),
-            entry("three", TOP, &taps),
+            building_entry("zero", BASE, &taps, &builds),
+            building_entry("one", NEW1, &taps, &builds),
+            building_entry("two", NEW2, &taps, &builds),
+            building_entry("three", TOP, &taps, &builds),
         ];
         overlay
             .try_insert_all(OverlayInsertPosition::Top, entries.clone())
             .unwrap();
-        let host = Builder::new({
-            let overlay = overlay.clone();
-            move |_| Stack::new(overlay.entries().into_iter().map(|entry| entry.child)).into()
-        });
-        let mut runtime = Runtime::new(host.into()).unwrap();
+        let mut runtime = Runtime::new(overlay.host()).unwrap();
         assert_eq!(frame(&mut runtime), [BASE, NEW1, NEW2, TOP]);
+        assert_eq!(
+            std::mem::take(&mut *builds.borrow_mut()),
+            ["zero", "one", "two", "three"]
+        );
         let names = ["zero", "one", "two", "three"].map(Key::from);
         let original = names
             .each_ref()
             .map(|key| runtime.tree().element_with_key(key).unwrap());
         let requested = [
             entries[3].clone(),
-            entry("four", INSERTED, &taps),
+            building_entry("four", INSERTED, &taps, &builds),
             entries[2].clone(),
             entries[0].clone(),
         ];
@@ -160,6 +219,7 @@ fn rearranging_retains_existing_paint_and_inserts_the_untouched_group_as_a_unit(
         };
         assert_eq!(overlay.try_rearrange(requested.clone(), position), Ok(true));
         assert_eq!(frame(&mut runtime), expected);
+        assert_eq!(std::mem::take(&mut *builds.borrow_mut()), expected_builds);
         assert_eq!(
             names
                 .each_ref()
@@ -178,6 +238,7 @@ fn rearranging_retains_existing_paint_and_inserts_the_untouched_group_as_a_unit(
         assert_eq!(&*taps.borrow(), &[top_name]);
         assert_eq!(overlay.try_rearrange(requested, position), Ok(false));
         assert_eq!(frame(&mut runtime), expected);
+        assert!(builds.borrow().is_empty());
     }
 }
 
@@ -308,7 +369,9 @@ fn a_retained_overlay_host_updates_all_clip_modes_and_its_approximate_clip() {
         );
         let actual = list.commands().iter().find_map(|command| match command {
             PaintCommand::PushClip { rect } => Some((*rect, ClipCoverage::HardEdge)),
-            PaintCommand::PushClipRRect { rrect, coverage, .. } => Some((rrect.rect, *coverage)),
+            PaintCommand::PushClipRRect {
+                rrect, coverage, ..
+            } => Some((rrect.rect, *coverage)),
             _ => None,
         });
         assert_eq!(actual, coverage.map(|mode| (hull, mode)));
