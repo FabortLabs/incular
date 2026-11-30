@@ -84,3 +84,25 @@ without waiting for a presenter.
 
 The 33 page fixtures and eight mounted observer/accessibility regressions
 passed. Allocation tracking is compiled out of release builds.
+
+## Nonadjacent viewport switch
+
+Pinned `navigator_test.dart:1011` passed unchanged. Its Material
+`TabBarView` is only a trigger for a Navigator lifecycle regression.
+A second pinned test strips away Material and uses a plain, keyed
+`PageView`: temporarily swap the first two children, jump to the
+neighboring slot, animate to the third slot for 300 ms with Ease,
+and restore the original order. All three slots contain actual
+declarative Navigators. The same native path finishes without a
+tree error and leaves only the destination route mounted. The
+match covers Navigator teardown and not Material widget behavior.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream \
+  widgets/navigator_test.dart 'Route didAdd and dispose in same frame work'
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe \
+  navigator_nonadjacent_page_lifecycle_test.dart
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_navigator_interrupted_pages \
+  declarative_navigators_dispose_cleanly -- --test-threads=1
+```

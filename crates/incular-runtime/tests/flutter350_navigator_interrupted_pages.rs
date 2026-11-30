@@ -1486,3 +1486,72 @@ fn a_headless_route_reports_disposal_without_waiting_for_a_presenter_or_snapshot
     assert_eq!(events[0].kind, ObjectEventKind::Created);
     assert_eq!(events[1].kind, ObjectEventKind::Disposed);
 }
+
+/// navigator_test.dart:1011, without taking a dependency on Material's TabBarView.
+#[test]
+fn declarative_navigators_dispose_cleanly_during_a_nonadjacent_page_warp() {
+    use incular_widgets::{Curve, PageController, PageView};
+
+    let controller = PageController::new();
+    let empty = Directionality::new(TextDirection::Ltr, Stack::new(Vec::<Widget>::new()));
+    let mut runtime = Runtime::new(empty.into()).unwrap();
+    let outlets = ["route 0", "route 1", "route 2"].map(|route| {
+        let nav = Navigator::new();
+        nav.set_pages([page(route)]).unwrap();
+        (
+            nav.clone(),
+            Rc::new(RefCell::new(RouteOutlet::new(
+                &nav,
+                &runtime.spawner().scope(),
+            ))),
+        )
+    });
+    let view = |slots: [usize; 3]| {
+        let children = slots.map(|index| {
+            outlets[index]
+                .1
+                .borrow()
+                .widget()
+                .with_key(Key::Value(500 + index as u64))
+        });
+        Directionality::new(
+            TextDirection::Ltr,
+            PageView::new(children).controller(controller.clone()),
+        )
+        .into()
+    };
+    let root = runtime.tree().root().unwrap();
+    let start = Instant::now();
+    let draw = |runtime: &mut Runtime, replacement: Option<Widget>, millis: u64| {
+        if let Some(widget) = replacement {
+            runtime.schedule_update(root, widget).unwrap();
+        }
+        runtime
+            .run_frame_at(
+                Constraints::tight(VIEW),
+                start + Duration::from_millis(millis),
+            )
+            .unwrap();
+        runtime.tree().verify_invariants().unwrap();
+    };
+    let present = |runtime: &Runtime, name: &str| {
+        runtime
+            .tree()
+            .element_with_key(&Key::from(name))
+            .is_some()
+    };
+
+    draw(&mut runtime, Some(view([0, 1, 2])), 0);
+    assert!(present(&runtime, "route 0"));
+    assert!(controller.jump_to_page(1));
+    assert!(controller.animate_to_page(2, Duration::from_millis(300), Curve::Ease));
+    draw(&mut runtime, Some(view([1, 0, 2])), 1);
+    for millis in [17, 100, 160, 301, 317] {
+        draw(&mut runtime, None, millis);
+    }
+    draw(&mut runtime, Some(view([0, 1, 2])), 333);
+    assert_eq!(controller.page(), Some(2.));
+    assert!(present(&runtime, "route 2"));
+    assert!(!present(&runtime, "route 0"));
+    assert!(!present(&runtime, "route 1"));
+}

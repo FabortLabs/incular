@@ -6586,3 +6586,4 @@ packages/flutter/test/widgets/navigator_test.dart	3461	hero controller can corre
 packages/flutter/test/widgets/navigator_test.dart	3536	hero controller can correctly transfer subscription - swapping navigator	paired-match	upstream-navigator-hero-scope.md
 packages/flutter/test/widgets/navigator_test.dart	3685	hero controller subscribes to multiple navigators does throw	paired-match	upstream-navigator-hero-scope.md
 packages/flutter/test/widgets/navigator_test.dart	3727	hero controller throws has correct error message	paired-match	upstream-navigator-hero-scope.md
+packages/flutter/test/widgets/navigator_test.dart	1011	Route didAdd and dispose in same frame work	paired-match	upstream-navigator-page-lifetimes.md#nonadjacent-viewport-switch
