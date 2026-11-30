@@ -7074,3 +7074,4 @@ packages/flutter/test/widgets/reorderable_list_test.dart	856	ReorderableList ani
 packages/flutter/test/widgets/reorderable_list_test.dart	1833	Null check error when dragging and dropping last element into last index with reverse:true	paired-match	upstream-reorderable-drop-edges.md
 packages/flutter/test/widgets/reorderable_list_test.dart	1874	When creating a new item, be in the correct position	paired-match	upstream-reorderable-drop-edges.md
 packages/flutter/test/widgets/reorderable_list_test.dart	1741	SliverReorderableList auto scrolls speed is configurable	paired-match	upstream-reorderable-edge-scroll.md
+packages/flutter/test/widgets/reorderable_list_test.dart	450	SliverReorderableList - custom proxyDecorator	paired-match	upstream-reorderable-proxy-decorator.md

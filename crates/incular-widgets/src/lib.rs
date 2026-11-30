@@ -485,6 +485,7 @@ pub use scrolling::{
     SliverIgnorePointer, SliverLayout, SliverLayoutBuilder, SliverList, SliverMainAxisGroup, SliverMultiBoxAdaptorParentData,
     SliverNaturalHeader, SliverOffstage, SliverOpacity, SliverOverlapAbsorber, SliverOverlapHandle,
     SliverOverlapInjector, SliverPadding, SliverPaintOrder, SliverPersistentHeader,
+    ReorderItemProxyDecorator,
     SliverPrototypeExtentList, SliverReorderController, SliverReorderableList,
     SliverResizingHeader, SliverSafeArea, SliverSemantics, SliverToBoxAdapter,
     SliverVariedExtentList, SliverVisibility, SliverVisibilityFlagError, Viewport,

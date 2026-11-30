@@ -4,6 +4,7 @@ use super::{
     reorderable,
 };
 use crate::advanced_slivers::{AnimatedItem, AnimatedItemBuilder, AnimatedItemPhase, AnimatedRemovedItemBuilder};
+use incular_animation::DoubleAnimation;
 use incular_config::TextDirection;
 use incular_scroll::{ActivityOrigin, FixedExtentSliverMetrics, OwnedActivity};
 use incular_semantics::CustomSemanticsAction;
@@ -479,6 +480,10 @@ impl SliverReorderController {
     }
 }
 
+/// Applies a visual decorator to the floating item, with its visual index
+/// and the animation shared by its lift and drop.
+pub type ReorderItemProxyDecorator = dyn Fn(Widget, usize, DoubleAnimation) -> Widget;
+
 enum ReorderExtentIndex {
     Measured {
         index: MeasuredExtentIndex,
@@ -502,6 +507,7 @@ pub(super) struct ReorderableRenderSliver {
     scroll: ScrollController,
     auto_scroll_velocity: f32,
     drag_context: DragDropContext<usize>,
+    proxy_decorator: Option<Rc<ReorderItemProxyDecorator>>,
     on_reorder: Option<Rc<dyn Fn(usize, usize)>>,
     on_reorder_item: Option<Rc<dyn Fn(usize, usize)>>,
     on_reorder_start: Option<Rc<dyn Fn(usize)>>,
@@ -510,6 +516,8 @@ pub(super) struct ReorderableRenderSliver {
     find_child_index: Option<FindChildIndex>,
     delayed_states: Rc<RefCell<HashMap<usize, Rc<Cell<bool>>>>>,
     widgets: HashMap<usize, Widget>,
+    proxy_child_keys: HashMap<usize, crate::GlobalKey>,
+    decorated_proxy: Option<(AnimationController, Widget)>,
     row_identities: HashMap<usize, ReorderRowIdentity>,
     materialized: std::ops::Range<usize>,
     viewport_content_origin: f32,
@@ -529,6 +537,7 @@ struct ReorderableRenderSliverParams {
     auto_scroll_velocity: f32,
     builder: Rc<dyn Fn(usize) -> Widget>,
     drag_context: DragDropContext<usize>,
+    proxy_decorator: Option<Rc<ReorderItemProxyDecorator>>,
     on_reorder: Option<Rc<dyn Fn(usize, usize)>>,
     on_reorder_item: Option<Rc<dyn Fn(usize, usize)>>,
     on_reorder_start: Option<Rc<dyn Fn(usize)>>,
@@ -559,6 +568,7 @@ impl ReorderableRenderSliver {
             auto_scroll_velocity,
             builder,
             drag_context,
+            proxy_decorator,
             on_reorder,
             on_reorder_item,
             on_reorder_start,
@@ -605,6 +615,7 @@ impl ReorderableRenderSliver {
             scroll,
             auto_scroll_velocity,
             drag_context,
+            proxy_decorator,
             on_reorder,
             on_reorder_item,
             on_reorder_start,
@@ -613,6 +624,8 @@ impl ReorderableRenderSliver {
             find_child_index,
             delayed_states: Rc::new(RefCell::new(HashMap::new())),
             widgets: HashMap::new(),
+            proxy_child_keys: HashMap::new(),
+            decorated_proxy: None,
             row_identities: HashMap::new(),
             materialized: 0..0,
             viewport_content_origin: 0.,
@@ -662,6 +675,8 @@ impl ReorderableRenderSliver {
         self.widgets
             .retain(|item, _| self.item_positions.contains_key(item));
         self.row_identities
+            .retain(|item, _| self.item_positions.contains_key(item));
+        self.proxy_child_keys
             .retain(|item, _| self.item_positions.contains_key(item));
         self.order = next_order;
         self.controller_revision = revision;
@@ -984,11 +999,44 @@ impl ReorderableRenderSliver {
             delayed_states.borrow_mut().remove(&item);
         }
         let mut child = self.semantics_for_item(child, position, item, count);
+        if self.proxy_decorator.is_some() {
+            // The decorated branch may add arbitrary wrappers. Reparent the
+            // actual child so those transient wrappers cannot reset its state.
+            let transfer_key = *self.proxy_child_keys.entry(item).or_default();
+            child.set_key(Some(WidgetKey::Global(transfer_key)));
+            child = crate::Listener::new(child).into();
+        }
         // Match the generated semantics row as a sibling without duplicating
         // the actual user key (which may be a GlobalKey on the built child).
         child.set_key(wrapper_key.map(WidgetKey::Unique));
         self.widgets.insert(item, child.clone());
         child
+    }
+
+    fn presented_child(
+        &mut self,
+        position: usize,
+        item: usize,
+        count: usize,
+        animation: Option<&AnimationController>,
+    ) -> Widget {
+        let widget = self.child_widget(position, item, count);
+        let (Some(animation), Some(decorator)) = (animation, &self.proxy_decorator) else {
+            return widget;
+        };
+        if let Some((active, decorated)) = &self.decorated_proxy
+            && active == animation
+        {
+            return decorated.clone();
+        }
+        let mut wrapped = widget;
+        let WidgetKind::RawInput { child, .. } = wrapped.kind_mut() else {
+            unreachable!("a decoratable reorder row has a retained wrapper");
+        };
+        let inner = child.take().expect("decoratable reorder row child");
+        *child = Some(decorator(inner, position, animation.clone().into()));
+        self.decorated_proxy = Some((animation.clone(), wrapped.clone()));
+        wrapped
     }
 
     /// Flutter `_dropCompleted`: `onReorder(from, to)` when they differ,
@@ -1093,19 +1141,23 @@ impl RenderSliver for ReorderableRenderSliver {
         // drag (then its drop) and paints above the others, which move aside
         // by their gap translations (Flutter `_DragItemProxy` and
         // `_ReorderableItemState.offset`).
-        let (proxy, gaps): (Option<(usize, usize, f32, f32)>, Vec<f32>) = {
+        let (proxy, animation, gaps) = {
             let drag = self.drag.borrow();
             (
                 drag.active
                     .as_ref()
                     .zip(drag.proxy_offset())
                     .map(|(active, offset)| (active.item, active.index, offset, active.extent)),
+                drag.active.as_ref().map(|active| active.proxy.clone()),
                 range
                     .clone()
                     .map(|position| drag.gap_offset(position))
-                    .collect(),
+                    .collect::<Vec<_>>(),
             )
         };
+        if animation.is_none() {
+            self.decorated_proxy = None;
+        }
         let first = range.start;
         self.materialized = range.clone();
         let uncached_proxy = proxy.filter(|&(_, position, _, _)| !range.contains(&position));
@@ -1116,15 +1168,21 @@ impl RenderSliver for ReorderableRenderSliver {
                 let item = order[position];
                 let slot = edges[0];
                 let extent = edges[1] - slot;
-                let (offset, placement) = match proxy {
-                    Some((_, index, offset, _)) if index == position => {
-                        (offset, crate::scrolling::SliverChildPlacement::Floating)
-                    }
-                    _ => (slot + gap, crate::scrolling::SliverChildPlacement::Flow),
+                let (offset, placement, animation) = match proxy {
+                    Some((_, index, offset, _)) if index == position => (
+                        offset,
+                        crate::scrolling::SliverChildPlacement::Floating,
+                        animation.as_ref(),
+                    ),
+                    _ => (
+                        slot + gap,
+                        crate::scrolling::SliverChildPlacement::Flow,
+                        None,
+                    ),
                 };
                 SliverChildLayout {
                     id: SliverChildId::list_item(item),
-                    widget: self.child_widget(position, item, count),
+                    widget: self.presented_child(position, item, count, animation),
                     semantic_index: Some(position),
                     offset,
                     cross_offset: 0.,
@@ -1142,7 +1200,7 @@ impl RenderSliver for ReorderableRenderSliver {
             if self.item_positions.contains_key(&item) {
                 children.push(SliverChildLayout {
                     id: SliverChildId::list_item(item),
-                    widget: self.child_widget(position, item, count),
+                    widget: self.presented_child(position, item, count, animation.as_ref()),
                     semantic_index: Some(position),
                     offset,
                     cross_offset: 0.,
@@ -1246,6 +1304,7 @@ pub struct SliverReorderableList {
     controller: SliverReorderController,
     builder: Rc<dyn Fn(usize) -> Widget>,
     drag_context: DragDropContext<usize>,
+    proxy_decorator: Option<Rc<ReorderItemProxyDecorator>>,
     on_reorder: Option<Rc<dyn Fn(usize, usize)>>,
     on_reorder_item: Option<Rc<dyn Fn(usize, usize)>>,
     on_reorder_start: Option<Rc<dyn Fn(usize)>>,
@@ -1268,6 +1327,7 @@ impl SliverReorderableList {
             controller: SliverReorderController::new(item_count),
             builder: Rc::new(move |i| builder(i).into()),
             drag_context: DragDropContext::new(),
+            proxy_decorator: None,
             on_reorder: None,
             on_reorder_item: None,
             on_reorder_start: None,
@@ -1291,6 +1351,17 @@ impl SliverReorderableList {
     #[must_use]
     pub fn reorder_controller(&self) -> SliverReorderController {
         self.controller.clone()
+    }
+
+    /// Decorates only the floating drag item. The animation runs from zero
+    /// to one while lifting and back to zero on drop.
+    #[must_use]
+    pub fn proxy_decorator(
+        mut self,
+        decorator: impl Fn(Widget, usize, DoubleAnimation) -> Widget + 'static,
+    ) -> Self {
+        self.proxy_decorator = Some(Rc::new(decorator));
+        self
     }
 
     /// Sets scroll speed while a drag proxy extends beyond the viewport.
@@ -1414,6 +1485,7 @@ impl Sliver for SliverReorderableList {
                 auto_scroll_velocity: self.auto_scroll_velocity,
                 builder: self.builder.clone(),
                 drag_context: self.drag_context.clone(),
+                proxy_decorator: self.proxy_decorator.clone(),
                 on_reorder: self.on_reorder.clone(),
                 on_reorder_item: self.on_reorder_item.clone(),
                 on_reorder_start: self.on_reorder_start.clone(),

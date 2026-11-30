@@ -8,10 +8,11 @@
 use incular_core::finite_non_negative;
 use std::{cell::RefCell, rc::Rc};
 
+use incular_animation::DoubleAnimation;
 use incular_config::{Axis, Clip, EdgeInsets, WidgetDefaults};
 use incular_scroll::{ScrollController, ScrollPhysics};
 
-use super::{ListItemExtentBuilder, Sliver};
+use super::{ListItemExtentBuilder, ReorderItemProxyDecorator, Sliver};
 use crate::{Listener, MetaData, SliverReorderController, SliverReorderableList, Widget};
 use crate::{raw_input::RawInputKind, tree::WidgetKind};
 
@@ -316,6 +317,7 @@ pub struct ReorderableList {
     on_reorder_start: Option<Rc<dyn Fn(usize)>>,
     on_reorder_end: Option<Rc<dyn Fn(usize)>>,
     auto_scroll_velocity: f32,
+    proxy_decorator: Option<Rc<ReorderItemProxyDecorator>>,
     item_extent: Option<f32>,
     item_extent_builder: Option<ListItemExtentBuilder>,
     prototype_item: Option<Widget>,
@@ -345,6 +347,7 @@ impl ReorderableList {
             on_reorder_start: None,
             on_reorder_end: None,
             auto_scroll_velocity: super::sliver_lists::DEFAULT_REORDER_AUTO_SCROLL_VELOCITY,
+            proxy_decorator: None,
             item_extent: None,
             item_extent_builder: None,
             prototype_item: None,
@@ -414,6 +417,16 @@ impl ReorderableList {
     #[must_use]
     pub fn on_reorder_end(mut self, callback: impl Fn(usize) + 'static) -> Self {
         self.on_reorder_end = Some(Rc::new(callback));
+        self
+    }
+
+    /// Decorates only the floating drag item using its lift/drop animation.
+    #[must_use]
+    pub fn proxy_decorator(
+        mut self,
+        decorator: impl Fn(Widget, usize, DoubleAnimation) -> Widget + 'static,
+    ) -> Self {
+        self.proxy_decorator = Some(Rc::new(decorator));
         self
     }
 
@@ -526,6 +539,10 @@ impl From<ReorderableList> for Widget {
         .controller(order_controller)
         .auto_scroller_velocity_scalar(value.auto_scroll_velocity)
         .require_drag_listener(true);
+        if let Some(decorator) = value.proxy_decorator {
+            sliver = sliver
+                .proxy_decorator(move |child, index, animation| decorator(child, index, animation));
+        }
         if let Some(item_extent) = value.item_extent {
             sliver = sliver.item_extent(item_extent);
         } else if let Some(item_extent_builder) = value.item_extent_builder {

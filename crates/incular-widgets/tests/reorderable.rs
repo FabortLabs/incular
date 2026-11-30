@@ -1871,6 +1871,93 @@ fn reorder_edge_autoscroll_uses_velocity_and_keeps_proxy_at_the_pointer() {
     assert_eq!(run(0., false, false, 250.), 0.);
 }
 
+#[test]
+fn reorder_proxy_decorator_lifts_and_fades_only_the_mounted_dragged_row() {
+    use incular_rendering::PaintCommand;
+    use incular_widgets::internal::Key;
+    use incular_widgets::{
+        AnimatedBuilder, CustomScrollView, Directionality, Opacity, SizedBox, Sliver,
+        SliverReorderableList, Text, TextDirection,
+    };
+
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let decorator_key = Key::from("reordered-fade");
+    let list = SliverReorderableList::new(4, |index| {
+        let label = Widget::from(Text::new(format!("item {index}"))).with_key(1000 + index as u64);
+        Widget::from(
+            SizedBox::new()
+                .height(100.)
+                .child(ReorderableDragStartListener::new(index, label)),
+        )
+        .with_key(index as u64)
+    })
+    .proxy_decorator({
+        let calls = calls.clone();
+        let key = decorator_key.clone();
+        move |child, index, animation| {
+            calls.borrow_mut().push((index, animation.clone()));
+            let read = animation.clone();
+            Widget::from(
+                AnimatedBuilder::new(animation, move |_, child| {
+                    Opacity::new(1. - read.value() * 0.5, child.expect("dragged row")).into()
+                })
+                .child(child),
+            )
+            .with_key(key.clone())
+        }
+    });
+    let slivers: Vec<Box<dyn Sliver>> = vec![Box::new(list)];
+    let mut tree = WidgetTree::new();
+    tree.mount(Directionality::new(TextDirection::Ltr, CustomScrollView::new(slivers)).into())
+        .unwrap();
+    let size = Size::new(800., 600.);
+    tree.layout(Constraints::tight(size)).unwrap();
+    let label_key = Key::Value(1000);
+    let original = tree.element_with_key(&label_key).unwrap();
+    assert!(tree.element_with_key(&decorator_key).is_none());
+    let start = row_center(&tree, &label_key);
+    let down = std::time::Instant::now();
+    dispatch(&mut tree, 1, down, PointerPhase::Down, start);
+    let moved = down + Duration::from_millis(100);
+    let _ = tree.pump_gesture_timers(moved);
+    let end = start + Offset::new(0., 50.);
+    dispatch(&mut tree, 1, moved, PointerPhase::Move, end);
+    let frame = |tree: &mut WidgetTree, at| {
+        let _ = tree.tick_animations(at);
+        tree.layout(Constraints::tight(size)).unwrap();
+        tree.paint()
+            .commands()
+            .iter()
+            .filter_map(|cmd| match cmd {
+                PaintCommand::PushOpacity { alpha, .. } => Some(*alpha),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let initial = frame(&mut tree, moved);
+    assert!(tree.element_with_key(&decorator_key).is_some());
+    assert_eq!(tree.element_with_key(&label_key), Some(original));
+    assert_eq!(calls.borrow().len(), 1);
+    assert_eq!(calls.borrow()[0].0, 0);
+    assert_eq!(calls.borrow()[0].1.value(), 0.);
+    assert!(initial.iter().all(|&opacity| opacity == 1.));
+    assert_eq!(frame(&mut tree, moved + Duration::from_millis(125)), [0.75]);
+    assert_eq!(frame(&mut tree, moved + Duration::from_millis(250)), [0.5]);
+    assert_eq!(tree.element_with_key(&label_key), Some(original));
+    let released = moved + Duration::from_millis(300);
+    dispatch(&mut tree, 1, released, PointerPhase::Up, end);
+    let _ = frame(&mut tree, released);
+    assert_eq!(
+        frame(&mut tree, released + Duration::from_millis(125)),
+        [0.75]
+    );
+    let restored_opacity = frame(&mut tree, released + Duration::from_millis(250));
+    assert!(restored_opacity.iter().all(|&opacity| opacity == 1.));
+    let _ = frame(&mut tree, released + Duration::from_millis(251));
+    assert!(tree.element_with_key(&decorator_key).is_none());
+    assert_eq!(tree.element_with_key(&label_key), Some(original));
+}
+
 fn callback_row(index: usize) -> Widget {
     Widget::from(incular_widgets::SizedBox::new().height(100.).child(
         ReorderableDragStartListener::new(index, Widget::box_(Size::new(120., 100.), Color::BLACK)),
