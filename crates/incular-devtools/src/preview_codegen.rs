@@ -264,7 +264,7 @@ fn valid_path(value: &str) -> bool {
     value.split("::").all(valid_identifier)
 }
 
-fn valid_identifier(value: &str) -> bool {
+pub(crate) fn valid_identifier(value: &str) -> bool {
     let mut chars = value.bytes();
     let Some(first) = chars.next() else {
         return false;

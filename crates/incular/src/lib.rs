@@ -63,6 +63,31 @@ pub mod reactive {
     };
 }
 
+/// Opts a public, zero-argument widget factory into native preview discovery.
+///
+/// Place this at module scope in a Cargo library's public module tree.
+/// Supply an optional display title before the factory. The declaration
+/// expands to a normal Rust function and does not run at startup.
+///
+/// ```
+/// incular::widget_preview! {
+///     "Greeting";
+///     pub fn greeting() {
+///         incular::widgets::Text::new("Hello").into()
+///     }
+/// }
+/// ```
+#[macro_export]
+macro_rules! widget_preview {
+    ($title:literal; pub fn $name:ident() $body:block) => {
+        const _: &str = $title;
+        $crate::widget_preview! { pub fn $name() $body }
+    };
+    (pub fn $name:ident() $body:block) => {
+        pub fn $name() -> $crate::widgets::Widget $body
+    };
+}
+
 /// Application-facing DevTools logging. Records appear in the DevTools
 /// Console when the `devtools` feature is enabled and are dropped otherwise.
 pub mod devtools {

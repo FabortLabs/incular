@@ -7116,3 +7116,7 @@ packages/flutter/test/widgets/editable_text_test.dart	3052	can dynamically disab
 packages/flutter/test/widgets/editable_text_test.dart	9851	Deleting text with keyboard backspace does not trigger assertion on CupertinoPageRoute	paired-match	upstream-editable-controls-and-routes.md
 packages/flutter/test/widgets/editable_text_test.dart	15789	selectionControls can be updated	paired-match	upstream-editable-controls-and-routes.md
 dev/integration_tests/widget_preview_scaffold/test/template_change_detection_smoke_test.dart	13	Widget Preview Scaffold template change detection	partial-match	upstream-preview-cargo-template-recovery.md
+packages/flutter_tools/test/integration.shard/widget_preview_detection_test.dart	42	Newly added previews are detected (LSP)	partial-match	upstream-preview-source-discovery.md
+packages/flutter_tools/test/integration.shard/widget_preview_detection_test.dart	87	Removed previews are detected (LSP)	partial-match	upstream-preview-source-discovery.md
+packages/flutter_tools/test/integration.shard/widget_preview_detection_test.dart	161	Modified previews are detected (LSP)	partial-match	upstream-preview-source-discovery.md
+packages/flutter_tools/test/integration.shard/widget_preview_detection_test.dart	236	Previews within libraries with parts are detected (LSP)	partial-match	upstream-preview-source-discovery.md

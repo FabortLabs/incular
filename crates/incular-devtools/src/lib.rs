@@ -13,6 +13,8 @@ pub mod preview_changes;
 pub mod preview_codegen;
 pub mod preview_connection_info;
 pub mod preview_dependencies;
+#[cfg(feature = "preview-discovery")]
+pub mod preview_discovery;
 pub mod preview_execution;
 pub mod preview_gitignore;
 pub mod preview_host_control;
