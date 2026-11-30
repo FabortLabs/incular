@@ -6240,3 +6240,4 @@ packages/flutter/test/painting/system_fonts_test.dart	142	CupertinoDatePicker re
 packages/flutter/test/painting/system_fonts_test.dart	173	RangeSlider relayout upon system fonts changes more than once	scope-excluded	upstream-painting-design-system-exclusions.md
 packages/flutter/test/painting/system_fonts_test.dart	200	Slider relayout upon system fonts changes	scope-excluded	upstream-painting-design-system-exclusions.md
 packages/flutter/test/painting/system_fonts_test.dart	245	TimePicker relayout upon system fonts changes	scope-excluded	upstream-painting-design-system-exclusions.md
+packages/flutter/test/painting/flutter_logo_test.dart	85	Flutter Logo golden test	paired-mismatch	upstream-flutter-logo-decoration.md#full-default-golden-measured-raster-mismatch
