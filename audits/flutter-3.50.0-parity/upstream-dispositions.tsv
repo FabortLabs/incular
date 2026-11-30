@@ -6942,3 +6942,11 @@ packages/flutter/test/widgets/image_test.dart	243	Verify ImageProvider configura
 packages/flutter/test/widgets/image_test.dart	285	Verify ImageProvider configuration inheritance again	paired-match	upstream-image-provider-configuration.md
 packages/flutter/test/widgets/image_test.dart	336	Verify ImageProvider does not inherit configuration when it does not key to it	paired-match	upstream-image-provider-configuration.md
 packages/flutter/test/widgets/image_test.dart	380	Verify ImageProvider does not inherit configuration when it does not key to it again	paired-match	upstream-image-provider-configuration.md
+packages/flutter/test/widgets/image_test.dart	1394	initial load	paired-match	upstream-image-grid-and-source-handoff.md
+packages/flutter/test/widgets/image_test.dart	1447	initial load with existing image data	paired-match	upstream-image-grid-and-source-handoff.md
+packages/flutter/test/widgets/image_test.dart	1497	'image source swapping with $disableMethod'	paired-match	upstream-image-grid-and-source-handoff.md
+packages/flutter/test/widgets/image_test.dart	1668	'image source swapping while paused with $disableMethod'	paired-match	upstream-image-grid-and-source-handoff.md
+packages/flutter/test/widgets/image_test.dart	1840	'image source swapping and image disposal with $disableMethod'	paired-mismatch	upstream-image-grid-and-source-handoff.md
+packages/flutter/test/widgets/image_test.dart	2270	Verify Image resets its ImageListeners	paired-mismatch	upstream-image-grid-and-source-handoff.md
+packages/flutter/test/widgets/image_test.dart	2296	Verify Image resets its ErrorListeners	paired-mismatch	upstream-image-grid-and-source-handoff.md
+packages/flutter/test/widgets/image_test.dart	2322	Image defers loading while fast scrolling	paired-match	upstream-image-grid-and-source-handoff.md
