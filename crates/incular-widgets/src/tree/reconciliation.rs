@@ -726,6 +726,20 @@ impl WidgetTree {
         let Some(parent) = self.parent(id) else {
             return;
         };
+        let render = self.element_live(parent, "updated child's parent").render;
+        if let Some(state) = self.renders
+            .get_mut(render.0)
+            .and_then(|node| node.two_dimensional_state_mut())
+        {
+            let accept = source != SliverKeepAliveSource::Focus
+                || self.elements
+                    .get(id.0)
+                    .is_some_and(|cell| cell.widget.has_automatic_keep_alive_scope());
+            if accept && state.update_keep_alive(id, source, keep_alive) {
+                self.mark_render_dirty(render, DirtyFlags::LAYOUT, true);
+            }
+            return;
+        }
         let parent_widget = &self.element_live(parent, "updated child's parent").widget;
         let (owner, row, grid_tile) = if let Some(Key::GridCell(tile)) = parent_widget.key() {
             let Some(row) = self.parent(parent) else {
@@ -787,6 +801,8 @@ impl WidgetTree {
                         .object
                         .kind(),
                     RenderKind::SliverViewport { .. }
+                        | RenderKind::TwoDimensionalViewport { .. }
+                        | RenderKind::TwoDimensionalScrollView { .. }
                 )
             {
                 self.apply_materialized_keep_alive(child, focused, SliverKeepAliveSource::Focus);
@@ -2145,6 +2161,15 @@ impl WidgetTree {
         element_id: ElementId,
         desired: Vec<(AdvancedChildKey, Widget)>,
     ) -> Result<(), TreeError> {
+        self.reconcile_advanced_children_with_parked(element_id, desired, None)
+    }
+
+    pub(super) fn reconcile_advanced_children_with_parked(
+        &mut self,
+        element_id: ElementId,
+        desired: Vec<(AdvancedChildKey, Widget)>,
+        active_count: Option<usize>,
+    ) -> Result<(), TreeError> {
         let old_keys = {
             let element =
                 self.element_live(element_id, "advanced scrolling element must remain live");
@@ -2159,6 +2184,26 @@ impl WidgetTree {
                 GeneratedChildIdentity::Advanced(format!("{key:?}"))
             })?;
 
+        if let Some(active_count) = active_count {
+            let render = self.element_live(element_id, "2D viewport cell owner").render;
+            for (index, &child) in reconciled.children.iter().enumerate() {
+                let child_render = self.element_live(child, "mounted 2D cell").render;
+                let node = self.render_live_mut(child_render, "mounted 2D cell render");
+                let parked = index >= active_count;
+                if node.parked != parked {
+                    node.parked = parked;
+                    self.input.hover_hit_revision = self.input.hover_hit_revision.wrapping_add(1);
+                    self.mark_render_semantics(child_render, SemanticsDirty::Subtree);
+                }
+            }
+            let elements = &self.elements;
+            let state = self.renders.get_mut(render.0)
+                .and_then(|node| node.two_dimensional_state_mut())
+                .expect("2D viewport owns its cell retention");
+            state.keep_alive.retain(|cell, _| {
+                elements.get(cell.0).is_some_and(|entry| entry.parent == Some(element_id))
+            });
+        }
         let element =
             self.element_live_mut(element_id, "advanced scrolling element must remain live");
         element.children = reconciled.children;

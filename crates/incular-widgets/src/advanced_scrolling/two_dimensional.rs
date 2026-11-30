@@ -117,6 +117,7 @@ pub struct TwoDimensionalChildDelegate<T> {
     column_count: usize,
     builder: Rc<dyn Fn(ChildVicinity) -> Option<T>>,
     add_repaint_boundaries: bool,
+    add_automatic_keep_alives: bool,
 }
 
 impl<T> Clone for TwoDimensionalChildDelegate<T> {
@@ -126,6 +127,7 @@ impl<T> Clone for TwoDimensionalChildDelegate<T> {
             column_count: self.column_count,
             builder: self.builder.clone(),
             add_repaint_boundaries: self.add_repaint_boundaries,
+            add_automatic_keep_alives: self.add_automatic_keep_alives,
         }
     }
 }
@@ -143,6 +145,7 @@ impl<T> TwoDimensionalChildDelegate<T> {
             column_count,
             builder: Rc::new(builder),
             add_repaint_boundaries: true,
+            add_automatic_keep_alives: true,
         }
     }
 
@@ -197,6 +200,14 @@ impl<T> TwoDimensionalChildDelegate<T> {
     #[must_use]
     pub fn add_repaint_boundaries(mut self, enabled: bool) -> Self {
         self.add_repaint_boundaries = enabled;
+        self
+    }
+
+    /// Allows mounted cells to request that their state survive scrolling
+    /// outside the cache window. Enabled by default for both delegate types.
+    #[must_use]
+    pub fn add_automatic_keep_alives(mut self, enabled: bool) -> Self {
+        self.add_automatic_keep_alives = enabled;
         self
     }
 
@@ -741,6 +752,7 @@ impl<T> PartialEq for TwoDimensionalViewportConfig<T> {
         self.delegate.row_count == other.delegate.row_count
             && self.delegate.column_count == other.delegate.column_count
             && self.delegate.add_repaint_boundaries == other.delegate.add_repaint_boundaries
+            && self.delegate.add_automatic_keep_alives == other.delegate.add_automatic_keep_alives
             && Rc::ptr_eq(&self.delegate.builder, &other.delegate.builder)
             && self.horizontal_controller == other.horizontal_controller
             && self.vertical_controller == other.vertical_controller
@@ -995,7 +1007,7 @@ impl<T> TwoDimensionalViewport<T> {
     where
         T: Clone,
     {
-        self.layout_with_measure_inner(size, measure, None, |child, _| child)
+        self.layout_with_measure_inner(size, measure, None, |child, _, _| child, |_| false)
     }
 
     /// Lease-driven retained layout: publishes both axes through the
@@ -1007,12 +1019,17 @@ impl<T> TwoDimensionalViewport<T> {
         size: Size,
         measure: impl Fn(&T, TwoDimensionalConstraints) -> Size,
         leases: (&MetricAttachment, &MetricAttachment),
-        prepare_child: impl Fn(T, bool) -> T,
+        prepare_child: impl Fn(T, bool, bool) -> T,
+        keep_alive: impl Fn(ChildVicinity) -> bool,
     ) -> Result<TwoDimensionalViewportLayout<T>, MetricWriteError>
     where
         T: Clone,
     {
-        self.layout_with_measure_inner(size, measure, Some(leases), prepare_child)
+        self.layout_with_measure_inner(size, measure, Some(leases), prepare_child, keep_alive)
+    }
+
+    pub(crate) fn cached_child(&self, vicinity: ChildVicinity) -> Option<&T> {
+        self.cache.get(&vicinity)
     }
 
     /// The single implementation behind every 2D publication path, so
@@ -1027,7 +1044,8 @@ impl<T> TwoDimensionalViewport<T> {
         size: Size,
         measure: impl Fn(&T, TwoDimensionalConstraints) -> Size,
         leases: Option<(&MetricAttachment, &MetricAttachment)>,
-        prepare_child: impl Fn(T, bool) -> T,
+        prepare_child: impl Fn(T, bool, bool) -> T,
+        keep_alive: impl Fn(ChildVicinity) -> bool,
     ) -> Result<TwoDimensionalViewportLayout<T>, MetricWriteError>
     where
         T: Clone,
@@ -1112,9 +1130,11 @@ impl<T> TwoDimensionalViewport<T> {
                 let child = match self.cache.entry(vicinity) {
                     Entry::Occupied(entry) => entry.into_mut(),
                     Entry::Vacant(entry) => match self.delegate.build(vicinity) {
-                        Some(child) => {
-                            entry.insert(prepare_child(child, self.delegate.add_repaint_boundaries))
-                        }
+                        Some(child) => entry.insert(prepare_child(
+                            child,
+                            self.delegate.add_repaint_boundaries,
+                            self.delegate.add_automatic_keep_alives,
+                        )),
                         None => continue,
                     },
                 }
@@ -1171,6 +1191,7 @@ impl<T> TwoDimensionalViewport<T> {
         );
         self.cache.retain(|vicinity, _| {
             row_range.contains(&vicinity.y_index) && column_range.contains(&vicinity.x_index)
+                || keep_alive(*vicinity)
         });
 
         let viewport_rect = Rect::from_origin_size(Offset::ZERO, size);
@@ -1335,7 +1356,8 @@ impl<T: Clone> TwoDimensionalViewportConfig<T> {
             || viewport.row_estimate != self.row_estimate
             || viewport.column_estimate != self.column_estimate;
         let delegate_changed = !Rc::ptr_eq(&viewport.delegate.builder, &self.delegate.builder)
-            || viewport.delegate.add_repaint_boundaries != self.delegate.add_repaint_boundaries;
+            || viewport.delegate.add_repaint_boundaries != self.delegate.add_repaint_boundaries
+            || viewport.delegate.add_automatic_keep_alives != self.delegate.add_automatic_keep_alives;
 
         viewport.delegate = self.delegate.clone();
         viewport.horizontal_controller = self.horizontal_controller.clone();

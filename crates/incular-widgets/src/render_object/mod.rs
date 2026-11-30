@@ -6,6 +6,7 @@
 //! is stored only in the corresponding closed [`RenderFeatureState`] variant.
 
 use std::{
+    collections::HashMap,
     ops::{Deref, DerefMut},
     rc::Rc,
     sync::Arc,
@@ -329,6 +330,36 @@ pub(crate) struct RenderDraggableSheetState {
 pub(crate) struct RenderTwoDimensionalState {
     pub(crate) viewport: Option<Box<TwoDimensionalViewport<Widget>>>,
     pub(crate) layout: Option<TwoDimensionalViewportLayout<Widget>>,
+    // Requests follow the mounted element rather than its current vicinity,
+    // so a keyed reorder cannot give the request to another cell.
+    pub(crate) keep_alive: HashMap<ElementId, u8>,
+}
+
+impl RenderTwoDimensionalState {
+    pub(crate) fn update_keep_alive(
+        &mut self,
+        cell: ElementId,
+        source: crate::scrolling::SliverKeepAliveSource,
+        keep: bool,
+    ) -> bool {
+        use crate::scrolling::SliverKeepAliveSource::{Automatic, Explicit, Focus};
+        let flag = match source {
+            Automatic => 1,
+            Focus => 2,
+            Explicit => return false,
+        };
+        let previous = self.keep_alive.get(&cell).copied().unwrap_or(0);
+        let next = if keep { previous | flag } else { previous & !flag };
+        if previous == next {
+            return false;
+        }
+        if next == 0 {
+            self.keep_alive.remove(&cell);
+        } else {
+            self.keep_alive.insert(cell, next);
+        }
+        (previous == 0) != (next == 0)
+    }
 }
 
 /// Retained divider positions for tables that paint a visible border.
@@ -432,7 +463,7 @@ impl RenderFeatureState {
             | RenderKind::TwoDimensionalViewport { config } => {
                 Self::TwoDimensional(Box::new(RenderTwoDimensionalState {
                     viewport: Some(Box::new(config.instantiate())),
-                    layout: None,
+                    ..RenderTwoDimensionalState::default()
                 }))
             }
             _ => match Self::class_for(kind) {

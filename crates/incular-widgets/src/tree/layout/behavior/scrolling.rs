@@ -188,6 +188,9 @@ impl WidgetTree {
                     self.layout_render(*child, child_constraints)?;
                     offsets.push(offset);
                 }
+                // Retained cells after the active layout are parked, not
+                // laid out or painted. Keep child-offset indexing aligned.
+                offsets.resize(children.len(), Offset::ZERO);
                 (constraints.constrain(layout_size), offsets.into())
             }
             _ => unreachable!("scrolling layout received a non-scrolling render kind"),

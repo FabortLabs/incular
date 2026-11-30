@@ -1173,35 +1173,39 @@ impl WidgetTree {
         let [first, second] = pair.as_slice() else {
             unreachable!("2D claim stores exactly the axis pair");
         };
-        let layout = self
+        let requests = &self.two_dimensional_state_live(id).keep_alive;
+        let keep_alive = if requests.is_empty() {
+            BTreeSet::new()
+        } else {
+            let viewport = self.element_live(element_id, "2D viewport cell owner");
+            viewport
+                .advanced_child_keys()
+                .iter()
+                .zip(&viewport.children)
+                .filter_map(|(key, child)| match key {
+                    AdvancedChildKey::TwoDimensional(vicinity) if requests.contains_key(child) => {
+                        Some(*vicinity)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let viewport = self
             .renders
             .get_mut(id.0)
             .and_then(|render| render.two_dimensional_state_mut())
             .and_then(|state| state.viewport.as_mut())
-            .expect("two-dimensional render must own retained viewport")
+            .expect("two-dimensional render must own retained viewport");
+        let layout = viewport
             .layout_with_attachments(
                 viewport_size,
                 |_, child_constraints| child_constraints.biggest(),
                 (first, second),
-                |child, add_boundary| {
-                    if !add_boundary {
-                        return child;
-                    }
-                    // Retain Incular's keyed cell moves at the viewport
-                    // level. A GlobalKey must remain on the child alone.
-                    let local_key = child
-                        .key()
-                        .filter(|key| !matches!(key, Key::Global(_)))
-                        .cloned();
-                    let boundary = Widget::from(crate::RepaintBoundary::new(child));
-                    match local_key {
-                        Some(key) => boundary.with_key(key),
-                        None => boundary,
-                    }
-                },
+                Self::decorate_two_dimensional_cell,
+                |vicinity| keep_alive.contains(&vicinity),
             )
             .expect("lent axis pair stays live for the call");
-        let desired = layout
+        let mut desired: Vec<_> = layout
             .children
             .iter()
             .map(|child| {
@@ -1211,9 +1215,44 @@ impl WidgetTree {
                 )
             })
             .collect();
-        self.reconcile_advanced_children(element_id, desired)?;
+        let active_count = desired.len();
+        for vicinity in keep_alive {
+            // Cached cells outside the materialized rectangle retain their
+            // elements but don't participate in this layout or paint pass.
+            if (!layout.row_range.contains(&vicinity.y_index)
+                || !layout.column_range.contains(&vicinity.x_index))
+                && let Some(child) = viewport.cached_child(vicinity)
+            {
+                desired.push((AdvancedChildKey::TwoDimensional(vicinity), child.clone()));
+            }
+        }
+        self.reconcile_advanced_children_with_parked(element_id, desired, Some(active_count))?;
         self.two_dimensional_state_live_mut(id).layout = Some(layout);
         Ok(())
+    }
+
+    fn decorate_two_dimensional_cell(
+        child: Widget,
+        add_boundary: bool,
+        add_automatic_keep_alive: bool,
+    ) -> Widget {
+        let child = if add_boundary {
+            // Retain Incular's keyed cell moves at the viewport level.
+            // A GlobalKey must remain on the child alone.
+            let local_key = child.key().filter(|key| !matches!(key, Key::Global(_))).cloned();
+            let boundary = Widget::from(crate::RepaintBoundary::new(child));
+            match local_key {
+                Some(key) => boundary.with_key(key),
+                None => boundary,
+            }
+        } else {
+            child
+        };
+        if add_automatic_keep_alive {
+            child.with_implicit_keep_alive_scope()
+        } else {
+            child
+        }
     }
 
     fn ancestor_scroll_controllers(&self, element_id: ElementId) -> Vec<ScrollController> {

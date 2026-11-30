@@ -1,0 +1,32 @@
+# Automatic keep-alive in two-dimensional grids
+
+All six pinned originals in `widgets/two_dimensional_viewport_test.dart`
+passed unchanged. The first native builder test failed after valid
+scrolling, at the assertion that the original live element was still
+mounted. After the fix, builder and list cells that ask for keep-alive
+park the same retained element and return it without remounting it.
+Parked cells are not painted, hit tested or exposed to accessibility
+semantics. Releasing the request evicts the parked cell even if the
+viewport does not scroll again.
+
+| Line | Native result |
+| --- | --- |
+| 216 | A builder cell starts without retention, is removed when scrolled away, and remains mounted on a subsequent trip after requesting keep-alive. It returns with the same identity and no new builder call. |
+| 288 | Partial. The automatic request and real geometry both work through a repaint wrapper. The Dart-specific custom render subclass and extensible parent-data fields are not represented. |
+| 390 | The builder opt-out discards the scrolled-away cell even with an active client request; returning mounts a new element. |
+| 587 | An eager-list cell with an active request is retained by default and returns as the same element. Releasing the request while parked evicts it. |
+| 655 | Partial. The eager-list reproduction parks an active request and evicts the cell when the request is released offscreen. The request is driven directly by the client, not by the original hover gesture. |
+| 718 | The eager-list opt-out discards the cell despite an active request and constructs a new element when the cell returns. |
+
+The native focused editor check also verifies that parking retains the
+input client, prevents invisible hit testing, and relinquishes the cell
+after focus is cleared. This is an additional native check, not a paired
+upstream registration. Explicit parent-data requests and selection-driven
+retention in a 2D grid are not covered by these registrations.
+
+Native targets: `flutter350_two_dimensional_keep_alive`,
+`flutter350_two_dimensional_viewport_resize`,
+`flutter350_two_dimensional_repaint_boundaries`,
+`flutter350_sliver_cross_axis_focus` and the Runtime
+`flutter350_automatic_keep_alive` test, run offline with one Cargo job
+and single-threaded test binaries.
