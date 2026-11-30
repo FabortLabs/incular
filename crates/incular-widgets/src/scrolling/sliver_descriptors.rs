@@ -208,6 +208,12 @@ impl SliverList {
 }
 
 impl SliverList {
+    /// Flutter's `SliverList.list`: uses the standard static child delegate.
+    #[must_use]
+    pub fn list(children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
+        Self::delegate(SliverChildListDelegate::new(children.into_iter().map(Into::into)))
+    }
+
     /// Flutter's `SliverList(delegate:)`.
     #[must_use]
     pub fn delegate(delegate: impl SliverChildDelegate + 'static) -> Self {
@@ -281,6 +287,18 @@ impl SliverGrid {
 }
 
 impl SliverGrid {
+    /// Flutter's `SliverGrid.list`: tiles supplied through the static delegate.
+    #[must_use]
+    pub fn list(
+        grid_delegate: SliverGridDelegate,
+        children: impl IntoIterator<Item = impl Into<Widget>>,
+    ) -> Self {
+        Self::delegate(
+            SliverChildListDelegate::new(children.into_iter().map(Into::into)),
+            grid_delegate,
+        )
+    }
+
     /// Flutter's `SliverGrid(delegate:, gridDelegate:)`.
     #[must_use]
     pub fn delegate(
@@ -1555,6 +1573,17 @@ pub struct SliverFixedExtentList {
 }
 
 impl SliverFixedExtentList {
+    /// Flutter's `SliverFixedExtentList.list`: supplied children share an extent.
+    #[must_use]
+    pub fn list(
+        item_extent: f32,
+        children: impl IntoIterator<Item = impl Into<Widget>>,
+    ) -> Self {
+        let children = SliverChildListDelegate::new(children.into_iter().map(Into::into));
+        let (count, builder) = delegate_builder(Rc::new(children));
+        Self::new(count, item_extent, builder)
+    }
+
     #[must_use]
     pub fn new<W>(
         item_count: usize,
