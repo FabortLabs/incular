@@ -1072,6 +1072,104 @@ fn callback_row(index: usize) -> Widget {
 }
 
 #[test]
+fn sliver_reorderable_finds_retained_builder_keys_on_rebuild_not_initial_layout() {
+    use incular_widgets::internal::Key;
+    use incular_widgets::{
+        CustomScrollView, Directionality, Sliver, SliverReorderableList, TextDirection,
+    };
+
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let scene = |count| {
+        let list = SliverReorderableList::new(count, |index| {
+            Widget::box_(Size::new(800., 2000.), Color::BLACK)
+                .with_key(Key::String(index.to_string()))
+        })
+        .find_child_index_callback({
+            let calls = calls.clone();
+            move |key| {
+                calls.borrow_mut().push(key.clone());
+                None
+            }
+        });
+        let slivers: Vec<Box<dyn Sliver>> = vec![Box::new(list)];
+        Widget::from(Directionality::new(
+            TextDirection::Ltr,
+            CustomScrollView::new(slivers),
+        ))
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(7)).unwrap();
+    let size = Size::new(800., 600.);
+    tree.layout(Constraints::tight(size)).unwrap();
+    assert!(calls.borrow().is_empty());
+    let key = Key::String("0".into());
+    let first = tree.element_with_key(&key).expect("first item");
+
+    tree.update(root, scene(77)).unwrap();
+    tree.layout(Constraints::tight(size)).unwrap();
+    assert_eq!(*calls.borrow(), [key.clone()]);
+    assert_eq!(tree.element_with_key(&key), Some(first));
+    assert_eq!(tree.element_bounds(first).unwrap().size.height, 2000.);
+}
+
+#[test]
+fn sliver_reorderable_uses_builder_key_mapping_to_move_retained_elements() {
+    use incular_widgets::internal::Key;
+    use incular_widgets::{
+        CustomScrollView, Directionality, Sliver, SliverReorderableList, TextDirection,
+    };
+
+    let scene = |items: [usize; 3], remap: bool| {
+        let list = SliverReorderableList::new(items.len(), move |index| {
+            let item = items[index];
+            Widget::box_(Size::new(100., 40. + 20. * item as f32), Color::BLACK)
+                .with_key(item as u64)
+        })
+        .find_child_index_callback(move |key| {
+            if !remap {
+                return None;
+            }
+            items
+                .iter()
+                .position(|&item| *key == Key::Value(item as u64))
+        });
+        let slivers: Vec<Box<dyn Sliver>> = vec![Box::new(list)];
+        Widget::from(Directionality::new(
+            TextDirection::Ltr,
+            CustomScrollView::new(slivers),
+        ))
+    };
+    let mut tree = WidgetTree::new();
+    let size = Size::new(100., 240.);
+    let root = tree.mount(scene([0, 1, 2], true)).unwrap();
+    tree.layout(Constraints::tight(size)).unwrap();
+    let before = [0, 1, 2].map(|item| tree.element_with_key(&Key::Value(item)).unwrap());
+
+    tree.update(root, scene([2, 0, 1], true)).unwrap();
+    tree.layout(Constraints::tight(size)).unwrap();
+    for (item, y) in [(0, 80.), (1, 120.), (2, 0.)] {
+        let element = tree.element_with_key(&Key::Value(item as u64)).unwrap();
+        assert_eq!(element, before[item], "the row's actual element must move");
+        let (transform, _) = tree.element_geometry(element).unwrap();
+        assert_eq!(transform.transform_point(Offset::ZERO).y, y);
+        assert_eq!(
+            tree.element_bounds(element).unwrap().size.height,
+            40. + 20. * item as f32
+        );
+    }
+
+    tree.update(root, scene([0, 2, 1], false)).unwrap();
+    tree.layout(Constraints::tight(size)).unwrap();
+    for item in [0, 2] {
+        assert_ne!(
+            tree.element_with_key(&Key::Value(item as u64)),
+            Some(before[item])
+        );
+    }
+    assert_eq!(tree.element_with_key(&Key::Value(1)), Some(before[1]));
+}
+
+#[test]
 fn box_and_sliver_reorders_report_legacy_and_adjusted_indices_in_both_directions() {
     use incular_widgets::{
         CustomScrollView, Directionality, Sliver, SliverReorderableList, TextDirection,

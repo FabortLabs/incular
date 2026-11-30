@@ -4500,6 +4500,17 @@ fn adopt_indexed_keep_alives(
     if let (Some(fresh), Some(retained)) = (
         fresh
             .as_any_mut()
+            .and_then(|any| any.downcast_mut::<super::sliver_lists::ReorderableRenderSliver>()),
+        retained
+            .as_any_mut()
+            .and_then(|any| any.downcast_mut::<super::sliver_lists::ReorderableRenderSliver>()),
+    ) {
+        fresh.adopt_keyed_rows(retained);
+        return true;
+    }
+    if let (Some(fresh), Some(retained)) = (
+        fresh
+            .as_any_mut()
             .and_then(|any| any.downcast_mut::<super::sliver_lists::AnimatedExtentRenderSliver>()),
         retained
             .as_any_mut()

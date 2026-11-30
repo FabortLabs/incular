@@ -7042,3 +7042,4 @@ packages/flutter/test/widgets/reorderable_list_test.dart	1028	SliverReorderableL
 packages/flutter/test/widgets/reorderable_list_test.dart	1095	SliverReorderableList calls onReorderItem callback correctly	paired-match	upstream-reorderable-gesture-and-callback-indices.md
 packages/flutter/test/widgets/reorderable_list_test.dart	1176	ReorderableList calls old onReorder callback correctly	paired-match	upstream-reorderable-gesture-and-callback-indices.md
 packages/flutter/test/widgets/reorderable_list_test.dart	1239	ReorderableList calls onReorderItem callback correctly	paired-match	upstream-reorderable-gesture-and-callback-indices.md
+packages/flutter/test/widgets/reorderable_list_test.dart	182	SliverReorderableList.builder respects findChildIndexCallback	paired-match	upstream-reorderable-child-index.md

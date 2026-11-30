@@ -480,7 +480,13 @@ enum ReorderExtentIndex {
     Prototype(PrototypeExtent),
 }
 
-struct ReorderableRenderSliver {
+#[derive(Clone)]
+struct ReorderRowIdentity {
+    builder_key: WidgetKey,
+    wrapper_key: incular_core::UniqueKey,
+}
+
+pub(super) struct ReorderableRenderSliver {
     index: ReorderExtentIndex,
     builder: Rc<dyn Fn(usize) -> Widget>,
     controller: SliverReorderController,
@@ -490,8 +496,11 @@ struct ReorderableRenderSliver {
     on_reorder_start: Option<Rc<dyn Fn(usize)>>,
     on_reorder_end: Option<Rc<dyn Fn(usize)>>,
     require_drag_listener: bool,
+    find_child_index: Option<FindChildIndex>,
     delayed_states: Rc<RefCell<HashMap<usize, Rc<Cell<bool>>>>>,
     widgets: HashMap<usize, Widget>,
+    row_identities: HashMap<usize, ReorderRowIdentity>,
+    materialized: std::ops::Range<usize>,
     order: Vec<usize>,
     item_positions: HashMap<usize, usize>,
     controller_revision: u64,
@@ -515,6 +524,7 @@ struct ReorderableRenderSliverParams {
     axis: Axis,
     reverse: bool,
     require_drag_listener: bool,
+    find_child_index: Option<FindChildIndex>,
 }
 
 /// Maps each logical item to its first visual position.
@@ -542,6 +552,7 @@ impl ReorderableRenderSliver {
             axis,
             reverse,
             require_drag_listener,
+            find_child_index,
         } = params;
         let order = controller.order();
         let index = match item_extent_builder {
@@ -580,8 +591,11 @@ impl ReorderableRenderSliver {
             on_reorder_start,
             on_reorder_end,
             require_drag_listener,
+            find_child_index,
             delayed_states: Rc::new(RefCell::new(HashMap::new())),
             widgets: HashMap::new(),
+            row_identities: HashMap::new(),
+            materialized: 0..0,
             item_positions: item_position_map(&order),
             order,
             axis,
@@ -626,8 +640,62 @@ impl ReorderableRenderSliver {
         self.item_positions = item_position_map(&next_order);
         self.widgets
             .retain(|item, _| self.item_positions.contains_key(item));
+        self.row_identities
+            .retain(|item, _| self.item_positions.contains_key(item));
         self.order = next_order;
         self.controller_revision = revision;
+    }
+
+    pub(super) fn adopt_keyed_rows(&mut self, retained: &Self) {
+        for slot in retained.materialized.clone() {
+            let Some(row) = retained
+                .order
+                .get(slot)
+                .and_then(|item| retained.row_identities.get(item))
+            else {
+                continue;
+            };
+            let destination = self
+                .find_child_index
+                .as_ref()
+                .and_then(|find| find(&row.builder_key))
+                .unwrap_or(slot);
+            if let Some(&item) = self.order.get(destination) {
+                if destination == slot {
+                    self.row_identities
+                        .entry(item)
+                        .or_insert_with(|| row.clone());
+                } else {
+                    self.row_identities.insert(item, row.clone());
+                }
+            }
+        }
+    }
+
+    fn row_wrapper_key(
+        &mut self,
+        item: usize,
+        key: Option<&WidgetKey>,
+    ) -> Option<incular_core::UniqueKey> {
+        let Some(key) = key.filter(|_| !self.require_drag_listener) else {
+            self.row_identities.remove(&item);
+            return None;
+        };
+        let row = self
+            .row_identities
+            .entry(item)
+            .or_insert_with(|| ReorderRowIdentity {
+                builder_key: key.clone(),
+                wrapper_key: incular_core::UniqueKey::new(),
+            });
+        // A stale/out-of-date callback must not attach state to another row.
+        if row.builder_key != *key {
+            *row = ReorderRowIdentity {
+                builder_key: key.clone(),
+                wrapper_key: incular_core::UniqueKey::new(),
+            };
+        }
+        Some(row.wrapper_key)
     }
 
     fn semantics_for_item(
@@ -697,6 +765,7 @@ impl ReorderableRenderSliver {
             return widget.clone();
         }
         let mut child = (self.builder)(item);
+        let wrapper_key = self.row_wrapper_key(item, child.key());
         let context = self.drag_context.clone();
         let controller = self.controller.clone();
         let callbacks = self.callbacks();
@@ -794,7 +863,10 @@ impl ReorderableRenderSliver {
         } else if found_listener.is_some() && !source_enabled {
             delayed_states.borrow_mut().remove(&item);
         }
-        let child = self.semantics_for_item(child, position, item, count);
+        let mut child = self.semantics_for_item(child, position, item, count);
+        // Match the generated semantics row as a sibling without duplicating
+        // the actual user key (which may be a GlobalKey on the built child).
+        child.set_key(wrapper_key.map(WidgetKey::Unique));
         self.widgets.insert(item, child.clone());
         child
     }
@@ -914,6 +986,7 @@ impl RenderSliver for ReorderableRenderSliver {
             )
         };
         let first = range.start;
+        self.materialized = range.clone();
         let mut children: Vec<SliverChildLayout> = range
             .zip(gaps)
             .zip(offsets.windows(2))
@@ -1016,6 +1089,10 @@ impl RenderSliver for ReorderableRenderSliver {
         changed
     }
 
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
     fn is_animating(&self) -> bool {
         self.drag.borrow().is_animating()
     }
@@ -1036,6 +1113,7 @@ pub struct SliverReorderableList {
     item_extent_builder: Option<ListItemExtentBuilder>,
     prototype_item: Option<Widget>,
     require_drag_listener: bool,
+    find_child_index: Option<FindChildIndex>,
 }
 
 impl SliverReorderableList {
@@ -1056,6 +1134,7 @@ impl SliverReorderableList {
             item_extent_builder: None,
             prototype_item: None,
             require_drag_listener: false,
+            find_child_index: None,
         }
     }
 
@@ -1069,6 +1148,17 @@ impl SliverReorderableList {
     #[must_use]
     pub fn reorder_controller(&self) -> SliverReorderController {
         self.controller.clone()
+    }
+
+    /// Finds the new builder index of a retained keyed row when the list is
+    /// rebuilt. Return `None` if the row has no known new index.
+    #[must_use]
+    pub fn find_child_index_callback(
+        mut self,
+        callback: impl Fn(&WidgetKey) -> Option<usize> + 'static,
+    ) -> Self {
+        self.find_child_index = Some(Rc::new(callback));
+        self
     }
 
     /// Receives `(old_position, new_position)` after a successful drop.
@@ -1181,6 +1271,7 @@ impl Sliver for SliverReorderableList {
                 axis: _axis,
                 reverse: _reverse,
                 require_drag_listener: self.require_drag_listener,
+                find_child_index: self.find_child_index.clone(),
             },
         ))
     }
