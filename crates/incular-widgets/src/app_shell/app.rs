@@ -515,14 +515,20 @@ impl WidgetsAppController {
             )
         };
         let platform_initial = provider.value();
+        // Named routing uses normalized route information. A custom initial
+        // generator instead receives the app's original route name verbatim.
+        let custom_name = if platform_initial.location() == "/" {
+            initial_route.as_deref().unwrap_or("/")
+        } else {
+            platform_initial.location()
+        };
+        let custom = generate_initial_routes.map_or_else(Vec::new, |generate| generate(custom_name));
         let target = if platform_initial.location() == "/" {
             initial_route.map_or(platform_initial, RouteInformation::new)
         } else {
             // A non-root platform route is an explicit launch/deep link.
             platform_initial
         };
-        let custom = generate_initial_routes
-            .map_or_else(Vec::new, |generate| generate(target.location()));
         if let Some(restoration) = restoration
             && let Some(value) = restoration.scope.get_json(&restoration.key)
             && let Some(array) = value.as_array()

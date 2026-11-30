@@ -23,3 +23,19 @@ shows one page at a time and removes popped pages, and verify pushing
 the same name twice yields two independent entries with no new factory
 call on Back. These passed with 34 nearby named-app, input and tap-region
 controls.
+
+## Initial generation
+
+The unchanged references :2734, :2765 and :3079 passed. The native
+:2734 case verifies that a missing `/A/B` does not prevent the known
+`/`, `/A` and `/A/B/C` entries from mounting, and Back reveals the
+same intermediate element. For :3079, the custom generator now sees
+the literal app-configured `Hello World` rather than the normalized
+`/Hello World`. It runs once and its final page is active until Back
+reveals its first; ordinary named paths and platform launch priority
+are unchanged.
+
+For :2765 Incular also discards the unfinished prefix stack if its
+leaf is unknown, and mounts only the root. It does not emit Flutter's
+debug-only error report, so the original remains a partial match.
+Fourteen focused native startup, retention and fallback cases passed.
