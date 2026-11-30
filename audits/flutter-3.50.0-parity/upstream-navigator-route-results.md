@@ -177,3 +177,13 @@ result and a deliberate no-value result pass. A later tap on B
 completes only B and reveals the same root again. The Rust registry
 resolves names before popping, so an unregistered name is non-destructive.
 Twenty-four focused native checks passed.
+
+## Typed named replacement
+
+Pinned :612 and :1611 passed. The mounted incoming bool route
+completes with true on pop, while replacing A with B completes
+A's own String waiter without completing B's independent waiter.
+A real tap on B produces the expected B result and reveals the
+surviving root. A wrong outgoing result type is rejected before
+the history changes. Twenty-eight focused native checks and the
+two exact replacement reruns passed.

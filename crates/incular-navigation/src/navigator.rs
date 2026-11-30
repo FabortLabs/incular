@@ -1903,16 +1903,79 @@ impl Navigator {
         .map(|(previous, _)| previous)
     }
 
+    /// Pushes the prepared page as the top replacement and returns its
+    /// result. The displaced route completes without a supplied value.
+    pub fn push_replacement_page_with_result<T: 'static>(
+        &self,
+        page: Page,
+    ) -> Option<PendingRoute<T>> {
+        self.replace_page_with_pending(page, &mut None)
+    }
+
+    /// Gives the displaced route its typed result while preparing an
+    /// independent waiter for the replacement. A missing or mismatched
+    /// predecessor leaves the stack and caller's value untouched.
+    pub fn push_replacement_page_with_results<T: 'static, U: 'static>(
+        &self,
+        page: Page,
+        outgoing: U,
+    ) -> Result<PendingRoute<T>, U> {
+        let mut outgoing: Option<Box<dyn Any>> = Some(Box::new(outgoing));
+        self.replace_page_with_pending(page, &mut outgoing)
+            .ok_or_else(|| uncommitted_result(&mut outgoing))
+    }
+
+    fn replace_page_with_pending<T: 'static>(
+        &self,
+        page: Page,
+        outgoing: &mut Option<Box<dyn Any>>,
+    ) -> Option<PendingRoute<T>> {
+        let key = page.key.clone();
+        let (lifetime, result) = RouteLifetime::with_pending_result(None);
+        let (_, id) = self.replace_at_with_results(
+            page.into(),
+            |state| state.routes.len().checked_sub(1),
+            false,
+            (key, None),
+            lifetime,
+            outgoing,
+        )?;
+        Some(PendingRoute { id, result })
+    }
+
     fn replace_at(
+        &self,
+        route: Route,
+        select: impl FnOnce(&NavigatorState) -> Option<usize>,
+        immediate: bool,
+        metadata: (Option<PageKey>, Option<RestorableRoute>),
+    ) -> Option<(Route, RouteId)> {
+        self.replace_at_with_results(
+            route, select, immediate, metadata, RouteLifetime::new(), &mut None,
+        )
+    }
+
+    fn replace_at_with_results(
         &self,
         mut route: Route,
         select: impl FnOnce(&NavigatorState) -> Option<usize>,
         immediate: bool,
         (key, restorable): (Option<PageKey>, Option<RestorableRoute>),
+        lifetime: RouteLifetime,
+        outgoing: &mut Option<Box<dyn Any>>,
     ) -> Option<(Route, RouteId)> {
         let (previous, previous_lifetime, previous_top, current_top, cleanup, page_removal) = {
             let mut state = self.state.borrow_mut();
             let index = select(&state)?;
+            let previous = &state.routes[index];
+            if let Some(value) = outgoing.as_deref()
+                && !previous.lifetime.accepts_pop_result(
+                    value.type_id(),
+                    previous.page_based.then(|| previous.route.page_pop_policy.result_type()).flatten(),
+                )
+            {
+                return None;
+            }
             let previous_top = state.routes.last().map(|entry| entry.route.clone());
             let cleanup = scope_cleanup(&state, &state.routes[index]);
             route.assign_identity(next_route_id(&mut state));
@@ -1923,7 +1986,7 @@ impl Navigator {
                     restorable,
                     key,
                     page_based: false,
-                    lifetime: RouteLifetime::new(),
+                    lifetime,
                 },
             );
             if immediate && state.records_page_transitions {
@@ -1951,7 +2014,11 @@ impl Navigator {
         let mut effects = CommitEffects::default();
         effects.page_removal = page_removal;
         effects.cleanups.extend(cleanup);
-        effects.lifetimes.push(previous_lifetime.into());
+        effects.lifetimes.push(RouteRetirement {
+            lifetime: previous_lifetime,
+            result: outgoing.take(),
+            pop_local_history: false,
+        });
         let new = route.id;
         effects.events.push(NavigationEvent::Replaced {
             previous: previous.clone(),

@@ -1220,3 +1220,89 @@ fn a_named_pop_and_push_can_use_an_erased_result_type() {
 fn a_named_pop_and_push_can_explicitly_choose_no_result_value() {
     check_named_pop_and_push::<()>();
 }
+
+#[test]
+fn a_named_replacement_exposes_the_incoming_bool_result() {
+    let (nav, routes, mut host) = named_result_routes();
+    assert!(shows(&host, "/"));
+    let result = routes
+        .navigate_replacement_with_result::<bool>(&nav, "/second")
+        .unwrap();
+    host.frame();
+    assert!(!shows(&host, "/") && shows(&host, "/second"));
+    assert_eq!(nav.routes().len(), 1);
+    assert!(!result.is_complete());
+    assert_eq!(nav.pop_with_result(true).unwrap().id, result.id());
+    host.frame();
+    assert!(result.is_complete());
+    assert_eq!(pollster::block_on(result.wait()), Some(true));
+    assert!(!shows(&host, "/second"));
+}
+
+#[test]
+fn named_replacement_completes_the_outgoing_and_incoming_results_independently() {
+    use incular_navigation::{Page, RouteRegistry};
+
+    let nav = Navigator::new();
+    let routes = RouteRegistry::new();
+    let old = Rc::new(RefCell::new(None::<PendingRoute<String>>));
+    let next = Rc::new(RefCell::new(None::<PendingRoute<String>>));
+    routes.register("/B", {
+        let nav = nav.clone();
+        move || {
+            let nav = nav.clone();
+            Page::new(
+                "/B",
+                page("B", move || {
+                    assert!(nav.pop_with_result("B".to_owned()).is_ok());
+                })
+                .child,
+            )
+        }
+    });
+    routes.register("/A", {
+        let (nav, routes, next) = (nav.clone(), routes.clone(), next.clone());
+        move || {
+            let (nav, routes, next) = (nav.clone(), routes.clone(), next.clone());
+            Page::new(
+                "/A",
+                page("A", move || {
+                    *next.borrow_mut() = Some(
+                        routes
+                            .navigate_replacement_with_results(&nav, "/B", "B".to_owned())
+                            .unwrap(),
+                    );
+                })
+                .child,
+            )
+        }
+    });
+    let root = nav.push(page("/", {
+        let (nav, routes, old) = (nav.clone(), routes.clone(), old.clone());
+        move || *old.borrow_mut() = routes.navigate_with_result(&nav, "/A")
+    }));
+    let mut host = Host::new(&nav);
+    host.frame();
+    host.tap("/");
+    host.frame();
+    let previous = old.borrow_mut().take().unwrap();
+    let rejected = routes.navigate_replacement_with_results::<String, _>(&nav, "/B", 7_u32);
+    assert_eq!(rejected.err(), Some(7));
+    assert_eq!(nav.current().unwrap().id, previous.id());
+    assert!(!previous.is_complete());
+
+    host.tap("A");
+    host.frame();
+    let incoming = next.borrow_mut().take().unwrap();
+    assert_eq!(nav.current().unwrap().id, incoming.id());
+    assert!(previous.is_complete());
+    assert_eq!(pollster::block_on(previous.wait()), Some("B".to_owned()));
+    assert!(!incoming.is_complete());
+    host.tap("B");
+    host.frame();
+    assert_eq!(nav.current().unwrap().id, root);
+    assert!(incoming.is_complete());
+    assert_eq!(pollster::block_on(incoming.wait()), Some("B".to_owned()));
+    let _ = nav.remove_route(root);
+    routes.register("/A", || Page::new("/A", SizedBox::shrink()));
+}

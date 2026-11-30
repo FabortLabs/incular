@@ -71,6 +71,24 @@ impl RouteRegistry {
             .map(|page| navigator.push_page_with_result(page))
     }
 
+    /// Resolves a named top replacement and returns its typed result.
+    pub fn navigate_replacement_with_result<T: 'static>(
+        &self, navigator: &Navigator, location: &str,
+    ) -> Option<PendingRoute<T>> {
+        navigator.push_replacement_page_with_result(self.resolve(location)?)
+    }
+
+    /// Resolves a named replacement with separate typed results for
+    /// the outgoing and incoming routes.
+    pub fn navigate_replacement_with_results<T: 'static, U: 'static>(
+        &self, navigator: &Navigator, location: &str, outgoing: U,
+    ) -> Result<PendingRoute<T>, U> {
+        let Some(page) = self.resolve(location) else {
+            return Err(outgoing);
+        };
+        navigator.push_replacement_page_with_results(page, outgoing)
+    }
+
     /// Resolves a named push, pops the active route, then pushes the
     /// resolved page. An unresolved name leaves all existing routes intact.
     pub fn pop_and_navigate_with_result<T: 'static>(

@@ -6539,3 +6539,5 @@ packages/flutter/test/widgets/navigator_test.dart	590	pushNamed can handle subty
 packages/flutter/test/widgets/navigator_test.dart	634	pushNamedAndRemoveUntil can handle subtype of Object as type argument	paired-match	upstream-navigator-route-results.md#typed-named-pushes
 packages/flutter/test/widgets/navigator_test.dart	695	popAndPushNamed	paired-match	upstream-navigator-route-results.md#named-pop-and-push
 packages/flutter/test/widgets/navigator_test.dart	737	popAndPushNamed with explicit void type parameter	paired-match	upstream-navigator-route-results.md#named-pop-and-push
+packages/flutter/test/widgets/navigator_test.dart	612	pushReplacementNamed can handle subtype of Object as type argument	paired-match	upstream-navigator-route-results.md#typed-named-replacement
+packages/flutter/test/widgets/navigator_test.dart	1611	replaceNamed returned value	paired-match	upstream-navigator-route-results.md#typed-named-replacement
