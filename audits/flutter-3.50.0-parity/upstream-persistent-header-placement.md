@@ -55,3 +55,18 @@ notifications retain their existing behavior.
 The paint-origin observer forwards the production sliver layout. It checks
 the viewport placement using the mounted box and the box's actual local
 layout offset, separately from the sliver's reported visibility.
+
+## Two headers pin, overlap, and scroll away
+
+- :437 and :673: compare all five sliver paint origins and visibility
+  after an overlong drive to 10,000 px. The true limits stay 1,450 and
+  1,750 px for 550 and 650 px surrounding boxes respectively. The
+  second pinned header begins at y=100 in both. The fourth sliver's
+  visibility and fifth sliver's exact origin distinguish the two cases.
+- :552: compare all five placements at zero and all nine slow-scroll
+  offsets 550…950. Also verify the second header's full box at
+  y=100: height 200 at offsets 650, 700 and 750, and height 100 at 950.
+- :812: without pinning, the same drive stops at the same 1,450 px
+  limit and reports the exact origins 0, 0, 0, 0 and 50.
+
+All four pinned originals and the 11 focused native tests passed.

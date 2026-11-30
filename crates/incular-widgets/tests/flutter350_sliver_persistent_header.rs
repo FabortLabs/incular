@@ -570,3 +570,207 @@ fn a_backwards_touch_drag_reveals_twenty_pixels_from_the_same_hidden_header() {
         Rect::from_origin_size(Offset::new(0., -80.), Size::new(800., 100.))
     );
 }
+
+struct HeaderPair {
+    position: ScrollController,
+    tree: WidgetTree,
+    at: Instant,
+    slivers: [SliverObservation; 5],
+}
+
+impl HeaderPair {
+    const KEYS: [Key; 5] = [
+        Key::Value(384_100),
+        Key::Value(384_101),
+        Key::Value(384_102),
+        Key::Value(384_103),
+        Key::Value(384_104),
+    ];
+
+    fn new(block_height: f32, pinned: bool) -> Self {
+        let behavior = if pinned {
+            SliverHeaderScrollBehavior::Pinned
+        } else {
+            SliverHeaderScrollBehavior::Scroll
+        };
+        let min = if pinned { 100. } else { 200. };
+        let mut slivers = Vec::new();
+        let observations = Self::KEYS.map(|key| {
+            let index = slivers.len();
+            let (sliver, observation) = if matches!(index, 1 | 2) {
+                observed(
+                    SliverPersistentHeader::with_delegate(min, 200., move |_, _| {
+                        Widget::from(Text::new(HEADER_LABEL)).with_key(key.clone())
+                    })
+                    .scroll_behavior(behavior),
+                )
+            } else {
+                observed(SliverToBoxAdapter::new(
+                    Widget::box_(Size::new(800., block_height), Color::WHITE).with_key(key),
+                ))
+            };
+            slivers.push(sliver);
+            observation
+        });
+        let position = ScrollController::new();
+        let mut tree = mount(slivers, &position, ScrollPhysics::CLAMPING);
+        let at = Instant::now();
+        frame(&mut tree, at);
+        Self {
+            position,
+            tree,
+            at,
+            slivers: observations,
+        }
+    }
+
+    fn paint_origins(&self) -> [(f32, bool); 5] {
+        std::array::from_fn(|index| {
+            observed_paint_origin(&self.tree, &Self::KEYS[index], &self.slivers[index])
+        })
+    }
+}
+
+#[test]
+fn pinned_headers_stack_at_clamped_end_without_extending_the_range() {
+    for (height, max, expected) in [
+        (
+            550.,
+            1450.,
+            [
+                (0., false),
+                (0., true),
+                (100., true),
+                (0., true),
+                (50., true),
+            ],
+        ),
+        (
+            650.,
+            1750.,
+            [
+                (0., false),
+                (0., true),
+                (100., true),
+                (0., false),
+                (0., true),
+            ],
+        ),
+    ] {
+        let mut pair = HeaderPair::new(height, true);
+        assert_eq!(
+            (
+                pair.position.offset(),
+                pair.position.min_offset(),
+                pair.position.max_offset()
+            ),
+            (0., 0., max)
+        );
+        assert!(pair.position.animate_to(
+            10_000.,
+            Duration::from_secs(60),
+            incular_animation::Curve::Linear
+        ));
+        for step in 1..=1100 {
+            frame(&mut pair.tree, pair.at + Duration::from_millis(step * 10));
+        }
+        assert_eq!(
+            (
+                pair.position.offset(),
+                pair.position.min_offset(),
+                pair.position.max_offset()
+            ),
+            (max, 0., max)
+        );
+        assert_eq!(pair.paint_origins(), expected);
+    }
+}
+
+#[test]
+fn pinned_headers_stack_at_each_slow_scroll_offset() {
+    let mut pair = HeaderPair::new(550., true);
+    assert_eq!(
+        pair.paint_origins(),
+        [
+            (0., true),
+            (550., true),
+            (750., false),
+            (950., false),
+            (1500., false)
+        ]
+    );
+    for (step, (offset, second, third, tail, tail_visible)) in [
+        (550., 200., 400., 950., false),
+        (600., 150., 350., 900., false),
+        (650., 100., 300., 850., false),
+        (700., 100., 250., 800., false),
+        (750., 100., 200., 750., false),
+        (800., 100., 150., 700., false),
+        (850., 100., 100., 650., false),
+        (900., 100., 50., 600., false),
+        (950., 100., 0., 550., true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        drive(
+            &mut pair.tree,
+            &pair.position,
+            pair.at + Duration::from_secs(1 + 61 * step as u64),
+            offset,
+        );
+        assert_eq!(
+            pair.paint_origins(),
+            [
+                (0., false),
+                (0., true),
+                (second, true),
+                (third, true),
+                (tail, tail_visible)
+            ],
+            "pixels={offset}"
+        );
+        if matches!(offset as u32, 650 | 700 | 750 | 950) {
+            assert_eq!(
+                bounds(&pair.tree, &HeaderPair::KEYS[2]),
+                Rect::from_origin_size(
+                    Offset::new(0., 100.),
+                    Size::new(800., if offset == 950. { 100. } else { 200. }),
+                )
+            );
+        }
+    }
+}
+
+#[test]
+fn nonpinned_headers_do_not_obstruct_the_following_slivers_at_the_end() {
+    let mut pair = HeaderPair::new(550., false);
+    assert_eq!(
+        (
+            pair.position.offset(),
+            pair.position.min_offset(),
+            pair.position.max_offset()
+        ),
+        (0., 0., 1450.)
+    );
+    assert!(pair.position.animate_to(
+        10_000.,
+        Duration::from_secs(60),
+        incular_animation::Curve::Linear
+    ));
+    for step in 1..=1100 {
+        frame(&mut pair.tree, pair.at + Duration::from_millis(step * 10));
+    }
+    assert_eq!(
+        (
+            pair.position.offset(),
+            pair.position.min_offset(),
+            pair.position.max_offset()
+        ),
+        (1450., 0., 1450.)
+    );
+    assert_eq!(
+        pair.paint_origins().map(|(origin, _)| origin),
+        [0., 0., 0., 0., 50.]
+    );
+}
