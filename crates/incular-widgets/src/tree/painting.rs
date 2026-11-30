@@ -1042,6 +1042,23 @@ impl WidgetTree {
         })
     }
 
+    /// Typed annotations on an already computed pointer route.
+    #[doc(hidden)]
+    pub fn pointer_hit_metadata<'a, T: std::any::Any>(
+        &'a self,
+        hit: &'a PointerHitTest,
+    ) -> impl Iterator<Item = Rc<T>> + 'a {
+        hit.raw.iter().filter_map(|element| {
+            let WidgetKind::RawInput { kind, .. } = self.elements.get(element.0)?.widget.kind() else {
+                return None;
+            };
+            let RawInputKind::MetaData { data, .. } = &**kind else {
+                return None;
+            };
+            data.clone().downcast::<T>().ok()
+        })
+    }
+
     /// Flutter's `RenderMetaData` lookup on a hit-test result: the data of
     /// every [`MetaData`](crate::MetaData) under `point`, deepest and
     /// frontmost first, in the same order pointer listeners receive events.

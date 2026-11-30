@@ -1794,6 +1794,13 @@ impl Navigator {
             .find(|entry| entry.route.id == id)
             .map(|entry| entry.lifetime.clone())
     }
+    /// Identity of the active route, without cloning its description.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn current_route_id(&self) -> Option<RouteId> {
+        self.state.borrow().routes.last().map(|entry| entry.route.id)
+    }
+
     #[must_use]
     pub fn current(&self) -> Option<Route> {
         self.state

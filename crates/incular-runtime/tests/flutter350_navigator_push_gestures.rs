@@ -1,6 +1,9 @@
 //! Input delivered after a Navigator push but before the next build.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use incular_config::Constraints;
 use incular_core::{
@@ -10,8 +13,8 @@ use incular_core::{
 use incular_navigation::{Navigator, Route};
 use incular_runtime::{RouteOutlet, Runtime};
 use incular_widgets::{
-    Align, Alignment, Directionality, GestureDetector, HitTestBehavior, Row, SizedBox,
-    TapRegionSurface, TextDirection, Widget,
+    Align, Alignment, Directionality, GestureDetector, HitTestBehavior, Listener, Positioned, Row,
+    SizedBox, Stack, TapRegionSurface, TextDirection, Widget,
 };
 
 const VIEW: Size = Size {
@@ -24,20 +27,19 @@ struct Scene {
     runtime: Runtime,
     outlet: Rc<RefCell<RouteOutlet>>,
     log: Rc<RefCell<Vec<&'static str>>>,
+    cancelled: Rc<Cell<usize>>,
 }
 
 impl Scene {
     fn mount() -> Self {
         let navigator = Navigator::new();
         let log = Rc::new(RefCell::new(Vec::new()));
+        let cancelled = Rc::new(Cell::new(0));
         let opening = {
             let (navigator, log) = (navigator.clone(), log.clone());
             move || {
                 log.borrow_mut().push("left");
-                navigator.push(Route::new(
-                    "/second",
-                    Widget::from(SizedBox::expand()).with_key("second route"),
-                ));
+                navigator.push(second_route(log.clone()));
             }
         };
         let right = {
@@ -60,7 +62,12 @@ impl Scene {
                     Alignment::TOP_LEFT,
                     Row::new([
                         target("left", Box::new(opening)),
-                        target("right", Box::new(right)),
+                        Widget::from(
+                            Listener::new(target("right", Box::new(right))).on_pointer_cancel({
+                                let cancelled = cancelled.clone();
+                                move |_| cancelled.set(cancelled.get() + 1)
+                            }),
+                        ),
                     ]),
                 ),
             ),
@@ -74,9 +81,21 @@ impl Scene {
         runtime
             .register_builder(root, {
                 let outlet = outlet.clone();
+                let outside = target(
+                    "outside",
+                    Box::new({
+                        let log = log.clone();
+                        move || log.borrow_mut().push("outside")
+                    }),
+                );
                 move || {
-                    TapRegionSurface::new(SizedBox::from_size(VIEW).child(outlet.borrow().widget()))
-                        .into()
+                    let outside =
+                        Widget::from(Positioned::new(outside.clone()).left(500.).top(20.));
+                    TapRegionSurface::new(
+                        SizedBox::from_size(VIEW)
+                            .child(Stack::new([outlet.borrow().widget(), outside])),
+                    )
+                    .into()
                 }
             })
             .unwrap();
@@ -88,6 +107,7 @@ impl Scene {
             runtime,
             outlet,
             log,
+            cancelled,
         }
     }
 
@@ -151,9 +171,23 @@ impl Scene {
     }
 }
 
+fn second_route(log: Rc<RefCell<Vec<&'static str>>>) -> Route {
+    Route::new(
+        "/second",
+        Align::new(
+            Alignment::TOP_LEFT,
+            Widget::from(
+                GestureDetector::new(SizedBox::square(80.))
+                    .behavior(HitTestBehavior::Opaque)
+                    .on_tap(move || log.borrow_mut().push("second")),
+            )
+            .with_key("second route"),
+        ),
+    )
+}
+
 /// navigator_test.dart:544
 #[test]
-#[ignore = "known gap: the old route still accepts pointer input until the next build"]
 fn new_gestures_cannot_activate_the_departing_route_before_build() {
     let mut scene = Scene::mount();
     let (left, right) = (scene.point("left"), scene.point("right"));
@@ -175,7 +209,6 @@ fn new_gestures_cannot_activate_the_departing_route_before_build() {
 
 /// navigator_test.dart:659
 #[test]
-#[ignore = "known gap: the old route still accepts pointer input until the next build"]
 fn a_push_cancels_a_pending_gesture_on_the_departing_route() {
     let mut scene = Scene::mount();
     let (left, right) = (scene.point("left"), scene.point("right"));
@@ -184,7 +217,41 @@ fn a_push_cancels_a_pending_gesture_on_the_departing_route() {
     scene.tap(1, left);
     assert_eq!(*scene.log.borrow(), ["left"]);
     scene.assert_push_is_not_built();
+    assert_eq!(scene.cancelled.get(), 1, "cancel before physical release");
     scene.contact(23, PointerPhase::Up, right);
+    assert_eq!(scene.cancelled.get(), 1);
     assert_eq!(*scene.log.borrow(), ["left"]);
     scene.present();
+}
+
+#[test]
+fn blocked_navigation_input_does_not_gate_unrelated_siblings_or_the_next_route() {
+    let mut scene = Scene::mount();
+    let (left, right, outside) = (
+        scene.point("left"),
+        scene.point("right"),
+        scene.point("outside"),
+    );
+    scene.tap(1, left);
+    scene.assert_push_is_not_built();
+    scene.tap(2, right);
+    scene.tap(3, outside);
+    assert_eq!(*scene.log.borrow(), ["left", "outside"]);
+    scene.present();
+    let second = scene.point("second route");
+    scene.tap(2, second);
+    assert_eq!(*scene.log.borrow(), ["left", "outside", "second"]);
+}
+
+#[test]
+fn presenting_after_an_out_of_band_push_cancels_the_departing_contact() {
+    let mut scene = Scene::mount();
+    let right = scene.point("right");
+    scene.contact(23, PointerPhase::Down, right);
+    scene.navigator.push(second_route(scene.log.clone()));
+    scene.present();
+    assert_eq!(scene.cancelled.get(), 1);
+    scene.contact(23, PointerPhase::Up, right);
+    assert_eq!(scene.cancelled.get(), 1);
+    assert!(scene.log.borrow().is_empty());
 }

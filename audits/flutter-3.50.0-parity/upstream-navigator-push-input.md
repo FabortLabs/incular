@@ -5,11 +5,18 @@ both passed. A push blocks a new tap on a previous route even before
 the next build. It also cancels a contact that was already down on
 the previous route, so releasing that contact cannot activate it.
 
-Both mounted native controls reproduce the opposite behavior. The
-pushed route is already current logically but hasn't built; the old
-target is intentionally still on screen. In both cases Incular logs
-["left", "right"] instead of ["left"]. The first control confirms the
-right button is otherwise interactive, and the second uses two real
-contact IDs. No frame runs between the opening tap and the old-route
-input. Run the focused ignored tests to reproduce the gap. Neither
-registration counts as paired.
+Both mounted native controls originally logged ["left", "right"]
+during the interval with the old geometry still mounted and the new
+route already current. The mounted outlet now fences input by the
+route it actually built. A new contact on that stale route is
+absorbed before widget callbacks. Contacts already routed through
+that outlet receive Cancel pending the next build, and their later
+physical Release is discarded. No global pointer freeze is used.
+
+The mounted listener sees exactly one real Cancel before the held
+contact is released. An unrelated opaque sibling still receives taps
+during that interval, and the new page receives input after it
+mounts. An out-of-band push cancels the pending old contact even when
+the app presents before any further pointer event. The two unchanged
+originals, four native cases, and 32 focused pointer, route-result,
+router-back and tap-region controls passed.

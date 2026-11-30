@@ -69,6 +69,8 @@ pub use text_actions::{EditorClipboardError, EditorClipboardOperation};
 mod autofill;
 mod text_gestures;
 mod touch_resampling;
+mod navigation_pointer;
+use navigation_pointer::NavigationPointerState;
 
 /// Sequence numbering runtime driver domains so outlet ownership errors
 /// can name the runtimes involved.
@@ -339,6 +341,7 @@ pub struct Runtime {
     /// contacts still reach retained gesture regions for scale/pan input.
     pub(crate) legacy_pointer: Option<(u64, u64)>,
     packet_contacts: HashMap<PacketContactKey, RawPointerEvent>,
+    navigation_pointers: NavigationPointerState,
     deferred_packet_events: VecDeque<ConvertedPointerEvent>,
     warm_up_packet_lock: bool,
     warm_up_packets: VecDeque<WarmUpPacketInput>,
@@ -688,6 +691,7 @@ impl Runtime {
             pressed_button: None,
             legacy_pointer: None,
             packet_contacts: HashMap::new(),
+            navigation_pointers: NavigationPointerState::default(),
             deferred_packet_events: VecDeque::new(),
             warm_up_packet_lock: false,
             warm_up_packets: VecDeque::new(),
@@ -1650,6 +1654,7 @@ impl Runtime {
         }
         self.tree.cancel_all_gesture_streams();
         self.packet_contacts.clear();
+        self.navigation_pointers = NavigationPointerState::default();
         self.deferred_packet_events.clear();
         self.warm_up_packets.clear();
         self.warm_up_packet_lock = false;
@@ -1687,6 +1692,7 @@ impl Runtime {
         }
         self.tree.cancel_all_gesture_streams();
         self.packet_contacts.clear();
+        self.navigation_pointers = NavigationPointerState::default();
         self.deferred_packet_events.clear();
         self.warm_up_packets.clear();
         self.warm_up_packet_lock = false;
@@ -3105,7 +3111,15 @@ impl Runtime {
         metadata_rich: bool,
         measured_delta: bool,
     ) -> Option<EventTarget> {
+        self.cancel_stale_navigation_presses();
+        if self.navigation_suppresses(raw_event) {
+            return None;
+        }
         let result = self.route_pointer_input(raw_event, metadata_rich, measured_delta);
+        self.advance_navigation_press(raw_event);
+        // A widget callback can push synchronously while handling this
+        // sample. Other contacts must cancel before their next event.
+        self.cancel_stale_navigation_presses();
         self.hover_devices.notify_connection_change();
         result
     }
@@ -3233,6 +3247,15 @@ impl Runtime {
         let on_text_handle = phase == PointerPhase::Down
             && (self.text_handle_under(position, kind).is_some()
                 || self.selectable_region_handle_hit(position, kind).is_some());
+        // Reuse the actual hit path, including nested route outlets, to
+        // absorb only input over stale mounted navigation.
+        let hit = self.hit_for_pointer_event(gesture_window, raw_event, hover_capable);
+        if phase == PointerPhase::Down && !self.begin_navigation_press(raw_event, &hit) {
+            if self.hover_press_hit.as_ref().is_some_and(|press| press.owns(gesture_window, raw_event)) {
+                self.hover_press_hit = None;
+            }
+            return None;
+        }
         if phase == PointerPhase::Down
             && !on_text_handle
             && self.tree.dismiss_transients_for_pointer(position) > 0
@@ -3244,9 +3267,6 @@ impl Runtime {
         {
             self.clear_browser_selection_projection();
         }
-        // One hit test serves the whole event: raw regions and listeners,
-        // retained gestures, text editing and buttons.
-        let hit = self.hit_for_pointer_event(gesture_window, raw_event, hover_capable);
         if cfg!(target_arch = "wasm32")
             && phase == PointerPhase::Down
             && !on_text_handle
@@ -6578,6 +6598,7 @@ impl Runtime {
         if self.defer_native_frame_during_warm_up() {
             return Err(TreeError::WarmUpFrameInProgress);
         }
+        self.cancel_stale_navigation_presses();
         let (list, mut stats) = self.run_frame_mode(constraints, now, false)?;
         // A failed warm-up keeps its input until a successful layout rather
         // than replaying against a tree that has not finished rebuilding.
