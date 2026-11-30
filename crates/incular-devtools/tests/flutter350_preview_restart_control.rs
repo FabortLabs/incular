@@ -8,7 +8,10 @@ use std::{
 use incular_config::{Constraints, TextDirection};
 use incular_controls::widget_previews::previewer_restart_button;
 use incular_core::{InputEvent, Offset, PointerPhase, Size, time::Instant};
-use incular_devtools::preview_execution::{PreviewExecution, PreviewExecutionKind};
+use incular_devtools::{
+    preview_execution::{PreviewExecution, PreviewExecutionKind},
+    preview_host_control::PreviewHostControl,
+};
 use incular_runtime::Runtime;
 use incular_semantics::{Role, SemanticAction};
 use incular_widgets::Directionality;
@@ -18,11 +21,12 @@ fn mounted_previewer_control_requests_a_full_restart_through_the_host() {
     let mut execution = PreviewExecution::new();
     let requests = execution.requests();
     assert!(requests.connected());
+    let (control, _address) = PreviewHostControl::new(requests);
     let mut runtime = Runtime::new(
         Directionality::new(
             TextDirection::Ltr,
             previewer_restart_button(move || {
-                assert!(requests.request(PreviewExecutionKind::HotRestart));
+                control.request_restart().unwrap();
             }),
         )
         .into(),

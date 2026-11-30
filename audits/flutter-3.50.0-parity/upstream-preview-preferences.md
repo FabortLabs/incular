@@ -56,3 +56,23 @@ bash audits/flutter-3.50.0-parity/run-reference-linux.sh scaffold-cli dtd_servic
 
 A pinned Flutter tools package configuration and the engine cache are
 prerequisites. Neither the CLI checkout nor the scaffold fixture is modified.
+
+## Native restart and inspector address
+
+Native restart requests return success after queueing a real
+`PreviewExecution` hot restart. The mounted toolbar uses the same
+entry point; both pointer activation and a semantics action reach the
+host. The execution gate still holds early requests until the connection
+is ready and rejects requests after shutdown.
+
+Inspector requests wait for the host to publish its URL. Both waiting
+and subsequent clients receive the same typed response, including the
+exact original inspector path, query, and nested WebSocket URI. Cancelling
+one request leaves the others active. A host that exits before
+publication releases pending requests with an error.
+
+All four new host-control tests, the mounted restart test, three
+adjacent execution tests, and two preference RPC tests passed. The
+reference registrations at :78 and :100 remain partial in the ledger:
+the native tests invoke the host handler, not a connected native preview
+client or an embedded inspector. No exact coverage credit was added.

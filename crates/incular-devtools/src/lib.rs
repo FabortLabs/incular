@@ -15,6 +15,7 @@ pub mod preview_connection_info;
 pub mod preview_dependencies;
 pub mod preview_execution;
 pub mod preview_gitignore;
+pub mod preview_host_control;
 pub mod preview_ide;
 pub mod preview_manifest;
 pub mod preview_preferences;

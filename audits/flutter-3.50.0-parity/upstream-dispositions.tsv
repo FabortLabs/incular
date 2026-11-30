@@ -6290,5 +6290,5 @@ packages/flutter/test/widgets/column_test.dart	750	Column and MainAxisSize.min	p
 packages/flutter/test/widgets/column_test.dart	789	Column MainAxisSize.min layout at zero size	paired-match	upstream-row-column.md#column
 packages/flutter/test/widgets/column_test.dart	809	Default Column.spacing value	paired-match	upstream-row-column.md#column
 packages/flutter/test/widgets/column_test.dart	817	Can update Column.spacing value	paired-match	upstream-row-column.md#column
-dev/integration_tests/widget_preview_scaffold/test/dtd_services_test.dart	78	'handles ${WidgetPreviewDtdServices.kHotRestartPreviewer} invocations'	reference-ran-incular-open	upstream-preview-preferences.md#exact-flutter-scaffold-with-the-real-daemon
-dev/integration_tests/widget_preview_scaffold/test/dtd_services_test.dart	100	'handles ${WidgetPreviewDtdServices.kGetDevToolsUri} invocation'	reference-ran-incular-open	upstream-preview-preferences.md#exact-flutter-scaffold-with-the-real-daemon
+dev/integration_tests/widget_preview_scaffold/test/dtd_services_test.dart	78	'handles ${WidgetPreviewDtdServices.kHotRestartPreviewer} invocations'	partial-match	upstream-preview-preferences.md#native-restart-and-inspector-address
+dev/integration_tests/widget_preview_scaffold/test/dtd_services_test.dart	100	'handles ${WidgetPreviewDtdServices.kGetDevToolsUri} invocation'	partial-match	upstream-preview-preferences.md#native-restart-and-inspector-address
