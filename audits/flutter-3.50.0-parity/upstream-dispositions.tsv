@@ -6543,7 +6543,5 @@ packages/flutter/test/widgets/navigator_test.dart	612	pushReplacementNamed can h
 packages/flutter/test/widgets/navigator_test.dart	1611	replaceNamed returned value	paired-match	upstream-navigator-route-results.md#typed-named-replacement
 packages/flutter/test/widgets/navigator_test.dart	2601	arguments for named routes on Navigator	paired-match	upstream-navigator-route-results.md#named-route-settings-and-arguments
 packages/flutter/test/widgets/navigator_test.dart	2670	arguments for named routes on NavigatorState	paired-match	upstream-navigator-route-results.md#named-route-settings-and-arguments
-packages/flutter/test/widgets/navigator_test.dart	2734	Initial route can have gaps	paired-match	upstream-navigator-initial-routes.md
-packages/flutter/test/widgets/navigator_test.dart	2765	The full initial route has to be matched	paired-match	upstream-navigator-initial-routes.md
 packages/flutter/test/widgets/navigator_test.dart	2851	onGenerateRoute returns null	paired-match	upstream-navigator-initial-routes.md
 packages/flutter/test/widgets/navigator_test.dart	2877	onUnknownRoute null and onGenerateRoute returns null	paired-match	upstream-navigator-initial-routes.md
