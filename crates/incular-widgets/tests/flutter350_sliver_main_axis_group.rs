@@ -747,3 +747,119 @@ fn nested_pinned_groups_respect_the_innermost_trailing_boundary() {
         ms += 16;
     }
 }
+
+#[test]
+fn real_touch_reveals_floating_headers_only_inside_their_group() {
+    use incular_core::{PointerDeviceKind, PointerPhase};
+    use incular_gestures::PointerEvent;
+    use incular_widgets::{
+        SizedBox, SliverHeaderScrollBehavior as Behavior, SliverPersistentHeader,
+    };
+    let size = Size::new(300., 600.);
+    let viewport = Rect::from_origin_size(Offset::ZERO, size);
+    for (behavior, min, cases) in [
+        (Behavior::Floating, 60., &[(40, 40., -20., 60.)][..]),
+        (
+            Behavior::Floating,
+            40.,
+            &[(30, 30., -10., 40.), (50, 50., 0., 50.)][..],
+        ),
+        (
+            Behavior::FloatingPinned,
+            40.,
+            &[(30, 40., -10., 40.), (50, 50., 0., 50.)][..],
+        ),
+    ] {
+        let scroll = ScrollController::new();
+        let ink = Color::rgba(30, 70, 125, 255);
+        let (header, trace) = measure(
+            SliverPersistentHeader::with_delegate(min, 60., move |_, _| {
+                Widget::box_(Size::new(300., 60.), ink).with_key(95_u64)
+            })
+            .scroll_behavior(behavior),
+        );
+        let (group, group_trace) = measure(SliverMainAxisGroup::new([
+            header,
+            Box::new(SliverToBoxAdapter::new(SizedBox::new().height(600.))),
+        ]));
+        let mut tree = WidgetTree::new();
+        tree.mount(
+            CustomScrollView::new([
+                group,
+                Box::new(SliverToBoxAdapter::new(SizedBox::new().height(2400.))),
+            ])
+            .controller(scroll.clone())
+            .into(),
+        )
+        .unwrap();
+        let now = incular_core::time::Instant::now();
+        let _ = advance_frame(&mut tree, size, now, 0);
+        assert_eq!(group_trace.get().unwrap().geometry.scroll_extent, 660.);
+        assert!(scroll.jump_to(660.));
+        let _ = advance_frame(&mut tree, size, now, 16);
+        let send = |tree: &mut WidgetTree, phase, y, ms| {
+            tree.dispatch_pointer_gesture_in_window(
+                0,
+                1,
+                PointerDeviceKind::Touch,
+                PointerEvent {
+                    pointer: 1,
+                    phase,
+                    position: Offset::new(150., y),
+                    time: now + std::time::Duration::from_millis(ms),
+                },
+            );
+        };
+        send(&mut tree, PointerPhase::Down, 300., 20);
+        for (step, &(drag, paint_extent, y, height)) in cases.iter().enumerate() {
+            let time = 32 + step as u64 * 16;
+            send(&mut tree, PointerPhase::Move, 300. + drag as f32, time);
+            let display = advance_frame(&mut tree, size, now, time);
+            assert_eq!(scroll.offset(), 660. - drag as f32);
+            assert_eq!(
+                trace.get().unwrap().geometry.paint_extent,
+                paint_extent,
+                "{behavior:?}"
+            );
+            let expected = Rect::from_origin_size(Offset::new(0., y), Size::new(300., height));
+            assert_eq!(bounds(&tree, 0, 95), Some(expected));
+            assert_eq!(painted_bounds(&display, ink), Some(expected));
+            assert_eq!(
+                expected.intersection(viewport).unwrap().size.height,
+                drag as f32
+            );
+        }
+    }
+}
+
+#[test]
+fn show_on_screen_reserves_the_pinned_header_space_inside_a_group() {
+    use incular_widgets::{PinnedHeaderSliver, Scrollable, ShowOnScreen, SizedBox};
+    let scroll = ScrollController::new();
+    let group = SliverMainAxisGroup::new([
+        Box::new(PinnedHeaderSliver::new(SizedBox::new().height(50.))) as Box<dyn Sliver>,
+        Box::new(SliverToBoxAdapter::new(
+            Widget::from(SizedBox::new().height(50.)).with_key(1_u64),
+        )),
+        Box::new(SliverToBoxAdapter::new(SizedBox::new().height(400.))),
+    ]);
+    let size = Size::new(300., 100.);
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        CustomScrollView::new([Box::new(group) as Box<dyn Sliver>])
+            .controller(scroll.clone())
+            .into(),
+    )
+    .unwrap();
+    let now = incular_core::time::Instant::now();
+    let _ = advance_frame(&mut tree, size, now, 0);
+    assert!(scroll.jump_to(200.));
+    let _ = advance_frame(&mut tree, size, now, 16);
+    let tile = tree.element_with_key(&Key::Value(1)).unwrap();
+    assert_eq!(
+        Scrollable::show_on_screen(&tree, tile, ShowOnScreen::default()),
+        1
+    );
+    let _ = advance_frame(&mut tree, size, now, 32);
+    assert_eq!(bounds(&tree, 0, 1).unwrap().origin, Offset::new(0., 50.));
+}

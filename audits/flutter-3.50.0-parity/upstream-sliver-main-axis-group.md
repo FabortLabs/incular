@@ -104,3 +104,20 @@ and all 15 native group tests passed. The older targeted suites
 have the same known failures. Three floating-header registrations
 and the reveal-after-pinning registration passed on Flutter; their
 native pairing remains open in this batch.
+
+## Floating and reveal
+
+Real touch input reveals a fixed floating header and variable-height
+floating and floating-pinned headers within their own group's bounds.
+The probes verify both sliver paint extents and the visible painted
+rectangles during the reversed drag, including the negative child
+offset while a header is only partially revealed.
+
+Showing a target inside a group now reserves its preceding pinned
+header's space. At the reveal position the target starts at y=50,
+not y=0 behind the header. The group still contributes no header
+obstruction to its siblings in the outer sequence.
+
+Four exact Flutter registrations and the native tests passed. The
+remaining failure in the separate sliver semantics target was the
+same pre-existing child attachment case noted above.
