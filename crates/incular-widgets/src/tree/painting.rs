@@ -186,15 +186,19 @@ fn claims_overlay_hit(precise: bool, result: &RawHitResult) -> bool {
     }
 }
 
-/// Whether a mounted route is temporarily absorbing hits before its rebuild.
-fn stale_navigation_fence(kind: Option<&WidgetKind>) -> bool {
-    let Some(WidgetKind::RawInput { kind, .. }) = kind else {
-        return false;
+fn navigation_fence(kind: &WidgetKind) -> Option<&crate::internal::RouteInputFence> {
+    let WidgetKind::RawInput { kind, .. } = kind else {
+        return None;
     };
     let RawInputKind::MetaData { data, .. } = &**kind else {
-        return false;
+        return None;
     };
-    data.downcast_ref::<crate::internal::RouteInputFence>()
+    data.downcast_ref()
+}
+
+/// Whether a mounted route is temporarily absorbing hits before its rebuild.
+fn stale_navigation_fence(kind: Option<&WidgetKind>) -> bool {
+    kind.and_then(navigation_fence)
         .is_some_and(|fence| !fence.is_current())
 }
 
@@ -888,6 +892,9 @@ impl WidgetTree {
             let Some((point, origin)) = self.transient_hit_geometry(stack, render, point) else {
                 continue;
             };
+            if !self.visit_transient_pointer_ancestors(popup, |_| {}) {
+                continue;
+            }
             if let Some(hit) = self.overlay_hit_target(render, point, origin) {
                 return Some(hit);
             }
@@ -902,6 +909,38 @@ impl WidgetTree {
     #[must_use]
     pub fn scroll_hit_test_behavior(&self, element: ElementId) -> Option<crate::HitTestBehavior> {
         scroll_view_hit_policy(self.elements.get(element.0).map(|entry| entry.widget.kind()))
+    }
+
+    /// View-space popup hits start at the popup render root, bypassing
+    /// the declaration's ordinary geometry. They still respect logical
+    /// input boundaries and belong to live navigation on that path.
+    fn visit_transient_pointer_ancestors(
+        &self,
+        popup: ElementId,
+        mut visit_navigation_fence: impl FnMut(ElementId),
+    ) -> bool {
+        let mut ancestor = self.parent(popup);
+        while let Some(id) = ancestor {
+            let Some(element) = self.elements.get(id.0) else {
+                return false;
+            };
+            let kind = element.widget.kind();
+            if matches!(
+                kind,
+                WidgetKind::IgnorePointer { ignoring: true, .. }
+                    | WidgetKind::AbsorbPointer { absorbing: true, .. }
+            ) {
+                return false;
+            }
+            if let Some(fence) = navigation_fence(kind) {
+                if !fence.is_current() {
+                    return false;
+                }
+                visit_navigation_fence(id);
+            }
+            ancestor = element.parent;
+        }
+        true
     }
 
     /// The retained target in a transient popup. An overlay built from its
@@ -949,6 +988,10 @@ impl WidgetTree {
             let Some((point, origin)) = self.transient_hit_geometry(stack, render, point) else {
                 continue;
             };
+            let mut navigation_ancestors = Vec::new();
+            if !self.visit_transient_pointer_ancestors(popup, |id| navigation_ancestors.push(id)) {
+                continue;
+            }
             if raw.is_none() {
                 let precise = self.layout_overlay_popups.contains(&render);
                 let (result, hit) = self.collect_pointer_hit_render(
@@ -959,7 +1002,9 @@ impl WidgetTree {
                     precise,
                 );
                 if claims_overlay_hit(precise, &result) {
-                    raw = Some(result.elements);
+                    let mut elements = result.elements;
+                    elements.extend(navigation_ancestors);
+                    raw = Some(elements);
                     pointer_spans = result.pointer_spans;
                     coincident_gestures = result.coincident_gestures;
                     target = target.or(hit);
@@ -1111,6 +1156,9 @@ impl WidgetTree {
             let Some((point, origin)) = self.transient_hit_geometry(stack, render, point) else {
                 continue;
             };
+            if !self.visit_transient_pointer_ancestors(popup, |_| {}) {
+                continue;
+            }
             let precise = self.layout_overlay_popups.contains(&render);
             let (result, _) = self.collect_pointer_hit_render(
                 render,

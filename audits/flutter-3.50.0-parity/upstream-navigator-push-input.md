@@ -28,3 +28,19 @@ discarding the event after testing; a translucent listener in another
 subtree can still see the new contact on its own path. The mounted
 named-route and translucent-sibling regressions plus 39 nearby controls
 passed. These supplemental checks do not add original scenario credits.
+
+## Popup input on the departing route
+
+A supplemental Flutter 3.50.0 probe, `navigator_portal_input_test.dart`,
+mounts and opens a real OverlayPortal on a page, then replaces the page
+while a touch is held on the popup. Flutter sends one Cancel, rejects
+new contacts both before build and during the old page's 150 ms exit,
+and removes the popup after the replacement settles.
+
+The native view-space popup received an ordinary tap but did not receive
+Cancel when the route was replaced. Its projection skipped the declaring
+route's hit-test ancestors. Popup input now retains the logical navigation
+fences in its hit path and honors ancestor IgnorePointer and AbsorbPointer
+without reapplying ordinary layout bounds. One native regression and
+43 nearby portal, paint and navigation controls passed; this authored
+variant adds no original scenario credit.
