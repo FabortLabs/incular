@@ -6410,4 +6410,4 @@ packages/flutter/test/widgets/scroll_view_test.dart	48	ListView control test	pai
 packages/flutter/test/widgets/scroll_view_test.dart	1439	separatorBuilder must return something	paired-match	upstream-list-builder-cache.md#mounted-listview-controls
 packages/flutter/test/widgets/scroll_view_test.dart	1692	if itemExtent is non-null, children have same extent in the scroll direction	paired-match	upstream-list-builder-cache.md#mounted-listview-controls
 packages/flutter/test/widgets/scroll_view_test.dart	1768	ListView.separated findItemIndexCallback preserves state correctly	paired-match	upstream-list-builder-cache.md#mounted-listview-controls
-packages/flutter/test/widgets/scroll_view_test.dart	1813	SliverList.separated findItemIndexCallback preserves state correctly	reference-ran-incular-open	upstream-list-builder-cache.md#mounted-listview-controls
+packages/flutter/test/widgets/scroll_view_test.dart	1813	SliverList.separated findItemIndexCallback preserves state correctly	paired-match	upstream-list-builder-cache.md#separated-slivers

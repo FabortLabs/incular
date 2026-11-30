@@ -2111,7 +2111,9 @@ impl WidgetTree {
             ) {
                 scrolling.sliver_overlay_ids.insert(child_id);
             }
-            let semantic_index = if config.semantic_indices_skip_separators {
+            let semantic_index = if child.widget.semantic_properties().sliver_collection_index_excluded {
+                child.widget.semantic_index()
+            } else if config.semantic_indices_skip_separators {
                 child.semantic_index.or_else(|| child_id.item_index()).and_then(|slot| {
                     (slot % 2 == 0).then_some(slot / 2)
                 })

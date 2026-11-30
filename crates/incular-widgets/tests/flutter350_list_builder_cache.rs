@@ -5,7 +5,8 @@ use incular_config::{Constraints, TextDirection};
 use incular_core::{Offset, Rect, Size, time::Instant};
 use incular_scroll::ScrollController;
 use incular_widgets::{
-    Directionality, ListView, SingleChildScrollView, SizedBox, Text, Widget,
+    CustomScrollView, Directionality, ListView, SingleChildScrollView, SizedBox, Sliver,
+    SliverList, Text, Widget,
     internal::{Key, WidgetTree},
 };
 
@@ -65,27 +66,37 @@ fn fixed_builder_visits_precisely_the_newly_cached_rows_after_each_jump() {
     }
 }
 
+fn separated_items(count: usize, sliver: bool) -> Widget {
+    let item = |i: usize| {
+        Widget::from(
+            SizedBox::new()
+                .height(100.)
+                .child(Text::new(format!("i{i}"))),
+        )
+        .with_key(i as u64)
+    };
+    let separator = |i: usize| {
+        Widget::from(
+            SizedBox::new()
+                .height(10.)
+                .child(Text::new(format!("s{i}"))),
+        )
+        .with_key(100 + i as u64)
+    };
+    let view: Widget = if sliver {
+        CustomScrollView::new([
+            Box::new(SliverList::separated(count, item, separator)) as Box<dyn Sliver>
+        ])
+        .semantic_child_count(count)
+        .into()
+    } else {
+        ListView::separated(count, item, separator).into()
+    };
+    Directionality::new(TextDirection::Ltr, view).into()
+}
+
 fn separated(count: usize) -> Widget {
-    let list = ListView::separated(
-        count,
-        |i| {
-            Widget::from(
-                SizedBox::new()
-                    .height(100.)
-                    .child(Text::new(format!("i{i}"))),
-            )
-            .with_key(i as u64)
-        },
-        |i| {
-            Widget::from(
-                SizedBox::new()
-                    .height(10.)
-                    .child(Text::new(format!("s{i}"))),
-            )
-            .with_key(100 + i as u64)
-        },
-    );
-    Directionality::new(TextDirection::Ltr, list).into()
+    separated_items(count, false)
 }
 
 #[test]
@@ -110,10 +121,19 @@ fn separators_are_visible_only_between_the_current_items() {
 
 #[test]
 fn separator_nodes_do_not_inflate_the_accessible_child_count() {
+    verify_separator_semantics(false);
+}
+
+#[test]
+fn sliver_separator_nodes_keep_labels_without_becoming_collection_items() {
+    verify_separator_semantics(true);
+}
+
+fn verify_separator_semantics(sliver: bool) {
     let mut tree = WidgetTree::new();
-    let root = tree.mount(separated(0)).unwrap();
+    let root = tree.mount(separated_items(0, sliver)).unwrap();
     for count in 0..=4 {
-        tree.update(root, separated(count)).unwrap();
+        tree.update(root, separated_items(count, sliver)).unwrap();
         frame(&mut tree);
         tree.update_semantics();
         let metrics = tree
@@ -220,6 +240,15 @@ fn separated_list_builds_a_divider_in_every_inter_item_slot() {
 
 #[test]
 fn separated_list_rebuild_keeps_the_same_mounted_value_for_each_key() {
+    verify_separated_rebuild(false);
+}
+
+#[test]
+fn separated_sliver_list_rebuild_keeps_the_same_mounted_value_for_each_key() {
+    verify_separated_rebuild(true);
+}
+
+fn verify_separated_rebuild(sliver: bool) {
     use incular_widgets::WidgetsApp;
     use std::cell::Cell;
 
@@ -228,7 +257,9 @@ fn separated_list_rebuild_keeps_the_same_mounted_value_for_each_key() {
     let revision = Rc::new(Cell::new(0));
     let rebuilt = Rc::new(Cell::new(0));
     let keys = ["A", "B", "C"];
+    let order = Rc::new(Cell::new(keys));
     let scene = Widget::stateful_builder(revision.clone(), {
+        let order = order.clone();
         let allocated = allocated.clone();
         let visible_values = visible_values.clone();
         let rebuilt = rebuilt.clone();
@@ -236,30 +267,35 @@ fn separated_list_rebuild_keeps_the_same_mounted_value_for_each_key() {
             rebuilt.set(rebuilt.get() + 1);
             let allocated = allocated.clone();
             let visible_values = visible_values.clone();
-            let items = keys;
-            ListView::separated(
-                items.len(),
-                move |index| {
-                    let key = items[index];
-                    let allocate = allocated.clone();
-                    let visible = visible_values.clone();
-                    Widget::with_mounted_value(
-                        move || {
-                            let id = allocate.get() + 1;
-                            allocate.set(id);
-                            id
-                        },
-                        move |id, _| {
-                            visible.borrow_mut()[index] = Some((key, *id));
-                            Text::new(format!("{key}: {id}")).into()
-                        },
-                    )
-                    .with_key(key)
-                },
-                |_| SizedBox::new().height(0.),
-            )
-            .find_item_index_callback(move |key| items.iter().position(|id| *key == Key::from(*id)))
-            .into()
+            let items = order.get();
+            let item = move |index: usize| {
+                let key = items[index];
+                let allocate = allocated.clone();
+                let visible = visible_values.clone();
+                Widget::with_mounted_value(
+                    move || {
+                        let id = allocate.get() + 1;
+                        allocate.set(id);
+                        id
+                    },
+                    move |id, _| {
+                        visible.borrow_mut()[index] = Some((key, *id));
+                        Text::new(format!("{key}: {id}")).into()
+                    },
+                )
+                .with_key(key)
+            };
+            let separator = |_| SizedBox::new().height(0.);
+            let find = move |key: &Key| items.iter().position(|id| *key == Key::from(*id));
+            if sliver {
+                let list = SliverList::separated(items.len(), item, separator)
+                    .find_item_index_callback(find);
+                CustomScrollView::new([Box::new(list) as Box<dyn Sliver>]).into()
+            } else {
+                ListView::separated(items.len(), item, separator)
+                    .find_item_index_callback(find)
+                    .into()
+            }
         }
     });
 
@@ -275,4 +311,24 @@ fn separated_list_rebuild_keeps_the_same_mounted_value_for_each_key() {
     assert_eq!(rebuilt.get(), 2);
     assert_eq!(*visible_values.borrow(), initial);
     assert_eq!(allocated.get(), 3);
+
+    order.set(["C", "B", "A"]);
+    revision.set(2);
+    frame(&mut tree);
+    assert_eq!(rebuilt.get(), 3);
+    assert_eq!(
+        *visible_values.borrow(),
+        [initial[2], initial[1], initial[0]]
+    );
+    assert_eq!(allocated.get(), 3);
+    for (index, key) in order.get().into_iter().enumerate() {
+        let element = tree.element_with_key(&Key::from(key)).unwrap();
+        let y = tree.element_bounds(element).unwrap().origin.y;
+        if index > 0 {
+            let prior = tree
+                .element_with_key(&Key::from(order.get()[index - 1]))
+                .unwrap();
+            assert!(y > tree.element_bounds(prior).unwrap().origin.y);
+        }
+    }
 }

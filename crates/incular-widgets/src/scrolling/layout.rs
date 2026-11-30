@@ -760,6 +760,9 @@ pub(super) struct VariableExtentRenderSliver {
     /// The measured leading sample can also seed coordinates for deep seeks
     /// when all currently measured rows share one extent.
     pub(super) seed_uniform_placement: bool,
+    /// Physical slots alternate items and separators, but accessibility
+    /// collection positions enumerate only items.
+    pub(super) separated: bool,
     group_placement_estimate: bool,
     last_sampled_extent: Option<f64>,
     /// A fully seeded ListView can preserve the physical origin of its
@@ -805,6 +808,7 @@ impl VariableExtentRenderSliver {
             tight_main_extent: false,
             sample_scroll_extent: false,
             seed_uniform_placement: false,
+            separated: false,
             group_placement_estimate: false,
             last_sampled_extent: None,
             known_static_bias: None,
@@ -840,7 +844,11 @@ impl VariableExtentRenderSliver {
         SliverChildLayout {
             id: SliverChildId::list_item(index),
             widget,
-            semantic_index: Some(index),
+            semantic_index: if self.separated {
+                index.is_multiple_of(2).then_some(index / 2)
+            } else {
+                Some(index)
+            },
             offset: start,
             cross_offset: 0.,
             // Varied-extent rows take their indexed extent on the main axis;
@@ -936,7 +944,8 @@ impl RenderSliver for VariableExtentRenderSliver {
     }
 
     fn child_count(&self) -> Option<usize> {
-        Some(self.index.len())
+        let slots = self.index.len();
+        Some(if self.separated { slots.div_ceil(2) } else { slots })
     }
 
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {

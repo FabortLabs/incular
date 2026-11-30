@@ -146,6 +146,8 @@ pub struct SliverList {
     item_count: usize,
     builder: Rc<dyn Fn(usize) -> Widget>,
     explicit_children: bool,
+    separated: bool,
+    find_child_index: Option<FindChildIndex>,
 }
 
 impl SliverList {
@@ -158,7 +160,50 @@ impl SliverList {
             item_count,
             builder: Rc::new(move |i| builder(i).into()),
             explicit_children: false,
+            separated: false,
+            find_child_index: None,
         }
+    }
+
+    /// Builds a lazy item list with a separator between each pair of items.
+    /// Item and separator builders both receive logical item indices.
+    #[must_use]
+    pub fn separated<W, S>(
+        item_count: usize,
+        item_builder: impl Fn(usize) -> W + 'static,
+        separator_builder: impl Fn(usize) -> S + 'static,
+    ) -> Self
+    where
+        W: Into<Widget> + 'static,
+        S: Into<Widget> + 'static,
+    {
+        let builder = Rc::new(move |slot: usize| {
+            let index = slot / 2;
+            if slot.is_multiple_of(2) {
+                item_builder(index).into()
+            } else {
+                separator_builder(index).into().without_sliver_collection_index()
+            }
+        });
+        Self {
+            item_count: super::scroll_views::separated_slot_count(item_count),
+            builder: super::scroll_views::automatic_keep_alive_builder(builder, true),
+            explicit_children: false,
+            separated: true,
+            find_child_index: None,
+        }
+    }
+
+    /// Resolves the new logical position of an existing keyed item, without
+    /// counting separators. This allows retained state to move with the item.
+    #[must_use]
+    pub fn find_item_index_callback(
+        mut self,
+        callback: impl Fn(&WidgetKey) -> Option<usize> + 'static,
+    ) -> Self {
+        let stride = if self.separated { 2 } else { 1 };
+        self.find_child_index = Some(Rc::new(move |key| callback(key)?.checked_mul(stride)));
+        self
     }
 }
 
@@ -200,6 +245,11 @@ impl Sliver for SliverList {
         );
         sliver.sample_scroll_extent = true;
         sliver.seed_uniform_placement = self.explicit_children;
+        sliver.separated = self.separated;
+        sliver.find_child_index = self.find_child_index.clone().map(|index| ListIndexLookup {
+            index,
+            include_active: true,
+        });
         Box::new(sliver)
     }
 }

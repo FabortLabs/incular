@@ -49,9 +49,30 @@ Three additional mounted ListView controls pass on both sides: each
 non-null divider occupies an actual between-item slot with no trailing
 divider, itemExtent = 30 gives each 20/30/40-declared row a 30px text
 bounds height, and rebuilding a separated list preserves each keyed
-item's independently allocated mounted value. The analogous original
-SliverList.separated case passed only on Flutter; that constructor and
-its indexed separator behavior remain open.
+item's independently allocated mounted value. The analogous
+SliverList.separated registration is tracked separately below.
 
 The three focused suites passed all 59 tests. The wider list target
 retained exactly the same 31 older failures.
+
+
+## Separated slivers
+
+A finite SliverList.separated now alternates physical item and
+separator slots, and translates a logical findItemIndexCallback
+result to the correct even slot. A rebuild of the original keyed
+A/B/C configuration retains all three independently allocated mounted
+values. The original Flutter registration and its native counterpart
+both passed.
+
+Authored controls in both runtimes also reverse the declaration while
+preserving keyed values, and verify that the labelled separators stay
+accessible without receiving an automatic collection index. Rows are
+indexed contiguously; the CustomScrollView fixture sets the logical
+semantic child count explicitly instead of inferring it from physical
+slots. The native semantics control also covers empty and single-item
+lists. This does not cover nullable, unbounded builders or wrapping
+policy overrides.
+
+Nine list controls and 21 sliver semantics controls passed. The wider
+sliver suite retained the same six older transfer failures.

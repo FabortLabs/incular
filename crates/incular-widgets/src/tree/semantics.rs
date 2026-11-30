@@ -1589,7 +1589,9 @@ impl WidgetTree {
             && let WidgetKind::SliverViewport { config } = parent.widget.kind()
         {
             let index = parent.sliver_child_semantic_indices().get(slot).copied().flatten();
-            let (item_index, set_size) = if config.semantic_indices_skip_separators {
+            let (item_index, set_size) = if entry.widget.semantic_properties().sliver_collection_index_excluded {
+                (None, None)
+            } else if config.semantic_indices_skip_separators {
                 // The viewport explicitly left separators unindexed.
                 // Never restore their physical slot through the fallback.
                 (index, index.and(config.semantic_child_count))

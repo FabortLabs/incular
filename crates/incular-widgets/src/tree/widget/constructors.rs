@@ -1024,6 +1024,11 @@ impl Widget {
             semantics: None,
         })
     }
+    pub(crate) fn without_sliver_collection_index(mut self) -> Self {
+        self.semantic_properties_mut().sliver_collection_index_excluded = true;
+        self
+    }
+
     pub(crate) fn semantic_index(&self) -> Option<usize> {
         match self.kind() {
             WidgetKind::IndexedSemantics { index, .. } => Some(*index),

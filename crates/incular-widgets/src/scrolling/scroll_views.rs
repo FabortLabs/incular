@@ -472,7 +472,15 @@ enum ListViewStrategy {
     },
 }
 
-fn automatic_keep_alive_builder(
+pub(super) fn separated_slot_count(items: usize) -> usize {
+    items.checked_sub(1).map_or(0, |last| {
+        last.checked_mul(2)
+            .and_then(|slot| slot.checked_add(1))
+            .expect("separated list slot count overflow")
+    })
+}
+
+pub(super) fn automatic_keep_alive_builder(
     build: Rc<dyn Fn(usize) -> Widget>,
     enabled: bool,
 ) -> Rc<dyn Fn(usize) -> Widget> {
@@ -647,11 +655,7 @@ impl ListView {
         W: Into<Widget> + 'static,
         S: Into<Widget> + 'static,
     {
-        let total_count = if item_count == 0 {
-            0
-        } else {
-            item_count * 2 - 1
-        };
+        let total_count = separated_slot_count(item_count);
         let item_builder = Rc::new(move |i| item_builder(i).into());
         let separator_builder = Rc::new(move |i| separator_builder(i).into());
         Self {
