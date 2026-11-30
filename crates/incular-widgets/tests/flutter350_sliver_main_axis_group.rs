@@ -70,6 +70,10 @@ impl RenderSliver for MeasuredRender {
     fn revision(&self) -> u64 {
         self.inner.revision()
     }
+
+    fn scroll_layout_dependency(&self) -> incular_widgets::internal::SliverScrollDependency {
+        self.inner.scroll_layout_dependency()
+    }
 }
 
 fn measure(source: impl Sliver + 'static) -> (Box<dyn Sliver>, Rc<Cell<Option<Frame>>>) {
@@ -518,4 +522,228 @@ fn returning_the_tail_adapter_to_view_keeps_cache_origin_through_a_pinned_header
     let children = last_layout.get().unwrap();
     assert_eq!(children.constraints.cache_origin, -250.);
     assert_eq!(children.constraints.remaining_cache_extent, 1100.);
+}
+
+fn advance_frame(
+    tree: &mut WidgetTree,
+    size: Size,
+    base: incular_core::time::Instant,
+    ms: u64,
+) -> DisplayList {
+    tree.update_compositor(base + std::time::Duration::from_millis(ms))
+        .unwrap();
+    tree.layout(Constraints::tight(size)).unwrap();
+    tree.paint()
+}
+
+#[test]
+fn grouped_persistent_headers_respect_the_trailing_boundary_at_both_extents() {
+    use incular_widgets::{SizedBox, SliverHeaderScrollBehavior, SliverPersistentHeader};
+    for minimum in [60., 40.] {
+        let scroll = ScrollController::new();
+        let size = Size::new(300., 600.);
+        let ink = Color::rgba(26, 70, 90, 255);
+        let header = move || Widget::box_(Size::new(300., 60.), ink).with_key(91_u64);
+        let (pinned, observed) = if minimum == 60. {
+            measure(SliverPersistentHeader::new(60., header()).pinned(true))
+        } else {
+            measure(
+                SliverPersistentHeader::with_delegate(minimum, 60., move |_, _| header())
+                    .scroll_behavior(SliverHeaderScrollBehavior::Pinned),
+            )
+        };
+        let (group, group_frame) = measure(SliverMainAxisGroup::new([
+            pinned,
+            Box::new(SliverToBoxAdapter::new(SizedBox::new().height(600.))),
+        ]));
+        let view = CustomScrollView::new([
+            group,
+            Box::new(SliverToBoxAdapter::new(SizedBox::new().height(2400.))),
+        ])
+        .controller(scroll.clone());
+        let mut tree = WidgetTree::new();
+        tree.mount(view.into()).unwrap();
+        let base = incular_core::time::Instant::now();
+        let _ = advance_frame(&mut tree, size, base, 0);
+        assert_eq!(group_frame.get().unwrap().geometry.scroll_extent, 660.);
+        let mut check = |scroll_offset, relative, ms| {
+            assert!(scroll.jump_to(scroll_offset));
+            let display = advance_frame(&mut tree, size, base, ms);
+            let header = observed.get().unwrap();
+            assert_eq!(header.geometry.paint_extent, minimum);
+            assert_eq!(bounds(&tree, 0, 91).unwrap().origin.y, relative);
+            assert_eq!(painted_bounds(&display, ink).unwrap().origin.y, relative);
+        };
+        if minimum == 60. {
+            check(620., -20., 16);
+        } else {
+            check(630., -10., 16);
+            check(610., 0., 32);
+        }
+    }
+}
+
+#[test]
+fn grouped_pinned_headers_stack_in_all_four_scroll_directions() {
+    use incular_widgets::{PinnedHeaderSliver, SizedBox};
+    let screen = Size::new(800., 600.);
+    for axis in [Axis::Vertical, Axis::Horizontal] {
+        for reverse in [false, true] {
+            let scroll = ScrollController::new();
+            let body = |extent| {
+                if axis == Axis::Vertical {
+                    SizedBox::new().height(extent)
+                } else {
+                    SizedBox::new().width(extent)
+                }
+            };
+            let group = SliverMainAxisGroup::new([
+                Box::new(PinnedHeaderSliver::new(body(30.))) as Box<dyn Sliver>,
+                Box::new(SliverToBoxAdapter::new(body(30.))),
+                Box::new(PinnedHeaderSliver::new(
+                    Widget::from(body(20.)).with_key(5_u64),
+                )),
+                Box::new(SliverToBoxAdapter::new(body(1000.))),
+            ]);
+            let view = CustomScrollView::new([Box::new(group) as Box<dyn Sliver>])
+                .controller(scroll.clone())
+                .scroll_direction(axis)
+                .reverse(reverse);
+            let mut tree = WidgetTree::new();
+            tree.mount(Directionality::new(TextDirection::Ltr, view).into())
+                .unwrap();
+            let base = incular_core::time::Instant::now();
+            let _ = advance_frame(&mut tree, screen, base, 0);
+            assert!(scroll.jump_to(500.));
+            let _ = advance_frame(&mut tree, screen, base, 16);
+            let start = if reverse {
+                axis.main_extent(screen) - 50.
+            } else {
+                30.
+            };
+            assert_eq!(bounds(&tree, 0, 5).unwrap().origin, axis.offset(start, 0.));
+        }
+    }
+}
+
+#[test]
+fn centered_groups_preserve_the_relative_offsets_on_both_sides() {
+    use incular_widgets::SizedBox;
+    let pair = |identity| -> Box<dyn Sliver> {
+        Box::new(SliverMainAxisGroup::new([identity, identity + 1].map(
+            |key| {
+                Box::new(SliverToBoxAdapter::new(
+                    Widget::from(SizedBox::new().height(50.)).with_key(key),
+                )) as Box<dyn Sliver>
+            },
+        )))
+    };
+    let scroll = ScrollController::new();
+    let view = CustomScrollView::new([pair(1_u64), pair(3_u64)])
+        .center(1)
+        .controller(scroll.clone());
+    let mut tree = WidgetTree::new();
+    tree.mount(view.into()).unwrap();
+    let size = Size::new(800., 600.);
+    let base = incular_core::time::Instant::now();
+    let _ = advance_frame(&mut tree, size, base, 0);
+    assert!(scroll.jump_to(-51.));
+    let _ = advance_frame(&mut tree, size, base, 16);
+    for (key, y) in [(2, 1.), (3, 51.), (4, 101.), (1, -49.)] {
+        assert_eq!(bounds(&tree, 0, key).unwrap().origin, Offset::new(0., y));
+    }
+}
+
+#[test]
+fn adjacent_groups_do_not_displace_the_trailing_child_around_a_pinned_header() {
+    use incular_widgets::{PinnedHeaderSliver, SizedBox};
+    let group = |id: u64| -> Box<dyn Sliver> {
+        Box::new(SliverMainAxisGroup::new([
+            Box::new(PinnedHeaderSliver::new(SizedBox::new().height(20.))) as Box<dyn Sliver>,
+            Box::new(SliverToBoxAdapter::new(SizedBox::new().height(20.))),
+            Box::new(SliverToBoxAdapter::new(
+                Widget::from(SizedBox::new().height(60.)).with_key(id),
+            )),
+        ]))
+    };
+    let scroll = ScrollController::new();
+    let size = Size::new(800., 100.);
+    let view = CustomScrollView::new([group(1), group(2)]).controller(scroll.clone());
+    let mut tree = WidgetTree::new();
+    tree.mount(view.into()).unwrap();
+    let base = incular_core::time::Instant::now();
+    let _ = advance_frame(&mut tree, size, base, 0);
+    assert!(scroll.jump_to(70.));
+    let _ = advance_frame(&mut tree, size, base, 16);
+    let bottom_of_first = |tree: &WidgetTree| {
+        let child = bounds(tree, 0, 1).unwrap();
+        child.origin.y + child.size.height
+    };
+    let start = bottom_of_first(&tree);
+    for (offset, time) in [(80., 32), (90., 48)] {
+        assert!(scroll.jump_to(offset));
+        let _ = advance_frame(&mut tree, size, base, time);
+        assert_eq!(bottom_of_first(&tree), start - (offset - 70.));
+    }
+}
+
+#[test]
+fn nested_pinned_groups_respect_the_innermost_trailing_boundary() {
+    use incular_widgets::{GlobalKey, PinnedHeaderSliver, SizedBox};
+    let keys = std::array::from_fn::<_, 4, _>(|_| GlobalKey::new());
+    let pinned = |index: usize| -> Box<dyn Sliver> {
+        Box::new(PinnedHeaderSliver::new(
+            Widget::from(SizedBox::new().height(30.)).with_key(keys[index]),
+        ))
+    };
+    let body = |height| -> Box<dyn Sliver> {
+        Box::new(SliverToBoxAdapter::new(SizedBox::new().height(height)))
+    };
+    let scroll = ScrollController::new();
+    let view = |reverse| -> Widget {
+        let nested = Box::new(SliverMainAxisGroup::new([
+            pinned(2),
+            body(30.),
+            pinned(3),
+            body(30.),
+        ])) as Box<dyn Sliver>;
+        let outer =
+            Box::new(SliverMainAxisGroup::new([pinned(1), nested, body(30.)])) as Box<dyn Sliver>;
+        CustomScrollView::new([pinned(0), outer, body(300.)])
+            .controller(scroll.clone())
+            .reverse(reverse)
+            .into()
+    };
+    let size = Size::new(300., 300.);
+    let base = incular_core::time::Instant::now();
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(view(false)).unwrap();
+    let mut ms = 0;
+    for reverse in [false, true] {
+        if reverse {
+            tree.update(root, view(true)).unwrap();
+        }
+        let _ = advance_frame(&mut tree, size, base, ms);
+        for (offset, forward) in [
+            (10., [0., 30., 60., 110.]),
+            (40., [0., 30., 60., 90.]),
+            (70., [0., 30., 50., 80.]),
+            (100., [0., 30., 20., 50.]),
+        ] {
+            ms += 16;
+            assert!(scroll.jump_to(offset));
+            let _ = advance_frame(&mut tree, size, base, ms);
+            let actual = keys.map(|key| {
+                let id = tree.element_with_key(&Key::Global(key)).unwrap();
+                tree.element_bounds(id).unwrap().origin.y
+            });
+            let expected = if reverse {
+                forward.map(|y| 270. - y)
+            } else {
+                forward
+            };
+            assert_eq!(actual, expected, "reverse={reverse}, offset={offset}");
+        }
+        ms += 16;
+    }
 }

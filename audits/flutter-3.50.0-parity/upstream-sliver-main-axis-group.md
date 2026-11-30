@@ -76,3 +76,31 @@ native counterparts passed. Decoration and padding-hit controls
 also passed. The one failure in the separate sliver semantics
 target, `the_sliver_node_holds_its_children_only`, also reproduces
 on the previously published master.
+
+## Pinned headers and centered groups
+
+A pinned child inside a group had its scroll offset applied in the
+group and again by the containing viewport. At scroll 620, a
+60px header painted at y=620 instead of y=-20. The group now resolves
+pinning in its own coordinate space, corrects overhang at its
+trailing boundary, and sends the resolved overlay position to the
+outer viewport. The child's reported paint extent is still 60px;
+only 40px of its group-visible footprint remains.
+
+The variable 40–60px header reports 40px and paints at y=-10
+when 30px remain, and at y=0 when 50px remain. Multiple headers
+stack in all four scroll directions. Forward and reversed groups
+use the same logical correction, mirrored by the viewport.
+
+Before a viewport's center, a main-axis group lays out its
+children from last to first in the growth direction. The negative
+51px jump now leaves the four adapter tops at -49, 1, 51 and 101px.
+Adjacent groups retain the expected 10px changes in the trailing
+row's physical position, even when a pinned header overlaps it.
+
+The nested fixture also verifies all four header positions at four
+scroll offsets in both vertical directions. Six pinned originals
+and all 15 native group tests passed. The older targeted suites
+have the same known failures. Three floating-header registrations
+and the reveal-after-pinning registration passed on Flutter; their
+native pairing remains open in this batch.

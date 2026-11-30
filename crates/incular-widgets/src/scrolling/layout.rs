@@ -3701,7 +3701,12 @@ impl SequenceRenderSliver {
     }
 
     fn layout_sequence(&self, constraints: SliverConstraints) -> SliverLayout {
-        self.layout_run(constraints, 0..self.children.len(), 0.)
+        let children = 0..self.children.len();
+        if self.main_axis_group && constraints.growth_direction == SliverGrowthDirection::Reverse {
+            self.layout_run(constraints, children.rev(), 0.)
+        } else {
+            self.layout_run(constraints, children, 0.)
+        }
     }
 
     /// Lays out `slivers` (indices into the children) one after another in
@@ -3735,6 +3740,7 @@ impl SequenceRenderSliver {
         let mut children = Vec::new();
         let mut total_correction = None;
         let mut visual_overflow = false;
+        let mut group_max_paint_extent = 0.;
         for sliver_index in slivers {
             let sliver = &self.children[sliver_index];
             let sliver_scroll_offset = scroll_offset.max(0.);
@@ -3744,14 +3750,26 @@ impl SequenceRenderSliver {
             // partially scrolled into a preceding sliver.
             let corrected_cache_origin = cache_origin.max(-sliver_scroll_offset);
             let cache_extent_correction = cache_origin - corrected_cache_origin;
+            // A group consumes physical paint space according to its
+            // preceding scroll extent, not the layout extent of any
+            // pinned or floating children which may overlap that space.
+            let (prior_paint_extent, preceding_scroll_extent) = if self.main_axis_group {
+                (
+                    (preceding - constraints.scroll_offset)
+                        .clamp(0., constraints.remaining_paint_extent),
+                    preceding + constraints.preceding_scroll_extent,
+                )
+            } else {
+                (layout_offset - initial_layout_offset, preceding)
+            };
+            let overlap = max_paint_offset - prior_paint_extent - initial_layout_offset;
             let mut sliver_constraints = SliverConstraints::new(
                 constraints.axis,
                 constraints.reverse,
                 sliver_scroll_offset,
-                preceding,
-                max_paint_offset - layout_offset,
-                (constraints.remaining_paint_extent - layout_offset + initial_layout_offset)
-                    .max(0.),
+                preceding_scroll_extent,
+                if self.main_axis_group { overlap.max(0.) } else { overlap },
+                (constraints.remaining_paint_extent - prior_paint_extent).max(0.),
                 constraints.cross_axis_extent,
                 constraints.viewport_main_axis_extent,
                 (remaining_cache_extent + cache_extent_correction).max(0.),
@@ -3795,6 +3813,9 @@ impl SequenceRenderSliver {
             };
             preceding_obstruction = (preceding_obstruction + geometry.max_scroll_obstruction_extent)
                 .min(f32::MAX);
+            if self.main_axis_group {
+                group_max_paint_extent += geometry.max_paint_extent;
+            }
             visual_overflow |= geometry.has_visual_overflow;
             let effective_layout_offset = layout_offset + geometry.paint_origin;
             // Once a sliver is past the trailing edge its effective paint
@@ -3855,6 +3876,41 @@ impl SequenceRenderSliver {
             constraints.viewport_main_axis_extent,
         );
         let mut geometry = SliverGeometry::from_scroll_extent(constraints, preceding);
+        if self.main_axis_group {
+            let remaining = (preceding - constraints.scroll_offset).max(0.);
+            let correction = (max_paint_offset - remaining).max(0.);
+            let pinned_overflow = preceding_obstruction > remaining - constraints.overlap;
+            for child in &mut children {
+                if matches!(
+                    child.placement,
+                    SliverChildPlacement::Pinned | SliverChildPlacement::Floating
+                ) {
+                    let end = child.offset - constraints.scroll_offset + child.extent;
+                    if correction > 0.
+                        && (end > remaining
+                            || (pinned_overflow && child.placement == SliverChildPlacement::Pinned))
+                    {
+                        child.offset -= correction;
+                    }
+                    // Pinning was resolved in this group's space. The
+                    // parent retains overlay order, but transforms the
+                    // resulting offset instead of pinning it a second time.
+                    child.placement = SliverChildPlacement::Floating;
+                }
+            }
+            max_paint_offset -= correction;
+            let paint_extent = max_paint_offset.clamp(0., constraints.remaining_paint_extent);
+            geometry.paint_extent = paint_extent;
+            geometry.layout_extent = paint_extent;
+            geometry.hit_test_extent = paint_extent;
+            geometry.max_paint_extent = group_max_paint_extent.max(paint_extent);
+            geometry.cache_extent = calculate_cache_offset(
+                constraints,
+                constraints.scroll_offset.min(0.),
+                preceding,
+            );
+            geometry.visible = paint_extent > 0.;
+        }
         geometry.has_visual_overflow |= visual_overflow;
         geometry.scroll_offset_correction = total_correction;
         SliverLayout {
