@@ -595,15 +595,20 @@ impl CurvedMotion {
     }
 }
 
-impl FlingSimulation {
-    pub(crate) fn clamping(position: f32, velocity: f32) -> Self {
+impl From<ClampingScrollSimulation> for FlingSimulation {
+    /// Drives a scroll position with an explicitly configured clamping
+    /// trajectory, preserving its friction and double-precision motion.
+    fn from(simulation: ClampingScrollSimulation) -> Self {
         Self {
             map: None,
-            model: FlingModel::Clamping(ClampingMotion::new(
-                f64::from(position),
-                f64::from(velocity),
-            )),
+            model: FlingModel::Clamping(simulation.motion),
         }
+    }
+}
+
+impl FlingSimulation {
+    pub(crate) fn clamping(position: f32, velocity: f32) -> Self {
+        ClampingScrollSimulation::new(f64::from(position), f64::from(velocity)).into()
     }
 
     /// Flutter's `BouncingScrollSimulation` with an explicit spring,

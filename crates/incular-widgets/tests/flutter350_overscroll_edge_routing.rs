@@ -1127,3 +1127,114 @@ fn opposite_scroll_does_not_flip_an_already_receding_stretch() {
     settle_stretch(&mut scene);
     assert_eq!(directional_origins(&scene, false), [0., 205., 410.]);
 }
+
+#[test]
+fn fast_short_release_increases_the_held_stretch_in_both_axis_directions() {
+    for reverse in [false, true] {
+        let children = SWITCH_KEYS.map(|key| {
+            let child = Widget::from(SizedBox::new().height(250.)).with_key(key);
+            Box::new(SliverToBoxAdapter::new(child)) as Box<dyn Sliver>
+        });
+        let controller = ScrollController::new();
+        let scroll = CustomScrollView::new(children)
+            .reverse(reverse)
+            .controller(controller.clone());
+        let axis = if reverse {
+            AxisDirection::Up
+        } else {
+            AxisDirection::Down
+        };
+        let mut scene = Scene::new(habitat(
+            StretchingOverscrollIndicator::new(axis, scroll),
+            false,
+        ));
+        let rest = if reverse {
+            [350., 100., -150.]
+        } else {
+            [0., 250., 500.]
+        };
+        let strength = |scene: &Scene| {
+            let [a, b, _] = directional_origins(scene, false);
+            if reverse {
+                (a - rest[0]) / 250.
+            } else {
+                (b - rest[1]) / 250.
+            }
+        };
+        assert_eq!(directional_origins(&scene, false), rest);
+        assert_eq!(controller.offset(), 0.);
+        fling_50_pixels(&mut scene, if reverse { -1. } else { 1. }, 1000);
+        let held = strength(&scene);
+        for _ in 0..3 {
+            scene.pump_fling(17);
+        }
+        let released = strength(&scene);
+        if reverse {
+            assert!(
+                released < held,
+                "reverse release did not increase stretch: {held} -> {released}"
+            );
+        } else {
+            assert!(
+                released > held,
+                "forward release did not increase stretch: {held} -> {released}"
+            );
+        }
+        settle_stretch(&mut scene);
+        assert_eq!(directional_origins(&scene, false), rest);
+        assert_eq!(strength(&scene), 0.);
+        assert_eq!(controller.offset(), 0.);
+    }
+}
+
+#[test]
+fn near_zero_velocity_at_the_edge_under_high_friction_leaves_no_stretch() {
+    use incular_scroll::{
+        ClampingScrollSimulation, FlingSimulation, ScrollNotification, ScrollNotificationType,
+    };
+
+    let children = SWITCH_KEYS.map(|key| {
+        let widget = Widget::from(SizedBox::new().height(250.)).with_key(key);
+        Box::new(SliverToBoxAdapter::new(widget)) as Box<dyn Sliver>
+    });
+    let controller = ScrollController::new();
+    let physics = ScrollPhysics::CLAMPING.with_ballistic_factory(|metrics, velocity| {
+        let simulation =
+            ClampingScrollSimulation::new(f64::from(metrics.pixels), f64::from(velocity))
+                .with_friction(0.94);
+        Some(FlingSimulation::from(simulation))
+    });
+    let scroll = CustomScrollView::new(children)
+        .physics(physics)
+        .controller(controller.clone());
+    let velocities = Rc::new(RefCell::new(Vec::new()));
+    let scene = NotificationListener::new(StretchingOverscrollIndicator::new(
+        AxisDirection::Down,
+        scroll,
+    ))
+    .on::<ScrollNotification>({
+        let velocities = velocities.clone();
+        move |note| {
+            if note.kind == ScrollNotificationType::Overscroll {
+                velocities.borrow_mut().push(note.velocity);
+            }
+            false
+        }
+    });
+    let mut scene = Scene::new(habitat(scene, false));
+    assert_eq!(directional_origins(&scene, false), [0., 250., 500.]);
+    assert_eq!(controller.offset(), 0.);
+    fling_50_pixels(&mut scene, -1., 100);
+    for _ in 0..8 {
+        scene.pump_fling(300);
+    }
+    assert_eq!(controller.offset(), 150.);
+    assert_eq!(directional_origins(&scene, false), [-150., 100., 350.]);
+    assert!(!stretch_filter(&mut scene));
+    let velocities = velocities.borrow();
+    let terminal = velocities.last().expect("the ballistic crossed the edge");
+    assert!(
+        (0. ..25.).contains(terminal),
+        "unexpected edge velocity: {terminal}"
+    );
+}

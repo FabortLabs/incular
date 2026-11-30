@@ -108,3 +108,22 @@ Flutter's coordinate bounds after impact at both edges (:1171 and
 leading scroll position while the trailing stretch recedes keeps
 its physical pivot, decays below a 1% scale delta at the next sample,
 and returns all three boxes to their original positions.
+
+### Release regressions
+
+The last three original tests passed. The native high-friction
+test (:1361) installs a real clamping ballistic factory with friction
+0.94, drives the viewport with coarse 300 ms frames, observes an
+edge overscroll velocity below 25 px/s, and verifies that the filter
+clears and the boxes settle at their exact positions. Public
+ClampingScrollSimulation can now be converted into the factory's
+FlingSimulation without reconstructing or rounding its trajectory.
+
+For :1412 and :1456, 50 timestamped 1 px moves reproduce the short
+1000 px/s gesture before release. Native tests measure the actual
+negative and positive transform strength from retained render
+origins, checking that 51 ms of additional frames increase its
+magnitude and that the geometry returns to its exact resting
+position. All 24 pinned stretch registrations now have paired
+evidence; backend-specific shader behavior is not inferred from
+the transform fallback.
