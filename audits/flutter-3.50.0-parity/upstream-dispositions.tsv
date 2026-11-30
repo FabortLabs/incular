@@ -6596,3 +6596,5 @@ packages/flutter/test/widgets/heroes_test.dart	2772	Hero within a Hero subtree w
 packages/flutter/test/widgets/heroes_test.dart	1005	One route, two heroes, same tag, throws	paired-match	upstream-hero-invalid-tree.md#duplicate-tags-collected-for-a-flight
 packages/flutter/test/widgets/heroes_test.dart	396	Heroes animate	paired-match	upstream-hero-visibility.md
 packages/flutter/test/widgets/heroes_test.dart	675	Heroes animate should hide original hero	paired-match	upstream-hero-visibility.md
+packages/flutter/test/widgets/heroes_test.dart	615	Heroes should unhide if no animation	paired-match	upstream-hero-visibility.md#same-frame-reveal-and-destination-rebuild
+packages/flutter/test/widgets/heroes_test.dart	700	Destination hero is rebuilt midflight	paired-match	upstream-hero-visibility.md#same-frame-reveal-and-destination-rebuild

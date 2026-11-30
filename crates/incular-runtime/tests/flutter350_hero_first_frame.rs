@@ -71,6 +71,14 @@ struct Scene {
 impl Scene {
     fn new() -> Self {
         let nav = Navigator::new();
+        nav.push(Route::new(
+            "first",
+            route_page("first", BLUE, 10., &nav, Some(("second", ORANGE, 100.))),
+        ));
+        Self::with_navigator(nav)
+    }
+
+    fn with_navigator(nav: Navigator) -> Self {
         let controller = HeroController::new();
         let mut runtime = Runtime::new(Stack::new(Vec::<Widget>::new()).into()).unwrap();
         let outlet = Rc::new(RefCell::new(RouteOutlet::new(
@@ -78,10 +86,6 @@ impl Scene {
             &runtime.spawner().scope(),
         )));
         let root = runtime.tree().root().unwrap();
-        nav.push(Route::new(
-            "first",
-            route_page("first", BLUE, 10., &nav, Some(("second", ORANGE, 100.))),
-        ));
         runtime
             .schedule_update(
                 root,
@@ -190,4 +194,98 @@ fn the_original_hero_stays_mounted_but_does_not_paint_after_the_push() {
     assert!(scene.has("first") && scene.has("second"));
     assert!(!scene.has("flight") && !paints(&settled, BLUE));
     assert!(paints(&settled, ORANGE));
+}
+
+/// heroes_test.dart:615
+#[test]
+fn declarative_removal_while_a_popup_closes_reveals_the_original_hero() {
+    use incular_navigation::{Page, PageKey, RoutePresentation};
+
+    let nav = Navigator::new();
+    nav.set_on_did_remove_page(|_| {});
+    let make_page = |name, color, x| {
+        let child = route_page(name, color, x, &nav, None);
+        let transition = PageRouteBuilder::new(name, SizedBox::shrink())
+            .build()
+            .transition;
+        Page::new(name, child)
+            .key(PageKey::new(name).unwrap())
+            .transition(transition)
+    };
+    let root = make_page("first", BLUE, 10.);
+    let top = make_page("second", ORANGE, 100.);
+    nav.set_declarative_pages([root.clone()]).unwrap();
+    let mut scene = Scene::with_navigator(nav.clone());
+    assert!(paints(&scene.frame(0), BLUE));
+
+    nav.set_declarative_pages([root.clone(), top]).unwrap();
+    scene.frame(1);
+    assert!(paints(&scene.frame(17), SHUTTLE));
+    let settled = scene.frame(330);
+    assert!(paints(&settled, ORANGE));
+    assert!(!paints(&settled, BLUE));
+
+    let popup = nav.push_with_result::<()>(
+        PageRouteBuilder::new("dialog", ColoredBox::new(PURPLE, SizedBox::square(80.)))
+            .presentation(RoutePresentation::popup(None))
+            .build(),
+    );
+    scene.frame(345);
+    let open = scene.frame(670);
+    assert!(paints(&open, PURPLE));
+    assert!(!paints(&open, SHUTTLE));
+
+    assert_eq!(nav.pop().unwrap().id, popup.id());
+    nav.set_declarative_pages([root]).unwrap();
+    scene.frame(671);
+    scene.frame(705);
+    let final_frame = scene.frame(1020);
+    assert!(popup.is_complete());
+    assert_eq!(nav.current().unwrap().name, "first");
+    assert!(scene.has("first") && paints(&final_frame, BLUE));
+    assert!(!scene.has("second") && !scene.has("flight"));
+    assert!(!paints(&final_frame, ORANGE) && !paints(&final_frame, PURPLE));
+}
+
+/// heroes_test.dart:700
+#[test]
+fn replacing_the_destination_hero_instance_midflight_does_not_leak_an_overlay() {
+    use incular_core::ValueNotifier;
+    use incular_widgets::ValueListenableBuilder;
+
+    let nav = Navigator::new();
+    nav.push(Route::new(
+        "first",
+        route_page("first", BLUE, 10., &nav, None),
+    ));
+    let mut scene = Scene::with_navigator(nav.clone());
+    assert!(paints(&scene.frame(0), BLUE));
+    let replacement = ValueNotifier::new(false);
+    let destination =
+        ValueListenableBuilder::new(replacement.clone(), |_, replace, _| {
+            let (x, name) = if replace {
+                (140., "new endpoint")
+            } else {
+                (100., "old endpoint")
+            };
+            let endpoint =
+                Widget::from(ColoredBox::new(ORANGE, SizedBox::square(40.))).with_key(name);
+            let hero = Widget::from(Hero::new("shared", endpoint))
+                .with_key(Key::Value(if replace { 2 } else { 1 }));
+            Widget::from(Stack::new([Widget::from(
+                Positioned::new(hero).left(x).top(20.),
+            )]))
+        });
+    nav.push(PageRouteBuilder::new("second", destination).build());
+    scene.frame(10);
+    assert!(paints(&scene.frame(20), SHUTTLE));
+    assert!(scene.has("flight"));
+
+    assert!(replacement.set_value(true));
+    scene.frame(30);
+    scene.frame(46);
+    let settled = scene.frame(350);
+    assert!(scene.has("new endpoint"));
+    assert!(!scene.has("old endpoint") && !scene.has("flight"));
+    assert!(paints(&settled, ORANGE) && !paints(&settled, BLUE) && !paints(&settled, SHUTTLE));
 }

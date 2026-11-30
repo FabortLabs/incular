@@ -25,3 +25,26 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_hero_interruption --test flutter350_navigator_bulk_replace \
   --test flutter350_navigation_initial_focus -- --test-threads=1
 ```
+
+## Same-frame reveal and destination rebuild
+
+Pinned `heroes_test.dart:615` and `:700` passed. A real pageless
+popup is opened above two declarative pages; closing it and updating
+the declared pages in the same frame brings back the original Hero.
+The previous page and popup no longer paint, the popup
+caller completes, and no shuttle leaks on the settled frame. This
+covers the route and Hero behavior, not Material dialog styling.
+
+A second mounted case explicitly changes the destination Hero's key
+while its original instance is in flight, as the pinned mutating
+route does. Subsequent native frames complete without a tree error
+and settle with only the new endpoint painting, not the old endpoint
+or overlay shuttle. All four checks in the focused visibility target
+passed.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream \
+  widgets/heroes_test.dart 'Heroes should unhide if no animation' 'Destination hero is rebuilt midflight'
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_hero_first_frame -- --test-threads=1
+```
