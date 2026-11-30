@@ -2553,6 +2553,7 @@ dependencies = [
  "incular-text",
  "incular-widgets",
  "js-sys",
+ "percent-encoding",
  "pollster",
  "serde",
  "serde_json",

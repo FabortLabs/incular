@@ -56,6 +56,7 @@ pub fn normalize_route_location(location: &str) -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RouteInformation {
     location: String,
+    platform_uri: Option<Box<str>>,
     state: Option<Value>,
 }
 
@@ -65,6 +66,7 @@ impl RouteInformation {
     pub fn new(location: impl AsRef<str>) -> Self {
         Self {
             location: normalize_route_location(location.as_ref()),
+            platform_uri: None,
             state: None,
         }
     }
@@ -74,20 +76,34 @@ impl RouteInformation {
     pub fn with_state(location: impl AsRef<str>, state: Option<Value>) -> Self {
         Self {
             location: normalize_route_location(location.as_ref()),
+            platform_uri: None,
             state,
         }
     }
 
-    /// Returns the normalized route location.
+    /// Creates route information from an embedder's parsed URI. The legacy
+    /// location omits the scheme and authority and may be a relative route.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_platform_uri(uri: String, location: String, state: Option<Value>) -> Self {
+        Self {
+            platform_uri: Some(uri.into_boxed_str()),
+            location,
+            state,
+        }
+    }
+
+    /// Returns the named route location. For platform URIs this is the
+    /// legacy path, query, and fragment without the scheme or authority.
     #[must_use]
     pub fn location(&self) -> &str {
         &self.location
     }
 
-    /// `uri` is an explicit alias for callers that model Flutter's URI API.
+    /// Returns the full URI for platform-originated routes when available.
     #[must_use]
     pub fn uri(&self) -> &str {
-        self.location()
+        self.platform_uri.as_deref().unwrap_or(&self.location)
     }
 
     /// Returns the optional platform state payload.
@@ -106,10 +122,11 @@ impl RouteInformation {
     /// Encodes route information for a [`RestorationScope`].
     #[must_use]
     pub fn to_json(&self) -> Value {
-        json!({
-            "location": self.location,
-            "state": self.state,
-        })
+        if let Some(uri) = self.platform_uri.as_deref() {
+            json!({ "location": self.location, "state": self.state, "uri": uri })
+        } else {
+            json!({ "location": self.location, "state": self.state })
+        }
     }
 
     /// Decodes route information written by [`Self::to_json`].
@@ -121,13 +138,12 @@ impl RouteInformation {
             .get("location")
             .and_then(Value::as_str)
             .ok_or_else(|| RouterError::Restoration("route information has no location".into()))?;
-        Ok(Self::with_state(
-            location,
-            object
-                .get("state")
-                .cloned()
-                .filter(|state| !state.is_null()),
-        ))
+        let state = object.get("state").cloned().filter(|state| !state.is_null());
+        Ok(if let Some(uri) = object.get("uri").and_then(Value::as_str) {
+            Self::from_platform_uri(uri.to_owned(), location.to_owned(), state)
+        } else {
+            Self::with_state(location, state)
+        })
     }
 }
 

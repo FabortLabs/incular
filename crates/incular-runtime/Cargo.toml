@@ -37,6 +37,8 @@ incular-platform = { workspace = true }
 incular-widgets = { workspace = true }
 bitflags = { workspace = true }
 thiserror = { workspace = true }
+url = { workspace = true }
+percent-encoding = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
@@ -70,7 +72,6 @@ incular-text = { workspace = true }
 criterion = { workspace = true }
 serde_json = { workspace = true }
 pollster = { workspace = true }
-url = { workspace = true }
 
 [[bench]]
 name = "signals"
