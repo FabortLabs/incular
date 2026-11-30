@@ -61,6 +61,7 @@ pub enum InitialRouteErrorKind {
     NoGenerator,
     GeneratorReturnedNone,
     UnknownRouteReturnedNone,
+    UnrestorableGeneratedInitialRoutes,
 }
 
 /// A snapshot of the failing navigator's identity, without keeping it alive.
@@ -83,7 +84,7 @@ impl DiagnosticValue for InitializedNavigatorState {
 }
 
 impl InitialRouteError {
-    fn new(navigator: &Navigator, kind: InitialRouteErrorKind) -> Self {
+    pub(crate) fn new(navigator: &Navigator, kind: InitialRouteErrorKind) -> Self {
         Self {
             kind,
             navigator: InitializedNavigatorState(navigator.diagnostic_short_id()),
@@ -95,7 +96,7 @@ impl InitialRouteError {
         self.kind
     }
 
-    fn diagnostic_sections(&self) -> (&'static str, Option<&'static str>) {
+    pub(crate) fn diagnostic_sections(&self) -> (&'static str, Option<&'static str>) {
         use InitialRouteErrorKind as Kind;
         match self.kind {
             Kind::AlreadyInitialized => (
@@ -117,6 +118,10 @@ impl InitialRouteError {
             Kind::UnknownRouteReturnedNone => (
                 "Navigator.onUnknownRoute returned null when requested to build route \"/\".",
                 Some("The onUnknownRoute callback must never return null."),
+            ),
+            Kind::UnrestorableGeneratedInitialRoutes => (
+                "All routes returned by onGenerateInitialRoutes are not restorable.",
+                Some("Give generated initial routes named RouteSettings and register those names as restorable route factories in the app's routes table."),
             ),
         }
     }
@@ -312,9 +317,20 @@ impl RouteRegistry {
         }
 
         let routes = navigator
-            .install_initial_routes(prepared.into_iter().map(|p| (p.route, p.key)))
+            .install_initial_routes(prepared.into_iter().map(|p| (p.route, p.key, None)))
             .ok_or_else(already_initialized)?;
         Ok(InitialRouteReport { routes, warning })
+    }
+
+    pub(crate) fn initial_restoration_recipe(&self, route: &Route) -> Option<RestorableRoute> {
+        let id = RestorableRouteId::new(route.settings.name_option()?).ok()?;
+        let clear_scope_on_pop = self.restorable_builders.borrow().get(&id)?.clear_scope_on_pop;
+        let mut recipe = RestorableRoute::new(id, Value::Null)
+            .with_registered_scope_cleanup(clear_scope_on_pop);
+        if let Some(key) = route.settings.restoration_scope_key() {
+            recipe = recipe.scope_key(key.clone());
+        }
+        Some(recipe)
     }
 
     fn resolve_generated(

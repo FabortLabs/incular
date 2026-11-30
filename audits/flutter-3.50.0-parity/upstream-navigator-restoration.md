@@ -135,3 +135,16 @@ as the pinned Flutter fixture does. Navigator owns only the pageless recipes
 anchored to those pages. Page and imperative route storage namespaces are
 independent, and retired page buckets are cleaned without deleting siblings.
 All three original registrations passed unchanged in the focused Flutter run.
+
+## Generated startup routes
+
+| Original line and registration | Native test | Comparison |
+| --- | --- | --- |
+| 1076 `Helpful assert thrown all routes in onGenerateInitialRoutes are not restorable` | `reinitializing_a_generated_anonymous_root_reports_the_restorable_name_requirement` | A custom anonymous route mounts on first launch. With its actual stored history on relaunch, it cannot be reconstructed, the generator is not silently run again, and the framework reports the named-route requirement. Rust returns a typed initialization failure as well as reporting a debug assertion. |
+
+The pinned original passed in the focused Flutter run. A native positive
+control mounts a custom named route successfully on the first launch; the
+registered factory reconstructs it on relaunch without rerunning the
+initial generator. With this entry recorded, 29 of this file's 30 cases are
+paired and the one Dart-specific argument/closure assertion is explicitly
+partial.

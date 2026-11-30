@@ -4,13 +4,18 @@ use std::{
     rc::Rc,
 };
 
-use incular_core::{RestorationKey, RestorationScope};
+use incular_core::{FlutterError, FlutterErrorDetails, RestorationKey, RestorationScope};
 
 use crate::{
-    NavigationRestoreReport, Navigator, NavigatorSnapshot, RouteRegistry,
+    InitialRouteError, InitialRouteErrorKind, NavigationRestoreReport, Navigator,
+    NavigatorSnapshot, Route, RouteRegistry,
     navigator::{RestorationListener, WeakNavigator},
     route_data::PageRestorationGroup,
 };
+
+fn stack_key() -> RestorationKey {
+    RestorationKey::new("stack").expect("valid navigator storage key")
+}
 
 /// Connects a navigator to one persistent restoration scope.
 ///
@@ -37,7 +42,7 @@ impl NavigatorRestoration {
         registry: &RouteRegistry,
         scope: RestorationScope,
     ) -> (Self, NavigationRestoreReport) {
-        let key = RestorationKey::new("stack").expect("valid navigator storage key");
+        let key = stack_key();
         let (saved, malformed) = match scope.get_json(&key) {
             Some(value) => match serde_json::from_value::<NavigatorSnapshot>(value) {
                 Ok(snapshot) => (Some(snapshot), false),
@@ -114,8 +119,8 @@ impl NavigatorRestoration {
                 };
                 if let Some(retired) = retired {
                     let remaining: HashSet<_> = page_routes.iter().map(|page| &page.page).collect();
-                    let pages_scope = scope
-                        .child(RestorationKey::new("pages").expect("valid page scope prefix"));
+                    let pages_scope =
+                        scope.child(RestorationKey::new("pages").expect("valid page scope prefix"));
                     for old in retired {
                         if !remaining.contains(&old.page) {
                             let id =
@@ -174,6 +179,57 @@ impl NavigatorRestoration {
             report,
         )
     }
+    /// Binds an empty navigator whose first launch uses a custom initial
+    /// route generator. Generated routes can restore only if their settings
+    /// have names registered as restorable factories.
+    ///
+    /// A stored history is authoritative on later launches: the initial
+    /// generator is not rerun to disguise an unrestorable stack. If nothing
+    /// can be restored, returns and reports the helpful debug diagnostic.
+    pub fn bind_with_generated_initial_routes(
+        navigator: &Navigator,
+        registry: &RouteRegistry,
+        scope: RestorationScope,
+        generate: impl FnOnce() -> Vec<Route>,
+    ) -> Result<(Self, NavigationRestoreReport), InitialRouteError> {
+        let occupied =
+            || InitialRouteError::new(navigator, InitialRouteErrorKind::AlreadyInitialized);
+        let unrestorable = || {
+            let error = InitialRouteError::new(
+                navigator,
+                InitialRouteErrorKind::UnrestorableGeneratedInitialRoutes,
+            );
+            if cfg!(debug_assertions) {
+                let (summary, description) = error.diagnostic_sections();
+                let message = format!("{summary} {}", description.unwrap_or_default());
+                FlutterError::report_error(&FlutterErrorDetails::assertion(message));
+            }
+            error
+        };
+        if navigator.current().is_some() {
+            return Err(occupied());
+        }
+        if scope.get_json(&stack_key()).is_none() {
+            let routes = generate();
+            if routes.is_empty() {
+                return Err(unrestorable());
+            }
+            let prepared = routes.into_iter().map(|route| {
+                let recipe = registry.initial_restoration_recipe(&route);
+                (route, None, recipe)
+            });
+            navigator
+                .install_initial_routes(prepared)
+                .ok_or_else(occupied)?;
+        }
+        let bound = Self::bind(navigator, registry, scope);
+        if navigator.current().is_none() {
+            bound.0.detach();
+            return Err(unrestorable());
+        }
+        Ok(bound)
+    }
+
     /// Disables the active scope without discarding the live stack or
     /// deleting its last saved checkpoint. A superseded binding is inert.
     pub fn detach(self) {

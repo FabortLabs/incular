@@ -155,6 +155,25 @@ fn page_descriptors(pages: &PageList) -> Vec<Page> {
         .collect()
 }
 
+fn mount_outlet(nav: &Navigator) -> (Runtime, Rc<RefCell<RouteOutlet>>, Instant) {
+    let mut rt = Runtime::new(
+        Directionality::new(TextDirection::Ltr, Stack::new(Vec::<Widget>::new())).into(),
+    )
+    .unwrap();
+    let mut route_outlet = RouteOutlet::new(nav, &rt.spawner().scope());
+    route_outlet.set_modal_route_scopes(true);
+    let outlet = Rc::new(RefCell::new(route_outlet));
+    rt.register_builder(rt.tree().root().unwrap(), {
+        let outlet = outlet.clone();
+        move || Directionality::new(TextDirection::Ltr, outlet.borrow().widget()).into()
+    })
+    .unwrap();
+    let clock = Instant::now();
+    rt.run_frame_at(Constraints::tight(VIEW), clock).unwrap();
+    RouteOutlet::attach(&outlet, &mut rt).unwrap();
+    (rt, outlet, clock)
+}
+
 struct App {
     backing: Application,
     binding: Option<NavigatorRestoration>,
@@ -323,21 +342,7 @@ impl App {
                 .unwrap();
         }
 
-        let mut rt = Runtime::new(
-            Directionality::new(TextDirection::Ltr, Stack::new(Vec::<Widget>::new())).into(),
-        )
-        .unwrap();
-        let mut route_outlet = RouteOutlet::new(&nav, &rt.spawner().scope());
-        route_outlet.set_modal_route_scopes(true);
-        let outlet = Rc::new(RefCell::new(route_outlet));
-        rt.register_builder(rt.tree().root().unwrap(), {
-            let outlet = outlet.clone();
-            move || Directionality::new(TextDirection::Ltr, outlet.borrow().widget()).into()
-        })
-        .unwrap();
-        let clock = Instant::now();
-        rt.run_frame_at(Constraints::tight(VIEW), clock).unwrap();
-        RouteOutlet::attach(&outlet, &mut rt).unwrap();
+        let (rt, outlet, clock) = mount_outlet(&nav);
         let mut app = Self {
             backing,
             binding,
@@ -1402,4 +1407,138 @@ fn removing_a_page_retires_its_pageless_stack_and_its_restoration_bucket() {
     app.expect_counter("p2", None, 1);
     app.add_page("p1", true);
     app.expect_counter("p1", None, 0);
+}
+
+fn expect_startup_label(navigator: &Navigator, label: &str) {
+    let (mut rt, outlet, clock) = mount_outlet(navigator);
+    RouteOutlet::present_frame_at(
+        &outlet,
+        &mut rt,
+        Constraints::tight(VIEW),
+        clock + Duration::from_millis(16),
+    )
+    .unwrap();
+    assert!(
+        rt.tree()
+            .semantics()
+            .iter()
+            .any(|(_, node)| node.label.as_deref() == Some(label))
+    );
+    rt.tree().verify_invariants().unwrap();
+}
+
+#[test]
+fn reinitializing_a_generated_anonymous_root_reports_the_restorable_name_requirement() {
+    use incular_core::FlutterError;
+    use incular_navigation::InitialRouteErrorKind;
+
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let owner = App::start(store.clone());
+    let initial = Navigator::new();
+    let scope = owner.scope.child(key("generated-startup"));
+    let registry = RouteRegistry::new();
+    let (_binding, report) = NavigatorRestoration::bind_with_generated_initial_routes(
+        &initial,
+        &registry,
+        scope,
+        || {
+            vec![
+                Route::new("", Text::new("Anonymous initial route"))
+                    .settings(RouteSettings::default()),
+            ]
+        },
+    )
+    .unwrap();
+    assert_eq!(report.restored_routes, 0);
+    assert!(initial.current().unwrap().settings.name_option().is_none());
+    expect_startup_label(&initial, "Anonymous initial route");
+    owner.save();
+    assert!(store.bytes().is_some());
+
+    let owner = App::start(store);
+    let restarted = Navigator::new();
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let outcome = FlutterError::with_error_handler(
+        {
+            let reports = reports.clone();
+            move |details| {
+                reports
+                    .borrow_mut()
+                    .push(details.summary().as_str().to_owned())
+            }
+        },
+        || {
+            NavigatorRestoration::bind_with_generated_initial_routes(
+                &restarted,
+                &registry,
+                owner.scope.child(key("generated-startup")),
+                || {
+                    panic!(
+                        "cold-start generator must not silently replace an earlier saved history"
+                    )
+                },
+            )
+        },
+    );
+    let error = match outcome {
+        Err(error) => error,
+        Ok(_) => panic!("the anonymous root has no restorable recipe"),
+    };
+    assert_eq!(
+        error.kind(),
+        InitialRouteErrorKind::UnrestorableGeneratedInitialRoutes
+    );
+    let diagnostic = error
+        .to_string()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        diagnostic.contains("All routes returned by onGenerateInitialRoutes are not restorable.")
+    );
+    assert!(diagnostic.contains("named RouteSettings"));
+    assert!(diagnostic.contains("app's routes table"));
+    assert!(restarted.current().is_none());
+    if cfg!(debug_assertions) {
+        assert_eq!(reports.borrow().len(), 1);
+        assert!(
+            reports.borrow()[0]
+                .contains("All routes returned by onGenerateInitialRoutes are not restorable.")
+        );
+    }
+}
+
+#[test]
+fn a_registered_generated_root_reopens_without_replaying_the_initial_generator() {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let owner = App::start(store.clone());
+    let initial = Navigator::new();
+    let registry = RouteRegistry::new();
+    registry
+        .register_restorable_route("/ready", |_| {
+            Ok(Route::new("/ready", Text::new("Rebuilt registered route")))
+        })
+        .unwrap();
+    let (_binding, report) = NavigatorRestoration::bind_with_generated_initial_routes(
+        &initial,
+        &registry,
+        owner.scope.child(key("generated-startup")),
+        || vec![Route::new("/ready", Text::new("First generated route"))],
+    )
+    .unwrap();
+    assert_eq!(report.restored_routes, 0);
+    expect_startup_label(&initial, "First generated route");
+    owner.save();
+
+    let owner = App::start(store);
+    let restarted = Navigator::new();
+    let (_binding, report) = NavigatorRestoration::bind_with_generated_initial_routes(
+        &restarted,
+        &registry,
+        owner.scope.child(key("generated-startup")),
+        || panic!("valid restored root takes precedence"),
+    )
+    .unwrap();
+    assert_eq!(report.restored_routes, 1);
+    expect_startup_label(&restarted, "Rebuilt registered route");
 }

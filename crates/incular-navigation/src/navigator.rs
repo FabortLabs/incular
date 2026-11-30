@@ -1382,7 +1382,7 @@ impl Navigator {
 
     pub(crate) fn install_initial_routes(
         &self,
-        routes: impl IntoIterator<Item = (Route, Option<PageKey>)>,
+        routes: impl IntoIterator<Item = (Route, Option<PageKey>, Option<RestorableRoute>)>,
     ) -> Option<Vec<RouteId>> {
         let mut effects = CommitEffects::default();
         let mut ids = Vec::new();
@@ -1392,8 +1392,9 @@ impl Navigator {
                 return None;
             }
             let mut previous: Option<Route> = None;
-            for (mut route, key) in routes {
+            for (mut route, key, restorable) in routes {
                 route.assign_identity(next_route_id(&mut state));
+                route.restoration_id = restorable.as_ref().map(|_| RouteRestorationId::default());
                 ids.push(route.id);
                 effects.events.push(NavigationEvent::Pushed {
                     route: route.clone(),
@@ -1401,7 +1402,7 @@ impl Navigator {
                 });
                 state.routes.push(RouteEntry {
                     route,
-                    restorable: None,
+                    restorable,
                     key,
                     page_based: false,
                     lifetime: RouteLifetime::new(),
