@@ -5,6 +5,7 @@ mod application;
 mod application_activations;
 mod application_shell;
 mod application_types;
+mod auxiliary_view_host;
 mod context;
 #[cfg(feature = "devtools")]
 mod devtools_inspection;

@@ -652,6 +652,25 @@ pub trait AuxiliaryViewHost: 'static {
     ) -> Result<(), AuxiliaryViewError>;
 
     fn dispose(&self, handle: AuxiliaryViewHandle);
+
+    /// An optional host hook for a mounted View's actual controller.
+    fn create_attached(
+        &self,
+        request: AuxiliaryViewRequest,
+        _controller: &ViewController,
+    ) -> Result<AuxiliaryViewHandle, AuxiliaryViewError> {
+        self.create(request)
+    }
+
+    /// Updates the side view through the same real controller, when supported.
+    fn update_attached(
+        &self,
+        handle: AuxiliaryViewHandle,
+        request: AuxiliaryViewRequest,
+        _controller: &ViewController,
+    ) -> Result<(), AuxiliaryViewError> {
+        self.update(handle, request)
+    }
 }
 
 /// Deterministic no-op host used when the platform has no auxiliary-view
@@ -790,6 +809,14 @@ impl ViewAnchorController {
         &self,
         request: AuxiliaryViewRequest,
     ) -> Result<AuxiliaryViewOutcome, AuxiliaryViewError> {
+        self.sync_with_view(request, None)
+    }
+
+    fn sync_with_view(
+        &self,
+        request: AuxiliaryViewRequest,
+        controller: Option<&ViewController>,
+    ) -> Result<AuxiliaryViewOutcome, AuxiliaryViewError> {
         if request.environment.window_focused && request.metrics.scale_factor() <= 0.0 {
             return self.fail(AuxiliaryViewError::Invalid(
                 "focused auxiliary views require a valid scale factor".into(),
@@ -807,12 +834,24 @@ impl ViewAnchorController {
             existing = None;
         }
         let outcome = if let Some(handle) = existing {
-            match self.inner.host.update(handle, request.clone()) {
+            let result = match controller {
+                Some(controller) => {
+                    self.inner
+                        .host
+                        .update_attached(handle, request.clone(), controller)
+                }
+                None => self.inner.host.update(handle, request.clone()),
+            };
+            match result {
                 Ok(()) => AuxiliaryViewOutcome::Updated(handle),
                 Err(error) => return self.fail(error),
             }
         } else {
-            match self.inner.host.create(request.clone()) {
+            let result = match controller {
+                Some(controller) => self.inner.host.create_attached(request.clone(), controller),
+                None => self.inner.host.create(request.clone()),
+            };
+            match result {
                 Ok(handle) => AuxiliaryViewOutcome::Created(handle),
                 Err(error) => return self.fail(error),
             }
@@ -1105,7 +1144,7 @@ impl ViewAnchor {
                     anchor,
                     title: title.clone(),
                 };
-                let _ = controller.sync(request);
+                let _ = controller.sync_with_view(request, Some(&view.controller));
             } else {
                 controller.detach();
             }

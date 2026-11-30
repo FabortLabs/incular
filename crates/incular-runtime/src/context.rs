@@ -212,6 +212,21 @@ impl BuildContext {
             .map(|manager| WindowOpener { manager })
     }
 
+    /// Creates a host for a retained ViewAnchor to open real secondary
+    /// Application windows. Keep the resulting host or anchor controller in
+    /// retained state instead of replacing it on every rebuild.
+    #[must_use]
+    pub fn auxiliary_view_host(
+        &self,
+        options: WindowOptions,
+    ) -> Option<Rc<dyn incular_widgets::AuxiliaryViewHost>> {
+        let manager = self.window_manager.clone()?;
+        let parent = self.spawner.window_id()?;
+        Some(Rc::new(crate::auxiliary_view_host::ApplicationAuxiliaryViewHost::new(
+            manager, parent, options,
+        )))
+    }
+
     /// Returns a command handle for the native window owning this build.
     /// Standalone/headless runtimes without an application window return None.
     #[must_use]

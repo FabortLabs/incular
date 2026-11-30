@@ -358,6 +358,7 @@ pub struct Runtime {
     pub(crate) focused: Option<ElementId>,
     primary_focus_node: Option<FocusNode>,
     focused_view_owner: Option<incular_widgets::ViewController>,
+    auxiliary_view: Option<incular_widgets::ViewController>,
     directional_focus_history: Option<DirectionalFocusHistory>,
     primary_focus_changes: incular_core::reactivity::DependencySource,
     parked_focus: Option<ParkedFocus>,
@@ -728,6 +729,7 @@ impl Runtime {
             focused: None,
             primary_focus_node: None,
             focused_view_owner: None,
+            auxiliary_view: None,
             directional_focus_history: None,
             primary_focus_changes: incular_core::reactivity::DependencySource::default(),
             parked_focus: None,
@@ -848,6 +850,22 @@ impl Runtime {
         }
         Ok(runtime)
     }
+    pub(crate) fn bind_auxiliary_view(&mut self, controller: incular_widgets::ViewController) {
+        self.auxiliary_view = Some(controller);
+        self.publish_auxiliary_environment(&self.environment());
+    }
+
+    fn publish_auxiliary_environment(&self, environment: &RuntimeEnvironment) {
+        if let Some(controller) = self.auxiliary_view.as_ref() {
+            controller.update_metrics(incular_widgets::ViewMetrics::new(
+                environment.physical_width,
+                environment.physical_height,
+                environment.scale_factor,
+            ));
+            controller.set_environment(environment.clone());
+        }
+    }
+
     pub(crate) fn set_host_view_lifecycle(&mut self, lifecycle: WindowLifecycle) {
         use incular_widgets::ViewLifecycle;
         let lifecycle = match lifecycle {
@@ -861,6 +879,13 @@ impl Runtime {
         };
         if self.tree.install_host_view(self.window_id.map(|window| (host_view_id(window), lifecycle))) {
             self.frame_requested |= self.tree.has_dirty_dependencies();
+        }
+        if let Some(controller) = self.auxiliary_view.as_ref() {
+            if lifecycle.is_closed() {
+                controller.set_lifecycle(ViewLifecycle::Hidden);
+            } else {
+                controller.set_lifecycle(lifecycle);
+            }
         }
     }
 
@@ -1484,6 +1509,9 @@ impl Runtime {
         // that snapshot synchronized even when no declarative environment
         // dependency requires rebuilding the application root.
         let retained_environment_dirty = self.tree.set_environment(environment);
+        if self.auxiliary_view.is_some() {
+            self.publish_auxiliary_environment(&self.environment());
+        }
         self.environment_generation = self
             .environment_generation
             .checked_add(1)

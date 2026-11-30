@@ -2533,6 +2533,7 @@ impl Application {
             .expect("transient presentation snapshot lock")
             .clear();
         record.scope.cancel();
+        record.runtime.set_host_view_lifecycle(WindowLifecycle::Closed);
         record.runtime.dispose_window();
         self.native_commands
             .borrow_mut()
