@@ -502,3 +502,75 @@ fn changing_a_keyed_pages_pop_policy_does_not_reuse_its_old_callback() {
     assert_eq!(old.get(), 1);
     assert_eq!(*observed.borrow(), [(true, Some("second".to_owned()))]);
 }
+
+#[test]
+fn a_mounted_pop_scope_observes_each_typed_attempt_before_its_declarative_page() {
+    use incular_widgets::PopScope;
+
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let scope = PopScope::new(Widget::from(Text::new("detail")).with_key("detail"))
+        .on_pop_invoked_with_any_result({
+            let trace = trace.clone();
+            move |did_pop, result| {
+                let value = result
+                    .and_then(|result| result.downcast_ref::<String>())
+                    .cloned();
+                trace.borrow_mut().push(("scope", did_pop, value));
+            }
+        });
+    let scope_control = scope.controller();
+    let detail = Page::new("detail", scope)
+        .key(PageKey::new("detail").unwrap())
+        .on_pop_invoked_with_result({
+            let trace = trace.clone();
+            move |did_pop, value: Option<&String>| {
+                trace.borrow_mut().push(("page", did_pop, value.cloned()));
+            }
+        });
+    let root = instant_page("root").key(PageKey::new("root").unwrap());
+    let mut host = Host::mount([root.clone(), detail.clone().can_pop(false)]);
+    let retained = host.id();
+    let record = |did_pop, value: &str| {
+        [
+            ("scope", did_pop, Some(value.to_owned())),
+            ("page", did_pop, Some(value.to_owned())),
+        ]
+    };
+
+    assert_eq!(
+        host.nav.maybe_pop_with_result("page veto".to_owned()).err(),
+        Some("page veto".to_owned())
+    );
+    host.draw(1);
+    assert_eq!(host.visible("detail"), 1);
+    assert_eq!(host.id(), retained);
+    assert_eq!(*trace.borrow(), record(false, "page veto"));
+    trace.borrow_mut().clear();
+
+    scope_control.set_can_pop(false);
+    host.set([root, detail], 2);
+    assert_eq!(
+        host.nav
+            .maybe_pop_with_result("scope veto".to_owned())
+            .err(),
+        Some("scope veto".to_owned())
+    );
+    host.draw(3);
+    assert_eq!(host.id(), retained);
+    assert_eq!(host.visible("detail"), 1);
+    assert_eq!(*trace.borrow(), record(false, "scope veto"));
+    trace.borrow_mut().clear();
+
+    scope_control.set_can_pop(true);
+    assert_eq!(
+        host.nav
+            .maybe_pop_with_result("accepted".to_owned())
+            .unwrap()
+            .id,
+        retained
+    );
+    host.draw(4);
+    assert_eq!(host.visible("root"), 1);
+    assert!(!host.mounted("detail"));
+    assert_eq!(*trace.borrow(), record(true, "accepted"));
+}

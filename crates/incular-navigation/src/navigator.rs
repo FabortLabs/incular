@@ -159,11 +159,13 @@ fn report_page_pop_failure(
     result: Option<&dyn Any>,
 ) {
     let mut pending = None;
-    if let Some(page) = page {
-        deliver_isolated(&mut pending, || page.report(false, result));
-    }
+    // Flutter ModalRoute invokes its mounted PopScopes before delegating
+    // to Route, which reports the same outcome to its Page.
     if let Some(scope) = scope {
         deliver_isolated(&mut pending, || scope.notify_programmatic_pop(false, blocked, result));
+    }
+    if let Some(page) = page {
+        deliver_isolated(&mut pending, || page.report(false, result));
     }
     resume_isolated(pending);
 }
@@ -397,13 +399,13 @@ impl RouteLifetime {
                 }
             });
         }
-        if let Some(page) = page {
-            deliver_isolated(&mut pending, || page.report(true, result.as_deref()));
-        }
         if let Some(scope) = reported_scope {
             deliver_isolated(&mut pending, || {
                 scope.notify_programmatic_pop(true, false, result.as_deref());
             });
+        }
+        if let Some(page) = page {
+            deliver_isolated(&mut pending, || page.report(true, result.as_deref()));
         }
         if let Some(completion) = completion {
             deliver_isolated(&mut pending, move || completion.finish(result));

@@ -54,3 +54,11 @@ vetoing root reports its original integer and stays mounted. It also
 consumes an actual platform Back without a typed payload, although the
 structural `can_pop` getter remains false. Replacing a keyed page's
 policy keeps its route identity but never calls the retired callback.
+
+The authored pinned `page_pop_callback_order_test.dart` exercises a
+page veto alone, a descendant PopScope veto alone, and an accepted
+guarded pop with different typed results. In each case the mounted
+PopScope reports first, then the declarative Page reports the same
+result. The previous native order was reversed; both vetoes now
+retain the route and the accepted case reveals the root, with no
+duplicated callback. This control adds no upstream registration.
