@@ -2051,8 +2051,8 @@ impl Application {
 
     /// Projects this window's retained semantics through its window-local
     /// AccessKit bridge. Native adapters call this on the UI/event-loop thread
-    /// only after AccessKit activation; a changed semantic revision produces a
-    /// full or incremental tree update while ordinary paint/compositor frames
+    /// only after AccessKit activation; a changed semantic revision or window
+    /// scale can produce an update while ordinary paint/compositor frames
     /// produce no work.
     pub fn sync_accessibility(
         &mut self,

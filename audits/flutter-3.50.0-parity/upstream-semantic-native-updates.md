@@ -90,3 +90,13 @@ activatable at its fixed view position.
 This remains partial for :194: Incular exports world bounds rather
 than per-node Flutter engine traversal matrices. The authored point
 probe does not add an upstream registration.
+
+## Scale-only desktop updates
+
+An authored AccessKit consumer regression exposed stale geometry when the
+window scale changed without a new semantic revision. The native update
+deduplication now includes resolved scale, so the window and node bounds
+update at 1x, 1.5x, and 2x. The focused native ID stays the same, hit
+testing follows the new bounds, and repeated updates with the same scale
+still do no work. All 32 focused projection tests passed. This is a native
+bridge regression and does not add an upstream registration.

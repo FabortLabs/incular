@@ -681,7 +681,11 @@ impl AccessKitProjection {
             1.0
         };
         let revision = tree.revision();
-        if !self.force_full_update && self.synced_revision == Some(revision) {
+        let rescaled = self
+            .host
+            .as_ref()
+            .is_some_and(|host| host.scale_factor != scale_factor);
+        if !self.force_full_update && !rescaled && self.synced_revision == Some(revision) {
             self.diagnostics.semantic_updates_skipped_unchanged = self
                 .diagnostics
                 .semantic_updates_skipped_unchanged
@@ -694,10 +698,6 @@ impl AccessKitProjection {
         // that went backwards belongs to a different tree; otherwise only
         // nodes the retained tree inserted or changed since the last sync
         // can differ from what was published.
-        let rescaled = self
-            .host
-            .as_ref()
-            .is_some_and(|host| host.scale_factor != scale_factor);
         let regressed = self.synced_revision.is_some_and(|synced| revision < synced);
         let since = if full || rescaled || regressed {
             0
