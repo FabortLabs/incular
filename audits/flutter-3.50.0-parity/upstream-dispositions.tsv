@@ -6707,3 +6707,8 @@ packages/flutter/test/widgets/shortcuts_test.dart	1102	Shortcuts diagnostics wor
 packages/flutter/test/widgets/shortcuts_test.dart	1130	Shortcuts diagnostics work when debugLabel specified.	paired-match	upstream-shortcut-scope-diagnostics.md
 packages/flutter/test/widgets/shortcuts_test.dart	1152	Shortcuts diagnostics work when manager not specified.	paired-match	upstream-shortcut-scope-diagnostics.md
 packages/flutter/test/widgets/shortcuts_test.dart	1176	Shortcuts diagnostics work when manager specified.	paired-match	upstream-shortcut-scope-diagnostics.md
+packages/flutter/test/widgets/actions_test.dart	1651	Throws on infinite recursions	paired-match	upstream-action-override-guards.md
+packages/flutter/test/widgets/actions_test.dart	1720	Throws on invoking invalid override	paired-match	upstream-action-override-guards.md
+packages/flutter/test/widgets/actions_test.dart	1759	Contravariant action override	paired-match	upstream-action-override-guards.md
+packages/flutter/test/widgets/actions_test.dart	1800	Contravariant action override	paired-match	upstream-action-override-guards.md
+packages/flutter/test/widgets/actions_test.dart	1846	error message when Actions.maybeFind can not cast Action	partial-match	upstream-action-override-guards.md

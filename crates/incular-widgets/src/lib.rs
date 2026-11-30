@@ -266,7 +266,7 @@ pub use focus_keyboard::{
     ShortcutManager,
     ActivateIntent, ButtonActivateIntent,
     Action, ActionContext, ActionDispatchInvocation, ActionDispatcher, ActionInvocationPhase, ActionListener,
-    ActionLookupError, ActionOutput, ActionOverrideInvocation, ActionResult, ActionScope, Actions, CallbackAction, CallbackShortcuts,
+    ActionLookupError, ActionOutput, ActionOverrideIntentError, ActionOverrideInvocation, ActionResult, ActionScope, Actions, CallbackAction, CallbackShortcuts,
     Command, CommandId, CopySelectionTextIntent, CustomFocusTraversalPolicy, DeleteCharacterIntent, DeleteToNextWordBoundaryIntent, DirectionalFocusIntent, ExcludeFocus, ExcludeFocusTraversal, ExpandSelectionToDocumentBoundaryIntent, ExtendSelectionByCharacterIntent,
     ExtendSelectionToDocumentBoundaryIntent,
     ExtendSelectionToLineBreakIntent, ExtendSelectionToNextParagraphBoundaryIntent,

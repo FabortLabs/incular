@@ -5,7 +5,7 @@ use std::rc::Rc;
 use incular_core::KeyboardEvent;
 pub use incular_gestures::{
     ShortcutManager,
-    Action, ActionContext, ActionDispatchInvocation, ActionDispatcher, ActionInvocationPhase, ActionOutput, ActionOverrideInvocation, ActionResult, Actions,
+    Action, ActionContext, ActionDispatchInvocation, ActionDispatcher, ActionInvocationPhase, ActionOutput, ActionOverrideIntentError, ActionOverrideInvocation, ActionResult, Actions,
     CallbackAction, Command, CommandId,
     FocusBehavior,
     FocusManager, FocusNode, FocusOrder, FocusScopeNode, FocusScopeSubscription, UnfocusDisposition,

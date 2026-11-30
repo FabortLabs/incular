@@ -625,6 +625,38 @@ type ActionCallback<C> = Rc<dyn Fn(&Intent<C>, Option<&ActionContext<'_>>) -> Ac
 type ContextActionCondition<C> = dyn Fn(&Intent<C>, Option<&ActionContext<'_>>) -> bool;
 type ActionOverrideCallback<C> = dyn for<'a> Fn(ActionOverrideInvocation<'a, C>) -> ActionOutput;
 
+/// A replacement intent cannot be dispatched through the already chosen
+/// override chain because it points at a different command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("The replacement intent cannot be handled by this action override: it addresses a different command.")]
+pub struct ActionOverrideIntentError;
+
+#[cfg(debug_assertions)]
+#[derive(Default)]
+struct ActionCycleState {
+    enabled: Cell<bool>,
+    enabled_in_context: Cell<bool>,
+    invoking: Cell<bool>,
+}
+
+#[cfg(debug_assertions)]
+struct ActionCycleGuard<'a>(&'a Cell<bool>);
+
+#[cfg(debug_assertions)]
+impl<'a> ActionCycleGuard<'a> {
+    fn enter(flag: &'a Cell<bool>, assertion: &'static str) -> Self {
+        assert!(!flag.replace(true), "{assertion}: the same action override was re-entered");
+        Self(flag)
+    }
+}
+
+#[cfg(debug_assertions)]
+impl Drop for ActionCycleGuard<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
 /// One call to an ancestor overriding a descendant action. The continuation
 /// is scoped to this invocation and uses the original caller's context.
 pub struct ActionOverrideInvocation<'a, C: CommandId = Command> {
@@ -656,11 +688,22 @@ impl<'a, C: CommandId> ActionOverrideInvocation<'a, C> {
     /// this already-resolved handlers chain.
     #[must_use]
     pub fn invoke_default_with(&self, intent: &Intent<C>) -> ActionOutput {
-        if self.intent.command() != intent.command() {
-            return ActionResult::Ignored.into();
-        }
-        self.overridden.invoke_enabled_output(intent, self.context)
+        self.try_invoke_default_with(intent)
+            .unwrap_or_else(|_| ActionResult::Ignored.into())
     }
+
+    /// Like [`Self::invoke_default_with`], but reports an incompatible
+    /// intent to the calling override instead of silently ignoring it.
+    pub fn try_invoke_default_with(
+        &self,
+        intent: &Intent<C>,
+    ) -> Result<ActionOutput, ActionOverrideIntentError> {
+        if self.intent.command() != intent.command() {
+            return Err(ActionOverrideIntentError);
+        }
+        Ok(self.overridden.invoke_enabled_output(intent, self.context))
+    }
+
 }
 
 #[derive(Clone)]
@@ -677,6 +720,8 @@ pub struct Action<C: CommandId = Command> {
     defer_override_enablement: bool,
     listeners: Rc<ActionListenerState>,
     invocation_listeners: Rc<ActionInvocationListenerState>,
+    #[cfg(debug_assertions)]
+    cycles: Option<Rc<ActionCycleState>>,
 }
 
 impl<C: CommandId + std::fmt::Debug> std::fmt::Debug for Action<C> {
@@ -748,6 +793,8 @@ impl<C: CommandId> Action<C> {
             invocation_listeners: Rc::new(ActionInvocationListenerState {
                 listeners: RefCell::new(Vec::new()),
             }),
+            #[cfg(debug_assertions)]
+            cycles: None,
         }
     }
 
@@ -796,6 +843,8 @@ impl<C: CommandId> Action<C> {
     #[must_use]
     pub fn overridable(mut self) -> Self {
         self.overridable = true;
+        #[cfg(debug_assertions)]
+        self.cycles.get_or_insert_with(Default::default);
         self
     }
 
@@ -807,6 +856,8 @@ impl<C: CommandId> Action<C> {
         handler: impl for<'a> Fn(ActionOverrideInvocation<'a, C>) -> ActionOutput + 'static,
     ) -> Self {
         self.override_callback = Some(Rc::new(handler));
+        #[cfg(debug_assertions)]
+        self.cycles.get_or_insert_with(Default::default);
         self
     }
 
@@ -815,6 +866,8 @@ impl<C: CommandId> Action<C> {
     #[must_use]
     pub fn defer_enablement_to_overridden(mut self) -> Self {
         self.defer_override_enablement = true;
+        #[cfg(debug_assertions)]
+        self.cycles.get_or_insert_with(Default::default);
         self
     }
 
@@ -844,6 +897,10 @@ impl<C: CommandId> Action<C> {
     /// Returns whether the action can currently run.
     #[must_use]
     pub fn is_enabled(&self) -> bool {
+        #[cfg(debug_assertions)]
+        let _cycle = self.cycles.as_ref().map(|cycles| ActionCycleGuard::enter(
+            &cycles.enabled, "debugAssertIsEnabledMutuallyRecursive",
+        ));
         if self.defer_override_enablement {
             return self.overridden.as_ref().is_some_and(|action| action.is_enabled());
         }
@@ -867,6 +924,10 @@ impl<C: CommandId> Action<C> {
         intent: &Intent<C>,
         context: Option<&ActionContext<'_>>,
     ) -> bool {
+        #[cfg(debug_assertions)]
+        let _cycle = self.cycles.as_ref().map(|cycles| ActionCycleGuard::enter(
+            &cycles.enabled_in_context, "debugAssertIsActionEnabledMutuallyRecursive",
+        ));
         if self.defer_override_enablement {
             return self.overridden.as_ref().is_some_and(|action| {
                 action.is_action_enabled_in_context(intent, context)
@@ -1027,6 +1088,10 @@ impl<C: CommandId> Action<C> {
         intent: &Intent<C>,
         context: Option<&ActionContext<'_>>,
     ) -> ActionOutput {
+        #[cfg(debug_assertions)]
+        let _cycle = self.cycles.as_ref().map(|cycles| ActionCycleGuard::enter(
+            &cycles.invoking, "debugAssertMutuallyRecursive",
+        ));
         self.notify_invocation(ActionInvocationPhase::Start);
         let result = match (&self.overridden, &self.override_callback) {
             (Some(overridden), Some(handler)) => handler(ActionOverrideInvocation {
