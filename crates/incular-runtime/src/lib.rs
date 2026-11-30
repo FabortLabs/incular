@@ -39,6 +39,7 @@ mod semantics_inspection;
 mod route_accessibility;
 mod route_focus;
 mod route_outlet;
+mod route_outlet_observers;
 mod route_tasks;
 mod semantics_activation;
 mod simulation;
@@ -137,6 +138,7 @@ pub use restoration::{
 };
 pub use route_focus::{RouteFocusOwner, RouteFocusState};
 pub use route_outlet::{OutletAttachError, OutletError, OutletId, OutletPlacement, RouteOutlet};
+pub use route_outlet_observers::RouteOutletObservers;
 pub use route_tasks::RouteTaskBinding;
 pub use simulation::{PointSpace, Screenshot, Simulation, SimulationError};
 #[cfg(not(target_arch = "wasm32"))]

@@ -71,7 +71,7 @@ use super::{
     tasks::TaskScope,
 };
 use crate::{
-    RouteTaskBinding,
+    RouteOutletObservers, RouteTaskBinding,
     route_accessibility::{ANDROID_REFOCUS_DELAY, FocusDelivery, RouteAccessibility},
     route_focus::RouteFocusState,
 };
@@ -373,7 +373,7 @@ struct NotifiedNavigator {
 pub struct RouteOutlet {
     navigator: Navigator,
     navigator_context: Rc<Navigator>,
-    mounted_observers: Rc<[NavigatorObserver]>,
+    mounted_observers: Option<RouteOutletObservers>,
     barrier_dismiss_scope: Rc<ModalBarrierDismissScope>,
     focus: RouteFocusState,
     accessibility: Option<RouteAccessibility>,
@@ -519,7 +519,7 @@ impl RouteOutlet {
         Self {
             navigator: navigator.clone(),
             navigator_context: Rc::new(navigator.clone()),
-            mounted_observers: Rc::from([]),
+            mounted_observers: None,
             barrier_dismiss_scope: ModalBarrierDismissScope::new({
                 let navigator = navigator.clone();
                 move || {
@@ -850,8 +850,14 @@ impl RouteOutlet {
     /// Merely composing or retaining an unmounted outlet does not attach
     /// them. Existing history is not replayed.
     #[must_use]
-    pub fn with_observers(mut self, observers: impl IntoIterator<Item = NavigatorObserver>) -> Self {
-        self.mounted_observers = observers.into_iter().collect();
+    pub fn with_observers(self, observers: impl IntoIterator<Item = NavigatorObserver>) -> Self {
+        self.with_observer_list(RouteOutletObservers::new(observers))
+    }
+
+    /// Uses an observer list that can be changed while this outlet is mounted.
+    #[must_use]
+    pub fn with_observer_list(mut self, observers: RouteOutletObservers) -> Self {
+        self.mounted_observers = Some(observers);
         self
     }
 
@@ -1176,20 +1182,19 @@ impl RouteOutlet {
             self.navigator_context.clone(),
             root,
         );
-        let root = if self.mounted_observers.is_empty() {
-            root
-        } else {
+        let root = if let Some(observers) = &self.mounted_observers {
             let navigator = self.navigator.clone();
-            let observers = self.mounted_observers.clone();
-            let leases = RefCell::new(Vec::new());
+            let observers = observers.clone();
+            let generation = Cell::new(None);
             root.observe_retained_mount(move |mounted| {
                 if mounted {
-                    *leases.borrow_mut() =
-                        observers.iter().map(|observer| observer.bind_mounted(&navigator)).collect();
-                } else {
-                    leases.borrow_mut().clear();
+                    generation.set(Some(observers.mount(&navigator)));
+                } else if let Some(generation) = generation.take() {
+                    observers.unmount(generation);
                 }
             })
+        } else {
+            root
         };
         (root.with_key(self.root_key.clone()), attempt)
     }

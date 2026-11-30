@@ -33,14 +33,10 @@ Pinned Flutter 3.50.0 `ab2912035e`; unchanged Incular production `c647cb85`.
   maximum error about 2.385e-8. This precision adaptation is
   partial, not evidence of a wrong duration. See
   `flutter350_upstream_animation_run_semantics`.
-- Four exact Navigator observer registrations pass on Flutter.
-  Rust matches push/pop, attachment/removal of the observer token,
-  and replacement (:779, :848, :1295) through direct navigation
-  and adjacent active-route events, not identical named-route
-  UI or callback type. On explicit route removal (:1677), Flutter
-  dispatches a distinct didRemove notification; Incular reports
-  Popped. Stack advancement still works. See
-  `flutter_navigator_observer_upstream_parity`.
+- The earlier controller-only checks for :779, :848 and :1295 are
+  superseded by the [mounted named navigation fixtures](upstream-navigator-declarative-observers.md#mounted-named-navigation).
+  Explicit removal :1677 now emits a distinct didRemove notification
+  and is covered by the [mounted removal fixtures](upstream-navigator-removal.md).
 
 ## Current AnimatedSize clipping
 

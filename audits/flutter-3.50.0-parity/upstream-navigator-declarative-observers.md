@@ -33,3 +33,24 @@ merely composing an unused outlet or mutating a detached old stack
 does not notify. A second fixture verifies late disposal cannot
 detach another navigator's newer lease. Both passed together with
 35 neighboring Navigator regressions.
+
+## Mounted named navigation
+
+The unchanged :779, :848, :902 and :1295 passed. The new native fixtures
+use mounted routes and real pointer taps, rather than substituting
+direct stack calls for Flutter's named UI:
+
+- The first push has no predecessor; pushing and popping A each
+  reports the actual root PageRoute as the predecessor.
+- Adding a second observer on the same mounted outlet does not replay
+  the root. It sees the push and stops receiving events after removal.
+  The original observer reports both actions. The root element and
+  route identity survive the observer edits and the Back operation.
+- Named initial history /, /A and /A/B reports each predecessor, in
+  order, with only /A/B visible at startup.
+- One tap on /A/B reports its pop, the pop of /A, and the replacement
+  of the root by /C. There are precisely three ordered callbacks by
+  the next 16 ms frame, and the settled view contains only /C.
+
+All sixteen mounted named-settings, startup and observer tests and
+the two reusable-observer ownership checks passed.

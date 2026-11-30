@@ -423,9 +423,9 @@ packages/flutter/test/animation/animation_controller_test.dart	184	Forward and r
 packages/flutter/test/animation/animation_controller_test.dart	449	velocity test - linear	paired-match	upstream-animated-size-overflow-controller-and-navigation.md
 packages/flutter/test/animation/animation_controller_test.dart	1087	Simulations run forward	paired-match	upstream-animated-size-overflow-controller-and-navigation.md
 packages/flutter/test/animation/animation_controller_test.dart	1102	Simulations run forward even after a reverse run	paired-match	upstream-animated-size-overflow-controller-and-navigation.md
-packages/flutter/test/widgets/navigator_test.dart	779	Push and pop should trigger the observers	partial-match	upstream-animated-size-overflow-controller-and-navigation.md
-packages/flutter/test/widgets/navigator_test.dart	848	Add and remove an observer should work	partial-match	upstream-animated-size-overflow-controller-and-navigation.md
-packages/flutter/test/widgets/navigator_test.dart	1295	pushReplacement correctly reports didReplace to the observer	partial-match	upstream-animated-size-overflow-controller-and-navigation.md
+packages/flutter/test/widgets/navigator_test.dart	779	Push and pop should trigger the observers	paired-match	upstream-navigator-declarative-observers.md#mounted-named-navigation
+packages/flutter/test/widgets/navigator_test.dart	848	Add and remove an observer should work	paired-match	upstream-navigator-declarative-observers.md#mounted-named-navigation
+packages/flutter/test/widgets/navigator_test.dart	1295	pushReplacement correctly reports didReplace to the observer	paired-match	upstream-navigator-declarative-observers.md#mounted-named-navigation
 packages/flutter/test/widgets/navigator_test.dart	1677	removeRoute	paired-match	upstream-navigator-removal.md
 packages/flutter/test/widgets/ensure_visible_test.dart	72	SingleChildScrollView ensureVisible Axis.vertical	paired-match	upstream-ensure-visible-single-child.md
 packages/flutter/test/widgets/ensure_visible_test.dart	99	SingleChildScrollView ensureVisible Axis.horizontal	paired-match	upstream-ensure-visible-single-child.md
@@ -6550,3 +6550,4 @@ packages/flutter/test/widgets/navigator_test.dart	2931	OverlayEntry of topmost r
 packages/flutter/test/widgets/navigator_test.dart	2960	OverlayEntry of topmost route is set to opaque after Replace	paired-match	upstream-navigator-initial-routes.md#route-entry-opacity
 packages/flutter/test/widgets/navigator_test.dart	4880	pages remove and add trigger observer in the right order	paired-match	upstream-navigator-declarative-observers.md
 packages/flutter/test/widgets/navigator_test.dart	4975	Can reuse NavigatorObserver in rebuilt tree	paired-match	upstream-navigator-declarative-observers.md#mounted-observer-ownership
+packages/flutter/test/widgets/navigator_test.dart	902	initial route trigger observer in the right order	paired-match	upstream-navigator-declarative-observers.md#mounted-named-navigation

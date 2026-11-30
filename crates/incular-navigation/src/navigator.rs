@@ -544,6 +544,14 @@ impl Drop for NavigatorObserverMount {
         self.observer.detach(self.generation);
     }
 }
+impl PartialEq for NavigatorObserver {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.entry, &other.entry)
+    }
+}
+
+impl Eq for NavigatorObserver {}
+
 impl fmt::Debug for NavigatorObserver {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter

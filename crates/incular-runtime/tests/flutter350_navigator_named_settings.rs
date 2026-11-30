@@ -1,13 +1,21 @@
-use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::Arc,
+    time::Duration,
+};
 
 use incular_config::{Constraints, TextDirection};
-use incular_core::{FlutterError, Size, time::Instant};
+use incular_core::{FlutterError, InputEvent, Offset, PointerPhase, Size, time::Instant};
 use incular_navigation::{
-    InitialRouteError, InitialRouteErrorKind, ModalRoute, NavigationEvent, Navigator, Page,
-    PageRouteBuilder, RouteRegistry, RouteSettings,
+    InitialRouteError, InitialRouteErrorKind, ModalRoute, NavigationEvent, Navigator,
+    NavigatorObserver, Page, PageRouteBuilder, Route, RoutePresentation, RouteRegistry,
+    RouteSettings,
 };
-use incular_runtime::{RouteOutlet, Runtime};
-use incular_widgets::{Directionality, SizedBox, Text, Widget, internal::Key};
+use incular_runtime::{RouteOutlet, RouteOutletObservers, Runtime};
+use incular_widgets::{
+    Directionality, GestureDetector, HitTestBehavior, SizedBox, Text, Widget, internal::Key,
+};
 use serde_json::{Value, json};
 
 const VIEW: Size = Size {
@@ -23,13 +31,18 @@ struct Host {
 
 impl Host {
     fn mount(navigator: &Navigator) -> Self {
+        Self::with_observer_list(navigator, None)
+    }
+
+    fn with_observer_list(navigator: &Navigator, observers: Option<RouteOutletObservers>) -> Self {
         let mut runtime =
             Runtime::new(Directionality::new(TextDirection::Ltr, SizedBox::shrink()).into())
                 .unwrap();
-        let outlet = Rc::new(RefCell::new(RouteOutlet::new(
-            navigator,
-            &runtime.spawner().scope(),
-        )));
+        let mut outlet = RouteOutlet::new(navigator, &runtime.spawner().scope());
+        if let Some(observers) = observers {
+            outlet = outlet.with_observer_list(observers);
+        }
+        let outlet = Rc::new(RefCell::new(outlet));
         runtime
             .register_builder(runtime.tree().root().unwrap(), {
                 let outlet = outlet.clone();
@@ -64,6 +77,15 @@ impl Host {
     fn settle(&mut self, millis: u64) {
         for time in [millis, millis, millis + 500, millis + 516] {
             self.frame(time);
+        }
+    }
+
+    fn tap(&mut self) {
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let _ = self.runtime.handle_input(InputEvent::Pointer {
+                phase,
+                position: Offset::new(400., 300.),
+            });
         }
     }
 
@@ -590,4 +612,200 @@ fn opaque_page_configuration_does_not_hide_the_previous_page_during_push() {
     host.frame(349);
     assert!(host.effective_opacity("/A"));
     host.visible("/A");
+}
+
+fn tap_page(name: &'static str, action: impl Fn(&Navigator) + 'static) -> Widget {
+    let action = Rc::new(action);
+    Widget::stateful_builder(Rc::new(Cell::new(0)), move |context| {
+        let navigator = Navigator::of(context);
+        let action = action.clone();
+        GestureDetector::new(SizedBox::expand().child(Text::new(name)))
+            .behavior(HitTestBehavior::Opaque)
+            .on_tap(move || action(&navigator))
+            .into()
+    })
+    .with_key(name)
+}
+
+fn tap_routes() -> Rc<RouteRegistry> {
+    let registry = Rc::new(RouteRegistry::new());
+    registry.set_on_generate_route({
+        let registry = Rc::downgrade(&registry);
+        move |settings| {
+            let name = settings.name_option()?;
+            let child = match name {
+                "/" => tap_page("/", {
+                    let registry = registry.clone();
+                    move |nav| {
+                        registry.upgrade().unwrap().navigate(nav, "/A").unwrap();
+                    }
+                }),
+                "/A" => tap_page("/A", |nav| {
+                    nav.pop().unwrap();
+                }),
+                "/A/B" => tap_page("/A/B", {
+                    let registry = registry.clone();
+                    move |nav| {
+                        let root = nav.routes()[0].id;
+                        assert!(nav.pop_until(|route| route.id == root));
+                        registry
+                            .upgrade()
+                            .unwrap()
+                            .navigate_replacement_with_result::<()>(nav, "/C")
+                            .unwrap();
+                    }
+                }),
+                "/C" => Widget::from(Text::new("/C")).with_key("/C"),
+                _ => return None,
+            };
+            Some(
+                PageRouteBuilder::new(name, child)
+                    .settings(settings.clone())
+                    .build(),
+            )
+        }
+    });
+    registry
+}
+
+fn observer_trace(history: Rc<RefCell<Vec<String>>>) -> NavigatorObserver {
+    NavigatorObserver::new(move |event| {
+        let (kind, route, previous) = match event {
+            NavigationEvent::Pushed { route, previous } => ("push", route, previous),
+            NavigationEvent::Popped { route, previous } => ("pop", route, previous),
+            NavigationEvent::Replaced { route, previous } => ("replace", route, Some(previous)),
+            _ => return,
+        };
+        fn page_name(route: &Route) -> &str {
+            assert!(matches!(route.presentation, RoutePresentation::Page { .. }));
+            route.settings.name()
+        }
+        history.borrow_mut().push(format!(
+            "{kind} {} {}",
+            page_name(&route),
+            previous.as_ref().map_or("-", page_name)
+        ));
+    })
+}
+
+fn attach_trace(
+    navigator: &Navigator,
+    trace: &NavigatorObserver,
+) -> incular_navigation::NavigatorObserverMount {
+    trace.bind_mounted(navigator)
+}
+
+/// navigator_test.dart:779
+#[test]
+fn mounted_named_push_and_pop_report_actual_route_predecessors() {
+    let navigator = Navigator::new();
+    let registry = tap_routes();
+    let history = Rc::new(RefCell::new(Vec::new()));
+    let observer = observer_trace(history.clone());
+    let _attached = attach_trace(&navigator, &observer);
+    registry.initialize_named_routes(&navigator, "/").unwrap();
+
+    let mut host = Host::mount(&navigator);
+    host.visible("/");
+    assert_eq!(history.take(), ["push / -"]);
+    host.tap();
+    host.settle(16);
+    host.visible("/A");
+    assert_eq!(history.take(), ["push /A /"]);
+    host.tap();
+    host.settle(566);
+    host.visible("/");
+    assert_eq!(history.take(), ["pop /A /"]);
+}
+
+/// navigator_test.dart:848
+#[test]
+fn observer_list_edits_take_effect_on_the_same_mounted_navigator() {
+    let navigator = Navigator::new();
+    let registry = tap_routes();
+    registry.initialize_named_routes(&navigator, "/").unwrap();
+    let first_history = Rc::new(RefCell::new(Vec::new()));
+    let second_history = Rc::new(RefCell::new(Vec::new()));
+    let first = observer_trace(first_history.clone());
+    let second = observer_trace(second_history.clone());
+    let observers = RouteOutletObservers::new([first.clone()]);
+    let mut host = Host::with_observer_list(&navigator, Some(observers.clone()));
+    let root_id = navigator.current().unwrap().id;
+    let root_element = host
+        .runtime
+        .tree()
+        .element_with_key(&Key::from("/"))
+        .unwrap();
+    host.visible("/");
+    assert!(first.is_active() && !second.is_active());
+    assert!(second_history.borrow().is_empty());
+
+    observers.set([first.clone(), second.clone()]);
+    host.frame(8);
+    assert_eq!(
+        host.runtime.tree().element_with_key(&Key::from("/")),
+        Some(root_element)
+    );
+    assert!(
+        second_history.borrow().is_empty(),
+        "an added observer does not replay the root"
+    );
+    host.tap();
+    host.settle(16);
+    host.visible("/A");
+    assert_eq!(second_history.take(), ["push /A /"]);
+
+    observers.set([first]);
+    host.frame(550);
+    assert!(!second.is_active());
+    host.tap();
+    host.settle(566);
+    host.visible("/");
+    assert!(second_history.borrow().is_empty());
+    assert_eq!(first_history.take(), ["push /A /", "pop /A /"]);
+    assert_eq!(navigator.current().unwrap().id, root_id);
+    assert_eq!(
+        host.runtime.tree().element_with_key(&Key::from("/")),
+        Some(root_element)
+    );
+}
+
+/// navigator_test.dart:902
+#[test]
+fn startup_notifies_named_route_observers_in_order_with_each_predecessor() {
+    let navigator = Navigator::new();
+    let registry = animated_named_routes(Duration::from_millis(300));
+    let history = Rc::new(RefCell::new(Vec::new()));
+    let observer = observer_trace(history.clone());
+    let _attached = attach_trace(&navigator, &observer);
+    registry
+        .initialize_named_routes(&navigator, "/A/B")
+        .unwrap();
+
+    let host = Host::mount(&navigator);
+    host.visible("/A/B");
+    assert_eq!(history.take(), ["push / -", "push /A /", "push /A/B /A"]);
+}
+
+/// navigator_test.dart:1295
+#[test]
+fn a_tap_pops_two_named_routes_before_replacing_root_with_the_new_route() {
+    let navigator = Navigator::new();
+    let registry = tap_routes();
+    registry
+        .initialize_named_routes(&navigator, "/A/B")
+        .unwrap();
+    let history = Rc::new(RefCell::new(Vec::new()));
+    let observer = observer_trace(history.clone());
+    let _attached = attach_trace(&navigator, &observer);
+    let mut host = Host::mount(&navigator);
+    host.visible("/A/B");
+
+    host.tap();
+    host.frame(16);
+    host.frame(32);
+    assert_eq!(history.take(), ["pop /A/B /A", "pop /A /", "replace /C /"]);
+    host.settle(40);
+    host.visible("/C");
+    assert_eq!(navigator.routes().len(), 1);
 }

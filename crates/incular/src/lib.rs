@@ -236,7 +236,7 @@ pub mod prelude {
         ProfilerMode, RenderFrameMetrics, Restorable, RestorableWindowFactory, RestorationConfig,
         RestorationDiagnostics, RestorationHandle, RestorationHandoffError, RestorationMigration,
         RestorationRelocationError, RestorationStore, RestorationStoreError, RouteFocusOwner,
-        RouteFocusState, RouteOutlet, RouteTaskBinding, Runtime, RuntimeDiagnostics,
+        RouteFocusState, RouteOutlet, RouteOutletObservers, RouteTaskBinding, Runtime, RuntimeDiagnostics,
         RuntimeErrorReport, SchedulerCounters, Signal, Task, TaskFailure, TaskHandle, TaskScope,
         UiDispatcher, UndoHistoryController, UndoHistoryState, WindowCommandEnqueueError,
         WindowDiagnostics, WindowError, WindowFocusSubscription, WindowHandle, WindowOpener,
