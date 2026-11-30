@@ -13,7 +13,9 @@ pub use crate::scheduler_debug::{
     set_scheduler_debug_output, try_assert_all_scheduler_vars_unset,
 };
 
-use incular_core::time::Instant;
+#[cfg(debug_assertions)]
+use incular_core::{DiagnosticLevel, ErrorDiagnostic};
+use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails, time::Instant};
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -43,8 +45,14 @@ pub use warm_up::{WarmUpFrame, flush_frame_microtasks, warm_up_frame_pending};
 
 type FrameCallback = Box<dyn FnOnce(Instant)>;
 
+struct FrameCallbackEntry {
+    callback: FrameCallback,
+    #[cfg(debug_assertions)]
+    origin: &'static std::panic::Location<'static>,
+}
+
 enum Transient {
-    Callback(FrameCallback),
+    Callback(FrameCallbackEntry),
     Ticker(Weak<TickerState>),
 }
 
@@ -112,9 +120,14 @@ impl Default for Scheduler {
 }
 
 impl Scheduler {
-    fn enqueue(&mut self, callback: Transient) -> FrameCallbackId {
+    fn allocate_callback_id(&mut self) -> FrameCallbackId {
         let id = FrameCallbackId(self.next_callback);
         self.next_callback += 1;
+        id
+    }
+
+    fn enqueue(&mut self, callback: Transient) -> FrameCallbackId {
+        let id = self.allocate_callback_id();
         self.frame_callbacks.push_back((id, callback));
         id
     }
@@ -397,6 +410,7 @@ pub struct FrameCallbackId(u64);
 /// Flutter `SchedulerBinding.scheduleFrameCallback`: runs `callback` with the
 /// frame's timestamp at the start of the next frame, before the build, and
 /// asks for that frame.
+#[track_caller]
 pub fn schedule_frame_callback(callback: impl FnOnce(Instant) + 'static) -> FrameCallbackId {
     schedule_frame_callback_with_request(callback, true)
 }
@@ -404,15 +418,118 @@ pub fn schedule_frame_callback(callback: impl FnOnce(Instant) + 'static) -> Fram
 /// Registers a transient callback, optionally requesting a new frame.
 /// With `schedule_new_frame` false it waits for a frame supplied for another
 /// reason. It still runs before build, unlike [`add_post_frame_callback`].
+#[track_caller]
 pub fn schedule_frame_callback_with_request(
     callback: impl FnOnce(Instant) + 'static,
     schedule_new_frame: bool,
 ) -> FrameCallbackId {
+    #[cfg(debug_assertions)]
+    let origin = std::panic::Location::caller();
     SCHEDULER.with(|scheduler| {
         let mut scheduler = scheduler.borrow_mut();
         scheduler.frame_requested |= schedule_new_frame;
-        scheduler.enqueue(Transient::Callback(Box::new(callback)))
+        scheduler.enqueue(Transient::Callback(FrameCallbackEntry {
+            callback: Box::new(callback),
+            #[cfg(debug_assertions)]
+            origin,
+        }))
     })
+}
+
+/// Options for a Flutter-compatible transient callback registration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameCallbackOptions {
+    /// Reuses the initial registration site of the synchronous callback
+    /// that is currently running, rather than recording a new origin.
+    pub rescheduling: bool,
+    pub schedule_new_frame: bool,
+}
+
+impl Default for FrameCallbackOptions {
+    fn default() -> Self {
+        Self {
+            rescheduling: false,
+            schedule_new_frame: true,
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+thread_local! {
+    static FRAME_CALLBACK_ORIGIN: Cell<Option<&'static std::panic::Location<'static>>> =
+        const { Cell::new(None) };
+}
+
+#[cfg(debug_assertions)]
+struct FrameCallbackScope(Option<&'static std::panic::Location<'static>>);
+
+#[cfg(debug_assertions)]
+impl FrameCallbackScope {
+    fn enter(origin: &'static std::panic::Location<'static>) -> Self {
+        Self(FRAME_CALLBACK_ORIGIN.with(|current| current.replace(Some(origin))))
+    }
+}
+
+#[cfg(debug_assertions)]
+impl Drop for FrameCallbackScope {
+    fn drop(&mut self) {
+        FRAME_CALLBACK_ORIGIN.with(|current| current.set(self.0));
+    }
+}
+
+/// Registers a transient frame callback with Flutter's explicit rescheduling
+/// option. In debug builds, requesting rescheduling outside a synchronous
+/// transient callback is an error. As in Flutter, requesting the frame
+/// happens before that diagnostic; the callback itself is not enqueued.
+#[track_caller]
+pub fn try_schedule_frame_callback_with_options(
+    callback: impl FnOnce(Instant) + 'static,
+    options: FrameCallbackOptions,
+) -> Result<FrameCallbackId, FlutterError> {
+    let id = SCHEDULER.with(|scheduler| {
+        let mut scheduler = scheduler.borrow_mut();
+        scheduler.frame_requested |= options.schedule_new_frame;
+        scheduler.allocate_callback_id()
+    });
+    #[cfg(debug_assertions)]
+    let origin = if options.rescheduling {
+        FRAME_CALLBACK_ORIGIN
+            .with(Cell::get)
+            .ok_or_else(rescheduling_error)?
+    } else {
+        std::panic::Location::caller()
+    };
+    SCHEDULER.with(|scheduler| {
+        scheduler.borrow_mut().frame_callbacks.push_back((
+            id,
+            Transient::Callback(FrameCallbackEntry {
+                callback: Box::new(callback),
+                #[cfg(debug_assertions)]
+                origin,
+            }),
+        ));
+    });
+    Ok(id)
+}
+
+#[cfg(debug_assertions)]
+#[cold]
+fn rescheduling_error() -> FlutterError {
+    FlutterError::try_from_parts([
+        ErrorDiagnostic::new(
+            "scheduleFrameCallback called with rescheduling true, but no callback is in scope.",
+            DiagnosticLevel::Summary,
+        ),
+        ErrorDiagnostic::new(
+            "The \"rescheduling\" argument should only be set to true if the callback is being reregistered from within the callback itself, and only then if the callback itself is entirely synchronous.",
+            DiagnosticLevel::Info,
+        ),
+        ErrorDiagnostic::new(
+            "If this is the initial registration of the callback, or if the callback is asynchronous, then do not use the \"rescheduling\" argument.",
+            DiagnosticLevel::Hint,
+        ),
+    ])
+    .expect("one leading summary for a rescheduling error")
 }
 
 /// Number of transient callbacks queued for the next frame, including
@@ -554,17 +671,51 @@ fn begin_frame_with_mode(raw: Instant, warm_up: bool) {
             .pop_front()
     }) {
         match callback {
-            Transient::Callback(callback) => callback(now),
+            Transient::Callback(entry) => invoke_transient_entry(entry, now),
             Transient::Ticker(ticker) => {
                 if let Some(ticker) = ticker.upgrade()
                     && ticker.scheduled.get() == Some(id)
                 {
                     ticker.scheduled.set(None);
                     let reschedule = RescheduleTicker(ticker);
+                    #[cfg(debug_assertions)]
+                    let _scope = reschedule
+                        .0
+                        .registration
+                        .get()
+                        .map(FrameCallbackScope::enter);
                     reschedule.0.tick(now);
                 }
             }
         }
+    }
+}
+
+fn invoke_transient_entry(entry: FrameCallbackEntry, now: Instant) {
+    #[cfg(debug_assertions)]
+    let _scope = FrameCallbackScope::enter(entry.origin);
+    if let Err(payload) =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (entry.callback)(now)))
+    {
+        let message = payload
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("frame callback panicked");
+        let details = FlutterErrorDetails::new(message)
+            .library("scheduler library")
+            .context(ErrorDescription::new("during a scheduler callback"));
+        #[cfg(debug_assertions)]
+        let details = {
+            let origin = entry.origin;
+            details.information_collector(move || {
+                vec![ErrorDiagnostic::new(
+                    format!("This callback was registered at {origin}."),
+                    DiagnosticLevel::Info,
+                )]
+            })
+        };
+        FlutterError::report_error(&details);
     }
 }
 
@@ -655,6 +806,8 @@ pub fn end_frame(raw: Instant) {
 }
 
 struct TickerState {
+    #[cfg(debug_assertions)]
+    registration: Cell<Option<&'static std::panic::Location<'static>>>,
     on_tick: RefCell<Box<dyn FnMut(Instant, Duration)>>,
     active: Cell<bool>,
     scheduled: Cell<Option<FrameCallbackId>>,
@@ -787,6 +940,8 @@ impl Ticker {
     #[must_use]
     pub fn with_frame_time(on_tick: impl FnMut(Instant, Duration) + 'static) -> Self {
         let state = Rc::new(TickerState {
+            #[cfg(debug_assertions)]
+            registration: Cell::new(None),
             on_tick: RefCell::new(Box::new(on_tick)),
             active: Cell::new(false),
             scheduled: Cell::new(None),
@@ -841,10 +996,13 @@ impl Ticker {
 
     /// Starts a new run, or exposes a structured diagnostic without
     /// panicking or replacing the running ticker.
+    #[track_caller]
     pub fn try_start(&self) -> Result<TickerFuture, TickerStartError<'_>> {
         if self.state.active.get() {
             return Err(TickerStartError { ticker: self });
         }
+        #[cfg(debug_assertions)]
+        self.state.registration.set(Some(std::panic::Location::caller()));
         self.state.active.set(true);
         self.state.started.set(SCHEDULER.with(|scheduler| {
             let scheduler = scheduler.borrow();

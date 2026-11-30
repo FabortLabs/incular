@@ -45,7 +45,7 @@ pub use physics::{
     ScrollSpringSimulation, Simulation, SpringDescription, SpringSimulation, SpringType, Tolerance,
 };
 pub use scheduler::{
-    ActiveTimeDilation, FrameCallbackId, InvalidTimeDilation, PerformanceMode,
+    ActiveTimeDilation, FrameCallbackId, FrameCallbackOptions, InvalidTimeDilation, PerformanceMode,
     PerformanceModeRequestHandle, Priority, Ticker, TickerCanceled, TickerFuture, TickerOrCancel, TickerStream,
     TickerStartDiagnostic, TickerStartError,
     add_persistent_frame_callback, add_post_frame_callback, cancel_frame_callback,
@@ -54,7 +54,7 @@ pub use scheduler::{
     debug_requested_performance_mode, request_performance_mode, schedule_forced_frame,
     schedule_frame, schedule_frame_callback, schedule_frame_callback_with_request,
     schedule_frame_microtask, set_time_dilation, time_dilation, try_assert_no_time_dilation,
-    try_set_time_dilation,
+    try_schedule_frame_callback_with_options, try_set_time_dilation,
 };
 pub use style::{AnimationStyle, AnimationStyleProperty};
 pub use tween::{
