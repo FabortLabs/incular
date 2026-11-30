@@ -11,6 +11,50 @@ impl Drop for RemoveFile {
     }
 }
 
+#[tokio::test]
+async fn a_running_agent_publishes_a_reachable_endpoint_and_removes_it_on_drop() {
+    use incular_devtools::{session::SessionConfig, spawn};
+    use std::{sync::Arc, time::Duration};
+
+    let name = format!("flutter350-discovery-{}", generate_token().unwrap());
+    let find = || {
+        list_sessions()
+            .into_iter()
+            .find(|(record, _)| record.app_name == name)
+    };
+    assert!(find().is_none());
+    let agent = spawn(
+        SessionConfig {
+            app_name: name.clone(),
+        },
+        tokio::runtime::Handle::current(),
+        Arc::new(|| {}),
+    )
+    .unwrap();
+    let (record, path) = find().expect("agent published its loopback endpoint");
+    assert_eq!(record.pid, std::process::id());
+    assert_eq!(
+        record.protocol_version,
+        incular_devtools_protocol::PROTOCOL_VERSION
+    );
+    let address = (std::net::Ipv4Addr::LOCALHOST, record.port);
+    let client = tokio::time::timeout(
+        Duration::from_secs(2),
+        tokio::net::TcpStream::connect(address),
+    )
+    .await
+    .expect("agent endpoint connect timed out")
+    .expect("agent endpoint accepts connections");
+    drop(client);
+    agent.stop();
+    tokio::time::timeout(Duration::from_secs(2), agent.stopped())
+        .await
+        .expect("agent stopped");
+    drop(agent);
+    assert!(!path.exists());
+    assert!(find().is_none());
+}
+
 #[test]
 fn discovery_is_private_and_does_not_overwrite_predictable_temporary_files() {
     // Reserve the port throughout the test so this record cannot collide with a

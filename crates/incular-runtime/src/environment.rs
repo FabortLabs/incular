@@ -580,6 +580,16 @@ impl<T> Dependency for SignalInner<T> {
     }
 }
 /// Shared state. A read in a registered builder subscribes that Element.
+/// A writable signal cannot be aliased with a less restrictive value type.
+///
+/// ```compile_fail
+/// use incular_runtime::Signal;
+///
+/// fn shorten<'a>(original: Signal<&'static str>, short: &'a str) {
+///     let alias: Signal<&'a str> = original;
+///     alias.set(short);
+/// }
+/// ```
 #[derive(Clone)]
 pub struct Signal<T> {
     inner: Rc<SignalInner<T>>,

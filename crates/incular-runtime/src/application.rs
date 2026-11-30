@@ -190,6 +190,18 @@ impl Application {
     /// or environment values read by the builder change. Keep the builder
     /// free of external side effects such as network requests, file writes,
     /// or analytics; put those operations in event callbacks or tasks.
+    ///
+    /// The mounted application is confined to the UI thread. Send messages
+    /// or tasks to the UI instead of moving the application to another thread.
+    ///
+    /// ```compile_fail,E0277
+    /// use incular_core::{Color, Size};
+    /// use incular_runtime::Application;
+    /// use incular_widgets::Widget;
+    ///
+    /// let app = Application::new(|_| Widget::box_(Size::new(1.0, 1.0), Color::WHITE)).unwrap();
+    /// std::thread::spawn(move || drop(app)).join().unwrap();
+    /// ```
     pub fn new(
         build: impl FnMut(&mut BuildContext) -> Widget + 'static,
     ) -> Result<Self, TreeError> {

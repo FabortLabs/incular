@@ -148,3 +148,36 @@ cargo test --locked --offline -j1 -p incular-runtime --features devtools,hot-rel
   --test flutter350_debug_visual_controls --test flutter350_typed_undo_history -- --test-threads=1
 cargo test --locked --offline -j1 -p incular-platform --test flutter350_app_exit -- --test-threads=1
 ```
+
+## Binding, typed state, live stack overflow and DevTools discovery
+
+The pinned references passed all six registrations below. The two
+targeted compile-fail doctests and three native discovery tests passed.
+The discovery test isolated its data directory and exercised a live local
+agent, not a hard-coded endpoint response.
+
+| Original registration | Native result and remaining gap |
+| --- | --- |
+| `binding_2_test.dart:13`, debugCheckZone | Moving an actual mounted application into a worker closure is rejected at compile time. Dart's distinct forked async zones and configurable fatal/warning handler aren't Rust thread confinement. Partial. |
+| `binding_test.dart:31`, debugBindingType | No process-global initialized mixin-composed binding type on the native API. Reference only. |
+| `covariant_templates_test.dart:16` | A writable native `Signal<&'static str>` cannot be aliased as a shorter-lifetime signal and written with a short borrow. Rust rejects the alias before any write; it does not reproduce the Dart runtime TypeError. Partial. |
+| `stack_frame_test.dart:48`, live stack overflow | Flutter catches the live VM exception and sees its special elision frame. Incular does not expose a recoverable native stack overflow, and no native process was deliberately overflowed for this comparison. Reference only. |
+| `service_extensions_test.dart:1436`, activeDevToolsServerAddress | A real native agent is absent before spawn, publishes its own reachable loopback endpoint, and removes that entry on drop. This is target-owned discovery, not Flutter's independently settable DevTools server address. Partial. |
+| `service_extensions_test.dart:1460`, connectedVmServiceUri | No Dart VM service URI setting. Incular's agent and endpoint discovery are not a substitute for this callback. Reference only. |
+
+No paired credit was added.
+
+```sh
+r=audits/flutter-3.50.0-parity/run-reference-linux.sh
+bash "$r" upstream foundation/binding_2_test.dart 'BindingBase.debugCheckZone'
+bash "$r" upstream foundation/binding_test.dart 'BindingBase.debugBindingType'
+bash "$r" upstream foundation/covariant_templates_test.dart 'Assignment through a covariant template throws exception'
+bash "$r" upstream foundation/stack_frame_test.dart 'Live handling of Stack Overflows'
+bash audits/flutter-3.50.0-parity/run-service-extension-reference-linux.sh \
+  'Service extensions - activeDevToolsServerAddress' 'Service extensions - connectedVmServiceUri'
+cargo test --locked --offline -j1 -p incular-runtime --features devtools,hot-reload \
+  --doc 'application::Application::new' -- --test-threads=1
+cargo test --locked --offline -j1 -p incular-runtime --features devtools,hot-reload \
+  --doc 'environment::Signal' -- --test-threads=1
+cargo test --locked --offline -j1 -p incular-devtools --test discovery -- --test-threads=1
+```
