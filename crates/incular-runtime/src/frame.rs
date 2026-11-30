@@ -31,6 +31,7 @@ use incular_core::{
     PointerSampleMetadata, Rect, Size,
 };
 use incular_platform::{
+    AppLifecycleBinding, AppLifecycleError, AppLifecycleState, AppLifecycleStateChange,
     BackGestureEvent, Clipboard, ClipboardCapabilities, ClipboardError, ClipboardWriteReport,
     DataTransfer, ExternalDragEvent, ExternalDragResponse, HoverDeviceChange, HoverDeviceEvent,
     KeyboardInputSource, MemoryClipboard, PlatformEvent, PlatformLifecycle, PlatformViewCommand,
@@ -475,6 +476,7 @@ pub struct Runtime {
     semantic_owners_retired: u64,
     pub(crate) environment: Rc<RefCell<RuntimeEnvironment>>,
     lifecycle: ApplicationLifecycle,
+    flutter_lifecycle: AppLifecycleBinding,
     frame_availability: incular_animation::scheduler::FrameAvailability,
     pub(crate) lifecycle_observers: Vec<Rc<dyn Fn(LifecycleTransition)>>,
     pub(crate) error_observers: Vec<Rc<dyn Fn(RuntimeErrorReport)>>,
@@ -574,6 +576,13 @@ fn kind_supports_hover(kind: PointerDeviceKind) -> bool {
             | PointerDeviceKind::Trackpad
             | PointerDeviceKind::Stylus
             | PointerDeviceKind::InvertedStylus
+    )
+}
+
+fn flutter_lifecycle_allows_frames(state: Option<AppLifecycleState>) -> bool {
+    matches!(
+        state,
+        None | Some(AppLifecycleState::Resumed | AppLifecycleState::Inactive)
     )
 }
 
@@ -804,6 +813,7 @@ impl Runtime {
             file_image_worker,
             environment: Rc::new(RefCell::new(RuntimeEnvironment::default())),
             lifecycle,
+            flutter_lifecycle: AppLifecycleBinding::default(),
             frame_availability,
             lifecycle_observers: Vec::new(),
             error_observers: Vec::new(),
@@ -1470,7 +1480,7 @@ impl Runtime {
         };
         self.lifecycle = lifecycle;
         self.frame_availability
-            .set_enabled(lifecycle.allows_frames());
+            .set_enabled(lifecycle.allows_frames() && self.flutter_lifecycle_allows_frames());
         self.update_focus_for_lifecycle(lifecycle);
         if lifecycle == ApplicationLifecycle::Active {
             self.invalidate_semantic_clipboard();
@@ -1487,6 +1497,62 @@ impl Runtime {
         }
         true
     }
+    /// Delivers a StringCodec message from the embedder's `flutter/lifecycle`
+    /// channel. Flutter detachment is reversible; it does not stop the native
+    /// runtime or replace the platform's separate window focus events.
+    pub fn handle_flutter_lifecycle_message(&mut self, payload: &[u8]) -> Result<(), AppLifecycleError> {
+        use incular_animation::scheduler::schedule_frame;
+
+        let native_enabled = self.lifecycle.allows_frames();
+        let availability = &mut self.frame_availability;
+        self.flutter_lifecycle
+            .handle_platform_message_with(payload, |state| {
+                let was_enabled = availability.is_enabled();
+                let enabled = native_enabled && flutter_lifecycle_allows_frames(Some(state));
+                availability.set_enabled(enabled);
+                if enabled && !was_enabled {
+                    schedule_frame();
+                }
+            })
+    }
+
+    /// The last known state of the Flutter lifecycle channel, if any.
+    #[must_use]
+    pub const fn flutter_lifecycle_state(&self) -> Option<AppLifecycleState> {
+        self.flutter_lifecycle.state()
+    }
+
+    /// Registers a Flutter lifecycle observer, returning its removal ID.
+    pub fn observe_flutter_lifecycle(
+        &mut self,
+        observer: impl FnMut(AppLifecycleStateChange) + 'static,
+    ) -> u64 {
+        self.flutter_lifecycle.add_observer(observer)
+    }
+
+    /// Removes a Flutter lifecycle observer by its registration ID.
+    pub fn remove_flutter_lifecycle_observer(&mut self, registration: u64) -> bool {
+        self.flutter_lifecycle.remove_observer(registration)
+    }
+
+    /// Restores the initial Flutter lifecycle state for a new test fixture,
+    /// without notifying observers, scheduling a frame, or changing native state.
+    pub fn reset_flutter_lifecycle_state(&mut self) {
+        self.flutter_lifecycle.reset_state();
+        self.frame_availability
+            .set_enabled(self.lifecycle.allows_frames());
+    }
+
+    /// Whether this runtime's native and Flutter policies admit ordinary frames.
+    #[must_use]
+    pub fn frames_enabled(&self) -> bool {
+        self.frame_availability.is_enabled()
+    }
+
+    fn flutter_lifecycle_allows_frames(&self) -> bool {
+        flutter_lifecycle_allows_frames(self.flutter_lifecycle.state())
+    }
+
     fn handle_platform_lifecycle(&mut self, lifecycle: PlatformLifecycle) {
         use ApplicationLifecycle::{Active, Inactive, Starting, Suspended};
 
@@ -2473,6 +2539,10 @@ impl Runtime {
         if incular_animation::scheduler::warm_up_frame_pending() {
             return false;
         }
+        if !self.flutter_lifecycle_allows_frames() {
+            return self.first_frame.has_warm_up_request()
+                || incular_animation::scheduler::has_forced_frame_request();
+        }
         self.frame_requested
             || self.first_frame.has_warm_up_request()
             || self.semantics_enabled() != self.tree.semantics_enabled()
@@ -2506,6 +2576,9 @@ impl Runtime {
     /// redraws while waiting. Hosts can sleep until this instant.
     #[must_use]
     pub fn next_frame_deadline(&self) -> Option<Instant> {
+        if !self.flutter_lifecycle_allows_frames() {
+            return None;
+        }
         self.text_histories
             .values()
             .filter_map(UndoHistoryController::next_deadline)

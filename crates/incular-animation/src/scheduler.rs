@@ -320,6 +320,10 @@ impl Default for FrameAvailability {
 }
 
 impl FrameAvailability {
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
     pub fn set_enabled(&mut self, enabled: bool) {
         if self.enabled == enabled {
             return;
@@ -463,6 +467,12 @@ pub fn schedule_frame() {
 /// able to supply a frame. Prefer [`schedule_frame`] for normal animation.
 pub fn schedule_forced_frame() {
     SCHEDULER.with(|scheduler| scheduler.borrow_mut().forced_frame_requested = true);
+}
+
+/// Whether a forced frame is pending, independently of ordinary availability.
+#[doc(hidden)]
+pub fn has_forced_frame_request() -> bool {
+    SCHEDULER.with(|scheduler| scheduler.borrow().forced_frame_requested)
 }
 
 /// Flutter `SchedulerBinding.currentFrameTimeStamp`: the timestamp of the

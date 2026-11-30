@@ -3,6 +3,8 @@
 
 use std::{cell::OnceCell, collections::BTreeMap, fmt, str::FromStr};
 
+use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails};
+
 use crate::flutter_app_exit::{
     AppExitObserverFailure, AppExitObservers, AppExitResponse, FlutterAppExit,
 };
@@ -191,15 +193,40 @@ impl AppLifecycleBinding {
 
     /// Applies the StringCodec payload of a native lifecycle notification.
     pub fn handle_platform_message(&mut self, payload: &[u8]) -> Result<(), AppLifecycleError> {
+        self.handle_platform_message_with(payload, |_| {})
+    }
+
+    /// Lets a retained scheduler apply each state before observers are called.
+    #[doc(hidden)]
+    pub fn handle_platform_message_with(
+        &mut self,
+        payload: &[u8],
+        before_observers: impl FnMut(AppLifecycleState),
+    ) -> Result<(), AppLifecycleError> {
         let state = crate::message_codecs::StringCodec::decode_message(Some(payload))?;
-        self.transition_to(state.unwrap_or_default().parse()?);
+        self.transition_to_with(state.unwrap_or_default().parse()?, before_observers);
         Ok(())
+    }
+
+    /// Clears the last state without delivering a lifecycle notification.
+    pub fn reset_state(&mut self) {
+        self.state = None;
     }
 
     /// Supplies the same ordered intermediate edges when the host omits them.
     pub fn transition_to(&mut self, state: AppLifecycleState) {
-        let Some(previous) = self.state else {
-            self.publish(state);
+        self.transition_to_with(state, |_| {});
+    }
+
+    fn transition_to_with(
+        &mut self,
+        state: AppLifecycleState,
+        mut before_observers: impl FnMut(AppLifecycleState),
+    ) {
+        let previous = self.state;
+        let mut publish = |current| self.publish(current, &mut before_observers);
+        let Some(previous) = previous else {
+            publish(state);
             return;
         };
         if previous == state {
@@ -209,25 +236,45 @@ impl AppLifecycleBinding {
         let to = state as usize;
         if state == AppLifecycleState::Detached {
             for &step in &AppLifecycleState::VALUES[from + 1..] {
-                self.publish(step);
+                publish(step);
             }
-            self.publish(state);
+            publish(state);
         } else if from > to {
             for &step in AppLifecycleState::VALUES[to..from].iter().rev() {
-                self.publish(step);
+                publish(step);
             }
         } else {
             for &step in &AppLifecycleState::VALUES[from + 1..=to] {
-                self.publish(step);
+                publish(step);
             }
         }
     }
 
-    fn publish(&mut self, current: AppLifecycleState) {
+    fn publish(
+        &mut self,
+        current: AppLifecycleState,
+        before_observers: &mut impl FnMut(AppLifecycleState),
+    ) {
         let previous = self.state.replace(current);
+        before_observers(current);
         let event = AppLifecycleStateChange { previous, current };
         for observer in self.observers.values_mut() {
-            observer(event);
+            if let Err(payload) =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| observer(event)))
+            {
+                let message = payload
+                    .downcast_ref::<&str>()
+                    .copied()
+                    .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                    .unwrap_or("application lifecycle observer panicked");
+                FlutterError::report_error(
+                    &FlutterErrorDetails::new(message)
+                        .library("widgets library")
+                        .context(ErrorDescription::new(
+                            "while dispatching notifications for WidgetsBindingObserver.didChangeAppLifecycleState",
+                        )),
+                );
+            }
         }
     }
 }
