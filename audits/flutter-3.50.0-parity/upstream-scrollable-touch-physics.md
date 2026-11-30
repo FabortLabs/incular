@@ -60,3 +60,17 @@ Position listeners see both the held drag and the wheel report the
 non-idle direction for forward and reverse scrolls (:577). An actual
 1000 px/s fling canceled after 200 ms stays at 344.0642 px within
 0.0001, including after another 4.8 s (:1462).
+
+## Pointer device policies
+
+The four original cases passed in all ten variants. The native
+viewport handles an unknown device by default, ignores a mouse
+unless allowed, and gives an allowed mouse the same 200 px move
+and exact return to zero on Android, iOS, and macOS (:1191, :1230,
+and :1310).
+
+Changing inherited drag devices from mouse to stylus on an already
+scrolled lazy list keeps the same attachment and its 100 px offset.
+A subsequent mouse drag leaves it at 100, and a stylus drag advances
+to 200 (:1261). The test dispatches each physical device kind rather
+than asserting only that the configuration contains the right enum.

@@ -7368,3 +7368,7 @@ packages/flutter/test/widgets/scrollable_test.dart	754	Hold does not disable use
 packages/flutter/test/widgets/scrollable_test.dart	775	Drag disables user interaction when recognized	paired-match	upstream-scrollable-touch-physics.md#pointer-eligibility-and-inertia-cancel
 packages/flutter/test/widgets/scrollable_test.dart	799	Ballistic disables user interaction until it stops	paired-match	upstream-scrollable-touch-physics.md#pointer-eligibility-and-inertia-cancel
 packages/flutter/test/widgets/scrollable_test.dart	1462	Scroll inertia cancel event	paired-match	upstream-scrollable-touch-physics.md#pointer-eligibility-and-inertia-cancel
+packages/flutter/test/widgets/scrollable_test.dart	1191	Accepts drag with unknown device kind by default	paired-match	upstream-scrollable-touch-physics.md#pointer-device-policies
+packages/flutter/test/widgets/scrollable_test.dart	1230	Does not scroll with mouse pointer drag when behavior is configured to ignore them	paired-match	upstream-scrollable-touch-physics.md#pointer-device-policies
+packages/flutter/test/widgets/scrollable_test.dart	1261	Support updating 'ScrollBehavior.dragDevices' at runtime	paired-match	upstream-scrollable-touch-physics.md#pointer-device-policies
+packages/flutter/test/widgets/scrollable_test.dart	1310	Does scroll with mouse pointer drag when behavior is not configured to ignore them	paired-match	upstream-scrollable-touch-physics.md#pointer-device-policies

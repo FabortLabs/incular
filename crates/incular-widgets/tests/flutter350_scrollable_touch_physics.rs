@@ -51,6 +51,10 @@ impl ScrollRig {
     }
 
     fn touch(&mut self, phase: PointerPhase, y: f32, stamp: u64) {
+        self.pointer_event(PointerDeviceKind::Touch, phase, y, stamp);
+    }
+
+    fn pointer_event(&mut self, kind: PointerDeviceKind, phase: PointerPhase, y: f32, stamp: u64) {
         self.time_ms = stamp;
         if phase == PointerPhase::Down {
             self.pointer += 1;
@@ -58,7 +62,7 @@ impl ScrollRig {
         self.tree.dispatch_pointer_gesture_in_window(
             0,
             1,
-            PointerDeviceKind::Touch,
+            kind,
             PointerEvent {
                 pointer: self.pointer,
                 phase,
@@ -429,4 +433,107 @@ fn a_touch_drag_releases_child_hits_after_leaving_the_scroll_range() {
         "a drag that already released the hit gate must not reactivate it"
     );
     rig.touch(PointerPhase::Cancel, 10., 300);
+}
+
+fn scoped_custom_view(
+    controller: &ScrollController,
+    behavior: ScrollBehavior,
+) -> incular_widgets::Widget {
+    let child = Box::new(SliverToBoxAdapter::new(SizedBox::new().height(2000.))) as Box<dyn Sliver>;
+    let scroll = CustomScrollView::new([child]).controller(controller.clone());
+    Directionality::new(
+        TextDirection::Ltr,
+        ScrollConfiguration::new(scroll).behavior(behavior),
+    )
+    .into()
+}
+
+#[test]
+fn unknown_and_opted_in_mouse_drags_work_across_apple_and_android() {
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Ios,
+        TargetPlatform::MacOs,
+    ] {
+        for (kind, configure_mouse, expected) in [
+            (PointerDeviceKind::Unknown, false, 200.),
+            (PointerDeviceKind::Mouse, false, 0.),
+            (PointerDeviceKind::Mouse, true, 200.),
+        ] {
+            let mut rig = ScrollRig::new(platform);
+            if configure_mouse {
+                let root = rig.tree.root().unwrap();
+                let behavior = ScrollBehavior::new()
+                    .platform(platform)
+                    .scrollbars(false)
+                    .drag_devices([PointerDeviceKind::Mouse]);
+                rig.tree
+                    .update(root, scoped_custom_view(&rig.controller, behavior))
+                    .unwrap();
+                rig.pump(0);
+            }
+            assert_eq!(rig.controller.offset(), 0.);
+            rig.pointer_event(kind, PointerPhase::Down, 300., 0);
+            rig.pointer_event(kind, PointerPhase::Move, 100., 100);
+            rig.pump(0);
+            assert_eq!(
+                rig.controller.offset(),
+                expected,
+                "{platform:?}, {kind:?}, mouse configured={configure_mouse}"
+            );
+            rig.pointer_event(kind, PointerPhase::Move, 300., 200);
+            rig.pump(0);
+            assert_eq!(rig.controller.offset(), 0.);
+            rig.pointer_event(kind, PointerPhase::Cancel, 300., 300);
+        }
+    }
+}
+
+#[test]
+fn replacing_inherited_device_policy_switches_from_mouse_to_stylus_without_resetting_scroll() {
+    use incular_widgets::{ListView, Text, Widget};
+    let mut rig = ScrollRig::new(TargetPlatform::Android);
+    let root = rig.tree.root().unwrap();
+    let list = Widget::from(
+        ListView::builder(1000, |index| Text::new(format!("Item {index}")))
+            .controller(rig.controller.clone()),
+    );
+    let frame = |kind| {
+        let behavior = ScrollBehavior::new()
+            .platform(TargetPlatform::Android)
+            .scrollbars(false)
+            .drag_devices([kind]);
+        Directionality::new(
+            TextDirection::Ltr,
+            ScrollConfiguration::new(list.clone()).behavior(behavior),
+        )
+        .into()
+    };
+    rig.tree
+        .update(root, frame(PointerDeviceKind::Mouse))
+        .unwrap();
+    rig.pump(0);
+    let lease = rig.controller.attachment_id().unwrap();
+    for (index, (kind, expected)) in [
+        (PointerDeviceKind::Mouse, 100.),
+        (PointerDeviceKind::Mouse, 100.),
+        (PointerDeviceKind::Stylus, 200.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if index == 1 {
+            rig.tree
+                .update(root, frame(PointerDeviceKind::Stylus))
+                .unwrap();
+            rig.pump(0);
+            assert_eq!(rig.controller.attachment_id(), Some(lease));
+        }
+        let now = 1000 * index as u64;
+        rig.pointer_event(kind, PointerPhase::Down, 300., now);
+        rig.pointer_event(kind, PointerPhase::Move, 200., now + 100);
+        rig.pointer_event(kind, PointerPhase::Up, 200., now + 800);
+        assert!(!rig.pump(0));
+        assert_eq!(rig.controller.offset(), expected, "{kind:?} at #{index}");
+    }
 }
