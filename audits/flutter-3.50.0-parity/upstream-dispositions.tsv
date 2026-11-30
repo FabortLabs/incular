@@ -6315,3 +6315,10 @@ packages/flutter/test/widgets/fade_in_image_test.dart	1018	shows a cached image 
 packages/flutter/test/widgets/fade_in_image_test.dart	1039	handles a zero fadeInDuration	paired-match	upstream-fade-in-image-transitions.md
 packages/flutter/test/widgets/fade_in_image_test.dart	1066	asserts when fadeOutDuration is set	paired-match	upstream-fade-in-image-transitions.md
 packages/flutter/test/widgets/fade_in_image_test.dart	1078	asserts when fadeOutCurve is set	paired-match	upstream-fade-in-image-transitions.md
+packages/flutter/test/widgets/fade_in_image_test.dart	426	Image color and colorBlend parameters	paired-match	upstream-fade-in-image-transitions.md#semantics-and-paint-options
+packages/flutter/test/widgets/fade_in_image_test.dart	592	only one Semantics node appears within FadeInImage	paired-match	upstream-fade-in-image-transitions.md#semantics-and-paint-options
+packages/flutter/test/widgets/fade_in_image_test.dart	605	is excluded if excludeFromSemantics is true	paired-match	upstream-fade-in-image-transitions.md#semantics-and-paint-options
+packages/flutter/test/widgets/fade_in_image_test.dart	623	defaults to image label if placeholder label is unspecified	paired-match	upstream-fade-in-image-transitions.md#semantics-and-paint-options
+packages/flutter/test/widgets/fade_in_image_test.dart	654	is empty without any specified semantics labels	paired-match	upstream-fade-in-image-transitions.md#semantics-and-paint-options
+packages/flutter/test/widgets/fade_in_image_test.dart	682	should be the image's BoxFit when not set	paired-match	upstream-fade-in-image-transitions.md#semantics-and-paint-options
+packages/flutter/test/widgets/fade_in_image_test.dart	697	should be the given value when set	paired-match	upstream-fade-in-image-transitions.md#semantics-and-paint-options

@@ -577,3 +577,161 @@ fn disposing_a_mounted_fade_during_the_transition_removes_its_images() {
     assert_eq!(h.scan(), (0, vec![]));
     assert!(h.painted_images().is_empty());
 }
+
+#[test]
+fn fade_in_image_exposes_one_persistent_semantic_image_with_the_target_label() {
+    use incular_semantics::SemanticRole;
+    for label in [None, Some("Test image semantic label")] {
+        let (placeholder, placeholder_ready) = deferred(81);
+        let (target, target_ready) = deferred(82);
+        let mut fade = FadeInImage::from_providers(placeholder, target)
+            .fade_out_duration(Duration::from_millis(50))
+            .fade_in_duration(Duration::from_millis(50));
+        if let Some(label) = label {
+            fade = fade.image_semantic_label(label);
+        }
+        let mut h = Harness::new(fade.into());
+        h.tree.set_semantics_enabled(true);
+        let check = |h: &mut Harness| {
+            h.tree
+                .layout(Constraints::tight(Size::new(800., 600.)))
+                .unwrap();
+            h.tree.update_semantics();
+            let mut images = h
+                .tree
+                .semantics()
+                .iter()
+                .filter(|(_, node)| node.role == SemanticRole::Image);
+            let (id, node) = images.next().expect("one semantic image for the fade");
+            assert_eq!(
+                node.label.as_deref().unwrap_or_default(),
+                label.unwrap_or_default()
+            );
+            assert!(node.children.is_empty());
+            assert!(images.next().is_none());
+            id
+        };
+        let id = check(&mut h);
+        placeholder_ready.complete(opaque_image(10));
+        h.frame(1);
+        assert_eq!(check(&mut h), id);
+        target_ready.complete(opaque_image(60));
+        h.frame(2);
+        h.frame(2);
+        h.frame(53);
+        assert_eq!(check(&mut h), id);
+        h.frame(103);
+        assert_eq!(check(&mut h), id);
+    }
+}
+
+#[test]
+fn excluding_fade_in_image_keeps_images_out_of_the_semantics_tree() {
+    use incular_semantics::SemanticRole;
+    let (target, _) = deferred(83);
+    let mut h = Harness::new(
+        FadeInImage::from_providers(ready(84, 180), target)
+            .image_semantic_label("not exposed")
+            .exclude_from_semantics(true)
+            .into(),
+    );
+    h.tree.set_semantics_enabled(true);
+    h.tree.update_semantics();
+    assert!(!h.tree.semantics().iter().any(|(_, node)| {
+        node.role == SemanticRole::Image || node.label.as_deref() == Some("not exposed")
+    }));
+    assert_eq!(h.painted_images().len(), 1);
+}
+
+#[test]
+fn placeholder_fit_inherits_from_the_target_or_uses_its_own_override() {
+    use incular_core::{Offset, Rect};
+    use incular_widgets::BoxFit;
+    let rectangle = |x, width| Rect::from_origin_size(Offset::new(x, 0.), Size::new(width, 2.));
+    let painted_source = |h: &mut Harness| {
+        h.tree
+            .paint()
+            .commands()
+            .iter()
+            .find_map(|c| match c {
+                PaintCommand::Image {
+                    source,
+                    destination,
+                    ..
+                } => Some((*source, destination.size)),
+                _ => None,
+            })
+            .expect("painted source")
+    };
+    for override_fit in [false, true] {
+        let (placeholder, placeholder_ready) = deferred(85);
+        let (target, target_ready) = deferred(86);
+        let mut image = FadeInImage::from_providers(placeholder, target)
+            .width(40.)
+            .height(40.)
+            .fit(BoxFit::Cover)
+            .fade_out_duration(Duration::ZERO)
+            .fade_in_duration(Duration::ZERO);
+        if override_fit {
+            image = image.placeholder_fit(BoxFit::Fill);
+        }
+        let mut h = Harness::new(image.into());
+        placeholder_ready
+            .complete(ImageHandle::from_rgba8(4, 2, [200, 0, 0, 255].repeat(8)).unwrap());
+        h.frame(1);
+        let expected = if override_fit {
+            rectangle(0., 4.)
+        } else {
+            rectangle(1., 2.)
+        };
+        assert_eq!(painted_source(&mut h), (expected, Size::new(40., 40.)));
+        target_ready.complete(ImageHandle::from_rgba8(4, 2, [0, 200, 0, 255].repeat(8)).unwrap());
+        h.frame(2);
+        assert_eq!(
+            painted_source(&mut h),
+            (rectangle(1., 2.), Size::new(40., 40.))
+        );
+    }
+}
+
+#[test]
+fn provider_fades_apply_independent_tints_and_blend_modes_to_the_two_images() {
+    use incular_core::Color;
+    use incular_rendering::{BlendMode, ColorFilter};
+    let (placeholder, placeholder_ready) = deferred(87);
+    let (target, target_ready) = deferred(88);
+    let mut h = Harness::new(
+        FadeInImage::from_providers(placeholder, target)
+            .placeholder_color(Color::rgba(0, 0, 255, 255))
+            .placeholder_color_blend_mode(BlendMode::Modulate)
+            .image_color(Color::rgba(0, 255, 0, 255))
+            .image_color_blend_mode(BlendMode::Clear)
+            .fade_out_duration(Duration::ZERO)
+            .fade_in_duration(Duration::ZERO)
+            .into(),
+    );
+    let find_filter = |h: &mut Harness| {
+        h.tree.paint().commands().iter().find_map(|c| match c {
+            PaintCommand::PushColorFilter { filter, .. } => Some(*filter),
+            _ => None,
+        })
+    };
+    placeholder_ready.complete(opaque_image(30));
+    h.frame(1);
+    assert_eq!(
+        find_filter(&mut h),
+        Some(ColorFilter::blend(
+            Color::rgba(0, 0, 255, 255),
+            BlendMode::Modulate
+        ))
+    );
+    target_ready.complete(opaque_image(60));
+    h.frame(2);
+    assert_eq!(
+        find_filter(&mut h),
+        Some(ColorFilter::blend(
+            Color::rgba(0, 255, 0, 255),
+            BlendMode::Clear
+        ))
+    );
+}

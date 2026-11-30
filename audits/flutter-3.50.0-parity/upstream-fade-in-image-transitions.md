@@ -47,3 +47,18 @@ and opaque red at the exact final-time frame.
 
 Twenty-one unchanged upstream registrations matched. Seventeen focused
 native widget tests, the existing tint control, and the wgpu readback passed.
+
+## Semantics and paint options
+
+The mounted accessibility tree exposes exactly one image and retains
+its identity from loading through completion. The target's accessible
+label also describes the placeholder; if no label is supplied it
+stays empty. A supplied label gives the fade its own semantics boundary.
+Exclusion omits the image from accessibility without removing paint.
+
+The placeholder inherits the target's cover fit unless explicitly
+overridden. Actual display-list source rectangles distinguish a
+centered cover crop from stretching the whole source with fill. The
+target keeps its own cover fit, color, and blend even when the
+placeholder has different values. Seven additional pinned registrations
+and all 21 focused native widget tests passed.

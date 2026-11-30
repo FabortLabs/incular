@@ -197,14 +197,14 @@ impl FadeInImage {
         self
     }
 
-    /// Flutter `imageFilterQuality`; `None` keeps the default sampling.
+    /// Flutter `filterQuality`. Defaults to medium.
     #[must_use]
     pub fn image_filter_quality(mut self, quality: FilterQuality) -> Self {
         self.image_look.filter_quality = Some(quality);
         self
     }
 
-    /// Flutter `placeholderFilterQuality`; `None` keeps the default sampling.
+    /// Flutter `placeholderFilterQuality`; defaults to the target's quality.
     #[must_use]
     pub fn placeholder_filter_quality(mut self, quality: FilterQuality) -> Self {
         self.placeholder_look.filter_quality = Some(quality);
@@ -547,7 +547,9 @@ impl From<FadeInImage> for Widget {
         if config.exclude_from_semantics {
             return result;
         }
-        let mut semantics = Semantics::new(result).image(true);
+        let mut semantics = Semantics::new(result)
+            .image(true)
+            .container(config.image_semantic_label.is_some());
         if let Some(label) = &config.image_semantic_label {
             semantics = semantics.label(label.clone());
         }
