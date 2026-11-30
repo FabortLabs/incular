@@ -145,6 +145,7 @@ impl Sliver for SliverToBoxAdapter {
 pub struct SliverList {
     item_count: usize,
     builder: Rc<dyn Fn(usize) -> Widget>,
+    explicit_children: bool,
 }
 
 impl SliverList {
@@ -156,6 +157,7 @@ impl SliverList {
         Self {
             item_count,
             builder: Rc::new(move |i| builder(i).into()),
+            explicit_children: false,
         }
     }
 }
@@ -164,8 +166,12 @@ impl SliverList {
     /// Flutter's `SliverList(delegate:)`.
     #[must_use]
     pub fn delegate(delegate: impl SliverChildDelegate + 'static) -> Self {
+        let explicit_children = delegate.has_explicit_children();
         let (count, builder) = delegate_builder(Rc::new(delegate));
-        Self::builder(count, builder)
+        Self {
+            explicit_children,
+            ..Self::builder(count, builder)
+        }
     }
 }
 
@@ -193,6 +199,7 @@ impl Sliver for SliverList {
             self.builder.clone(),
         );
         sliver.sample_scroll_extent = true;
+        sliver.seed_uniform_placement = self.explicit_children;
         Box::new(sliver)
     }
 }

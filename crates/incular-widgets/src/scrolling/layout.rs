@@ -757,6 +757,9 @@ pub(super) struct VariableExtentRenderSliver {
     /// from this layout's child sample. Explicit Incular ListView extent indexes
     /// retain their own estimates and reconciliation behavior.
     pub(super) sample_scroll_extent: bool,
+    /// The measured leading sample can also seed coordinates for deep seeks
+    /// when all currently measured rows share one extent.
+    pub(super) seed_uniform_placement: bool,
     group_placement_estimate: bool,
     last_sampled_extent: Option<f64>,
     /// A fully seeded ListView can preserve the physical origin of its
@@ -801,6 +804,7 @@ impl VariableExtentRenderSliver {
             transferred: Rc::new(RefCell::new(HashSet::new())),
             tight_main_extent: false,
             sample_scroll_extent: false,
+            seed_uniform_placement: false,
             group_placement_estimate: false,
             last_sampled_extent: None,
             known_static_bias: None,
@@ -905,6 +909,7 @@ impl VariableExtentRenderSliver {
 impl RenderSliver for VariableExtentRenderSliver {
     fn use_group_placement_estimate(&mut self) {
         self.group_placement_estimate = true;
+        self.seed_uniform_placement = true;
     }
 
     fn scroll_layout_dependency(&self) -> SliverScrollDependency {
@@ -1007,7 +1012,7 @@ impl RenderSliver for VariableExtentRenderSliver {
             // for an offscreen list, so later siblings see its real extent.
             range = 0..1;
         }
-        if self.group_placement_estimate
+        if self.seed_uniform_placement
             && self.sample_scroll_extent
             && constraints.scroll_offset <= f32::EPSILON
             && self.known_static_bias.is_none()
@@ -4517,8 +4522,8 @@ fn adopt_variable_extent_measurements(
     let fresh_len = fresh.index.len();
     if preserve_anchor && fresh.sample_scroll_extent && retained.sample_scroll_extent {
         fresh.last_sampled_extent = retained.last_sampled_extent;
-        if fresh.group_placement_estimate && retained.group_placement_estimate {
-            // Reported and physical group extents share this provisional
+        if fresh.seed_uniform_placement && retained.seed_uniform_placement {
+            // Reported and physical child extents share this provisional
             // scale. Dropping it between a descriptor update and a jump
             // can clamp the jump to an artificial end before remeasurement.
             fresh

@@ -18,6 +18,12 @@ pub trait SliverChildDelegate {
     /// Flutter's `estimatedChildCount`: the number of children, which lazy
     /// slivers lay out exactly.
     fn estimated_child_count(&self) -> usize;
+
+    /// Whether children come from an already supplied ordered list.
+    #[doc(hidden)]
+    fn has_explicit_children(&self) -> bool {
+        false
+    }
 }
 
 /// The wrapping flags shared by Flutter's builder and list delegates.
@@ -188,6 +194,10 @@ impl SliverChildDelegate for SliverChildListDelegate {
 
     fn estimated_child_count(&self) -> usize {
         self.children.len()
+    }
+
+    fn has_explicit_children(&self) -> bool {
+        true
     }
 }
 
