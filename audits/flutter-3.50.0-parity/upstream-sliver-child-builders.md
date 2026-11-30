@@ -15,3 +15,15 @@ passed. The native evidence is in
   and the separated registration route actual taps to the first and
   second handler independently. The separator creates no cross-target
   gesture.
+
+## Static, fixed, and separated constructors
+
+The five additional pinned registrations passed.
+
+- :1234: the two-item sliver has one separator; the two item
+  nodes have indices 0 and 1, while the separator is unindexed.
+- :1254, :1292 and :1327: the static natural list, fixed builder,
+  and static fixed list route real taps to the intended rows.
+  Both fixed forms also place each row on its 100 px boundary.
+- :1366: the custom-grid builder's two actual tile centers route
+  independently, using the same native geometry test as :1034.

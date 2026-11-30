@@ -188,3 +188,85 @@ fn plain_and_separated_builders_route_each_label_to_its_own_tap_handler() {
         assert_eq!(trace.borrow().as_slice(), &[0, 1]);
     }
 }
+
+#[test]
+fn a_two_item_separated_sliver_has_exactly_one_non_indexed_separator() {
+    let children = SliverList::separated(2, |_| Text::new("item"), |_| Text::new("separator"));
+    let mut tree = WidgetTree::new();
+    tree.mount(scene(children)).unwrap();
+    frame(&mut tree, Instant::now());
+    tree.update_semantics();
+    let mut items = tree
+        .semantics()
+        .iter()
+        .filter_map(|(_, node)| {
+            if node.label.as_deref() == Some("item") {
+                Some(node.state.item_index.unwrap())
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>();
+    items.sort_unstable();
+    assert_eq!(items, [0, 1]);
+    let separators = tree
+        .semantics()
+        .iter()
+        .filter_map(|(_, node)| {
+            (node.label.as_deref() == Some("separator")).then_some(node.state.item_index)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(separators, [None]);
+}
+
+#[test]
+fn fixed_and_variable_static_slivers_and_the_fixed_builder_keep_their_individual_taps() {
+    use incular_widgets::SliverFixedExtentList;
+
+    for kind in 0..3 {
+        let trace = Rc::new(RefCell::new(Vec::new()));
+        let item = {
+            let trace = trace.clone();
+            move |index| {
+                let trace = trace.clone();
+                Widget::from(
+                    GestureDetector::new(Text::new(format!("Index {index}")))
+                        .behavior(HitTestBehavior::Opaque)
+                        .on_tap(move || trace.borrow_mut().push(index)),
+                )
+                .with_key(Key::Value(LABEL_KEY + index as u64))
+            }
+        };
+        let sliver: Box<dyn Sliver> = match kind {
+            0 => Box::new(SliverList::list((0..2).map(item))),
+            1 => Box::new(SliverFixedExtentList::list(100., (0..2).map(item))),
+            _ => Box::new(SliverFixedExtentList::builder(100., Some(2), item)),
+        };
+        let scene = Directionality::new(TextDirection::Ltr, CustomScrollView::new([sliver]));
+        let mut tree = WidgetTree::new();
+        tree.mount(scene.into()).unwrap();
+        let at = Instant::now();
+        frame(&mut tree, at);
+        for index in 0..2 {
+            let node = tree
+                .element_with_key(&Key::Value(LABEL_KEY + index))
+                .unwrap();
+            let rect = tree.element_bounds(node).unwrap();
+            if kind != 0 {
+                assert_eq!(rect.origin.y, 100. * index as f32);
+                assert_eq!(rect.size.height, 100.);
+            }
+            let point = rect.origin + Offset::new(rect.size.width / 2., rect.size.height / 2.);
+            let now = at + Duration::from_millis(index * 10);
+            event(&mut tree, point, index + 1, PointerPhase::Down, now);
+            event(
+                &mut tree,
+                point,
+                index + 1,
+                PointerPhase::Up,
+                now + Duration::from_millis(5),
+            );
+        }
+        assert_eq!(trace.borrow().as_slice(), &[0, 1]);
+    }
+}

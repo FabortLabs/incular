@@ -7464,3 +7464,8 @@ packages/flutter/test/widgets/slivers_test.dart	1013	SliverList handles 0 scroll
 packages/flutter/test/widgets/slivers_test.dart	1128	SliverList.builder can build children	paired-match	upstream-sliver-child-builders.md
 packages/flutter/test/widgets/slivers_test.dart	1163	SliverList.builder can build children	paired-match	upstream-sliver-child-builders.md
 packages/flutter/test/widgets/slivers_test.dart	1198	SliverList.separated can build children	paired-match	upstream-sliver-child-builders.md
+packages/flutter/test/widgets/slivers_test.dart	1234	SliverList.separated has correct number of children	paired-match	upstream-sliver-child-builders.md#static-fixed-and-separated-constructors
+packages/flutter/test/widgets/slivers_test.dart	1254	SliverList.list can build children	paired-match	upstream-sliver-child-builders.md#static-fixed-and-separated-constructors
+packages/flutter/test/widgets/slivers_test.dart	1292	SliverFixedExtentList.builder can build children	paired-match	upstream-sliver-child-builders.md#static-fixed-and-separated-constructors
+packages/flutter/test/widgets/slivers_test.dart	1327	SliverList.list can build children	paired-match	upstream-sliver-child-builders.md#static-fixed-and-separated-constructors
+packages/flutter/test/widgets/slivers_test.dart	1366	SliverGrid.builder can build children	paired-match	upstream-sliver-child-builders.md#static-fixed-and-separated-constructors
