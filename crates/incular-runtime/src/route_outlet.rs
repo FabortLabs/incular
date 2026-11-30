@@ -1103,6 +1103,12 @@ impl RouteOutlet {
                 occluded = true;
             }
         }
+        // The incoming route's offstage Hero-preparation frame still owns
+        // input. Do not let pointer hits fall through its invisible layout
+        // to the previous route, which remains painted for this one frame.
+        let preparing_current_hero = routes.iter().any(|route| {
+            attempt.active == Some(route.id) && route.heroes().preparing_flight()
+        });
         let mut children = Vec::with_capacity(routes.len() + exiting.len() * 2);
         let entering_before_dependents = self.presented.is_some_and(|previous| {
             attempt.active != Some(previous) && self.navigator.observes_modal_currency(previous)
@@ -1141,15 +1147,17 @@ impl RouteOutlet {
                 if visible && let Some(barrier) = barrier {
                     children.push(self.route_veil_widget(route, &barrier, false));
                 }
-                if entering_before_dependents && attempt.active == Some(route.id) {
+                let is_current = attempt.active == Some(route.id);
+                if entering_before_dependents && is_current {
                     navigation_prebuild_slot = Some(children.len());
                 }
                 children.push(self.content_widget(
                     route,
                     visible,
-                    attempt.active == Some(route.id),
+                    is_current,
                     retained_focus_owner == Some(route.id) || staged_focus_owner == Some(route.id),
                     false,
+                    preparing_current_hero && !is_current,
                 ));
             }
             // Routes leaving above this one: replaced routes stay under
@@ -1262,6 +1270,7 @@ impl RouteOutlet {
         is_current: bool,
         retained_focus: bool,
         exiting: bool,
+        covered_by_hero_preparation: bool,
     ) -> Widget {
         // `ModalRoute.of` for everything the route presents, when enabled.
         let mut content = if self.modal_route_scopes {
@@ -1313,7 +1322,7 @@ impl RouteOutlet {
         // A retiring page is still the same mounted subtree for the rest
         // of its animation. Toggle policies on the persistent wrappers
         // rather than replacing the route's scope and rebuilding its body.
-        let content = IgnorePointer::new(content).ignoring(exiting);
+        let content = IgnorePointer::new(content).ignoring(exiting || covered_by_hero_preparation);
         let preparing = route.heroes().preparing_flight();
         let visible = visible && !preparing;
         let visibility = Visibility::new(content)
@@ -1392,7 +1401,7 @@ impl RouteOutlet {
         {
             children.push(self.route_veil_widget(route, barrier, true));
         }
-        children.push(self.content_widget(route, leaving.visible, false, false, true));
+        children.push(self.content_widget(route, leaving.visible, false, false, true, false));
     }
 
     /// Flutter's route animation lifecycle, once per frame before

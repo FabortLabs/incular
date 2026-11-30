@@ -123,11 +123,14 @@ impl Scene {
     }
 
     fn tap_next(&mut self) {
+        self.tap_at(Offset::new(310., 30.));
+    }
+
+    fn tap_at(&mut self, position: Offset) {
         for phase in [PointerPhase::Down, PointerPhase::Up] {
-            let _ = self.runtime.handle_input(InputEvent::Pointer {
-                phase,
-                position: Offset::new(310., 30.),
-            });
+            let _ = self
+                .runtime
+                .handle_input(InputEvent::Pointer { phase, position });
         }
     }
 
@@ -288,4 +291,162 @@ fn replacing_the_destination_hero_instance_midflight_does_not_leak_an_overlay() 
     assert!(scene.has("new endpoint"));
     assert!(!scene.has("old endpoint") && !scene.has("flight"));
     assert!(paints(&settled, ORANGE) && !paints(&settled, BLUE) && !paints(&settled, SHUTTLE));
+}
+
+const ALT_SHUTTLE: Color = Color::rgba(0xf0, 0x60, 0xcf, 0xff);
+
+fn endpoint(color: Color, size: f32) -> Widget {
+    ColoredBox::new(color, SizedBox::square(size)).into()
+}
+
+fn positioned_hero(hero: Hero, x: f32) -> Widget {
+    Stack::new([Widget::from(Positioned::new(hero).left(x).top(20.))]).into()
+}
+
+fn verify_shuttle_precedence(from: bool, to: bool) {
+    use incular_widgets::HeroFlightDirection;
+
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let make = |destination: bool, custom| {
+        let color = if destination { ORANGE } else { BLUE };
+        let shuttle = if destination { ALT_SHUTTLE } else { SHUTTLE };
+        let hero = Hero::new("flight", endpoint(color, 40.));
+        if custom {
+            let calls = calls.clone();
+            hero.flight_shuttle_builder(move |_, context| {
+                calls
+                    .borrow_mut()
+                    .push((destination, context.direction, context.animation));
+                endpoint(shuttle, 40.)
+            })
+        } else {
+            hero
+        }
+    };
+
+    let nav = Navigator::new();
+    nav.push(Route::new("from", positioned_hero(make(false, from), 10.)));
+    let mut scene = Scene::with_navigator(nav.clone());
+    assert!(paints(&scene.frame(0), BLUE));
+    nav.push(PageRouteBuilder::new("to", positioned_hero(make(true, to), 140.)).build());
+    scene.frame(10);
+    let midway = scene.frame(20);
+    assert!(!paints(&midway, BLUE) && !paints(&midway, ORANGE));
+    assert_eq!(paints(&midway, ALT_SHUTTLE), to);
+    assert_eq!(paints(&midway, SHUTTLE), !to && from);
+    let calls = calls.borrow();
+    assert!(!calls.is_empty());
+    assert!(calls.iter().all(|(destination, direction, animation)| {
+        *destination == to
+            && *direction == HeroFlightDirection::Push
+            && (0. ..=1.).contains(animation)
+    }));
+}
+
+/// heroes_test.dart:2114
+#[test]
+fn a_destination_hero_can_override_the_flight_shuttle() {
+    verify_shuttle_precedence(false, true);
+}
+
+/// heroes_test.dart:2166
+#[test]
+fn the_source_shuttle_is_used_when_the_destination_has_no_builder() {
+    verify_shuttle_precedence(true, false);
+}
+
+/// heroes_test.dart:2219
+#[test]
+fn the_destination_shuttle_takes_precedence_when_both_heroes_supply_one() {
+    verify_shuttle_precedence(true, true);
+}
+
+/// heroes_test.dart:2287
+#[test]
+fn custom_launch_pads_paint_at_each_endpoint_while_the_default_child_flies() {
+    let sizes = Rc::new(RefCell::new(Vec::new()));
+    let make = |is_destination| {
+        let (body_color, pad_color, size) = if is_destination {
+            (ORANGE, ALT_SHUTTLE, 62.)
+        } else {
+            (BLUE, PURPLE, 40.)
+        };
+        let sizes = sizes.clone();
+        Hero::new("same", endpoint(body_color, size)).placeholder_builder(move |_, measured, _| {
+            sizes.borrow_mut().push((is_destination, measured));
+            endpoint(pad_color, size)
+        })
+    };
+    let nav = Navigator::new();
+    nav.push(Route::new("first", positioned_hero(make(false), 10.)));
+    let mut scene = Scene::with_navigator(nav.clone());
+    assert!(paints(&scene.frame(0), BLUE));
+    nav.push(PageRouteBuilder::new("next", positioned_hero(make(true), 130.)).build());
+    scene.frame(10);
+    let in_flight = scene.frame(20);
+    assert!(!paints(&in_flight, BLUE));
+    assert!(
+        paints(&in_flight, ORANGE),
+        "the default shuttle is the destination child"
+    );
+    assert!(paints(&in_flight, PURPLE) && paints(&in_flight, ALT_SHUTTLE));
+    let sizes = sizes.borrow();
+    assert!(sizes.contains(&(false, Size::new(40., 40.))));
+    assert!(sizes.contains(&(true, Size::new(62., 62.))));
+}
+
+/// heroes_test.dart:881
+#[test]
+fn source_destination_and_flying_hero_are_not_interactive_during_navigation() {
+    let taps = Rc::new(RefCell::new(Vec::new()));
+    let make = |name, color| {
+        let taps = taps.clone();
+        Hero::new(
+            "same",
+            GestureDetector::new(endpoint(color, 80.))
+                .behavior(HitTestBehavior::Opaque)
+                .on_tap(move || taps.borrow_mut().push(name)),
+        )
+    };
+    let nav = Navigator::new();
+    nav.push(Route::new(
+        "first",
+        positioned_hero(make("first", BLUE), 10.),
+    ));
+    let mut scene = Scene::with_navigator(nav.clone());
+    let source = Offset::new(20., 34.);
+    let destination = Offset::new(170., 34.);
+    assert!(paints(&scene.frame(0), BLUE));
+    scene.tap_at(source);
+    assert_eq!(taps.take(), ["first"]);
+
+    nav.push(PageRouteBuilder::new("next", positioned_hero(make("second", ORANGE), 160.)).build());
+    scene.tap_at(source);
+    assert!(taps.borrow().is_empty());
+    scene.frame(10);
+    scene.tap_at(source);
+    scene.tap_at(destination);
+    assert!(
+        taps.borrow().is_empty(),
+        "neither route responds on the preparation frame"
+    );
+
+    for time in [20, 90, 160] {
+        let frame = scene.frame(time);
+        assert!(
+            paints(&frame, ORANGE),
+            "the destination content must actually fly"
+        );
+        scene.tap_at(source);
+        scene.tap_at(destination);
+        scene.tap_at(Offset::new(100., 50.));
+        assert!(
+            taps.borrow().is_empty(),
+            "the flying child cannot receive taps"
+        );
+    }
+
+    scene.frame(350);
+    scene.tap_at(destination);
+    assert_eq!(taps.take(), ["second"]);
 }

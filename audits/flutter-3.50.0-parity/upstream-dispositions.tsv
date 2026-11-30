@@ -6598,3 +6598,8 @@ packages/flutter/test/widgets/heroes_test.dart	396	Heroes animate	paired-match	u
 packages/flutter/test/widgets/heroes_test.dart	675	Heroes animate should hide original hero	paired-match	upstream-hero-visibility.md
 packages/flutter/test/widgets/heroes_test.dart	615	Heroes should unhide if no animation	paired-match	upstream-hero-visibility.md#same-frame-reveal-and-destination-rebuild
 packages/flutter/test/widgets/heroes_test.dart	700	Destination hero is rebuilt midflight	paired-match	upstream-hero-visibility.md#same-frame-reveal-and-destination-rebuild
+packages/flutter/test/widgets/heroes_test.dart	881	Heroes are not interactive	paired-match	upstream-hero-visibility.md#pointer-blocking-shuttle-builders-and-launch-pads
+packages/flutter/test/widgets/heroes_test.dart	2114	Can override flight shuttle in to hero	paired-match	upstream-hero-visibility.md#pointer-blocking-shuttle-builders-and-launch-pads
+packages/flutter/test/widgets/heroes_test.dart	2166	Can override flight shuttle in from hero	paired-match	upstream-hero-visibility.md#pointer-blocking-shuttle-builders-and-launch-pads
+packages/flutter/test/widgets/heroes_test.dart	2219	toHero's shuttle builder over fromHero's shuttle builder	paired-match	upstream-hero-visibility.md#pointer-blocking-shuttle-builders-and-launch-pads
+packages/flutter/test/widgets/heroes_test.dart	2287	Can override flight launch pads	paired-match	upstream-hero-visibility.md#pointer-blocking-shuttle-builders-and-launch-pads

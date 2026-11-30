@@ -48,3 +48,35 @@ bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream \
 cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_hero_first_frame -- --test-threads=1
 ```
+
+## Pointer blocking, shuttle builders, and launch pads
+
+Pinned :881, :2114, :2166, :2219, and :2287 all passed. The native
+pointer case initially failed at the preparation frame: tapping the
+old painted endpoint activated it through the invisible new route.
+A preparing Hero route now blocks pointer hits on covered routes
+while leaving their paint and retained state alone. Real pointer taps
+are also rejected on the moving shuttle and accepted by its
+destination after settling. Ordinary navigation pointer cancellation
+and keyboard focus tests still pass.
+
+The mounted custom-shuttle checks confirm that only the destination's
+builder runs when both exist, the source's builder is the fallback,
+and neither endpoint paints during the custom flight. Separate
+launch pads receive their actual 40×40 and 62×62 endpoint sizes and
+both paint at the same time as the default destination child in the
+shuttle. All 39 targeted native checks passed.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream \
+  widgets/heroes_test.dart \
+  'Heroes are not interactive' \
+  'Can override flight shuttle in to hero' \
+  'Can override flight shuttle in from hero' \
+  "toHero's shuttle builder over fromHero's shuttle builder" \
+  'Can override flight launch pads'
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_hero_first_frame --test flutter350_hero_regression \
+  --test flutter350_navigator_push_gestures --test flutter350_navigation_initial_focus \
+  -- --test-threads=1
+```
