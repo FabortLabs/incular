@@ -672,6 +672,7 @@ impl Runtime {
             window_manager.as_ref(),
             window_id,
         ));
+        tree.install_window_scope(None);
         tree.install_visual_update_notifier(scheduler.borrow().visual_update_notifier());
         let system_sound = incular_platform::SystemSound::default();
         tree.install_system_sound(system_sound.clone());
@@ -865,6 +866,11 @@ impl Runtime {
         }
         Ok(runtime)
     }
+    pub(crate) fn publish_window_scope(&mut self, state: incular_widgets::WindowScopeData) {
+        self.tree.install_window_scope(Some(state));
+        self.frame_requested |= self.tree.has_dirty_dependencies();
+    }
+
     pub(crate) fn refresh_default_auxiliary_view_host(&mut self) {
         self.tree.install_auxiliary_view_host(crate::auxiliary_view_host::default_auxiliary_view_host(
             self.window_manager.as_ref(),

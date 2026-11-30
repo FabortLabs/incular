@@ -96,6 +96,7 @@ pub(crate) struct WindowRecord {
     pub(crate) lifecycle: WindowLifecycle,
     pub(crate) metrics: WindowMetrics,
     pub(crate) native_focused: bool,
+    pub(crate) observed_content_size: Size,
     pub(crate) auxiliary_parent: Option<WindowId>,
     pub(crate) requested_frames: u64,
     pub(crate) frame_scheduled: bool,
@@ -116,6 +117,21 @@ pub(crate) struct WindowRecord {
     pub(crate) requested_state: WindowRequestedState,
     pub(crate) observed_state: Arc<RwLock<WindowObservedState>>,
     pub(crate) transient_presentations: Arc<RwLock<Vec<TransientPresentationResolution>>>,
+}
+
+impl WindowRecord {
+    pub(crate) fn refresh_window_scope(&mut self, id: WindowId) {
+        let observed = *self.observed_state.read().expect("window observed-state snapshot lock");
+        self.runtime.publish_window_scope(incular_widgets::WindowScopeData {
+            id,
+            title: self.options.title.as_str().into(),
+            content_size: self.observed_content_size,
+            is_activated: self.native_focused,
+            is_minimized: observed.minimized.unwrap_or(false),
+            is_maximized: observed.maximized.unwrap_or(false),
+            is_fullscreen: observed.fullscreen.unwrap_or(false),
+        });
+    }
 }
 
 /// Window-local negotiation state for content-driven native sizing.
@@ -542,6 +558,15 @@ impl WindowManager {
         }
         let lifecycle = if options.visible { WindowLifecycle::Visible } else { WindowLifecycle::Hidden };
         runtime.set_host_view_lifecycle(lifecycle);
+        runtime.publish_window_scope(incular_widgets::WindowScopeData {
+            id,
+            title: options.title.as_str().into(),
+            content_size: Size::ZERO,
+            is_activated: false,
+            is_minimized: false,
+            is_maximized: false,
+            is_fullscreen: false,
+        });
         let window_scope = runtime.window_scope.clone();
         let metrics = initial_metrics(&options);
         let capabilities = Arc::new(RwLock::new(
@@ -567,6 +592,7 @@ impl WindowManager {
                 metrics,
                 options: options.clone(),
                 native_focused: false,
+                observed_content_size: Size::ZERO,
                 auxiliary_parent: None,
                 requested_frames: 0,
                 frame_scheduled: false,

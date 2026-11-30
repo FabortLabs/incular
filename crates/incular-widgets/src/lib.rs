@@ -180,6 +180,7 @@ pub use app_shell::{
     ViewAnchor, ViewAnchorController, ViewAnchorData, ViewAnchorSubscription, ViewController,
     ViewData, ViewEvent, ViewId, ViewLifecycle, ViewMetrics, ViewSubscription, WidgetsApp,
     WidgetsAppController, WidgetsAppData, WindowChromeSink, WindowDragRegion, WindowResizeRegion,
+    WindowScope, WindowScopeData,
     normalize_route_location,
 };
 pub use asset_bundle::DefaultAssetBundle;

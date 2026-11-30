@@ -1438,6 +1438,7 @@ impl Application {
                     WindowLifecycle::Unfocused
                 };
                 record.native_focused = event.focused;
+                record.refresh_window_scope(event.window_id);
                 record.runtime.set_host_view_lifecycle(record.lifecycle);
                 if !event.focused {
                     record.runtime.dismiss_transients(
@@ -1500,6 +1501,11 @@ impl Application {
             WindowEventKind::Platform(PlatformEvent::Metrics(metrics)) => {
                 let observe = self.window_environment_observers.has_live_observers();
                 let publication = self.with_window_mut(window_id, |record| {
+                    let size = metrics.logical_size();
+                    if record.observed_content_size != size {
+                        record.observed_content_size = size;
+                        record.refresh_window_scope(window_id);
+                    }
                     if record.metrics == metrics {
                         return None;
                     }
@@ -1628,6 +1634,7 @@ impl Application {
                         .observed_state
                         .write()
                         .expect("window observed-state snapshot lock") = state;
+                    record.refresh_window_scope(window_id);
                 });
             }
         }
@@ -2609,7 +2616,8 @@ impl Application {
                     let applied = self.with_window_mut(window_id, |record| {
                         match operation {
                             WindowOperation::SetTitle(title) => {
-                                record.options.title = title.clone()
+                                record.options.title.clone_from(title);
+                                record.refresh_window_scope(window_id);
                             }
                             WindowOperation::SetVisible(visible) => {
                                 record.options.visible = *visible;

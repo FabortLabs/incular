@@ -10,6 +10,7 @@ mod title;
 mod view;
 pub(crate) use view::{HostAuxiliaryViews, HostViewScope};
 mod window_chrome;
+pub(crate) mod window_scope;
 
 pub use app::{
     ApplicationBootstrapHost, ApplicationBootstrapOptions, ApplicationBootstrapSpec, WidgetsApp,
@@ -34,3 +35,5 @@ pub use view::{
     ViewLifecycle, ViewMetrics, ViewSubscription,
 };
 pub use window_chrome::{WindowDragRegion, WindowResizeRegion};
+
+pub use window_scope::{WindowScope, WindowScopeData};

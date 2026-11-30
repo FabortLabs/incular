@@ -185,6 +185,12 @@ impl WidgetTree {
         }
     }
 
+    /// Updates the native window inherited values and their independent aspects.
+    #[doc(hidden)]
+    pub fn install_window_scope(&self, state: Option<crate::WindowScopeData>) {
+        crate::app_shell::window_scope::publish(&self.dependency_root, state);
+    }
+
     /// Supplies the host view without inserting a layout widget or changing
     /// the retained root element's identity.
     #[doc(hidden)]
