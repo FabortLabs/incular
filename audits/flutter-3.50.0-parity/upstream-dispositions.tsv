@@ -6675,3 +6675,8 @@ packages/flutter/test/widgets/routes_test.dart	137	Route management - push, repl
 packages/flutter/test/widgets/routes_test.dart	227	Route management - push, remove, pop	paired-match	upstream-route-lifecycle.md
 packages/flutter/test/widgets/routes_test.dart	325	Route management - push, replace, popUntil	paired-match	upstream-route-lifecycle.md
 packages/flutter/test/widgets/routes_test.dart	377	Route localHistory - popUntil	paired-match	upstream-route-lifecycle.md
+packages/flutter/test/widgets/overlay_test.dart	215	insert top	paired-match	upstream-overlay-single-entry.md
+packages/flutter/test/widgets/overlay_test.dart	265	insert below	paired-match	upstream-overlay-single-entry.md
+packages/flutter/test/widgets/overlay_test.dart	316	insert above	paired-match	upstream-overlay-single-entry.md
+packages/flutter/test/widgets/overlay_test.dart	1304	Can use Positioned within OverlayEntry	paired-match	upstream-overlay-single-entry.md
+packages/flutter/test/widgets/overlay_test.dart	2015	Overlay does not crash at zero area	paired-match	upstream-overlay-single-entry.md

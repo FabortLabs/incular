@@ -1254,6 +1254,8 @@ pub enum OverlayEntryLifecycleError {
     NotAttached,
 }
 
+type OverlayContentBuilder = dyn for<'a> Fn(&BuildContext<'a>) -> Widget;
+
 /// An entry in painter-ordered overlay state.
 #[derive(Clone, TypedBuilder)]
 pub struct OverlayEntry {
@@ -1263,6 +1265,8 @@ pub struct OverlayEntry {
     pub barrier: Option<ModalBarrier>,
     #[builder(default = OverlayEntryIdentity::new(), setter(skip))]
     identity: Rc<OverlayEntryIdentity>,
+    #[builder(default, setter(skip))]
+    content_builder: Option<Rc<OverlayContentBuilder>>,
 }
 impl OverlayEntry {
     #[must_use]
@@ -1271,6 +1275,28 @@ impl OverlayEntry {
             child: child.into(),
             barrier: None,
             identity: OverlayEntryIdentity::new(),
+            content_builder: None,
+        }
+    }
+
+    /// Creates an entry from a context-dependent builder. The manual host
+    /// rebuilds these entries in painter order after an insertion or
+    /// rearrangement, retaining their existing mounted elements.
+    /// Use [`Self::new`] for a fixed widget descriptor.
+    #[must_use]
+    pub fn from_builder(
+        builder: impl for<'a> Fn(&BuildContext<'a>) -> Widget + 'static,
+    ) -> Self {
+        let builder: Rc<OverlayContentBuilder> = Rc::new(builder);
+        let delegate = builder.clone();
+        let mut entry = Self::new(Builder::new(move |context| delegate(context)));
+        entry.content_builder = Some(builder);
+        entry
+    }
+
+    fn materialize_content(&mut self, context: &BuildContext<'_>) {
+        if let Some(builder) = &self.content_builder {
+            self.child = builder(context);
         }
     }
 
@@ -1542,7 +1568,7 @@ impl Overlay {
         };
 
         let overlay = self.clone();
-        let content = LayoutBuilder::new(move |_, constraints| {
+        let content = LayoutBuilder::new(move |context, constraints| {
             let mut visible = overlay.entries();
             if let Some(base) = &base {
                 visible.insert(0, base.clone());
@@ -1551,6 +1577,11 @@ impl Overlay {
                 .iter()
                 .rposition(OverlayEntry::is_opaque)
                 .unwrap_or_default();
+            for (index, entry) in visible.iter_mut().enumerate() {
+                if index >= first || entry.maintains_state() {
+                    entry.materialize_content(context);
+                }
+            }
             let measure_content = always_size_to_content
                 || !constraints.is_width_bounded()
                 || !constraints.is_height_bounded();
