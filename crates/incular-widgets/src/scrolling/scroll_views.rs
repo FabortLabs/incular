@@ -1147,6 +1147,12 @@ impl Default for GridView {
 }
 
 impl GridView {
+    /// The explicit primary request, or None to use the inherited policy.
+    #[must_use]
+    pub const fn primary_setting(&self) -> Option<bool> {
+        self.primary
+    }
+
     /// Creates a grid from a Flutter-style sliver grid delegate and static
     /// children.
     #[must_use]
@@ -1387,11 +1393,12 @@ impl GridView {
 
 impl From<GridView> for Widget {
     fn from(mut value: GridView) -> Self {
+        let primary = PrimaryScrollSelection::for_view(value.controller.is_some(), value.primary);
         let controller = scroll_view_controller(&mut value.controller, value.primary, value.scroll_direction);
         let key = value.page_storage_key.take();
         let inherit = value.physics.is_none().then_some(InheritedPhysics::Scroll);
         keep_scroll_offset(
-            inherit_physics(grid_view_widget(value), inherit),
+            inherit_physics(grid_view_widget(value).with_sliver_primary_selection(primary), inherit),
             &controller,
             key,
         )

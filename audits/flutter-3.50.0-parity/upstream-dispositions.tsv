@@ -6381,3 +6381,7 @@ packages/flutter/test/widgets/scroll_view_test.dart	1113	Vertical ListViews use 
 packages/flutter/test/widgets/scroll_view_test.dart	1124	Vertical ListViews don't use PrimaryScrollController by default on desktop	paired-match	upstream-primary-scroll-controller.md
 packages/flutter/test/widgets/scroll_view_test.dart	1278	ListView sets PrimaryScrollController when primary	paired-match	upstream-primary-scroll-controller.md
 packages/flutter/test/widgets/scroll_view_test.dart	1310	Nested scrollables have a null PrimaryScrollController	paired-match	upstream-primary-scroll-controller.md
+packages/flutter/test/widgets/scroll_view_test.dart	1135	Vertical GridViews are not primary by default	paired-match	upstream-primary-scroll-controller.md#gridview
+packages/flutter/test/widgets/scroll_view_test.dart	1140	Vertical GridViews use PrimaryScrollController by default on mobile	paired-match	upstream-primary-scroll-controller.md#gridview
+packages/flutter/test/widgets/scroll_view_test.dart	1154	Vertical GridViews don't use PrimaryScrollController by default on desktop	paired-match	upstream-primary-scroll-controller.md#gridview
+packages/flutter/test/widgets/scroll_view_test.dart	1294	GridView sets PrimaryScrollController when primary	paired-match	upstream-primary-scroll-controller.md#gridview

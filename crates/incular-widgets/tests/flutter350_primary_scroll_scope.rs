@@ -173,3 +173,46 @@ fn page_storage_tracks_the_selected_primary_position() {
         Some(240.)
     );
 }
+
+#[test]
+fn a_vertical_grid_inherits_the_primary_controller_on_mobile_only() {
+    use TargetPlatform::{Android, Fuchsia, Ios, Linux, MacOs, Windows};
+    use incular_widgets::GridView;
+    for (platform, expected) in [
+        (Android, true),
+        (Ios, true),
+        (Fuchsia, true),
+        (Linux, false),
+        (MacOs, false),
+        (Windows, false),
+    ] {
+        let controller = ScrollController::new();
+        let _tree = mounted(
+            platform,
+            &controller,
+            GridView::count(1, Vec::<Widget>::new()),
+        );
+        assert_eq!(controller.has_clients(), expected, "{platform:?}");
+    }
+}
+
+#[test]
+fn a_forced_primary_grid_attaches_the_scope_on_desktop() {
+    use incular_widgets::GridView;
+    let controller = ScrollController::new();
+    let _tree = mounted(
+        TargetPlatform::Linux,
+        &controller,
+        GridView::count(1, Vec::<Widget>::new()).primary(true),
+    );
+    assert!(controller.has_clients());
+}
+
+#[test]
+fn a_default_grid_has_no_explicit_primary_request() {
+    use incular_widgets::GridView;
+
+    let grid = GridView::count(1, Vec::<Widget>::new());
+    assert_eq!(grid.primary_setting(), None);
+    assert_eq!(grid.primary(true).primary_setting(), Some(true));
+}

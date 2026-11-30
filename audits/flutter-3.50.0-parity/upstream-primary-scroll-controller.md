@@ -22,9 +22,20 @@ verify an explicitly supplied position wins. For a fixed-extent
 primary list, PageStorage restores and subsequently writes the
 selected position, not the unused local controller. Restoring
 into a still-provisional variable extent is a separate open case.
-GridView and CustomScrollView selection, default drag physics,
+CustomScrollView selection, default drag physics,
 and multi-position controller support are not credited here.
 
 Seven focused primary controls, the finite builder and storage
 targets passed. The broader list target had the same 31 older
 failures and no new ones.
+
+## GridView
+
+A default GridView leaves the primary request unset. It now applies
+the same inherited selection as ListView: all three mobile variants
+attach to the supplied scope, all three desktop variants leave it
+local, and an explicit primary attaches even on Linux. Before the
+change neither the Android default nor the forced choice attached.
+
+All four original registrations, including their six exact Flutter
+platform variants, and 63 focused native tests passed.
