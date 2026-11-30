@@ -10,7 +10,7 @@ use std::{
 };
 
 use incular_animation::scheduler::{add_post_frame_callback, schedule_frame};
-use incular_config::EdgeInsets;
+use incular_config::{Constraints, EdgeInsets};
 use incular_core::{
     DiagnosticLevel, DiagnosticsNode, DiagnosticsTreeStyle, ErrorDiagnostic, FlutterError,
     FlutterErrorDetails, Lerp, Offset, Rect, Size, Transform, time::Instant,
@@ -19,7 +19,7 @@ use incular_core::{
 use crate::animation_transitions::AnimationListenerState;
 use crate::tree::{FrameDelegate, FrameGeometry, FrameTick, RetainedState};
 use crate::{
-    AnimationController, AnimationStatus, BuildContext, Builder, Curve, IgnorePointer, Offstage, Opacity,
+    AnimationController, AnimationStatus, BuildContext, Builder, ConstrainedBox, Curve, IgnorePointer, Offstage, Opacity,
     MediaQuery, MediaQueryData, Positioned, SizedBox, Stack, TickerMode, Widget,
 };
 
@@ -482,10 +482,12 @@ fn hero_body(entry: &HeroEntry, context: &BuildContext<'_>) -> Widget {
             .into();
     }
     let shown = placeholder.is_none();
-    SizedBox::from_dimensions(
-        placeholder.map(|size| size.width),
-        placeholder.map(|size| size.height),
-        Some(Offstage::new(TickerMode::new(shown, config.child.clone())).offstage(!shown)),
+    // Keep the same render-wrapper topology when an unconstrained Hero
+    // becomes a tight placeholder. A dimensionless SizedBox optimizes
+    // itself away and would remount the source's retained child here.
+    ConstrainedBox::new(
+        placeholder.map_or_else(Constraints::unbounded, Constraints::tight),
+        Offstage::new(TickerMode::new(shown, config.child.clone())).offstage(!shown),
     )
     .into()
 }

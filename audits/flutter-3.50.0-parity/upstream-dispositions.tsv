@@ -6612,3 +6612,8 @@ packages/flutter/test/widgets/heroes_test.dart	3573	Heroes in disabled HeroMode 
 packages/flutter/test/widgets/heroes_test.dart	2341	Heroes do not transition on back gestures by default	paired-match	upstream-hero-back-gesture.md
 packages/flutter/test/widgets/heroes_test.dart	2385	Heroes can transition on gesture in one frame	paired-match	upstream-hero-back-gesture.md
 packages/flutter/test/widgets/heroes_test.dart	3283	Remove user gesture driven flights when the gesture is invalid	paired-match	upstream-hero-back-gesture.md
+packages/flutter/test/widgets/heroes_test.dart	1675	Stateful hero child state survives flight	paired-match	upstream-hero-layout-lifetime.md
+packages/flutter/test/widgets/heroes_test.dart	3317	Check if previous page is laid out on backswipe gesture before flight	paired-match	upstream-hero-layout-lifetime.md
+packages/flutter/test/widgets/heroes_test.dart	3352	In a pop transition, when fromHero is null, the to hero should eventually become visible	paired-match	upstream-hero-layout-lifetime.md
+packages/flutter/test/widgets/heroes_test.dart	3911	Hero does not crash at zero area	paired-match	upstream-hero-layout-lifetime.md
+packages/flutter/test/widgets/heroes_test.dart	3925	Hero does not resize when its Navigator resizes during flight	paired-match	upstream-hero-layout-lifetime.md
