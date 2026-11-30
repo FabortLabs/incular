@@ -1662,6 +1662,16 @@ fn release_snap(
 }
 
 impl incular_scroll::ScrollDriveDelegate for SheetDrive {
+    fn resolve_position_physics(&self, physics: ScrollPhysics) -> ScrollPhysics {
+        // The Flutter sheet position supplies AlwaysScrollable as its
+        // fallback even when the inner list has no remaining scroll extent.
+        if physics.scrollability == incular_scroll::Scrollability::WhenScrollable {
+            physics.always_scrollable()
+        } else {
+            physics
+        }
+    }
+
     /// Flutter `_DraggableScrollableSheetScrollPosition.applyUserOffset`.
     fn apply_user_drag(
         &self,

@@ -39,15 +39,18 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
                 resolved.keyboard_dismiss = *dismiss;
             }
             let inherited = resolve_primary_controller(context, *primary_selection, &behavior, *axis);
+            let uses_primary_scope = inherited.is_some();
+            let controller = inherited.unwrap_or_else(|| controller.clone());
+            let physics = controller.resolve_position_physics(inherit_physics.map_or_else(
+                || physics.resolve_with_ambient(|| behavior.get_scroll_physics()),
+                |page| inherited_physics(&behavior, page),
+            ));
             RenderKind::Scroll {
-                uses_primary_scope: inherited.is_some(),
-                controller: inherited.unwrap_or_else(|| controller.clone()),
+                uses_primary_scope,
+                controller,
                 axis: *axis,
                 reverse: *reverse ^ rtl,
-                physics: inherit_physics.map_or_else(
-                    || physics.resolve_with_ambient(|| behavior.get_scroll_physics()),
-                    |page| inherited_physics(&behavior, page),
-                ),
+                physics,
                 clip_behavior: *clip_behavior,
                 drag_start_behavior: *drag_start_behavior,
                 behavior: resolved,
@@ -134,6 +137,7 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
                         })
                 },
             );
+            let physics = controller.resolve_position_physics(physics);
             use crate::scrolling::SliverKeyboardDismissal;
             let mut resolved = behavior.resolve();
             resolved.keyboard_dismiss = match config.keyboard_dismissal {

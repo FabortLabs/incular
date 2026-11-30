@@ -89,6 +89,13 @@ impl NestedScrollCoordinator {
 /// gesture calls [`ScrollController::apply_user_drag`] and
 /// [`ScrollController::delegated_ballistic`], which reach the delegate.
 pub trait ScrollDriveDelegate {
+    /// Adds the position-specific physics defaults beneath the viewport's
+    /// explicit policy. Ordinary and nested positions leave it unchanged.
+    #[doc(hidden)]
+    fn resolve_position_physics(&self, physics: ScrollPhysics) -> ScrollPhysics {
+        physics
+    }
+
     /// Applies one drag update of `delta` logical pixels (positive moves the
     /// offset forward) for `controller`, whose viewport resolved `physics`.
     /// The result's `unconsumed` part continues to enclosing viewports.
@@ -748,6 +755,12 @@ impl ScrollController {
     /// controller's user drags and release ballistics.
     pub fn set_drive_delegate(&self, delegate: Option<Rc<dyn ScrollDriveDelegate>>) {
         self.state.borrow_mut().drive_delegate = delegate;
+    }
+
+    #[doc(hidden)]
+    pub fn resolve_position_physics(&self, physics: ScrollPhysics) -> ScrollPhysics {
+        let delegate = self.state.borrow().drive_delegate.clone();
+        delegate.map_or(physics, |delegate| delegate.resolve_position_physics(physics))
     }
 
     /// Whether a [`ScrollDriveDelegate`] drives this controller.

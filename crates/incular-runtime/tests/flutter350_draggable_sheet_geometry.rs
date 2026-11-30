@@ -1128,3 +1128,292 @@ fn a_retained_sheet_stops_obeying_the_actuator_it_moved_out_of() {
     // Flutter's scope-notifier acknowledgement.
     assert!(!b.reset());
 }
+
+const BACK_BUTTON: Key = Key::Value(121_100);
+const LABEL_BASE: u64 = 121_200;
+
+struct SheetRouting {
+    runtime: Runtime,
+    extent: DraggableScrollableController,
+    scroll: Rc<RefCell<Option<incular_widgets::ScrollController>>>,
+    clicks: Rc<std::cell::Cell<usize>>,
+    time: Instant,
+}
+
+impl SheetRouting {
+    fn new(platform: TargetPlatform, item_count: usize, initial: f32) -> Self {
+        use incular_widgets::{GestureDetector, SizedBox, Text};
+
+        let clicks = Rc::new(std::cell::Cell::new(0));
+        let behind = GestureDetector::new(
+            Widget::box_(Size::new(80., 14.), Color::WHITE).with_key(BACK_BUTTON),
+        )
+        .on_tap({
+            let clicks = clicks.clone();
+            move || clicks.set(clicks.get() + 1)
+        });
+        let scroll = Rc::new(RefCell::new(None));
+        let fitted = DraggableScrollableSheet::new({
+            let scroll = scroll.clone();
+            move |controller| {
+                *scroll.borrow_mut() = Some(controller.clone());
+                // Match the pinned test's default 14 px Ahem row height.
+                let list = ListView::builder(item_count, |index| {
+                    Widget::from(
+                        SizedBox::new()
+                            .height(14.)
+                            .child(Text::new(format!("Item {index}"))),
+                    )
+                    .with_key(Key::Value(LABEL_BASE + index as u64))
+                })
+                .controller(controller.clone());
+                Widget::from(list).with_key(LIST)
+            }
+        })
+        .extents(0.25, 1., initial);
+        let extent = fitted.controller();
+        let scene = with_direction(
+            ScrollConfiguration::new(Stack::new([Widget::from(behind), Widget::from(fitted)]))
+                .behavior(ScrollBehavior::new().platform(platform).scrollbars(false)),
+        );
+        let mut runtime = Runtime::new(scene).unwrap();
+        let time = Instant::now();
+        frame(&mut runtime, time);
+        Self {
+            runtime,
+            extent,
+            scroll,
+            clicks,
+            time,
+        }
+    }
+
+    fn rect(&self, index: usize) -> Option<Rect> {
+        let tree = self.runtime.tree();
+        let row = tree.element_with_key(&Key::Value(LABEL_BASE + index as u64))?;
+        tree.element_bounds(row)
+    }
+
+    fn check_visible(&self, yes: &[usize], no: &[usize]) {
+        let list = bounds(&self.runtime, LIST);
+        for (expected, rows) in [(true, yes), (false, no)] {
+            for &i in rows {
+                assert_eq!(
+                    self.rect(i).is_some_and(|row| row.intersects(list)),
+                    expected,
+                    "row {i} visibility at extent {:?}, inner offset {}",
+                    self.extent.pixels(),
+                    self.offset()
+                );
+            }
+        }
+    }
+
+    fn offset(&self) -> f32 {
+        self.scroll.borrow().as_ref().unwrap().offset()
+    }
+
+    fn tap_background(&mut self) {
+        let p = Offset::new(40., 7.);
+        pointer(&mut self.runtime, self.time, PointerPhase::Down, p);
+        self.time += Duration::from_millis(10);
+        pointer(&mut self.runtime, self.time, PointerPhase::Up, p);
+        self.time += Duration::from_millis(10);
+        frame(&mut self.runtime, self.time);
+    }
+
+    fn drag_from_row(&mut self, index: usize, dy: f32) {
+        let origin = self.rect(index).unwrap();
+        self.drag_from(
+            Offset::new(400., origin.origin.y + origin.size.height * 0.5),
+            dy,
+        );
+    }
+
+    fn drag_from(&mut self, point: Offset, dy: f32) {
+        self.time += Duration::from_millis(20);
+        pointer(&mut self.runtime, self.time, PointerPhase::Down, point);
+        pointer(
+            &mut self.runtime,
+            self.time,
+            PointerPhase::Move,
+            point + Offset::new(0., dy.signum() * 20.),
+        );
+        pointer(
+            &mut self.runtime,
+            self.time,
+            PointerPhase::Move,
+            point + Offset::new(0., dy),
+        );
+        self.time += Duration::from_millis(500);
+        pointer(
+            &mut self.runtime,
+            self.time,
+            PointerPhase::Up,
+            point + Offset::new(0., dy),
+        );
+        frame(&mut self.runtime, self.time);
+        for _ in 0..180 {
+            self.time += Duration::from_millis(16);
+            frame(&mut self.runtime, self.time);
+            if !self.scroll.borrow().as_ref().unwrap().is_scrolling() {
+                return;
+            }
+        }
+        panic!("draggable sheet did not settle");
+    }
+}
+
+const ALL_PLATFORMS: [TargetPlatform; 6] = [
+    TargetPlatform::Android,
+    TargetPlatform::Fuchsia,
+    TargetPlatform::Ios,
+    TargetPlatform::Linux,
+    TargetPlatform::MacOs,
+    TargetPlatform::Windows,
+];
+
+#[test]
+fn partial_sheet_growth_keeps_the_background_button_interactive() {
+    for platform in ALL_PLATFORMS {
+        let mut trial = SheetRouting::new(platform, 100, 0.5);
+        trial.tap_background();
+        assert_eq!(trial.clicks.get(), 1);
+        trial.check_visible(&[1, 21], &[31]);
+        trial.drag_from_row(1, -200.);
+        trial.tap_background();
+        assert_eq!(trial.clicks.get(), 2, "{platform:?}");
+        trial.check_visible(&[1, 21, 31], &[]);
+        assert!(trial.extent.size().unwrap() < 1.);
+        assert_eq!(trial.offset(), 0.);
+    }
+}
+
+#[test]
+fn a_downward_drag_on_a_partial_sheet_collapses_it_to_its_minimum() {
+    for platform in ALL_PLATFORMS {
+        let mut trial = SheetRouting::new(platform, 100, 0.5);
+        trial.check_visible(&[1, 21], &[36]);
+        trial.drag_from_row(1, 325.);
+        trial.check_visible(&[1], &[21, 36]);
+        assert_eq!(trial.extent.size(), Some(0.25), "{platform:?}");
+        assert_eq!(trial.offset(), 0.);
+    }
+}
+
+#[test]
+fn fitted_content_still_lets_the_sheet_grow_and_shrink() {
+    for platform in ALL_PLATFORMS {
+        let mut trial = SheetRouting::new(platform, 30, 0.25);
+        trial.check_visible(&[1], &[29]);
+        trial.drag_from_row(1, -325.);
+        trial.check_visible(&[1, 29], &[]);
+        assert_eq!(trial.offset(), 0., "{platform:?}");
+        trial.drag_from_row(1, 325.);
+        trial.check_visible(&[1], &[29]);
+        assert_eq!(trial.extent.size(), Some(0.25));
+    }
+}
+
+#[test]
+fn a_single_drag_expands_then_scrolls_and_the_reverse_reopens_background_input() {
+    for platform in ALL_PLATFORMS {
+        let mut trial = SheetRouting::new(platform, 100, 0.5);
+        trial.tap_background();
+        assert_eq!(trial.clicks.get(), 1);
+        trial.check_visible(&[1, 21], &[36]);
+        trial.drag_from_row(1, -325.);
+        assert_eq!(trial.extent.size(), Some(1.), "{platform:?}");
+        // Flutter's two-move drag uses the final sample to grow the
+        // sheet to its limit. Only a later sample scrolls the list.
+        assert_eq!(trial.offset(), 0.);
+        trial.tap_background();
+        assert_eq!(trial.clicks.get(), 1);
+        trial.check_visible(&[1, 21, 36], &[]);
+        trial.drag_from(Offset::new(20., 20.), 325.);
+        trial.tap_background();
+        assert_eq!(trial.clicks.get(), 2);
+        trial.check_visible(&[1, 18], &[36]);
+        assert_eq!(trial.offset(), 0.);
+    }
+}
+
+#[test]
+fn replacing_scrollbar_behavior_mid_drag_keeps_a_draggable_sheet_attached() {
+    use incular_config::Alignment;
+    use incular_widgets::{Align, SizedBox, Text};
+
+    let extent = DraggableScrollableController::new();
+    let snapshots = Rc::new(RefCell::new(Vec::new()));
+    let scene = |scrollbars| {
+        let snapshots = snapshots.clone();
+        let sheet = DraggableScrollableSheet::new(move |scroll| {
+            snapshots.borrow_mut().push((scrollbars, scroll.clone()));
+            let list = ListView::builder(100, |i| {
+                Widget::from(
+                    SizedBox::new()
+                        .height(100.)
+                        .child(Text::new(format!("Item {i}"))),
+                )
+                .with_key(Key::Value(LABEL_BASE + i as u64))
+            })
+            .controller(scroll.clone())
+            .physics(ScrollPhysics::BOUNCING);
+            ScrollConfiguration::new(Widget::from(list).with_key(LIST))
+                .behavior(ScrollBehavior::new().scrollbars(scrollbars))
+                .into()
+        })
+        .expand(false)
+        .extents(0.2, 0.9, 0.7)
+        .with_controller(extent.clone());
+        with_direction(Align::new(Alignment::BOTTOM_CENTER, sheet))
+    };
+
+    let at = Instant::now();
+    let mut runtime = Runtime::new(scene(true)).unwrap();
+    frame(&mut runtime, at);
+    assert_eq!(extent.pixels(), Some(420.));
+    let item = bounds(&runtime, Key::Value(LABEL_BASE + 1));
+    let start = Offset::new(20., item.origin.y + item.size.height / 2.);
+    pointer(&mut runtime, at, PointerPhase::Down, start);
+    pointer(
+        &mut runtime,
+        at + Duration::from_millis(16),
+        PointerPhase::Move,
+        start + Offset::new(0., 100.),
+    );
+    frame(&mut runtime, at + Duration::from_millis(16));
+    let partial = extent.pixels().unwrap();
+    assert!(partial < 420. && partial > 120.);
+
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene(false)).unwrap();
+    frame(&mut runtime, at + Duration::from_millis(32));
+    assert_eq!(extent.pixels(), Some(partial));
+    let after = snapshots.borrow().last().cloned().unwrap();
+    assert!(!after.0 && after.1.has_clients() && extent.is_attached());
+    let origin = snapshots.borrow().first().cloned().unwrap();
+    assert!(origin.0);
+    assert_eq!(
+        origin.1, after.1,
+        "native position is retained across the behavior update"
+    );
+
+    let end = start + Offset::new(0., 200.);
+    pointer(
+        &mut runtime,
+        at + Duration::from_millis(48),
+        PointerPhase::Move,
+        end,
+    );
+    pointer(
+        &mut runtime,
+        at + Duration::from_millis(620),
+        PointerPhase::Up,
+        end,
+    );
+    frame(&mut runtime, at + Duration::from_millis(636));
+    frame(&mut runtime, at + Duration::from_millis(1136));
+    assert!(extent.pixels().unwrap() < partial);
+    assert!(!after.1.is_scrolling());
+}
