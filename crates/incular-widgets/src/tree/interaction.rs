@@ -3571,19 +3571,22 @@ impl WidgetTree {
             }
             return;
         }
-        let origin = self
-            .element_bounds(element)
-            .map_or(start, |bounds| bounds.origin);
+        let local = if starting {
+            self.element_global_to_local(element, start, None)
+                .unwrap_or(Offset::ZERO)
+        } else {
+            Offset::ZERO
+        };
         let active = self.input.active_drags.entry(key).or_insert_with(|| {
             let session = DragSessionId::next();
-            source.start(session, start, origin);
+            source.start(session, start, local);
             ActiveDrag {
                 session,
                 source: source.clone(),
                 source_element: element,
                 target: None,
                 entered: Vec::new(),
-                feedback_origin: origin,
+                feedback_origin: start,
                 velocity: crate::gestures::Velocity::ZERO,
             }
         });

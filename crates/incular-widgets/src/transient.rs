@@ -599,6 +599,7 @@ pub(crate) struct OverlayLayoutGeometry {
     pub anchor_center: Offset,
     pub anchor_size: Size,
     pub anchor_transform: incular_core::Transform,
+    pub view_to_overlay: Option<incular_core::Transform>,
     pub anchor_paint_matrix: Option<incular_core::Matrix4>,
     pub anchor_projectable: bool,
     /// The anchor has nonempty bounds in its current paint viewport.

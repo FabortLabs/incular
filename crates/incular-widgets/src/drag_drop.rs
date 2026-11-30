@@ -91,23 +91,44 @@ impl<T> DragDropContext<T> {
         source: &Rc<Cell<u64>>,
         ignoring_pointer: bool,
         ignoring_semantics: bool,
-    ) -> Vec<Widget> {
+    ) -> Vec<DragAvatarPlacement> {
         self.state
             .borrow()
             .iter()
             .filter(|drag| Rc::ptr_eq(&drag.source, source))
             .filter_map(|drag| {
                 let feedback = drag.feedback.clone()?;
-                let origin = drag.position - drag.anchor;
-                let feedback =
+                let child =
                     ExcludeSemantics::new(IgnorePointer::new(feedback).ignoring(ignoring_pointer))
-                        .excluding(ignoring_semantics);
-                Some(
-                    Widget::from(Positioned::new(feedback).left(origin.x).top(origin.y))
-                        .with_key(drag.id.0),
-                )
+                        .excluding(ignoring_semantics)
+                        .into();
+                Some(DragAvatarPlacement {
+                    id: drag.id,
+                    position: drag.position,
+                    anchor: drag.anchor,
+                    child,
+                })
             })
             .collect()
+    }
+}
+
+struct DragAvatarPlacement {
+    id: DragSessionId,
+    position: Offset,
+    anchor: Offset,
+    child: Widget,
+}
+
+impl DragAvatarPlacement {
+    fn in_overlay(&self, view_to_overlay: incular_core::Transform) -> Widget {
+        let origin = view_to_overlay.transform_point(self.position) - self.anchor;
+        Widget::from(
+            Positioned::new(self.child.clone())
+                .left(origin.x)
+                .top(origin.y),
+        )
+        .with_key(self.id.0)
     }
 }
 
@@ -143,8 +164,8 @@ pub trait RetainedDragSource {
     fn start_delay(&self) -> Option<Duration> {
         None
     }
-    /// `position` is the pointer, `origin` the draggable's global top-left.
-    fn start(&self, session: DragSessionId, position: Offset, origin: Offset);
+    /// Captures the down position in view and draggable-local coordinates.
+    fn start(&self, session: DragSessionId, position: Offset, local_position: Offset);
     fn update(&self, session: DragSessionId, position: Offset) -> Option<DragPosition>;
     /// The drag ended; `accepted` when a target took the payload.
     fn finish(&self, session: DragSessionId, accepted: bool, velocity: Velocity);
@@ -203,6 +224,7 @@ pub struct Draggable<T: Clone + 'static> {
     feedback: Option<DragFeedbackBuilder<T>>,
     ignoring_feedback_pointer: bool,
     ignoring_feedback_semantics: bool,
+    root_overlay: bool,
     axis: Option<Axis>,
     affinity: Option<Axis>,
     allowed_buttons_filter: Option<Rc<dyn Fn(u32) -> bool>>,
@@ -242,6 +264,7 @@ impl<T: Clone + 'static> Draggable<T> {
             feedback: None,
             ignoring_feedback_pointer: true,
             ignoring_feedback_semantics: true,
+            root_overlay: false,
             axis: None,
             affinity: None,
             allowed_buttons_filter: None,
@@ -297,6 +320,12 @@ impl<T: Clone + 'static> Draggable<T> {
     #[must_use]
     pub fn child_when_dragging(mut self, child: impl Into<Widget>) -> Self {
         self.child_when_dragging = Some(child.into());
+        self
+    }
+    /// Displays feedback in the root overlay rather than the nearest overlay.
+    #[must_use]
+    pub fn root_overlay(mut self, root: bool) -> Self {
+        self.root_overlay = root;
         self
     }
     /// Restricts the feedback's movement to one axis (Flutter `axis`).
@@ -476,11 +505,11 @@ impl<T: Clone + 'static> RetainedDragSource for DragSourceBinding<T> {
         self.max_simultaneous_drags
             .is_none_or(|max| self.active.get() < max)
     }
-    fn start(&self, session: DragSessionId, position: Offset, origin: Offset) {
-        // Flutter `childDragAnchorStrategy` is the pointer's position within
-        // the child; `pointerDragAnchorStrategy` is zero.
+    fn start(&self, session: DragSessionId, position: Offset, local_position: Offset) {
+        // Flutter obtains the child anchor with globalToLocal, including
+        // rotation/scale. A pointer anchor has no feedback displacement.
         let anchor = match self.drag_anchor_strategy {
-            DragAnchorStrategy::Child => position - origin,
+            DragAnchorStrategy::Child => local_position,
             DragAnchorStrategy::Pointer => Offset::ZERO,
         };
         self.set_active(self.active.get() + 1);
@@ -570,7 +599,9 @@ impl<T: Clone + 'static> From<Draggable<T>> for Widget {
             let context = value.context.clone();
             let source = revision.clone();
             Widget::stateful_builder(revision.clone(), move |_| {
-                let portal = OverlayPortal::new(child.clone()).root_overlay(true);
+                let portal = OverlayPortal::new(child.clone())
+                    .presentation(incular_config::TransientPresentation::Overlay)
+                    .root_overlay(value.root_overlay);
                 let avatars = context.feedback_layers_for_source(
                     &source,
                     value.ignoring_feedback_pointer,
@@ -581,8 +612,16 @@ impl<T: Clone + 'static> From<Draggable<T>> for Widget {
                 } else {
                     portal
                         .show(true)
-                        .overlay_child_layout_builder(move |_, _| {
-                            Stack::new(avatars.clone()).into()
+                        .overlay_child_geometry_builder(move |_, geometry| {
+                            let view_to_overlay = geometry
+                                .and_then(|geometry| geometry.view_to_overlay)
+                                .unwrap_or(incular_core::Transform::IDENTITY);
+                            Stack::new(
+                                avatars
+                                    .iter()
+                                    .map(|avatar| avatar.in_overlay(view_to_overlay)),
+                            )
+                            .into()
                         })
                         .into()
                 }
@@ -1033,6 +1072,12 @@ impl<T: Clone + 'static> LongPressDraggable<T> {
     #[must_use]
     pub fn ignoring_feedback_semantics(mut self, ignoring: bool) -> Self {
         self.draggable = self.draggable.ignoring_feedback_semantics(ignoring);
+        self
+    }
+    /// See [Draggable::root_overlay].
+    #[must_use]
+    pub fn root_overlay(mut self, root: bool) -> Self {
+        self.draggable = self.draggable.root_overlay(root);
         self
     }
     /// See [`Draggable::child_when_dragging`].

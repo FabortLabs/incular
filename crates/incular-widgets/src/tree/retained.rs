@@ -649,6 +649,7 @@ impl WidgetTree {
                 anchor_center,
                 anchor_size,
                 anchor_transform,
+                view_to_overlay: overlay_inverse,
                 anchor_paint_matrix,
                 anchor_projectable,
                 anchor_in_paint_viewport,

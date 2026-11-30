@@ -2513,7 +2513,19 @@ impl WidgetTree {
         let kind = node.object.kind();
         let local = point - (origin + node.offset);
         let local = if hit_test_transforms_children(kind) {
-            self.child_content_transform(id).inverse_transform_point(local)?
+            let transform = self.child_content_transform(id);
+            let unprojected = transform.inverse_transform_point(local)?;
+            if matches!(kind, RenderKind::Transform { .. })
+                && (unprojected.x < 0. || unprojected.y < 0.)
+                && local == transform.transform_point(Offset::ZERO)
+            {
+                // The reported top-left is rounded to a view-space Offset.
+                // Its inverse can be just below zero on either axis. Preserve
+                // the actual inclusive corner without expanding any hit box.
+                Offset::ZERO
+            } else {
+                unprojected
+            }
         } else {
             local
         };

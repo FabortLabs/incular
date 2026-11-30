@@ -274,3 +274,23 @@ Pinned :2950 and :3040 match a real long-press drag: no feedback before
 the 500 ms deadline, then one normal drop and one detailed drop before
 source end and completion, with exact feedback coordinates and no
 spurious fling. All 20 focused native checks passed.
+
+## Feedback placement in overlay coordinates
+
+All five pinned Flutter registrations :3256, :3260, :3746, :3775,
+and :3807 passed. Mounted feedback now uses the selected overlay's
+inverse paint transform and the actual child-local press anchor. The
+width of feedback in a 0.5x overlay is scaled as well as its origin.
+The original global and translated overlay deltas, scaled pointer
+placement, and default scaled child-anchor comparisons are paired.
+Incular uses the nearest overlay by default; opting into the root
+changes the paint host.
+
+For :3807, a real in-view 1-radian rotation also matches the pointer.
+An exact transformed inclusive corner is recognized when inversion
+of its rounded view coordinate falls just outside the local bounds.
+A nearby exterior press still misses. The literal pinned scene,
+however, synthesizes a down at (436.32,-198.68), outside the owning
+view. Incular intentionally does not widen its owning view's hit-scene
+boundary. That exact port remains an ignored diagnostic and :3807
+remains partial.
