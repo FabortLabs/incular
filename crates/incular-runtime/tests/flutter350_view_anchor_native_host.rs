@@ -101,6 +101,7 @@ fn an_anchored_view_creates_a_real_window_and_activates_only_that_native_window(
     assert_eq!(options.title, "side view");
     assert_eq!(options.initial_logical_size, Size::new(60., 40.));
     assert_eq!(app.active_window_ids(), [parent, child]);
+    assert_eq!(app.auxiliary_window_ids(parent), [child]);
     frame(&mut app, child, Size::new(60., 40.));
     assert!(!child_host_seen.borrow().is_empty());
     assert!(
@@ -197,7 +198,69 @@ fn an_anchored_view_creates_a_real_window_and_activates_only_that_native_window(
             if command.window_id == child && matches!(command.operation, WindowOperation::Close)
     )));
     assert_eq!(app.active_window_ids(), [parent]);
+    assert!(app.auxiliary_window_ids(parent).is_empty());
     assert_eq!(anchor.borrow().as_ref().unwrap().active_handle(), None);
     assert!(!child_focus.has_primary_focus());
     assert_eq!(view.data().lifecycle, ViewLifecycle::Hidden);
+}
+
+#[test]
+fn closing_the_owner_retires_its_children_but_leaves_unrelated_windows_alive() {
+    let anchor: Rc<RefCell<Option<ViewAnchorController>>> = Rc::default();
+    let mut app = Application::new({
+        let anchor = anchor.clone();
+        move |context| {
+            let mut slot = anchor.borrow_mut();
+            let controller = slot.get_or_insert_with(|| {
+                ViewAnchorController::with_host(
+                    context
+                        .auxiliary_view_host(WindowOptions::default())
+                        .unwrap(),
+                )
+            });
+            ViewAnchor::with_view(
+                View::new(
+                    ViewId::new(44),
+                    Widget::box_(Size::new(1., 1.), Color::BLACK),
+                ),
+                Widget::box_(Size::new(1., 1.), Color::WHITE),
+            )
+            .with_controller(controller.clone())
+            .into()
+        }
+    })
+    .unwrap();
+    let parent = app.primary_window();
+    frame(&mut app, parent, Size::new(250., 150.));
+    let child = app.auxiliary_window_ids(parent)[0];
+    let unrelated = app
+        .open_window(
+            WindowOptions::default(),
+            Widget::box_(Size::new(1., 1.), Color::WHITE),
+        )
+        .unwrap()
+        .id();
+    assert_eq!(app.active_window_ids(), [parent, child, unrelated]);
+    assert_eq!(app.auxiliary_window_ids(parent), [child]);
+    assert!(app.auxiliary_window_ids(unrelated).is_empty());
+    let _ = app.take_native_window_commands();
+
+    assert!(app.close_window(parent));
+    let native = app.take_native_window_commands();
+    let closed: Vec<_> = native
+        .iter()
+        .filter_map(|command| match command {
+            NativeWindowCommand::Operate(command)
+                if matches!(command.operation, WindowOperation::Close) =>
+            {
+                Some(command.window_id)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(closed, [child, parent]);
+    assert!(app.auxiliary_window_ids(parent).is_empty());
+    assert_eq!(app.active_window_ids(), [unrelated]);
+    assert!(!app.should_exit());
+    assert!(!anchor.borrow().as_ref().unwrap().data().attached);
 }

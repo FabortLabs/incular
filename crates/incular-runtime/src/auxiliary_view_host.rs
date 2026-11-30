@@ -68,6 +68,16 @@ impl ApplicationAuxiliaryViewHost {
         }
     }
 
+    fn is_live_window(&self, id: WindowId) -> bool {
+        self.manager.registry.upgrade().is_some_and(|registry| {
+            registry.try_borrow().is_ok_and(|registry| {
+                registry.slots.get(id.index() as usize).is_some_and(|slot| {
+                    slot.reserved && !slot.retired && slot.generation == id.generation()
+                })
+            })
+        })
+    }
+
     fn native_logical_size(&self, id: WindowId) -> Option<Size> {
         let registry = self.manager.registry.upgrade()?;
         let registry = registry.borrow();
@@ -254,15 +264,20 @@ impl AuxiliaryViewHost for ApplicationAuxiliaryViewHost {
             .is_some_and(|entry| window_token(entry.native.id()) == handle.token)
             && let Some(window) = windows.remove(&handle.view_id)
         {
-            let _ = window.native.close();
+            if self.is_live_window(window.native.id()) {
+                let _ = window.native.close();
+            }
         }
     }
 }
 
 impl Drop for ApplicationAuxiliaryViewHost {
     fn drop(&mut self) {
-        for window in self.windows.get_mut().values() {
-            let _ = window.native.close();
+        let windows = std::mem::take(self.windows.get_mut());
+        for window in windows.values() {
+            if self.is_live_window(window.native.id()) {
+                let _ = window.native.close();
+            }
         }
     }
 }

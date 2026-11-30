@@ -1234,6 +1234,12 @@ impl ViewAnchorMount {
     }
 }
 
+impl Drop for ViewAnchorMount {
+    fn drop(&mut self) {
+        self.release_anchor();
+    }
+}
+
 impl crate::tree::RetainedState for ViewAnchorMount {
     const DISPOSE_ON_UNMOUNT: bool = true;
 

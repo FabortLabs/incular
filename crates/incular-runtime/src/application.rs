@@ -481,6 +481,26 @@ impl Application {
         self.registry.borrow().ids()
     }
 
+    /// Enumerates the retained side windows attached directly to this owner.
+    #[must_use]
+    pub fn auxiliary_window_ids(&self, owner: WindowId) -> Vec<WindowId> {
+        let registry = self.registry.borrow();
+        registry
+            .slots
+            .iter()
+            .enumerate()
+            .filter_map(|(index, slot)| {
+                let record = slot.record.as_ref()?;
+                (record.auxiliary_parent == Some(owner)).then(|| {
+                    WindowId::from_parts(
+                        u32::try_from(index).expect("window index was validated on insertion"),
+                        slot.generation,
+                    )
+                })
+            })
+            .collect()
+    }
+
     /// Returns a thread-safe command handle for one live Incular window.
     #[must_use]
     pub fn window_handle(&self, window_id: WindowId) -> Option<WindowHandle> {
@@ -2527,6 +2547,11 @@ impl Application {
             self.registry.borrow_mut().stale_window_commands += 1;
             return false;
         };
+        // Each side window belongs to its generational owner. Close the
+        // subordinate surfaces before asking the backend to close the owner.
+        for child in self.auxiliary_window_ids(window_id) {
+            self.close_window(child);
+        }
         record
             .transient_presentations
             .write()

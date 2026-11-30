@@ -28,3 +28,16 @@ activation still returns host focus to the parent. The new path is
 limited to an actual owned and focused auxiliary window. Reparenting
 and native acknowledgments are not themselves activation requests.
 All 25 focused native controls passed.
+
+## Attached view ownership and owner teardown
+
+Pinned `widgets/view_test.dart:405` passed. The anchored view now has
+a real parent entry in the native Application registry and is listed
+both among the active renderable views and as an immediate child of
+its actual owner. Removing the anchor removes both entries and closes
+the child. Closing the owner directly retires its own child before
+the owner's native close, releases the retained anchor even if a
+controller survives, and leaves an unrelated visible window alone.
+Incular tracks this relationship in its window registry rather than
+with Dart PipelineOwner objects. All 17 focused native controls
+passed, including separate view painting/input and stale IDs.
