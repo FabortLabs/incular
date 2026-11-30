@@ -50,27 +50,6 @@ fn subtree_geometry(
     geometry
 }
 
-/// Extracts the reported y origin of each labeled group node, in dump
-/// order. (The viewport contributes its own unlabeled node, which is
-/// covered by the line-count stability check instead.)
-fn semantic_ys(dump: &str) -> Vec<f32> {
-    dump.lines()
-        .filter(|line| line.contains("Group#"))
-        .map(|line| {
-            let bounds = line
-                .split("bounds=(")
-                .nth(1)
-                .expect("semantic line carries bounds");
-            bounds
-                .split(',')
-                .nth(1)
-                .expect("bounds carry y")
-                .parse()
-                .expect("numeric y")
-        })
-        .collect()
-}
-
 fn mount_tight(
     tree: &mut WidgetTree,
     widget: Widget,
@@ -808,6 +787,9 @@ fn list_view_item_extent_builder_makes_metrics_exact() {
 
 #[test]
 fn scroll_paint_hit_semantics_agree_without_repaint() {
+    use incular_core::Rect;
+    use incular_semantics::SemanticScrollAxis;
+
     static LABELS: [&str; 3] = ["alpha", "beta", "gamma"];
     let labels = &LABELS;
     let controller = ScrollController::new();
@@ -833,14 +815,37 @@ fn scroll_paint_hit_semantics_agree_without_repaint() {
         .filter(|origin| origin.x < 80.)
         .collect();
     tree.update_semantics();
-    let dump_before = tree.semantics_debug_dump();
-    for label in labels {
-        assert!(
-            dump_before.contains(label),
-            "missing {label}:\n{dump_before}"
+    let snapshot = |tree: &WidgetTree, offset, expected: [(f32, f32); 3]| {
+        let semantics = tree.semantics();
+        let metrics = semantics
+            .iter()
+            .find_map(|(_, node)| node.state.scroll_metrics)
+            .expect("structured viewport metrics");
+        assert_eq!(metrics.axis, SemanticScrollAxis::Vertical);
+        assert_eq!(
+            (metrics.offset, metrics.minimum, metrics.maximum),
+            (offset, 0., 20.)
         );
-    }
-    let lines_before = dump_before.lines().count();
+        assert_eq!(metrics.child_count, Some(3));
+        assert_eq!(metrics.first_visible_index, Some(0));
+        LABELS
+            .into_iter()
+            .zip(expected)
+            .map(|(label, (top, height))| {
+                let node = semantics
+                    .iter()
+                    .map(|(_, node)| node)
+                    .find(|node| node.label.as_deref() == Some(label))
+                    .unwrap_or_else(|| panic!("missing {label}: {}", tree.semantics_debug_dump()));
+                assert_eq!(
+                    node.bounds,
+                    Rect::from_origin_size(Offset::new(0., top), Size::new(100., height))
+                );
+                node.id
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = snapshot(&tree, 0., [(0., 40.), (40., 40.), (80., 20.)]);
     let elements: Vec<incular_widgets::internal::ElementId> =
         tree.children(root).expect("items").to_vec();
     assert_eq!(elements.len(), 3);
@@ -875,24 +880,10 @@ fn scroll_paint_hit_semantics_agree_without_repaint() {
     assert_eq!(hit(&tree, Offset::new(40., 10.)), Some(elements[0]));
     assert_eq!(hit(&tree, Offset::new(40., 50.)), Some(elements[1]));
     tree.update_semantics();
-    let dump_after = tree.semantics_debug_dump();
-    assert_eq!(dump_after.lines().count(), lines_before);
-    // The viewport node itself reports the scrolled position.
-    assert!(
-        dump_before.contains("value=Some(\"0/20\")"),
-        ":\n{dump_before}"
-    );
-    assert!(
-        dump_after.contains("value=Some(\"20/20\")"),
-        ":\n{dump_after}"
-    );
-    // Every node survives with its label, and each reported y shifts by
-    // exactly the scrolled offset.
-    assert_eq!(semantic_ys(&dump_before), vec![0., 40., 80.]);
-    assert_eq!(semantic_ys(&dump_after), vec![-20., 20., 60.]);
-    for label in labels {
-        assert!(dump_after.contains(label), "missing {label}:\n{dump_after}");
-    }
+    // Geometry is clipped for the platform tree while the underlying paint
+    // and hit transforms still use the un-clipped element origin.
+    let after = snapshot(&tree, 20., [(0., 20.), (20., 40.), (60., 40.)]);
+    assert_eq!(after, before, "scroll keeps each semantic node's identity");
     // Retained pictures replay instead of rebuilding items.
     let diagnostics_after = tree.diagnostics();
     assert!(diagnostics_after.display_lists_reused > diagnostics_before.display_lists_reused);

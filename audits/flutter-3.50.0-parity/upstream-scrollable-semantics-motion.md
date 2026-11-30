@@ -42,3 +42,22 @@ the same 39 failures, with identical assertion payloads, before and
 after this change (60 pass in each run). Most expect an event sequence
 without `UserScroll`. Those failures were not changed or counted
 as evidence of parity.
+
+## Shared paint, pointer, and accessibility geometry
+
+The pinned authored `scroll_paint_hit_semantics_clip_test.dart` uses a
+100×100 viewport and three 40px rows at device pixel ratio 1. At scroll
+20 the first row's paint origin is -20px, its accessible rectangle
+starts at y=0 and is 20px high, and tapping its visible part still
+reaches the first row. The last row is clipped to 20px before scrolling
+and is wholly visible afterward. All three labels retain their node
+identities. The scroll node reports a structured position of 0 then
+20 with extents 0–20, not a display value containing an encoded ratio.
+
+The native control now asserts those same bounds and identities from
+the actual graph, keeps the paint and hit assertions, and checks that
+the pictures are reused without building more rows. The previous
+debug-string expectation predated the structured scroll fields.
+The pinned probe and all 21 sliver semantics controls passed. The list
+target recovered this one control and retained its other 31 failures.
+This is an authored comparison, not an upstream registration.
