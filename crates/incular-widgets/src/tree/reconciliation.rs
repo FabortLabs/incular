@@ -2442,7 +2442,17 @@ impl WidgetTree {
         id: RenderObjectId,
         constraints: Constraints,
     ) -> Result<(), TreeError> {
-        with_recursive_tree_stack(|| self.materialize_layout_builder_inner(id, constraints))
+        with_recursive_tree_stack(|| self.materialize_layout_builder_inner(id, constraints, false))
+    }
+
+    /// Reconcile a built constraint-independent widget before layout. Let
+    /// the replacement child determine whether its geometry became dirty.
+    pub(super) fn reconcile_retained_builder_before_layout(
+        &mut self,
+        id: RenderObjectId,
+        constraints: Constraints,
+    ) -> Result<(), TreeError> {
+        with_recursive_tree_stack(|| self.materialize_layout_builder_inner(id, constraints, true))
     }
 
     /// Invalidates the retained measurement enclosing a rebuilt builder
@@ -2508,10 +2518,11 @@ impl WidgetTree {
         }
     }
 
-    pub(super) fn materialize_layout_builder_inner(
+    fn materialize_layout_builder_inner(
         &mut self,
         id: RenderObjectId,
         constraints: Constraints,
+        before_layout: bool,
     ) -> Result<(), TreeError> {
         let element_id = self.element_for_render(id).unwrap_or_else(|| {
             self.panic_invariant(
@@ -2571,7 +2582,7 @@ impl WidgetTree {
                     .and_then(|state| state.preview_layout_failure.clone()),
             )
         };
-        if revision_value != previous_revision {
+        if !before_layout && revision_value != previous_revision {
             // A revision-driven rebuild carries new content (not new
             // constraints): invalidate the enclosing sliver measurement so it
             // revalidates unbounded. Constraints-driven rebuilds from
@@ -2596,6 +2607,9 @@ impl WidgetTree {
             });
         }
         self.replace_layout_builder_child(element_id, child, previous_child_count)?;
+        if before_layout && self.render_needs_layout(id) == Some(true) {
+            self.invalidate_enclosing_sliver_measurement(element_id);
+        }
         let element = self.element_live_mut(element_id, "layout-builder element must remain live");
         let auxiliary = element.auxiliary_state_mut();
         auxiliary.layout_builder_constraints = Some(constraints);

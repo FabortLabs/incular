@@ -7,8 +7,9 @@ use std::{
 };
 
 use incular_image::{
-    AnimatedWebpDecoder, ImageConfiguration, ImageDecodeCompletion, ImageError, ImageFrameCodec,
-    ImageInfo, ImagePlayback, ImageResizeOptions,
+    AnimatedGifDecoder, AnimatedWebpDecoder, DecodedImageFrame, ImageConfiguration,
+    ImageDecodeCompletion, ImageError, ImageFrameCodec, ImageInfo, ImagePlayback,
+    ImageResizeOptions,
 };
 
 use crate::tasks::{RuntimeSpawner, TaskFailure, TaskScope};
@@ -20,60 +21,104 @@ impl RuntimeSpawner {
     /// Still WebP images should use the ordinary image providers.
     #[must_use]
     pub fn load_animated_webp(&self, bytes: Arc<[u8]>) -> ImagePlayback {
-        self.load_animated_webp_in(
+        self.load_animation_in(
             self.application_scope(),
-            bytes,
             ImageResizeOptions::default(),
+            move || {
+                AnimatedWebpDecoder::from_bytes(bytes)
+                    .map(|decoder| decoder.map(MemoryDecoder::Webp))
+            },
         )
     }
 
-    pub(crate) fn load_animated_webp_in(
+    pub(crate) fn load_memory_animation_in(
         &self,
         scope: &TaskScope,
         bytes: Arc<[u8]>,
         resize: ImageResizeOptions,
     ) -> ImagePlayback {
+        self.load_animation_in(scope, resize, move || {
+            if incular_image::has_gif_signature(&bytes) {
+                AnimatedGifDecoder::from_bytes(bytes)
+                    .map(|decoder| Some(MemoryDecoder::Gif(decoder)))
+            } else {
+                AnimatedWebpDecoder::from_bytes(bytes)
+                    .map(|decoder| decoder.map(MemoryDecoder::Webp))
+            }
+        })
+    }
+
+    fn load_animation_in(
+        &self,
+        scope: &TaskScope,
+        resize: ImageResizeOptions,
+        open: impl FnOnce() -> Result<Option<MemoryDecoder>, ImageError> + Send + 'static,
+    ) -> ImagePlayback {
         let playback = ImagePlayback::scheduled();
         let weak = playback.downgrade();
         let spawner = self.clone();
         let decode_scope = scope.child();
-        let _initialization = self.spawn_blocking_in(
-            scope,
-            move || AnimatedWebpDecoder::from_bytes(bytes),
-            move |result, _| {
-                let Some(playback) = weak.upgrade() else {
-                    return;
-                };
-                match result {
-                    Ok(Ok(Some(decoder))) => {
-                        playback.attach(Rc::new(WorkerWebpCodec::new(
-                            decoder,
-                            spawner,
-                            decode_scope,
-                            resize,
-                        )));
-                    }
-                    Ok(Ok(None)) => {
-                        playback.attach_error(ImageError::Decode("WebP has no animation".into()));
-                    }
-                    Ok(Err(error)) => {
-                        playback.attach_error(error);
-                    }
-                    Err(error) => {
-                        playback.attach_error(worker_error(error));
-                    }
+        let _initialization = self.spawn_blocking_in(scope, open, move |result, _| {
+            let Some(playback) = weak.upgrade() else {
+                return;
+            };
+            match result {
+                Ok(Ok(Some(decoder))) => {
+                    playback.attach(Rc::new(WorkerAnimationCodec::new(
+                        decoder,
+                        spawner,
+                        decode_scope,
+                        resize,
+                    )));
                 }
-            },
-        );
+                Ok(Ok(None)) => {
+                    playback.attach_error(ImageError::Decode("WebP has no animation".into()));
+                }
+                Ok(Err(error)) => {
+                    playback.attach_error(error);
+                }
+                Err(error) => {
+                    playback.attach_error(worker_error(error));
+                }
+            }
+        });
         playback
     }
 }
 
-fn worker_error(error: TaskFailure) -> ImageError {
-    ImageError::Decode(format!("animated WebP worker failed: {error:?}"))
+enum MemoryDecoder {
+    Webp(AnimatedWebpDecoder),
+    Gif(AnimatedGifDecoder),
 }
 
-struct WorkerWebpCodec {
+impl MemoryDecoder {
+    fn frame_count(&self) -> NonZeroUsize {
+        match self {
+            Self::Webp(decoder) => decoder.frame_count(),
+            Self::Gif(decoder) => decoder.frame_count(),
+        }
+    }
+
+    fn repetition_count(&self) -> Option<usize> {
+        match self {
+            Self::Webp(decoder) => decoder.repetition_count(),
+            Self::Gif(decoder) => decoder.repetition_count(),
+        }
+    }
+
+    fn decode_next(&mut self) -> Result<DecodedImageFrame, ImageError> {
+        match self {
+            Self::Webp(decoder) => decoder.decode_next(),
+            Self::Gif(decoder) => decoder.decode_next(),
+        }
+    }
+}
+
+fn worker_error(error: TaskFailure) -> ImageError {
+    ImageError::Decode(format!("animated image worker failed: {error:?}"))
+}
+
+struct WorkerAnimationCodec {
     work: Rc<Work>,
     frames: NonZeroUsize,
     repeats: Option<usize>,
@@ -82,16 +127,16 @@ struct WorkerWebpCodec {
 struct Work {
     spawner: RuntimeSpawner,
     scope: TaskScope,
-    ready: RefCell<Option<AnimatedWebpDecoder>>,
+    ready: RefCell<Option<MemoryDecoder>>,
     resize: ImageResizeOptions,
     outstanding: RefCell<VecDeque<ImageDecodeCompletion>>,
     fatal: RefCell<Option<ImageError>>,
     active: Cell<bool>,
 }
 
-impl WorkerWebpCodec {
+impl WorkerAnimationCodec {
     fn new(
-        decoder: AnimatedWebpDecoder,
+        decoder: MemoryDecoder,
         spawner: RuntimeSpawner,
         scope: TaskScope,
         resize: ImageResizeOptions,
@@ -119,7 +164,7 @@ impl WorkerWebpCodec {
     }
 }
 
-impl ImageFrameCodec for WorkerWebpCodec {
+impl ImageFrameCodec for WorkerAnimationCodec {
     fn frame_count(&self) -> NonZeroUsize {
         self.frames
     }
@@ -134,7 +179,7 @@ impl ImageFrameCodec for WorkerWebpCodec {
     }
 }
 
-impl Drop for WorkerWebpCodec {
+impl Drop for WorkerAnimationCodec {
     fn drop(&mut self) {
         self.work.scope.cancel();
     }

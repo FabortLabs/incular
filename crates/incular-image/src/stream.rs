@@ -1165,6 +1165,16 @@ impl AnyImageProvider {
         .then(|| bytes.clone())
     }
 
+    /// Encoded memory bytes that may require the retained animation loader.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn animated_memory_bytes(&self) -> Option<std::sync::Arc<[u8]>> {
+        self.animated_memory_webp().or_else(|| {
+            let bytes = self.provider.downcast_ref::<crate::MemoryImage>()?.bytes();
+            crate::has_gif_signature(bytes).then(|| bytes.clone())
+        })
+    }
+
     /// Resolves the provider for `configuration` (Flutter
     /// `ImageProvider.resolve`).
     #[must_use]

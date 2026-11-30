@@ -409,9 +409,9 @@ impl WidgetTree {
         self.refresh_application_fonts();
         self.refresh_text_fields();
         self.apply_automatic_keep_alive_changes();
+        self.refresh_stateful_layout_builders(true)?;
         self.refresh_sliver_ranges();
         self.refresh_advanced_scroll_ranges();
-        self.refresh_stateful_layout_builders();
         self.preview_layout_reports.clear();
         for element in std::mem::take(&mut self.pending_preview_error_cards) {
             if let Some(node) = self.elements.get_mut(element.0)
@@ -685,7 +685,10 @@ impl WidgetTree {
     /// layout cache runs.  Input callbacks can mutate a control's revision
     /// without replacing its parent widget description; this keeps that
     /// update local while still allowing a changed child size to propagate.
-    pub(super) fn refresh_stateful_layout_builders(&mut self) {
+    pub(super) fn refresh_stateful_layout_builders(
+        &mut self,
+        reconcile_before_layout: bool,
+    ) -> Result<(), TreeError> {
         let dirty = self
             .tracked
             .stateful_layout_builders
@@ -694,17 +697,37 @@ impl WidgetTree {
                 let element = self.elements.get(id.0)?;
                 let WidgetKind::LayoutBuilder {
                     revision: Some(revision),
+                    constraint_dependent,
+                    retained,
                     ..
-                } = &element.widget.kind()
+                } = element.widget.kind()
                 else {
                     return None;
                 };
-                (revision.get() != element.layout_builder_revision()).then_some(element.render)
+                (revision.get() != element.layout_builder_revision()).then(|| {
+                    let early = reconcile_before_layout
+                        && !constraint_dependent
+                        && retained.as_ref().is_some_and(|slot| slot.rebuild_before_layout());
+                    (element.render, early)
+                })
             })
             .collect::<Vec<_>>();
-        for render in dirty {
-            self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
+        let root = self.root.and_then(|element| self.render_id(element));
+        for (render, early) in dirty {
+            let Some(node) = self.renders.get(render.0) else {
+                // An early rebuild may have removed another pending builder.
+                continue;
+            };
+            if early && !node.dirty.contains(DirtyFlags::LAYOUT)
+                && let Some(constraints) = node.constraints
+                && root.is_some_and(|root| self.layout_boundary_depth(render, root).is_some())
+            {
+                self.reconcile_retained_builder_before_layout(render, constraints)?;
+            } else {
+                self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
+            }
         }
+        Ok(())
     }
     /// Whether a controlled editor needs to paint an externally set offset.
     #[doc(hidden)]

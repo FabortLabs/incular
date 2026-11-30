@@ -15,6 +15,7 @@ mod network_provider;
 mod playback;
 mod resize;
 mod stream;
+mod gif_animation;
 mod webp_animation;
 
 pub use asset_image::{
@@ -30,6 +31,7 @@ pub use bundled_cache::{
 pub use file_worker::{FileImageWorker, FileImageWorkerScope};
 pub use info::ImageInfo;
 pub use webp_animation::AnimatedWebpDecoder;
+pub use gif_animation::{AnimatedGifDecoder, has_gif_signature};
 pub use listener::{
     ImageChunkListener, ImageErrorListener, ImageListener, ImageStreamListener,
     ImageStreamSubscription,

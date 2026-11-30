@@ -682,7 +682,7 @@ impl Runtime {
         );
         let image_scope = window_scope.clone();
         tree.install_image_playback_loader(incular_widgets::internal::ImagePlaybackLoader::new(
-            move |bytes, resize| image_spawner.load_animated_webp_in(&image_scope, bytes, resize),
+            move |bytes, resize| image_spawner.load_memory_animation_in(&image_scope, bytes, resize),
         ));
         #[cfg(not(target_arch = "wasm32"))]
         let file_image_worker = {

@@ -659,7 +659,7 @@ impl WidgetTree {
                 anchor_projectable,
                 anchor_in_paint_viewport,
             }) {
-                self.refresh_stateful_layout_builders();
+                self.refresh_stateful_layout_builders(false)?;
             }
         }
         if marker.layout_slot.is_some() || measured_host.is_some() {

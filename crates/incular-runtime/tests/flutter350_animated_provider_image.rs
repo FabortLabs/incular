@@ -383,3 +383,80 @@ fn separate_mounts_of_equal_animated_memory_bytes_share_live_decoded_images() {
         drain_image_workers(&mut runtime);
     }
 }
+
+#[test]
+fn flutter_gif_only_first_frame_changes_layout() {
+    const GIF: &[u8] = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/flutter_image_animated_1x1.gif"
+    );
+    let log = FrameLog::default();
+    let callback_log = log.clone();
+    let widget = Image::memory(Arc::<[u8]>::from(GIF)).frame_builder(
+        move |_, widget, frame, synchronous| {
+            callback_log.borrow_mut().push((frame, synchronous));
+            widget
+        },
+    );
+    let mut runtime = Runtime::new(widget.into()).unwrap();
+    let t0 = Instant::now();
+    assert!(pixels(&mut runtime, t0).is_empty());
+    let root = runtime.tree().root().unwrap();
+    assert_eq!(
+        runtime.tree().element_bounds(root).unwrap().size,
+        Size::ZERO
+    );
+    let unloaded = runtime.tree().diagnostics().layouts;
+    drain_image_workers(&mut runtime);
+    assert_eq!(pixels(&mut runtime, t0), [[255, 0, 0, 255]]);
+    assert_eq!(
+        runtime.tree().element_bounds(root).unwrap().size,
+        Size::new(1., 1.)
+    );
+    let first_frame = runtime.tree().diagnostics().layouts;
+    assert!(first_frame > unloaded);
+    for (millis, color) in [(100, [0, 255, 0, 255]), (200, [0, 0, 255, 255])] {
+        drain_image_workers(&mut runtime);
+        assert_eq!(
+            pixels(&mut runtime, t0 + Duration::from_millis(millis)),
+            [color]
+        );
+        assert_eq!(runtime.tree().diagnostics().layouts, first_frame);
+        assert_eq!(
+            runtime.tree().element_bounds(root).unwrap().size,
+            Size::new(1., 1.)
+        );
+    }
+    assert_eq!(
+        *log.borrow(),
+        [
+            (None, false),
+            (Some(0), false),
+            (Some(1), false),
+            (Some(2), false)
+        ]
+    );
+}
+
+#[test]
+fn frame_builder_that_changes_child_geometry_still_relayouts() {
+    let (source, _) = playback();
+    let image = Image::playback(source).frame_builder(|_, child, frame, _| {
+        if frame == Some(1) {
+            SizedBox::new().width(22.).height(17.).child(child).into()
+        } else {
+            child
+        }
+    });
+    let mut runtime = Runtime::new(image.into()).unwrap();
+    let time = Instant::now();
+    assert!(pixels(&mut runtime, time).is_empty());
+    assert_eq!(pixels(&mut runtime, time), [[255, 0, 0, 255]]);
+    assert_eq!(runtime.tree().root_layout_size(), Some(Size::new(4., 4.)));
+    let previous = runtime.tree().diagnostics().layouts;
+    assert_eq!(
+        pixels(&mut runtime, time + Duration::from_millis(200)),
+        [[0, 0, 255, 255]]
+    );
+    assert_eq!(runtime.tree().root_layout_size(), Some(Size::new(22., 17.)));
+    assert!(runtime.tree().diagnostics().layouts > previous);
+}

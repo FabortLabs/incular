@@ -24,7 +24,8 @@ path = "src/lib.rs"
 [dependencies]
 futures-channel = { workspace = true }
 smart-default = { workspace = true }
-image = { workspace = true }
+image = { workspace = true, features = ["gif"] }
+gif = { version = "=0.14.0", default-features = false, features = ["std"] }
 image-webp = "0.2"
 incular-animation = { workspace = true }
 incular-assets = { workspace = true }

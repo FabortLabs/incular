@@ -128,7 +128,7 @@ impl ProviderImage {
     }
 
     fn new_erased(provider: AnyImageProvider) -> Self {
-        let source = match provider.animated_memory_webp() {
+        let source = match provider.animated_memory_bytes() {
             Some(bytes) => ImageWidgetSource::AnimatedMemory {
                 bytes,
                 fallback: provider,
@@ -528,6 +528,8 @@ struct PlaybackImageState {
 }
 
 impl RetainedState for PlaybackImageState {
+    const REBUILD_BEFORE_LAYOUT: bool = true;
+
     fn rebind_revision(&self, revision: Rc<Cell<u64>>) {
         *self.revision.borrow_mut() = revision;
     }
@@ -735,6 +737,8 @@ struct AnimatedMemoryState {
 }
 
 impl RetainedState for AnimatedMemoryState {
+    const REBUILD_BEFORE_LAYOUT: bool = true;
+
     fn rebind_revision(&self, revision: Rc<Cell<u64>>) {
         self.playback.rebind_revision(revision);
     }

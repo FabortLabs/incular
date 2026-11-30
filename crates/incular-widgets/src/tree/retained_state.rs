@@ -18,6 +18,10 @@ pub(crate) trait RetainedState: Any {
     /// revoked when the element unmounts, not when cached widgets drop.
     const DISPOSE_ON_UNMOUNT: bool = false;
 
+    /// Constraint-independent state that can reconcile from its last layout.
+    /// Changing its revision does not itself imply changed child geometry.
+    const REBUILD_BEFORE_LAYOUT: bool = false;
+
     fn dispose(&self) {}
 
     /// The builder now runs under `revision`: bump it to rebuild.
@@ -35,6 +39,7 @@ pub(crate) struct RetainedSlot {
     rebind: fn(&Rc<dyn Any>, Rc<Cell<u64>>),
     dispose: Option<fn(&dyn Any)>,
     factory: Option<Rc<BuilderFactory>>,
+    rebuild_before_layout: bool,
 }
 
 impl RetainedSlot {
@@ -51,6 +56,7 @@ impl RetainedSlot {
                 }
             }),
             factory: None,
+            rebuild_before_layout: S::REBUILD_BEFORE_LAYOUT,
             rebind: |value, revision| {
                 if let Some(state) = value.downcast_ref::<S>() {
                     state.rebind_revision(revision);
@@ -79,9 +85,14 @@ impl RetainedSlot {
             rebind: self.rebind,
             dispose: self.dispose,
             factory: Some(factory.clone()),
+            rebuild_before_layout: self.rebuild_before_layout,
         });
         let builder = factory(slot.clone());
         Some((slot, builder))
+    }
+
+    pub(crate) fn rebuild_before_layout(&self) -> bool {
+        self.rebuild_before_layout
     }
 
     pub(crate) fn is_state<S: RetainedState>(&self) -> bool {
