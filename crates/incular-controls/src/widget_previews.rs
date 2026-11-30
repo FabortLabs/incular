@@ -494,6 +494,22 @@ impl PreviewToolbar {
         }
     }
 
+    /// Builds the preview surface with its actual optional inspector pane.
+    /// The visibility notifier is shared with the toolbar button. Moving the
+    /// preview between the full surface and the split preserves its subtree.
+    #[must_use]
+    pub fn with_inspector_pane(
+        self,
+        gallery: impl Into<Widget>,
+        inspector: impl Into<Widget>,
+    ) -> Widget {
+        use incular_widgets::{Column, Expanded, widget_previews::preview_inspector_pane};
+
+        let visible = self.inspector_visible.clone();
+        let preview = Column::new([Widget::from(Expanded::new(gallery)), self.into()]);
+        preview_inspector_pane(preview, inspector, visible)
+    }
+
     /// Installs the selected-file control only while an Editor service is
     /// available. Hiding it must not remove or defocus the search field.
     #[must_use]

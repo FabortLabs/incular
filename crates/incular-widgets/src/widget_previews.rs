@@ -399,12 +399,68 @@ impl Preview {
     }
 }
 
+const PREVIEW_SPLIT_DIVIDER_EXTENT: f32 = 12.;
+
+/// Mounts an optional embedded inspector beside a live preview surface.
+/// The initial open split is 70% preview and 30% inspector, excluding the
+/// divider. Closing it unmounts the inspector without recreating the preview.
+#[must_use]
+pub fn preview_inspector_pane(
+    preview: impl Into<Widget>,
+    inspector: impl Into<Widget>,
+    visible: ValueNotifier<bool>,
+) -> Widget {
+    use crate::{GlobalKey, KeyedSubtree, LayoutBuilder, layout::SplitView};
+
+    let preview = Widget::from(KeyedSubtree::new(GlobalKey::new(), preview));
+    let inspector = inspector.into();
+    Builder::new(move |_| {
+        if !visible.value() {
+            return preview.clone();
+        }
+        let preview = preview.clone();
+        let inspector = inspector.clone();
+        let fraction = ValueNotifier::new(0.7_f32);
+        LayoutBuilder::new(move |_, constraints| {
+            let width = constraints.max_width();
+            let height = constraints.max_height();
+            let available = (width - PREVIEW_SPLIT_DIVIDER_EXTENT).max(0.);
+            let stretch = |child| {
+                if height.is_finite() {
+                    SizedBox::new().height(height).child(child).into()
+                } else {
+                    child
+                }
+            };
+            let current = fraction.value();
+            let fraction = fraction.clone();
+            let split = SplitView::horizontal(stretch(preview.clone()), stretch(inspector.clone()));
+            // The Flutter preview assigns the exact available pixels to each
+            // pane. Integer flex ratios can shift the divider by a pixel.
+            let split = if available.is_finite() {
+                split.first_extent(available * current)
+            } else {
+                split.split_fraction(current)
+            };
+            preview_split_view(split.on_split_changed(move |delta| {
+                if width.is_finite() && available > 0. {
+                    // The reference normalizes the gesture against the full
+                    // split width, and uses the divider-free width for layout.
+                    fraction.set_value((fraction.value() + delta / width).clamp(0., 1.));
+                }
+            }))
+        })
+        .into()
+    })
+    .into()
+}
+
 /// Applies the preview host's divider behavior to its two-pane split.
 /// The divider owns iframe pointer suppression only during the active drag.
 #[must_use]
 pub fn preview_split_view(split: crate::layout::SplitView) -> Widget {
     split
-        .divider_hit_extent(12.)
+        .divider_hit_extent(PREVIEW_SPLIT_DIVIDER_EXTENT)
         .drag_start_behavior(incular_core::DragStartBehavior::Down)
         .divider_drag_guard(incular_platform::suppress_browser_iframe_pointer_events)
         .into()

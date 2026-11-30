@@ -413,3 +413,29 @@ INCULAR_PREVIEW_RUSTC_SMOKE="$(command -v rustc)" cargo test --locked --offline 
   -p incular-devtools --features preview-watch --test flutter350_preview_codegen \
   --test flutter350_preview_ide -- --test-threads=1
 ```
+
+## The inspector toolbar mounts and removes a real split pane
+
+The unchanged pinned `widget_inspector_test.dart:150` passed: the inspector
+starts hidden; one tap adds its split pane, and a second tap removes it.
+Native `PreviewToolbar::with_inspector_pane` binds the actual inspector
+pane to the same notifier as the toolbar button. The native runtime sends
+real pointer input to the control. It verifies that the inspector mounts
+and unmounts while the preview retains its element and keyboard focus.
+
+An authored probe of Flutter's actual `SplitPane` additionally checked the
+two available-width shares, the 12 logical-pixel divider, full-height
+panes, and exact drag geometry. At width 1012, the initial pane widths
+are 700 and 300. A 100-pixel drag adds `100 * 1000 / 1012` to the first
+pane, not 100; reopening restores the initial fraction. The native pane
+assigns the exact layout extents rather than rounding fractional flex
+weights. The authored geometry check does not add another paired case.
+
+```bash
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh scaffold widget_inspector_test.dart \
+  'Embedded DevTools Widget Inspector can be toggled'
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh scaffold-probe preview_inspector_split_test.dart \
+  'Preview split uses exact pane fractions and full-width drag deltas'
+cargo test --locked --offline -j1 -p incular-runtime --test flutter350_preview_inspector_pane \
+  --test button_click_focus -- --test-threads=1
+```

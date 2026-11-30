@@ -10,6 +10,8 @@ a version and date when publishing.
 - Widget preview entries retain their declaration's editor location.
   Generated registries expose `gallery_entry()` and embedded inspectors
   can pass a host-owned navigator to `PreviewInspectorSelection`.
+- `PreviewToolbar::with_inspector_pane` opens a resizable inspector without
+  replacing the preview or dropping its focus.
 
 - Mounted wheel rows paint and hit test through their cylindrical
   projection. The magnifier clips partial rows; outer dimming shares
