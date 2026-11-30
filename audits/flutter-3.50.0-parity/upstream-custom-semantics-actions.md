@@ -69,3 +69,9 @@ must not fire. The inverse-transformed local bounds decide the result.
 
 Twenty-nine focused Rust checks passed. Overlapping nodes with custom
 traversal order and native coordinate conversion are separate cases.
+
+A focused authored regression rebuilds the same keyed widget with the
+same name and action but a new callback. The old AccessKit request still
+translates to the same node and action IDs, invokes only the replacement
+callback, and requires no native tree update. All eleven runtime custom
+action tests passed. This does not add an upstream registration.

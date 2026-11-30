@@ -273,6 +273,65 @@ fn an_accesskit_request_reaches_the_live_retained_custom_callback() {
 }
 
 #[test]
+fn replacing_only_the_callback_keeps_the_native_action_live_without_republishing() {
+    use accesskit::{Action, ActionData, ActionRequest, NodeId, TreeId};
+    use incular_accessibility::AccessKitProjection;
+
+    let calls = Rc::new(Cell::new([0, 0]));
+    let build = |slot: usize| {
+        let calls = calls.clone();
+        Widget::from(
+            Semantics::new(SizedBox::from_size(Size::new(10., 10.)))
+                .label("Connection failed")
+                .custom_action(CustomSemanticsAction::new("Retry"), move || {
+                    let mut counts = calls.get();
+                    counts[slot] += 1;
+                    calls.set(counts);
+                }),
+        )
+        .with_key(1_u64)
+    };
+    let mut runtime = Runtime::new(build(0)).unwrap();
+    frame(&mut runtime);
+
+    let semantic = labelled_node(&runtime, "Connection failed");
+    let action_id = runtime
+        .tree()
+        .semantics()
+        .node(semantic)
+        .unwrap()
+        .state
+        .custom_actions[0];
+    let mut projection = AccessKitProjection::new();
+    projection.sync(runtime.tree().semantics(), 1.).unwrap();
+    let native = projection.native_node_id(semantic).unwrap();
+    let request = ActionRequest {
+        action: Action::CustomAction,
+        target_tree: TreeId::ROOT,
+        target_node: NodeId(native),
+        data: Some(ActionData::CustomAction(
+            i32::try_from(action_id.0).unwrap(),
+        )),
+    };
+    let mapped = projection.translate_action(&request).unwrap();
+    assert!(runtime.dispatch_semantic_action(mapped.node, mapped.action));
+    assert_eq!(calls.get(), [1, 0]);
+
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), build(1))
+        .unwrap();
+    frame(&mut runtime);
+    assert_eq!(labelled_node(&runtime, "Connection failed"), semantic);
+    assert!(projection.sync(runtime.tree().semantics(), 1.).is_none());
+    assert_eq!(projection.native_node_id(semantic), Some(native));
+    let mapped = projection.translate_action(&request).unwrap();
+    assert_eq!(mapped.node, semantic);
+    assert_eq!(mapped.action, SemanticAction::Custom(action_id));
+    assert!(runtime.dispatch_semantic_action(mapped.node, mapped.action));
+    assert_eq!(calls.get(), [1, 1]);
+}
+
+#[test]
 fn tap_and_long_press_hints_are_overrides_not_additional_callbacks() {
     use incular_semantics::SemanticActionKind;
 
