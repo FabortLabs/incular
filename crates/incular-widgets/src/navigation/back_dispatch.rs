@@ -294,6 +294,11 @@ impl BackButtonDispatcher {
         !state.handlers.is_empty() || !state.children.is_empty() || !state.pop_guards.is_empty()
     }
 
+    pub(super) fn same_dispatcher(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.state, &other.state)
+    }
+
+
     /// Returns the number of local back handlers.
     #[must_use]
     pub fn handler_count(&self) -> usize {

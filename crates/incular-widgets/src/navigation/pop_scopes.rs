@@ -5,11 +5,69 @@ use super::back_dispatch::{
 };
 use crate::Widget;
 use serde_json::Value;
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 type PopCallback = Rc<dyn Fn(bool, Option<Value>)>;
 type ResultCallback = Rc<dyn Fn(Option<Value>)>;
 type PopHandler = Rc<dyn Fn() -> PopAttempt>;
+
+type InstallBackRegistration = Rc<dyn Fn(&BackButtonDispatcher) -> Option<BackRegistration>>;
+
+struct MountedBackRegistration {
+    binding: RefCell<Option<BackBinding>>,
+}
+
+struct BackBinding {
+    dispatcher: BackButtonDispatcher,
+    installer: InstallBackRegistration,
+    _token: Option<BackRegistration>,
+}
+
+impl crate::tree::RetainedState for MountedBackRegistration {
+    fn rebind_revision(&self, _: Rc<Cell<u64>>) {}
+}
+
+/// A reusable Widget descriptor may be cloned into multiple mounted
+/// positions or survive removal. Each mount owns its own guard or
+/// callback token, and changing its ambient dispatcher moves the token.
+fn mount_back_registration(
+    explicit_dispatcher: Option<BackButtonDispatcher>,
+    install: InstallBackRegistration,
+    child: Widget,
+) -> Widget {
+    Widget::mount_scoped_builder(
+        |_| MountedBackRegistration {
+            binding: RefCell::new(None),
+        },
+        move |state, context| {
+            let dispatcher = explicit_dispatcher
+                .clone()
+                .or_else(|| context.depend_on::<BackButtonDispatcher>());
+            let mut binding = state.binding.borrow_mut();
+            if let Some(dispatcher) = dispatcher {
+                let unchanged = binding.as_ref().is_some_and(|old| {
+                    old.dispatcher.same_dispatcher(&dispatcher)
+                        && Rc::ptr_eq(&old.installer, &install)
+                });
+                if !unchanged {
+                    *binding = None;
+                    let token = install(&dispatcher);
+                    *binding = Some(BackBinding {
+                        dispatcher,
+                        installer: install.clone(),
+                        _token: token,
+                    });
+                }
+            } else {
+                *binding = None;
+            }
+            child.clone()
+        },
+    )
+}
 
 #[derive(Default)]
 struct PopScopeState {
@@ -161,21 +219,11 @@ impl PopScope {
 impl From<PopScope> for Widget {
     fn from(value: PopScope) -> Self {
         let controller = value.controller;
-        let explicit_dispatcher = value.dispatcher;
-        let child = value.child;
-        let registration = Rc::new(RefCell::new(None::<BackRegistration>));
-        let registration_state = registration.clone();
-        Widget::layout_builder(move |context, _| {
-            if registration_state.borrow().is_none() {
-                let dispatcher = explicit_dispatcher
-                    .clone()
-                    .or_else(|| context.depend_on::<BackButtonDispatcher>());
-                if let Some(dispatcher) = dispatcher {
-                    *registration_state.borrow_mut() = Some(controller.register(&dispatcher));
-                }
-            }
-            child.clone()
-        })
+        mount_back_registration(
+            value.dispatcher,
+            Rc::new(move |dispatcher| Some(controller.register(dispatcher))),
+            value.child,
+        )
     }
 }
 
@@ -377,21 +425,11 @@ impl NavigatorPopHandler {
 impl From<NavigatorPopHandler> for Widget {
     fn from(value: NavigatorPopHandler) -> Self {
         let controller = value.controller;
-        let explicit_dispatcher = value.dispatcher;
-        let child = value.child;
-        let registration = Rc::new(RefCell::new(None::<BackRegistration>));
-        let registration_state = registration.clone();
-        Widget::layout_builder(move |context, _| {
-            if registration_state.borrow().is_none() {
-                let dispatcher = explicit_dispatcher
-                    .clone()
-                    .or_else(|| context.depend_on::<BackButtonDispatcher>());
-                if let Some(dispatcher) = dispatcher {
-                    *registration_state.borrow_mut() = Some(controller.register(&dispatcher));
-                }
-            }
-            child.clone()
-        })
+        mount_back_registration(
+            value.dispatcher,
+            Rc::new(move |dispatcher| Some(controller.register(dispatcher))),
+            value.child,
+        )
     }
 }
 
@@ -454,24 +492,18 @@ impl BackButtonListener {
 
 impl From<BackButtonListener> for Widget {
     fn from(value: BackButtonListener) -> Self {
-        let callback = value.callback;
-        let explicit_dispatcher = value.dispatcher;
-        let child = value.child;
-        let registration = Rc::new(RefCell::new(None::<BackRegistration>));
-        let registration_state = registration.clone();
-        Widget::layout_builder(move |context, _| {
-            if registration_state.borrow().is_none()
-                && let (Some(callback), Some(dispatcher)) = (
-                    callback.clone(),
-                    explicit_dispatcher
-                        .clone()
-                        .or_else(|| context.depend_on::<BackButtonDispatcher>()),
-                )
-            {
-                *registration_state.borrow_mut() =
-                    Some(dispatcher.add_callback(move || callback()));
-            }
-            child.clone()
-        })
+        let Some(callback) = value.callback else {
+            // Removing the callback releases the mounted registration at
+            // update time, even before the replacement child is laid out.
+            return Widget::layout_builder(move |_, _| value.child.clone());
+        };
+        mount_back_registration(
+            value.dispatcher,
+            Rc::new(move |dispatcher| {
+                let callback = callback.clone();
+                Some(dispatcher.add_callback(move || callback()))
+            }),
+            value.child,
+        )
     }
 }
