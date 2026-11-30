@@ -74,3 +74,26 @@ cargo test --locked --offline -j1 -p incular-assets \
 cargo test --locked --offline -j1 -p incular-desktop --features devtools \
   --test devtools_inspect -- --test-threads=1
 ```
+
+## App, render and layer tree diagnostics; reassemble
+
+The pinned isolated runner passed all four selected callbacks. Six
+focused native tests passed, covering typed snapshots and real hot
+reassembly.
+
+| Original line | Native behavior verified | Remaining gap |
+| --- | --- | --- |
+| 281, debugDumpApp | The live widget tree provides a parentless Padding root and its linked child. Closing the only window leaves no tree, the application dump contains just its header, and querying the old ID reports that it is stale. | Incular builds its root during construction. Its empty state after closure is not Flutter's initial boot state, and the Dart VM service's diagnostic string is absent. |
+| 312, debugDumpRenderTree | A mounted view agrees on 2,400×1,800 physical pixels, 800×600 logical pixels, device scale 3, and exact logical parent and child layout bounds. Repeated diagnostics do not request frames. | Typed runtime snapshots replace Flutter's RenderView and its formatted debug text. |
+| 335, debugDumpLayerTree | Reads return the same actual retained picture geometry and bidirectional parent/child links, with no view wake. | Incular retains logical picture geometry and reports device scale separately. There is no Flutter RenderView-owned root TransformLayer/engine-layer pair or string dump. |
+| 1277, reassemble | Reassembly queues each retained root and doesn't run either synchronously. Drawing only the primary leaves the second queued; each window rebuilds exactly once when drawn. The other native tests check live signal state, preview and pointer behavior. | The hot-reload feature exposes a synchronous scheduling API, not a Dart service future that completes after its scheduled frame. |
+
+All four are partial matches, not paired credit.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-service-extension-reference-linux.sh \
+  'Service extensions - debugDumpApp' 'Service extensions - debugDumpRenderTree' \
+  'Service extensions - debugDumpLayerTree' 'Service extensions - reassemble'
+cargo test --locked --offline -j1 -p incular-runtime --features devtools,hot-reload \
+  --test flutter350_debug_tree_diagnostics --test hot_reload -- --test-threads=1
+```

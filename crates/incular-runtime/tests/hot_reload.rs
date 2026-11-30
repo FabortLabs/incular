@@ -50,8 +50,16 @@ fn reassemble_rebuilds_every_window_root_once() {
     application.reassemble();
     assert!(application.frame_requested(primary));
     assert!(application.frame_requested(secondary));
+    assert_eq!(
+        (primary_builds.get(), secondary_builds.get()),
+        (primary_before, secondary_before)
+    );
     frame(&mut application, primary);
+    assert!(!application.frame_requested(primary));
+    assert!(application.frame_requested(secondary));
+    assert_eq!(secondary_builds.get(), secondary_before);
     frame(&mut application, secondary);
+    assert!(!application.frame_requested(secondary));
     assert_eq!(primary_builds.get(), primary_before + 1);
     assert_eq!(secondary_builds.get(), secondary_before + 1);
 

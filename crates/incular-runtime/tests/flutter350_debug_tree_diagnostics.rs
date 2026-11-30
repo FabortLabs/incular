@@ -1,0 +1,100 @@
+#![cfg(feature = "devtools")]
+
+use std::time::Instant;
+
+use incular_config::Constraints;
+use incular_core::{Color, Size};
+use incular_devtools_protocol::{DevWindowId, ErrorCode, TreeDelta};
+use incular_platform::{PhysicalSize, PlatformEvent, WindowEvent, WindowMetrics};
+use incular_runtime::Application;
+use incular_widgets::{Padding, Widget};
+
+#[test]
+fn mounted_debug_queries_share_live_geometry_without_scheduling_work() {
+    let mut app = Application::new(|_| {
+        Padding::all(10., Widget::box_(Size::new(30., 20.), Color::WHITE)).into()
+    })
+    .unwrap();
+    let window = app.primary_window();
+    let id = DevWindowId::new(
+        u64::from(window.index()) + 1,
+        u64::from(window.generation()),
+    );
+    let physical = PhysicalSize::new(2400, 1800);
+    let logical = Size::new(800., 600.);
+    app.handle_window_event(WindowEvent::platform(
+        window,
+        PlatformEvent::Metrics(WindowMetrics::new(physical, 3.)),
+    ));
+    app.run_window_frame_at(window, Constraints::tight(logical), Instant::now())
+        .unwrap()
+        .expect("initial scene");
+    assert!(!app.frame_requested(window));
+
+    let metrics = app.window_diagnostics(window).unwrap();
+    assert_eq!(
+        (
+            metrics.physical_size,
+            metrics.logical_size,
+            metrics.scale_factor
+        ),
+        (physical, logical, 3.)
+    );
+    let bounds = app.devtools_window_layout_bounds(window, 8);
+    assert!(bounds.contains(&[0., 0., 800., 600.]), "{bounds:?}");
+    assert!(bounds.contains(&[10., 10., 780., 580.]), "{bounds:?}");
+
+    let widget_tree = app.devtools_widget_tree(id).unwrap();
+    let [
+        TreeDelta::Snapshot {
+            root,
+            nodes,
+            truncated,
+            ..
+        },
+    ] = widget_tree.as_slice()
+    else {
+        panic!("expected one complete mounted widget snapshot");
+    };
+    assert!(!truncated);
+    assert_eq!(root.type_name, "Padding");
+    assert_eq!(root.parent, None);
+    assert_eq!(root.child_ids.len(), 1);
+    assert!(
+        nodes
+            .iter()
+            .any(|node| node.id == root.child_ids[0] && node.parent == Some(root.id))
+    );
+
+    let (layers, truncated) = app.devtools_layer_tree(id).unwrap();
+    assert!(!truncated);
+    let root_layer = layers.first().expect("retained layer root");
+    assert_eq!(root_layer.parent, None);
+    assert!(
+        layers.iter().any(|layer| {
+            layer.kind == "Picture" && layer.bounds == Some([10., 10., 780., 580.])
+        }),
+        "{layers:?}"
+    );
+    for layer in &layers[1..] {
+        let parent = layer.parent.expect("non-root layers have a parent");
+        assert!(
+            layers
+                .iter()
+                .any(|entry| entry.id == parent && entry.children.contains(&layer.id))
+        );
+    }
+    assert_eq!(app.devtools_widget_tree(id).unwrap(), widget_tree);
+    assert_eq!(app.devtools_layer_tree(id).unwrap(), (layers, false));
+    assert!(!app.frame_requested(window));
+    assert_eq!(
+        app.window_diagnostics(window).unwrap().requested_frames,
+        metrics.requested_frames
+    );
+
+    assert!(app.close_window(window));
+    assert!(app.active_window_ids().is_empty());
+    assert_eq!(app.debug_dump(), "Application");
+    assert_eq!(app.devtools_widget_tree(id), Err(ErrorCode::StaleId));
+    assert_eq!(app.devtools_layer_tree(id), Err(ErrorCode::StaleId));
+}
