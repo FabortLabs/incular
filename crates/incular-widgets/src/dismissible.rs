@@ -10,7 +10,7 @@ use std::{
 };
 
 use incular_animation::{AnimationController, AnimationStatus, Curve};
-use incular_config::{Alignment, Constraints, TextDirection};
+use incular_config::{AlignmentDirectional, Constraints, TextDirection};
 use incular_core::{DragStartBehavior, Offset, Size};
 
 use crate::async_builders::UiFutureSubscription;
@@ -564,27 +564,6 @@ impl DismissState {
         };
         let content: Widget =
             FractionalTranslation::new(translation, self.config.child.clone()).into();
-        if self.resizing.get()
-            && let Some(resize) = &self.resize_controller
-        {
-            // The child has slid out; the collapse shrinks the space it
-            // leaves across the drag axis. Flutter replaces the child with an
-            // empty box of its prior size (`_sizePriorToCollapse`), so the
-            // child leaves the tree when the resize starts.
-            let factor = 1.0 - resize_time_curve(resize.value());
-            let prior = self.size_prior_to_collapse.get();
-            let placeholder: Widget = SizedBox::new()
-                .width(prior.width)
-                .height(prior.height)
-                .into();
-            let align = Align::new(Alignment::CENTER, placeholder);
-            let align = if x_axis {
-                align.height_factor(factor)
-            } else {
-                align.width_factor(factor)
-            };
-            return ClipRect::new(align).into();
-        }
         let direction = self.dismiss_direction();
         let background = match &self.config.secondary_background {
             Some(secondary)
@@ -597,6 +576,33 @@ impl DismissState {
             }
             _ => self.config.background.clone(),
         };
+        if self.resizing.get()
+            && let Some(resize) = &self.resize_controller
+        {
+            // Flutter retains the selected background in a SizedBox of
+            // the pre-collapse size. Its SizeTransition clips the shrinking
+            // axis without relaying out the background at each new extent.
+            let factor = 1.0 - resize_time_curve(resize.value());
+            let prior = self.size_prior_to_collapse.get();
+            let full_size = SizedBox::new().width(prior.width).height(prior.height);
+            let full_size = match background {
+                Some(background) => full_size.child(background),
+                None => full_size,
+            };
+            let alignment = if x_axis {
+                AlignmentDirectional::new(-1.0, 0.0)
+            } else {
+                AlignmentDirectional::new(0.0, -1.0)
+            }
+            .resolve(self.text_direction.get());
+            let align = Align::new(alignment, full_size);
+            let align = if x_axis {
+                align.height_factor(factor)
+            } else {
+                align.width_factor(factor)
+            };
+            return ClipRect::new(align).into();
+        }
         let Some(background) = background.filter(|_| progress > 0.0) else {
             return content;
         };
