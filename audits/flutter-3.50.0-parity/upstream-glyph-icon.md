@@ -60,3 +60,17 @@ The pinned `widgets/icon_data_test.dart:10` passes. The native
 omits that field for null data. It also verifies the specialized node
 type and inspector delegate ordering and the compact view's omission
 of specialized metadata.
+
+### Clear coverage evidence
+
+The focused `glyph_icon_clear_pixels_test.dart` probe finds fully
+covered pixels, partial edge pixels, and untouched background in a
+pinned 80 × 80 Flutter icon. With icon opacity .5, Clear still removes
+exactly the glyph's coverage from an opaque backdrop.
+
+The focused native wgpu readback in `flutter350_glyph_icon_clear_pixels`
+shows that an opaque glyph used as a destination-out mask produces the
+same coverage rule, with at most one alpha-byte difference and no
+changes away from the glyph. This measures the existing renderer building
+block, not a public GlyphIcon foreground setting. The original :392
+registration stays open.
