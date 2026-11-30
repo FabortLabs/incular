@@ -38,6 +38,13 @@ pub trait BackGestureObserver {
     fn handle_pop_route(&self) -> bool {
         false
     }
+
+    /// A retained navigator is selected by its mounted view before the
+    /// runtime falls back to thread-level platform observers.
+    #[doc(hidden)]
+    fn uses_mounted_pop_route(&self) -> bool {
+        false
+    }
 }
 
 /// The observer callback that failed.
@@ -172,19 +179,33 @@ pub fn dispatch_pop_route() -> bool {
 /// The checked form of [`dispatch_pop_route`], with observer failures.
 #[must_use]
 pub fn dispatch_pop_route_checked() -> BackGestureDispatch {
-    let observers = REGISTRY.with(|registry| registry.borrow().observers.clone());
     let mut report = BackGestureDispatch::default();
-    // Incular's automatically registered nested navigators retain newest-first
-    // priority. A failing observer declines and does not stop the fallback.
-    let handled = observers.iter().rev().any(|(_, observer)| {
-        report
-            .call(BackGestureNotification::PopRoute, || {
-                observer.handle_pop_route()
-            })
-            .unwrap_or(false)
-    });
-    report.handled = handled;
+    report.handled = dispatch_registered_pop_route(&mut report, true);
     report
+}
+
+/// Dispatches actual mounted routes before thread-level platform observers.
+/// The latter still receive Back if no visible route handles it, but
+/// already-considered navigators must not receive a second chance.
+#[doc(hidden)]
+pub fn dispatch_mounted_pop_route(
+    routes: impl IntoIterator<Item = impl FnOnce() -> bool>,
+) -> bool {
+    let mut report = BackGestureDispatch::default();
+    report.handled = routes.into_iter().any(|route| {
+        report.call(BackGestureNotification::PopRoute, route).unwrap_or(false)
+    }) || dispatch_registered_pop_route(&mut report, false);
+    report.report()
+}
+
+fn dispatch_registered_pop_route(report: &mut BackGestureDispatch, include_mounted: bool) -> bool {
+    let observers = REGISTRY.with(|registry| registry.borrow().observers.clone());
+    // A failing callback declines and does not interrupt the fallback.
+    observers.iter().rev().any(|(_, observer)| {
+        (include_mounted || !observer.uses_mounted_pop_route()) && report
+            .call(BackGestureNotification::PopRoute, || observer.handle_pop_route())
+            .unwrap_or(false)
+    })
 }
 
 /// Delivers one stage of a back gesture to the observers, as Flutter's

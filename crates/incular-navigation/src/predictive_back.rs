@@ -23,6 +23,18 @@ pub(crate) struct BackGestureState {
 }
 
 impl Navigator {
+    /// Floats at the first route so system Back can bubble out of this host.
+    #[doc(hidden)]
+    pub fn handle_mounted_pop_route(&self) -> bool {
+        self.can_pop()
+            && matches!(
+                self.maybe_pop(),
+                crate::PopResult::Popped(_)
+                    | crate::PopResult::HandledLocally
+                    | crate::PopResult::Blocked
+            )
+    }
+
     /// Flutter `NavigatorState.userGestureInProgress`: whether a user
     /// gesture, such as a predictive back swipe, is driving a route
     /// transition.
@@ -168,17 +180,13 @@ impl BackGestureObserver for NavigatorBackGestureObserver {
         }
     }
 
-    /// `WidgetsApp.didPopRoute`: `navigator.maybePop()`, which leaves the
-    /// first route in place so the system back can leave the app.
+    fn uses_mounted_pop_route(&self) -> bool {
+        true
+    }
+
     fn handle_pop_route(&self) -> bool {
-        self.navigator.upgrade().is_some_and(|navigator| {
-            navigator.can_pop()
-                && matches!(
-                    navigator.maybe_pop(),
-                    crate::navigator::PopResult::Popped(_)
-                        | crate::navigator::PopResult::HandledLocally
-                        | crate::navigator::PopResult::Blocked
-                )
-        })
+        self.navigator
+            .upgrade()
+            .is_some_and(|navigator| navigator.handle_mounted_pop_route())
     }
 }

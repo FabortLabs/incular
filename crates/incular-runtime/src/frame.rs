@@ -5754,8 +5754,8 @@ impl Runtime {
     /// gesture), as Flutter handles it: the key goes to the focused widgets
     /// first (`LogicalKeyboardKey.goBack`, [`Code::BrowserBack`] here);
     /// unhandled, it becomes `popRoute`, which closes the topmost popup
-    /// (Flutter's popup routes) and otherwise asks the back observers, such
-    /// as navigators, to pop ([`incular_widgets::dispatch_pop_route`]).
+    /// (Flutter's popup routes), then asks the mounted active navigator
+    /// branches from the inside out before asking platform observers.
     /// Returns `false` when nothing used it; the host then leaves the app,
     /// as Flutter's `SystemNavigator.pop` does.
     pub fn handle_back_button(&mut self) -> bool {
@@ -5774,7 +5774,12 @@ impl Runtime {
             .dispatch_keyboard(self.focused, key(incular_core::KeyState::Up));
         let handled = handled
             || self.dismiss_transients(incular_widgets::TransientDismissReason::Escape)
-            || incular_widgets::dispatch_pop_route();
+            || incular_widgets::internal::dispatch_mounted_pop_route(
+                self.tree
+                    .active_pop_scopes::<incular_navigation::Navigator>()
+                    .into_iter()
+                    .map(|navigator| move || navigator.handle_mounted_pop_route()),
+            );
         if handled {
             self.frame_requested = true;
         }
