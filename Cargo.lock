@@ -2686,6 +2686,7 @@ version = "0.1.5"
 dependencies = [
  "bitflags 2.13.1",
  "criterion",
+ "futures-channel",
  "icu_segmenter",
  "image",
  "incular-animation",

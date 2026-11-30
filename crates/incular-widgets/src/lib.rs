@@ -92,6 +92,7 @@ mod painting_effects;
 mod platform_view;
 mod platform_widgets;
 mod provider_image;
+mod precache_image;
 mod radio_selection;
 mod raw_input;
 mod raw_menu_anchor;
@@ -430,6 +431,7 @@ pub use platform_widgets::{
     PlatformMenuShortcut, PlatformMenuSnapshot, PlatformMenuSnapshotNode, PlatformMenuUpdate,
     ShortcutModifiers,
 };
+pub use precache_image::precache_image;
 pub use provider_image::{
     ImageErrorBuilder, ImageFrameBuilder, ImageLoadingBuilder, ProviderImage,
 };

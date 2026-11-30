@@ -6932,3 +6932,9 @@ packages/flutter/test/widgets/image_test.dart	952	Verify Image shows correct Ren
 packages/flutter/test/widgets/image_test.dart	997	Image State can be reconfigured to use another image	paired-match	upstream-provider-image-render-lifetime.md
 packages/flutter/test/widgets/image_test.dart	2681	Reports image size when painted	paired-match	upstream-provider-image-render-lifetime.md
 packages/flutter/test/widgets/image_test.dart	2721	Disposes image handle when disposed	paired-mismatch	upstream-provider-image-render-lifetime.md
+packages/flutter/test/widgets/image_test.dart	789	Precache	paired-match	upstream-precache-image.md
+packages/flutter/test/widgets/image_test.dart	816	Precache removes original listener immediately after future completes, does not crash on successive calls #25143	paired-match	upstream-precache-image.md
+packages/flutter/test/widgets/image_test.dart	853	Precache completes with onError on error	paired-mismatch	upstream-precache-image.md
+packages/flutter/test/widgets/image_test.dart	2424	precacheImage does not hold weak ref for more than a frame	paired-match	upstream-precache-image.md
+packages/flutter/test/widgets/image_test.dart	2482	precacheImage allows time to take over weak reference	paired-match	upstream-precache-image.md
+packages/flutter/test/widgets/image_test.dart	2540	evict an image during precache	paired-match	upstream-precache-image.md

@@ -22,6 +22,7 @@ workspace = true
 path = "src/lib.rs"
 
 [dependencies]
+futures-channel = { workspace = true }
 tracing = { workspace = true }
 bitflags = { workspace = true }
 thiserror = { workspace = true }
