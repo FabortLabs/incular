@@ -43,12 +43,19 @@ passes. The neutral Dart probe and native
 keep the in-flight shuttle mounted on the same element through the
 breakpoint. Before the fix Incular switched to the home shuttle at
 reversal. The native test now also ensures the overlay disappears
-after the last reverse sample. This is a partial translation of the
-original: the original also compares the different Material arc from a
-separate settled push. Flutter invokes its builder once per shuttle;
-Incular's existing per-frame scalar builder API still invokes it on
-updates, but keeps the original builder and widget identity over this
-reversal.
+after the last reverse sample. A second, fully settled push and regular
+pop now compares the separately created reversed-endpoint path in both
+neutral harnesses. At 70% and 80% this ordinary pop follows the fresh
+asymmetric tween instead of either corresponding interrupted position.
+The Flutter variant uses a Material arc to distinguish the paths; the
+paired neutral comparisons use the same cubic custom tween in both
+frameworks without taking on design-system parity.
+
+Flutter invokes its builder once per shuttle. Incular's existing
+per-frame scalar builder API still invokes it on updates, but keeps the
+same mounted shuttle and original builder over the interrupted reversal.
+This known API difference is outside the pinned registration's geometry
+assertions.
 
 ## Outlet-started page routes
 

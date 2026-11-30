@@ -95,6 +95,43 @@ fn interrupted_push_retraces_its_original_tween_with_the_same_shuttle() {
     }
     frame(&mut runtime, 257);
     assert!(runtime.tree().element_with_key(&shuttle_key).is_none());
+
+    // After a settled push, pop starts a fresh tween with the endpoints
+    // swapped. It must *not* reuse the asymmetric path sampled above.
+    navigator.push(
+        Route::new("/details", page(110., "detail-shuttle")).transition(RouteTransition::fade_in(
+            Duration::from_millis(300),
+            at(280),
+        )),
+    );
+    frame(&mut runtime, 280);
+    frame(&mut runtime, 300);
+    frame(&mut runtime, 590);
+    assert!(runtime.tree().element_with_key(&shuttle_key).is_none());
+    assert!(navigator.pop().is_some());
+    frame(&mut runtime, 600);
+    frame(&mut runtime, 600);
+    let home_x = |runtime: &Runtime| {
+        let tree = runtime.tree();
+        let element = tree
+            .element_with_key(&home_shuttle_key)
+            .expect("fresh return shuttle");
+        tree.element_geometry(element)
+            .unwrap()
+            .0
+            .transform_point(Offset::ZERO)
+            .x
+    };
+    assert!((home_x(&runtime) - 110.).abs() < 0.001);
+    for tenth in 7..=8 {
+        frame(&mut runtime, 600 + tenth * 30);
+        let progress = tenth as f32 / 10.;
+        let x = home_x(&runtime);
+        assert!((x - (110. - 100. * progress.powi(3))).abs() < 0.001);
+        assert!((x - positions[10 - tenth as usize]).abs() > 0.001);
+    }
+    frame(&mut runtime, 901);
+    assert!(runtime.tree().element_with_key(&home_shuttle_key).is_none());
 }
 
 #[test]

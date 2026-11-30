@@ -1492,7 +1492,7 @@ packages/flutter/test/widgets/table_test.dart	923	Set defaultVerticalAlignment t
 packages/flutter/test/widgets/sliver_visibility_test.dart	35	SliverVisibility	partial-match	upstream-sliver-visibility.md
 packages/flutter/test/widgets/heroes_test.dart	732	Default Hero animation is fastOutSlowIn	paired-match	frame-hero-return-flight.md
 packages/flutter/test/widgets/heroes_test.dart	3400	Default popped hero uses fastOutSlowIn curve	paired-match	frame-hero-return-flight.md
-packages/flutter/test/widgets/heroes_test.dart	2013	Pop interrupts push, reverses flight	partial-match	frame-hero-return-flight.md#interrupted-push
+packages/flutter/test/widgets/heroes_test.dart	2013	Pop interrupts push, reverses flight	paired-match	frame-hero-return-flight.md#interrupted-push
 packages/flutter/test/widgets/heroes_test.dart	945	Popping on first frame does not cause hero observer to crash	paired-match	frame-hero-return-flight.md#outlet-started-page-routes
 packages/flutter/test/services/text_editing_delta_test.dart	13	Verify creation of insertion delta when inserting at a collapsed selection.	paired-match	upstream-text-editing-delta-wire.md
 packages/flutter/test/services/text_editing_delta_test.dart	40	Verify creation of insertion delta when inserting at end of composing region.	paired-match	upstream-text-editing-delta-wire.md
