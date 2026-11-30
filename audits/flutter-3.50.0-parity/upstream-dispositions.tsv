@@ -6768,3 +6768,10 @@ packages/flutter/test/rendering/platform_view_test.dart	228	created callback is 
 packages/flutter/test/rendering/platform_view_test.dart	260	render object changed its visual appearance after texture is created	partial-match	upstream-render-platform-controller-lifecycle.md
 packages/flutter/test/rendering/platform_view_test.dart	304	markNeedsPaint does not get called on a disposed RO	paired-match	upstream-render-platform-controller-lifecycle.md
 packages/flutter/test/rendering/platform_view_test.dart	406	markNeedsPaint does not get called when setting the same viewController	paired-match	upstream-render-platform-controller-lifecycle.md
+packages/flutter/test/rendering/pipeline_owner_tree_test.dart	295	when manifold enables semantics all PipelineOwners in tree create SemanticsOwner	partial-match	upstream-pipeline-owner-tree-lifetimes.md
+packages/flutter/test/rendering/pipeline_owner_tree_test.dart	350	when manifold enables semantics all PipelineOwners in tree that did not have a SemanticsOwner create one	partial-match	upstream-pipeline-owner-tree-lifetimes.md
+packages/flutter/test/rendering/pipeline_owner_tree_test.dart	416	PipelineOwner can dispose local handle even when manifold forces semantics to on	partial-match	upstream-pipeline-owner-tree-lifetimes.md
+packages/flutter/test/rendering/pipeline_owner_tree_test.dart	482	can hold on to local handle when manifold turns off semantics	partial-match	upstream-pipeline-owner-tree-lifetimes.md
+packages/flutter/test/rendering/pipeline_owner_tree_test.dart	564	attach update semanticsOwner	partial-match	upstream-pipeline-owner-tree-lifetimes.md
+packages/flutter/test/rendering/pipeline_owner_tree_test.dart	605	adopting creates semantics owner if necessary	partial-match	upstream-pipeline-owner-tree-lifetimes.md
+packages/flutter/test/rendering/pipeline_owner_tree_test.dart	649	dropping destroys semantics owner if necessary	partial-match	upstream-pipeline-owner-tree-lifetimes.md

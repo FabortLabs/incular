@@ -439,6 +439,80 @@ fn global_semantics_handle_covers_existing_and_future_window_roots() {
 }
 
 #[test]
+fn global_demand_only_wakes_views_that_do_not_already_have_a_local_owner() {
+    let mut app = app();
+    let primary = app.primary_window();
+    let second = app
+        .open_window(
+            incular_platform::WindowOptions::default(),
+            Semantics::new(SizedBox::expand()).label("second").into(),
+        )
+        .unwrap()
+        .id();
+    let bounds = Constraints::tight(Size::new(400., 300.));
+    for window in [primary, second] {
+        app.set_semantics_enabled(window, false);
+        app.run_window_frame_at(window, bounds, Instant::now())
+            .unwrap();
+    }
+    let local = app.ensure_semantics(primary).unwrap();
+    app.run_window_frame_at(primary, bounds, Instant::now())
+        .unwrap();
+    let mut first_projection = MobileAccessibilityProjection::new();
+    let existing = app
+        .sync_semantics_projection(primary, &mut first_projection)
+        .unwrap();
+    assert_eq!(existing.nodes[0].semantic.label.as_deref(), Some("target"));
+    assert!(!app.frame_requested(primary));
+    assert!(!app.frame_requested(second));
+
+    let transitions = Rc::new(RefCell::new(Vec::new()));
+    let first_listener = app
+        .on_semantics_enabled_changed(primary, {
+            let transitions = transitions.clone();
+            move |value| transitions.borrow_mut().push(("primary", value))
+        })
+        .unwrap();
+    let second_listener = app
+        .on_semantics_enabled_changed(second, {
+            let transitions = transitions.clone();
+            move |value| transitions.borrow_mut().push(("second", value))
+        })
+        .unwrap();
+
+    let all = app.ensure_global_semantics();
+    assert!(app.frame_requested(second));
+    assert!(!app.frame_requested(primary));
+    assert_eq!(&*transitions.borrow(), &[("second", true)]);
+    assert!(
+        app.sync_semantics_projection(primary, &mut first_projection)
+            .is_none()
+    );
+    app.run_window_frame_at(second, bounds, Instant::now())
+        .unwrap();
+    let mut second_projection = MobileAccessibilityProjection::new();
+    let advertised = app
+        .sync_semantics_projection(second, &mut second_projection)
+        .unwrap();
+    assert_eq!(
+        advertised.nodes[0].semantic.label.as_deref(),
+        Some("second")
+    );
+
+    drop(local);
+    assert!(!app.frame_requested(primary));
+    assert_eq!(&*transitions.borrow(), &[("second", true)]);
+    drop(all);
+    assert!(app.frame_requested(primary));
+    assert!(app.frame_requested(second));
+    assert_eq!(
+        &*transitions.borrow(),
+        &[("second", true), ("primary", false), ("second", false)]
+    );
+    drop((first_listener, second_listener));
+}
+
+#[test]
 fn a_release_listener_can_restore_global_demand_without_stale_notifications() {
     let mut app = app();
     let first = app.primary_window();
