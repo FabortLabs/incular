@@ -6871,3 +6871,9 @@ packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1241	weightedEv
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1369	weightedContinuous	paired-match	upstream-two-dimensional-diagonal-pan.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1432	free	paired-match	upstream-two-dimensional-diagonal-pan.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2458	getOffsetToReveal	paired-match	upstream-two-dimensional-reveal-query.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2499	Axis.vertical	paired-match	upstream-two-dimensional-show-on-screen.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2555	Axis.horizontal	paired-match	upstream-two-dimensional-show-on-screen.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2607	both axes	paired-match	upstream-two-dimensional-show-on-screen.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2659	Axis.vertical reverse	paired-match	upstream-two-dimensional-show-on-screen.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2721	Axis.horizontal reverse	paired-match	upstream-two-dimensional-show-on-screen.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2782	both axes reverse	paired-match	upstream-two-dimensional-show-on-screen.md

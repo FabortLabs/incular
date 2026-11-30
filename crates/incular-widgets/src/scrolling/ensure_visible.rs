@@ -237,6 +237,57 @@ impl WidgetTree {
         )
     }
 
+    /// Matches the horizontal-to-vertical handoff in Flutter's
+    /// RenderTwoDimensionalViewport.showInViewport. When the horizontal
+    /// position moves, the projected rectangle is the input to the
+    /// subsequent vertical reveal, not a second independent nearest-edge
+    /// calculation from the original rectangle.
+    fn show_grid_rectangle(
+        &self,
+        viewport: &AncestorViewport,
+        target: ElementId,
+        rect: Rect,
+        moves: &mut Vec<(ScrollController, f32)>,
+    ) -> Option<Rect> {
+        let (_, size) = self.element_geometry(viewport.element)?;
+        let (other, other_axis, other_reverse, other_physics) = viewport.cross.as_ref()?;
+        let main = (&viewport.controller, viewport.axis, viewport.reverse, viewport.physics);
+        let cross = (other, *other_axis, *other_reverse, *other_physics);
+        let [horizontal, vertical] = if viewport.axis == Axis::Horizontal {
+            [main, cross]
+        } else {
+            [cross, main]
+        };
+        let mut handed_rect = rect;
+        let mut projected = self.rect_in_viewport(target, rect, viewport.element)?;
+        for (controller, axis, reverse, physics) in [horizontal, vertical] {
+            if !physics.allows_implicit_scrolling() {
+                continue;
+            }
+            let geometry = self.rect_in_viewport(target, handed_rect, viewport.element)?;
+            let pixels = controller.offset();
+            let aligned = |alignment| offset_to_reveal(
+                geometry, size, axis, reverse, pixels, alignment, SliverRevealGeometry::default(),
+            );
+            let first = aligned(0.0);
+            let last = aligned(1.0);
+            if !first.is_finite() || !last.is_finite() {
+                return None;
+            }
+            let target = pixels.clamp(first.min(last), first.max(last));
+            if target == pixels {
+                continue;
+            }
+            let clamped = target.clamp(controller.min_offset(), controller.max_offset());
+            if clamped != pixels {
+                moves.push((controller.clone(), clamped));
+            }
+            projected = project_revealed_rect(geometry, axis, reverse, pixels, target);
+            handed_rect = projected;
+        }
+        Some(projected)
+    }
+
     fn reveal_in_wheel(
         &self,
         viewport: ElementId,
@@ -460,7 +511,8 @@ impl Scrollable {
     /// receives the inner viewport's projected target rectangle. Returns
     /// the number of viewports asked to move; a floating header can also
     /// expand without moving its viewport. A wheel centers the target row.
-    /// Two-dimensional viewports are not handled by this method.
+    /// A two-dimensional viewport may move both its positions and counts
+    /// as one affected viewport.
     pub fn show_on_screen(tree: &WidgetTree, target: ElementId, options: ShowOnScreen) -> usize {
         let Some((_, size)) = tree.element_geometry(target) else {
             return 0;
@@ -471,9 +523,21 @@ impl Scrollable {
         let mut object = target;
         let mut ancestor_cursor = target;
         let mut moves = Vec::new();
+        let mut extra_grid_positions = 0;
 
-        while let Some(viewport) = tree.enclosing_viewport(ancestor_cursor, false) {
+        while let Some(viewport) = tree.enclosing_viewport(ancestor_cursor, true) {
             ancestor_cursor = viewport.element;
+            if viewport.cross.is_some() {
+                let before = moves.len();
+                let Some(rect) = tree.show_grid_rectangle(&viewport, object, request, &mut moves) else {
+                    moves.truncate(before);
+                    break;
+                };
+                extra_grid_positions += (moves.len() - before).saturating_sub(1);
+                object = viewport.element;
+                request = rect;
+                continue;
+            }
             if viewport.centered_wheel {
                 let Some(revealed) = tree.reveal_in_wheel(viewport.element, object, request) else {
                     break;
@@ -529,7 +593,7 @@ impl Scrollable {
             object = viewport.element;
             request = project_revealed_rect(rect, viewport.axis, viewport.reverse, pixels, target);
         }
-        let count = moves.len();
+        let count = moves.len() - extra_grid_positions;
         for (controller, offset) in moves {
             if options.duration.is_zero() {
                 controller.reveal_at(offset);
