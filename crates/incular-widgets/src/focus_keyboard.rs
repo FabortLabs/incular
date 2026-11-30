@@ -80,6 +80,12 @@ impl ActionScope {
         Self { actions, child }
     }
 
+    /// Describes the explicit dispatcher and the effective typed action map.
+    #[must_use]
+    pub fn debug_properties(&self) -> Vec<incular_core::DiagnosticsNode> {
+        self.actions.debug_properties()
+    }
+
     /// Installs an explicit dispatcher for this scope and descendants with
     /// mappings but no nearer dispatcher.
     #[must_use]

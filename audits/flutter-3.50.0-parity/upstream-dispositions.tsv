@@ -6712,3 +6712,6 @@ packages/flutter/test/widgets/actions_test.dart	1720	Throws on invoking invalid 
 packages/flutter/test/widgets/actions_test.dart	1759	Contravariant action override	paired-match	upstream-action-override-guards.md
 packages/flutter/test/widgets/actions_test.dart	1800	Contravariant action override	paired-match	upstream-action-override-guards.md
 packages/flutter/test/widgets/actions_test.dart	1846	error message when Actions.maybeFind can not cast Action	partial-match	upstream-action-override-guards.md
+packages/flutter/test/widgets/actions_test.dart	1156	default Intent debugFillProperties	paired-match	upstream-action-diagnostics.md
+packages/flutter/test/widgets/actions_test.dart	1172	default Actions debugFillProperties	paired-match	upstream-action-diagnostics.md
+packages/flutter/test/widgets/actions_test.dart	1195	Actions implements debugFillProperties	paired-match	upstream-action-diagnostics.md

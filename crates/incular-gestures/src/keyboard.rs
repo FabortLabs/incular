@@ -722,6 +722,8 @@ pub struct Action<C: CommandId = Command> {
     invocation_listeners: Rc<ActionInvocationListenerState>,
     #[cfg(debug_assertions)]
     cycles: Option<Rc<ActionCycleState>>,
+    #[cfg(debug_assertions)]
+    debug_label: Option<Rc<str>>,
 }
 
 impl<C: CommandId + std::fmt::Debug> std::fmt::Debug for Action<C> {
@@ -795,6 +797,8 @@ impl<C: CommandId> Action<C> {
             }),
             #[cfg(debug_assertions)]
             cycles: None,
+            #[cfg(debug_assertions)]
+            debug_label: None,
         }
     }
 
@@ -1224,6 +1228,7 @@ pub enum ShortcutMatch {
     Intent(ErasedIntent),
 }
 
+mod action_diagnostics;
 mod shortcut_manager;
 mod shortcut_diagnostics;
 pub use shortcut_diagnostics::ShortcutBindingDiagnostic;
@@ -1404,6 +1409,9 @@ impl ActionDispatcher {
 }
 
 trait ActionRegistry {
+    #[cfg(debug_assertions)]
+    fn describe_actions(&self) -> Vec<String>;
+
     fn observe_changes(
         &self,
         changed: &incular_core::reactivity::DependencySource,
@@ -1431,6 +1439,11 @@ trait ActionRegistry {
 }
 
 impl<C: CommandId> ActionRegistry for Actions<C> {
+    #[cfg(debug_assertions)]
+    fn describe_actions(&self) -> Vec<String> {
+        self.inspector_action_entries()
+    }
+
     fn observe_changes(
         &self,
         changed: &incular_core::reactivity::DependencySource,
