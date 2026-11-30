@@ -6640,3 +6640,4 @@ packages/flutter/test/widgets/heroes_test.dart	3698	toHero becomes unpaintable a
 packages/flutter/test/widgets/heroes_test.dart	3770	diverting to a keepalive but unpaintable hero	paired-match	upstream-hero-scroll-abort.md#offscreen-children-retained-by-keepalive
 packages/flutter/test/widgets/heroes_test.dart	3202	Hero works with images that don't have both width and height specified	paired-match	upstream-hero-layout-lifetime.md#intrinsic-image-sizing-and-controller-memory-events
 packages/flutter/test/widgets/heroes_test.dart	3904	HeroController dispatches memory events	paired-match	upstream-hero-layout-lifetime.md#intrinsic-image-sizing-and-controller-memory-events
+packages/flutter/test/widgets/heroes_test.dart	3841	smooth transition between different incoming data	paired-match	upstream-hero-visibility.md#a-grid-image-stays-aligned-when-its-routes-padding-source-changes

@@ -126,3 +126,34 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_hero_user_gesture --test flutter350_hero_interruption \
   -- --test-threads=1
 ```
+
+## A grid image stays aligned when its route's padding source changes
+
+Pinned :3841 and the neutral Flutter fixture passed. The native
+image starts with 50 pixels supplied by an outer header in one
+route; the other route supplies those same pixels through
+MediaQuery and a default GridView. At the 1 ms sample the old
+native grid already shifted the image up to y=49.833 rather than
+holding y=50. GridView now consumes implicit padding only along
+its scroll axis, leaves cross-axis padding and other media
+values for descendants, and gives each actual viewport its own
+fallback position. That last point matters when Hero reuses a
+declaration in the overlay and on a route.
+
+The mounted normal image now holds y=50 within 0.1 logical pixels
+through launch, all intermediate samples, and settlement in both
+directions. The actual GridView viewport also retains its identity
+when clip behavior changes; explicit padding, scrolling,
+virtualization, layouts, and keep-alive controls remain green.
+Seventeen focused native checks passed.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/heroes_test.dart \
+  'smooth transition between different incoming data'
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe hero_grid_media_geometry_test.dart
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_hero_grid_media --test flutter350_grid_controller \
+  --test flutter350_grid_view_cache --test flutter350_scrollable_grid \
+  --test flutter350_regular_grid_layout --test flutter350_list_grid_clip_behavior \
+  --test flutter350_local_keep_alive -- --test-threads=1
+```

@@ -1510,28 +1510,60 @@ impl GridView {
 
 impl From<GridView> for Widget {
     fn from(mut value: GridView) -> Self {
+        let explicit_controller = value.controller.is_some();
         let always_scrollable = value.physics.is_none()
-            && uses_primary_scrollability(
-                value.controller.is_some(),
-                value.primary,
-                value.scroll_direction,
-            );
-        let primary = PrimaryScrollSelection::for_view(value.controller.is_some(), value.primary);
-        let controller = scroll_view_controller(&mut value.controller, value.primary, value.scroll_direction);
+            && uses_primary_scrollability(explicit_controller, value.primary, value.scroll_direction);
+        let primary = PrimaryScrollSelection::for_view(explicit_controller, value.primary);
         let key = value.page_storage_key.take();
         let inherit = value.physics.is_none().then_some(InheritedPhysics::Scroll);
-        keep_scroll_offset(
-            inherit_physics(
-                grid_view_widget(value)
-                    .with_sliver_primary_selection(primary)
-                    .with_sliver_default_scrollability(always_scrollable),
-                inherit,
-            ),
-            &controller,
-            key,
-        )
+        // A shared widget description (including a Hero shuttle's child)
+        // can be mounted in two places. Only explicit controllers are
+        // shared; each implicit viewport owns its fallback position.
+        Widget::with_mounted_value(std::cell::OnceCell::<ScrollController>::new, move |fallback, context| {
+            let mut grid = value.clone();
+            let controller = if grid.controller.is_some() {
+                scroll_view_controller(&mut grid.controller, grid.primary, grid.scroll_direction)
+            } else {
+                let controller = fallback.get_or_init(ScrollController::new).clone()
+                    .with_nested_scope_participation(
+                        grid.scroll_direction == Axis::Vertical && grid.primary != Some(false),
+                    );
+                grid.controller = Some(controller.clone());
+                controller
+            };
+            let mut media = crate::MediaQuery::maybe_of(context);
+            if grid.padding.is_none() && let Some(media) = &mut media {
+                let padding = media.safe_insets;
+                let horizontal = EdgeInsets { top: 0., bottom: 0., ..padding };
+                let vertical = EdgeInsets { left: 0., right: 0., ..padding };
+                // Flutter BoxScrollView consumes only its scroll axis.
+                // Descendants retain cross-axis padding and other fields.
+                let (applied, leftover) = match grid.scroll_direction {
+                    Axis::Vertical => (vertical, horizontal),
+                    Axis::Horizontal => (horizontal, vertical),
+                };
+                grid.padding = Some(applied);
+                media.safe_insets = leftover;
+            }
+            let viewport = keep_scroll_offset(
+                inherit_physics(
+                    grid_view_widget(grid)
+                        .with_sliver_primary_selection(primary)
+                        .with_sliver_default_scrollability(always_scrollable),
+                    inherit,
+                ),
+                &controller,
+                key.clone(),
+            );
+            if let Some(media) = media {
+                crate::MediaQuery::new(media, viewport).into()
+            } else {
+                viewport
+            }
+        })
     }
 }
+
 fn grid_view_widget(value: GridView) -> Widget {
     let controller = value.controller.unwrap_or_default();
     let automatic = value.add_automatic_keep_alives;
