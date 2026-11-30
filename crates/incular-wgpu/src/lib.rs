@@ -85,6 +85,8 @@ pub use glyphs::{
 };
 pub use memory_report::{GpuAllocatorSummary, GpuMemoryEntry, live_decoded_images};
 pub use renderer::{LayerGpuImage, WgpuRenderer};
+#[cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
+pub use renderer::{ShaderWarmUp, ShaderWarmUpError};
 pub use resources::{
     CachedTexture, GradientResourceKey, LocalImageRetention, ReclaimStaleTextures,
     RendererImageCache, RendererImageEntry, SHARED_GRADIENT_TEXEL_BYTES, SharedGpuContext,

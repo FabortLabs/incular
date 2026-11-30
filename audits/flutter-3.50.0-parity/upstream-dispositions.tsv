@@ -6715,3 +6715,4 @@ packages/flutter/test/widgets/actions_test.dart	1846	error message when Actions.
 packages/flutter/test/widgets/actions_test.dart	1156	default Intent debugFillProperties	paired-match	upstream-action-diagnostics.md
 packages/flutter/test/widgets/actions_test.dart	1172	default Actions debugFillProperties	paired-match	upstream-action-diagnostics.md
 packages/flutter/test/widgets/actions_test.dart	1195	Actions implements debugFillProperties	paired-match	upstream-action-diagnostics.md
+packages/flutter/test/painting/shader_warm_up_test.dart	11	ShaderWarmUp	paired-match	upstream-shader-warmup.md
