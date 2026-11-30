@@ -131,3 +131,34 @@ fn widget_property(label: &str, value: &str, diagnostic_type: &str) -> ErrorDiag
             .style(DiagnosticsTreeStyle::ErrorProperty),
     )
 }
+
+pub(crate) fn insertion_error(
+    kind: crate::OverlayInsertError,
+    entry: crate::OverlayEntryId,
+    target: u64,
+    owner: Option<u64>,
+) -> FlutterError {
+    let mut diagnostics = vec![
+        ErrorDiagnostic::new(kind.to_string(), DiagnosticLevel::Summary),
+        widget_property(
+            "The OverlayEntry was",
+            &format!("{entry:?}"),
+            "DiagnosticsProperty<OverlayEntry>",
+        ),
+        widget_property(
+            "The Overlay the OverlayEntry was trying to insert to was",
+            &format!("OverlayState#{target:x}"),
+            "DiagnosticsProperty<OverlayState>",
+        ),
+    ];
+    if kind == crate::OverlayInsertError::AlreadyInDifferentOverlay
+        && let Some(owner) = owner
+    {
+        diagnostics.push(widget_property(
+            "The OverlayEntry's current Overlay was",
+            &format!("OverlayState#{owner:x}"),
+            "DiagnosticsProperty<OverlayState>",
+        ));
+    }
+    FlutterError::try_from_parts(diagnostics).expect("one leading Overlay summary")
+}

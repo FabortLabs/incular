@@ -1236,6 +1236,8 @@ impl OverlayInsertPosition {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum OverlayInsertError {
+    #[error("Attempted to insert an OverlayEntry to an already disposed Overlay.")]
+    DisposedOverlay,
     #[error("The specified entry is already present in the target Overlay.")]
     AlreadyInTarget,
     #[error("The specified entry is already present in a different Overlay.")]
@@ -1351,7 +1353,7 @@ impl OverlayEntry {
             .borrow()
             .upgrade()
             .ok_or(OverlayEntryLifecycleError::NotAttached)?;
-        Overlay { store }
+        Overlay { store, mount: None }
             .remove(self.id())
             .map(|_| ())
             .ok_or(OverlayEntryLifecycleError::NotAttached)
@@ -1498,7 +1500,29 @@ impl BottomSheet {
 #[derive(Clone, Default)]
 pub struct Overlay {
     store: Rc<OverlayStore>,
+    // Independent collection handles are usable before mounting and after
+    // their host detaches. A context-derived handle is tied to one mount.
+    mount: Option<Rc<Cell<bool>>>,
 }
+
+#[derive(Default)]
+struct OverlayMountSlot(RefCell<Option<(u64, Rc<Cell<bool>>)>>);
+
+impl OverlayMountSlot {
+    fn for_owner(&self, owner: u64) -> Rc<Cell<bool>> {
+        let mut slot = self.0.borrow_mut();
+        if let Some((current, mounted)) = slot.as_ref() {
+            if *current == owner {
+                return mounted.clone();
+            }
+            mounted.set(false);
+        }
+        let mounted = Rc::new(Cell::new(false));
+        *slot = Some((owner, mounted.clone()));
+        mounted
+    }
+}
+
 struct WrappedOverlay {
     overlay: Overlay,
     base: OverlayEntry,
@@ -1678,17 +1702,47 @@ impl Overlay {
             let Some(store) = weak_owner.upgrade() else {
                 return incular_widgets::DragFeedbackEntry::new(|| {});
             };
-            let owner = Self { store };
+            let owner = Self { store, mount: None };
             let entry = owner.insert(OverlayEntry::new(feedback));
             let weak_owner = weak_owner.clone();
             incular_widgets::DragFeedbackEntry::new(move || {
                 if let Some(store) = weak_owner.upgrade() {
-                    let _ = Self { store }.remove(entry);
+                    let _ = Self { store, mount: None }.remove(entry);
                 }
             })
         });
-        Widget::environment_scope(self.clone(), content.into())
-            .with_drag_feedback_host(feedback_host)
+        let collection = self.clone();
+        let content: Widget = content.into();
+        Widget::with_mounted_value(OverlayMountSlot::default, move |slot, _| {
+            let owner = collection.store.changes.id();
+            let mounted = slot.for_owner(owner);
+            let context_owner = Self { store: collection.store.clone(), mount: Some(mounted.clone()) };
+            Widget::environment_scope(context_owner, content.clone())
+                .with_drag_feedback_host(feedback_host.clone())
+                .observe_retained_mount(move |live| mounted.set(live))
+                .with_key(owner)
+        })
+    }
+
+    fn verify_mounted_access(&self) -> Result<(), OverlayInsertError> {
+        if self.mount.as_ref().is_some_and(|mounted| !mounted.get()) {
+            Err(OverlayInsertError::DisposedOverlay)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Inserts an entry and returns the complete Flutter-style diagnostic
+    /// with the attempted destination and, when different, its live owner.
+    pub fn try_insert_with_diagnostics(
+        &self,
+        entry: OverlayEntry,
+    ) -> Result<OverlayEntryId, incular_core::FlutterError> {
+        let attempted = entry.clone();
+        self.try_insert(entry).map_err(|kind| {
+            let owner = attempted.identity.owner.borrow().upgrade().map(|owner| owner.changes.id());
+            crate::overlay_lookup::insertion_error(kind, attempted.id(), self.store.changes.id(), owner)
+        })
     }
 
     /// Appends `entry` on top and returns its identity.
@@ -1703,6 +1757,7 @@ impl Overlay {
     /// Appends a detached entry. A rejected insertion changes neither
     /// collection and does not notify either collection's dependents.
     pub fn try_insert(&self, entry: OverlayEntry) -> Result<OverlayEntryId, OverlayInsertError> {
+        self.verify_mounted_access()?;
         entry.identity.claim(&self.store)?;
         let id = entry.id();
         self.store.entries.borrow_mut().push(entry);
@@ -1754,6 +1809,7 @@ impl Overlay {
         entry: OverlayEntry,
         offset: usize,
     ) -> Result<Option<OverlayEntryId>, OverlayInsertError> {
+        self.verify_mounted_access()?;
         let mut entries = self.store.entries.borrow_mut();
         let Some(index) = entries
             .iter()
@@ -1778,6 +1834,7 @@ impl Overlay {
     ) -> Result<(), OverlayInsertError> {
         use std::collections::HashSet;
 
+        self.verify_mounted_access()?;
         let incoming: Vec<_> = entries.into_iter().collect();
         let mut existing = self.store.entries.borrow_mut();
         let index = position
@@ -1816,6 +1873,7 @@ impl Overlay {
     ) -> Result<bool, OverlayInsertError> {
         use std::collections::HashMap;
 
+        self.verify_mounted_access()?;
         let mut requested: Vec<_> = requested.into_iter().collect();
         let mut existing = self.store.entries.borrow_mut();
         if let OverlayInsertPosition::Above(anchor) | OverlayInsertPosition::Below(anchor) =

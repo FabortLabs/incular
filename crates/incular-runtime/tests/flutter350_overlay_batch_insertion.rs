@@ -334,11 +334,26 @@ fn a_retained_overlay_host_updates_all_clip_modes_and_its_approximate_clip() {
     let hull = Rect::from_origin_size(Offset::ZERO, Size::new(800., 600.));
     runtime.run_frame(constraints).unwrap();
     let root = runtime.tree().root().unwrap();
-    let clip_node = runtime.tree().children(root).unwrap()[0];
-    let clip_node = runtime.tree().children(clip_node).unwrap()[0];
-    let clip_render = runtime.tree().render_id(clip_node).unwrap();
     let key = Key::from("clip child");
     let entry = runtime.tree().element_with_key(&key).unwrap();
+    // Locate the actual clipping ancestor rather than prescribing the
+    // number of non-rendering scope/lifecycle wrappers in the host.
+    let (clip_node, clip_render) = {
+        let tree = runtime.tree();
+        let mut candidate = tree.parent(entry);
+        loop {
+            let node = candidate.expect("the mounted entry has a clipping ancestor");
+            if let Some(render) = tree.render_id(node)
+                && matches!(
+                    tree.render_object_kind(render),
+                    Some(RenderKind::ClipRect { .. })
+                )
+            {
+                break (node, render);
+            }
+            candidate = tree.parent(node);
+        }
+    };
     assert!(matches!(
         runtime.tree().render_object_kind(clip_render),
         Some(RenderKind::ClipRect {

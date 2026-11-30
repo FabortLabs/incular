@@ -12,10 +12,21 @@ Rejections produce no additional build and leave the entry order
 intact; removal and re-insertion preserve identity and notify normally.
 Two focused native tests and the public facade check passed.
 
-This registration is partial. The Rust collection is an independent
-reactive value, not Flutter's disposed mounted OverlayState. The Rust
-diagnostics distinguish the two ownership failures but do not include
-Dart's full widget diagnostics on a disposed host.
+This registration is now paired. A handle acquired from a mounted build
+context is tied to that mount. After replacing the entire host, the old
+handle rejects insertion as disposed *before* inspecting any entry owner.
+The live replacement host reports the different owner if the old entry was
+not yet removed. `try_insert_with_diagnostics` supplies the corresponding
+ordered Flutter-style entry, destination and existing-owner properties.
+The original standalone Rust collection remains usable offstage, with no
+rendered element affected.
+
+The mounted `an_unmounted_overlay_handle_rejects_inserts_before_checking_the_entry_owner`
+control verifies the three failures, a successful insertion, a real host
+replacement, and cleanup. Clip regression evidence still locates the
+actual mounted clipping ancestor and checks its stable render identity and
+pixel clip mode after each update; it no longer hard-codes a transparent
+scope-wrapper depth.
 
 ## Atomic batch insertion
 

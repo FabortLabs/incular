@@ -299,3 +299,86 @@ fn a_host_overlay_is_not_inherited_by_an_actual_auxiliary_view_request() {
     assert_eq!(side_before.get(), Some(false));
     assert_eq!(side_inside.get(), Some(false));
 }
+
+#[test]
+fn an_unmounted_overlay_handle_rejects_inserts_before_checking_the_entry_owner() {
+    let original = Overlay::new();
+    let successor = Overlay::new();
+    let old_context = Rc::new(RefCell::new(None));
+    let new_context = Rc::new(RefCell::new(None));
+    for (model, receiver) in [(&original, &old_context), (&successor, &new_context)] {
+        model.insert(OverlayEntry::from_builder({
+            let receiver = receiver.clone();
+            move |context| {
+                *receiver.borrow_mut() = Overlay::maybe_of(context);
+                SizedBox::shrink().into()
+            }
+        }));
+    }
+
+    let epoch = Rc::new(Cell::new(0_u64));
+    let mut runtime = Runtime::new(Widget::stateful_builder(epoch.clone(), {
+        let epoch = epoch.clone();
+        let first = original.host();
+        let second = successor.host();
+        move |_| {
+            if epoch.get() == 0 {
+                first.clone()
+            } else {
+                SizedBox::expand().child(second.clone()).into()
+            }
+        }
+    }))
+    .unwrap();
+    runtime.run_frame(bounds()).unwrap();
+
+    let old = old_context.borrow().as_ref().unwrap().clone();
+    let entry = OverlayEntry::from_builder(|_| SizedBox::shrink().into());
+    assert_eq!(
+        old.try_insert_with_diagnostics(entry.clone()).unwrap(),
+        entry.id()
+    );
+    let error = old.try_insert_with_diagnostics(entry.clone()).unwrap_err();
+    assert_eq!(
+        error.diagnostics()[0].as_str(),
+        "The specified entry is already present in the target Overlay."
+    );
+    let text = normalized(&error.to_string_deep());
+    assert!(text.contains("The OverlayEntry was"));
+    assert!(text.contains("The Overlay the OverlayEntry was trying to insert to was"));
+
+    epoch.set(1);
+    runtime.run_frame(bounds()).unwrap();
+    let disposed = old.try_insert_with_diagnostics(entry.clone()).unwrap_err();
+    assert_eq!(
+        disposed.diagnostics()[0].as_str(),
+        "Attempted to insert an OverlayEntry to an already disposed Overlay."
+    );
+    assert!(
+        normalized(&disposed.to_string_deep())
+            .contains("The Overlay the OverlayEntry was trying to insert to was")
+    );
+    let next = new_context.borrow().as_ref().unwrap().clone();
+    let different = next.try_insert_with_diagnostics(entry.clone()).unwrap_err();
+    assert_eq!(
+        different.diagnostics()[0].as_str(),
+        "The specified entry is already present in a different Overlay."
+    );
+    let text = normalized(&different.to_string_deep());
+    for heading in [
+        "The OverlayEntry was",
+        "The Overlay the OverlayEntry was trying to insert to was",
+        "The OverlayEntry's current Overlay was",
+    ] {
+        assert!(text.contains(heading));
+    }
+
+    entry.try_remove().unwrap();
+    entry.try_dispose().unwrap();
+
+    // Incular's separately held collection remains usable offscreen.
+    let detached = OverlayEntry::new(SizedBox::shrink());
+    assert_eq!(original.try_insert(detached.clone()), Ok(detached.id()));
+    assert!(!detached.mounted());
+    runtime.tree().verify_invariants().unwrap();
+}

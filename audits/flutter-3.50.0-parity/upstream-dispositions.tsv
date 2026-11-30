@@ -5257,7 +5257,7 @@ packages/flutter/test/services/restoration_bucket_test.dart	372	rename to unused
 packages/flutter/test/services/restoration_bucket_test.dart	466	adopt is no-op if same parent	paired-match	upstream-restoration-bucket-moves.md
 packages/flutter/test/services/restoration_bucket_test.dart	505	adopt child that already had a parent	paired-match	upstream-restoration-bucket-moves.md
 packages/flutter/test/widgets/overlay_portal_test.dart	842	overlay child can use Positioned	paired-match	upstream-overlay-portal-controller.md#positioned-content-and-pointer-edges
-packages/flutter/test/widgets/overlay_test.dart	1412	OverlayEntry throws if inserted to an invalid Overlay	partial-match	upstream-overlay-entry-ownership.md
+packages/flutter/test/widgets/overlay_test.dart	1412	OverlayEntry throws if inserted to an invalid Overlay	paired-match	upstream-overlay-entry-ownership.md
 packages/flutter/test/widgets/overlay_test.dart	379	insertAll top	paired-match	upstream-overlay-entry-ownership.md#atomic-batch-insertion
 packages/flutter/test/widgets/overlay_test.dart	438	insertAll below	paired-match	upstream-overlay-entry-ownership.md#atomic-batch-insertion
 packages/flutter/test/widgets/overlay_test.dart	497	insertAll above	paired-match	upstream-overlay-entry-ownership.md#atomic-batch-insertion
