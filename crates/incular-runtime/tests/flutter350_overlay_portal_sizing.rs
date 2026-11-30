@@ -365,3 +365,140 @@ fn nested_overlay_constraint_changes_only_lay_out_each_branch_once() {
     assert_eq!(seen_base.borrow().len(), 2);
     assert_eq!(seen_popup.borrow().len(), 2);
 }
+
+/// overlay_portal_test.dart:1955, with disjoint differently sized hosts
+/// that both remain mounted after the keyed portal's reparent.
+#[test]
+fn reparenting_a_live_portal_rebinds_to_the_second_measured_host() {
+    use incular_core::{Color, InputEvent, PointerPhase};
+    use incular_rendering::PaintCommand;
+    use incular_widgets::{GlobalKey, HitTestBehavior, Listener, Positioned, Stack};
+
+    const INK: Color = Color::rgba(181, 52, 101, 255);
+    let portal_key = GlobalKey::new();
+    let controller = OverlayPortalController::new();
+    controller.show();
+    let move_to_second = Rc::new(Cell::new(false));
+    let presentation_revision = Rc::new(Cell::new(0));
+    let sizes = [Rc::new(Cell::new(100.)), Rc::new(Cell::new(160.))];
+    let host_revisions = [Rc::new(Cell::new(0)), Rc::new(Cell::new(0))];
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let downs = Rc::new(Cell::new(0));
+    let portal = Widget::from(
+        OverlayPortal::new(Widget::from(SizedBox::square(20.)).with_key("transferred anchor"))
+            .controller(controller.clone())
+            .presentation(TransientPresentation::Overlay)
+            .overlay_child_layout_builder({
+                let (seen, downs) = (seen.clone(), downs.clone());
+                move |_, info| {
+                    if info.overlay_size != Size::ZERO {
+                        seen.borrow_mut().push(info.overlay_size);
+                    }
+                    let downs = downs.clone();
+                    let listener = Listener::new(Widget::box_(Size::new(24., 20.), INK))
+                        .behavior(HitTestBehavior::Opaque)
+                        .on_pointer_down(move |_| downs.set(downs.get() + 1));
+                    Stack::new([Widget::from(
+                        Positioned::new(Widget::from(listener).with_key("transferred popup"))
+                            .right(10.)
+                            .bottom(10.),
+                    )])
+                    .into()
+                }
+            }),
+    )
+    .with_key(portal_key);
+    let root = Widget::stateful_builder(presentation_revision.clone(), {
+        let (move_to_second, sizes, host_revisions) = (
+            move_to_second.clone(),
+            sizes.clone(),
+            host_revisions.clone(),
+        );
+        move |_| {
+            let slots = std::array::from_fn::<_, 2, _>(|index| {
+                let size = sizes[index].clone();
+                let child = if usize::from(move_to_second.get()) == index {
+                    portal.clone()
+                } else {
+                    SizedBox::shrink().into()
+                };
+                let overlay = Overlay::wrap(Center::new(child)).with_key(if index == 0 {
+                    "manual A"
+                } else {
+                    "manual B"
+                });
+                Widget::stateful_builder(host_revisions[index].clone(), move |_| {
+                    let (x, y) = if index == 0 { (10., 20.) } else { (260., 30.) };
+                    Positioned::new(SizedBox::square(size.get()).child(overlay.clone()))
+                        .left(x)
+                        .top(y)
+                        .into()
+                })
+            });
+            Stack::new(slots).into()
+        }
+    });
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, root).into()).unwrap();
+    let render = |runtime: &mut Runtime| {
+        let (list, _) = runtime
+            .run_frame(Constraints::tight(Size::new(800., 600.)))
+            .unwrap();
+        assert_eq!(
+            list.commands()
+                .iter()
+                .filter(|cmd| { matches!(cmd, PaintCommand::Rect { color, .. } if *color == INK) })
+                .count(),
+            1
+        );
+        assert!(!runtime.frame_requested());
+    };
+    let tap = |runtime: &mut Runtime, at| {
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let _ = runtime.handle_input(InputEvent::Pointer {
+                phase,
+                position: at,
+            });
+        }
+    };
+    let at_a = Offset::new(88., 100.);
+    let at_b = Offset::new(398., 170.);
+    let at_b_resized = Offset::new(428., 200.);
+    render(&mut runtime);
+    let ids = |runtime: &Runtime| {
+        ["manual A", "manual B", "transferred anchor"].map(|key| {
+            runtime
+                .tree()
+                .element_with_key(&key.into())
+                .expect("retained element")
+        })
+    };
+    let initial = ids(&runtime);
+    assert_eq!(*seen.borrow(), [square(100.)]);
+    tap(&mut runtime, at_a);
+    assert_eq!(downs.get(), 1);
+
+    move_to_second.set(true);
+    presentation_revision.set(1);
+    render(&mut runtime);
+    assert_eq!(ids(&runtime), initial);
+    assert!(controller.is_showing());
+    assert_eq!(*seen.borrow(), [square(100.), square(160.)]);
+    tap(&mut runtime, at_a);
+    assert_eq!(downs.get(), 1);
+    tap(&mut runtime, at_b);
+    assert_eq!(downs.get(), 2);
+
+    sizes[0].set(130.);
+    host_revisions[0].set(1);
+    render(&mut runtime);
+    assert_eq!(*seen.borrow(), [square(100.), square(160.)]);
+    sizes[1].set(190.);
+    host_revisions[1].set(1);
+    render(&mut runtime);
+    assert_eq!(*seen.borrow(), [square(100.), square(160.), square(190.)]);
+    assert_eq!(ids(&runtime), initial);
+    tap(&mut runtime, at_b);
+    assert_eq!(downs.get(), 2);
+    tap(&mut runtime, at_b_resized);
+    assert_eq!(downs.get(), 3);
+}

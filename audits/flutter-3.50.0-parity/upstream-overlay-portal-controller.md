@@ -43,9 +43,18 @@ Pinned :1899 queues show before a global-key relocation. The matching
 mounted regression confirms the old anchor survives the relocation,
 the controller remains showing, and exactly one popup is painted.
 All seven focused native tests passed. The three pinned originals
-(:581, :1899, :1955) passed. :1955 remains partial: Incular verifies
-reparenting and the resulting active popup within one view, not
-attachment transfer between two distinct overlay hosts.
+(:581, :1899, :1955) passed.
+
+The :1955 comparison now transfers the same live keyed portal from a
+100×100 manual overlay to a separate 160×160 manual overlay. Both hosts
+and the ordinary anchor retain identity. Flutter and Incular show a
+single popup, route an actual pointer only at its new position, and
+preserve controller visibility. Resizing the departed host to 130×130
+does not call the popup builder; resizing its current owner to 190×190
+calls it once, moves the hit region and leaves no hits at the old point.
+The mounted native display records exactly one popup each frame. The
+unchanged original, authored Flutter probe and seven native sizing
+tests passed.
 
 ## Retained ownership across views and lazy mounting
 
