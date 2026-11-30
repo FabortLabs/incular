@@ -534,7 +534,7 @@ impl DisplayList {
         {
             return self;
         }
-        let mut lifted = Self::lift_partitions_in(self.commands(), None);
+        let mut lifted = Self::lift_partitions_in(self.commands(), None, None, None);
         lifted.retired_opacity_sources = self.retired_opacity_sources;
         lifted
     }
@@ -550,7 +550,25 @@ impl DisplayList {
         if show_order.len() < 2 {
             return self.lift_surface_partitions();
         }
-        let mut lifted = Self::lift_partitions_in(self.commands(), Some(show_order));
+        let mut lifted = Self::lift_partitions_in(self.commands(), Some(show_order), None, None);
+        lifted.retired_opacity_sources = self.retired_opacity_sources;
+        lifted
+    }
+
+    /// Like chronological lifting, except marked nested partitions share
+    /// their parent's stacking scope. They retain every ancestor transform
+    /// but can paint earlier than the containing partition. Unmarked nested
+    /// partitions, including native subsurfaces, stay in their own group.
+    #[must_use]
+    pub fn lift_surface_partitions_with_hoisted_order(
+        self,
+        show_order: &std::collections::HashMap<SurfacePartitionId, u64>,
+        hoisted: &std::collections::HashSet<SurfacePartitionId>,
+    ) -> Self {
+        if hoisted.is_empty() {
+            return self.lift_surface_partitions_with_order(show_order);
+        }
+        let mut lifted = Self::lift_partitions_in(self.commands(), Some(show_order), Some(hoisted), None);
         lifted.retired_opacity_sources = self.retired_opacity_sources;
         lifted
     }
@@ -558,6 +576,8 @@ impl DisplayList {
     fn lift_partitions_in(
         commands: &[PaintCommand],
         show_order: Option<&std::collections::HashMap<SurfacePartitionId, u64>>,
+        hoisted: Option<&std::collections::HashSet<SurfacePartitionId>>,
+        mut escaped: Option<&mut Vec<(Option<u64>, Self)>>,
     ) -> Self {
         let mut base = Self::new();
         let mut lifted = Self::new();
@@ -592,9 +612,12 @@ impl DisplayList {
                         });
                     }
                     entry.push(commands[start].clone());
+                    let mut nested_escapes = Vec::new();
                     entry.extend_from(&Self::lift_partitions_in(
                         &commands[start + 1..index],
                         show_order,
+                        hoisted,
+                        hoisted.is_some().then_some(&mut nested_escapes),
                     ));
                     if closed {
                         entry.push(PaintCommand::PopSurfacePartition);
@@ -603,7 +626,18 @@ impl DisplayList {
                         entry.push(PaintCommand::PopTransform);
                     }
                     if let Some(show_order) = show_order {
-                        slots.push((show_order.get(id).copied(), entry));
+                        let at = if hoisted.is_some_and(|ids| ids.contains(id)) {
+                            escaped.as_deref_mut().unwrap_or(&mut slots)
+                        } else {
+                            &mut slots
+                        };
+                        at.push((show_order.get(id).copied(), entry));
+                        // The recursively extracted list is still inside
+                        // this partition's coordinate system. Compose the
+                        // skipped transforms, without inheriting its clip.
+                        at.extend(nested_escapes.into_iter().map(|(order, child)| {
+                            (order, child.with_partition_transforms(&transforms))
+                        }));
                     } else {
                         lifted.commands_mut().append(entry.commands_mut());
                     }
@@ -639,6 +673,21 @@ impl DisplayList {
             base.commands_mut().append(lifted.commands_mut());
         }
         base
+    }
+
+    fn with_partition_transforms(self, transforms: &[Transform]) -> Self {
+        if transforms.is_empty() {
+            return self;
+        }
+        let mut result = Self::new();
+        for transform in transforms {
+            result.push(PaintCommand::PushTransform { transform: *transform });
+        }
+        result.extend_from(&self);
+        for _ in transforms {
+            result.push(PaintCommand::PopTransform);
+        }
+        result
     }
 
     /// Wraps this list in one logical translation without mutating retained

@@ -58,3 +58,88 @@ fn raising_controllers_keeps_unordered_slots_and_nested_partition_boundaries() {
     );
     assert!(active.is_empty());
 }
+
+#[test]
+fn hoisted_controller_popup_paints_in_its_parent_scope_with_world_placement() {
+    use incular_core::Transform;
+    use std::collections::HashSet;
+
+    let mut scene = DisplayList::new();
+    rect(&mut scene, Color::BLACK);
+    scene.push(PaintCommand::PushTransform {
+        transform: Transform::translation(Offset::new(10., 20.)),
+    });
+    scene.push(PaintCommand::PushSurfacePartition { id: partition(1) });
+    scene.push(PaintCommand::PushClip {
+        rect: Rect::from_origin_size(Offset::ZERO, Size::new(2., 2.)),
+    });
+    rect(&mut scene, Color::WHITE);
+    scene.push(PaintCommand::PushTransform {
+        transform: Transform::translation(Offset::new(3., 4.)),
+    });
+    scene.push(PaintCommand::PushSurfacePartition { id: partition(2) });
+    rect(&mut scene, Color::rgba(2, 0, 0, 255));
+    scene.push(PaintCommand::PopSurfacePartition);
+    scene.push(PaintCommand::PopTransform);
+    scene.push(PaintCommand::PopClip);
+    scene.push(PaintCommand::PushSurfacePartition { id: partition(3) });
+    rect(&mut scene, Color::rgba(3, 0, 0, 255));
+    scene.push(PaintCommand::PopSurfacePartition);
+    scene.push(PaintCommand::PopSurfacePartition);
+    scene.push(PaintCommand::PopTransform);
+    scene.push(PaintCommand::PushSurfacePartition { id: partition(4) });
+    rect(&mut scene, Color::rgba(4, 0, 0, 255));
+    scene.push(PaintCommand::PopSurfacePartition);
+
+    let lifted = scene.lift_surface_partitions_with_hoisted_order(
+        &HashMap::from([(partition(1), 20), (partition(2), 10), (partition(4), 30)]),
+        &HashSet::from([partition(2)]),
+    );
+    let mut active = Vec::new();
+    let mut clips = 0;
+    let mut transforms = vec![Transform::IDENTITY];
+    let mut paint = Vec::new();
+    for command in lifted.commands() {
+        match command {
+            PaintCommand::PushSurfacePartition { id } => active.push(id.index()),
+            PaintCommand::PopSurfacePartition => {
+                active.pop().unwrap();
+            }
+            PaintCommand::PushTransform { transform } => {
+                transforms.push(transforms.last().unwrap().then(*transform));
+            }
+            PaintCommand::PopTransform => {
+                transforms.pop().unwrap();
+            }
+            PaintCommand::PushClip { .. } => clips += 1,
+            PaintCommand::PopClip => clips -= 1,
+            PaintCommand::Rect { color, .. } => {
+                paint.push((
+                    *color,
+                    active.clone(),
+                    transforms.last().unwrap().translation_offset(),
+                    clips,
+                ));
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(
+        paint,
+        [
+            (Color::BLACK, vec![], Offset::ZERO, 0),
+            (Color::rgba(2, 0, 0, 255), vec![2], Offset::new(13., 24.), 0),
+            (Color::WHITE, vec![1], Offset::new(10., 20.), 1),
+            (
+                Color::rgba(3, 0, 0, 255),
+                vec![1, 3],
+                Offset::new(10., 20.),
+                0
+            ),
+            (Color::rgba(4, 0, 0, 255), vec![4], Offset::ZERO, 0),
+        ]
+    );
+    assert!(active.is_empty());
+    assert_eq!(transforms, [Transform::IDENTITY]);
+    assert_eq!(clips, 0);
+}
