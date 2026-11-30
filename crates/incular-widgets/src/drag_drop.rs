@@ -152,7 +152,8 @@ pub trait RetainedDragSource {
 }
 pub trait RetainedDragTarget {
     fn context_id(&self) -> usize;
-    fn enter(&self, session: DragSessionId) -> bool;
+    /// Offers the drag at the feedback's top-left.
+    fn enter(&self, session: DragSessionId, offset: Offset) -> bool;
     /// `offset` is the feedback's top-left.
     fn update(&self, session: DragSessionId, offset: Offset);
     fn leave(&self, session: DragSessionId);
@@ -632,6 +633,19 @@ impl<T> DragTargetHover<T> {
     }
 }
 
+/// The payload and current feedback origin offered to a drag target.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DragTargetDetails<T> {
+    pub data: T,
+    pub offset: Offset,
+}
+
+#[derive(Clone)]
+enum DragAdmission<T> {
+    Payload(Rc<dyn Fn(Option<T>) -> bool>),
+    Details(Rc<dyn Fn(DragTargetDetails<T>) -> bool>),
+}
+
 type NullableDragTargetBuilder<T> = Rc<dyn Fn(Vec<Option<T>>, Vec<Option<T>>) -> Widget>;
 
 #[derive(Clone)]
@@ -652,7 +666,7 @@ pub struct DragTarget<T: Clone + 'static> {
     child: Widget,
     hit_test_behavior: HitTestBehavior,
     builder: Option<DragTargetBuilder<T>>,
-    on_will_accept: Option<Rc<dyn Fn(Option<T>) -> bool>>,
+    on_will_accept: Option<DragAdmission<T>>,
     on_enter: Option<Rc<dyn Fn(T)>>,
     on_leave: Option<Rc<dyn Fn(Option<T>)>>,
     on_update: Option<Rc<dyn Fn(T, Offset)>>,
@@ -707,12 +721,37 @@ impl<T: Clone + 'static> DragTarget<T> {
     pub fn on_will_accept(self, callback: impl Fn(T) -> bool + 'static) -> Self {
         self.on_will_accept_optional(move |data| data.is_some_and(&callback))
     }
+    /// Accepts or rejects a drag, including one with no payload.
+    ///
+    /// # Panics
+    /// Panics if a details-based acceptance predicate is already configured.
     #[must_use]
     pub fn on_will_accept_optional(
         mut self,
         callback: impl Fn(Option<T>) -> bool + 'static,
     ) -> Self {
-        self.on_will_accept = Some(Rc::new(callback));
+        assert!(
+            !matches!(self.on_will_accept, Some(DragAdmission::Details(_))),
+            "a DragTarget cannot use both payload and details acceptance predicates"
+        );
+        self.on_will_accept = Some(DragAdmission::Payload(Rc::new(callback)));
+        self
+    }
+    /// Decides using the payload and the feedback's top-left at target entry.
+    /// A drag without data is rejected without calling this predicate.
+    ///
+    /// # Panics
+    /// Panics if a payload-based acceptance predicate is already configured.
+    #[must_use]
+    pub fn on_will_accept_with_details(
+        mut self,
+        callback: impl Fn(DragTargetDetails<T>) -> bool + 'static,
+    ) -> Self {
+        assert!(
+            !matches!(self.on_will_accept, Some(DragAdmission::Payload(_))),
+            "a DragTarget cannot use both payload and details acceptance predicates"
+        );
+        self.on_will_accept = Some(DragAdmission::Details(Rc::new(callback)));
         self
     }
     /// Controls how the target joins the drag hit path. The default is
@@ -767,7 +806,7 @@ impl<T: Clone + 'static> DragTarget<T> {
 }
 struct DragTargetBinding<T: Clone + 'static> {
     context: DragDropContext<T>,
-    on_will_accept: Option<Rc<dyn Fn(Option<T>) -> bool>>,
+    on_will_accept: Option<DragAdmission<T>>,
     on_enter: Option<Rc<dyn Fn(T)>>,
     on_leave: Option<Rc<dyn Fn(Option<T>)>>,
     on_update: Option<Rc<dyn Fn(T, Offset)>>,
@@ -802,14 +841,17 @@ impl<T: Clone + 'static> RetainedDragTarget for DragTargetBinding<T> {
     }
     /// Flutter `didEnter`: `onWillAccept` sorts the payload into the candidate
     /// or rejected list. Only a candidate reports `onEnter`.
-    fn enter(&self, session: DragSessionId) -> bool {
+    fn enter(&self, session: DragSessionId, offset: Offset) -> bool {
         let Some(payload) = self.payload(session) else {
             return false;
         };
-        let accepts = self
-            .on_will_accept
-            .as_ref()
-            .is_none_or(|callback| callback(payload.clone()));
+        let accepts = match &self.on_will_accept {
+            None => true,
+            Some(DragAdmission::Payload(callback)) => callback(payload.clone()),
+            Some(DragAdmission::Details(callback)) => payload
+                .clone()
+                .is_some_and(|data| callback(DragTargetDetails { data, offset })),
+        };
         if accepts {
             self.hover
                 .candidates

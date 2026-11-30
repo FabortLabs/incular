@@ -215,3 +215,23 @@ targets never receive synthetic data in a move or drop callback. The
 native port also verifies explicit rejection, departure, re-entry,
 cleanup, and rejection reported to the source. Seventeen focused native
 checks passed. This does not claim dynamic cross-type context matching.
+
+## Acceptance predicates and release callbacks
+
+Ten pinned originals passed: :1360, :1432, :1510, :1651, :1731,
+:1948, :2020, :2093, :2241, and :4089. A details-based predicate
+receives the typed data and feedback origin at first entry, not the
+pointer position. The two predicate forms are mutually exclusive;
+the native builder rejects either ordering instead of silently
+replacing one with the other.
+
+For a default accepting target, both drop handlers run once at
+(358,57), then source end and completion. Rejection by data or
+details calls neither drop callback and never completes, but it
+does call source end and cancellation at the last feedback
+origin (400,64), with zero velocity for this one-move gesture.
+No terminal callback fires before release; feedback disappears
+after release, while the source and target remain mounted.
+A separate accepting-details control places the first offer and
+drop at the actual centered feedback origin, distinct from the
+pointer. Fourteen focused native checks passed.

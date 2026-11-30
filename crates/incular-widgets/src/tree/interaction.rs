@@ -3678,7 +3678,7 @@ impl WidgetTree {
             target.leave(active.session);
         }
         for (element, target) in path {
-            let accepts = target.enter(active.session);
+            let accepts = target.enter(active.session, position.feedback_origin);
             if accepts {
                 active.target = Some((element, target.clone()));
             }
