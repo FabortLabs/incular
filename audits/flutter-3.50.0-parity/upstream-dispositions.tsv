@@ -6897,3 +6897,12 @@ packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2912	state is p
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1827	sets up parent data	paired-match	upstream-two-dimensional-parent-geometry.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2226	getChildFor	paired-match	upstream-two-dimensional-parent-geometry.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1708	getters	partial-match	upstream-two-dimensional-paint-clip.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	186	throws an error when builder throws	partial-match	upstream-two-dimensional-delegate-and-render-contracts.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	212	shouldRebuild	paired-match	upstream-two-dimensional-delegate-and-render-contracts.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	567	shouldRebuild	paired-match	upstream-two-dimensional-delegate-and-render-contracts.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1047	Inner Scrollables receive the correct details from TwoDimensionalScrollable	partial-match	upstream-two-dimensional-delegate-and-render-contracts.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1583	TwoDimensionalViewportParentData	partial-match	upstream-two-dimensional-delegate-and-render-contracts.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2254	asserts vicinity is valid when children are asked to build	reference-ran-incular-open	upstream-two-dimensional-delegate-and-render-contracts.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2286	asserts that content dimensions have been applied	reference-ran-incular-open	upstream-two-dimensional-delegate-and-render-contracts.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2339	asserts the layoutOffset has been set by the subclass	reference-ran-incular-open	upstream-two-dimensional-delegate-and-render-contracts.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2363	asserts the children have a size after layoutChildSequence	reference-ran-incular-open	upstream-two-dimensional-delegate-and-render-contracts.md

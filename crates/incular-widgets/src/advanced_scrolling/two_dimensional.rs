@@ -116,6 +116,7 @@ pub struct TwoDimensionalChildDelegate<T> {
     row_count: usize,
     column_count: usize,
     builder: Rc<dyn Fn(ChildVicinity) -> Option<T>>,
+    eager_rows: Option<Rc<Vec<Vec<T>>>>,
     add_repaint_boundaries: bool,
     add_automatic_keep_alives: bool,
 }
@@ -126,6 +127,7 @@ impl<T> Clone for TwoDimensionalChildDelegate<T> {
             row_count: self.row_count,
             column_count: self.column_count,
             builder: self.builder.clone(),
+            eager_rows: self.eager_rows.clone(),
             add_repaint_boundaries: self.add_repaint_boundaries,
             add_automatic_keep_alives: self.add_automatic_keep_alives,
         }
@@ -144,6 +146,7 @@ impl<T> TwoDimensionalChildDelegate<T> {
             row_count,
             column_count,
             builder: Rc::new(builder),
+            eager_rows: None,
             add_repaint_boundaries: true,
             add_automatic_keep_alives: true,
         }
@@ -184,13 +187,43 @@ impl<T> TwoDimensionalChildDelegate<T> {
     where
         T: Clone + 'static,
     {
+        Self::from_shared_rows(Rc::new(rows))
+    }
+
+    /// Creates an eager delegate for an existing immutable matrix.
+    /// Distinct descriptors over the same matrix can retain their cells.
+    #[must_use]
+    pub fn from_shared_rows(rows: Rc<Vec<Vec<T>>>) -> Self
+    where
+        T: Clone + 'static,
+    {
         let row_count = rows.len();
         let column_count = rows.iter().map(Vec::len).max().unwrap_or(0);
-        Self::new(row_count, column_count, move |vicinity| {
-            rows.get(vicinity.y_index)
+        let cells = rows.clone();
+        let mut delegate = Self::new(row_count, column_count, move |vicinity| {
+            cells.get(vicinity.y_index)
                 .and_then(|row| row.get(vicinity.x_index))
                 .cloned()
-        })
+        });
+        delegate.eager_rows = Some(rows);
+        delegate
+    }
+
+    /// Reports whether replacing the old delegate's source invalidates its
+    /// children. Lazy builders may always produce different output; eager
+    /// delegates compare the identity of the original immutable matrix.
+    #[must_use]
+    pub fn should_rebuild(&self, old: &Self) -> bool {
+        match (&self.eager_rows, &old.eager_rows) {
+            (Some(rows), Some(previous)) => !Rc::ptr_eq(rows, previous),
+            _ => true,
+        }
+    }
+
+    fn source_replacement_invalidates(&self, previous: &Self) -> bool {
+        // Like Flutter, replacing a descriptor with itself is not a
+        // delegate update even if the direct builder hook returns true.
+        !Rc::ptr_eq(&self.builder, &previous.builder) && self.should_rebuild(previous)
     }
 
     /// Controls whether each mounted widget child owns a repaint boundary.
@@ -821,7 +854,7 @@ impl<T> PartialEq for TwoDimensionalViewportConfig<T> {
             && self.delegate.column_count == other.delegate.column_count
             && self.delegate.add_repaint_boundaries == other.delegate.add_repaint_boundaries
             && self.delegate.add_automatic_keep_alives == other.delegate.add_automatic_keep_alives
-            && Rc::ptr_eq(&self.delegate.builder, &other.delegate.builder)
+            && !self.delegate.source_replacement_invalidates(&other.delegate)
             && self.horizontal_controller == other.horizontal_controller
             && self.vertical_controller == other.vertical_controller
             && self.horizontal_physics == other.horizontal_physics
@@ -1474,7 +1507,7 @@ impl<T: Clone> TwoDimensionalViewportConfig<T> {
             || viewport.delegate.column_count() != self.delegate.column_count()
             || viewport.row_estimate != self.row_estimate
             || viewport.column_estimate != self.column_estimate;
-        let delegate_changed = !Rc::ptr_eq(&viewport.delegate.builder, &self.delegate.builder)
+        let delegate_changed = self.delegate.source_replacement_invalidates(&viewport.delegate)
             || viewport.delegate.add_repaint_boundaries != self.delegate.add_repaint_boundaries
             || viewport.delegate.add_automatic_keep_alives != self.delegate.add_automatic_keep_alives;
 
