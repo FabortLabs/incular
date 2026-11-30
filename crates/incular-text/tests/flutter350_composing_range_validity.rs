@@ -59,3 +59,46 @@ fn composition_only_updates_preserve_the_unset_selection_and_skip_redundant_noti
     controller.clear_composing();
     assert_eq!(count.get(), 2);
 }
+
+#[test]
+fn editing_controller_asserts_on_invalid_programmatic_composition() {
+    use incular_text::TextEditingController;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    let stored = TextEditingValue::new("old");
+    let controller = TextEditingController::from_value(stored.clone());
+    let reason = |error: Box<dyn std::any::Any + Send>| {
+        error
+            .downcast_ref::<&str>()
+            .map(|value| (*value).to_owned())
+            .or_else(|| error.downcast_ref::<String>().cloned())
+            .unwrap()
+    };
+    if cfg!(debug_assertions) {
+        for range in [TextRange::new(1, 0), TextRange::new(1, 9)] {
+            let invalid = TextEditingValue {
+                composing: Some(range),
+                ..TextEditingValue::new("test")
+            };
+            let create = catch_unwind(AssertUnwindSafe(|| {
+                TextEditingController::from_value(invalid.clone())
+            }));
+            assert!(reason(create.err().unwrap()).contains("composing range"));
+            let update = catch_unwind(AssertUnwindSafe(|| controller.set_value(invalid)));
+            assert!(reason(update.err().unwrap()).contains("composing range"));
+            assert_eq!(controller.value(), stored);
+        }
+    }
+    for value in [
+        TextEditingValue::empty(),
+        TextEditingValue::new("test"),
+        TextEditingValue::new("test").with_composing(Some(TextRange::new(1, 3))),
+    ] {
+        assert_eq!(
+            TextEditingController::from_value(value.clone()).value(),
+            value
+        );
+        controller.set_value(value.clone());
+        assert_eq!(controller.value(), value);
+    }
+}

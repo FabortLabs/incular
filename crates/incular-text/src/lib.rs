@@ -28,6 +28,7 @@ pub use editing::{
     TextEditingController, TextEditingDelta, TextEditingSubscription, TextEditingValue, TextField,
     TextRange, TextSelection, byte_offset_at_utf16_boundary, project_flutter_caret,
     project_flutter_selection,
+    grapheme_count,
 };
 pub use flutter_editing_delta::{FlutterTextDeltaError, FlutterTextEdit, FlutterTextEditingDelta};
 pub use font_loader::{FontLoader, FontLoaderError};

@@ -847,6 +847,10 @@ impl TextEditingController {
 
     #[must_use]
     pub fn from_value(value: TextEditingValue) -> Self {
+        debug_assert!(
+            value.composing.is_none() || value.is_composing_range_valid(),
+            "invalid composing range for the editing text"
+        );
         Self {
             changes: incular_core::reactivity::DependencySource::default(),
             user_edits: incular_core::reactivity::DependencySource::default(),
@@ -1016,6 +1020,10 @@ impl TextEditingController {
     /// Edit transforms and user-edit observers do not run; only [`Self::observe`]
     /// listeners are notified.
     pub fn set_value(&self, value: TextEditingValue) {
+        debug_assert!(
+            value.composing.is_none() || value.is_composing_range_valid(),
+            "invalid composing range for the editing text"
+        );
         self.commit_with_selection(
             value,
             true,
@@ -2229,6 +2237,14 @@ fn nearest_char_boundary(text: &str, offset: usize) -> usize {
         boundary -= 1;
     }
     boundary
+}
+
+/// Counts extended grapheme clusters, using the same segmentation as
+/// editor caret movement. An emoji sequence joined by zero-width joiners,
+/// for example, counts as one user-perceived character.
+#[must_use]
+pub fn grapheme_count(text: &str) -> usize {
+    GraphemeClusterSegmenter::new().segment_str(text).count().saturating_sub(1)
 }
 
 fn previous_grapheme_boundary(text: &str, offset: usize) -> Option<usize> {
