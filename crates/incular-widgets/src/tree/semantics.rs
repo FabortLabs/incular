@@ -411,6 +411,17 @@ impl WidgetTree {
         self.semantics_enabled
     }
 
+    /// Marks only the mounted render object's semantics and its ancestor path
+    /// for collection. A retired handle must not dirty another render object.
+    #[doc(hidden)]
+    pub fn mark_needs_semantics_update(&mut self, render: RenderObjectId) -> bool {
+        if !self.semantics_enabled || !self.renders.contains(render.0) {
+            return false;
+        }
+        self.mark_render_semantics(render, SemanticsDirty::Node);
+        true
+    }
+
     /// Whether the editor configuration permits offering semantic Paste
     /// once the focused window's clipboard is available.
     #[doc(hidden)]

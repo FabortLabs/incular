@@ -1002,6 +1002,21 @@ impl Runtime {
         handle
     }
 
+    /// Requests an accessibility update for a mounted element's render object
+    /// without dirtying its layout or paint. Returns false if the element is
+    /// retired or the view is not collecting semantics.
+    pub fn mark_needs_semantics_update(&mut self, element: ElementId) -> bool {
+        self.sync_semantics_activation();
+        let Some(render) = self.tree.render_id(element) else {
+            return false;
+        };
+        if !self.tree.mark_needs_semantics_update(render) {
+            return false;
+        }
+        self.request_frame();
+        true
+    }
+
     /// Observes effective enable/disable transitions, not individual requests.
     pub fn on_semantics_enabled_changed(
         &mut self,

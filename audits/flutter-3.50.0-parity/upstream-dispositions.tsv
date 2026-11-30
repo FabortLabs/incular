@@ -1416,8 +1416,8 @@ packages/flutter/test/rendering/proxy_box_test.dart	900	AnimatedOpacity sets pai
 packages/flutter/test/rendering/object_test.dart	18	PipelineOwner dispatches memory events	paired-match	upstream-render-pipeline-owner.md
 packages/flutter/test/rendering/object_test.dart	25	nodesNeedingLayout updated with layout changes	paired-match	upstream-render-pipeline-owner.md
 packages/flutter/test/rendering/object_test.dart	39	nodesNeedingPaint updated with paint changes	paired-match	upstream-render-pipeline-owner.md
-packages/flutter/test/rendering/object_test.dart	55	ensure frame is scheduled for markNeedsSemanticsUpdate	reference-ran-incular-open	upstream-render-pipeline-owner.md
-packages/flutter/test/rendering/object_test.dart	119	detached RenderObject does not do semantics	reference-ran-incular-open	upstream-render-pipeline-owner.md
+packages/flutter/test/rendering/object_test.dart	55	ensure frame is scheduled for markNeedsSemanticsUpdate	paired-match	upstream-render-semantics-invalidation.md
+packages/flutter/test/rendering/object_test.dart	119	detached RenderObject does not do semantics	paired-match	upstream-render-semantics-invalidation.md
 packages/flutter/test/rendering/object_test.dart	188	RenderObject.getTransformTo asserts if target not in the same render tree	paired-match	upstream-render-coordinates.md
 packages/flutter/test/rendering/object_test.dart	197	RenderObject.getTransformTo works for siblings and descendants	paired-match	upstream-render-coordinates.md
 packages/flutter/test/rendering/object_test.dart	217	RenderObject.getTransformTo gets the correct paint transform	partial-match	upstream-render-coordinates.md
@@ -6751,3 +6751,6 @@ packages/flutter/test/rendering/object_test.dart	316	PaintingContext.pushClipPat
 packages/flutter/test/rendering/object_test.dart	334	PaintingContext.pushColorFilter reuses the layer	paired-match	upstream-render-object-layer-reuse.md
 packages/flutter/test/rendering/object_test.dart	350	PaintingContext.pushTransform reuses the layer	paired-match	upstream-render-object-layer-reuse.md
 packages/flutter/test/rendering/object_test.dart	367	PaintingContext.pushOpacity reuses the layer	paired-match	upstream-render-object-layer-reuse.md
+packages/flutter/test/rendering/object_test.dart	77	onSemanticsUpdate is called during flushSemantics.	partial-match	upstream-render-semantics-invalidation.md
+packages/flutter/test/rendering/object_test.dart	96	Enabling semantics without configuring onSemanticsUpdate is invalid.	partial-mismatch	upstream-render-semantics-invalidation.md
+packages/flutter/test/rendering/object_test.dart	101	onSemanticsUpdate during sendSemanticsUpdate.	partial-match	upstream-render-semantics-invalidation.md
