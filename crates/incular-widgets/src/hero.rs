@@ -10,7 +10,10 @@ use std::{
 };
 
 use incular_animation::scheduler::{add_post_frame_callback, schedule_frame};
-use incular_core::{Lerp, Offset, Rect, Size, Transform, time::Instant};
+use incular_core::{
+    DiagnosticLevel, DiagnosticsNode, DiagnosticsTreeStyle, ErrorDiagnostic, FlutterError,
+    FlutterErrorDetails, Lerp, Offset, Rect, Size, Transform, time::Instant,
+};
 
 use crate::animation_transitions::AnimationListenerState;
 use crate::tree::{FrameDelegate, FrameGeometry, FrameTick, RetainedState};
@@ -503,18 +506,55 @@ impl RouteHeroesInner {
             .any(|hero| Rc::ptr_eq(&hero, entry) && hero.enabled.get())
     }
 
-    /// `Hero._allHeroesFor`: the enabled heroes by tag.
     fn heroes(self: &Rc<Self>) -> HashMap<HeroTag, Rc<HeroEntry>> {
-        self.live_heroes()
-            .iter()
-            .filter_map(Weak::upgrade)
-            .filter(|hero| hero.enabled.get())
-            .map(|hero| {
-                let tag = hero.config.borrow().tag.clone();
-                (tag, hero)
-            })
-            .collect()
+        self.collect_heroes(false).expect("only flight collection reports duplicates")
     }
+
+    /// `Hero._allHeroesFor`: validate each enabled tag at flight collection
+    /// time, not on the build of an otherwise unrelated route.
+    fn collect_heroes(
+        self: &Rc<Self>,
+        validate: bool,
+    ) -> Result<HashMap<HeroTag, Rc<HeroEntry>>, FlutterError> {
+        let mut by_tag = HashMap::new();
+        for hero in self.live_heroes().iter().filter_map(Weak::upgrade) {
+            if !hero.enabled.get() {
+                continue;
+            }
+            let tag = hero.config.borrow().tag.clone();
+            if cfg!(debug_assertions) && validate && by_tag.contains_key(&tag) {
+                return Err(duplicated_hero_tag(&tag));
+            }
+            by_tag.insert(tag, hero);
+        }
+        Ok(by_tag)
+    }
+
+}
+
+fn duplicated_hero_tag(tag: &HeroTag) -> FlutterError {
+    const OFFENDING_HERO: &str = "Here is the subtree for one of the offending heroes";
+    FlutterError::try_from_parts([
+        ErrorDiagnostic::new(
+            "There are multiple heroes that share the same tag within a subtree.",
+            DiagnosticLevel::Summary,
+        ),
+        ErrorDiagnostic::new(
+            format!(
+                "Within each subtree for which heroes are to be animated (i.e. a PageRoute subtree), each Hero must have a unique non-null tag.\nIn this case, multiple heroes had the following tag: {}",
+                tag.as_str(),
+            ),
+            DiagnosticLevel::Info,
+        ),
+        ErrorDiagnostic::new(format!("{OFFENDING_HERO}: Hero"), DiagnosticLevel::Info)
+            .with_node(
+                DiagnosticsNode::new("Hero", "DiagnosticsProperty<StatefulElement>")
+                    .named(OFFENDING_HERO)
+                    .style(DiagnosticsTreeStyle::Dense)
+                    .line_prefix("# "),
+            ),
+    ])
+    .expect("one leading summary")
 }
 
 struct RouteHeroesScope(Rc<RouteHeroesInner>);
@@ -910,8 +950,20 @@ impl HeroFlights {
 
     /// `_startHeroTransition`.
     fn start(&self, pending: &PendingTransition) {
-        let from_heroes = pending.from.0.heroes();
-        let mut to_heroes = pending.to.0.heroes();
+        let (from_heroes, mut to_heroes) = match pending
+            .from
+            .0
+            .collect_heroes(true)
+            .and_then(|from| pending.to.0.collect_heroes(true).map(|to| (from, to)))
+        {
+            Ok(heroes) => heroes,
+            Err(error) => {
+                FlutterError::report_error(
+                    &FlutterErrorDetails::from_flutter_error(error).library("scheduler library"),
+                );
+                return;
+            }
+        };
         let mut flights = self.0.flights.borrow_mut();
         for (tag, from_hero) in from_heroes {
             let existing = flights.contains_key(&tag);

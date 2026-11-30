@@ -439,3 +439,81 @@ fn a_hero_is_not_allowed_below_another_hero_even_across_deferred_builders() {
     runtime.run_frame(constraints).unwrap();
     runtime.tree().verify_invariants().unwrap();
 }
+
+/// heroes_test.dart:1005
+#[cfg(debug_assertions)]
+#[test]
+fn duplicate_enabled_tags_are_reported_during_flight_collection() {
+    use incular_core::{DiagnosticLevel, FlutterError};
+    use incular_widgets::HeroMode;
+
+    let source = |disable_second: bool| {
+        let first = Hero::new("a", SizedBox::square(40.));
+        let second = Hero::new("a", SizedBox::square(50.));
+        let second = if disable_second {
+            HeroMode::new(false, second).into()
+        } else {
+            second.into()
+        };
+        Stack::new([Widget::from(first), second])
+    };
+    for (duplicate_in_target, disabled) in [(false, false), (true, false), (false, true)] {
+        let nav = Navigator::new();
+        let controller = HeroController::new();
+        controller.attach(&nav);
+        let initial = if duplicate_in_target {
+            Widget::from(Hero::new("a", SizedBox::expand()))
+        } else {
+            source(disabled).into()
+        };
+        nav.push(Route::new("initial", initial));
+        let mut runtime = Runtime::new(Stack::new(Vec::<Widget>::new()).into()).unwrap();
+        let outlet = Rc::new(RefCell::new(RouteOutlet::new(&nav, &runtime.spawner().scope())));
+        let constraints = Constraints::tight(Size::new(400., 300.));
+        let clock = Instant::now();
+        runtime
+            .schedule_update(runtime.tree().root().unwrap(), Stack::new([outlet.borrow().widget(), controller.overlay()]).into())
+            .unwrap();
+        let errors = Rc::new(RefCell::new(Vec::new()));
+        FlutterError::with_error_handler(
+            {
+                let errors = errors.clone();
+                move |details| errors.borrow_mut().push(details.flutter_error().unwrap().clone())
+            },
+            || {
+                runtime.run_frame_at(constraints, clock).unwrap();
+                RouteOutlet::attach(&outlet, &mut runtime).unwrap();
+                RouteOutlet::present_frame_at(&outlet, &mut runtime, constraints, clock).unwrap();
+                assert!(errors.borrow().is_empty(), "having two tags does not by itself start a flight");
+                let destination = if duplicate_in_target {
+                    Widget::from(source(false))
+                } else {
+                    Widget::from(SizedBox::expand())
+                };
+                nav.push(PageRouteBuilder::new("destination", destination).build());
+                RouteOutlet::present_frame_at(
+                    &outlet, &mut runtime, constraints, clock + Duration::from_millis(1),
+                ).unwrap();
+                RouteOutlet::present_frame_at(
+                    &outlet, &mut runtime, constraints, clock + Duration::from_millis(17),
+                ).unwrap();
+                runtime.tree().verify_invariants().unwrap();
+            },
+        );
+        if disabled {
+            assert!(errors.borrow().is_empty(), "HeroMode excludes its subtree");
+            continue;
+        }
+        let [error]: [FlutterError; 1] = errors.take().try_into().unwrap();
+        let [summary, detail, offending] = error.diagnostics() else {
+            panic!("expected three pieces in {error:?}");
+        };
+        assert_eq!(summary.level(), DiagnosticLevel::Summary);
+        assert_eq!(summary.as_str(), "There are multiple heroes that share the same tag within a subtree.");
+        assert!(detail.as_str().ends_with("In this case, multiple heroes had the following tag: a"));
+        let offending = offending.to_diagnostics_node();
+        assert_eq!(offending.node_type(), "DiagnosticsProperty<StatefulElement>");
+        assert_eq!(offending.to_string_deep(DiagnosticLevel::Info), "# Here is the subtree for one of the offending heroes: Hero\n");
+        assert!(error.to_string_deep().contains("├# Here is the subtree for one of the offending heroes: Hero"));
+    }
+}

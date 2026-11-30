@@ -34,6 +34,7 @@ impl Drop for RestoreFrameworkErrorHandler {
 pub struct ErrorDiagnostic {
     text: String,
     level: DiagnosticLevel,
+    node: Option<Box<DiagnosticsNode>>,
 }
 
 impl ErrorDiagnostic {
@@ -42,6 +43,7 @@ impl ErrorDiagnostic {
         Self {
             text: text.into(),
             level,
+            node: None,
         }
     }
 
@@ -55,8 +57,19 @@ impl ErrorDiagnostic {
         &self.text
     }
 
+    /// Preserves an already structured property instead of flattening it to
+    /// text. The text remains available to logs and exception summaries.
+    #[must_use]
+    pub fn with_node(mut self, node: DiagnosticsNode) -> Self {
+        self.node = Some(Box::new(node));
+        self
+    }
+
     #[must_use]
     pub fn to_diagnostics_node(&self) -> DiagnosticsNode {
+        if let Some(node) = &self.node {
+            return (**node).clone();
+        }
         let kind = match self.level {
             DiagnosticLevel::Summary => "ErrorSummary",
             DiagnosticLevel::Hint => "ErrorHint",
@@ -307,6 +320,7 @@ pub struct FlutterErrorDetails {
     message: String,
     is_assertion: bool,
     exception_type: Option<&'static str>,
+    flutter_error: Option<FlutterError>,
     silent: bool,
     stack: Option<String>,
     native_stack: bool,
@@ -322,6 +336,7 @@ impl FlutterErrorDetails {
             message: message.into(),
             is_assertion: false,
             exception_type: None,
+            flutter_error: None,
             silent: false,
             stack: None,
             native_stack: false,
@@ -352,6 +367,23 @@ impl FlutterErrorDetails {
             exception_type: Some(name),
             ..Self::new(body)
         }
+    }
+
+    /// Reports a framework exception without losing the original diagnostics
+    /// when it goes through the error-handler callback.
+    #[must_use]
+    pub fn from_flutter_error(error: FlutterError) -> Self {
+        Self {
+            exception_type: Some("FlutterError"),
+            message: error.to_string(),
+            flutter_error: Some(error),
+            ..Self::new("")
+        }
+    }
+
+    #[must_use]
+    pub fn flutter_error(&self) -> Option<&FlutterError> {
+        self.flutter_error.as_ref()
     }
 
     /// Creates a report for a violated assertion instead of a plain message.
@@ -478,8 +510,12 @@ impl FlutterErrorDetails {
                 DiagnosticLevel::Info,
             )
             .to_diagnostics_node(),
-            ErrorDiagnostic::new(&self.message, DiagnosticLevel::Summary).to_diagnostics_node(),
         ];
+        if let Some(error) = &self.flutter_error {
+            properties.extend(error.diagnostics().iter().map(ErrorDiagnostic::to_diagnostics_node));
+        } else {
+            properties.push(ErrorDiagnostic::new(&self.message, DiagnosticLevel::Summary).to_diagnostics_node());
+        }
         let spacer =
             || DiagnosticsNode::new("", "ErrorSpacer").style(DiagnosticsTreeStyle::SingleLine);
         if let Some(stack) = &self.stack {

@@ -380,6 +380,15 @@ impl DiagnosticsNode {
         continuing: &str,
         embedded: bool,
     ) {
+        let leading;
+        let continuation;
+        let (first, continuing) = if let Some(prefix) = self.text("linePrefix").filter(|p| !p.is_empty()) {
+            leading = format!("{first}{prefix}");
+            continuation = format!("{continuing}{prefix}");
+            (leading.as_str(), continuation.as_str())
+        } else {
+            (first, continuing)
+        };
         let style = Style::of(self);
         let width = settings
             .wrap_width
