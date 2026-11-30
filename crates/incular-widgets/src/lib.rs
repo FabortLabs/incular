@@ -71,6 +71,7 @@ mod external_drop;
 mod fade_in_image;
 mod fast_hash;
 mod flutter_logo;
+mod flutter_logo_decoration;
 mod focus_keyboard;
 mod forms;
 mod gestures;
@@ -238,6 +239,7 @@ pub use explicit_animations::{
 };
 pub use fade_in_image::FadeInImage;
 pub use flutter_logo::{FlutterLogo, FlutterLogoLayout, FlutterLogoStyle};
+pub use flutter_logo_decoration::FlutterLogoDecoration;
 pub use incular_gestures::{
     AndroidRawKeyData, AppleKeyPlatform, AppleRawKeyData, FocusExtent, FocusKeyEventHandler, FocusRawKeyEventHandler, FocusRect,
     FuchsiaRawKeyData, LinuxKeyToolkit, LinuxRawKeyData, RawKeyEvent, RawKeyPlatformData,

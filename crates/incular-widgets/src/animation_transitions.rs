@@ -19,7 +19,7 @@ use crate::implicit_animations::PropertyTween;
 use crate::tree::RetainedState;
 use crate::{
     Align, BoxDecoration, BuildContext, ClipRect, DecoratedBox, DecoratedShapeBox,
-    DecorationPosition, DefaultTextStyle, Positioned, ShapeDecoration, Transform, Widget,
+    DecorationPosition, DefaultTextStyle, FlutterLogoDecoration, Positioned, ShapeDecoration, Transform, Widget,
 };
 
 /// Flutter's `RelativeRect`: a rectangle given by its distances from the
@@ -464,15 +464,15 @@ impl From<RelativePositionedTransition> for Widget {
     }
 }
 
-/// Flutter's `Decoration` as a transition animates it: a [`BoxDecoration`]
-/// or a [`ShapeDecoration`].
+/// Flutter's neutral decoration values used in paint transitions.
 ///
-/// A mixed transition converts the box to a shape for intermediate
-/// values. The exact endpoints keep their original kinds.
+/// A box and shape can convert to an interpolated shape. Unrelated
+/// types switch at the midpoint and preserve their exact endpoint kinds.
 #[derive(Clone)]
 pub enum Decoration {
     Box(BoxDecoration),
     Shape(ShapeDecoration),
+    Logo(FlutterLogoDecoration),
 }
 
 impl From<BoxDecoration> for Decoration {
@@ -484,6 +484,12 @@ impl From<BoxDecoration> for Decoration {
 impl From<ShapeDecoration> for Decoration {
     fn from(value: ShapeDecoration) -> Self {
         Self::Shape(value)
+    }
+}
+
+impl From<FlutterLogoDecoration> for Decoration {
+    fn from(value: FlutterLogoDecoration) -> Self {
+        Self::Logo(value)
     }
 }
 
@@ -506,6 +512,9 @@ impl Decoration {
                 match value {
                     Self::Box(value) => Some(Cow::Owned(Self::Box(value.scale(factor)))),
                     Self::Shape(value) => Some(Cow::Owned(Self::Shape(value.scaled(factor)))),
+                    Self::Logo(value) => FlutterLogoDecoration::lerp_optional(
+                        a.map(|_| value), b.map(|_| value), t,
+                    ).map(|logo| Cow::Owned(Self::Logo(logo.into_owned()))),
                 }
             }
         }
@@ -528,6 +537,10 @@ impl Lerp for Decoration {
             }
             (Self::Shape(a), Self::Box(b)) => {
                 Self::Shape(a.lerp(&ShapeDecoration::from_box_decoration(b), t))
+            }
+            (Self::Logo(a), Self::Logo(b)) => Self::Logo(a.lerp(b, t)),
+            (Self::Logo(_), _) | (_, Self::Logo(_)) => {
+                if t < 0.5 { self.clone() } else { other.clone() }
             }
         }
     }
@@ -595,14 +608,32 @@ impl From<TweenAnimation<ShapeDecoration>> for TweenAnimation<Decoration> {
 impl From<DecoratedBoxTransition> for Widget {
     fn from(value: DecoratedBoxTransition) -> Self {
         let parent = value.decoration.parent().clone();
-        animated_widget_for(parent, move |_| match value.decoration.value() {
-            Decoration::Box(decoration) => DecoratedBox::new(value.child.clone())
-                .decoration(decoration)
-                .position(value.position)
-                .into(),
-            Decoration::Shape(decoration) => DecoratedShapeBox::new(decoration, value.child.clone())
-                .position(value.position)
-                .into(),
+        let includes_logo = matches!(value.decoration.tween.begin, Decoration::Logo(_))
+            || matches!(value.decoration.tween.end, Decoration::Logo(_));
+        animated_widget_for(parent, move |_| {
+            let decoration = value.decoration.value();
+            if includes_logo {
+                // Whichever decoration is sampled, the live child stays
+                // in the same slot. Crossing the midpoint must not
+                // replace an editor, focus node, or stateful child.
+                use crate::flutter_logo_decoration::decorate_with_art;
+                let art = match decoration {
+                    Decoration::Logo(logo) => logo.artwork(),
+                    Decoration::Box(decoration) => DecoratedBox::new(crate::SizedBox::expand())
+                        .decoration(decoration).into(),
+                    Decoration::Shape(decoration) => {
+                        DecoratedShapeBox::new(decoration, crate::SizedBox::expand()).into()
+                    }
+                };
+                return decorate_with_art(value.child.clone(), art, value.position);
+            }
+            match decoration {
+                Decoration::Box(decoration) => DecoratedBox::new(value.child.clone())
+                    .decoration(decoration).position(value.position).into(),
+                Decoration::Shape(decoration) => DecoratedShapeBox::new(decoration, value.child.clone())
+                    .position(value.position).into(),
+                Decoration::Logo(logo) => logo.decorate(value.child.clone(), value.position),
+            }
         })
     }
 }

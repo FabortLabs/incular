@@ -74,7 +74,7 @@ impl Default for FlutterLogo {
 }
 
 /// The font size `_prepareText` lays the word mark out at.
-const BASE_FONT_SIZE: f32 = 100.0 * 350.0 / 247.0;
+pub(crate) const BASE_FONT_SIZE: f32 = 100.0 * 350.0 / 247.0;
 
 impl FlutterLogo {
     #[must_use]
@@ -245,7 +245,7 @@ impl FlutterLogo {
     }
 }
 
-fn polygon(points: &[(f32, f32)]) -> Arc<Path> {
+pub(crate) fn polygon(points: &[(f32, f32)]) -> Arc<Path> {
     let mut builder = Path::builder();
     builder.move_to(Offset::new(points[0].0, points[0].1));
     for &(x, y) in &points[1..] {
@@ -292,7 +292,7 @@ static MARK_SHAPES: LazyLock<MarkShapes> = LazyLock::new(|| MarkShapes {
 });
 
 /// `FlutterLogoDecoration._paintLogo`.
-fn paint_mark(canvas: &mut Canvas, rect: Rect) {
+pub(crate) fn paint_mark(canvas: &mut Canvas, rect: Rect) {
     // The mark is drawn in a 166 x 202 space, centered in a 202 square.
     canvas.save_transform(CoreTransform::translation(rect.origin).then(
         CoreTransform::scale_non_uniform(rect.size.width / 202., rect.size.height / 202.).then(

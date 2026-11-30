@@ -343,7 +343,7 @@ pub mod prelude {
         DraggableSizeAnimation, DraggableSnap, DraggableSnapTarget, DualTransitionBuilder,
         EditableText, ErrorWidget, ExcludeFocus, ExcludeFocusTraversal, Expanded, Expansible,
         FadeInImage, FadeTransition, FittedBox, Flex, Flexible, Flow, FlowDelegate,
-        FlowPaintingContext, FlutterLogo, FlutterLogoLayout, FlutterLogoStyle, Focus, FocusManager,
+        FlowPaintingContext, FlutterLogo, FlutterLogoDecoration, FlutterLogoLayout, FlutterLogoStyle, Focus, FocusManager,
         FocusNode, FocusScope, FocusScopeNode, FocusTraversalCandidate, FocusTraversalGroup, FocusTraversalOrder,
         FocusTraversalPolicy, FocusTraversalRequest, FocusableActionDetector, Form, FormController, FormField,
         FormFieldState, FormState, FractionalTranslation, FractionallySizedBox, FutureBuilder,

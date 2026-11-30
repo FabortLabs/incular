@@ -6224,3 +6224,12 @@ packages/flutter/test/widgets/routes_test.dart	2674	with no WillPopScope	paired-
 packages/flutter/test/widgets/routes_test.dart	2705	with WillPopScope	partial-match	upstream-navigator-availability.md
 packages/flutter/test/widgets/routes_test.dart	123	Route settings	paired-match	upstream-route-settings.md
 packages/flutter/test/widgets/routes_test.dart	128	Route settings arguments	paired-match	upstream-route-settings.md
+packages/flutter/test/painting/decoration_test.dart	491	Decoration.lerp with unrelated decorations	paired-match	upstream-flutter-logo-decoration.md
+packages/flutter/test/painting/flutter_logo_test.dart	26	FlutterLogoDecoration lerp from null to null is null	paired-match	upstream-flutter-logo-decoration.md
+packages/flutter/test/painting/flutter_logo_test.dart	31	FlutterLogoDecoration.lerp identical a,b	paired-match	upstream-flutter-logo-decoration.md
+packages/flutter/test/painting/flutter_logo_test.dart	37	FlutterLogoDecoration lerp from non-null to null lerps margin	paired-match	upstream-flutter-logo-decoration.md
+packages/flutter/test/painting/flutter_logo_test.dart	44	FlutterLogoDecoration lerp from null to non-null lerps margin	paired-match	upstream-flutter-logo-decoration.md
+packages/flutter/test/painting/flutter_logo_test.dart	51	FlutterLogoDecoration lerps colors and margins	paired-match	upstream-flutter-logo-decoration.md
+packages/flutter/test/painting/flutter_logo_test.dart	57	FlutterLogoDecoration.lerpFrom and FlutterLogoDecoration.lerpTo	paired-match	upstream-flutter-logo-decoration.md
+packages/flutter/test/painting/flutter_logo_test.dart	64	FlutterLogoDecoration lerp changes styles at 0.5	paired-match	upstream-flutter-logo-decoration.md
+packages/flutter/test/painting/flutter_logo_test.dart	72	FlutterLogoDecoration toString	paired-match	upstream-flutter-logo-decoration.md
