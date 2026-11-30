@@ -14,6 +14,7 @@ use incular_widgets::BuildContext;
 
 use super::{NavigationEvent, Navigator, NavigatorObserver, Route, RouteId, RoutePresentation, RouteSettings};
 use crate::navigator::{RoutePairChange, RoutePairObserver, WeakNavigator};
+use crate::route_data::ObservedRouteSettings;
 
 /// The result of asking a modal route whether a Back request should pop it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -52,7 +53,7 @@ pub(crate) struct ModalAspects {
     pub(super) revision: u64,
     current: Option<ObservedAspect<bool>>,
     can_pop: Option<ObservedAspect<bool>>,
-    settings: Option<ObservedAspect<RouteSettings>>,
+    settings: Option<ObservedAspect<ObservedRouteSettings>>,
     first: Option<ObservedAspect<bool>>,
     active: Option<ObservedAspect<bool>>,
     opaque: Option<ObservedAspect<bool>>,
@@ -75,7 +76,7 @@ impl ModalAspects {
             track(&mut self.can_pop, || values.can_pop);
         }
         if matches!(aspect, ModalAspect::Settings | ModalAspect::All) {
-            track(&mut self.settings, || values.settings.clone());
+            track(&mut self.settings, || values.settings.observe());
         }
         if matches!(aspect, ModalAspect::First | ModalAspect::All) {
             track(&mut self.first, || values.first);
@@ -113,7 +114,12 @@ impl ModalAspects {
         }
         note(&mut self.current, &values.current, out);
         note(&mut self.can_pop, &values.can_pop, out);
-        note(&mut self.settings, values.settings, out);
+        if let Some(slot) = self.settings.as_mut()
+            && !slot.value.matches(values.settings)
+        {
+            slot.value = values.settings.observe();
+            out.push(slot.source.clone());
+        }
         note(&mut self.first, &values.first, out);
         note(&mut self.opaque, &values.opaque, out);
     }
@@ -148,7 +154,11 @@ impl fmt::Debug for ModalRoute {
 impl ModalRoute {
     /// The scope value a route outlet publishes for `route`.
     #[must_use]
-    pub fn new(route: Route, navigator: Navigator) -> Self {
+    pub fn new(mut route: Route, navigator: Navigator) -> Self {
+        // Build/inherited-context caches may outlive a removed element.
+        // The actual navigator route owns its opaque argument; a mounted
+        // metadata projection can borrow it but must not extend that lifetime.
+        route.settings.as_mounted_metadata();
         Self { route, navigator }
     }
 
@@ -177,7 +187,8 @@ impl ModalRoute {
     /// Flutter's `ModalRoute.settingsOf`.
     #[must_use]
     pub fn settings_of(context: &BuildContext<'_>) -> Option<RouteSettings> {
-        Self::for_aspect(context, ModalAspect::Settings).map(|route| route.route.settings)
+        Self::for_aspect(context, ModalAspect::Settings)
+            .map(|route| route.route.settings.take_public_metadata())
     }
 
     /// Flutter's `ModalRoute.isCurrentOf`.

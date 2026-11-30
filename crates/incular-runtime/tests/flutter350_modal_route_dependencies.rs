@@ -496,3 +496,43 @@ fn a_redundant_veto_change_does_not_rebuild_a_pop_disposition_consumer() {
     draw_route_scene(&mut runtime, &outlet);
     assert_eq!(*log.borrow(), [DoNotPop, Bubble]);
 }
+
+#[test]
+fn mounted_settings_supply_the_same_opaque_argument_without_owning_it_after_removal() {
+    use incular_navigation::RouteSettings;
+    use std::sync::Arc;
+
+    struct Argument(u64);
+
+    let nav = Navigator::new();
+    nav.push(Route::new("/", SizedBox::expand()));
+    let object = Arc::new(Argument(35));
+    let lifetime = Arc::downgrade(&object);
+    let weak = lifetime.clone();
+    let detail = nav.push(
+        Route::new(
+            "/detail",
+            Builder::new(move |context| {
+                let live = weak.upgrade().expect("the route owns its object");
+                let settings = ModalRoute::settings_of(context).unwrap();
+                let argument = settings.shared_arguments::<Argument>().unwrap();
+                assert!(Arc::ptr_eq(&live, &argument));
+                assert_eq!(argument.0, 35);
+                Widget::from(SizedBox::expand()).with_key("opaque argument route mount")
+            }),
+        )
+        .settings(RouteSettings::new("/detail").with_shared_arguments(object)),
+    );
+    let (mut runtime, outlet) = mount_route_scene(&nav);
+    draw_route_scene(&mut runtime, &outlet);
+    assert!(lifetime.upgrade().is_some());
+    drop(nav.remove_route(detail).unwrap());
+    draw_route_scene(&mut runtime, &outlet);
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&"opaque argument route mount".into())
+            .is_none()
+    );
+    assert!(lifetime.upgrade().is_none());
+}

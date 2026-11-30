@@ -6222,3 +6222,5 @@ packages/flutter/test/widgets/routes_test.dart	2198	outgoing route does not rece
 packages/flutter/test/widgets/routes_test.dart	2254	a received transition animates the same as a non-received transition	partial-match	upstream-route-transition-endpoints.md#design-neutral-delegated-transitions
 packages/flutter/test/widgets/routes_test.dart	2674	with no WillPopScope	paired-match	upstream-navigator-availability.md
 packages/flutter/test/widgets/routes_test.dart	2705	with WillPopScope	partial-match	upstream-navigator-availability.md
+packages/flutter/test/widgets/routes_test.dart	123	Route settings	paired-match	upstream-route-settings.md
+packages/flutter/test/widgets/routes_test.dart	128	Route settings arguments	paired-match	upstream-route-settings.md
