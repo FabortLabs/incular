@@ -517,15 +517,21 @@ impl WidgetTree {
         // same scope. A disabled grid shadows the ambient restoration bucket
         // without needing an extra element or render wrapper in each cell.
         if !boundary
-            && let Some(restoration) = parent
+            && let Some(state) = parent
                 .and_then(|id| self.elements.get(id.0))
                 .and_then(|element| self.renders.get(element.render.0))
                 .and_then(|render| render.two_dimensional_state())
-                .and_then(|state| state.descendant_restoration.as_ref())
         {
-            let kind = TypeId::of::<crate::navigation::RestorationEnvironment>();
-            build = build.provide_erased(kind, restoration.clone());
-            render = render.provide_erased(kind, restoration.clone());
+            if let Some(restoration) = &state.descendant_restoration {
+                let kind = TypeId::of::<crate::navigation::RestorationEnvironment>();
+                build = build.provide_erased(kind, restoration.clone());
+                render = render.provide_erased(kind, restoration.clone());
+            }
+            if let Some(positions) = &state.scrollable_scope {
+                let kind = TypeId::of::<crate::TwoDimensionalScrollableState>();
+                build = build.provide_erased(kind, positions.clone());
+                render = render.provide_erased(kind, positions.clone());
+            }
         }
         // Indexed selection is inherited by the direct child and its
         // descendants. Insert only a context, not a widget or render wrapper:

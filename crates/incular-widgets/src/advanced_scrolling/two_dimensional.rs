@@ -300,7 +300,70 @@ pub struct TwoDimensionalScrollable {
     drag_lock: std::cell::Cell<DragLock>,
 }
 
+/// The two live scroll positions published by a mounted grid ancestor.
+pub struct TwoDimensionalScrollableState {
+    controllers: std::cell::RefCell<[ScrollController; 2]>,
+    changed: incular_core::reactivity::DependencySource,
+}
+
+impl TwoDimensionalScrollableState {
+    pub(crate) fn new(horizontal: &ScrollController, vertical: &ScrollController) -> Self {
+        Self {
+            controllers: std::cell::RefCell::new([horizontal.clone(), vertical.clone()]),
+            changed: Default::default(),
+        }
+    }
+
+    pub(crate) fn sync(&self, horizontal: &ScrollController, vertical: &ScrollController) {
+        {
+            let mut controllers = self.controllers.borrow_mut();
+            if &controllers[0] == horizontal && &controllers[1] == vertical {
+                return;
+            }
+            *controllers = [horizontal.clone(), vertical.clone()];
+        }
+        self.changed.notify();
+    }
+
+    /// The currently attached position on the requested axis.
+    #[must_use]
+    pub fn controller(&self, axis: Axis) -> ScrollController {
+        self.changed.track();
+        self.controllers.borrow()[usize::from(axis == Axis::Vertical)].clone()
+    }
+
+    /// The mounted horizontal position.
+    #[must_use]
+    pub fn horizontal_controller(&self) -> ScrollController {
+        self.controller(Axis::Horizontal)
+    }
+
+    /// The mounted vertical position.
+    #[must_use]
+    pub fn vertical_controller(&self) -> ScrollController {
+        self.controller(Axis::Vertical)
+    }
+}
+
 impl TwoDimensionalScrollable {
+    /// Resolves the nearest mounted two-dimensional scroll view, if present.
+    #[must_use]
+    pub fn maybe_of(context: &crate::BuildContext<'_>) -> Option<Rc<TwoDimensionalScrollableState>> {
+        let state = context.depend_on_shared::<TwoDimensionalScrollableState>()?;
+        state.changed.track();
+        Some(state)
+    }
+
+    /// Resolves the nearest mounted two-dimensional scroll view.
+    ///
+    /// # Panics
+    /// Panics if the context has no such ancestor. Use [Self::maybe_of]
+    /// when a missing scope is expected.
+    #[must_use]
+    pub fn of(context: &crate::BuildContext<'_>) -> Rc<TwoDimensionalScrollableState> {
+        Self::maybe_of(context).expect("TwoDimensionalScrollable::of requires an ancestor TwoDimensionalScrollable")
+    }
+
     /// Creates a two-axis scrollable from independent controllers.
     /// Construction touches no shared controller state — axis context
     /// publishes with geometry at layout, so building a model over an

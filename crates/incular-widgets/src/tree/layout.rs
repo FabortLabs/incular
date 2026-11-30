@@ -1164,7 +1164,7 @@ impl WidgetTree {
             _ => (None, false),
         };
         self.two_dimensional_state_live_mut(id)
-            .sync_restoration(restoration_bucket, &horizontal, &vertical, provide_scope);
+            .sync_scrollable_scope(restoration_bucket, &horizontal, &vertical, provide_scope);
         // Lend the stored pair in place: disjoint field borrows keep the
         // leases in the map for the whole model call, so a panic unwinds
         // with the attachment pair preserved — no guard, no reinsert, no

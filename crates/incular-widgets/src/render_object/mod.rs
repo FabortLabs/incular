@@ -335,6 +335,7 @@ pub(crate) struct RenderTwoDimensionalState {
     pub(crate) keep_alive: HashMap<ElementId, u8>,
     restoration: Option<GridRestorationBinding>,
     pub(crate) descendant_restoration: Option<Rc<crate::navigation::RestorationEnvironment>>,
+    pub(crate) scrollable_scope: Option<Rc<crate::TwoDimensionalScrollableState>>,
 }
 
 struct GridRestorationBinding {
@@ -376,7 +377,7 @@ impl Drop for GridRestorationBinding {
 }
 
 impl RenderTwoDimensionalState {
-    pub(crate) fn sync_restoration(
+    pub(crate) fn sync_scrollable_scope(
         &mut self,
         bucket: Option<incular_core::RestorationScope>,
         horizontal: &incular_scroll::ScrollController,
@@ -384,11 +385,15 @@ impl RenderTwoDimensionalState {
         provide_scope: bool,
     ) {
         if provide_scope {
+            self.scrollable_scope
+                .get_or_insert_with(|| Rc::new(crate::TwoDimensionalScrollableState::new(horizontal, vertical)))
+                .sync(horizontal, vertical);
             self.descendant_restoration
                 .get_or_insert_with(|| Rc::new(crate::navigation::RestorationEnvironment::tracked()))
                 .update(bucket.clone());
         } else {
             self.descendant_restoration = None;
+            self.scrollable_scope = None;
         }
         let unchanged = match (&self.restoration, &bucket) {
             (Some(binding), Some(bucket)) => binding.bucket.same_location(bucket)

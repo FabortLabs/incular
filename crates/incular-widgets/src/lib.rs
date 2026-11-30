@@ -146,7 +146,7 @@ pub use advanced_scrolling::{
     SignedWheelLayout, SignedWheelViewport,
     RawScrollbarOrientation, RawScrollbarStyle, ScrollbarCursorState, TwoDimensionalChildDelegate,
     TwoDimensionalChildLayout, TwoDimensionalConfigError, TwoDimensionalConstraints,
-    TwoDimensionalScrollDelta, TwoDimensionalScrollView, TwoDimensionalScrollable,
+    TwoDimensionalScrollDelta, TwoDimensionalScrollView, TwoDimensionalScrollable, TwoDimensionalScrollableState,
     TwoDimensionalViewport, TwoDimensionalViewportLayout, WheelChildDelegate, WheelChildLayout,
     WheelConfigError, WheelLayout, WheelMatrix, WheelProjection,
 };

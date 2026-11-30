@@ -27,7 +27,7 @@ pub(crate) use raw_scrollbar::{RawScrollbarPart, ScrollbarFade, ScrollbarFadeCom
 pub use two_dimensional::{
     CacheExtentStyle, ChildVicinity, DiagonalDragBehavior, TwoDimensionalChildDelegate,
     TwoDimensionalChildLayout, TwoDimensionalConfigError, TwoDimensionalConstraints,
-    TwoDimensionalScrollDelta, TwoDimensionalScrollView, TwoDimensionalScrollable,
+    TwoDimensionalScrollDelta, TwoDimensionalScrollView, TwoDimensionalScrollable, TwoDimensionalScrollableState,
     TwoDimensionalViewport, TwoDimensionalViewportLayout,
 };
 pub use signed_wheel::{SignedWheelLayout, SignedWheelViewport};
