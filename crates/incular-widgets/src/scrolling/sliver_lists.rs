@@ -342,7 +342,7 @@ fn begin_reorder(
     let index = controller.position_of(item).unwrap_or(reported);
     drag.borrow_mut().start(item, index);
     if let Some(callback) = &callbacks.on_reorder_start {
-        callback(reported);
+        callback(index);
     }
 }
 
@@ -1095,8 +1095,8 @@ impl SliverReorderableList {
         self
     }
 
-    /// Receives the final visual index when a started drag ends, including a
-    /// drop at its original location.
+    /// Receives the insertion index before the dragged row is removed.
+    /// A drop back at its original location still ends the drag.
     #[must_use]
     pub fn on_reorder_end(mut self, callback: impl Fn(usize) + 'static) -> Self {
         self.on_reorder_end = Some(Rc::new(callback));

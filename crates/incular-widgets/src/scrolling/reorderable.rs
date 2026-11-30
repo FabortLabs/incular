@@ -442,6 +442,7 @@ impl ReorderableList {
         self
     }
 
+    /// Receives the insertion index before the dragged row is removed.
     #[must_use]
     pub fn on_reorder_end(mut self, callback: impl Fn(usize) + 'static) -> Self {
         self.on_reorder_end = Some(Rc::new(callback));

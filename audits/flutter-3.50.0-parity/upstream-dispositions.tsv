@@ -7035,3 +7035,10 @@ packages/flutter/test/widgets/windowing_test.dart	2179	Can access WindowScope.ma
 packages/flutter/test/widgets/windowing_test.dart	2248	SatelliteWindow does not throw	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
 packages/flutter/test/widgets/reorderable_list_test.dart	76	SliverReorderableList item has correct semantics	paired-match	upstream-reorderable-semantic-movement.md
 packages/flutter/test/widgets/reorderable_list_test.dart	137	SliverReorderableList custom semantics action has correct label	paired-match	upstream-reorderable-semantic-movement.md
+packages/flutter/test/widgets/reorderable_list_test.dart	19	SliverReorderableList works well when having gestureSettings	paired-match	upstream-reorderable-gesture-and-callback-indices.md
+packages/flutter/test/widgets/reorderable_list_test.dart	901	SliverReorderableList calls onReorderStart and onReorderEnd correctly	paired-match	upstream-reorderable-gesture-and-callback-indices.md
+packages/flutter/test/widgets/reorderable_list_test.dart	956	ReorderableList calls onReorderStart and onReorderEnd correctly	paired-match	upstream-reorderable-gesture-and-callback-indices.md
+packages/flutter/test/widgets/reorderable_list_test.dart	1028	SliverReorderableList calls old onReorder callback correctly	paired-match	upstream-reorderable-gesture-and-callback-indices.md
+packages/flutter/test/widgets/reorderable_list_test.dart	1095	SliverReorderableList calls onReorderItem callback correctly	paired-match	upstream-reorderable-gesture-and-callback-indices.md
+packages/flutter/test/widgets/reorderable_list_test.dart	1176	ReorderableList calls old onReorder callback correctly	paired-match	upstream-reorderable-gesture-and-callback-indices.md
+packages/flutter/test/widgets/reorderable_list_test.dart	1239	ReorderableList calls onReorderItem callback correctly	paired-match	upstream-reorderable-gesture-and-callback-indices.md

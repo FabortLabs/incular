@@ -922,3 +922,233 @@ fn removing_a_sliver_reorderable_during_an_active_drag_drops_its_proxy() {
     settle(&mut tree, frame_at + Duration::from_millis(103), size);
     assert_eq!(completed.get(), 0, "removed rows cannot report a late drop");
 }
+
+#[test]
+fn scoped_eight_pixel_touch_slop_starts_and_drops_the_first_shifting_row() {
+    use incular_config::{DeviceGestureSettings, RuntimeEnvironment};
+    use incular_widgets::{
+        CustomScrollView, Directionality, MediaQuery, SizedBox, Sliver, SliverReorderableList,
+        Text, TextDirection,
+    };
+
+    let moved = Rc::new(RefCell::new(Vec::new()));
+    let started = Rc::new(RefCell::new(Vec::new()));
+    let list = SliverReorderableList::new(5, |index| {
+        Widget::from(
+            SizedBox::new()
+                .height(100.)
+                .child(ReorderableDragStartListener::new(
+                    index,
+                    Text::new(format!("item {index}")),
+                )),
+        )
+        .with_key(index as u64)
+    })
+    .on_reorder_start({
+        let started = started.clone();
+        move |index| started.borrow_mut().push(index)
+    })
+    .on_reorder_item({
+        let moved = moved.clone();
+        move |from, to| moved.borrow_mut().push((from, to))
+    });
+    let order = list.reorder_controller();
+    let slivers: Vec<Box<dyn Sliver>> = vec![Box::new(list)];
+    let scene = Directionality::new(
+        TextDirection::Ltr,
+        MediaQuery::new(
+            RuntimeEnvironment {
+                gesture_settings: DeviceGestureSettings::new(Some(8.)),
+                ..Default::default()
+            },
+            CustomScrollView::new(slivers),
+        ),
+    );
+    let size = Size::new(800., 600.);
+    let mut tree = WidgetTree::new();
+    tree.mount(scene.into()).unwrap();
+    tree.layout(Constraints::tight(size)).unwrap();
+    let start = std::time::Instant::now();
+    let touch = |tree: &mut WidgetTree, ms, phase, y| {
+        let _ = tree.dispatch_pointer_gesture_in_window(
+            0,
+            0,
+            incular_widgets::PointerDeviceKind::Touch,
+            PointerEvent {
+                pointer: 1,
+                time: start + Duration::from_millis(ms),
+                position: Offset::new(400., y),
+                phase,
+            },
+        );
+    };
+    touch(&mut tree, 0, PointerPhase::Down, 50.);
+    let _ = tree.pump_gesture_timers(start + Duration::from_millis(100));
+    touch(&mut tree, 100, PointerPhase::Move, 60.);
+    tree.layout(Constraints::tight(size)).unwrap();
+    assert_eq!(*started.borrow(), [0], "ten pixels clears the scoped slop");
+    touch(&mut tree, 116, PointerPhase::Move, 100.);
+    tree.layout(Constraints::tight(size)).unwrap();
+    touch(&mut tree, 132, PointerPhase::Up, 100.);
+    settle(&mut tree, start + Duration::from_millis(132), size);
+    assert_eq!(*moved.borrow(), [(0, 1)]);
+    assert_eq!(order.order(), [1, 0, 2, 3, 4]);
+}
+
+fn callback_row(index: usize) -> Widget {
+    Widget::from(incular_widgets::SizedBox::new().height(100.).child(
+        ReorderableDragStartListener::new(index, Widget::box_(Size::new(120., 100.), Color::BLACK)),
+    ))
+    .with_key(index as u64)
+}
+
+#[test]
+fn box_and_sliver_reorders_report_legacy_and_adjusted_indices_in_both_directions() {
+    use incular_widgets::{
+        CustomScrollView, Directionality, Sliver, SliverReorderableList, TextDirection,
+    };
+
+    for boxed in [false, true] {
+        for legacy in [false, true] {
+            let moves = Rc::new(RefCell::new(Vec::new()));
+            let trace = moves.clone();
+            let note = move |from, to| trace.borrow_mut().push((from, to));
+            let (widget, order) = if boxed {
+                let list = ReorderableList::new(5, callback_row).item_extent(100.);
+                let list = if legacy {
+                    list.on_reorder(note)
+                } else {
+                    list.on_reorder_item(note)
+                };
+                let order = list.reorder_controller();
+                (Widget::from(list), order)
+            } else {
+                let list = SliverReorderableList::new(5, callback_row).item_extent(100.);
+                let list = if legacy {
+                    list.on_reorder(note)
+                } else {
+                    list.on_reorder_item(note)
+                };
+                let order = list.reorder_controller();
+                let slivers: Vec<Box<dyn Sliver>> = vec![Box::new(list)];
+                (Widget::from(CustomScrollView::new(slivers)), order)
+            };
+            let size = Size::new(800., 600.);
+            let mut tree = WidgetTree::new();
+            tree.mount(Directionality::new(TextDirection::Ltr, widget).into())
+                .unwrap();
+            tree.layout(Constraints::tight(size)).unwrap();
+            let initial = std::time::Instant::now();
+            for (pass, from, to, expected) in [
+                (0, 50., 100., [1, 0, 2, 3, 4]),
+                (1, 150., 100., [0, 1, 2, 3, 4]),
+            ] {
+                let start = initial + Duration::from_millis(900 * pass);
+                let half = start + Duration::from_millis(100);
+                let up = half + Duration::from_millis(17);
+                dispatch(
+                    &mut tree,
+                    1,
+                    start,
+                    PointerPhase::Down,
+                    Offset::new(10., from),
+                );
+                let _ = tree.pump_gesture_timers(half);
+                dispatch(&mut tree, 1, half, PointerPhase::Move, Offset::new(10., to));
+                tree.layout(Constraints::tight(size)).unwrap();
+                dispatch(&mut tree, 1, up, PointerPhase::Up, Offset::new(10., to));
+                settle(&mut tree, up, size);
+                assert_eq!(
+                    order.order(),
+                    expected,
+                    "box={boxed} legacy={legacy} drag={pass}"
+                );
+                assert_eq!(moves.borrow().len(), pass as usize + 1);
+            }
+            assert_eq!(*moves.borrow(), [(0, if legacy { 2 } else { 1 }), (1, 0)]);
+        }
+    }
+}
+
+#[test]
+fn box_and_sliver_start_at_the_live_slot_and_end_at_the_insertion_boundary() {
+    use incular_widgets::{
+        CustomScrollView, Directionality, Sliver, SliverReorderableList, TextDirection,
+    };
+
+    for boxed in [false, true] {
+        let starts = Rc::new(RefCell::new(Vec::new()));
+        let ends = Rc::new(RefCell::new(Vec::new()));
+        let start_trace = starts.clone();
+        let end_trace = ends.clone();
+        let start = move |index| start_trace.borrow_mut().push(index);
+        let end = move |index| end_trace.borrow_mut().push(index);
+        let (widget, order) = if boxed {
+            let list = ReorderableList::new(8, callback_row)
+                .item_extent(100.)
+                .on_reorder_start(start)
+                .on_reorder_end(end)
+                .on_reorder_item(|_, _| {});
+            let order = list.reorder_controller();
+            (Widget::from(list), order)
+        } else {
+            let list = SliverReorderableList::new(8, callback_row)
+                .item_extent(100.)
+                .on_reorder_start(start)
+                .on_reorder_end(end)
+                .on_reorder_item(|_, _| {});
+            let order = list.reorder_controller();
+            let slivers: Vec<Box<dyn Sliver>> = vec![Box::new(list)];
+            (Widget::from(CustomScrollView::new(slivers)), order)
+        };
+        let size = Size::new(800., 600.);
+        let mut tree = WidgetTree::new();
+        tree.mount(Directionality::new(TextDirection::Ltr, widget).into())
+            .unwrap();
+        tree.layout(Constraints::tight(size)).unwrap();
+        let now = std::time::Instant::now();
+        for (pass, from, to, start_index, end_index) in [(0, 50., 370., 0, 3), (1, 250., 70., 2, 0)]
+        {
+            let early = now + Duration::from_millis(900 * pass);
+            let start = early + Duration::from_millis(100);
+            let motion = start + Duration::from_millis(16);
+            let up = motion + Duration::from_millis(17);
+            dispatch(
+                &mut tree,
+                1,
+                early,
+                PointerPhase::Down,
+                Offset::new(10., from),
+            );
+            let _ = tree.pump_gesture_timers(start);
+            dispatch(
+                &mut tree,
+                1,
+                start,
+                PointerPhase::Move,
+                Offset::new(10., from + 20.),
+            );
+            assert_eq!(
+                starts.borrow().last(),
+                Some(&start_index),
+                "box={boxed} drag={pass}"
+            );
+            assert_eq!(ends.borrow().len(), pass as usize);
+            dispatch(
+                &mut tree,
+                1,
+                motion,
+                PointerPhase::Move,
+                Offset::new(10., to),
+            );
+            tree.layout(Constraints::tight(size)).unwrap();
+            dispatch(&mut tree, 1, up, PointerPhase::Up, Offset::new(10., to));
+            settle(&mut tree, up, size);
+            assert_eq!(ends.borrow().last(), Some(&end_index), "box={boxed}");
+            if pass == 0 {
+                assert_eq!(order.position_of(0), Some(2));
+            }
+        }
+        assert_eq!(order.position_of(0), Some(0));
+    }
+}
