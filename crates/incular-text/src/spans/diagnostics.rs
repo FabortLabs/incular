@@ -173,6 +173,7 @@ impl TextStyle {
 fn cursor_description(cursor: MouseCursor) -> Option<String> {
     let kind = match cursor {
         MouseCursor::Defer => return None,
+        MouseCursor::Uncontrolled => return Some("uncontrolled".to_owned()),
         MouseCursor::Basic => "basic",
         MouseCursor::Click => "click",
         MouseCursor::Text => "text",

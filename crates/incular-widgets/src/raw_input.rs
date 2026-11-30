@@ -951,7 +951,7 @@ impl MouseRegionDiagnostics {
             &self.listeners,
         ).to_vec();
         let name = match self.cursor {
-            MouseCursor::Defer => None,
+            MouseCursor::Defer | MouseCursor::Uncontrolled => None,
             MouseCursor::Basic => Some("basic"),
             MouseCursor::Click => Some("click"),
             MouseCursor::Text => Some("text"),
@@ -966,6 +966,8 @@ impl MouseRegionDiagnostics {
         };
         if let Some(name) = name {
             properties.push(format!("cursor: SystemMouseCursor({name})"));
+        } else if self.cursor == MouseCursor::Uncontrolled {
+            properties.push("cursor: uncontrolled".to_owned());
         }
         if !self.opaque {
             properties.push("opaque: false".to_owned());

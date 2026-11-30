@@ -6109,4 +6109,4 @@ packages/flutter/test/widgets/widget_state_property_test.dart	49	WidgetStateProp
 packages/flutter/test/widgets/widget_state_property_test.dart	61	toString formats correctly	paired-match	upstream-widget-state-property.md
 packages/flutter/test/widgets/widget_state_property_test.dart	71	Can interpolate between two WidgetStateProperty's	paired-match	upstream-widget-state-property.md
 packages/flutter/test/widgets/widget_state_property_test.dart	107	WidgetStateBorderSide.lerp()	paired-match	upstream-widget-state-property.md
-packages/flutter/test/widgets/widget_state_property_test.dart	135	.fromMap() constructors perform accurate equality checks	partial-match	upstream-widget-state-property.md
+packages/flutter/test/widgets/widget_state_property_test.dart	135	.fromMap() constructors perform accurate equality checks	paired-match	upstream-widget-state-property.md

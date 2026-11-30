@@ -22,7 +22,17 @@ Both resolved sides absent returns null. The native packed-byte,
 style and width checks match these observations without changing
 the renderer.
 
-Seven registrations pair. :135 is partial for now: the color,
-border side, rounded outline, and text-style map equalities are
-paired, but the Rust cursor map control uses Basic instead of its
-missing Uncontrolled cursor.
+For :135 the native structural comparisons use the same cursor
+values as Flutter, including the neutral Uncontrolled value.
+A separate pinned Flutter probe places an uncontrolled,
+non-opaque region over a click cursor. The mouse-cursor channel
+gets a text cursor before entering, no activation while inside,
+and a new text activation when leaving. The native retained hit
+path selects Uncontrolled rather than the annotation behind it.
+The desktop cursor coordinator sends no cursor change inside it
+and resumes management when leaving, even if the requested
+icon equals the last managed icon.
+All eight original registrations pair. The focused native runs passed
+12 runtime cursor cases, four desktop pointer cases and eight widget
+state-property cases. The desktop check tests the adapter request,
+not a separate OS-native cursor readback.

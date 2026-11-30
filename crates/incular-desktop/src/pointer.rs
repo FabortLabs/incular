@@ -120,7 +120,9 @@ pub(crate) struct NativeCursorCoordinator {
 }
 
 impl NativeCursorCoordinator {
-    /// Returns a native cursor only when the effective portable cursor changed.
+    /// Returns a native cursor only when switching to a managed cursor.
+    /// Remember uncontrolled transitions even though they issue no native
+    /// request: the next managed region must take control back.
     pub(crate) fn update(&mut self, cursor: MouseCursor) -> Option<CursorIcon> {
         let cursor = if cursor == MouseCursor::Defer {
             MouseCursor::Basic
@@ -131,13 +133,14 @@ impl NativeCursorCoordinator {
             return None;
         }
         self.applied = Some(cursor);
-        Some(native_cursor_icon(cursor))
+        native_cursor_icon(cursor)
     }
 }
 
 #[must_use]
-pub(crate) const fn native_cursor_icon(cursor: MouseCursor) -> CursorIcon {
-    match cursor {
+pub(crate) const fn native_cursor_icon(cursor: MouseCursor) -> Option<CursorIcon> {
+    Some(match cursor {
+        MouseCursor::Uncontrolled => return None,
         MouseCursor::Defer | MouseCursor::Basic => CursorIcon::Default,
         MouseCursor::Click => CursorIcon::Pointer,
         MouseCursor::Text => CursorIcon::Text,
@@ -149,5 +152,5 @@ pub(crate) const fn native_cursor_icon(cursor: MouseCursor) -> CursorIcon {
         MouseCursor::ResizeVertical => CursorIcon::NsResize,
         MouseCursor::ResizeUpLeftDownRight => CursorIcon::NwseResize,
         MouseCursor::ResizeUpRightDownLeft => CursorIcon::NeswResize,
-    }
+    })
 }

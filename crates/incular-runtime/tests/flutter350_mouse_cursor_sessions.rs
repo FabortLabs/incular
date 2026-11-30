@@ -61,6 +61,39 @@ fn hover(runtime: &mut Runtime, device: u64, x: f32) {
     });
 }
 
+#[test]
+fn uncontrolled_blocks_the_annotated_cursor_behind_it_until_the_pointer_leaves() {
+    let region = |cursor, left, opaque| {
+        Positioned::new(
+            MouseRegion::new(SizedBox::square(20.))
+                .opaque(opaque)
+                .cursor(cursor),
+        )
+        .left(left)
+        .top(0.)
+    };
+    let (mut runtime, trace) = mount(
+        Stack::new([
+            region(MouseCursor::Text, 0., true),
+            region(MouseCursor::Click, 30., true),
+            region(MouseCursor::Uncontrolled, 30., false),
+            region(MouseCursor::Text, 60., true),
+        ])
+        .text_direction(TextDirection::Ltr),
+    );
+    let device = 8;
+    place(&mut runtime, device, 5., HoverDeviceChange::Added);
+    expect(&trace, &[(device, MouseCursor::Text)]);
+    hover(&mut runtime, device, 35.);
+    assert_eq!(
+        runtime.mouse_cursor_for_device(device, 1),
+        Some(MouseCursor::Uncontrolled)
+    );
+    expect(&trace, &[(device, MouseCursor::Uncontrolled)]);
+    hover(&mut runtime, device, 65.);
+    expect(&trace, &[(device, MouseCursor::Text)]);
+}
+
 fn expect(trace: &Activations, expected: &[(u64, MouseCursor)]) {
     let values = trace.take();
     assert!(

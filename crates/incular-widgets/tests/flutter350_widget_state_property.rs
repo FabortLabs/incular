@@ -199,12 +199,12 @@ fn typed_map_equality_compares_mapping_contents_but_resolution_keeps_order() {
     let cursor =
         |first, second| WidgetStateMouseCursor::from_map([(active(), first), (State::ANY, second)]);
     assert_eq!(
-        cursor(MouseCursor::Defer, MouseCursor::Basic),
-        cursor(MouseCursor::Defer, MouseCursor::Basic)
+        cursor(MouseCursor::Defer, MouseCursor::Uncontrolled),
+        cursor(MouseCursor::Defer, MouseCursor::Uncontrolled)
     );
     assert_ne!(
-        cursor(MouseCursor::Defer, MouseCursor::Basic),
-        cursor(MouseCursor::Basic, MouseCursor::Defer)
+        cursor(MouseCursor::Defer, MouseCursor::Uncontrolled),
+        cursor(MouseCursor::Uncontrolled, MouseCursor::Defer)
     );
 
     let style = |first, second| {

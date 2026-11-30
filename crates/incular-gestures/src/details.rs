@@ -526,6 +526,9 @@ const fn pointer_is_down(phase: PointerPhase, buttons: u32) -> bool {
 pub enum MouseCursor {
     #[default]
     Defer,
+    /// Stops resolving cursors from widgets behind this region, without
+    /// issuing a native cursor change. The host keeps control until exit.
+    Uncontrolled,
     Basic,
     Click,
     Text,
