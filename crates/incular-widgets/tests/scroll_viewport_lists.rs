@@ -1583,10 +1583,10 @@ fn touch_down_without_accepted_drag_brackets_nothing() {
 fn accepted_touch_drag_brackets_moves() {
     // A sole scrollable accepts at the press (Flutter 3.41.7 gestures/arena.dart
     // _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag), so the
-    // bracket opens at the press and every move publishes a plain Update, and release closes exactly once. A second drag
+    // bracket opens at the press, then direction precedes the first Update. A second drag
     // afterwards brackets fresh — no orphaned entries.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     use std::time::{Duration, Instant};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -1619,7 +1619,10 @@ fn accepted_touch_drag_brackets_moves() {
     // The release is fast (22px per 10ms, about 2,200 px/s), so the live bracket transfers
     // into a ballistic fling (Flutter 3.41.7 widgets/scroll_activity.dart DragScrollActivity.end
     // -> goBallistic): no End at pointer up.
-    assert_eq!(events.borrow().as_slice(), &[Start, Update, Update, Update]);
+    assert_eq!(
+        events.borrow().as_slice(),
+        &[Start, UserScroll, Update, Update, Update]
+    );
     // Pump frames until the fling settles; the one End closes the bracket.
     let mut frame = 1;
     while tree.pump_scroll_flings(base + Duration::from_millis(40 + 16 * frame), false) {
@@ -1638,20 +1641,24 @@ fn accepted_touch_drag_brackets_moves() {
         // The fling's frames add Updates inside the same bracket; the bracket
         // still opens once and closes exactly once, at settle.
         let kinds = events.borrow();
-        assert_eq!(&kinds[..4], &[Start, Update, Update, Update]);
+        assert_eq!(&kinds[..5], &[Start, UserScroll, Update, Update, Update]);
         // Flutter's `setPixels` reports a clamped excess as Overscroll after the Update.
-        assert!(kinds[4..kinds.len() - 1].iter().all(|kind| matches!(
+        assert!(kinds[5..kinds.len() - 2].iter().all(|kind| matches!(
             kind,
             Update | incular_scroll::ScrollNotificationType::Overscroll
         )));
-        assert_eq!(kinds[kinds.len() - 1], End, "one close at settle");
+        assert_eq!(
+            &kinds[kinds.len() - 2..],
+            &[End, UserScroll],
+            "one close then idle"
+        );
         assert_eq!(kinds.iter().filter(|kind| **kind == End).count(), 1);
     }
     assert!(!tree.pump_scroll_flings(base + Duration::from_millis(settled_ms + 1_000), false));
 
     // A second, slow drag (22px over one second, below kMinFlingVelocity 50 px/s) brackets
     // fresh and emits End at the moment of release, with no fling. It starts at the press and
-    // its one move updates, so the bracket is Start, Update, End.
+    // its one move updates between direction and idle.
     let second = settled_ms + 1_000;
     fling_touch(&mut tree, base, 2, Offset::new(50., 52.), Down, second);
     fling_touch(
@@ -1672,7 +1679,10 @@ fn accepted_touch_drag_brackets_moves() {
     );
     {
         let kinds = events.borrow();
-        assert_eq!(&kinds[kinds.len() - 3..], &[Start, Update, End]);
+        assert_eq!(
+            &kinds[kinds.len() - 5..],
+            &[Start, UserScroll, Update, End, UserScroll]
+        );
         assert_eq!(kinds.iter().filter(|kind| **kind == Start).count(), 2);
         assert_eq!(kinds.iter().filter(|kind| **kind == End).count(), 2);
     }
@@ -1683,7 +1693,7 @@ fn accepted_touch_drag_brackets_moves() {
 fn touch_drag_cancel_closes_bracket() {
     // Cancellation ends the open bracket exactly like release.
     use incular_core::PointerPhase::{Cancel, Down, Move};
-    use incular_scroll::ScrollNotificationType::{End, Start};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
     mount_tight(
@@ -1697,7 +1707,7 @@ fn touch_drag_cancel_closes_bracket() {
     let _subscription = controller.add_listener({
         let events = events.clone();
         move |notification| {
-            events.borrow_mut().push(notification.kind);
+            events.borrow_mut().push(notification);
             false
         }
     });
@@ -1708,9 +1718,25 @@ fn touch_drag_cancel_closes_bracket() {
     // _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag), so the move to
     // y=52 updates and the cancel closes the bracket.
     assert_eq!(
-        events.borrow().as_slice(),
-        &[Start, incular_scroll::ScrollNotificationType::Update, End]
+        events.borrow().iter().map(|n| n.kind).collect::<Vec<_>>(),
+        [Start, UserScroll, Update, End, UserScroll]
     );
+    assert_eq!(controller.offset(), 78.);
+    let events = events.borrow();
+    assert_eq!(events[1].delta, -22.);
+    assert_eq!(events[4].delta, 0.);
+    let Some(incular_widgets::ScrollDragDetails::End {
+        global_position,
+        local_position,
+        velocity,
+        ..
+    }) = events[3].drag_details
+    else {
+        panic!("accepted cancel is a physical drag end: {:?}", events[3]);
+    };
+    assert_eq!(global_position, Offset::new(50., 52.));
+    assert_eq!(local_position, global_position);
+    assert_eq!(velocity, Offset::ZERO);
 }
 
 #[test]
@@ -1914,7 +1940,7 @@ fn touch_fling_moves_then_settles() {
     // fling direction until decay settles, closing with exactly one End.
     // All clocks are explicit, so every offset below is deterministic.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     use std::time::{Duration, Instant};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -1942,7 +1968,10 @@ fn touch_fling_moves_then_settles() {
     assert_eq!(controller.offset(), 40.);
     fling_touch(&mut tree, base, 7, Offset::new(50., 10.), Up, 30);
     // Transferred, not finished: still open, nothing emitted at release.
-    assert_eq!(events.borrow().as_slice(), &[Start, Update, Update]);
+    assert_eq!(
+        events.borrow().as_slice(),
+        &[Start, UserScroll, Update, Update]
+    );
     assert!(!controller.begin_activity());
     // First pumped frame moves deterministically: 2,000 px/s decaying
     // over 16 ms advances from 40. Flutter 3.41.7 widgets/scroll_physics.dart
@@ -1969,8 +1998,12 @@ fn touch_fling_moves_then_settles() {
     }
     assert_eq!(controller.offset(), 200.);
     let kinds = events.borrow();
-    assert_eq!(&kinds[..4], &[Start, Update, Update, Update]);
-    assert_eq!(kinds[kinds.len() - 1], End, "one close at settle");
+    assert_eq!(&kinds[..5], &[Start, UserScroll, Update, Update, Update]);
+    assert_eq!(
+        &kinds[kinds.len() - 2..],
+        &[End, UserScroll],
+        "one close then idle"
+    );
     assert_eq!(kinds.iter().filter(|kind| **kind == Start).count(), 1);
     assert_eq!(kinds.iter().filter(|kind| **kind == End).count(), 1);
     drop(kinds);
@@ -1982,7 +2015,7 @@ fn slow_release_settles_without_fling() {
     // Below the fling threshold the release finishes normally: End at
     // release, no driver retained, later pumps idle and motionless.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     use std::time::Instant;
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -2008,7 +2041,10 @@ fn slow_release_settles_without_fling() {
     fling_touch(&mut tree, base, 7, Offset::new(50., 30.), Up, 2_010);
     // The sole scrollable starts at the press (Flutter 3.41.7 gestures/arena.dart _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag);
     // the moves to y=50 and y=30 each update by 20 (offset 40).
-    assert_eq!(events.borrow().as_slice(), &[Start, Update, Update, End]);
+    assert_eq!(
+        events.borrow().as_slice(),
+        &[Start, UserScroll, Update, Update, End, UserScroll]
+    );
     assert!(!tree.pump_scroll_flings(base + std::time::Duration::from_millis(2_010), false));
     assert_eq!(controller.offset(), 40.);
 }
@@ -2614,7 +2650,7 @@ fn reversed_vertical_touch_drag_moves_offset_with_finger() {
     // _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag),
     // the moves to 52, 74 and 96 (+22 each) move it: 100 -> 166.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
     mount_tight(
@@ -2634,7 +2670,7 @@ fn reversed_vertical_touch_drag_moves_offset_with_finger() {
     let _subscription = controller.add_listener({
         let events = events.clone();
         move |notification| {
-            events.borrow_mut().push(notification.kind);
+            events.borrow_mut().push(notification);
             false
         }
     });
@@ -2642,11 +2678,22 @@ fn reversed_vertical_touch_drag_moves_offset_with_finger() {
     touch(&mut tree, 1, Offset::new(50., 52.), Move, 10);
     touch(&mut tree, 1, Offset::new(50., 74.), Move, 20);
     touch(&mut tree, 1, Offset::new(50., 96.), Move, 30);
+    touch(&mut tree, 1, Offset::new(50., 96.), Move, 1_000);
     touch(&mut tree, 1, Offset::new(50., 96.), Up, 2_000);
-    assert_eq!(controller.offset(), 166.);
+    let events = events.borrow();
     assert_eq!(
-        events.borrow().as_slice(),
-        &[Start, Update, Update, Update, End]
+        events.iter().map(|n| n.kind).collect::<Vec<_>>(),
+        [Start, UserScroll, Update, Update, Update, End, UserScroll]
+    );
+    assert_eq!(events[1].delta, 22.);
+    assert_eq!(events.last().unwrap().delta, 0.);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|n| n.kind == Update)
+            .map(|n| n.metrics.pixels)
+            .collect::<Vec<_>>(),
+        [122.0, 144.0, 166.0],
     );
 }
 
@@ -2657,7 +2704,7 @@ fn reversed_horizontal_touch_drag_moves_offset_with_finger() {
     // _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag),
     // the moves to x=48 and x=26 (finger left 22 each) move the offset with it: 100 -> 56.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
     mount_tight(
@@ -2677,16 +2724,30 @@ fn reversed_horizontal_touch_drag_moves_offset_with_finger() {
     let _subscription = controller.add_listener({
         let events = events.clone();
         move |notification| {
-            events.borrow_mut().push(notification.kind);
+            events.borrow_mut().push(notification);
             false
         }
     });
     touch(&mut tree, 1, Offset::new(70., 20.), Down, 0);
     touch(&mut tree, 1, Offset::new(48., 20.), Move, 10);
     touch(&mut tree, 1, Offset::new(26., 20.), Move, 20);
+    touch(&mut tree, 1, Offset::new(26., 20.), Move, 1_000);
     touch(&mut tree, 1, Offset::new(26., 20.), Up, 2_000);
-    assert_eq!(controller.offset(), 56.);
-    assert_eq!(events.borrow().as_slice(), &[Start, Update, Update, End]);
+    let events = events.borrow();
+    assert_eq!(
+        events.iter().map(|n| n.kind).collect::<Vec<_>>(),
+        [Start, UserScroll, Update, Update, End, UserScroll]
+    );
+    assert_eq!(events[1].delta, -22.);
+    assert_eq!(events.last().unwrap().delta, 0.);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|n| n.kind == Update)
+            .map(|n| n.metrics.pixels)
+            .collect::<Vec<_>>(),
+        [78.0, 56.0],
+    );
 }
 
 #[test]

@@ -382,6 +382,12 @@ fn removing_a_later_observer_registration_takes_effect_during_delivery() {
 
 #[test]
 fn a_ballistic_end_does_not_replay_the_original_release_details() {
+    for phase in [PointerPhase::Up, PointerPhase::Cancel] {
+        check_ballistic_terminal_phase(phase);
+    }
+}
+
+fn check_ballistic_terminal_phase(phase: PointerPhase) {
     use incular_scroll::ScrollPhysics;
 
     let events = Events::default();
@@ -419,9 +425,12 @@ fn a_ballistic_end_does_not_replay_the_original_release_details() {
         send(&mut tree, PointerPhase::Move, 350. - 20. * i as f32, 10 * i);
         frame(&mut tree, start + Duration::from_millis(10 * i));
     }
-    send(&mut tree, PointerPhase::Up, 190., 90);
+    send(&mut tree, phase, 190., 90);
     assert_eq!(controller.offset(), 160.);
-    assert!(!kinds(&events).contains(&ScrollNotificationType::End));
+    assert!(
+        !kinds(&events).contains(&ScrollNotificationType::End),
+        "{phase:?} must transfer to ballistic"
+    );
     assert!(matches!(
         events.borrow()[0].drag_details,
         Some(ScrollDragDetails::Start { .. })
@@ -445,6 +454,17 @@ fn a_ballistic_end_does_not_replay_the_original_release_details() {
         .collect();
     assert_eq!(ends.len(), 1);
     assert_eq!(ends[0].drag_details, None);
+    let directions: Vec<_> = records
+        .iter()
+        .filter(|n| n.kind == ScrollNotificationType::UserScroll)
+        .map(|n| n.delta)
+        .collect();
+    assert_eq!(directions, [20., 0.]);
+    assert_eq!(records[records.len() - 2].kind, ScrollNotificationType::End);
+    assert_eq!(
+        records.last().unwrap().kind,
+        ScrollNotificationType::UserScroll
+    );
 }
 
 #[test]

@@ -96,3 +96,27 @@ snapshot, with no drag payload. Flutter's synthetic update has a null
 scroll delta; the existing normalized native stream represents that
 as zero, without claiming actual movement. The pinned authored case
 and 62 focused native tests passed; this adds no registration credit.
+
+## Direction, cancellation, and a ballistic handoff
+
+The authored reversed-axis control follows the physical finger in both
+axes, with scroll positions 122, 144, 166 vertically and 78, 56
+horizontally. It records one direction event before the first Update and
+idle after End. A stationary sample before release makes the motion
+pause explicit, rather than treating a late release event timestamp
+as a substitute for elapsed sampling time.
+
+An accepted touch cancel is not the same as tearing down an unaccepted
+stream. Flutter's accepted recognizer sends the real drag end sample:
+the slow cancel closes at offset 78 with zero velocity, position (50, 52),
+then idle. A fast cancel at offset 160 instead enters the same ballistic
+handoff as release; the only End arrives after settlement and has no
+pointer payload. Incular previously dropped the slow cancel's details
+and ended a fast cancel immediately. Both now use the accepted end
+sample; teardown without a gesture sample remains distinct.
+
+Five pinned authored cases passed. The three adjacent native targets
+passed all 44 tests. Six older list controls now assert the actual
+direction/update/idle lifecycle while retaining their physics checks;
+the wider list target now has 68 passes and the same other 32 failures.
+No registration credit was added for authored controls.

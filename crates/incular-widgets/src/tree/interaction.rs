@@ -2102,9 +2102,9 @@ impl WidgetTree {
             claimed
         };
         if matches!(event.phase, PointerPhase::Up | PointerPhase::Cancel) {
-            // A cancellation never carries pointer velocity, but Flutter
-            // still starts a zero-velocity ballistic to settle overscroll or
-            // a snapped position (ScrollDragController.cancel).
+            // A physical cancellation of an accepted drag goes through
+            // Monodrag._checkEnd. If there is no end sample, cancellation
+            // can still settle overscroll with zero velocity.
             let cancelled = event.phase == PointerPhase::Cancel;
             self.maybe_begin_fling(key, cancelled, kind != PointerDeviceKind::Trackpad);
             self.finish_drag(key, cancelled);
@@ -2234,15 +2234,12 @@ impl WidgetTree {
             self.start_driven_scroll(bracket.controller, request, completion);
             return;
         }
-        let release = if cancelled {
-            None
-        } else if let Some(release) = bracket.release.get() {
-            Some(release)
-        } else {
+        let release = bracket.release.get();
+        if release.is_none() && !cancelled {
             finish_header(&mut header);
             activity.finish();
             return;
-        };
+        }
         let velocity = release.map_or(0., |release| release.velocity);
         let finish_release = |activity: OwnedActivity| {
             if let Some(release) = release {
