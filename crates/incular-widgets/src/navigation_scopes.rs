@@ -322,6 +322,30 @@ impl OverlayPortal {
         })
     }
 
+    /// Builds in the owning view's overlay coordinates and also observes the
+    /// anchor's full retained paint matrix, including source Z transforms.
+    /// The matrix is absent before the first placement. Its depth does not
+    /// change the affine rendering or hit testing of the overlay.
+    #[must_use]
+    pub fn overlay_child_paint_transform_builder(
+        self,
+        builder: impl for<'a> Fn(
+            &crate::BuildContext<'a>,
+            crate::OverlayChildLayoutInfo,
+            Option<incular_core::Matrix4>,
+        ) -> Widget
+        + 'static,
+    ) -> Self {
+        let mut portal = self.overlay_child_geometry_builder(move |context, geometry| {
+            let geometry = geometry.unwrap_or_default();
+            builder(context, geometry.info, geometry.anchor_paint_matrix)
+        });
+        if let Some(slot) = &mut portal.layout_slot {
+            slot.track_paint_matrix = true;
+        }
+        portal
+    }
+
     pub(crate) fn overlay_child_geometry_builder(
         mut self,
         builder: impl for<'a> Fn(&crate::BuildContext<'a>, Option<crate::transient::OverlayLayoutGeometry>) -> Widget

@@ -1013,3 +1013,60 @@ fn partially_visible_anchor_and_popup_use_their_own_viewport_semantic_clips() {
         ],
     );
 }
+
+/// overlay_portal_test.dart:3401. Padding resolves its placement only after
+/// its child is laid out; the overlay must see that placement and source Z.
+#[test]
+fn overlay_layout_builder_observes_the_full_anchor_paint_matrix() {
+    use incular_core::Matrix4;
+    use incular_widgets::{Padding, Transform};
+
+    let revision = Rc::new(Cell::new(0));
+    let padding = Rc::new(Cell::new(EdgeInsets::only(10., 0., 0., 0.)));
+    let depth = Rc::new(Cell::new(123.));
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    let root = Widget::stateful_builder(revision.clone(), {
+        let (padding, depth, observed) = (padding.clone(), depth.clone(), observed.clone());
+        move |_| {
+            let observed = observed.clone();
+            let portal = portal(Widget::box_(Size::new(30., 40.), Color::WHITE).with_key("matrix anchor"))
+                .overlay_child_paint_transform_builder(move |_, info, matrix| {
+                    if let Some(matrix) = matrix {
+                        observed.borrow_mut().push((info, matrix));
+                    }
+                    SizedBox::shrink().into()
+                })
+                .show(true);
+            Transform::from_matrix4(
+                Matrix4::translation(0., 0., depth.get()),
+                Padding::new(padding.get(), portal),
+            )
+            .expect("the depth translation projects to a valid XY transform")
+            .into()
+        }
+    });
+    let mut host = Host::mount(root);
+    let assert_latest = |x: f32, y: f32, z| {
+        let (info, matrix) = *observed.borrow().last().expect("placed anchor");
+        assert_eq!(matrix, Matrix4::translation(f64::from(x), f64::from(y), z));
+        assert_eq!(info.anchor_rect.origin, Offset::new(x, y));
+        assert_eq!(info.overlay_size, Size::new(800., 600.));
+    };
+    assert_latest(10., 0., 123.);
+    let anchor = host.runtime.tree().element_with_key(&"matrix anchor".into()).unwrap();
+    padding.set(EdgeInsets::only(0., 20., 0., 0.));
+    depth.set(321.);
+    revision.set(1);
+    host.frame();
+    assert_latest(0., 20., 321.);
+    assert_eq!(host.runtime.tree().element_with_key(&"matrix anchor".into()), Some(anchor));
+
+    // Z-only invalidation isn't a layout shift or an affine paint change.
+    depth.set(-45.);
+    revision.set(2);
+    host.frame();
+    assert_latest(0., 20., -45.);
+    let builds = observed.borrow().len();
+    host.frame();
+    assert_eq!(observed.borrow().len(), builds);
+}

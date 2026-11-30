@@ -457,6 +457,7 @@ impl WidgetTree {
                     anchor_center,
                     anchor_size,
                     anchor_transform,
+                    anchor_paint_matrix,
                     anchor_projectable,
                     anchor_in_paint_viewport,
                 ) =
@@ -466,6 +467,13 @@ impl WidgetTree {
                             rect.origin + local_center(rect.size),
                             rect.size,
                             CoreTransform::translation(rect.origin),
+                            slot.track_paint_matrix.then(|| {
+                                incular_core::Matrix4::translation(
+                                    f64::from(rect.origin.x),
+                                    f64::from(rect.origin.y),
+                                    0.,
+                                )
+                            }),
                             true,
                             !slot.suspend_outside_viewport
                                 || (rect.size.width > 0.
@@ -488,6 +496,7 @@ impl WidgetTree {
                             world.transform_point(local_center(size)),
                             size,
                             world,
+                            slot.track_paint_matrix.then(|| self.render_world_paint_matrix(render)),
                             determinant.is_finite() && determinant != 0.0,
                             !slot.suspend_outside_viewport
                                 || self.transient_anchor_in_paint_viewport(render, bounds, viewport),
@@ -501,6 +510,7 @@ impl WidgetTree {
                     anchor_center,
                     anchor_size,
                     anchor_transform,
+                    anchor_paint_matrix,
                     anchor_projectable,
                     anchor_in_paint_viewport,
                 }) {

@@ -14,6 +14,14 @@ apply. WGPU drawing and pointer coordinates still use the
 existing XY projection; variable perspective has not been
 enabled by this change.
 
-The low-level regression and 15 adjacent render/overlay controls
-passed. This batch protects the source matrix but does not yet
-compare the full layout-built overlay registration.
+The opt-in `overlay_child_paint_transform_builder` publishes the full
+anchor-to-view paint matrix after regular child layout. The mounted runtime
+regression matches the two exact matrices, confirms the anchor is retained,
+and further checks that a Z-only change to −45 updates the callback without
+moving the XY anchor. An unchanged frame does not call the builder again.
+Ordinary layout-built overlays do not walk the full matrix chain.
+
+Validation: the unchanged Flutter original, 18 runtime overlay tests,
+15 render-proxy tests and one existing layout-builder control passed.
+This compares the owning view's overlay; it does not verify a bounded
+nested OverlayHost or perspective rendering.

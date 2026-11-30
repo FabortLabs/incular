@@ -1420,9 +1420,35 @@ impl WidgetTree {
         }
         world
     }
+    /// Full paint placement of a render relative to its owning view. Walk
+    /// from the leaf so opt-in geometry observers need no temporary path.
+    pub(super) fn render_world_paint_matrix(&self, id: RenderObjectId) -> incular_core::Matrix4 {
+        use incular_core::Matrix4;
+        let mut matrix = Matrix4::IDENTITY;
+        let mut current = id;
+        loop {
+            let node = self.render_live(current, "paint matrix ancestor must remain live");
+            matrix = Matrix4::translation(f64::from(node.offset.x), f64::from(node.offset.y), 0.)
+                .multiply(matrix);
+            if self.view_space_overlay_roots.contains(&current) {
+                return matrix;
+            }
+            let Some(parent) = node.parent else {
+                return matrix;
+            };
+            matrix = self.child_content_paint_matrix(parent).multiply(matrix);
+            current = parent;
+        }
+    }
+
     fn child_content_paint_matrix(&self, id: RenderObjectId) -> incular_core::Matrix4 {
         use incular_core::Matrix4;
         let node = self.render_live(id, "paint matrix parent must remain live");
+        if matches!(node.object.kind(), RenderKind::FittedBox { .. })
+            && !self.fitted_content_is_visible(id)
+        {
+            return Matrix4::ZERO;
+        }
         if let RenderKind::Transform { origin, alignment, fraction: None, slot: None, .. } = node.object.kind()
             && let Some(element) = self.element_for_render(id)
             && let Some(entry) = self.elements.get(element.0)

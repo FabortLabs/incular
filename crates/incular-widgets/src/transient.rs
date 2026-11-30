@@ -599,6 +599,7 @@ pub(crate) struct OverlayLayoutGeometry {
     pub anchor_center: Offset,
     pub anchor_size: Size,
     pub anchor_transform: incular_core::Transform,
+    pub anchor_paint_matrix: Option<incular_core::Matrix4>,
     pub anchor_projectable: bool,
     /// The anchor has nonempty bounds in its current paint viewport.
     pub anchor_in_paint_viewport: bool,
@@ -611,6 +612,7 @@ pub(crate) struct OverlayLayoutSlot {
     pub info: Rc<std::cell::Cell<Option<OverlayLayoutGeometry>>>,
     pub revision: Rc<std::cell::Cell<u64>>,
     pub suspend_outside_viewport: bool,
+    pub track_paint_matrix: bool,
 }
 
 impl OverlayLayoutSlot {
