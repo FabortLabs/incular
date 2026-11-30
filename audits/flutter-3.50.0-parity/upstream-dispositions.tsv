@@ -6125,3 +6125,5 @@ packages/flutter/test/widgets/overlay_portal_test.dart	2262	forgetChild	paired-m
 packages/flutter/test/widgets/overlay_portal_test.dart	2837	Safe to move the overlay child to a different Overlay and remove the old Overlay	paired-match	upstream-overlay-reactivation.md#moving-the-child-between-the-anchor-and-the-overlay
 packages/flutter/test/widgets/overlay_portal_test.dart	3401	overlay child can compute the paint transform of the regular child relative to the Overlay	paired-match	upstream-overlay-paint-transform.md
 packages/flutter/test/widgets/overlay_portal_test.dart	1245	adding/removing overlay child does not redirty overlay more than once	paired-match	upstream-overlay-deferred-layout.md
+packages/flutter/test/widgets/overlay_portal_test.dart	1354	Adding child	paired-match	upstream-overlay-repaint-isolation.md
+packages/flutter/test/widgets/overlay_portal_test.dart	1372	Removing child	paired-match	upstream-overlay-repaint-isolation.md
