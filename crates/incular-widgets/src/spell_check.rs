@@ -33,6 +33,7 @@ pub struct SpellCheckConfiguration {
     misspelled_selection_color: Option<incular_core::Color>,
     toolbar_builder: Option<crate::EditableTextContextMenuBuilder>,
     collapse_suggestion_selection: bool,
+    suggest_deletion: bool,
     enabled: bool,
 }
 
@@ -129,6 +130,18 @@ impl SpellCheckConfiguration {
         self.collapse_suggestion_selection
     }
 
+    /// Offers a deletion action beside the spell-check replacements.
+    #[must_use]
+    pub fn suggestion_delete_action(mut self, enabled: bool) -> Self {
+        self.suggest_deletion = enabled;
+        self
+    }
+
+    #[must_use]
+    pub fn offers_suggestion_delete_action(&self) -> bool {
+        self.suggest_deletion
+    }
+
     /// Flutter `spellCheckEnabled`: false only for
     /// [`Self::disabled`].
     #[must_use]
@@ -169,6 +182,7 @@ impl PartialEq for SpellCheckConfiguration {
             && self.misspelled_selection_color == other.misspelled_selection_color
             && crate::util::same_rc(&self.toolbar_builder, &other.toolbar_builder)
             && self.collapse_suggestion_selection == other.collapse_suggestion_selection
+            && self.suggest_deletion == other.suggest_deletion
             && self.enabled == other.enabled
     }
 }
@@ -178,6 +192,7 @@ impl fmt::Debug for SpellCheckConfiguration {
         f.debug_struct("SpellCheckConfiguration")
             .field("enabled", &self.enabled)
             .field("collapse_suggestion_selection", &self.collapse_suggestion_selection)
+            .field("suggestion_delete_action", &self.suggest_deletion)
             .field("service", &self.spell_check_service.is_some())
             .field("misspelled_text_style", &self.misspelled_text_style)
             .field("misspelled_selection_color", &self.misspelled_selection_color)

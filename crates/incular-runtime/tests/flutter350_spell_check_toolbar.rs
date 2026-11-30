@@ -523,3 +523,134 @@ fn suggestion_replacements_can_place_the_caret_at_the_end_of_the_new_word_on_mob
         }
     }
 }
+
+#[test]
+fn visible_suggestion_buttons_apply_platform_caret_policies_and_optional_delete() {
+    use incular_core::{InputEvent, PointerPhase};
+    use incular_widgets::{
+        Align, Column, ContextMenuButtonType, GestureDetector, Text, internal::Key,
+    };
+    use std::time::{Duration, Instant};
+
+    struct ReplacementChecker;
+    impl SpellCheckService for ReplacementChecker {
+        fn fetch_spell_check_suggestions(
+            &self,
+            _: &Locale,
+            text: &str,
+            respond: SpellCheckCallback,
+        ) {
+            let spans = if text.starts_with("tset ") || text.starts_with("sets ") {
+                vec![SuggestionSpan::new(0..4, ["test", "sets", "set"])]
+            } else {
+                vec![]
+            };
+            respond(Some(spans));
+        }
+    }
+
+    for collapse in [false, true] {
+        let controller = TextEditingController::with_text("tset test test");
+        let focus = FocusNode::new();
+        let field = EditableText::new(controller.clone())
+            .size(Size::new(400., 40.))
+            .text_direction(TextDirection::Ltr)
+            .focus_node(focus.clone())
+            .context_menu_builder(|_, _| SizedBox::shrink().into())
+            .spell_check_configuration(
+                SpellCheckConfiguration::new()
+                    .spell_check_service(ReplacementChecker)
+                    .misspelled_text_style(TextStyle::new().decoration(TextDecoration::UNDERLINE))
+                    .collapse_suggestion_selection(collapse)
+                    .suggestion_delete_action(!collapse)
+                    .spell_check_suggestions_toolbar_builder(|_, menu| {
+                        Column::new(menu.button_items.iter().map(|item| {
+                            let item = item.clone();
+                            let label = item.resolved_label();
+                            let key = if item.button_type() == ContextMenuButtonType::Delete {
+                                "spell-delete".to_owned()
+                            } else {
+                                format!("spell-{label}")
+                            };
+                            let content = SizedBox::new()
+                                .width(90.)
+                                .height(24.)
+                                .child(Text::new(label).text_direction(TextDirection::Ltr));
+                            Widget::from(GestureDetector::new(content).on_tap(move || item.press()))
+                                .with_key(key.as_str())
+                        }))
+                        .into()
+                    }),
+            );
+        let mut runtime =
+            Runtime::new(Align::new(incular_config::Alignment::TOP_LEFT, field).into()).unwrap();
+        runtime.set_text_shortcut_platform(if collapse {
+            TextShortcutPlatform::Ios
+        } else {
+            TextShortcutPlatform::Android
+        });
+        let size = Constraints::tight(Size::new(800., 600.));
+        let now = Instant::now();
+        let frame = |runtime: &mut Runtime, ms| {
+            runtime
+                .run_frame_at(size, now + Duration::from_millis(ms))
+                .unwrap();
+        };
+        frame(&mut runtime, 0);
+        focus.request_focus();
+        frame(&mut runtime, 16);
+        let field = runtime.focused_element().unwrap();
+        controller.move_end(false);
+        controller.insert_text("!");
+        controller.set_text("tset test test");
+        controller.set_selection(if collapse {
+            TextSelection::collapsed(1)
+        } else {
+            TextSelection::new(0, 4)
+        });
+        if !collapse {
+            controller.set_composing(Some(TextRange::new(0, 4)));
+        }
+        frame(&mut runtime, 35);
+        assert!(
+            runtime.show_spell_check_suggestions_toolbar(field),
+            "collapse={collapse}, value={:?}, results={:?}",
+            controller.value(),
+            runtime.tree().text_field_spell_check_results(field),
+        );
+        frame(&mut runtime, 50);
+
+        let click = |runtime: &mut Runtime, key, ms| {
+            let button = runtime
+                .tree()
+                .element_with_key(&Key::from(key))
+                .expect("rendered toolbar button");
+            let (transform, size) = runtime.tree().element_geometry(button).unwrap();
+            let position =
+                transform.transform_point(Offset::new(size.width / 2., size.height / 2.));
+            for phase in [PointerPhase::Down, PointerPhase::Up] {
+                runtime.handle_input_at(
+                    InputEvent::Pointer { phase, position },
+                    now + Duration::from_millis(ms),
+                );
+            }
+        };
+        click(&mut runtime, "spell-sets", 58);
+        frame(&mut runtime, 72);
+        assert_eq!(controller.text(), "sets test test");
+        if collapse {
+            assert_eq!(controller.selection(), TextSelection::collapsed(4));
+        } else {
+            assert_eq!(controller.selection().base, 0);
+        }
+        assert_eq!(runtime.focused_element(), Some(field));
+        if !collapse {
+            assert!(runtime.show_spell_check_suggestions_toolbar(field));
+            frame(&mut runtime, 90);
+            click(&mut runtime, "spell-delete", 105);
+            frame(&mut runtime, 125);
+            assert_eq!(controller.text(), " test test");
+            assert_eq!(controller.selection(), TextSelection::collapsed(0));
+        }
+    }
+}

@@ -2056,6 +2056,18 @@ impl WidgetTree {
         }
     }
 
+    /// Whether the current suggestions toolbar offers a deletion action.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn text_field_offers_suggestion_delete(&self, id: ElementId) -> bool {
+        matches!(
+            self.elements.get(id.0).map(|element| element.widget.kind()),
+            Some(WidgetKind::TextField(spec)) if spec.spell_check.as_ref().is_some_and(
+                crate::SpellCheckConfiguration::offers_suggestion_delete_action,
+            )
+        )
+    }
+
     /// The configured selection behavior of a suggestion button.
     #[doc(hidden)]
     #[must_use]
