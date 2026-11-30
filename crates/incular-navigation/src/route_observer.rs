@@ -256,6 +256,12 @@ impl ModalRoute {
         &self.navigator
     }
 
+    /// The most recent transition received from the route above this scope.
+    #[must_use]
+    pub fn received_transition(&self) -> Option<crate::DelegatedTransition> {
+        self.route.transition.route_animation()?.received_transition()
+    }
+
     /// Flutter's `ModalRoute.requestFocus`: the resolved activation policy.
     #[must_use]
     pub fn request_focus(&self) -> bool {

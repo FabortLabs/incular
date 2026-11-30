@@ -27,7 +27,8 @@ pub use navigator::{
     RouteLifetimeSubscription, UserGestureEvent, UserGestureObserver,
 };
 pub use presentation::{
-    BottomSheet, BottomSheetBuilder, Dialog, DialogBuilder, ModalBarrier, ModalBarrierBuilder,
+    BottomSheet, BottomSheetBuilder, DelegatedTransition, Dialog, DialogBuilder, ModalBarrier,
+    ModalBarrierBuilder,
     Overlay, OverlayEntry, OverlayEntryBuilder, OverlayEntryId, OverlayEntryLifecycleError,
     OverlayInsertError, OverlayInsertPosition, Page, PageDescriptorBuilder, PageRouteBuilder,
     PageRouteDescriptorBuilder, PageTransitionBuilder, Route, RouteAnimation, RouteBuilder,

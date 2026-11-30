@@ -4127,7 +4127,7 @@ impl WidgetTree {
             // A self-ticking controller follows the `TickerMode` around the
             // node that ticks it, as Flutter's widget ticker providers do.
             let scheduler_owned = controller.has_vsync();
-            if scheduler_owned {
+            if scheduler_owned && !controller.has_external_ticker_policy() {
                 controller.set_ticker_muted(muted);
                 controller.set_ticker_force_frames(self.animation_forces_frames(element));
             }
@@ -4174,6 +4174,9 @@ impl WidgetTree {
             }
             let muted = self.animation_muted(element);
             for controller in delegate.controllers() {
+                if controller.has_external_ticker_policy() {
+                    continue;
+                }
                 if controller.has_vsync() {
                     controller.set_ticker_muted(muted);
                 }
@@ -4246,6 +4249,13 @@ impl WidgetTree {
             .and_then(|element| element.auxiliary_state.as_ref())
             .and_then(|auxiliary| auxiliary.overscroll_indicator.as_ref())
             .is_some_and(|registration| registration.indicator.is_animating())
+    }
+
+    /// The ticker policy at an owner, independent of its animated descendants.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn owner_ticker_policy(&self, element: ElementId) -> (bool, bool) {
+        (self.animation_muted(element), self.animation_forces_frames(element))
     }
 
     pub(super) fn animation_muted(&self, mut id: ElementId) -> bool {
@@ -4487,6 +4497,9 @@ impl WidgetTree {
                 } => {
                     let enabled = ticking!();
                     for controller in delegate.controllers() {
+                        if controller.has_external_ticker_policy() {
+                            continue;
+                        }
                         if controller.has_vsync() {
                             controller.set_ticker_muted(!enabled);
                         }
@@ -4534,7 +4547,7 @@ impl WidgetTree {
                     // next transient callback, not an extra value callback
                     // on the frame that performed the unmute.
                     let scheduler_owned = controller.has_vsync();
-                    if scheduler_owned {
+                    if scheduler_owned && !controller.has_external_ticker_policy() {
                         controller.set_ticker_muted(!ticking!());
                         controller.set_ticker_force_frames(self.animation_forces_frames(element));
                     }

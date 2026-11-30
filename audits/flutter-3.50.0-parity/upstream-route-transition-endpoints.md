@@ -68,3 +68,36 @@ both directions and verifies the factory receives 0/forward and
 content at y=600,300,0 on entry and y=0,300,594 while reversing,
 then verifies removal at the terminal sample. Twelve transition,
 23 dialog, and one immediate-removal native cases passed.
+
+## Design-neutral delegated transitions
+
+The pinned same-transition originals `routes_test.dart:2149,2198`
+passed. The native counterparts cover equal default page transitions
+and the same live-only (no snapshot preference) transitions through
+pop. Two adjacent pages that share the same explicit delegate also
+avoid installing it twice.
+
+In the neutral Flutter probe and mounted native counterpart, an
+incoming route delegates a horizontal translation to its predecessor.
+The receiver's incompatible vertical secondary translation is
+suppressed, the delegate receives the mounted route context and
+snapshot preference, and the existing child stays mounted. Both
+engines place it at x=-200,y=0 halfway through entry and exit; a null
+delegate result leaves the primary transition but still suppresses
+the incompatible secondary. At idle the previous delegate stays
+cached, as in Flutter, but does not affect layout, and a different
+next route clears it. Only the preference is forwarded: no automatic
+raster snapshots are added.
+
+The native baseline also exposed an owner bug: an offstage outgoing
+page reading the successor's clock muted that clock and delayed its
+first reverse sample by one frame. The clock now follows its
+navigator's actual TickerMode, not the scopes of observing widgets.
+A mounted control exercises a disabled navigator and its re-enable.
+All 64 targeted native transition, focus, and dialog tests passed.
+
+Reference originals `routes_test.dart:762,2097,2254` also passed
+on Flutter. They require Cupertino-specific routes or motion.
+They are recorded as only partially compared: the platform-neutral
+delegation, active wrapper removal and retained-coordinate behavior
+are checked, not Cupertino rendering or its transition design.

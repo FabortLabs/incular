@@ -425,6 +425,7 @@ struct ControllerState {
     /// The frame-scheduler ticker of a [`AnimationController::with_vsync`]
     /// controller.
     ticker: Option<Ticker>,
+    external_ticker_policy: bool,
     /// The future of the current run (Flutter's `TickerFuture`).
     future: Option<TickerFuture>,
     #[cfg(debug_assertions)]
@@ -442,6 +443,7 @@ impl ControllerState {
             listener_error_handler: None,
             next_listener: 0,
             ticker: None,
+            external_ticker_policy: false,
             future: None,
             #[cfg(debug_assertions)]
             allocation: Some(incular_core::memory::allocations::ObjectLifetime::new(
@@ -786,6 +788,21 @@ impl AnimationController {
     pub fn with_vsync(self) -> Self {
         self.resync();
         self
+    }
+
+    /// A vsync controller whose owner, rather than its observing widgets,
+    /// supplies the ticker policy. Route transitions use their navigator.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_external_ticker_policy(self) -> Self {
+        self.live_inner_mut().external_ticker_policy = true;
+        self.with_vsync()
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_external_ticker_policy(&self) -> bool {
+        self.inner.borrow().external_ticker_policy
     }
 
     /// Replaces the scheduler ticker without interrupting the active run.

@@ -1317,7 +1317,12 @@ impl RouteOutlet {
     /// navigator's transition delegate instead (Flutter
     /// `TransitionDelegate`): an added route pushes or appears at once, and
     /// a removed route pops where it was or leaves at once.
-    fn drive_route_animations(&self, now: incular_core::time::Instant) {
+    fn drive_route_animations(&self, now: incular_core::time::Instant, ticker: (bool, bool)) {
+        let (muted, force_frames) = ticker;
+        let set_policy = |controller: &AnimationController| {
+            controller.set_ticker_muted(muted);
+            controller.set_ticker_force_frames(force_frames);
+        };
         let routes = self.navigator.routes();
         let decisions = self.navigator.take_page_transitions();
         let mut state = self.animated.borrow_mut();
@@ -1325,9 +1330,11 @@ impl RouteOutlet {
         state.started = true;
         let mut pushed = Vec::new();
         for route in &routes {
-            if state.seen.insert(route.id) {
-                if let Some(animation) = route.transition.route_animation() {
-                    let controller = animation.animation();
+            let entering = state.seen.insert(route.id);
+            if let Some(animation) = route.transition.route_animation() {
+                let controller = animation.animation();
+                set_policy(&controller);
+                if entering {
                     let add = decisions.entering(route.id) == Some(PageEntering::Add);
                     if initial || add {
                         controller.set_value(1.0);
@@ -1335,6 +1342,8 @@ impl RouteOutlet {
                         animation.start_transition(true);
                     }
                 }
+            }
+            if entering {
                 pushed.push(route.id);
             }
         }
@@ -1400,6 +1409,11 @@ impl RouteOutlet {
                 });
             }
         }
+        for exiting in &state.exiting {
+            if let Some(animation) = exiting.route.transition.route_animation() {
+                set_policy(&animation.animation());
+            }
+        }
         let finished = retain_unfinished_exits(&mut state, &routes, now);
         state.presented = routes.clone();
         // Secondary animations follow the logical successor. A replaced
@@ -1425,13 +1439,19 @@ impl RouteOutlet {
                 .map(|leaving| (&leaving.route, true, leaving.until.is_some())),
         );
         let mut next = None;
+        let mut next_delegate = None;
         for (route, exiting, replaced) in order.into_iter().rev() {
-            let Some(animation) = route.transition.route_animation() else {
-                continue;
-            };
-            animation.update_secondary_animation(next.clone());
+            let animation = route.transition.route_animation();
+            if let Some(animation) = animation {
+                animation.update_secondary_animation(next.clone());
+                animation.update_received_transition(next_delegate.clone());
+            }
             if !replaced {
-                next = Some((animation.primary_animation(), exiting));
+                next = animation.map(|animation| (animation.primary_animation(), exiting));
+                next_delegate = Some((
+                    animation.and_then(|animation| animation.delegated_transition()),
+                    exiting,
+                ));
             }
         }
         drop(state);
@@ -2058,7 +2078,11 @@ impl RouteOutlet {
     /// single-parent) make every participant reachable exactly once.
     fn begin_frame(&mut self, runtime: &Runtime, now: incular_core::time::Instant) {
         self.epoch.set(self.epoch.get().wrapping_add(1));
-        self.drive_route_animations(now);
+        let ticker = self.mount.get()
+            .filter(|&element| runtime.tree().element_exists(element))
+            .map(|element| runtime.tree().owner_ticker_policy(element))
+            .unwrap_or((false, false));
+        self.drive_route_animations(now, ticker);
         self.revision.set(
             self.revision
                 .get()

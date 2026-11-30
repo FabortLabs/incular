@@ -159,7 +159,8 @@ pub mod prelude {
         NetworkImageRequest, NetworkImageResponse,
     };
     pub use incular_navigation::{
-        BackDispatchReport, BackDispatcher, BottomSheet, Dialog, GeneralDialog, GeneralDialogError,
+        BackDispatchReport, BackDispatcher, BottomSheet, DelegatedTransition, Dialog, GeneralDialog,
+        GeneralDialogError,
         HeroController, LocalHistoryEntry,
         ModalBarrier, NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigationEvent, NavigationRestoreReport,
         Navigator, NavigatorObserver, NavigatorSnapshot, Overlay, OverlayEntry,

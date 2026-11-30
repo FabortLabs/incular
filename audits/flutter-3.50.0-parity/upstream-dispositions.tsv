@@ -6215,3 +6215,8 @@ packages/flutter/test/widgets/routes_test.dart	471	does not call listeners when 
 packages/flutter/test/widgets/routes_test.dart	489	releases reference to route when unsubscribed	paired-match	upstream-page-route-observers.md
 packages/flutter/test/widgets/routes_test.dart	1495	Routes can use simulation and ignore durations	paired-match	upstream-route-transition-endpoints.md#simulation-driven-routes
 packages/flutter/test/widgets/routes_test.dart	1572	Routes can use simulation value	paired-match	upstream-route-transition-endpoints.md#simulation-driven-routes
+packages/flutter/test/widgets/routes_test.dart	762	delegated transitions are removed when secondary animation is dismissed and next route is removed	partial-match	upstream-route-transition-endpoints.md#design-neutral-delegated-transitions
+packages/flutter/test/widgets/routes_test.dart	2097	outgoing route receives a delegated transition from the new route	partial-match	upstream-route-transition-endpoints.md#design-neutral-delegated-transitions
+packages/flutter/test/widgets/routes_test.dart	2149	outgoing route does not receive a delegated transition from a route with the same transition	paired-match	upstream-route-transition-endpoints.md#design-neutral-delegated-transitions
+packages/flutter/test/widgets/routes_test.dart	2198	outgoing route does not receive a delegated transition from a route with the same un-snapshotted transition	paired-match	upstream-route-transition-endpoints.md#design-neutral-delegated-transitions
+packages/flutter/test/widgets/routes_test.dart	2254	a received transition animates the same as a non-received transition	partial-match	upstream-route-transition-endpoints.md#design-neutral-delegated-transitions

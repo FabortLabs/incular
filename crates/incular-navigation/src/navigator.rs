@@ -30,7 +30,7 @@ pub(super) fn resume_isolated(pending: Option<Box<dyn Any + Send>>) {
 use incular_widgets::internal::RouteHeroes;
 use serde_json::Value;
 
-use incular_widgets::{Clip, TraversalEdgeBehavior, Widget};
+use incular_widgets::{Clip, GlobalKey, TraversalEdgeBehavior, Widget};
 
 use super::{
     LocalHistoryEntry, NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigatorSnapshot, Page, PageKey,
@@ -1108,7 +1108,7 @@ impl Navigator {
         let (id, previous, route) = {
             let mut state = self.state.borrow_mut();
             let previous = state.routes.last().map(|entry| entry.route.clone());
-            route.id = next_route_id(&mut state);
+            route.assign_identity(next_route_id(&mut state));
             let id = route.id;
             state.routes.push(RouteEntry {
                 route: route.clone(),
@@ -1165,7 +1165,7 @@ impl Navigator {
             let previous = state.routes.last().map(|entry| entry.route.clone());
             let mut next = Vec::with_capacity(routes.len());
             for (mut route, recipe) in routes {
-                route.id = next_route_id(&mut state);
+                route.assign_identity(next_route_id(&mut state));
                 next.push(RouteEntry {
                     route,
                     restorable: Some(recipe),
@@ -1212,6 +1212,7 @@ impl Navigator {
                         heroes: RouteHeroes::new(),
                         announcements: None,
                         general_dialog: false,
+                        transition_content_key: Some(GlobalKey::new()),
                         barrier_curve: None,
                         barrier_builder: None,
                     },
@@ -1433,6 +1434,7 @@ impl Navigator {
                             heroes: RouteHeroes::new(),
                             announcements: None,
                             general_dialog: false,
+                            transition_content_key: Some(GlobalKey::new()),
                             barrier_curve: None,
                             barrier_builder: None,
                         },
@@ -1809,7 +1811,7 @@ impl Navigator {
             let index = select(&state)?;
             let previous_top = state.routes.last().map(|entry| entry.route.clone());
             let cleanup = scope_cleanup(&state, &state.routes[index]);
-            route.id = next_route_id(&mut state);
+            route.assign_identity(next_route_id(&mut state));
             let previous = std::mem::replace(
                 &mut state.routes[index],
                 RouteEntry {
@@ -2066,7 +2068,7 @@ impl Navigator {
                 }
             }
             state.routes = kept;
-            route.id = next_route_id(&mut state);
+            route.assign_identity(next_route_id(&mut state));
             let id = route.id;
             state.routes.push(RouteEntry {
                 route: route.clone(),

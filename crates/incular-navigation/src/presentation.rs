@@ -9,8 +9,9 @@ use std::{
 use incular_core::{ChangeNotifier, ChangeNotifierSubscription, Color};
 use incular_widgets::internal::{OpacityController, RouteHeroes, TranslationController};
 use incular_widgets::{
-    AnimationController, Curve, CurvedAnimation, Curves, DoubleAnimation, FadeTransition, ProxyAnimation,
-    Simulation, SlideTransition, TraversalEdgeBehavior, Widget,
+    AnimationController, BuildContext, Builder, Curve, CurvedAnimation, Curves, DoubleAnimation,
+    FadeTransition, GlobalKey, ProxyAnimation, Simulation, SlideTransition, TraversalEdgeBehavior,
+    Widget, always_dismissed,
 };
 use typed_builder::TypedBuilder;
 
@@ -249,6 +250,8 @@ pub struct Route {
     #[builder(default, setter(skip))]
     pub(crate) general_dialog: bool,
     #[builder(default, setter(skip))]
+    pub(crate) transition_content_key: Option<GlobalKey>,
+    #[builder(default, setter(skip))]
     pub(crate) barrier_curve: Option<Rc<Curve>>,
     #[builder(default, setter(skip))]
     pub(crate) barrier_builder: Option<RouteBarrierBuilder>,
@@ -270,10 +273,16 @@ impl Route {
             heroes: RouteHeroes::new(),
             announcements: None,
             general_dialog: false,
+            transition_content_key: None,
             barrier_curve: None,
             barrier_builder: None,
         }
     }
+    pub(crate) fn assign_identity(&mut self, id: RouteId) {
+        self.id = id;
+        self.transition_content_key = Some(GlobalKey::new());
+    }
+
     /// Observes changes to this route's predecessor or successor and a
     /// pop of its next route (`didChangePrevious`, `didChangeNext` and
     /// `didPopNext`). Watching an initial edge reports `None`.
@@ -378,7 +387,18 @@ impl Route {
     /// entries.
     #[must_use]
     pub fn present(&self, content: Widget) -> Widget {
-        self.transition.apply(self.heroes.scope(content))
+        let content = self.heroes.scope(content);
+        if let (Some(animation), Some(key)) =
+            (self.transition.route_animation(), self.transition_content_key)
+        {
+            // A delegate can introduce an ancestor without replacing the
+            // route's retained subtree or overriding a caller's child key.
+            let stable = Widget::from(Builder::new(move |_| content.clone()))
+                .with_key(key);
+            animation.apply(stable)
+        } else {
+            self.transition.apply(content)
+        }
     }
 
     /// The route's heroes.
@@ -416,6 +436,10 @@ pub struct PageRouteBuilder {
     #[builder(default, setter(skip))]
     simulation: Option<RouteSimulationBuilder>,
     #[builder(default, setter(skip))]
+    delegated_transition: Option<DelegatedTransition>,
+    #[builder(default = true, setter(skip))]
+    allow_snapshotting: bool,
+    #[builder(default, setter(skip))]
     transitions_builder: Option<PageTransitionBuilder>,
 }
 
@@ -439,6 +463,8 @@ impl PageRouteBuilder {
             reverse_transition_duration: DEFAULT_PAGE_TRANSITION_DURATION,
             primary_curve: None,
             simulation: None,
+            delegated_transition: None,
+            allow_snapshotting: true,
             transitions_builder: None,
         }
     }
@@ -480,6 +506,23 @@ impl PageRouteBuilder {
         builder: impl Fn(f64, bool) -> Option<Rc<dyn Simulation>> + 'static,
     ) -> Self {
         self.simulation = Some(Rc::new(builder));
+        self
+    }
+
+    /// Supplies a transition for the previous route as this page enters
+    /// and leaves. Passing the same delegate to adjacent routes avoids
+    /// wrapping the earlier route in its own transition again.
+    #[must_use]
+    pub fn delegated_transition(mut self, delegate: DelegatedTransition) -> Self {
+        self.delegated_transition = Some(delegate);
+        self
+    }
+
+    /// Snapshot preference passed to transition delegates. Native routes
+    /// continue to use live retained content unless a delegate takes a snapshot.
+    #[must_use]
+    pub fn allow_snapshotting(mut self, allow: bool) -> Self {
+        self.allow_snapshotting = allow;
         self
     }
 
@@ -572,7 +615,7 @@ impl PageRouteBuilder {
             Some(transition) => transition,
             None => {
                 let builder = self.transitions_builder;
-                RouteTransition::Animated(RouteAnimation::new_configured(
+                let mut animation = RouteAnimation::new_configured(
                     self.transition_duration,
                     self.reverse_transition_duration,
                     self.primary_curve,
@@ -581,7 +624,10 @@ impl PageRouteBuilder {
                         Some(builder) => builder(animation, secondary, child),
                         None => child,
                     },
-                ))
+                );
+                animation.delegated_transition = self.delegated_transition;
+                animation.allow_snapshotting = self.allow_snapshotting;
+                RouteTransition::Animated(animation)
             }
         };
         let mut route = Route::new(self.name, self.child)
@@ -611,6 +657,48 @@ pub type PageTransitionBuilder = Rc<dyn Fn(&DoubleAnimation, &DoubleAnimation, W
 
 type RouteSimulationBuilder = Rc<dyn Fn(f64, bool) -> Option<Rc<dyn Simulation>>>;
 
+type DelegatedTransitionCallback = dyn for<'a> Fn(
+    &BuildContext<'a>,
+    &DoubleAnimation,
+    &DoubleAnimation,
+    bool,
+    Widget,
+) -> Option<Widget>;
+
+/// A transition a route supplies to its immediate predecessor. Clones
+/// identify the same transition and can be reused across adjacent routes.
+#[derive(Clone)]
+pub struct DelegatedTransition(Rc<DelegatedTransitionCallback>);
+
+#[derive(Default)]
+struct ReceivedTransition {
+    delegate: Option<DelegatedTransition>,
+    last_neighbor_popped: bool,
+}
+
+impl DelegatedTransition {
+    /// The callback receives the previous route's mounted context, primary
+    /// and secondary animations, snapshot preference, and its regular
+    /// transition with the secondary input temporarily suppressed.
+    pub fn new(
+        build: impl for<'a> Fn(
+            &BuildContext<'a>,
+            &DoubleAnimation,
+            &DoubleAnimation,
+            bool,
+            Widget,
+        ) -> Option<Widget> + 'static,
+    ) -> Self {
+        Self(Rc::new(build))
+    }
+}
+
+impl PartialEq for DelegatedTransition {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// Flutter `TransitionRoute`'s animations. The outlet drives them: the
 /// animation runs forward when the route is pushed (an initial route starts
 /// complete), backward when it is popped, while the route stays presented
@@ -623,6 +711,9 @@ pub struct RouteAnimation {
     secondary: RouteSecondary,
     simulation: Option<RouteSimulationBuilder>,
     builder: PageTransitionBuilder,
+    delegated_transition: Option<DelegatedTransition>,
+    received_transition: Rc<RefCell<ReceivedTransition>>,
+    allow_snapshotting: bool,
 }
 
 impl RouteAnimation {
@@ -646,7 +737,7 @@ impl RouteAnimation {
     ) -> Self {
         let controller = AnimationController::new(duration)
             .with_reverse_duration(reverse_duration)
-            .with_vsync();
+            .with_external_ticker_policy();
         let base = DoubleAnimation::from(controller.clone());
         let primary = match curve {
             Some(curve) => DoubleAnimation::from(CurvedAnimation::new(base, curve)),
@@ -658,6 +749,9 @@ impl RouteAnimation {
             secondary: RouteSecondary::new(),
             simulation,
             builder: Rc::new(builder),
+            delegated_transition: None,
+            received_transition: Rc::new(RefCell::default()),
+            allow_snapshotting: true,
         }
     }
 
@@ -698,9 +792,53 @@ impl RouteAnimation {
         self.secondary.update(target);
     }
 
+    /// The transition this route advertises to a compatible predecessor.
+    #[must_use]
+    pub fn delegated_transition(&self) -> Option<DelegatedTransition> {
+        self.delegated_transition.clone()
+    }
+
+    /// The most recent delegate. After a pop Flutter keeps the callback
+    /// but stops using it as soon as the secondary animation is dismissed.
+    #[must_use]
+    pub fn received_transition(&self) -> Option<DelegatedTransition> {
+        self.received_transition.borrow().delegate.clone()
+    }
+
+    #[doc(hidden)]
+    pub fn update_received_transition(&self, neighbor: Option<(Option<DelegatedTransition>, bool)>) {
+        let retired = {
+            let mut received = self.received_transition.borrow_mut();
+            let delegate = match neighbor {
+                Some((next, exiting)) => {
+                    received.last_neighbor_popped = exiting;
+                    if next == self.delegated_transition { None } else { next }
+                }
+                None if received.last_neighbor_popped => return,
+                None => None,
+            };
+            if received.delegate == delegate {
+                None
+            } else {
+                std::mem::replace(&mut received.delegate, delegate)
+            }
+        };
+        drop(retired);
+    }
+
     fn apply(&self, child: Widget) -> Widget {
-        let secondary = DoubleAnimation::new(self.secondary.proxy());
-        (self.builder)(&self.primary, &secondary, child)
+        let secondary = DoubleAnimation::from(self.secondary.proxy());
+        let Some(delegate) = self.received_transition().filter(|_| !secondary.is_dismissed()) else {
+            return (self.builder)(&self.primary, &secondary, child);
+        };
+        let primary = self.primary.clone();
+        let builder = self.builder.clone();
+        let allow_snapshotting = self.allow_snapshotting;
+        Builder::new(move |context| {
+            let fallback = builder(&primary, &always_dismissed(), child.clone());
+            (delegate.0)(context, &primary, &secondary, allow_snapshotting, fallback.clone())
+                .unwrap_or(fallback)
+        }).into()
     }
 }
 

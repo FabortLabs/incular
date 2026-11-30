@@ -1,11 +1,15 @@
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
 use incular_config::{Constraints, TextDirection};
 use incular_core::{Color, Size, time::Instant};
 use incular_navigation::{Navigator, PageRouteBuilder, Route};
 use incular_rendering::{Brush, DisplayList, PaintCommand};
 use incular_runtime::{RouteOutlet, Runtime};
-use incular_widgets::{Directionality, FadeTransition, Stack, Text, Widget};
+use incular_widgets::{Directionality, FadeTransition, Stack, Text, TickerMode, Widget};
 
 struct Mounted {
     navigator: Navigator,
@@ -22,6 +26,10 @@ impl Mounted {
     }
 
     fn for_navigator(navigator: Navigator) -> Self {
+        Self::for_navigator_with_ticker(navigator, None)
+    }
+
+    fn for_navigator_with_ticker(navigator: Navigator, ticker: Option<Rc<Cell<bool>>>) -> Self {
         let mut runtime = Runtime::new(Stack::new(Vec::<Widget>::new()).into()).unwrap();
         let outlet = Rc::new(RefCell::new(RouteOutlet::new(
             &navigator,
@@ -31,11 +39,15 @@ impl Mounted {
             .register_builder(runtime.tree().root().unwrap(), {
                 let outlet = outlet.clone();
                 move || {
-                    Stack::new([Widget::from(Directionality::new(
+                    let child = Widget::from(Directionality::new(
                         TextDirection::Ltr,
                         outlet.borrow().widget(),
-                    ))])
-                    .into()
+                    ));
+                    let child = match &ticker {
+                        Some(enabled) => TickerMode::new(enabled.get(), child).into(),
+                        None => child,
+                    };
+                    Stack::new([child]).into()
                 }
             })
             .unwrap();
@@ -496,4 +508,229 @@ fn the_simulation_value_drives_actual_fractional_translation_in_both_directions(
             .element_with_key(&"simulated".into())
             .is_none()
     );
+}
+
+fn verify_pages_with_the_same_transition(allow_snapshotting: bool) {
+    let mut view = Mounted::new();
+    let first = PageRouteBuilder::new("/first", Text::new("First"))
+        .allow_snapshotting(allow_snapshotting)
+        .build();
+    let observer = first.transition.route_animation().unwrap().clone();
+    assert!(observer.received_transition().is_none());
+    view.navigator.push(first);
+    view.draw(2);
+    view.draw(303);
+    assert!(observer.received_transition().is_none());
+
+    view.navigator.push(
+        PageRouteBuilder::new("/second", Text::new("Second"))
+            .allow_snapshotting(allow_snapshotting)
+            .build(),
+    );
+    view.draw(304);
+    view.draw(605);
+    assert!(view.reading("Second"));
+    assert!(observer.received_transition().is_none());
+    view.navigator.pop().unwrap();
+    view.draw(606);
+    view.draw(907);
+    assert!(view.reading("First"));
+    assert!(observer.received_transition().is_none());
+}
+
+/// routes_test.dart:2149
+#[test]
+fn identical_default_transitions_do_not_install_a_delegate() {
+    verify_pages_with_the_same_transition(true);
+}
+
+/// routes_test.dart:2198
+#[test]
+fn identical_live_transitions_do_not_install_a_delegate_after_pop() {
+    verify_pages_with_the_same_transition(false);
+}
+
+#[test]
+fn a_neutral_delegate_translates_the_retained_page_and_suppresses_its_own_secondary() {
+    use incular_animation::LinearTween;
+    use incular_core::Offset;
+    use incular_navigation::{DelegatedTransition, ModalRoute};
+    use incular_widgets::SlideTransition;
+
+    let mut view = Mounted::new();
+    let outgoing = Widget::box_(Size::new(800., 600.), box_color()).with_key("delegated child");
+    let first = PageRouteBuilder::new("/first", outgoing)
+        .allow_snapshotting(false)
+        .transitions_builder(|_, secondary, child| {
+            SlideTransition::from_animation(
+                secondary.clone().drive(LinearTween {
+                    begin: Offset::ZERO,
+                    end: Offset::new(0., 0.5),
+                }),
+                child,
+            )
+        })
+        .build();
+    let observer = first.transition.route_animation().unwrap().clone();
+    view.navigator.push(first);
+    view.draw(2);
+    view.draw(303);
+    let key = "delegated child".into();
+    let element = view.runtime.tree().element_with_key(&key).unwrap();
+    let snapped = Rc::new(RefCell::new(Vec::new()));
+    let delegate = DelegatedTransition::new({
+        let snapped = snapped.clone();
+        move |context, _, secondary, allow_snapshotting, child| {
+            let modal = ModalRoute::of(context).unwrap();
+            assert_eq!(modal.settings().name(), "/first");
+            snapped.borrow_mut().push(allow_snapshotting);
+            Some(SlideTransition::from_animation(
+                secondary.clone().drive(LinearTween {
+                    begin: Offset::ZERO,
+                    end: Offset::new(-0.5, 0.),
+                }),
+                child,
+            ))
+        }
+    });
+    let second = PageRouteBuilder::new("/second", Text::new("Second"))
+        .transition_duration(Duration::from_millis(100))
+        .reverse_transition_duration(Duration::from_millis(100))
+        .delegated_transition(delegate.clone())
+        .build();
+    let controller = second.transition.animation().unwrap();
+    view.navigator.push(second);
+    view.draw(304);
+    view.draw(354);
+    assert!(observer.received_transition() == Some(delegate));
+    let tree = view.runtime.tree();
+    assert_eq!(tree.element_with_key(&key), Some(element));
+    assert_eq!(
+        tree.element_bounds(element).unwrap().origin,
+        Offset::new(-200., 0.)
+    );
+    assert!(!snapped.borrow().is_empty());
+    assert!(snapped.borrow().iter().all(|&allow| !allow));
+
+    view.draw(405);
+    view.navigator.pop().unwrap();
+    view.draw(406);
+    view.draw(456);
+    assert_eq!(controller.value(), 0.5, "outgoing animation");
+    assert_eq!(
+        observer.secondary_animation().parent().unwrap().value(),
+        0.5,
+        "delegated animation"
+    );
+    let tree = view.runtime.tree();
+    assert_eq!(tree.element_with_key(&key), Some(element));
+    assert_eq!(
+        tree.element_bounds(element).unwrap().origin,
+        Offset::new(-200., 0.)
+    );
+    view.draw(507);
+    let tree = view.runtime.tree();
+    assert_eq!(tree.element_with_key(&key), Some(element));
+    assert_eq!(tree.element_bounds(element).unwrap().origin, Offset::ZERO);
+    verify_detached_secondary(&observer.secondary_animation());
+    assert!(
+        observer.received_transition().is_some(),
+        "the idle callback stays cached"
+    );
+    view.navigator.push(animated_page("no delegate"));
+    view.draw(508);
+    assert!(observer.received_transition().is_none());
+}
+
+#[test]
+fn a_declined_delegate_keeps_primary_but_suppresses_the_incompatible_secondary() {
+    use incular_animation::LinearTween;
+    use incular_core::Offset;
+    use incular_navigation::DelegatedTransition;
+    use incular_widgets::SlideTransition;
+
+    let mut view = Mounted::new();
+    let first = Widget::box_(Size::new(800., 600.), box_color()).with_key("still");
+    let first = PageRouteBuilder::new("/first", first)
+        .transitions_builder(|_, secondary, child| {
+            SlideTransition::from_animation(
+                secondary.clone().drive(LinearTween {
+                    begin: Offset::ZERO,
+                    end: Offset::new(0., 0.5),
+                }),
+                child,
+            )
+        })
+        .build();
+    view.navigator.push(first);
+    view.draw(2);
+    view.draw(303);
+    let delegate = DelegatedTransition::new(|_, _, _, _, _| None);
+    view.navigator.push(
+        PageRouteBuilder::new("/second", Text::new("Second"))
+            .transition_duration(Duration::from_millis(100))
+            .delegated_transition(delegate)
+            .build(),
+    );
+    view.draw(304);
+    view.draw(354);
+    let tree = view.runtime.tree();
+    let element = tree.element_with_key(&"still".into()).unwrap();
+    assert_eq!(tree.element_bounds(element).unwrap().origin, Offset::ZERO);
+}
+
+#[test]
+fn a_shared_transition_delegate_is_not_installed_on_its_own_page() {
+    use incular_navigation::DelegatedTransition;
+
+    let mut view = Mounted::new();
+    let delegate = DelegatedTransition::new(|_, _, _, _, _| {
+        panic!("a page must not receive its own transition");
+    });
+    let first = PageRouteBuilder::new("/first", Text::new("First"))
+        .delegated_transition(delegate.clone())
+        .build();
+    let first_animation = first.transition.route_animation().unwrap().clone();
+    view.navigator.push(first);
+    view.draw(2);
+    view.draw(303);
+    view.navigator.push(
+        PageRouteBuilder::new("/second", Text::new("Second"))
+            .delegated_transition(delegate)
+            .build(),
+    );
+    view.draw(304);
+    view.draw(404);
+    assert!(first_animation.received_transition().is_none());
+}
+
+#[test]
+fn route_clocks_follow_the_navigator_scope_rather_than_their_readers() {
+    let gate = Rc::new(Cell::new(false));
+    let navigator = Navigator::new();
+    navigator.push(Route::new("/", Text::new("Home")));
+    let mut view = Mounted::for_navigator_with_ticker(navigator, Some(gate.clone()));
+    let route = PageRouteBuilder::new("/second", Text::new("Second"))
+        .transition_duration(Duration::from_millis(100))
+        .build();
+    let controller = route.transition.animation().unwrap();
+    view.navigator.push(route);
+    view.draw(2);
+    view.draw(52);
+    assert_eq!(controller.value(), 0.);
+    assert!(controller.is_animating());
+    gate.set(true);
+    let outlet = view.outlet.clone();
+    view.runtime
+        .register_builder(view.runtime.tree().root().unwrap(), move || {
+            let mounted = Directionality::new(TextDirection::Ltr, outlet.borrow().widget());
+            Stack::new([TickerMode::new(gate.get(), mounted)]).into()
+        })
+        .unwrap();
+    view.runtime
+        .run_frame_at(Mounted::bounds(), view.origin + Duration::from_millis(53))
+        .unwrap();
+    view.draw(54);
+    view.draw(104);
+    assert_eq!(controller.value(), 0.5);
 }
