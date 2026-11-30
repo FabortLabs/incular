@@ -6609,3 +6609,6 @@ packages/flutter/test/widgets/heroes_test.dart	1137	Hero pop transition interrup
 packages/flutter/test/widgets/heroes_test.dart	1234	Destination hero disappears mid-flight	paired-match	frame-hero-return-flight.md#overlapping-and-redirected-flights
 packages/flutter/test/widgets/heroes_test.dart	3504	Heroes in enabled HeroMode do transition	paired-match	upstream-hero-visibility.md#enabled-disabled-and-nested-heromode
 packages/flutter/test/widgets/heroes_test.dart	3573	Heroes in disabled HeroMode do not transition	paired-match	upstream-hero-visibility.md#enabled-disabled-and-nested-heromode
+packages/flutter/test/widgets/heroes_test.dart	2341	Heroes do not transition on back gestures by default	paired-match	upstream-hero-back-gesture.md
+packages/flutter/test/widgets/heroes_test.dart	2385	Heroes can transition on gesture in one frame	paired-match	upstream-hero-back-gesture.md
+packages/flutter/test/widgets/heroes_test.dart	3283	Remove user gesture driven flights when the gesture is invalid	paired-match	upstream-hero-back-gesture.md

@@ -14,7 +14,10 @@ use incular_widgets::{
 };
 
 use super::navigator::WeakNavigator;
-use super::{NavigationEvent, Navigator, NavigatorObserver, Route, RouteId, RoutePresentation};
+use super::{
+    NavigationEvent, Navigator, NavigatorObserver, Route, RouteId, RoutePresentation,
+    UserGestureEvent, UserGestureObserver,
+};
 
 static HERO_CONTROLLER_IDS: IdGenerator = IdGenerator::new();
 type NavigationObserver = Rc<dyn Fn(&NavigationEvent)>;
@@ -29,18 +32,29 @@ thread_local! {
 ///
 /// A popped route keeps its heroes mounted through its reverse animation, so
 /// heroes fly back on pops as well. A popped route with no animation has no
-/// reverse flight. There are no user-gesture route transitions, so
-/// `Hero::transition_on_user_gestures` has nothing to apply to.
+/// reverse flight. A user gesture flies only if both endpoints opt in.
 #[derive(Clone)]
 pub struct HeroController {
     flights: HeroFlights,
     create_rect_tween: Option<CreateRectTween>,
     scoped: Rc<Cell<bool>>,
     observer: Rc<RefCell<Option<NavigatorObserver>>>,
+    gesture_observer: Rc<RefCell<Option<HeroGestureObserver>>>,
     observe_navigation: Rc<RefCell<Option<NavigationObserver>>>,
     scopes: Rc<RefCell<ScopeClaims>>,
     scope_value: Rc<RefCell<Weak<ScopedHeroController>>>,
     id: u64,
+}
+
+struct HeroGestureObserver {
+    _subscription: UserGestureObserver,
+    flights: HeroFlights,
+}
+
+impl Drop for HeroGestureObserver {
+    fn drop(&mut self) {
+        self.flights.finish_user_gesture();
+    }
 }
 
 #[derive(Default)]
@@ -149,6 +163,7 @@ impl HeroController {
             create_rect_tween,
             scoped: Rc::new(Cell::new(false)),
             observer: Rc::new(RefCell::new(None)),
+            gesture_observer: Rc::new(RefCell::new(None)),
             observe_navigation: Rc::new(RefCell::new(None)),
             scopes: Rc::new(RefCell::new(ScopeClaims::default())),
             scope_value: Rc::new(RefCell::new(Weak::new())),
@@ -205,6 +220,38 @@ impl HeroController {
         } else {
             self.flights.clone()
         };
+        let gesture_flights = flights.clone();
+        let gesture_tween = self.create_rect_tween.clone();
+        let gesture_observer = navigator.observe_user_gesture(move |event| match event {
+            UserGestureEvent::Started {
+                route,
+                previous: Some(previous),
+            } if matches!(route.presentation, RoutePresentation::Page { .. })
+                && matches!(previous.presentation, RoutePresentation::Page { .. }) =>
+            {
+                if let Some(animation) = route.transition.animation()
+                    && animation.value() > 0.
+                {
+                    gesture_flights.start_user_gesture(
+                        route.heroes(),
+                        previous.heroes(),
+                        animation,
+                        gesture_tween.clone(),
+                        previous.presentation.maintains_state(),
+                    );
+                }
+            }
+            UserGestureEvent::Stopped => gesture_flights.finish_user_gesture(),
+            _ => {}
+        });
+        let old_gesture = self
+            .gesture_observer
+            .borrow_mut()
+            .replace(HeroGestureObserver {
+                _subscription: gesture_observer,
+                flights: flights.clone(),
+            });
+        drop(old_gesture);
         let create_rect_tween = self.create_rect_tween.clone();
         let routes = navigator.downgrade();
         let observe = Rc::downgrade(&self.observe_navigation);
@@ -231,6 +278,7 @@ impl HeroController {
                         (popping.take(), removing.take(), pushing.take());
                     if let (Some(previous), Some(current)) = (previous, current)
                         && (removed != Some(previous.id) || pushed == Some(current.id))
+                        && !navigator.user_gesture_in_progress()
                     {
                         // Immediate removal has no outgoing flight, unless
                         // a batch push still contributes its own animation.
@@ -259,6 +307,8 @@ impl HeroController {
     /// Stops observing the navigator.
     pub fn detach(&self) {
         self.observer.borrow_mut().take();
+        let gesture = self.gesture_observer.borrow_mut().take();
+        drop(gesture);
     }
 
     /// The layer the heroes fly in: place it above the navigator's routes,

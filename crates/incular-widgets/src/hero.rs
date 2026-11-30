@@ -524,7 +524,7 @@ impl RouteHeroesInner {
     }
 
     fn heroes(self: &Rc<Self>) -> HashMap<HeroTag, Rc<HeroEntry>> {
-        self.collect_heroes(false).expect("only flight collection reports duplicates")
+        self.collect_heroes(false, false).expect("only flight collection reports duplicates")
     }
 
     /// `Hero._allHeroesFor`: validate each enabled tag at flight collection
@@ -532,6 +532,7 @@ impl RouteHeroesInner {
     fn collect_heroes(
         self: &Rc<Self>,
         validate: bool,
+        user_gesture: bool,
     ) -> Result<HashMap<HeroTag, Rc<HeroEntry>>, FlutterError> {
         let mut by_tag = HashMap::new();
         for hero in self.live_heroes().iter().filter_map(Weak::upgrade) {
@@ -541,6 +542,12 @@ impl RouteHeroesInner {
             let tag = hero.config.borrow().tag.clone();
             if cfg!(debug_assertions) && validate && by_tag.contains_key(&tag) {
                 return Err(duplicated_hero_tag(&tag));
+            }
+            if user_gesture && !hero.config.borrow().transition_on_user_gestures {
+                // A previous ordinary flight may have hidden this Hero.
+                // It stays in its route when it declines the gesture.
+                hero.end_flight(false);
+                continue;
             }
             by_tag.insert(tag, hero);
         }
@@ -667,6 +674,7 @@ impl RouteHeroes {
 struct Manifest {
     direction: HeroFlightDirection,
     animation: AnimationController,
+    gesture: Option<Rc<Cell<bool>>>,
     from_hero: Rc<HeroEntry>,
     to_hero: Rc<HeroEntry>,
     from_route: RouteHeroes,
@@ -873,7 +881,8 @@ impl Flight {
     }
 
     fn is_animating(&self) -> bool {
-        matches!(
+        self.manifest.gesture.as_ref().is_some_and(|active| active.get())
+            || matches!(
             self.manifest.animation.status(),
             AnimationStatus::Forward | AnimationStatus::Reverse
         )
@@ -904,6 +913,7 @@ struct PendingTransition {
     to: RouteHeroes,
     direction: Option<HeroFlightDirection>,
     animation: AnimationController,
+    gesture: Option<Rc<Cell<bool>>>,
     create_rect_tween: Option<CreateRectTween>,
 }
 
@@ -921,6 +931,7 @@ impl Drop for FlightDriver {
 struct FlightsInner {
     flights: RefCell<HashMap<HeroTag, Flight>>,
     driver: RefCell<Option<FlightDriver>>,
+    gesture: RefCell<Option<Rc<Cell<bool>>>>,
     revision: RefCell<Rc<Cell<u64>>>,
 }
 
@@ -935,6 +946,7 @@ impl Default for HeroFlights {
         Self(Rc::new(FlightsInner {
             flights: RefCell::new(HashMap::new()),
             driver: RefCell::new(None),
+            gesture: RefCell::new(None),
             revision: RefCell::new(Rc::new(Cell::new(0))),
         }))
     }
@@ -959,6 +971,7 @@ impl HeroFlights {
             to: to.clone(),
             direction,
             animation: animation.clone(),
+            gesture: None,
             create_rect_tween,
         };
         if direction.is_none() {
@@ -988,6 +1001,56 @@ impl HeroFlights {
                     schedule_frame();
                 }
             });
+        }
+    }
+
+    /// Starts a gesture-driven return using already measured geometry
+    /// when possible, so the first moved frame can paint the shuttle.
+    pub fn start_user_gesture(
+        &self,
+        from: &RouteHeroes,
+        to: &RouteHeroes,
+        animation: AnimationController,
+        create_rect_tween: Option<CreateRectTween>,
+        can_measure_now: bool,
+    ) {
+        self.finish_user_gesture();
+        let gesture = Rc::new(Cell::new(true));
+        *self.0.gesture.borrow_mut() = Some(gesture.clone());
+        self.set_driver(animation.clone());
+        let pending = PendingTransition {
+            from: from.clone(),
+            to: to.clone(),
+            direction: Some(HeroFlightDirection::Pop),
+            animation,
+            gesture: Some(gesture.clone()),
+            create_rect_tween,
+        };
+        if can_measure_now && to.0.content.measured().is_some() {
+            self.start(&pending);
+            self.invalidate_overlay();
+            schedule_frame();
+        } else {
+            let flights = Rc::downgrade(&self.0);
+            add_post_frame_callback(move |_| {
+                if gesture.get() && let Some(flights) = flights.upgrade() {
+                    let flights = Self(flights);
+                    flights.start(&pending);
+                    flights.invalidate_overlay();
+                    schedule_frame();
+                }
+            });
+        }
+    }
+
+    /// Lets the committed or canceled route animation finish the
+    /// shuttle. A gesture that never left an endpoint cleans up now.
+    pub fn finish_user_gesture(&self) {
+        if let Some(gesture) = self.0.gesture.borrow_mut().take() {
+            gesture.set(false);
+            self.advance();
+            self.invalidate_overlay();
+            schedule_frame();
         }
     }
 
@@ -1030,11 +1093,12 @@ impl HeroFlights {
 
     /// `_startHeroTransition`.
     fn start(&self, pending: &PendingTransition) {
+        let user_gesture = pending.gesture.is_some();
         let (from_heroes, mut to_heroes) = match pending
             .from
             .0
-            .collect_heroes(true)
-            .and_then(|from| pending.to.0.collect_heroes(true).map(|to| (from, to)))
+            .collect_heroes(true, user_gesture)
+            .and_then(|from| pending.to.0.collect_heroes(true, user_gesture).map(|to| (from, to)))
         {
             Ok(heroes) => heroes,
             Err(error) => {
@@ -1063,6 +1127,7 @@ impl HeroFlights {
                     Some(Manifest {
                         direction,
                         animation: pending.animation.clone(),
+                        gesture: pending.gesture.clone(),
                         from_hero: from_hero.clone(),
                         to_hero: to_hero.clone(),
                         from_route: pending.from.clone(),
