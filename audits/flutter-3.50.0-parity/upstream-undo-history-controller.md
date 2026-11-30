@@ -85,8 +85,8 @@ The native host selects the exact keyed mounted history when its
 node takes focus and loses the client on blur or disposal.
 iOS reports both availability flags, including immediately after a
 synchronous controller operation, and typed inbound undo/redo goes
-to the active history. Equal status does not repeat at the native
-boundary. Other target policies do not emit iOS commands.
+to the active history. Other target policies do not emit iOS
+commands. See the publication transcript below for equal flags.
 
 The authored pinned/natively mounted two-history probe follows the
 client from one keyed history to the other and verifies every
@@ -100,3 +100,27 @@ five native editor platform checks passed, as did the no-default
 façade check. The iOS tests compare the framework's typed transport
 boundary, not a physical UIKit device. The authored transfer fixture
 adds no original count.
+
+
+### iOS state publication and clearing the client
+
+The authored pinned channel transcript reports (true, false)
+when either of two equally enabled histories acquires focus. A
+new committed value in the same focused history refreshes those
+same flags at 500 ms, not at 499. Blur to a non-history control and
+disposal without a next client send no synthetic (false, false).
+Refocusing the surviving history publishes its live flags.
+
+Incular already selected the new owner on equal-flags handoff,
+but it missed the same-owner refresh after a committed value. The
+mounted value history now records a publication revision, separate
+from the equality-filtered controller notification. The iOS host
+uses owner, flags and revision to distinguish a new publication
+from polling the same state. Repeated polling sends nothing.
+The common editor path is unchanged. This compares the typed
+host drain for each observed transition, not batches of unobserved
+synchronous commands or physical UIKit behavior.
+
+The pinned transcript, all 11 focused native typed cases, the
+editable-controller case and five native editor undo cases passed.
+No original registration was added by this authored probe.

@@ -277,11 +277,15 @@ impl WidgetTree {
         }
     }
 
-    /// Status of the focus-containing, mounted value history in this tree.
+    /// Status and publication revision of the mounted, focused value history.
     #[doc(hidden)]
-    pub fn value_undo_status_at(&self, id: ElementId) -> Option<(ElementId, crate::UndoHistoryValue)> {
+    pub fn value_undo_status_at(
+        &self,
+        id: ElementId,
+    ) -> Option<(ElementId, crate::UndoHistoryValue, u64)> {
         let (owner, client) = self.value_undo_client_at(id)?;
-        Some((owner, client.availability()))
+        let (status, revision) = client.publication();
+        Some((owner, status, revision))
     }
 
     /// Returns None without a mounted client; Some indicates whether the

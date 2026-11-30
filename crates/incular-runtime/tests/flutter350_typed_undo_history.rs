@@ -426,10 +426,9 @@ fn ios_state_is_synced_on_focus_and_nowait_undo_and_client_is_retired() {
     check(&mut runtime, true, false);
     enter(&mut runtime, &mut now, &value, 2);
     advance_to_deadline(&mut runtime, &mut now);
-    assert!(
-        runtime.take_undo_manager_commands().is_empty(),
-        "equal status does not repeat"
-    );
+    // The pinned iOS channel refreshes even if both flags are unchanged
+    // when the focused history registers a newly committed value.
+    check(&mut runtime, true, false);
     assert!(controller.undo());
     check(&mut runtime, true, true);
     assert!(controller.undo());
@@ -648,4 +647,89 @@ fn transferring_focus_moves_native_undo_to_the_other_history_only() {
     focus(&mut runtime, &focus_a, &key_a, &mut now);
     assert!(runtime.handle_platform_undo(UndoDirection::Redo));
     assert_eq!((a.value(), b.value()), (1, 100));
+}
+
+#[test]
+fn ios_refreshes_same_flags_on_commit_and_owner_switch_without_emitting_on_removal() {
+    use incular_platform::UndoManagerCommand;
+    let (a, b) = (ValueNotifier::new(0), ValueNotifier::new(100));
+    let (focus_a, focus_b, outside) = (FocusNode::new(), FocusNode::new(), FocusNode::new());
+    let history = |value, focus| {
+        typed(
+            value,
+            focus,
+            UndoHistoryOptions::default(),
+            Rc::new(RefCell::new(Vec::new())),
+        )
+    };
+    let a_widget = history(&a, &focus_a);
+    let b_widget = history(&b, &focus_b);
+    let outside_widget: Widget = Focus::new(SizedBox::square(20.))
+        .node(outside.clone())
+        .into();
+    let scene = |keep_b| -> Widget {
+        let mut children = vec![a_widget.clone()];
+        if keep_b {
+            children.push(b_widget.clone());
+        }
+        children.push(outside_widget.clone());
+        Stack::new(children)
+            .text_direction(TextDirection::Ltr)
+            .into()
+    };
+    let mut runtime = Runtime::new(scene(true)).unwrap();
+    runtime.set_text_target_platform(TargetPlatform::Ios);
+    let mut now = Instant::now();
+    frame(&mut runtime, now);
+    advance_to_deadline(&mut runtime, &mut now);
+    enter(&mut runtime, &mut now, &a, 1);
+    enter(&mut runtime, &mut now, &b, 101);
+    advance_to_deadline(&mut runtime, &mut now);
+    advance_to_deadline(&mut runtime, &mut now);
+    assert!(runtime.take_undo_manager_commands().is_empty());
+
+    let expected = [UndoManagerCommand::SetUndoState {
+        can_undo: true,
+        can_redo: false,
+    }];
+    for node in [&focus_a, &focus_b] {
+        node.request_focus();
+        now += Duration::from_millis(1);
+        frame(&mut runtime, now);
+        assert_eq!(runtime.take_undo_manager_commands(), expected);
+    }
+    enter(&mut runtime, &mut now, &b, 102);
+    let due = runtime.next_frame_deadline().unwrap();
+    frame(&mut runtime, due - Duration::from_millis(1));
+    assert!(runtime.take_undo_manager_commands().is_empty());
+    frame(&mut runtime, due);
+    assert_eq!(runtime.take_undo_manager_commands(), expected);
+    assert!(
+        runtime.take_undo_manager_commands().is_empty(),
+        "polling again does not publish"
+    );
+    now = due;
+
+    outside.request_focus();
+    now += Duration::from_millis(1);
+    frame(&mut runtime, now);
+    assert!(runtime.platform_undo_client().is_none());
+    assert!(runtime.take_undo_manager_commands().is_empty());
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene(false)).unwrap();
+    now += Duration::from_millis(1);
+    frame(&mut runtime, now);
+    assert!(runtime.platform_undo_client().is_none());
+    assert!(runtime.take_undo_manager_commands().is_empty());
+
+    focus_a.request_focus();
+    now += Duration::from_millis(1);
+    frame(&mut runtime, now);
+    assert!(runtime.platform_undo_client().is_some());
+    assert_eq!(runtime.take_undo_manager_commands(), expected);
+    runtime.schedule_update(root, empty_stack()).unwrap();
+    now += Duration::from_millis(1);
+    frame(&mut runtime, now);
+    assert!(runtime.platform_undo_client().is_none());
+    assert!(runtime.take_undo_manager_commands().is_empty());
 }

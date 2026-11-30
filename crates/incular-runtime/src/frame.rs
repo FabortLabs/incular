@@ -426,8 +426,8 @@ pub struct Runtime {
     pub(crate) system_ui_overlay_style_applied: Option<SystemUiOverlayStyle>,
     /// Commands for the platform undo manager, drained by the host.
     pub(crate) undo_manager_commands: VecDeque<UndoManagerCommand>,
-    /// The client field and availability last sent with `SetUndoState`.
-    pub(crate) reported_undo_state: Option<(ElementId, UndoHistoryState)>,
+    /// Client, flags, and observation revision last sent with `SetUndoState`.
+    pub(crate) reported_undo_state: Option<(ElementId, UndoHistoryState, u64)>,
     /// Mounted (or recently mounted) platform views and their last placement.
     pub(crate) platform_views: std::collections::BTreeMap<PlatformViewId, PlatformViewRecord>,
     pub(crate) platform_view_commands: VecDeque<PlatformViewCommand>,
@@ -5682,7 +5682,7 @@ impl Runtime {
         if self.tree.is_text_field(focused) {
             Some(focused)
         } else {
-            self.tree.value_undo_status_at(focused).map(|(owner, _)| owner)
+            self.tree.value_undo_status_at(focused).map(|(owner, _, _)| owner)
         }
     }
 
@@ -5771,22 +5771,22 @@ impl Runtime {
             self.reported_undo_state = None;
             return;
         };
-        let (field, state) = if self.tree.is_text_field(focused) {
+        let (field, state, revision) = if self.tree.is_text_field(focused) {
             let Some(history) = self.ensure_text_history(focused) else {
                 self.reported_undo_state = None;
                 return;
             };
-            (focused, history.status())
-        } else if let Some((owner, value)) = self.tree.value_undo_status_at(focused) {
-            (owner, UndoHistoryState { can_undo: value.can_undo, can_redo: value.can_redo })
+            (focused, history.status(), 0)
+        } else if let Some((owner, value, revision)) = self.tree.value_undo_status_at(focused) {
+            (owner, UndoHistoryState { can_undo: value.can_undo, can_redo: value.can_redo }, revision)
         } else {
             self.reported_undo_state = None;
             return;
         };
-        if self.reported_undo_state == Some((field, state)) {
+        if self.reported_undo_state == Some((field, state, revision)) {
             return;
         }
-        self.reported_undo_state = Some((field, state));
+        self.reported_undo_state = Some((field, state, revision));
         self.undo_manager_commands
             .push_back(UndoManagerCommand::SetUndoState {
                 can_undo: state.can_undo,

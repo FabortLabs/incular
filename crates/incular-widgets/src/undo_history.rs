@@ -233,6 +233,7 @@ struct MountedHistory<T> {
     config: RefCell<Option<Tracked<T>>>,
     history: RefCell<History<T>>,
     capacity: Cell<Option<usize>>,
+    publication_revision: Cell<u64>,
     internal_controller: UndoHistoryController,
     undo_scope: OnceCell<Rc<ValueUndoScope>>,
     value_subscription: RefCell<Option<Subscription>>,
@@ -267,6 +268,7 @@ impl<T: Clone + PartialEq + 'static> MountedHistory<T> {
                 pending: None,
             }),
             capacity: Cell::new(None),
+            publication_revision: Cell::new(0),
             internal_controller: UndoHistoryController::default(),
             undo_scope: OnceCell::new(),
             value_subscription: RefCell::new(None),
@@ -343,7 +345,10 @@ impl<T: Clone + PartialEq + 'static> MountedHistory<T> {
 
     fn publish(&self, config: &Tracked<T>) {
         let status = self.history.borrow().availability();
-        if self.controller(config).set_value(status) && config.focus.has_focus() {
+        self.publication_revision
+            .set(self.publication_revision.get().wrapping_add(1));
+        self.controller(config).set_value(status);
+        if config.focus.has_focus() {
             schedule_frame();
         }
     }
@@ -452,7 +457,7 @@ impl<T: Clone + PartialEq + 'static> MountedHistory<T> {
 
 pub(crate) trait ValueUndoClient {
     fn has_focus(&self) -> bool;
-    fn availability(&self) -> UndoHistoryValue;
+    fn publication(&self) -> (UndoHistoryValue, u64);
     fn handle(&self, direction: UndoDirection) -> bool;
 }
 
@@ -466,8 +471,11 @@ impl<T: Clone + PartialEq + 'static> ValueUndoClient for MountedHistory<T> {
             .is_some_and(|config| config.focus.has_focus())
     }
 
-    fn availability(&self) -> UndoHistoryValue {
-        self.history.borrow().availability()
+    fn publication(&self) -> (UndoHistoryValue, u64) {
+        (
+            self.history.borrow().availability(),
+            self.publication_revision.get(),
+        )
     }
 
     fn handle(&self, direction: UndoDirection) -> bool {
