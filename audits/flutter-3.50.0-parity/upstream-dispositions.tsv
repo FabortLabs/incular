@@ -7479,3 +7479,5 @@ packages/flutter/test/widgets/sliver_persistent_header_test.dart	945	within view
 packages/flutter/test/widgets/sliver_persistent_header_test.dart	974	partially scrolling off screen	paired-match	upstream-persistent-header-placement.md
 packages/flutter/test/widgets/sliver_persistent_header_test.dart	1015	completely scrolling off screen but within cache extent	paired-match	upstream-persistent-header-placement.md
 packages/flutter/test/widgets/sliver_persistent_header_test.dart	1052	completely scrolling off screen and not within cache extent	paired-match	upstream-persistent-header-placement.md
+packages/flutter/test/widgets/sliver_persistent_header_test.dart	140	SliverPersistentHeader - floating - scroll offset doesn't change	paired-match	upstream-persistent-header-placement.md#floating-headers-under-driven-and-wheel-input
+packages/flutter/test/widgets/sliver_persistent_header_test.dart	759	SliverPersistentHeader pointer scrolled floating	paired-match	upstream-persistent-header-placement.md#floating-headers-under-driven-and-wheel-input

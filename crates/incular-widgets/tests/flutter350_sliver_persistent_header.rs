@@ -195,3 +195,108 @@ fn accessibility_keeps_cached_header_but_marks_it_hidden() {
         assert_eq!(header_hidden(&tree), expected, "pixels={target}");
     }
 }
+
+#[test]
+fn an_overlong_drive_does_not_extend_the_floating_header_scroll_range() {
+    let position = ScrollController::new();
+    let floating =
+        SliverPersistentHeader::with_delegate(200., 200., |_, _| Text::new(HEADER_LABEL))
+            .scroll_behavior(SliverHeaderScrollBehavior::Floating);
+    let mut tree = mount(
+        vec![block(1000.), Box::new(floating), block(1000.)],
+        &position,
+        ScrollPhysics::CLAMPING,
+    );
+    let at = Instant::now();
+    frame(&mut tree, at);
+    assert_eq!(
+        (
+            position.offset(),
+            position.min_offset(),
+            position.max_offset()
+        ),
+        (0., 0., 1600.)
+    );
+    assert!(position.animate_to(
+        10_000.,
+        Duration::from_secs(60),
+        incular_animation::Curve::Linear
+    ));
+    for step in 1..=1100 {
+        frame(&mut tree, at + Duration::from_millis(step * 10));
+    }
+    assert_eq!(
+        (
+            position.offset(),
+            position.min_offset(),
+            position.max_offset()
+        ),
+        (1600., 0., 1600.)
+    );
+}
+
+#[test]
+fn real_wheel_signal_reveals_exactly_fifty_pixels_of_the_floating_header() {
+    use incular_core::{PointerDeviceKind, PointerPhase};
+    use incular_widgets::{RawPointerEvent, SliverFixedExtentList};
+
+    const ITEM_KEY: u64 = 384_000;
+    let position = ScrollController::new();
+    let floating = SliverPersistentHeader::with_delegate(56., 56., |_, _| {
+        Widget::from(Text::new("Test Title")).with_key(HEADER_KEY)
+    })
+    .scroll_behavior(SliverHeaderScrollBehavior::Floating);
+    let rows = SliverFixedExtentList::builder(50., Some(30), |index| {
+        Some(
+            Widget::from(Text::new(format!("Item {index}")))
+                .with_key(Key::Value(ITEM_KEY + index as u64)),
+        )
+    });
+    let mut tree = mount(
+        vec![Box::new(floating), Box::new(rows)],
+        &position,
+        ScrollPhysics::CLAMPING,
+    );
+    let at = Instant::now();
+    frame(&mut tree, at);
+
+    let viewport = Rect::from_origin_size(Offset::ZERO, VIEW);
+    let visible_height = |tree: &WidgetTree, key: Key| {
+        tree.element_with_key(&key)
+            .and_then(|element| tree.element_bounds(element))
+            .and_then(|bounds| viewport.intersection(bounds))
+            .map_or(0., |clip| clip.size.height)
+    };
+    let route = bounds(&tree, &Key::Value(ITEM_KEY + 5));
+    let point = route.origin + Offset::new(route.size.width / 2., route.size.height / 2.);
+    assert_eq!(visible_height(&tree, HEADER_KEY), 56.);
+    assert!(visible_height(&tree, Key::Value(ITEM_KEY + 1)) > 0.);
+    assert!(visible_height(&tree, Key::Value(ITEM_KEY + 5)) > 0.);
+
+    for (step, (delta, pixels, expected)) in [(300., 300., 0.), (-50., 250., 50.), (-250., 0., 56.)]
+        .into_iter()
+        .enumerate()
+    {
+        let now = at + Duration::from_millis(16 * (step as u64 + 1));
+        let mut event = RawPointerEvent::new(
+            1,
+            1,
+            PointerDeviceKind::Mouse,
+            0,
+            point,
+            PointerPhase::Move,
+            now,
+        );
+        event.scroll_delta = Offset::new(0., delta);
+        assert!(tree.scroll_signal_at(event, false));
+        frame(&mut tree, now);
+        assert_eq!(position.offset(), pixels);
+        assert_eq!(position.user_scroll_direction_sign(), 0);
+        assert_eq!(visible_height(&tree, HEADER_KEY), expected);
+        assert_eq!(
+            visible_height(&tree, Key::Value(ITEM_KEY + 1)) > 0.,
+            step == 2
+        );
+        assert!(visible_height(&tree, Key::Value(ITEM_KEY + 5)) > 0.);
+    }
+}

@@ -243,6 +243,9 @@ pub(crate) struct ScrollState {
     /// and its
     /// ballistic continuation. Zero means idle.
     pub(crate) activity_user_direction: i8,
+    /// Direction of the wheel commit at this position revision. Its activity
+    /// can end synchronously before a retained viewport observes the change.
+    pub(crate) wheel_layout_direction: Option<(u64, i8)>,
     /// Latest activity generation. Bumped on every bracket start and
     /// every takeover; tokens compare against it to prove currency.
     pub(crate) activity_generation: u64,

@@ -2807,7 +2807,7 @@ impl RenderSliver for ResizingHeaderRenderSliver {
                     } else {
                         -1
                     };
-                    controller.user_scroll_direction_sign() == leading
+                    controller.layout_user_scroll_direction_sign() == leading
                 });
         let effective_offset = match self.scroll_behavior {
             SliverHeaderScrollBehavior::Floating => {

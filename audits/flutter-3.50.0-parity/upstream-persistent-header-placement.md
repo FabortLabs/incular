@@ -21,3 +21,20 @@ with the overscroll, leaving the gap above the header. The scrolling
 persistent header now applies Flutter's negative overlap in paint
 space, without changing its layout extent or the separately configured
 Incular resizing-header policy.
+
+## Floating headers under driven and wheel input
+
+- :140: a linear drive toward 10,000 px stops at the true 1,600 px
+  maximum; the limits are unchanged from the initial 0…1,600 px range.
+- :759: real wheel deltas +300, -50 and -250 move the position to 300,
+  250 and zero. The 56 px header paints exactly 0, 50 and 56 px.
+  Row 5 remains visible and row 1 returns only on the last sample.
+  `persistent_header_wheel_motion_test.dart` asserts the exact reference
+  pixels and shows the ordinary scroll direction is already idle.
+
+Previously Incular lost the discrete user direction before the sliver
+could see it at layout time, so a 50 px backward wheel movement left
+the header fully hidden. The controller now retains the direction only
+for the revision committed by the wheel sample. The persistent header
+uses that direction during layout; activity state and scroll
+notifications retain their existing behavior.

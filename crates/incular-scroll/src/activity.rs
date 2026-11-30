@@ -406,6 +406,22 @@ impl ScrollController {
         }
     }
 
+    /// Direction available to the next layout, including a wheel sample
+    /// whose notification activity has already ended.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn layout_user_scroll_direction_sign(&self) -> i8 {
+        let active = self.user_scroll_direction_sign();
+        if active != 0 {
+            return active;
+        }
+        let state = self.state.borrow();
+        state
+            .wheel_layout_direction
+            .filter(|(revision, _)| *revision == state.revision)
+            .map_or(0, |(_, direction)| direction)
+    }
+
     /// Publishes a changed drag direction before its offset/overscroll.
     /// Returns false if a notification listener replaced the current owner.
     pub(crate) fn update_activity_user_direction(&self, delta: f32) -> bool {
@@ -487,6 +503,7 @@ impl ScrollController {
             state.pending_restored_offset = None;
             state.revision += 1;
             state.activity_user_direction = if delta > 0. { 1 } else { -1 };
+            state.wheel_layout_direction = Some((state.revision, state.activity_user_direction));
             (state.restoration.clone(), state.revision)
         };
         self.notify_position_changed();
