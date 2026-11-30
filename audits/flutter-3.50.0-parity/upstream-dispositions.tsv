@@ -7135,3 +7135,5 @@ packages/flutter/test/widgets/dismissible_test.dart	297	Horizontal fling does no
 packages/flutter/test/widgets/dismissible_test.dart	332	Vertical drag triggers dismiss scrollDirection=horizontal	paired-match	upstream-dismissible-list-axis.md
 packages/flutter/test/widgets/dismissible_test.dart	566	fling-left has no effect on dismissible with a high dismiss threshold	paired-match	upstream-dismissible-list-axis.md
 packages/flutter/test/widgets/dismissible_test.dart	642	Dismissible starts from the full size when collapsing	paired-match	upstream-dismissible-collapse.md
+packages/flutter/test/widgets/dismissible_test.dart	656	Checking fling item before movementDuration completes	paired-match	upstream-dismissible-list-axis.md#foreground-lifetime-while-the-fling-animates
+packages/flutter/test/widgets/dismissible_test.dart	677	Checking fling item after movementDuration	paired-match	upstream-dismissible-list-axis.md#foreground-lifetime-while-the-fling-animates

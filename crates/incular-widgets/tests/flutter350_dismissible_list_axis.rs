@@ -30,6 +30,10 @@ fn key(item: u32) -> Key {
     Key::from(u64::from(item))
 }
 
+fn label(item: u32) -> Key {
+    Key::from(1_000_u64 + u64::from(item))
+}
+
 struct Scene {
     axis: Axis,
     direction: DismissDirection,
@@ -50,7 +54,7 @@ impl Scene {
                     SizedBox::new()
                         .width(100.)
                         .height(100.)
-                        .child(Text::new(item.to_string())),
+                        .child(Widget::from(Text::new(item.to_string())).with_key(label(item))),
                     move |direction| {
                         let mut log = log.borrow_mut();
                         assert!(
@@ -136,6 +140,11 @@ impl Fixture {
     }
 
     fn fling(&mut self, item: u32, delta: Offset, ends_at_press: bool) {
+        self.fling_input(item, delta, ends_at_press);
+        self.settle();
+    }
+
+    fn fling_input(&mut self, item: u32, delta: Offset, ends_at_press: bool) {
         let start = self.center(item);
         self.event(PointerPhase::Down, start, 20);
         let launch = if ends_at_press {
@@ -154,23 +163,28 @@ impl Fixture {
             );
         }
         self.event(PointerPhase::Up, launch + delta, 0);
-        self.settle();
+    }
+
+    fn frame(&mut self, after_ms: u64) {
+        let before = self.scene.dismissals.borrow().len();
+        self.ms += after_ms;
+        self.tree
+            .update_compositor(self.time + Duration::from_millis(self.ms))
+            .unwrap();
+        if self.scene.dismissals.borrow().len() != before {
+            self.tree.update(self.root, self.scene.view()).unwrap();
+        }
+        self.tree.layout(Constraints::tight(VIEWPORT)).unwrap();
     }
 
     fn settle(&mut self) {
-        let mut count = self.scene.dismissals.borrow().len();
         for _ in 0..90 {
-            self.ms += 16;
-            self.tree
-                .update_compositor(self.time + Duration::from_millis(self.ms))
-                .unwrap();
-            let next = self.scene.dismissals.borrow().len();
-            if next != count {
-                self.tree.update(self.root, self.scene.view()).unwrap();
-                count = next;
-            }
-            self.tree.layout(Constraints::tight(VIEWPORT)).unwrap();
+            self.frame(16);
         }
+    }
+
+    fn content_mounted(&self, item: u32) -> bool {
+        self.tree.element_with_key(&label(item)).is_some()
     }
 
     fn expect(&self, expected: &[(u32, DismissDirection)]) {
@@ -254,4 +268,32 @@ fn a_threshold_of_one_keeps_the_row_in_that_direction_even_when_flinging() {
     fixture.retained(0);
     fixture.fling(0, Offset::new(-300., 0.), false);
     fixture.expect(&[(0, DismissDirection::EndToStart)]);
+}
+
+#[test]
+fn a_flung_rows_foreground_is_still_mounted_at_100_milliseconds() {
+    let mut fixture = Fixture::new(Axis::Vertical, DismissDirection::Horizontal, None);
+    for (item, delta) in [(0, -300.), (1, 300.)] {
+        fixture.fling_input(item, Offset::new(delta, 0.), false);
+        fixture.frame(0);
+        fixture.frame(100);
+        assert!(
+            fixture.content_mounted(item),
+            "row {item} has not finished sliding"
+        );
+    }
+}
+
+#[test]
+fn a_flung_rows_foreground_has_departed_at_300_milliseconds() {
+    let mut fixture = Fixture::new(Axis::Vertical, DismissDirection::Horizontal, None);
+    for (item, delta) in [(1, -300.), (0, 300.)] {
+        fixture.fling_input(item, Offset::new(delta, 0.), false);
+        fixture.frame(0);
+        fixture.frame(300);
+        assert!(
+            !fixture.content_mounted(item),
+            "row {item} has entered the collapse"
+        );
+    }
 }

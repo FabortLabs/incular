@@ -20,3 +20,12 @@ compositor frames and removes dismissed rows in the owner's next update.
 
 All five native counterparts passed, checking ordered callbacks,
 actual removal from the retained row tree, and no scroll offset drift.
+
+## Foreground lifetime while the fling animates
+
+The two exact pinned registrations at 656 and 677 passed. Both use
+1,000 px/s left and right flings and pump an initial frame to start
+the slide. At a further 100 ms, the foreground is still mounted; at
+300 ms it has left as the collapse begins. The native paired tests
+use the same event speed, frame intervals, order of items, and actual
+retained foreground labels. All seven focused native cases passed.
