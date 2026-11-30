@@ -6551,3 +6551,8 @@ packages/flutter/test/widgets/navigator_test.dart	2960	OverlayEntry of topmost r
 packages/flutter/test/widgets/navigator_test.dart	4880	pages remove and add trigger observer in the right order	paired-match	upstream-navigator-declarative-observers.md
 packages/flutter/test/widgets/navigator_test.dart	4975	Can reuse NavigatorObserver in rebuilt tree	paired-match	upstream-navigator-declarative-observers.md#mounted-observer-ownership
 packages/flutter/test/widgets/navigator_test.dart	902	initial route trigger observer in the right order	paired-match	upstream-navigator-declarative-observers.md#mounted-named-navigation
+packages/flutter/test/widgets/navigator_test.dart	1094	replaceNamed replaces	paired-match	upstream-navigator-replacement-secondary.md
+packages/flutter/test/widgets/navigator_test.dart	1126	pushReplacement sets secondaryAnimation after transition, with history change during transition	paired-match	upstream-navigator-replacement-secondary.md
+packages/flutter/test/widgets/navigator_test.dart	1191	new route removed from navigator history during pushReplacement transition	paired-match	upstream-navigator-replacement-secondary.md
+packages/flutter/test/widgets/navigator_test.dart	1244	pushReplacement triggers secondaryAnimation	paired-match	upstream-navigator-replacement-secondary.md
+packages/flutter/test/widgets/navigator_test.dart	2194	replacing route can be observed	paired-match	upstream-navigator-replacement-secondary.md
