@@ -49,6 +49,10 @@ impl<T> RouteResult<T> {
         Self::default()
     }
 
+    pub(crate) fn has_no_consumer(&self) -> bool {
+        Rc::strong_count(&self.state) == 1
+    }
+
     /// Completes the result once, even after a caller takes the value.
     pub fn complete(&self, value: T) -> Result<(), T> {
         let waiters = {

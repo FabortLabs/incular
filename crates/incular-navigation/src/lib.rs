@@ -16,6 +16,7 @@ mod route_data;
 mod route_observer;
 mod route_result;
 mod route_restoration_id;
+mod restorable_route_future;
 mod route_secondary;
 mod transition_delegate;
 
@@ -49,6 +50,7 @@ pub use presentation::{
 pub use incular_widgets::InitialRouteWarning;
 pub use registry::{InitialRouteError, InitialRouteErrorKind, InitialRouteReport, RouteRegistry};
 pub use restoration_binding::NavigatorRestoration;
+pub use restorable_route_future::{RestorableRouteFuture, RestorableRouteFutureError};
 pub use route_data::{
     NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigationRestoreReport, NavigatorSnapshot, PageKey,
     PageKeyError, RestorableNavigationError, RestorableRoute, RestorableRouteBuildError,

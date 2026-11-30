@@ -267,6 +267,7 @@ struct RouteLifetimeState {
 }
 
 trait RouteCompletion {
+    fn as_any(&self) -> &dyn Any;
     fn result_type(&self) -> RouteResultType;
     fn finish(self: Box<Self>, value: Option<Box<dyn Any>>);
 }
@@ -279,6 +280,10 @@ struct TypedRouteCompletion<T> {
 }
 
 impl<T: 'static> RouteCompletion for TypedRouteCompletion<T> {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
     fn result_type(&self) -> RouteResultType {
         RouteResultType::of::<T>()
     }
@@ -363,6 +368,23 @@ impl RouteLifetime {
             default,
         }));
         (lifetime, result)
+    }
+
+    pub(crate) fn claim_result<T: 'static>(&self) -> Option<RouteResult<Option<T>>> {
+        let mut state = self.state.borrow_mut();
+        if state.ended {
+            return None;
+        }
+        if let Some(completion) = &state.result {
+            let completion = completion.as_any().downcast_ref::<TypedRouteCompletion<T>>()?;
+            return completion.result.has_no_consumer().then(|| completion.result.clone());
+        }
+        let result = RouteResult::new();
+        state.result = Some(Box::new(TypedRouteCompletion {
+            result: result.clone(),
+            default: None,
+        }));
+        Some(result)
     }
 
     fn accepts_result(&self, value_type: TypeId) -> bool {
@@ -1767,6 +1789,17 @@ impl Navigator {
         for source in notifications {
             deliver_isolated(pending, || source.notify());
         }
+    }
+
+    pub(crate) fn route_for_restoration_id(&self, scope_key: &RouteScopeKey) -> Option<RouteId> {
+        self.state.borrow().active_restoration_ids.iter().find_map(|(id, scope)| {
+            (scope.get().as_ref() == Some(scope_key)).then_some(*id)
+        })
+    }
+
+    pub(crate) fn route_for_id(&self, id: RouteId) -> Option<Route> {
+        let state = self.state.borrow();
+        route_index(&state, id).map(|index| state.routes[index].route.clone())
     }
 
     /// Returns the versioned persistence payload for the longest fully

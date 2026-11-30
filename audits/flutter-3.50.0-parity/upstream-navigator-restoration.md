@@ -94,3 +94,16 @@ The unchanged Flutter registrations passed in the transition reference run.
 Additional native checks cover generation of a fresh scope ID after popping
 and restarting, and show that removing a non-restorable gap re-enables the
 currently mounted route's ID without replacing its element.
+
+## Restorable route result
+
+| Original line and registration | Native test | Comparison |
+| --- | --- | --- |
+| 683 `RestorableRouteFuture` | `a_mounted_restorable_route_future_reconnects_and_delivers_a_typed_pop` | The mounted owner starts idle, presents Foo, and reconnects to Foo when the original window and tree are recreated. Popping with integer 10 updates the actual mounted owner's label and clears the future's route/present/enabled state. |
+| 723 `RestorableRouteFuture in unrestorable context` | `a_route_future_without_a_restorable_target_is_present_but_not_enabled` | The same mount and presentation are usable in the session, but the ordinary predecessor disables persistence. The pending route has no saved handle and relaunch begins at Home. |
+
+The original Flutter cases passed in the focused Linux reference run. A
+native-only control verifies that a conflicting consumer cannot erase the
+active link, and that a replacement owner can reattach to the live typed
+result without consuming it early. Window shutdown is not treated as a user
+pop and does not complete the retired owner or erase its saved link.

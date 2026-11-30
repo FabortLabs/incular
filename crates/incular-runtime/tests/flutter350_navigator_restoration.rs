@@ -6,8 +6,8 @@ use incular_core::{
 };
 use incular_navigation::{
     ModalRoute, Navigator, NavigatorRestoration, PageRouteBuilder, RestorableRoute,
-    RestorableRouteBuildError, RestorableRouteId, Route, RouteRegistry, RouteScopeKey,
-    RouteSettings,
+    RestorableRouteBuildError, RestorableRouteFuture, RestorableRouteFutureError,
+    RestorableRouteId, Route, RouteRegistry, RouteScopeKey, RouteSettings,
 };
 use incular_platform::WindowOptions;
 use incular_runtime::{
@@ -91,10 +91,11 @@ struct App {
     backing: Application,
     _binding: NavigatorRestoration,
     scope: RestorationScope,
-    registry: RouteRegistry,
+    registry: Rc<RouteRegistry>,
     nav: Navigator,
     rt: Runtime,
     outlet: Rc<RefCell<RouteOutlet>>,
+    route_future: Rc<RefCell<Option<RestorableRouteFuture<i64>>>>,
     clock: Instant,
 }
 
@@ -119,7 +120,7 @@ impl App {
         )
         .unwrap();
         let scope = captured.borrow_mut().take().unwrap();
-        let registry = RouteRegistry::default();
+        let registry = Rc::new(RouteRegistry::default());
         for name in [
             "home", "Foo", "Bar", "Anchor", "route1", "route2", "route3", "route4", "route5",
         ] {
@@ -146,6 +147,57 @@ impl App {
                 counter_route(name, &factory_scope, &Value::Null, false, false)
             })
             .unwrap();
+        let route_future = Rc::new(RefCell::new(None));
+        registry
+            .register_restorable_route("future-owner", {
+                let handle = route_future.clone();
+                let scope = scope.clone();
+                let child_registry = Rc::downgrade(&registry);
+                move |_| {
+                    let child_registry = child_registry.clone();
+                    let handle = handle.clone();
+                    let scope = scope.clone();
+                    let displayed = incular_runtime::Signal::new(None::<i64>);
+                    let owner = Builder::new(move |cx| {
+                        if handle.borrow().is_none() {
+                            let modal = ModalRoute::of(cx).expect("mounted future owner");
+                            let future = RestorableRouteFuture::new(
+                                modal.navigator(),
+                                Some(scope.child(key("future-owner"))),
+                                key("result-route"),
+                                {
+                                    let child_registry = child_registry.clone();
+                                    move |nav, argument| {
+                                        let registry =
+                                            child_registry.upgrade().expect("registry is live");
+                                        registry.navigate_restorable(
+                                            nav,
+                                            recipe(argument.as_str().unwrap(), Value::Null),
+                                        )
+                                    }
+                                },
+                                {
+                                    let displayed = displayed.clone();
+                                    move |value| {
+                                        displayed.set(value);
+                                    }
+                                },
+                            );
+                            *handle.borrow_mut() = Some(future);
+                        }
+                        let text = displayed
+                            .get()
+                            .map_or_else(|| "null".into(), |value| value.to_string());
+                        Text::new(format!("Return value: {text}")).into()
+                    });
+                    Ok(
+                        Route::new("future-owner", Widget::from(owner).with_key("future-owner"))
+                            .settings(RouteSettings::default()),
+                    )
+                }
+            })
+            .unwrap();
+
         let nav = Navigator::new();
         let (binding, report) =
             NavigatorRestoration::bind(&nav, &registry, scope.child(key("navigator")));
@@ -161,7 +213,9 @@ impl App {
             Directionality::new(TextDirection::Ltr, Stack::new(Vec::<Widget>::new())).into(),
         )
         .unwrap();
-        let outlet = Rc::new(RefCell::new(RouteOutlet::new(&nav, &rt.spawner().scope())));
+        let mut route_outlet = RouteOutlet::new(&nav, &rt.spawner().scope());
+        route_outlet.set_modal_route_scopes(true);
+        let outlet = Rc::new(RefCell::new(route_outlet));
         rt.register_builder(rt.tree().root().unwrap(), {
             let outlet = outlet.clone();
             move || Directionality::new(TextDirection::Ltr, outlet.borrow().widget()).into()
@@ -178,6 +232,7 @@ impl App {
             nav,
             rt,
             outlet,
+            route_future,
             clock,
         };
         app.frame();
@@ -894,4 +949,148 @@ fn removing_an_ordinary_route_makes_the_routes_above_it_restorable() {
         assert!(!app.counter_is_visible(mounted, None, 0));
     }
     app.expect_counter("route5", None, 0);
+}
+
+fn push_future_owner(app: &mut App) -> RestorableRouteFuture<i64> {
+    app.registry
+        .navigate_restorable(&app.nav, recipe("future-owner", Value::Null))
+        .unwrap();
+    app.frame();
+    assert!(return_value_visible(app, "null"));
+    let future = app.route_future.borrow().as_ref().unwrap().clone();
+    assert!(future.route().is_none());
+    assert!(!future.is_present());
+    assert!(!future.enabled());
+    future
+}
+
+fn return_value_visible(app: &App, value: &str) -> bool {
+    let label = format!("Return value: {value}");
+    app.rt
+        .tree()
+        .semantics()
+        .iter()
+        .any(|(_, node)| node.label.as_deref() == Some(&label))
+}
+
+#[test]
+fn a_mounted_restorable_route_future_reconnects_and_delivers_a_typed_pop() {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let mut app = App::start(store.clone());
+    app.expect_counter("home", None, 0);
+    let future = push_future_owner(&mut app);
+    future.present(json!("Foo")).unwrap();
+    assert!(matches!(
+        future.present(json!("Foo")),
+        Err(RestorableRouteFutureError::AlreadyPresent)
+    ));
+    app.frame();
+    app.expect_counter("Foo", None, 0);
+    assert_eq!(future.route().unwrap().settings.name(), "Foo");
+    assert!(future.is_present());
+    assert!(future.enabled());
+    app.save();
+    drop(future);
+
+    let mut app = App::start(store);
+    app.expect_counter("Foo", None, 0);
+    assert!(app.mounted("future-owner"));
+    let restored = app.route_future.borrow().as_ref().unwrap().clone();
+    assert_eq!(restored.route().unwrap().settings.name(), "Foo");
+    assert!(restored.is_present());
+    assert!(restored.enabled());
+    assert_eq!(
+        app.nav.pop_with_result(10_i64).unwrap().settings.name(),
+        "Foo"
+    );
+    app.frame();
+    assert!(return_value_visible(&app, "10"));
+    assert!(restored.route().is_none());
+    assert!(!restored.is_present());
+    assert!(!restored.enabled());
+}
+
+#[test]
+fn a_route_future_without_a_restorable_target_is_present_but_not_enabled() {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let mut app = App::start(store.clone());
+    app.expect_counter("home", None, 0);
+    let transient = counter_route("unrestorable", &app.scope, &Value::Null, true, false).unwrap();
+    app.nav.push(transient);
+    app.frame();
+    app.expect_counter("unrestorable", None, 0);
+    let future = push_future_owner(&mut app);
+    future.present(json!("Foo")).unwrap();
+    app.frame();
+    app.expect_counter("Foo", None, 0);
+    assert_eq!(future.route().unwrap().settings.name(), "Foo");
+    assert!(future.is_present());
+    assert!(!future.enabled());
+    let saved = app
+        .scope
+        .child(key("future-owner"))
+        .get_json(&key("result-route"));
+    assert!(saved.is_none());
+    app.save();
+
+    let app = App::start(store);
+    app.expect_counter("home", None, 0);
+    for name in ["future-owner", "unrestorable", "Foo"] {
+        assert!(!app.mounted(name));
+    }
+    assert!(app.route_future.borrow().is_none());
+}
+
+#[test]
+fn replacing_a_route_result_owner_can_reattach_without_consuming_the_value() {
+    let mut app = App::start(Arc::new(InMemoryRestorationStore::new()));
+    let owner_scope = app.scope.child(key("remount-owner"));
+    let link = key("pending");
+    let results = Rc::new(RefCell::new(Vec::new()));
+    let first = RestorableRouteFuture::<i64>::new(
+        &app.nav,
+        Some(owner_scope.clone()),
+        link.clone(),
+        {
+            let registry = app.registry.clone();
+            move |nav, _| registry.navigate_restorable(nav, recipe("Foo", Value::Null))
+        },
+        |_| panic!("disposed owner must not receive the route result"),
+    );
+    first.present(Value::Null).unwrap();
+    app.frame();
+    app.expect_counter("Foo", None, 0);
+
+    let duplicate = RestorableRouteFuture::<i64>::new(
+        &app.nav,
+        Some(owner_scope.clone()),
+        link.clone(),
+        |_, _| unreachable!(),
+        |_| unreachable!(),
+    );
+    assert!(!duplicate.is_present());
+    assert!(owner_scope.get_json(&link).is_some());
+    drop(duplicate);
+    drop(first);
+
+    let replacement = RestorableRouteFuture::<i64>::new(
+        &app.nav,
+        Some(owner_scope.clone()),
+        link.clone(),
+        |_, _| unreachable!(),
+        {
+            let results = results.clone();
+            move |result| results.borrow_mut().push(result)
+        },
+    );
+    assert!(replacement.is_present());
+    assert!(replacement.enabled());
+    assert_eq!(
+        app.nav.pop_with_result(27_i64).unwrap().settings.name(),
+        "Foo"
+    );
+    app.frame();
+    app.expect_counter("home", None, 0);
+    assert_eq!(*results.borrow(), [Some(27)]);
+    assert!(owner_scope.get_json(&link).is_none());
 }
