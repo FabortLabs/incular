@@ -122,3 +122,29 @@ bash audits/flutter-3.50.0-parity/run-service-extension-reference-linux.sh \
 cargo test --locked --offline -j1 -p incular-runtime --features devtools,hot-reload \
   --test flutter350_debug_profile_phases -- --test-threads=1
 ```
+
+## Visual defaults, platform overrides and exit availability
+
+All five pinned callbacks passed using the focused service-extension
+runner. Incular's visual-control, typed-undo and application-exit
+targets passed two, eleven and four native tests, respectively.
+
+| Original line | Native result and remaining gap |
+| --- | --- |
+| 241, debugAllowBanner | A bare mounted application paints only its content. Explicitly mounting the checked-mode banner paints one diagnostic-colored ribbon alongside the same content in a debug build. Incular has no shared opt-out switch or process-wide banner default like Flutter's WidgetsApp. Partial. |
+| 796, profilePlatformChannels | The Flutter switch passed the reference. Incular has typed platform messaging but no matching channel profiling option; frame capture is not evidence of channel trace coverage. Reference only. |
+| 884, exit | The native services channel handles the exit request and cancellation response without running a real process exit in the test harness. This is not Flutter's native-only Dart VM exit callback registration. Partial. |
+| 892, platformOverride | Focused editor tests drive the expected per-platform keyboard undo on Android, Fuchsia, iOS, Linux, macOS and Windows using real mounted editors and platform configurations. This exercises the per-runtime editor override, not a process-wide override with Flutter's exact reassembly and state-change events. Partial. |
+| 1423, brightnessOverride | A mounted brightness consumer renders light by default, renders dark on a typed window environment change, stays idle when the same value is reported again, then renders light again. The Flutter VM response `Brightness.light` is not part of the native typed API. Partial. |
+
+None of these results adds paired credit.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-service-extension-reference-linux.sh \
+  'Service extensions - debugAllowBanner' 'Service extensions - profilePlatformChannels' \
+  'Service extensions - exit' 'Service extensions - platformOverride' \
+  'Service extensions - brightnessOverride'
+cargo test --locked --offline -j1 -p incular-runtime --features devtools,hot-reload \
+  --test flutter350_debug_visual_controls --test flutter350_typed_undo_history -- --test-threads=1
+cargo test --locked --offline -j1 -p incular-platform --test flutter350_app_exit -- --test-threads=1
+```
