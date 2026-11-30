@@ -276,21 +276,22 @@ fn an_open_tooltip_repositions_when_the_keyboard_reduces_its_usable_overlay() {
             view_insets: EdgeInsets { bottom, ..EdgeInsets::ZERO },
             ..Default::default()
         };
-        WidgetsApp::new(MediaQuery::new(data, Stack::new([anchor.clone()]))).into()
+        Widget::from(MediaQuery::new(data, Stack::new([anchor.clone()])))
     };
-    let mut runtime = Runtime::new(scene(0.)).unwrap();
-    let root = runtime.tree().root().unwrap();
+    let app = WidgetsApp::new(scene(0.));
+    let mounted_app = app.controller();
+    let mut runtime = Runtime::new(app.into()).unwrap();
     let start = Instant::now();
     frame(&mut runtime, start);
     assert!(controller.show_at(start + Duration::from_millis(10)));
     frame(&mut runtime, start + Duration::from_millis(200));
     assert_eq!(tooltip_bounds(&runtime).origin, Offset::new(350., 380.));
 
-    runtime.schedule_update(root, scene(200.)).unwrap();
+    mounted_app.set_home_widget(scene(200.));
     frame(&mut runtime, start + Duration::from_millis(300));
     assert_eq!(tooltip_bounds(&runtime).origin, Offset::new(350., 340.));
 
-    runtime.schedule_update(root, scene(0.)).unwrap();
+    mounted_app.set_home_widget(scene(0.));
     frame(&mut runtime, start + Duration::from_millis(400));
     assert_eq!(tooltip_bounds(&runtime).origin, Offset::new(350., 380.));
 }
@@ -304,17 +305,18 @@ fn a_singular_anchor_has_no_overlay_content_until_it_can_be_projected_again() {
     let scene = |scale| {
         let tooltip = RawTooltip::with_builder(SizedBox::square(50.), tooltip_builder(40.))
             .controller(controller.clone());
-        WidgetsApp::new(Center::new(Transform::new(Affine::scale(scale), tooltip))).into()
+        Widget::from(Center::new(Transform::new(Affine::scale(scale), tooltip)))
     };
-    let mut runtime = Runtime::new(scene(0.)).unwrap();
+    let app = WidgetsApp::new(scene(0.));
+    let mounted_app = app.controller();
+    let mut runtime = Runtime::new(app.into()).unwrap();
     let start = Instant::now();
     frame(&mut runtime, start);
     assert!(controller.show_at(start + Duration::from_millis(10)));
     frame(&mut runtime, start + Duration::from_millis(200));
     assert!(runtime.tree().element_with_key(&"measured tooltip".into()).is_none());
 
-    let root = runtime.tree().root().unwrap();
-    runtime.schedule_update(root, scene(1.)).unwrap();
+    mounted_app.set_home_widget(scene(1.));
     frame(&mut runtime, start + Duration::from_millis(300));
     assert!(runtime.tree().element_with_key(&"measured tooltip".into()).is_some());
 }

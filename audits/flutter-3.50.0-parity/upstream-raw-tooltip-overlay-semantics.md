@@ -40,3 +40,21 @@ show, the tooltip message still arrives without a gesture event.
 All 29 focused native tooltip and platform accessibility codec tests
 passed. Platform hosting is opt-in; the test verifies transport, not
 physical screen-reader speech.
+
+## Position probes in a retained host
+
+Both additional pinned probes in
+`reference-probes/test/raw_tooltip_live_position_test.dart` passed.
+Moving the actual view inset from 0 to 200 and back moves the bubble
+from (350, 380) to (350, 340) and back. A still-open bubble is also
+omitted for a noninvertible anchor transform and appears again when
+the transform becomes invertible.
+
+The two initially failing native fixtures constructed a fresh
+WidgetsAppController on each scene update, which replaced the
+navigation owner and unmounted the tooltip. They now update the
+configuration of the same mounted app and home route, allowing them
+to check relayout and recovery rather than app replacement. The
+separate native host-metrics fixture already supplies the exact
+window-inset change. All nine position tests passed. These are added
+probes, not extra pinned registration credit.
