@@ -15,7 +15,9 @@ mod route_observer;
 mod route_result;
 mod transition_delegate;
 
-pub use general_dialog::{GeneralDialog, GeneralDialogError, RouteBarrierBuilder, RouteBarrierDetails};
+pub use general_dialog::{
+    GeneralDialog, GeneralDialogError, RawDialogRoute, RouteBarrierBuilder, RouteBarrierDetails,
+};
 pub use hero_controller::HeroController;
 pub use local_history::LocalHistoryEntry;
 pub use navigator::{

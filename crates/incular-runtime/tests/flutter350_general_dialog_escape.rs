@@ -841,3 +841,102 @@ fn the_public_general_dialog_creates_an_accessibility_scope_for_its_content() {
         })
     );
 }
+
+/// routes_test.dart:2646
+#[test]
+fn a_raw_dialog_rebuilds_after_restart_and_can_be_dismissed_and_restored_again() {
+    use incular_navigation::{
+        NavigatorSnapshot, Page, RawDialogRoute, RestorableRoute, RestorableRouteBuildError,
+        RouteRegistry,
+    };
+    use incular_widgets::{Center, Text};
+    use serde_json::json;
+
+    let registry = RouteRegistry::new();
+    let root = registry
+        .register_restorable("restore-home", |_| {
+            Ok(Page::new("/home", SizedBox::expand()))
+        })
+        .unwrap();
+    let built = Rc::new(Cell::new(0));
+    let alert = registry
+        .register_restorable_route("restore-alert", {
+            let built = built.clone();
+            move |arguments| {
+                let title = arguments.as_str().ok_or_else(|| {
+                    RestorableRouteBuildError::invalid_arguments("expected dialog title")
+                })?;
+                built.set(built.get() + 1);
+                let title = Widget::from(Text::new(title.to_owned())).with_key("restorable alert");
+                Ok(RawDialogRoute::new(Center::new(title)).build())
+            }
+        })
+        .unwrap();
+    let origin = RestorableRoute::new(root, json!(null));
+    let alert = RestorableRoute::new(alert, json!("Alert!"));
+    let mut initial = Fixture::new(false);
+    registry
+        .replace_restorable(&initial.navigator, initial.home, origin.clone())
+        .unwrap()
+        .unwrap();
+    initial.draw(2);
+    let show = |fixture: &Fixture| {
+        fixture
+            .runtime
+            .tree()
+            .element_with_key(&"restorable alert".into())
+            .is_some()
+    };
+    assert!(!show(&initial));
+
+    registry
+        .navigate_restorable(&initial.navigator, alert.clone())
+        .unwrap();
+    initial.draw(3);
+    initial.draw(204);
+    assert!(show(&initial));
+    assert_eq!(built.get(), 1);
+    let raw_barrier = initial
+        .navigator
+        .current()
+        .unwrap()
+        .presentation
+        .barrier()
+        .unwrap()
+        .clone();
+    assert!(raw_barrier.dismissible);
+    assert_eq!(raw_barrier.label, None);
+    assert_eq!(raw_barrier.color.to_argb32(), 0x80000000);
+
+    let snapshot = serde_json::to_vec(&initial.navigator.restoration_snapshot()).unwrap();
+    drop(initial);
+    let snapshot: NavigatorSnapshot = serde_json::from_slice(&snapshot).unwrap();
+    let mut restarted = Fixture::new(false);
+    let restore = |fixture: &Fixture| {
+        let report = registry.restore_navigator(&fixture.navigator, &snapshot);
+        assert_eq!(report.restored_routes, 2);
+        assert_eq!(report.invalid_routes, 0);
+    };
+    restore(&restarted);
+    restarted.draw(2);
+    restarted.draw(203);
+    assert!(show(&restarted));
+    assert_eq!(built.get(), 2);
+    assert_eq!(
+        restarted.navigator.current_restorable_route(),
+        Some(alert.clone())
+    );
+
+    restarted.tap_barrier(204);
+    restarted.draw(206);
+    restarted.draw(407);
+    assert!(!show(&restarted));
+    assert_eq!(restarted.navigator.current_restorable_route(), Some(origin));
+
+    restore(&restarted);
+    restarted.draw(408);
+    restarted.draw(609);
+    assert!(show(&restarted));
+    assert_eq!(built.get(), 3);
+    assert_eq!(restarted.navigator.current_restorable_route(), Some(alert));
+}

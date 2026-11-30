@@ -1733,14 +1733,7 @@ fn keyed_reorder_retires_only_the_replaced_child_outside_borrows() {
     navigator
         .set_pages([
             Page::new("placeholder", page()).key(PageKey::new("other").unwrap()),
-            Page {
-                name: "probed".to_owned(),
-                child: probed_child(&navigator, &log),
-                key: Some(key.clone()),
-                presentation: RoutePresentation::page(),
-                transition: RouteTransition::None,
-                request_focus: None,
-            },
+            Page::new("probed", probed_child(&navigator, &log)).key(key.clone()),
         ])
         .unwrap();
     assert!(log.borrow().is_empty());
@@ -1752,14 +1745,7 @@ fn keyed_reorder_retires_only_the_replaced_child_outside_borrows() {
     // so the drop lands after dispatch rather than during reconcile.)
     navigator
         .set_pages([
-            Page {
-                name: "probed".to_owned(),
-                child: page(),
-                key: Some(key),
-                presentation: RoutePresentation::page(),
-                transition: RouteTransition::None,
-                request_focus: None,
-            },
+            Page::new("probed", page()).key(key),
             Page::new("placeholder", page()).key(PageKey::new("other").unwrap()),
         ])
         .unwrap();
@@ -1997,14 +1983,7 @@ fn non_top_child_replacement_retires_outside_borrows() {
     let ids: Vec<RouteId> = navigator.routes().iter().map(|route| route.id).collect();
     navigator
         .set_pages([
-            Page {
-                name: "lower".to_owned(),
-                child: page(),
-                key: Some(low),
-                presentation: RoutePresentation::page(),
-                transition: RouteTransition::None,
-                request_focus: None,
-            },
+            Page::new("lower", page()).key(low),
             Page::new("top", page()).key(top),
         ])
         .unwrap();

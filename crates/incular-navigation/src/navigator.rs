@@ -1048,28 +1048,32 @@ impl Navigator {
         id
     }
 
-    pub(crate) fn push_registered_restorable(&self, page: Page, route: RestorableRoute) -> RouteId {
-        let key = page.key.clone();
-        self.push_entry(page.into(), Some(route), key)
+    pub(crate) fn push_registered_restorable(
+        &self,
+        route: Route,
+        recipe: RestorableRoute,
+        key: Option<PageKey>,
+    ) -> RouteId {
+        self.push_entry(route, Some(recipe), key)
     }
 
     pub(crate) fn replace_registered_restorable(
         &self,
         old: RouteId,
-        page: Page,
-        route: RestorableRoute,
+        route: Route,
+        recipe: RestorableRoute,
+        key: Option<PageKey>,
     ) -> Option<RouteId> {
-        let key = page.key.clone();
         self.replace_at(
-            page.into(),
+            route,
             |state| route_index(state, old),
             true,
-            (key, Some(route)),
+            (key, Some(recipe)),
         )
         .map(|(_, id)| id)
     }
 
-    pub(crate) fn replace_with_restored_routes(&self, routes: Vec<(Page, RestorableRoute)>) {
+    pub(crate) fn replace_with_restored_routes(&self, routes: Vec<(Route, RestorableRoute)>) {
         debug_assert!(!routes.is_empty());
         // Retired entries drop after the borrow ends: route children may
         // own application values whose destructors reenter the navigator.
@@ -1077,25 +1081,11 @@ impl Navigator {
             let mut state = self.state.borrow_mut();
             let previous = state.routes.last().map(|entry| entry.route.clone());
             let mut next = Vec::with_capacity(routes.len());
-            for (page, route) in routes {
-                let id = next_route_id(&mut state);
+            for (mut route, recipe) in routes {
+                route.id = next_route_id(&mut state);
                 next.push(RouteEntry {
-                    route: Route {
-                        id,
-                        settings: RouteSettings::new(page.name.clone()),
-                        name: page.name,
-                        child: page.child,
-                        transition: page.transition,
-                        presentation: page.presentation,
-                        request_focus: page.request_focus,
-                        directional_traversal_edge_behavior: page.directional_traversal_edge_behavior,
-                        heroes: RouteHeroes::new(),
-                        announcements: None,
-                        general_dialog: false,
-                        barrier_curve: None,
-                        barrier_builder: None,
-                    },
-                    restorable: Some(route),
+                    route,
+                    restorable: Some(recipe),
                     key: None,
                     page_based: false,
                     lifetime: RouteLifetime::new(),

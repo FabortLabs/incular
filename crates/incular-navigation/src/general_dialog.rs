@@ -6,7 +6,7 @@ use incular_widgets::{
 };
 
 use crate::{
-    ModalBarrier, Navigator, PageRouteBuilder, PageTransitionBuilder, PendingRoute,
+    ModalBarrier, Navigator, PageRouteBuilder, PageTransitionBuilder, PendingRoute, Route,
     RoutePresentation, RouteSettings,
 };
 
@@ -126,6 +126,10 @@ impl GeneralDialog {
             Navigator::maybe_of(context)
         }
         .ok_or(GeneralDialogError::MissingNavigator)?;
+        Ok(navigator.push_with_result(self.build_route()))
+    }
+
+    fn build_route(self) -> Route {
         let transition = self.transition;
         let screen = DisplayFeatureSubScreen::new(self.child);
         let screen = match self.anchor_point {
@@ -152,7 +156,68 @@ impl GeneralDialog {
         let mut route = builder.build();
         route.general_dialog = true;
         route.barrier_builder = self.barrier_builder;
-        Ok(navigator.push_with_result(route))
+        route
+    }
+}
+
+/// A low-level, context-independent dialog route builder. Unlike
+/// [`GeneralDialog::show`], it is dismissible by default and can be returned
+/// from a registered restoration factory.
+#[derive(Clone)]
+#[must_use]
+pub struct RawDialogRoute(GeneralDialog);
+
+impl RawDialogRoute {
+    pub fn new(child: impl Into<Widget>) -> Self {
+        Self(GeneralDialog::new(child).barrier_dismissible(true))
+    }
+
+    pub fn anchor_point(self, anchor: Offset) -> Self {
+        Self(self.0.anchor_point(anchor))
+    }
+
+    pub fn barrier_dismissible(self, value: bool) -> Self {
+        Self(self.0.barrier_dismissible(value))
+    }
+
+    pub fn barrier_label(self, label: impl Into<String>) -> Self {
+        Self(self.0.barrier_label(label))
+    }
+
+    pub fn barrier_color(self, color: Color) -> Self {
+        Self(self.0.barrier_color(color))
+    }
+
+    pub fn barrier_builder(
+        self,
+        builder: impl for<'a> Fn(&BuildContext<'a>, RouteBarrierDetails, Widget) -> Widget + 'static,
+    ) -> Self {
+        Self(self.0.barrier_builder(builder))
+    }
+
+    pub fn transition_duration(self, duration: Duration) -> Self {
+        Self(self.0.transition_duration(duration))
+    }
+
+    pub fn transition_builder(
+        self,
+        builder: impl Fn(&DoubleAnimation, &DoubleAnimation, Widget) -> Widget + 'static,
+    ) -> Self {
+        Self(self.0.transition_builder(builder))
+    }
+
+    pub fn request_focus(self, request: bool) -> Self {
+        Self(self.0.request_focus(request))
+    }
+
+    pub fn settings(self, settings: RouteSettings) -> Self {
+        Self(self.0.settings(settings))
+    }
+
+    /// Creates a fresh, independently animated route for a Navigator.
+    #[must_use]
+    pub fn build(self) -> Route {
+        self.0.build_route()
     }
 }
 

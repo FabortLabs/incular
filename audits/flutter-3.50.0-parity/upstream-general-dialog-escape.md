@@ -117,3 +117,23 @@ All 21 native dialog cases and six traversal/point-order controls
 passed. Twenty additional standalone modal-barrier checks passed
 with the same traversal implementation. The iOS target is emulated
 in the native semantic tree, not tested on a physical VoiceOver device.
+
+## Restoring a raw dialog after restart
+
+The unchanged Linux original `routes_test.dart:2646` passed. The
+registry formerly rebuilt only a Page, which could not preserve all
+of a low-level dialog's route-owned configuration. It now accepts a
+fresh Route factory under the same stable recipe IDs and validates
+the same serialized arguments. The public neutral `RawDialogRoute`
+is dismissible by default, unlike the general-dialog convenience
+helper, and uses the shared fade, focus and semantic scope.
+
+The native counterpart saves the open dialog's real navigator
+snapshot as JSON, drops the old runtime, and mounts a new runtime
+from the deserialized snapshot. The dialog is rebuilt from its
+registered title, visibly dismisses on a tap outside its content,
+and is rebuilt again when the original snapshot is restored. The
+factory ran three times and no widget instance was serialized.
+All 22 dialog cases and 126 selected registry, route-result and
+runtime restoration controls passed. This exercise tests restoration
+through the navigator snapshot, not a native OS killing the process.

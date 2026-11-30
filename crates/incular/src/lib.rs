@@ -164,7 +164,7 @@ pub mod prelude {
         ModalBarrier, NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigationEvent, NavigationRestoreReport,
         Navigator, NavigatorObserver, NavigatorSnapshot, Overlay, OverlayEntry,
         OverlayEntryLifecycleError, OverlayInsertError, OverlayInsertPosition, Page,
-        PageRouteBuilder, PendingRoute, PopDecision, PopResult, RestorableNavigationError,
+        PageRouteBuilder, PendingRoute, PopDecision, PopResult, RawDialogRoute, RestorableNavigationError,
         RestorableRoute, RestorableRouteBuildError, RestorableRouteId, RestorableRouteIdError,
         RestorableRouteRegistrationError, Route, RouteLifetime, RouteLifetimeSubscription,
         RouteBarrierBuilder, RouteBarrierDetails, RoutePresentation, RouteRegistry, RouteResult,

@@ -6196,3 +6196,4 @@ packages/flutter/test/widgets/routes_test.dart	1208	positioning with anchorPoint
 packages/flutter/test/widgets/routes_test.dart	1246	positioning with Directionality	paired-match	upstream-general-dialog-escape.md#placement-on-a-split-display
 packages/flutter/test/widgets/routes_test.dart	1283	positioning by default	paired-match	upstream-general-dialog-escape.md#placement-on-a-split-display
 packages/flutter/test/widgets/routes_test.dart	1849	modal route semantics order	paired-match	upstream-general-dialog-escape.md#screen-reader-order-and-route-semantics
+packages/flutter/test/widgets/routes_test.dart	2646	RawDialogRoute is state restorable	paired-match	upstream-general-dialog-escape.md#restoring-a-raw-dialog-after-restart

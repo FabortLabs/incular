@@ -6,7 +6,7 @@ use serde_json::Value;
 use super::route_data::normalize_location;
 use super::{
     NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigationRestoreReport, Navigator, NavigatorSnapshot, Page,
-    PendingRoute, RestorableNavigationError, RestorableRoute, RestorableRouteBuildError,
+    PageKey, PendingRoute, RestorableNavigationError, RestorableRoute, RestorableRouteBuildError,
     RestorableRouteId, RestorableRouteRegistrationError, Route, RouteId,
 };
 
@@ -14,7 +14,13 @@ use super::{
 /// navigation to URL, file-association, or platform APIs.
 type PageBuilder = Rc<dyn Fn() -> Page>;
 type RouteBuilders = Rc<RefCell<HashMap<String, PageBuilder>>>;
-type RestorableRouteBuilder = Rc<dyn Fn(&Value) -> Result<Page, RestorableRouteBuildError>>;
+type RestorableRouteBuilder =
+    Rc<dyn Fn(&Value) -> Result<RestorablePresentation, RestorableRouteBuildError>>;
+
+struct RestorablePresentation {
+    route: Route,
+    key: Option<PageKey>,
+}
 type RestorableRouteBuilders = Rc<RefCell<HashMap<RestorableRouteId, RestorableRouteDefinition>>>;
 
 #[derive(Clone)]
@@ -82,8 +88,8 @@ impl RouteRegistry {
     /// [`NavigatorSnapshot`].
     ///
     /// The closure remains live application code and is never serialized. It
-    /// is called only after a persisted route ID is resolved at startup, where
-    /// it must validate the JSON arguments before producing a normal [`Page`].
+    /// runs when a registered route is pushed or when a saved recipe is
+    /// resolved. It validates the JSON arguments before producing a [`Page`].
     /// A duplicate stable ID is rejected rather than silently replacing a
     /// restored route with a different page.
     pub fn register_restorable(
@@ -106,12 +112,56 @@ impl RouteRegistry {
         clear_scope_on_pop: bool,
         builder: impl Fn(&Value) -> Result<Page, RestorableRouteBuildError> + 'static,
     ) -> Result<RestorableRouteId, RestorableRouteRegistrationError> {
+        let builder: RestorableRouteBuilder = Rc::new(move |arguments| {
+            let page = incular_core::hot_reload::call_with(&mut &builder, arguments)?;
+            Ok(RestorablePresentation {
+                key: page.key.clone(),
+                route: page.into(),
+            })
+        });
+        self.register_restorable_definition(route_id, clear_scope_on_pop, builder)
+    }
+
+    /// Registers a fresh [`Route`] factory instead of a page factory.
+    ///
+    /// Use it for a restorable modal or any other route whose transition,
+    /// barrier, or focus configuration is owned by a Route builder. Only
+    /// the stable ID and serialized arguments are persisted, not the route
+    /// or its callbacks.
+    pub fn register_restorable_route(
+        &self,
+        route_id: impl AsRef<str>,
+        builder: impl Fn(&Value) -> Result<Route, RestorableRouteBuildError> + 'static,
+    ) -> Result<RestorableRouteId, RestorableRouteRegistrationError> {
+        self.register_restorable_route_with_scope_cleanup(route_id, false, builder)
+    }
+
+    /// Registers a route factory and the same optional scope cleanup policy
+    /// used by [`Self::register_restorable_with_scope_cleanup`].
+    pub fn register_restorable_route_with_scope_cleanup(
+        &self,
+        route_id: impl AsRef<str>,
+        clear_scope_on_pop: bool,
+        builder: impl Fn(&Value) -> Result<Route, RestorableRouteBuildError> + 'static,
+    ) -> Result<RestorableRouteId, RestorableRouteRegistrationError> {
+        let builder: RestorableRouteBuilder = Rc::new(move |arguments| {
+            Ok(RestorablePresentation {
+                route: incular_core::hot_reload::call_with(&mut &builder, arguments)?,
+                key: None,
+            })
+        });
+        self.register_restorable_definition(route_id, clear_scope_on_pop, builder)
+    }
+
+    fn register_restorable_definition(
+        &self,
+        route_id: impl AsRef<str>,
+        clear_scope_on_pop: bool,
+        builder: RestorableRouteBuilder,
+    ) -> Result<RestorableRouteId, RestorableRouteRegistrationError> {
         let route_id = RestorableRouteId::new(route_id)
             .map_err(RestorableRouteRegistrationError::InvalidRouteId)?;
         let mut builders = self.restorable_builders.borrow_mut();
-        let builder: RestorableRouteBuilder = Rc::new(move |arguments: &Value| {
-            incular_core::hot_reload::call_with(&mut &builder, arguments)
-        });
         match builders.entry(route_id.clone()) {
             Entry::Occupied(_) => Err(RestorableRouteRegistrationError::DuplicateRouteId(route_id)),
             Entry::Vacant(slot) => {
@@ -141,8 +191,8 @@ impl RouteRegistry {
         navigator: &Navigator,
         route: RestorableRoute,
     ) -> Result<RouteId, RestorableNavigationError> {
-        let (page, route) = self.build_restorable(route)?;
-        Ok(navigator.push_registered_restorable(page, route))
+        let (presentation, recipe) = self.build_restorable(route)?;
+        Ok(navigator.push_registered_restorable(presentation.route, recipe, presentation.key))
     }
 
     /// Replaces a live route with a registered, persistent route and
@@ -157,24 +207,29 @@ impl RouteRegistry {
         if navigator.lifetime_of(old).is_none() {
             return Ok(None);
         }
-        let (page, route) = self.build_restorable(route)?;
-        Ok(navigator.replace_registered_restorable(old, page, route))
+        let (presentation, recipe) = self.build_restorable(route)?;
+        Ok(navigator.replace_registered_restorable(
+            old,
+            presentation.route,
+            recipe,
+            presentation.key,
+        ))
     }
 
     fn build_restorable(
         &self,
         route: RestorableRoute,
-    ) -> Result<(Page, RestorableRoute), RestorableNavigationError> {
+    ) -> Result<(RestorablePresentation, RestorableRoute), RestorableNavigationError> {
         let definition = self
             .restorable_builders
             .borrow()
             .get(&route.route_id)
             .cloned()
             .ok_or_else(|| RestorableNavigationError::UnknownRoute(route.route_id.clone()))?;
-        let page = (definition.builder)(&route.arguments)
+        let presentation = (definition.builder)(&route.arguments)
             .map_err(RestorableNavigationError::BuildFailed)?;
         Ok((
-            page,
+            presentation,
             route.with_registered_scope_cleanup(definition.clear_scope_on_pop),
         ))
     }
@@ -221,12 +276,12 @@ impl RouteRegistry {
                 invalid_routes += requested_len - index;
                 break;
             };
-            let Ok(page) = (definition.builder)(&route.arguments) else {
+            let Ok(presentation) = (definition.builder)(&route.arguments) else {
                 invalid_routes += requested_len - index;
                 break;
             };
             restored.push((
-                page,
+                presentation.route,
                 route
                     .clone()
                     .with_registered_scope_cleanup(definition.clear_scope_on_pop),
