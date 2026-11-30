@@ -6175,3 +6175,7 @@ packages/flutter/test/widgets/navigator_test.dart	2285	didStartUserGesture obser
 packages/flutter/test/widgets/navigator_test.dart	2325	ModalRoute.of sets up a route to rebuild if its state changes	paired-match	upstream-modal-route-dependencies.md
 packages/flutter/test/widgets/navigator_test.dart	2463	ModelRoute can be partially depended-on	paired-match	upstream-modal-route-dependencies.md
 packages/flutter/test/widgets/navigator_test.dart	3332	Route announce correctly for first route and last route	paired-match	upstream-route-neighbor-announcement.md
+packages/flutter/test/widgets/routes_test.dart	2430	ModalRoute.isFirstOf only rebuilds when first route state changes	paired-match	upstream-modal-route-dependencies.md#first-active-and-opaque
+packages/flutter/test/widgets/routes_test.dart	2464	ModalRoute.isActiveOf only rebuilds when route active state changes	paired-match	upstream-modal-route-dependencies.md#first-active-and-opaque
+packages/flutter/test/widgets/routes_test.dart	2498	ModalRoute.opaqueOf only rebuilds when route opaque state changes	paired-match	upstream-modal-route-dependencies.md#first-active-and-opaque
+packages/flutter/test/widgets/routes_test.dart	2625	ModalRoute.of works for void routes	paired-match	upstream-modal-route-dependencies.md#first-active-and-opaque

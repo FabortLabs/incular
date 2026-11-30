@@ -19,3 +19,14 @@ Supplemental native controls verify same-key route renaming only
 rebuilds the settings consumer, and adding/removing the root's local
 history changes canPop without remounting. Four direct and 40 nearby
 native controls passed.
+
+## First, active and opaque
+
+Unchanged `routes_test.dart:2430,2464,2498,2625` passed. Native uses a
+separate mounted observer for each of first, active and opaque. It
+observes true initially, pushes and settles another page, and verifies
+the covered root has the same identity and did not rebuild for an
+unchanged aspect. The route's opacity aspect is the presentation
+property, not an intermediate animation sample. The lookup test
+also resolves the actual mounted unit-result animated page.
+Four direct and 13 nearby native controls passed.

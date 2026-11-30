@@ -321,3 +321,90 @@ fn a_same_key_rename_only_rebuilds_the_settings_dependent_builder() {
     assert_eq!(*name_log.borrow(), ["before", "after"]);
     assert_eq!(*current_log.borrow(), [true]);
 }
+
+fn stable_aspect_on_covered_root(query: fn(&incular_widgets::BuildContext<'_>) -> Option<bool>) {
+    let nav = Navigator::new();
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let home = nav.push(Route::new(
+        "/",
+        Widget::from(Builder::new({
+            let log = log.clone();
+            move |context| {
+                let value = query(context).unwrap();
+                log.borrow_mut().push(value);
+                SizedBox::expand().into()
+            }
+        }))
+        .with_key("stable root"),
+    ));
+    let (mut runtime, outlet) = mount_route_scene(&nav);
+    draw_route_scene(&mut runtime, &outlet);
+    let key = "stable root".into();
+    let mounted = runtime.tree().element_with_key(&key).unwrap();
+    assert_eq!(*log.borrow(), [true]);
+
+    let detail = nav.push(PageRouteBuilder::new("/detail", SizedBox::expand()).build());
+    let t = Instant::now();
+    for ms in [0, 350] {
+        RouteOutlet::present_frame_at(
+            &outlet,
+            &mut runtime,
+            Constraints::tight(Size::new(320., 240.)),
+            t + Duration::from_millis(ms),
+        )
+        .unwrap();
+    }
+    assert_eq!(nav.current().unwrap().id, detail);
+    assert_eq!(nav.routes()[0].id, home);
+    assert_eq!(runtime.tree().element_with_key(&key), Some(mounted));
+    assert_eq!(*log.borrow(), [true]);
+}
+
+/// routes_test.dart:2430
+#[test]
+fn first_route_watcher_does_not_rebuild_on_an_unrelated_push() {
+    stable_aspect_on_covered_root(ModalRoute::is_first_of);
+}
+
+/// routes_test.dart:2464
+#[test]
+fn active_route_watcher_does_not_rebuild_when_the_route_is_still_mounted() {
+    stable_aspect_on_covered_root(ModalRoute::is_active_of);
+}
+
+/// routes_test.dart:2498
+#[test]
+fn opaque_route_watcher_does_not_rebuild_when_another_page_covers_it() {
+    stable_aspect_on_covered_root(ModalRoute::opaque_of);
+}
+
+/// routes_test.dart:2625
+#[test]
+fn modal_route_lookup_finds_the_actual_unit_result_page_route() {
+    let nav = Navigator::new();
+    nav.push(Route::new("/", SizedBox::expand()));
+    let (mut runtime, outlet) = mount_route_scene(&nav);
+    let pending = nav.push_with_result::<()>(
+        PageRouteBuilder::new("/page2", Widget::from(SizedBox::expand()).with_key("page2")).build(),
+    );
+    let t = Instant::now();
+    for ms in [0, 350] {
+        RouteOutlet::present_frame_at(
+            &outlet,
+            &mut runtime,
+            Constraints::tight(Size::new(320., 240.)),
+            t + Duration::from_millis(ms),
+        )
+        .unwrap();
+    }
+    let tree = runtime.tree();
+    let id = tree.element_with_key(&"page2".into()).unwrap();
+    let route = tree
+        .with_element_context(id, ModalRoute::of)
+        .unwrap()
+        .unwrap();
+    assert_eq!(route.id(), pending.id());
+    assert_eq!(route.settings().name(), "/page2");
+    assert!(route.is_current());
+    assert!(route.route().transition.animation().unwrap().is_completed());
+}

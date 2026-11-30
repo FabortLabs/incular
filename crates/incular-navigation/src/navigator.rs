@@ -37,7 +37,7 @@ use super::{
     RestorableRoute, Route, RouteId, RoutePresentation, RouteResult, RouteScopeKey, RouteSettings,
     RouteTransition,
 };
-use crate::route_observer::{ModalAspect, ModalAspects};
+use crate::route_observer::{ModalAspect, ModalAspectValues, ModalAspects};
 use crate::transition_delegate::{PageTransition, PageTransitionDecisions, TransitionDelegate};
 
 mod route_announcements;
@@ -716,9 +716,13 @@ impl Navigator {
         observed.revision = *revision;
         observed.read(
             aspect,
-            index + 1 == routes.len(),
-            index != 0 || entry.lifetime.handles_pop_internally(),
-            &entry.route.settings,
+            ModalAspectValues {
+                current: index + 1 == routes.len(),
+                can_pop: index != 0 || entry.lifetime.handles_pop_internally(),
+                first: index == 0,
+                opaque: entry.route.presentation.is_opaque(),
+                settings: &entry.route.settings,
+            },
         );
     }
 
@@ -741,14 +745,24 @@ impl Navigator {
                 if let Some(observed) = modal_aspects.get_mut(&entry.route.id) {
                     observed.revision = *revision;
                     observed.changes(
-                        index + 1 == routes.len(),
-                        index != 0 || entry.lifetime.handles_pop_internally(),
-                        &entry.route.settings,
+                        ModalAspectValues {
+                            current: index + 1 == routes.len(),
+                            can_pop: index != 0 || entry.lifetime.handles_pop_internally(),
+                            first: index == 0,
+                            opaque: entry.route.presentation.is_opaque(),
+                            settings: &entry.route.settings,
+                        },
                         &mut changed,
                     );
                 }
             }
-            modal_aspects.retain(|_, observed| observed.revision == *revision);
+            modal_aspects.retain(|_, observed| {
+                let live = observed.revision == *revision;
+                if !live {
+                    observed.retired(&mut changed);
+                }
+                live
+            });
         }
         for source in changed {
             deliver_isolated(pending, || source.notify());

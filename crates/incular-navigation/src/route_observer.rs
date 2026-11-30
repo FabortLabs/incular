@@ -28,6 +28,17 @@ pub(crate) enum ModalAspect {
     Current,
     CanPop,
     Settings,
+    First,
+    Active,
+    Opaque,
+}
+
+pub(super) struct ModalAspectValues<'a> {
+    pub(super) current: bool,
+    pub(super) can_pop: bool,
+    pub(super) first: bool,
+    pub(super) opaque: bool,
+    pub(super) settings: &'a RouteSettings,
 }
 
 struct ObservedAspect<T> {
@@ -41,16 +52,13 @@ pub(crate) struct ModalAspects {
     current: Option<ObservedAspect<bool>>,
     can_pop: Option<ObservedAspect<bool>>,
     settings: Option<ObservedAspect<RouteSettings>>,
+    first: Option<ObservedAspect<bool>>,
+    active: Option<ObservedAspect<bool>>,
+    opaque: Option<ObservedAspect<bool>>,
 }
 
 impl ModalAspects {
-    pub(super) fn read(
-        &mut self,
-        aspect: ModalAspect,
-        current: bool,
-        can_pop: bool,
-        settings: &RouteSettings,
-    ) {
+    pub(super) fn read(&mut self, aspect: ModalAspect, values: ModalAspectValues<'_>) {
         fn track<T>(slot: &mut Option<ObservedAspect<T>>, value: impl FnOnce() -> T) {
             slot.get_or_insert_with(|| ObservedAspect {
                 value: value(),
@@ -60,13 +68,22 @@ impl ModalAspects {
             .track();
         }
         if matches!(aspect, ModalAspect::Current | ModalAspect::All) {
-            track(&mut self.current, || current);
+            track(&mut self.current, || values.current);
         }
         if matches!(aspect, ModalAspect::CanPop | ModalAspect::All) {
-            track(&mut self.can_pop, || can_pop);
+            track(&mut self.can_pop, || values.can_pop);
         }
         if matches!(aspect, ModalAspect::Settings | ModalAspect::All) {
-            track(&mut self.settings, || settings.clone());
+            track(&mut self.settings, || values.settings.clone());
+        }
+        if matches!(aspect, ModalAspect::First | ModalAspect::All) {
+            track(&mut self.first, || values.first);
+        }
+        if matches!(aspect, ModalAspect::Active | ModalAspect::All) {
+            track(&mut self.active, || true);
+        }
+        if matches!(aspect, ModalAspect::Opaque | ModalAspect::All) {
+            track(&mut self.opaque, || values.opaque);
         }
     }
 
@@ -78,9 +95,7 @@ impl ModalAspects {
 
     pub(super) fn changes(
         &mut self,
-        current: bool,
-        can_pop: bool,
-        settings: &RouteSettings,
+        values: ModalAspectValues<'_>,
         out: &mut Vec<DependencySource>,
     ) {
         fn note<T: PartialEq + Clone>(
@@ -95,9 +110,17 @@ impl ModalAspects {
                 out.push(slot.source.clone());
             }
         }
-        note(&mut self.current, &current, out);
-        note(&mut self.can_pop, &can_pop, out);
-        note(&mut self.settings, settings, out);
+        note(&mut self.current, &values.current, out);
+        note(&mut self.can_pop, &values.can_pop, out);
+        note(&mut self.settings, values.settings, out);
+        note(&mut self.first, &values.first, out);
+        note(&mut self.opaque, &values.opaque, out);
+    }
+
+    pub(super) fn retired(&self, out: &mut Vec<DependencySource>) {
+        if let Some(active) = &self.active {
+            out.push(active.source.clone());
+        }
     }
 }
 
@@ -164,6 +187,26 @@ impl ModalRoute {
     #[must_use]
     pub fn can_pop_of(context: &BuildContext<'_>) -> Option<bool> {
         Self::for_aspect(context, ModalAspect::CanPop).map(|route| route.can_pop())
+    }
+
+    /// Flutter's `ModalRoute.isFirstOf`.
+    #[must_use]
+    pub fn is_first_of(context: &BuildContext<'_>) -> Option<bool> {
+        Self::for_aspect(context, ModalAspect::First).map(|route| route.is_first())
+    }
+
+    /// Flutter's `ModalRoute.isActiveOf`.
+    #[must_use]
+    pub fn is_active_of(context: &BuildContext<'_>) -> Option<bool> {
+        Self::for_aspect(context, ModalAspect::Active).map(|route| route.is_active())
+    }
+
+    /// Flutter's `ModalRoute.opaqueOf`. The route presentation property
+    /// does not change just because its transition is in progress.
+    #[must_use]
+    pub fn opaque_of(context: &BuildContext<'_>) -> Option<bool> {
+        Self::for_aspect(context, ModalAspect::Opaque)
+            .map(|route| route.route.presentation.is_opaque())
     }
 
     #[must_use]
