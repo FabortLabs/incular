@@ -7154,3 +7154,8 @@ packages/flutter/test/widgets/dismissible_test.dart	724	confirmDismiss returns v
 packages/flutter/test/widgets/dismissible_test.dart	1073	onUpdate	paired-match	upstream-dismissible-list-axis.md#confirmation-update-callbacks-and-short-gestures
 packages/flutter/test/widgets/dismissible_test.dart	611	dismissing bottom then top (smoketest)	paired-match	upstream-dismissible-collapse.md#consecutive-dismissals-and-retained-row-diagnostic
 packages/flutter/test/widgets/dismissible_test.dart	921	setState that does not remove the Dismissible from tree should throw Error	paired-match	upstream-dismissible-collapse.md#consecutive-dismissals-and-retained-row-diagnostic
+packages/flutter/test/widgets/raw_tooltip_test.dart	510	RawTooltip stays after long press	paired-match	upstream-raw-tooltip-trigger-extra.md
+packages/flutter/test/widgets/raw_tooltip_test.dart	1782	Tooltip does not trigger on tap when trigger mode is longPress	paired-match	upstream-raw-tooltip-trigger-extra.md
+packages/flutter/test/widgets/raw_tooltip_test.dart	1807	Tooltip onTriggered is called when Tooltip triggers	paired-match	upstream-raw-tooltip-trigger-extra.md
+packages/flutter/test/widgets/raw_tooltip_test.dart	2129	Tooltip should not be shown with empty message (with child)	paired-match	upstream-raw-tooltip-trigger-extra.md
+packages/flutter/test/widgets/raw_tooltip_test.dart	2155	Tooltip should not be shown with empty message (without child)	paired-match	upstream-raw-tooltip-trigger-extra.md

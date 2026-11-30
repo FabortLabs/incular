@@ -227,3 +227,69 @@ fn hover_stays_visible_until_exit_and_respects_both_scheduled_delays() {
     assert!(probe.frame(86_400_179));
     assert!(!probe.frame(86_400_180));
 }
+
+#[test]
+fn repeated_touch_holds_can_reopen_a_tooltip_that_a_tap_dismissed() {
+    let mut probe = Fixture::new(TooltipTriggerMode::LongPress, NORMAL_DELAY);
+    assert_eq!(probe.long_press(1, 10), (true, true));
+    probe.tap(2, 570);
+    assert!(!probe.frame(670), "a tap dismissed the open tooltip");
+    assert_eq!(probe.triggers.get(), 1, "tap is not a long-press trigger");
+
+    let at = 710;
+    probe.pointer(3, PointerDeviceKind::Touch, PointerPhase::Down, at);
+    assert!(
+        !probe.frame(at + 300),
+        "300 ms is before the long-press deadline"
+    );
+    probe.frame(at + 500);
+    assert!(probe.frame(at + 510));
+    assert!(
+        probe.frame(at + 1_010),
+        "overlay remains while the finger is held"
+    );
+    probe.pointer(3, PointerDeviceKind::Touch, PointerPhase::Up, at + 1_020);
+    assert!(probe.frame(at + 1_030));
+    assert_eq!(probe.triggers.get(), 2);
+}
+
+#[test]
+fn initial_tooltip_build_shows_only_the_anchor_even_when_the_overlay_builder_has_text() {
+    use incular_widgets::{SizedBox, Text, WidgetsApp, internal::Key};
+
+    const MESSAGE: &str = "Tooltip text";
+    for with_text in [true, false] {
+        let controller = RawTooltipController::new();
+        let child = if with_text {
+            Widget::from(Text::new(MESSAGE))
+        } else {
+            Widget::from(SizedBox::shrink())
+        }
+        .with_key(Key::from("anchor"));
+        let raw = RawTooltip::with_builder(
+            child,
+            TooltipComponentBuilder::new(|| Text::new(MESSAGE).into()),
+        )
+        .semantics_tooltip(MESSAGE)
+        .controller(controller.clone());
+        let mut runtime = Runtime::new(WidgetsApp::new(raw).into()).unwrap();
+        let time = Instant::now();
+        let layout = Constraints::tight(Size::new(800., 600.));
+        runtime.run_frame_at(layout, time).unwrap();
+        assert!(
+            runtime
+                .tree()
+                .element_with_key(&Key::from("anchor"))
+                .is_some()
+        );
+        assert!(runtime.tree().transient_surfaces().is_empty());
+
+        // Positive control: the same descriptor can paint the overlay when
+        // explicitly triggered. Closed did not mean the builder was absent.
+        assert!(controller.show_at(time + Duration::from_millis(20)));
+        runtime
+            .run_frame_at(layout, time + Duration::from_millis(40))
+            .unwrap();
+        assert_eq!(runtime.tree().transient_surfaces().len(), 1);
+    }
+}
