@@ -1243,6 +1243,12 @@ impl WidgetTree {
         let render = self.render_live(render_id, "semantic render must remain live");
         // The world transform accumulates down the walk, so bounds cost no
         // walk over the ancestors per node.
+        let parent_world = if self.view_space_overlay_roots.contains(&render_id) {
+            self.rendered_overlay_spaces.get(&render_id)
+                .map_or(CoreTransform::IDENTITY, |space| space.paint_to_view)
+        } else {
+            parent_world
+        };
         let world = parent_world.then(CoreTransform::translation(render.offset));
         if matches!(
             entry.widget.kind(),

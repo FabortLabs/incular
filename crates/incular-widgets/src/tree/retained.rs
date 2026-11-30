@@ -2011,6 +2011,14 @@ impl WidgetTree {
             .map(|render| render.dirty.contains(DirtyFlags::PAINT))
     }
 
+    /// Reports a pending accessibility update in this render subtree.
+    /// Returns `None` after its render identity has been detached.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn render_needs_semantics_update(&self, id: RenderObjectId) -> Option<bool> {
+        self.renders.get(id.0).map(|node| node.subtree_needs_semantics)
+    }
+
     /// Returns the retained render kind for diagnostics and framework tooling.
     #[doc(hidden)]
     #[must_use]

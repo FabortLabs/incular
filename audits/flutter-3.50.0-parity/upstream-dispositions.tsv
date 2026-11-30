@@ -6143,3 +6143,6 @@ packages/flutter/test/widgets/overlay_portal_test.dart	2591	between overlayChild
 packages/flutter/test/widgets/overlay_portal_test.dart	2657	between overlayChild & overlayChild, featuring LayoutBuilder	paired-match	upstream-overlay-deferred-layout.md
 packages/flutter/test/widgets/overlay_portal_test.dart	2732	between child & overlayChild	paired-match	upstream-overlay-deferred-layout.md
 packages/flutter/test/widgets/overlay_portal_test.dart	2781	between child & overlayChild, featuring LayoutBuilder	paired-match	upstream-overlay-deferred-layout.md
+packages/flutter/test/widgets/overlay_portal_test.dart	280	The overlay portal update semantics does not dirty overlay	paired-match	upstream-overlay-semantics.md
+packages/flutter/test/widgets/overlay_portal_test.dart	1096	throws when no Overlay	partial-mismatch	upstream-overlay-semantics.md
+packages/flutter/test/widgets/overlay_portal_test.dart	3060	ordering and transform	partial-match	upstream-overlay-semantics.md
