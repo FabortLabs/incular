@@ -16,6 +16,7 @@ packages/flutter/test/widgets/binding_test.dart	776	scheduleFrameCallback error 
 packages/flutter/test/widgets/binding_test.dart	843	didChangeAppLifecycleState	paired-match	upstream-app-lifecycle-binding.md
 packages/flutter/test/widgets/binding_test.dart	889	handlePopRoute reports error when SystemNavigator.pop fails	paired-match	upstream-platform-route-pop.md
 packages/flutter/test/widgets/binding_test.dart	920	didChangeMetrics	paired-match	upstream-window-environment-observers.md
+packages/flutter/test/widgets/binding_test.dart	943	didRequestAppExit	paired-match	upstream-app-exit-observers.md#retained-application-binding
 packages/flutter/test/widgets/binding_test.dart	966	didChangeTextScaleFactor	paired-match	upstream-window-environment-observers.md
 packages/flutter/test/widgets/binding_test.dart	989	didChangePlatformBrightness	paired-match	upstream-window-environment-observers.md
 packages/flutter/test/widgets/binding_test.dart	1012	didChangeAccessibilityFeatures	paired-match	upstream-window-environment-observers.md

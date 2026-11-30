@@ -16,3 +16,15 @@ available to the embedder.
 This is a Flutter-compatible application binding, not a change to native
 process shutdown. Four focused observer tests and the existing exit
 and lifecycle targets passed.
+
+## Retained application binding
+
+Pinned `widgets/binding_test.dart:943` and both neighboring lifecycle
+listener originals passed. The retained Application now sends the
+decoded engine query through the same asynchronous observer registry.
+One failed observer reports a structured widget error before the next
+observer still runs. Cancellation remains sticky without hiding later
+observers; removing that observer restores the default exit reply.
+Unrelated platform methods are left alone. The result does not itself
+close a native window or stop the process. All 20 focused native
+exit, lifecycle, and navigation tests passed.

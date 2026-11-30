@@ -14,6 +14,7 @@ pub use debug_view_paint::DebugViewPaintSubscription;
 mod executor;
 pub use executor::sleep;
 mod file_dialogs;
+mod flutter_app_exit;
 mod flutter_key_transit;
 mod flutter_navigation;
 pub use flutter_navigation::{

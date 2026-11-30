@@ -167,6 +167,7 @@ pub struct Application {
     pub(crate) window_environment_observers:
         crate::window_environment_observers::WindowEnvironmentObservers,
     pub(crate) flutter_route_observers: crate::flutter_navigation::FlutterRouteObservers,
+    pub(crate) flutter_app_exit_observers: incular_platform::AppExitObservers,
     pub(crate) memory_pressure_observers: crate::system_assets::MemoryPressureObservers,
     pub(crate) restoration: Option<restoration::RestorationManager>,
     restoration_frame_barrier: Option<RestorationFrameBarrier>,
@@ -350,6 +351,7 @@ impl Application {
             window_focus_observers: Vec::new(),
             window_environment_observers: Default::default(),
             flutter_route_observers: Default::default(),
+            flutter_app_exit_observers: Default::default(),
             memory_pressure_observers: Default::default(),
             restoration,
             restoration_frame_barrier: None,
