@@ -1514,6 +1514,9 @@ impl RawTooltip {
         self
     }
 
+    /// Supplies the accessible tooltip text. An explicitly empty value
+    /// disables the visual tooltip; use [Self::clear_semantics_tooltip]
+    /// to keep the visual content without an annotation.
     #[must_use]
     pub fn semantics_tooltip(mut self, tooltip: impl Into<String>) -> Self {
         self.semantics_tooltip = SemanticsOverride::Set(tooltip.into());
@@ -1604,6 +1607,9 @@ impl RawTooltip {
     }
 
     fn has_overlay_content(&self) -> bool {
+        if matches!(&self.semantics_tooltip, SemanticsOverride::Set(text) if text.is_empty()) {
+            return false;
+        }
         self.animated_builder.is_some()
             || self.tooltip_builder.is_some()
             || self
@@ -1926,9 +1932,14 @@ impl From<RawTooltip> for Widget {
                         let mut state = value.controller.state.borrow_mut();
                         state.detached = false;
                         state.tap_to_dismiss = value.enable_tap_to_dismiss;
-                        state.accessibility = context.find::<crate::tree::SemanticEventSink>().map(
-                            |sink| (sink, value.semantic_value().unwrap_or_default()),
-                        );
+                        state.accessibility = if value.has_overlay_content() {
+                            context.find::<crate::tree::SemanticEventSink>().map(
+                                |sink| (sink, value.semantic_value().unwrap_or_default()),
+                            )
+                        } else {
+                            state.pending_semantics.clear();
+                            None
+                        };
                     }
                     value.controller.set_durations(value.durations);
                     value

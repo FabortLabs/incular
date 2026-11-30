@@ -78,3 +78,19 @@ not haptic output on physical devices.
 
 All 26 focused native tooltip, platform haptic codec, and long-press
 drag feedback tests passed.
+
+## Explicitly empty and absent labels are different
+
+The upstream idle-overlay cases do not actually supply an empty
+label. The additional pinned probe `raw_tooltip_empty_semantics_test.dart`
+passes both active long-press scenarios: empty text leaves the anchor
+unchanged and never opens a visual tooltip; a null label still allows
+the builder to appear without an annotation.
+
+The native paired probe first failed because both labels opened the
+visual tooltip. The corrected descriptor treats an explicitly empty
+label as passthrough. Clearing the annotation instead retains the
+visual behavior. The change also leaves the existing controller's
+programmatic state intact if content is temporarily absent.
+The paired reference and native tests passed. This is added probe
+coverage, not a new upstream registration.
