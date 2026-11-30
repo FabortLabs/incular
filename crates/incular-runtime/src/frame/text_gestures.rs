@@ -577,6 +577,7 @@ impl Runtime {
             });
         let android = adaptive && target == TextShortcutPlatform::Android;
         let ios = adaptive && target == TextShortcutPlatform::Ios;
+        let live_text = !legacy_controls && self.can_start_live_text_input(field);
         [
             (Cut, cut),
             (Copy, copy),
@@ -586,10 +587,53 @@ impl Runtime {
             (LookUp, ios),
             (SearchWeb, ios),
             (Share, ios),
+            (ContextMenuButtonType::LiveTextInput, live_text),
         ]
         .into_iter()
         .filter_map(|(kind, enabled)| enabled.then_some(kind))
         .collect()
+    }
+
+    fn can_start_live_text_input(&self, field: ElementId) -> bool {
+        !cfg!(target_arch = "wasm32")
+            && !self.browser_text_input
+            && self.text_target_platform == TargetPlatform::Ios
+            && self.live_text_start.is_some()
+            && self.focused == Some(field)
+            && self.active_flutter_editable_client().is_some()
+            && self.tree.text_field_input_geometry(field).is_some_and(|snapshot| {
+                snapshot.enabled
+                    && !snapshot.read_only
+                    && !snapshot.obscure_text
+                    && snapshot.selection.is_collapsed()
+            })
+    }
+
+    fn start_live_text_input(&mut self, field: ElementId) {
+        if !self.can_start_live_text_input(field) {
+            return;
+        }
+        let (Some(start), Some(client)) =
+            (self.live_text_start.clone(), self.active_flutter_editable_client())
+        else {
+            return;
+        };
+        self.hide_editable_text_toolbar(field, false);
+        let dispatcher = self.dispatcher();
+        use incular_animation::scheduler::{Priority, schedule_async_task};
+        drop(schedule_async_task(
+            move || async move {
+                if let Err(message) = start(client).await {
+                    dispatcher.dispatch(move |runtime: &mut Runtime| {
+                        runtime.report_editing_callback_error(incular_widgets::TextEditingCallbackError {
+                            callback: incular_widgets::TextEditingCallback::LiveTextInput,
+                            message: format!("while starting Live Text input: {message}"),
+                        });
+                    });
+                }
+            },
+            Priority::ANIMATION,
+        ));
     }
 
     fn adaptive_text_menu_label(&self, field: ElementId, kind: ContextMenuButtonType) -> String {
@@ -630,6 +674,13 @@ impl Runtime {
             .into_iter()
             .filter_map(|button_type| {
                 let dispatcher = dispatcher.clone();
+                if button_type == ContextMenuButtonType::LiveTextInput {
+                    return Some(ContextMenuButtonItem::new(button_type, move || {
+                        dispatcher.dispatch(move |runtime: &mut Runtime| {
+                            runtime.start_live_text_input(field);
+                        });
+                    }));
+                }
                 let intent = match button_type {
                     ContextMenuButtonType::Cut => TextIntent::Cut,
                     ContextMenuButtonType::Copy => TextIntent::Copy,

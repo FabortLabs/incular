@@ -36,9 +36,10 @@ pub enum TextEditingCallback {
     SelectionHandleTapped,
     Changed,
     InputFormatter,
+    LiveTextInput,
 }
 
-/// A caught Rust panic from an editor callback, preserving its message.
+/// A caught application callback or host input failure, preserving its message.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TextEditingCallbackError {
     pub callback: TextEditingCallback,

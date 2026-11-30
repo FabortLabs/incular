@@ -101,6 +101,15 @@ pub struct FlutterTextInputWireCall {
 }
 
 impl FlutterTextInputWireCall {
+    /// Starts the host's camera text capture for the attached input client.
+    #[must_use]
+    pub const fn start_live_text_input() -> Self {
+        Self {
+            method: "TextInput.startLiveTextInput",
+            arguments: Value::Null,
+        }
+    }
+
     pub async fn send<M: FlutterPlatformMessenger>(
         &self,
         messenger: &mut M,

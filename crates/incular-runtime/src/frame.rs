@@ -322,6 +322,9 @@ fn resolve_text_input_action(hint: TextInputActionHint, input_type: TextInputTyp
     }
 }
 
+type LiveTextStart = dyn Fn(TextInputClientId)
+    -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>>>>;
+
 /// Retained application execution, input dispatch and frame coordination.
 pub struct Runtime {
     pub(crate) tree: WidgetTree,
@@ -434,6 +437,7 @@ pub struct Runtime {
     text_history_epoch: Option<(u64, u64)>,
     pub(crate) text_input_commands: VecDeque<TextInputCommand>,
     pub(crate) text_selection_actions: Vec<incular_platform::TextSelectionActionRequest>,
+    live_text_start: Option<Rc<LiveTextStart>>,
     process_text_actions: Vec<incular_platform::ProcessTextAction>,
     process_text_requests: Vec<incular_platform::ProcessTextRequest>,
     pending_process_text: HashMap<u64, ElementId>,
@@ -797,6 +801,7 @@ impl Runtime {
             text_history_epoch: None,
             text_input_commands: VecDeque::new(),
             text_selection_actions: Vec::new(),
+            live_text_start: None,
             process_text_actions: Vec::new(),
             process_text_requests: Vec::new(),
             pending_process_text: HashMap::new(),
@@ -1240,6 +1245,27 @@ impl Runtime {
     /// Drains adaptive text-selection commands for the platform's own UI.
     pub fn take_text_selection_actions(&mut self) -> Vec<incular_platform::TextSelectionActionRequest> {
         std::mem::take(&mut self.text_selection_actions)
+    }
+
+    /// Enables the Live Text toolbar action on a supported iOS editor.
+    /// The embedder supplies the camera text backend after checking its
+    /// availability. Results return through the normal text-input client.
+    pub fn set_live_text_input_handler<F, E>(
+        &mut self,
+        start: impl Fn(TextInputClientId) -> F + 'static,
+    ) where
+        F: std::future::Future<Output = Result<(), E>> + 'static,
+        E: std::fmt::Display,
+    {
+        self.live_text_start = Some(Rc::new(move |client| {
+            let result = start(client);
+            Box::pin(async move { result.await.map_err(|error| error.to_string()) })
+        }));
+    }
+
+    /// Withdraws the host's Live Text capability.
+    pub fn clear_live_text_input_handler(&mut self) {
+        self.live_text_start = None;
     }
 
     /// Supplies the ordered actions discovered by the platform for this
@@ -1775,9 +1801,9 @@ impl Runtime {
     pub fn observe_runtime_error(&mut self, observer: impl Fn(RuntimeErrorReport) + 'static) {
         self.error_observers.push(Rc::new(observer));
     }
-    /// Observes caught errors from application callbacks during text input.
-    /// Their panic messages are reported instead of escaping the native input
-    /// loop. Only builds that unwind can catch a panic.
+    /// Observes host input failures and caught application callback panics.
+    /// Panic messages are reported instead of escaping the native input loop
+    /// when the build supports unwinding.
     pub fn observe_text_editing_error(
         &mut self,
         observer: impl Fn(&incular_widgets::TextEditingCallbackError) + 'static,
