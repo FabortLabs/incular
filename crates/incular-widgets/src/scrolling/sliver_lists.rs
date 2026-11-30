@@ -4,7 +4,9 @@ use super::{
     reorderable,
 };
 use crate::advanced_slivers::{AnimatedItem, AnimatedItemBuilder, AnimatedItemPhase, AnimatedRemovedItemBuilder};
+use incular_config::TextDirection;
 use incular_scroll::FixedExtentSliverMetrics;
+use incular_semantics::CustomSemanticsAction;
 
 /// Retained state for a reorderable sliver. The order stores logical item
 /// identities rather than visible slots, so moving an item preserves its
@@ -495,6 +497,7 @@ struct ReorderableRenderSliver {
     controller_revision: u64,
     axis: Axis,
     reverse: bool,
+    semantic_direction: TextDirection,
     drag: Rc<RefCell<ReorderDrag>>,
 }
 
@@ -583,6 +586,7 @@ impl ReorderableRenderSliver {
             order,
             axis,
             reverse,
+            semantic_direction: TextDirection::Ltr,
             drag: Rc::new(RefCell::new(ReorderDrag::default())),
         }
     }
@@ -626,6 +630,57 @@ impl ReorderableRenderSliver {
         self.controller_revision = revision;
     }
 
+    fn semantics_for_item(
+        &self,
+        child: Widget,
+        position: usize,
+        item: usize,
+        count: usize,
+    ) -> Widget {
+        let mut semantics = crate::Semantics::new(child).container(true);
+        let (before, after) = match (self.axis, self.semantic_direction) {
+            (Axis::Vertical, _) => ("Move up", "Move down"),
+            (Axis::Horizontal, TextDirection::Ltr) => ("Move left", "Move right"),
+            (Axis::Horizontal, TextDirection::Rtl) => ("Move right", "Move left"),
+        };
+        let action = |semantics: crate::Semantics, name, movement| {
+            let controller = self.controller.clone();
+            let legacy = self.on_reorder.clone();
+            let adjusted = self.on_reorder_item.clone();
+            semantics.custom_action(CustomSemanticsAction::new(name), move || {
+                let Some(from) = controller.position_of(item) else {
+                    return;
+                };
+                let count = controller.item_count();
+                // Actions carry the logical item, not a stale visual slot.
+                // Resolve the destination from the order at dispatch time.
+                let insertion = match movement {
+                    SemanticReorder::First if from > 0 => 0,
+                    SemanticReorder::Before if from > 0 => from - 1,
+                    SemanticReorder::After if from + 1 < count => from + 2,
+                    SemanticReorder::Last if from + 1 < count => count,
+                    _ => return,
+                };
+                dispatch_reorder(
+                    &controller,
+                    legacy.as_deref(),
+                    adjusted.as_deref(),
+                    from,
+                    insertion,
+                );
+            })
+        };
+        if position > 0 {
+            semantics = action(semantics, "Move to the start", SemanticReorder::First);
+            semantics = action(semantics, before, SemanticReorder::Before);
+        }
+        if position + 1 < count {
+            semantics = action(semantics, after, SemanticReorder::After);
+            semantics = action(semantics, "Move to the end", SemanticReorder::Last);
+        }
+        semantics.into()
+    }
+
     fn callbacks(&self) -> ReorderCallbacks {
         ReorderCallbacks {
             on_reorder_start: self.on_reorder_start.clone(),
@@ -637,7 +692,7 @@ impl ReorderableRenderSliver {
     /// target) owns the reorder: the drag lifts the item into a proxy, the
     /// other items move aside, and the release animates the proxy into its
     /// slot before `onReorder` reports the move.
-    fn child_widget(&mut self, position: usize, item: usize) -> Widget {
+    fn child_widget(&mut self, position: usize, item: usize, count: usize) -> Widget {
         if let Some(widget) = self.widgets.get(&item) {
             return widget.clone();
         }
@@ -739,6 +794,7 @@ impl ReorderableRenderSliver {
         } else if found_listener.is_some() && !source_enabled {
             delayed_states.borrow_mut().remove(&item);
         }
+        let child = self.semantics_for_item(child, position, item, count);
         self.widgets.insert(item, child.clone());
         child
     }
@@ -746,24 +802,53 @@ impl ReorderableRenderSliver {
     /// Flutter `_dropCompleted`: `onReorder(from, to)` when they differ,
     /// with `to` counted before the dragged item is removed.
     fn complete_reorder(&self, from: usize, to: usize) {
-        if from == to {
-            return;
-        }
-        let destination = if to > from { to - 1 } else { to };
-        let moved = self.controller.move_item(from, destination);
-        if let Some(callback) = &self.on_reorder {
-            callback(from, to);
-        } else if let Some(callback) = &self.on_reorder_item
-            && moved
-        {
-            callback(from, destination);
-        }
+        dispatch_reorder(
+            &self.controller,
+            self.on_reorder.as_deref(),
+            self.on_reorder_item.as_deref(),
+            from,
+            to,
+        );
+    }
+}
+
+#[derive(Clone, Copy)]
+enum SemanticReorder {
+    First,
+    Before,
+    After,
+    Last,
+}
+
+fn dispatch_reorder(
+    controller: &SliverReorderController,
+    legacy: Option<&dyn Fn(usize, usize)>,
+    adjusted: Option<&dyn Fn(usize, usize)>,
+    from: usize,
+    to: usize,
+) {
+    if from == to {
+        return;
+    }
+    let destination = if to > from { to - 1 } else { to };
+    let moved = controller.move_item(from, destination);
+    if let Some(callback) = legacy {
+        callback(from, to);
+    } else if let Some(callback) = adjusted
+        && moved
+    {
+        callback(from, destination);
     }
 }
 
 impl RenderSliver for ReorderableRenderSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         self.sync_controller();
+        let direction = constraints.text_direction.unwrap_or(TextDirection::Ltr);
+        if self.axis == Axis::Horizontal && self.semantic_direction != direction {
+            self.semantic_direction = direction;
+            self.widgets.clear();
+        }
         let tight = !matches!(
             self.index,
             ReorderExtentIndex::Measured { tight: false, .. }
@@ -810,6 +895,7 @@ impl RenderSliver for ReorderableRenderSliver {
         // Taken so the children can be built with `&mut self`; `child_widget`
         // never reads `order`.
         let order = std::mem::take(&mut self.order);
+        let count = order.len();
         // While a reorder runs, the dragged item is the proxy: it follows the
         // drag (then its drop) and paints above the others, which move aside
         // by their gap translations (Flutter `_DragItemProxy` and
@@ -843,7 +929,7 @@ impl RenderSliver for ReorderableRenderSliver {
                 };
                 SliverChildLayout {
                     id: SliverChildId::list_item(item),
-                    widget: self.child_widget(position, item),
+                    widget: self.child_widget(position, item, count),
                     semantic_index: Some(position),
                     offset,
                     cross_offset: 0.,

@@ -7033,3 +7033,5 @@ packages/flutter/test/widgets/windowing_test.dart	2135	Can access WindowScope.ma
 packages/flutter/test/widgets/windowing_test.dart	2157	Can access WindowScope.maybeIsDestroyedOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
 packages/flutter/test/widgets/windowing_test.dart	2179	Can access WindowScope.maybeIsDestroyedOf for satellite windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
 packages/flutter/test/widgets/windowing_test.dart	2248	SatelliteWindow does not throw	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/reorderable_list_test.dart	76	SliverReorderableList item has correct semantics	paired-match	upstream-reorderable-semantic-movement.md
+packages/flutter/test/widgets/reorderable_list_test.dart	137	SliverReorderableList custom semantics action has correct label	paired-match	upstream-reorderable-semantic-movement.md

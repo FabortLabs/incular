@@ -1447,6 +1447,7 @@ impl WidgetTree {
             || can_own_blocked_labels(entry, own_focus_block)
             || can_own_validation_labels(entry)
             || can_own_button_labels(entry)
+            || can_own_custom_action_labels(entry)
             || self.is_sliver_label_annotation_owner(element, entry)
         {
             SemanticTextMerge::CompatibleLabels
@@ -4762,6 +4763,19 @@ fn can_own_implicit_container_labels(entry: &Element) -> bool {
                         ..SemanticState::default()
                     }
         })
+}
+
+/// A container's custom action describes the row's ordinary text,
+/// not a new anonymous sibling. Separate child boundaries and actions
+/// remain separate under the normal compatible-label merge rules.
+fn can_own_custom_action_labels(entry: &Element) -> bool {
+    let properties = entry.widget.semantic_properties();
+    !entry.children.is_empty()
+        && !keeps_explicit_child_nodes(entry)
+        && properties.explicit.as_ref().is_some_and(|annotation| {
+            annotation.state.container && annotation.role == SemanticRole::GenericContainer
+        })
+        && properties.callbacks.custom.iter().any(|action| action.callback.is_some())
 }
 
 fn can_own_hint_value(entry: &Element, block: AccessibilityFocusBlockType) -> bool {
