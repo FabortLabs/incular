@@ -1,9 +1,25 @@
 use super::super::super::*;
+use crate::scrolling::PrimaryScrollSelection;
+
+fn resolve_primary_controller(
+    context: &DependencyContext,
+    selection: PrimaryScrollSelection,
+    behavior: &crate::ScrollBehavior,
+    axis: Axis,
+) -> Option<ScrollController> {
+    match selection {
+        PrimaryScrollSelection::Local => None,
+        selection => context
+            .depend::<crate::environment::PrimaryScrollScope>()
+            .and_then(|scope| selection.resolve(scope, behavior.get_platform(), axis)),
+    }
+}
 
 pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> RenderKind {
     match widget.kind() {
         WidgetKind::Scroll {
             controller,
+            primary_selection,
             axis,
             reverse,
             physics,
@@ -22,8 +38,10 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
             if let Some(dismiss) = keyboard_dismiss {
                 resolved.keyboard_dismiss = *dismiss;
             }
+            let inherited = resolve_primary_controller(context, *primary_selection, &behavior, *axis);
             RenderKind::Scroll {
-                controller: controller.clone(),
+                uses_primary_scope: inherited.is_some(),
+                controller: inherited.unwrap_or_else(|| controller.clone()),
                 axis: *axis,
                 reverse: *reverse ^ rtl,
                 physics: inherit_physics
@@ -92,13 +110,7 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
         WidgetKind::NotificationListener { .. } => RenderKind::Gesture,
         WidgetKind::SliverViewport { config } => {
             let behavior = ambient_scroll_behavior(context);
-            use crate::scrolling::PrimaryScrollSelection;
-            let inherited = match config.primary_selection {
-                PrimaryScrollSelection::Local => None,
-                selection => context
-                    .depend::<crate::environment::PrimaryScrollScope>()
-                    .and_then(|scope| selection.resolve(scope, behavior.get_platform(), config.axis)),
-            };
+            let inherited = resolve_primary_controller(context, config.primary_selection, &behavior, config.axis);
             let uses_primary_scope = inherited.is_some();
             let controller = inherited.unwrap_or_else(|| config.controller.clone());
             let physics = config.inherit_physics.map_or(config.physics, |page| {

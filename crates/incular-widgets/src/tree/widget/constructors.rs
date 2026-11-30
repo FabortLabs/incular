@@ -1634,6 +1634,7 @@ impl Widget {
             key: None,
             kind: WidgetKind::Scroll {
                 controller,
+                primary_selection: crate::scrolling::PrimaryScrollSelection::Local,
                 axis,
                 reverse,
                 physics,

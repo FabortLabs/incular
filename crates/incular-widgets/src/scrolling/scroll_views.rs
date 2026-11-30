@@ -97,13 +97,19 @@ impl SingleChildScrollView {
         self
     }
 
-    /// Controls whether an implicit position inherits a nested primary scope.
+    /// Forces or opts out of inheriting the nearest primary controller.
     #[must_use]
     pub fn primary(mut self, primary: bool) -> Self {
         self.primary = Some(primary);
         self
     }
 
+    /// Returns the declared primary policy. None resolves from the platform,
+    /// scroll axis, and inherited controller at mount rather than forcing true.
+    #[must_use]
+    pub const fn primary_value(&self) -> Option<bool> {
+        self.primary
+    }
 
     /// Sets scroll physics.
     #[must_use]
@@ -221,12 +227,16 @@ pub(super) fn scroll_view_controller(
 
 impl From<SingleChildScrollView> for Widget {
     fn from(mut value: SingleChildScrollView) -> Self {
+        let primary = PrimaryScrollSelection::for_view(value.controller.is_some(), value.primary);
         let controller = scroll_view_controller(&mut value.controller, value.primary, value.scroll_direction);
         let key = value.page_storage_key.take();
         let increment_calculator = value.increment_calculator.take();
         let inherit = value.physics.is_none().then_some(InheritedPhysics::Scroll);
-        let viewport = single_child_scroll_view_widget(value)
+        let mut viewport = single_child_scroll_view_widget(value)
             .with_scroll_increment_calculator(increment_calculator);
+        if let WidgetKind::Scroll { primary_selection, .. } = viewport.kind_mut() {
+            *primary_selection = primary;
+        }
         keep_scroll_offset(inherit_physics(viewport, inherit), &controller, key)
     }
 }

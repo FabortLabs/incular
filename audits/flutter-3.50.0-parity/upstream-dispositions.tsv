@@ -7173,3 +7173,10 @@ packages/flutter/test/widgets/raw_tooltip_test.dart	2267	Does not rebuild on mou
 packages/flutter/test/widgets/raw_tooltip_test.dart	2537	Tooltip does not rebuild for show/hide animation	paired-match	upstream-raw-tooltip-trigger-extra.md#removal-rebuild-boundaries-and-diagnostics
 packages/flutter/test/widgets/raw_tooltip_test.dart	1507	Haptic feedback	paired-match	upstream-raw-tooltip-trigger-extra.md#platform-touch-feedback
 packages/flutter/test/widgets/raw_tooltip_test.dart	1648	has semantic events	paired-match	upstream-raw-tooltip-overlay-semantics.md#accessibility-channel-notifications
+packages/flutter/test/widgets/single_child_scroll_view_test.dart	178	Sets PrimaryScrollController when primary	paired-match	upstream-single-child-scroll-primary.md
+packages/flutter/test/widgets/single_child_scroll_view_test.dart	233	Vertical SingleChildScrollViews are not primary by default	paired-match	upstream-single-child-scroll-primary.md
+packages/flutter/test/widgets/single_child_scroll_view_test.dart	240	Horizontal SingleChildScrollViews are not primary by default	paired-match	upstream-single-child-scroll-primary.md
+packages/flutter/test/widgets/single_child_scroll_view_test.dart	247	SingleChildScrollViews with controllers are not primary by default	paired-match	upstream-single-child-scroll-primary.md
+packages/flutter/test/widgets/single_child_scroll_view_test.dart	256	Vertical SingleChildScrollViews use PrimaryScrollController by default on mobile	paired-match	upstream-single-child-scroll-primary.md
+packages/flutter/test/widgets/single_child_scroll_view_test.dart	270	Vertical SingleChildScrollViews don't use PrimaryScrollController by default on desktop	paired-match	upstream-single-child-scroll-primary.md
+packages/flutter/test/widgets/single_child_scroll_view_test.dart	286	Nested scrollables have a null PrimaryScrollController	paired-match	upstream-single-child-scroll-primary.md

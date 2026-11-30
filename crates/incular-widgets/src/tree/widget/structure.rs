@@ -1515,6 +1515,7 @@ impl PartialEq for WidgetKind {
             (
                 Self::Scroll {
                     controller: a,
+                    primary_selection: primary_a,
                     axis: e,
                     reverse: f,
                     physics: g,
@@ -1528,6 +1529,7 @@ impl PartialEq for WidgetKind {
                 },
                 Self::Scroll {
                     controller: c,
+                    primary_selection: primary_b,
                     axis: h,
                     reverse: i,
                     physics: j,
@@ -1541,6 +1543,7 @@ impl PartialEq for WidgetKind {
                 },
             ) => {
                 a == c
+                    && primary_a == primary_b
                     && e == h
                     && f == i
                     && g == j

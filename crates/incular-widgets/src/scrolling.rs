@@ -193,6 +193,7 @@ fn keep_scroll_offset(
 ) -> Widget {
     let (selection, axis) = match view.kind() {
         WidgetKind::SliverViewport { config } => (config.primary_selection, config.axis),
+        WidgetKind::Scroll { primary_selection, axis, .. } => (*primary_selection, *axis),
         _ => (PrimaryScrollSelection::Local, Axis::Vertical),
     };
     let Some(key) = key.filter(|_| {

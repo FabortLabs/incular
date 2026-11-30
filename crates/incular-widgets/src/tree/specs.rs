@@ -1171,6 +1171,7 @@ pub(crate) enum WidgetKind {
     },
     Scroll {
         controller: ScrollController,
+        primary_selection: crate::scrolling::PrimaryScrollSelection,
         axis: Axis,
         reverse: bool,
         physics: ScrollPhysics,

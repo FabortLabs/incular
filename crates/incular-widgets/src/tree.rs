@@ -1053,6 +1053,7 @@ pub enum RenderKind {
     TextField(Box<TextFieldRender>),
     Scroll {
         controller: ScrollController,
+        uses_primary_scope: bool,
         axis: Axis,
         reverse: bool,
         physics: ScrollPhysics,
