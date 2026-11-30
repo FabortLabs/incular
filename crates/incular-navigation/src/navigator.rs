@@ -2154,8 +2154,26 @@ impl Navigator {
             state.routes = kept;
             route.assign_identity(next_route_id(&mut state));
             let id = route.id;
-            if state.records_page_transitions && route.transition.animation().is_some() {
-                state.bulk_visual_retirements.extend(removed.iter().map(|(entry, _)| (entry.route.id, id)));
+            if state.records_page_transitions {
+                let animates = route.transition.animation().is_some();
+                if !state.bulk_visual_retirements.is_empty() {
+                    let surviving: HashSet<_> = state.routes.iter().map(|entry| entry.route.id).collect();
+                    let retiring: HashSet<_> = removed.iter().map(|(entry, _)| entry.route.id).collect();
+                    state.bulk_visual_retirements.retain(|_, replacement| {
+                        if animates && retiring.contains(replacement) {
+                            // Two commits can arrive before the outlet's
+                            // next frame. Keep the original mounted batch
+                            // tied to the newest replacement in that chain.
+                            *replacement = id;
+                            true
+                        } else {
+                            surviving.contains(replacement)
+                        }
+                    });
+                }
+                if animates {
+                    state.bulk_visual_retirements.extend(removed.iter().map(|(entry, _)| (entry.route.id, id)));
+                }
             }
             state.routes.push(RouteEntry {
                 route: route.clone(),

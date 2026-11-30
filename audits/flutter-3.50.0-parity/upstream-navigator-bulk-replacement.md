@@ -61,3 +61,11 @@ original root. The authored pinned
 route results complete before their widgets unmount, in top-down
 order. The native test checks those real results and mounted
 lifetimes separately. Twenty-nine focused native checks passed.
+
+The paired authored `interrupted_bulk_route_retention_test.dart` covers
+a second bulk replacement before the first frame and after the first
+replacement has already animated for 100 ms. Both pinned Flutter
+variants retain the earlier offstage widgets until the newest push
+settles. Incular now also carries the already-mounted retiring batch
+across both interruption paths instead of disposing it when the first
+replacement disappears. Neither variant adds an upstream registration.

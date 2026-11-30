@@ -1422,6 +1422,32 @@ impl RouteOutlet {
         let previous = std::mem::take(&mut state.presented);
         let top = routes.last().map(|route| route.id);
         let previous_top = previous.last().map(|route| route.id);
+        if !bulk_retirements.is_empty() {
+            let mut placement_for_removed_anchors = HashMap::new();
+            for leaving in &mut state.exiting {
+                if !leaving.bulk {
+                    continue;
+                }
+                let Some(replacement) = leaving.until
+                    .and_then(|gate| bulk_retirements.get(&gate))
+                    .copied()
+                    .filter(|replacement| live.contains(replacement))
+                else {
+                    continue;
+                };
+                leaving.until = Some(replacement);
+                if let ExitPlacement::Above(anchor) = leaving.placement
+                    && !live.contains(&anchor)
+                {
+                    leaving.placement = *placement_for_removed_anchors.entry(anchor).or_insert_with(|| {
+                        previous.iter().take_while(|route| route.id != anchor)
+                            .filter(|route| live.contains(&route.id))
+                            .last()
+                            .map_or(ExitPlacement::Bottom, |route| ExitPlacement::Above(route.id))
+                    });
+                }
+            }
+        }
         let mut preceding_live = None;
         for old in &previous {
             if live.contains(&old.id) {
@@ -1439,6 +1465,7 @@ impl RouteOutlet {
                         route: old.clone(),
                         placement: preceding_live.map_or(ExitPlacement::Bottom, ExitPlacement::Above),
                         visible: previous_top == Some(old.id),
+                        bulk: true,
                         until: Some(replacement),
                     });
                 }
@@ -1466,6 +1493,7 @@ impl RouteOutlet {
                         route: old.clone(),
                         placement,
                         visible: true,
+                        bulk: false,
                         until: None,
                     });
                 }
@@ -1488,6 +1516,7 @@ impl RouteOutlet {
                     route: old.clone(),
                     placement,
                     visible: true,
+                    bulk: false,
                     until: Some(replacement),
                 });
             } else {
@@ -1497,6 +1526,7 @@ impl RouteOutlet {
                     route: old.clone(),
                     placement: ExitPlacement::Top,
                     visible: true,
+                    bulk: false,
                     until: None,
                 });
             }
@@ -2374,12 +2404,15 @@ fn retain_unfinished_exits(
     routes: &[Route],
     now: incular_core::time::Instant,
 ) -> Vec<AnimationController> {
-    let settled = |id: RouteId| {
-        routes
-            .iter()
-            .find(|route| route.id == id)
-            .and_then(|route| route.transition.animation())
-            .is_none_or(|animation| !animation.is_animating() || animation.is_done_at(now))
+    let mut settlements = HashMap::new();
+    let mut settled = |id: RouteId| {
+        *settlements.entry(id).or_insert_with(|| {
+            routes
+                .iter()
+                .find(|route| route.id == id)
+                .and_then(|route| route.transition.animation())
+                .is_none_or(|animation| !animation.is_animating() || animation.is_done_at(now))
+        })
     };
     let mut finished = Vec::new();
     state.exiting.retain(|leaving| match leaving.until {
@@ -2416,6 +2449,8 @@ struct Exiting {
     placement: ExitPlacement,
     /// Lower pages in a bulk removal remain mounted but unpainted and inert.
     visible: bool,
+    /// An explicit bulk removal can be chained to a subsequent bulk push.
+    bulk: bool,
     /// For a replaced route, the replacement whose animation it waits for;
     /// a popped route waits for its own reverse animation.
     until: Option<RouteId>,

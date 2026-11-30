@@ -333,3 +333,40 @@ fn bulk_replacement_keeps_the_departing_top_secondary_animation_connected() {
     assert!(!visible(&host.rt, "/") && !visible(&host.rt, "A"));
     assert!(visible(&host.rt, "B"));
 }
+
+#[test]
+fn two_bulk_pushes_keep_the_existing_offstage_widgets_until_the_last_push_settles() {
+    for present_first in [false, true] {
+        let nav = Navigator::new();
+        let root = nav.push(page("root"));
+        let mut host = Host::mount(&nav);
+        for (index, name) in ["1", "2", "3"].into_iter().enumerate() {
+            nav.push(page(name));
+            host.settle(1 + (index as u64) * 550);
+        }
+        nav.push_and_remove_until(page("4"), |route| route.id == root);
+        if present_first {
+            host.frame(1651);
+            host.frame(1651);
+            host.frame(1751);
+        }
+        nav.push_and_remove_until(page("5"), |route| route.id == root);
+        host.frame(1752);
+        host.frame(1752);
+        host.frame(1872);
+        for name in ["1", "2", "3"] {
+            assert!(
+                host.mounted(name),
+                "lost {name}, first push presented: {present_first}"
+            );
+        }
+        assert!(!visible(&host.rt, "1") && !visible(&host.rt, "2"));
+        assert!(visible(&host.rt, "5"));
+        host.settle(1873);
+        for name in ["1", "2", "3", "4"] {
+            assert!(!host.mounted(name));
+        }
+        assert!(visible(&host.rt, "5"));
+        assert!(host.mounted("root"));
+    }
+}
