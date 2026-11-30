@@ -18,8 +18,8 @@
 //! Use [`RawTooltip::with_animated_builder`] to receive Flutter's show/hide
 //! animation for the tooltip content. The ordinary Rust component builder
 //! retains its immediate, unanimated presentation unless a style is set.
-//! Acoustic and haptic effects belong to a platform adapter and are not
-//! emitted by this crate.
+//! Touch gestures request platform feedback through the window's optional
+//! sound and haptic sinks. Desktop conventions produce no feedback.
 
 use incular_animation::{
     AnimationController, AnimationSource, AnimationStatus, AnimationStyle, Curve, CurvedAnimation,
@@ -33,7 +33,7 @@ use std::fmt;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-use incular_config::{Alignment, Constraints, TransientPresentation};
+use incular_config::{Alignment, Constraints, TargetPlatform, TransientPresentation};
 use incular_core::{Offset, Size};
 use incular_gestures::{PointerDeviceKind, RawPointerEvent};
 use incular_rendering::LayerLink;
@@ -226,6 +226,51 @@ impl Drop for TooltipPresentation {
     fn drop(&mut self) {
         self.timeline.dispose();
         self.curved.dispose();
+    }
+}
+
+struct TooltipGestureFeedback {
+    platform: TargetPlatform,
+    sound: Option<incular_platform::SystemSound>,
+    haptics: Option<crate::tree::HapticFeedbackSink>,
+}
+
+impl TooltipGestureFeedback {
+    fn of(context: &crate::BuildContext<'_>) -> Self {
+        Self {
+            platform: context.depend_on::<TargetPlatform>().unwrap_or_default(),
+            sound: context.system_sound(),
+            haptics: context.haptic_feedback(),
+        }
+    }
+
+    fn play(&self, controller: &RawTooltipController, long_press: bool) {
+        use incular_platform::{HapticFeedbackType, SystemSoundType};
+
+        if controller.state.borrow().detached || controller.is_presenting() {
+            return;
+        }
+        let sound = || {
+            if let Some(sound) = &self.sound {
+                sound.play(SystemSoundType::Click);
+            }
+        };
+        let haptic = |effect| {
+            if let Some(haptics) = &self.haptics {
+                haptics.emit(effect);
+            }
+        };
+        match (self.platform, long_press) {
+            (TargetPlatform::Android | TargetPlatform::Fuchsia, false) => sound(),
+            (TargetPlatform::Android | TargetPlatform::Fuchsia, true) => {
+                haptic(HapticFeedbackType::Vibrate);
+            }
+            (TargetPlatform::Ios, true) => {
+                sound();
+                haptic(HapticFeedbackType::HeavyImpact);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -1068,7 +1113,14 @@ impl crate::SingleChildLayoutDelegate for ViewportTooltipLayout {
                 vertical_offset: self.vertical_offset,
             })
         } else {
-            crate::position_dependent_box(size, child, self.target, self.prefer_below, self.vertical_offset, 10.0)
+            crate::position_dependent_box(
+                size,
+                child,
+                self.target,
+                self.prefer_below,
+                self.vertical_offset,
+                10.0,
+            )
         }
     }
 
@@ -1471,7 +1523,10 @@ impl RawTooltip {
     /// Overrides the default, viewport-constrained tooltip placement.
     /// A position delegate takes precedence over Incular's anchor options.
     #[must_use]
-    pub fn position_delegate(mut self, delegate: impl Fn(TooltipPositionContext) -> Offset + 'static) -> Self {
+    pub fn position_delegate(
+        mut self,
+        delegate: impl Fn(TooltipPositionContext) -> Offset + 'static,
+    ) -> Self {
         self.position_delegate = Some(Rc::new(delegate));
         self
     }
@@ -1572,7 +1627,7 @@ impl RawTooltip {
         }
     }
 
-    fn build(&self) -> Widget {
+    fn build(&self, context: &crate::BuildContext<'_>) -> Widget {
         if !self.enabled || !self.has_overlay_content() {
             return self.child.clone();
         }
@@ -1659,9 +1714,15 @@ impl RawTooltip {
                         let _ = cancel.dismiss_by_pointer_at(cancel_time.get());
                     }
                 };
+                let feedback = self
+                    .enable_feedback
+                    .then(|| TooltipGestureFeedback::of(context));
                 if self.trigger_mode == TooltipTriggerMode::Tap {
                     gestures = gestures
                         .on_tap(move || {
+                            if let Some(feedback) = &feedback {
+                                feedback.play(&trigger, false);
+                            }
                             let _ = trigger.trigger_tap_at(trigger_time.get());
                         })
                         .on_tap_cancel(dismiss_canceled);
@@ -1669,6 +1730,9 @@ impl RawTooltip {
                     let release = controller.clone();
                     gestures = gestures
                         .on_long_press(move || {
+                            if let Some(feedback) = &feedback {
+                                feedback.play(&trigger, true);
+                            }
                             let _ = trigger.trigger_touch_at(trigger_time.get(), true);
                         })
                         .on_long_press_up(move || release.release_touch_at(last_event_time.get()))
@@ -1853,7 +1917,7 @@ impl From<RawTooltip> for Widget {
                 }
                 let revision = value.controller.revision_cell();
                 let value = value.clone();
-                Widget::stateful_builder(revision, move |_| value.build())
+                Widget::stateful_builder(revision, move |context| value.build(context))
             },
         )
     }

@@ -721,6 +721,10 @@ impl<'a> BuildContext<'a> {
         self.find()
     }
 
+    pub(crate) fn haptic_feedback(&self) -> Option<super::HapticFeedbackSink> {
+        self.find()
+    }
+
     /// Current logical viewport from the native/runtime environment. This is
     /// independent of inherited `MediaQuery` overrides and subscribes only to
     /// viewport changes in the owning retained window.

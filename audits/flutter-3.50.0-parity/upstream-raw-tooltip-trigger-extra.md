@@ -61,3 +61,20 @@ tooltip, trigger mode, enableFeedback, and the three configured
 timers. Default hover and touch delays are 0 and 1.5 seconds, and a
 configured 1/2 second pair does not change the 100 ms exit delay.
 All five focused native lifecycle and diagnostics tests passed.
+
+## Platform touch feedback
+
+The exact pinned Android-default haptic registration at 1507
+passed. A mounted native tooltip's accepted long press now sends
+one default vibration through the existing window haptic sink.
+The test decodes the actual Flutter-compatible platform method
+and verifies its null argument. It also checks that disabling
+feedback suppresses the request, that iOS long press selects a
+click and heavy impact, that Android tap selects a click, and
+that desktop long press produces neither. Hover-opening does not
+play feedback or cause a subsequent press to repeat it while
+already open. These tests verify requests sent to a host adapter,
+not haptic output on physical devices.
+
+All 26 focused native tooltip, platform haptic codec, and long-press
+drag feedback tests passed.

@@ -53,6 +53,8 @@ impl WidgetTree {
     #[must_use]
     pub fn with_text_engine(text_engine: TextEngine) -> Self {
         let dependency_root = DependencyContext::new();
+        let haptic_feedback = HapticFeedbackSink::default();
+        dependency_root.insert(haptic_feedback.clone());
         let automatic_keep_alives = crate::advanced_slivers::AutomaticKeepAliveQueue::default();
         dependency_root.insert(automatic_keep_alives.clone());
         let environment = RuntimeEnvironment::default();
@@ -111,7 +113,7 @@ impl WidgetTree {
             pending_editable_scroll_reveals: Vec::new(),
             scroll_storage: FastHashMap::default(),
             input: InputState::default(),
-            haptic_feedback_handler: None,
+            haptic_feedback,
             semantics: SemanticsTree::new(),
             #[cfg(debug_assertions)]
             semantic_role_issues: Vec::new(),

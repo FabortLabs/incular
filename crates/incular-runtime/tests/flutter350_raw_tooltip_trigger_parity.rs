@@ -477,3 +477,149 @@ fn a_tap_wins_against_an_ancestor_vertical_drag_and_expires_at_touch_delay() {
     assert!(!probe.frame(3120));
     assert_eq!(drags.get(), 0);
 }
+
+mod feedback {
+    use super::*;
+    use incular_config::TargetPlatform;
+    use incular_platform::{
+        FlutterPlatformMessenger, HapticFeedback, SystemSoundType,
+        message_codecs::{JsonMethodCodec, MethodCall},
+    };
+    use std::{
+        cell::RefCell,
+        convert::Infallible,
+        future::{Future, ready},
+    };
+
+    #[derive(Debug, PartialEq)]
+    enum Effect {
+        Haptic(&'static str, MethodCall<serde_json::Value>),
+        Sound(SystemSoundType),
+    }
+
+    type Log = Rc<RefCell<Vec<Effect>>>;
+
+    struct Messenger(Log);
+
+    impl FlutterPlatformMessenger for Messenger {
+        type Error = Infallible;
+
+        fn send_platform_message(
+            &mut self,
+            channel: &'static str,
+            payload: Option<Vec<u8>>,
+        ) -> impl Future<Output = Result<Option<Vec<u8>>, Infallible>> {
+            self.0.borrow_mut().push(Effect::Haptic(
+                channel,
+                JsonMethodCodec::decode_method_call(payload.as_deref().unwrap()).unwrap(),
+            ));
+            ready(Ok(None))
+        }
+    }
+
+    fn haptic(arguments: serde_json::Value) -> Effect {
+        Effect::Haptic(
+            "flutter/platform",
+            MethodCall {
+                method: "HapticFeedback.vibrate".into(),
+                arguments,
+            },
+        )
+    }
+
+    fn tooltip(
+        platform: TargetPlatform,
+        mode: TooltipTriggerMode,
+        enable: Option<bool>,
+    ) -> (Fixture, Log) {
+        let controller = RawTooltipController::new();
+        let raw = RawTooltip::with_builder(
+            Widget::box_(Size::new(100., 100.), Color::WHITE),
+            TooltipComponentBuilder::new(|| Widget::box_(Size::new(40., 20.), Color::BLACK)),
+        )
+        .controller(controller.clone())
+        .trigger_mode(mode)
+        .vertical_offset(24.);
+        let raw = match enable {
+            Some(enable) => raw.enable_feedback(enable),
+            None => raw,
+        };
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let scene = Widget::environment_scope(platform, Center::new(raw).into());
+        let mut runtime = Runtime::new(scene).unwrap();
+        let haptics = RefCell::new(HapticFeedback::new(Messenger(log.clone())));
+        runtime.set_haptic_feedback_handler(Some(Rc::new(move |effect| {
+            pollster::block_on(haptics.borrow_mut().request(Some(effect))).unwrap();
+        })));
+        let sounds = log.clone();
+        runtime
+            .system_sound()
+            .bind_host(move |effect| sounds.borrow_mut().push(Effect::Sound(effect)));
+        let mut fixture = Fixture {
+            runtime,
+            start: Instant::now(),
+            controller,
+            triggers: Rc::new(Cell::new(0)),
+        };
+        assert!(!fixture.frame(0));
+        (fixture, log)
+    }
+
+    #[test]
+    fn an_android_long_press_requests_one_platform_vibration_only_when_enabled() {
+        for enable in [None, Some(false)] {
+            let (mut probe, effects) = tooltip(
+                TargetPlatform::Android,
+                TooltipTriggerMode::LongPress,
+                enable,
+            );
+            probe.pointer(1, PointerDeviceKind::Touch, PointerPhase::Down, 10);
+            probe.frame(509);
+            assert!(effects.borrow().is_empty());
+            assert!(probe.frame(510));
+            probe.pointer(1, PointerDeviceKind::Touch, PointerPhase::Up, 530);
+            probe.frame(540);
+            let expected = if enable == Some(false) {
+                vec![]
+            } else {
+                vec![haptic(serde_json::Value::Null)]
+            };
+            assert_eq!(*effects.borrow(), expected);
+        }
+    }
+
+    #[test]
+    fn feedback_dispatch_uses_the_platform_policy_and_does_not_repeat_for_an_open_hover() {
+        let (mut ios, effects) = tooltip(TargetPlatform::Ios, TooltipTriggerMode::LongPress, None);
+        assert!(ios.long_press(1, 10).0);
+        assert_eq!(
+            *effects.borrow(),
+            [
+                Effect::Sound(SystemSoundType::Click),
+                haptic(serde_json::json!("HapticFeedbackType.heavyImpact")),
+            ]
+        );
+
+        let (mut android, effects) =
+            tooltip(TargetPlatform::Android, TooltipTriggerMode::Tap, None);
+        android.pointer(1, PointerDeviceKind::Mouse, PointerPhase::Move, 10);
+        assert!(android.frame(10));
+        assert!(android.tap(2, 40));
+        assert!(
+            effects.borrow().is_empty(),
+            "the hover already created the tooltip"
+        );
+
+        android
+            .controller
+            .hide_at(android.start + Duration::from_millis(60));
+        assert!(!android.frame(70));
+        assert!(android.tap(3, 90));
+        assert_eq!(*effects.borrow(), [Effect::Sound(SystemSoundType::Click)]);
+
+        let (mut desktop, effects) =
+            tooltip(TargetPlatform::Linux, TooltipTriggerMode::LongPress, None);
+        assert!(desktop.long_press(1, 10).0);
+        assert!(effects.borrow().is_empty());
+    }
+}

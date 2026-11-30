@@ -3855,8 +3855,8 @@ impl WidgetTree {
             feedback_origin: start,
             velocity: crate::gestures::Velocity::ZERO,
         });
-        if source.haptic_feedback_on_start() && let Some(handler) = &self.haptic_feedback_handler {
-            handler(incular_platform::HapticFeedbackType::SelectionClick);
+        if source.haptic_feedback_on_start() {
+            self.emit_haptic_feedback(incular_platform::HapticFeedbackType::SelectionClick);
         }
         if let Some(position) = source.update(session, position) {
             self.update_drag_target(key, position);
@@ -3890,9 +3890,7 @@ impl WidgetTree {
 
     #[doc(hidden)]
     pub fn emit_haptic_feedback(&self, effect: incular_platform::HapticFeedbackType) {
-        if let Some(handler) = &self.haptic_feedback_handler {
-            handler(effect);
-        }
+        self.haptic_feedback.emit(effect);
     }
 
     #[doc(hidden)]
@@ -3900,7 +3898,7 @@ impl WidgetTree {
         &mut self,
         handler: Option<Rc<dyn Fn(incular_platform::HapticFeedbackType)>>,
     ) {
-        self.haptic_feedback_handler = handler;
+        *self.haptic_feedback.0.borrow_mut() = handler;
     }
     pub(super) fn drag_source(&self, element: ElementId) -> Option<Rc<dyn RetainedDragSource>> {
         match self.elements.get(element.0)?.widget.kind() {

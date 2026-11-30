@@ -7171,3 +7171,4 @@ packages/flutter/test/widgets/raw_tooltip_test.dart	1704	default RawTooltip debu
 packages/flutter/test/widgets/raw_tooltip_test.dart	1728	RawTooltip implements debugFillProperties	paired-match	upstream-raw-tooltip-trigger-extra.md#removal-rebuild-boundaries-and-diagnostics
 packages/flutter/test/widgets/raw_tooltip_test.dart	2267	Does not rebuild on mouse connect/disconnect	paired-match	upstream-raw-tooltip-trigger-extra.md#removal-rebuild-boundaries-and-diagnostics
 packages/flutter/test/widgets/raw_tooltip_test.dart	2537	Tooltip does not rebuild for show/hide animation	paired-match	upstream-raw-tooltip-trigger-extra.md#removal-rebuild-boundaries-and-diagnostics
+packages/flutter/test/widgets/raw_tooltip_test.dart	1507	Haptic feedback	paired-match	upstream-raw-tooltip-trigger-extra.md#platform-touch-feedback

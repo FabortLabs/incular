@@ -13,6 +13,21 @@ use std::{
     time::Duration,
 };
 
+type HapticHandler = Rc<dyn Fn(incular_platform::HapticFeedbackType)>;
+
+/// A window-local handle stays current when the embedder replaces its sink.
+#[derive(Clone, Default)]
+pub(crate) struct HapticFeedbackSink(Rc<RefCell<Option<HapticHandler>>>);
+
+impl HapticFeedbackSink {
+    pub(crate) fn emit(&self, effect: incular_platform::HapticFeedbackType) {
+        let handler = self.0.borrow().clone();
+        if let Some(handler) = handler {
+            handler(effect);
+        }
+    }
+}
+
 /// Sequence numbering widget trees so scroll-attachment owners stay
 /// distinct across trees (and runtimes) even when arena indices overlap.
 static TREE_SEQUENCE: IdGenerator = IdGenerator::new();
@@ -1912,7 +1927,7 @@ pub struct WidgetTree {
     scroll_storage: FastHashMap<ElementId, ScrollNotificationSubscription>,
     /// Pointer, gesture, drag and scroll-interaction state.
     input: InputState,
-    haptic_feedback_handler: Option<Rc<dyn Fn(incular_platform::HapticFeedbackType)>>,
+    haptic_feedback: HapticFeedbackSink,
     semantics: SemanticsTree,
     #[cfg(debug_assertions)]
     semantic_role_issues: Vec<incular_semantics::SemanticRoleIssue>,
