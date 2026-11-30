@@ -1493,7 +1493,6 @@ impl RouteOutlet {
         }
         let live: HashSet<RouteId> = routes.iter().map(|route| route.id).collect();
         let previous = std::mem::take(&mut state.presented);
-        let top = routes.last().map(|route| route.id);
         let previous_top = previous.last().map(|route| route.id);
         if !bulk_retirements.is_empty() {
             let mut placement_for_removed_anchors = HashMap::new();
@@ -1545,13 +1544,40 @@ impl RouteOutlet {
                 // Uninstalled routes do not get mounted just to retire.
                 continue;
             }
+            let decision = decisions.exiting(old.id);
+            if previous_top == Some(old.id)
+                && let Some(replacement) = routes.last().filter(|replacement| pushed.contains(&replacement.id))
+                && (decision.is_none()
+                    || (decision.is_some_and(|(exit, _)| !exit.animates())
+                        && decisions.entering(replacement.id) == Some(PageEntering::Push)
+                        && replacement.heroes().preparing_flight()))
+            {
+                // A push replacement keeps the old presentation under the
+                // new one even when the old route has no animation. The
+                // initial Hero layout needs the same source when a pages
+                // update completes the old top instead of reversing it.
+                let placement = routes
+                    .iter()
+                    .rev()
+                    .skip(1)
+                    .find(|candidate| !state.deferred_batch.contains_key(&candidate.id))
+                    .map_or(ExitPlacement::Bottom, |candidate| ExitPlacement::Above(candidate.id));
+                state.exiting.push(Exiting {
+                    route: old.clone(),
+                    placement,
+                    visible: true,
+                    bulk: false,
+                    until: Some(replacement.id),
+                });
+                continue;
+            }
             let Some(controller) = old.transition.animation() else {
                 continue;
             };
             if controller.is_dismissed() {
                 continue;
             }
-            if let Some((exiting, location)) = decisions.exiting(old.id) {
+            if let Some((exiting, location)) = decision {
                 // A declarative removal: the delegate decided.
                 if exiting.animates() {
                     let placement = if previous_top == Some(old.id) {
@@ -1577,32 +1603,15 @@ impl RouteOutlet {
             if previous_top != Some(old.id) {
                 continue;
             }
-            if let Some(replacement) = top.filter(|top| pushed.contains(top)) {
-                // `pushReplacement`: the old page stays, as it was, under the
-                // new one until the new one has animated in.
-                let placement = if routes.len() > 1 {
-                    ExitPlacement::Above(routes[routes.len() - 2].id)
-                } else {
-                    ExitPlacement::Bottom
-                };
-                state.exiting.push(Exiting {
-                    route: old.clone(),
-                    placement,
-                    visible: true,
-                    bulk: false,
-                    until: Some(replacement),
-                });
-            } else {
-                // `pop`: the route animates out on top of the stack.
-                reverse_exit(old, &controller, now);
-                state.exiting.push(Exiting {
-                    route: old.clone(),
-                    placement: ExitPlacement::Top,
-                    visible: true,
-                    bulk: false,
-                    until: None,
-                });
-            }
+            // `pop`: the route animates out on top of the stack.
+            reverse_exit(old, &controller, now);
+            state.exiting.push(Exiting {
+                route: old.clone(),
+                placement: ExitPlacement::Top,
+                visible: true,
+                bulk: false,
+                until: None,
+            });
         }
         for exiting in &state.exiting {
             if let Some(animation) = exiting.route.transition.route_animation() {

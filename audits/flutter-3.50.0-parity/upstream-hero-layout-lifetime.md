@@ -36,3 +36,38 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_hero_first_frame --test flutter350_hero_interruption \
   --test flutter350_hero_user_gesture -- --test-threads=1
 ```
+
+## Initial navigation, replacements, and global keys
+
+Pinned :2474, :2791, :2873, :2975, and :3142 passed. The native test
+mounts a named non-default history without starting a shuttle, and
+confirms only the requested page's label is visible. In the other
+scenes a 200×200 source flies to a 100×100 destination after a push
+replacement, after inserting two pages in the same update, and
+after replacing an unrelated lower page. Geometry at 100 ms is
+166.67×166.67 in every case, so the larger intermediate page cannot
+be substituted as the source.
+
+Before the fix the departing Hero did not paint on the invisible
+measurement frame of a push replacement or of a declaration that
+also replaced a lower page. The outlet keeps the previous top
+painted when a replacement is animating, even if that previous
+route has no controller. For a declarative Hero preparation it also
+preserves that source when the delegate completes it immediately.
+All pending results and stack membership remain separate from its
+temporary presentation.
+
+A distinct native global key tracks each actual stateful endpoint.
+On the send and return, the original mounted element and its
+mutated state survive without a duplicate registration. All 48
+focused native checks passed, including secondary route animation,
+bulk replacements, and declarative interruption.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/heroes_test.dart \
+  'Handles transitions when a non-default initial route is set'   'Heroes fly on pushReplacement'   'Can add two page with heroes simultaneously using page API.'   'Can still trigger hero even if page underneath changes'   "From hero's state should be preserved, heroes work well with child widgets that has global keys"
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_hero_page_transactions --test flutter350_navigator_replacement_secondary \
+  --test flutter350_navigator_interrupted_pages --test flutter350_navigator_bulk_replace \
+  -- --test-threads=1
+```
