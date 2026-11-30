@@ -6,8 +6,11 @@ to the 240×240 root. Flutter's actual raster swaps the only marked
 pixel between (145,85) and (215,85). Incular's mounted WGPU readback
 does the same at device pixel ratios 1 and 2. The popup stays
 mounted; its old position stops accepting input on that frame,
-and the new position accepts it. The runtime does not expose
-Flutter's physical RenderTheater ancestry, so :1554 is partial.
+and the new position accepts it. A retained compositor test now
+reproduces the missing ancestry assertion: the same open popup
+starts within all three manual overlay paint ancestors, then is
+present only within the root. Its LayoutBuilder runs once per state
+while the nearest overlay's ordinary entry remains at one layout.
 
 A second Flutter reference keeps the popup's own stack unclipped
 and selects the manual overlay's clip explicitly. A colored
@@ -30,3 +33,13 @@ show again does not cross the unrelated entry; removing it exposes
 the magenta pixel and that popup's hit on the same frame. The three
 native WGPU tests cover clipping, root retargeting and entry ordering;
 the supplemental references add no upstream coverage credit.
+
+
+The unchanged :1661 and :1720 registrations and corresponding native
+mounted layer-tree tests also pass. Replacing the nearest manual
+overlay transfers the popup to a distinct active compositor owner,
+while the keyed declaration survives. Inserting a new outer overlay
+keeps the original and intermediate hosts active but removes the
+root-selected popup from both of their actual compositor subtrees.
+These are scene-graph assertions, not conclusions from matching sizes
+or a public constructor name.
