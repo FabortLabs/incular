@@ -61,6 +61,7 @@ mod editable_paint;
 mod dx;
 mod environment;
 mod glyph_icon;
+mod icon_theme;
 mod explicit_animations;
 pub mod extensions;
 mod stateful_builder;
@@ -234,9 +235,10 @@ pub use drag_drop::{
     DraggableDetails, LongPressDraggable,
 };
 pub use glyph_icon::GlyphIcon;
+pub use icon_theme::{IconTheme, IconThemeBuilder, IconThemeData};
 pub use environment::{
     ContentSensitivity, DisplayCornerRadii, DefaultSelectionStyle, DefaultTextHeightBehavior, DefaultTextStyle,
-    Directionality, IconTheme, InheritedProvider, Localizations, LookupBoundary, MediaQuery,
+    Directionality, InheritedProvider, Localizations, LookupBoundary, MediaQuery,
     MediaQueryData, MediaQueryEdges, Orientation, OrientationBuilder, PrimaryScrollController,
     ScrollConfiguration, SensitiveContent, SensitiveContentHost, TickerMode, TickerModeData,
     TickerModeEnabledNotifier, TickerModeValuesNotifier,

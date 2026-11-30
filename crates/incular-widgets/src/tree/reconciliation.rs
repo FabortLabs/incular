@@ -108,6 +108,13 @@ fn element_environment(
                                     .downcast_ref::<incular_text::TextHeightBehavior>()
                                     == Some(height)
                             })
+                        || previous.value.downcast_ref::<crate::IconTheme>().is_some_and(
+                            |theme| {
+                                next.value
+                                    .downcast_ref::<crate::IconTheme>()
+                                    .is_some_and(|next| next.data() == theme.data())
+                            },
+                        )
                         || previous
                             .value
                             .downcast_ref::<crate::environment::DefaultTextParagraph>()

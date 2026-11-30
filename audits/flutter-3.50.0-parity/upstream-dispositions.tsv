@@ -7073,6 +7073,12 @@ packages/flutter/test/widgets/icon_test.dart	369	Theme-level fill, weight, grade
 packages/flutter/test/widgets/icon_test.dart	392	TextStyle's blendMode should bind in foreground property	reference-ran-incular-open	upstream-glyph-icon.md
 packages/flutter/test/widgets/icon_test.dart	412	Throws if given invalid values	paired-match	upstream-glyph-icon.md
 packages/flutter/test/widgets/icon_test.dart	421	Icon does not crash at zero area	paired-match	upstream-glyph-icon.md
+packages/flutter/test/widgets/icon_theme_data_test.dart	9	IconThemeData control test	paired-match	upstream-icon-theme-data.md
+packages/flutter/test/widgets/icon_theme_data_test.dart	53	with first null	paired-match	upstream-icon-theme-data.md
+packages/flutter/test/widgets/icon_theme_data_test.dart	68	IconThemeData lerp special cases	paired-match	upstream-icon-theme-data.md
+packages/flutter/test/widgets/icon_theme_data_test.dart	74	with second null	paired-match	upstream-icon-theme-data.md
+packages/flutter/test/widgets/icon_theme_data_test.dart	89	with both null	paired-match	upstream-icon-theme-data.md
+packages/flutter/test/widgets/icon_theme_data_test.dart	103	Throws if given invalid values	paired-match	upstream-icon-theme-data.md
 packages/flutter/test/widgets/image_icon_test.dart	18	ImageIcon sizing - no theme, default size	paired-match	upstream-image-icon.md
 packages/flutter/test/widgets/image_icon_test.dart	28	Icon opacity	paired-match	upstream-image-icon.md
 packages/flutter/test/widgets/image_icon_test.dart	40	ImageIcon sizing - no theme, explicit size	paired-match	upstream-image-icon.md

@@ -2,10 +2,12 @@
 
 use incular_config::{Alignment, TextDirection};
 use incular_core::{Color, Transform as CoreTransform};
+use incular_rendering::Shadow;
 use incular_text::{
     FontVariation, FontWeight, IconData, RichText, TextLeadingDistribution, TextOverflow,
     TextScaler, TextSpan,
 };
+use std::sync::Arc;
 
 use crate::{
     Builder, Center, IconTheme, MediaQuery, RichParagraph, Semantics, SizedBox, Transform, Widget,
@@ -22,6 +24,7 @@ pub struct GlyphIcon {
     color: Option<Color>,
     font_weight: Option<FontWeight>,
     axes: GlyphIconAxes,
+    shadows: Option<Arc<[Shadow]>>,
     apply_text_scaling: Option<bool>,
     semantic_label: Option<String>,
     text_direction: Option<TextDirection>,
@@ -36,6 +39,7 @@ impl GlyphIcon {
             color: None,
             font_weight: None,
             axes: GlyphIconAxes::default(),
+            shadows: None,
             apply_text_scaling: None,
             semantic_label: None,
             text_direction: None,
@@ -88,6 +92,13 @@ impl GlyphIcon {
     #[must_use]
     pub fn optical_size(mut self, optical_size: f32) -> Self {
         self.axes.optical_size = Some(validated_positive_axis(optical_size, "optical size"));
+        self
+    }
+
+    /// Overrides inherited shadows in paint order. An empty list disables them.
+    #[must_use]
+    pub fn shadows(mut self, shadows: impl Into<Arc<[Shadow]>>) -> Self {
+        self.shadows = Some(shadows.into());
         self
     }
 
@@ -222,6 +233,13 @@ impl From<GlyphIcon> for Widget {
                             }))
                             .collect();
                     style = style.font_variation_settings(&combined);
+                }
+                if let Some(shadows) = value.shadows.as_deref().or_else(|| {
+                    theme
+                        .as_ref()
+                        .and_then(|theme| theme.data().shadows_value())
+                }) {
+                    style = style.shadows(shadows.iter().copied());
                 }
                 if let Some(weight) = value.font_weight {
                     style = style.font_weight(weight);
