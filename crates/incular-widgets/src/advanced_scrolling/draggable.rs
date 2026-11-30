@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-use incular_animation::Curve;
+use incular_animation::{Curve, Ticker};
 use incular_core::{ChangeNotifier, ChangeNotifierSubscription, time::Instant};
 use incular_scroll::{MetricWriteError, ScrollController, ScrollPhysics};
 
@@ -486,9 +486,9 @@ impl DraggableScrollableController {
         })
     }
 
-    /// Starts a deterministic extent animation using the native cubic easing.
-    /// Call [`DraggableSizeAnimation::tick`] once per frame. Starting takes
-    /// activity ownership and interrupts the earlier sheet animation.
+    /// Starts an extent animation using the native cubic easing. A mounted
+    /// sheet advances automatically at frame time. A caller can take over
+    /// that clock by explicitly ticking the returned animation.
     pub fn animate_to(&self, size: f32, duration: Duration) -> Option<DraggableSizeAnimation> {
         self.start_animation(size, duration, None)
     }
@@ -516,16 +516,18 @@ impl DraggableScrollableController {
         let target = extent.with_current_size(size).current_size;
         state.mark_programmatic_change();
         let generation = state.start_activity();
-        Some(DraggableSizeAnimation {
-            state: Rc::downgrade(&state.state),
-            from: extent.current_size,
+        let animation = DraggableSizeAnimation::new(
+            &state.state,
+            extent.current_size,
             target,
             duration,
-            elapsed: Duration::ZERO,
             generation,
-            outcome: None,
             curve,
-        })
+        );
+        if state.state.borrow().uses_frame_clock {
+            animation.schedule();
+        }
+        Some(animation)
     }
 
     fn check_attachment(
@@ -598,61 +600,112 @@ pub enum DraggableAnimationStep {
 /// animation owns the activity generation stamped at creation: only the
 /// current generation's ticks write, so a superseded driver stops
 /// instead of fighting newer state.
+#[derive(Clone)]
 pub struct DraggableSizeAnimation {
     state: Weak<RefCell<SheetState>>,
+    driver: Rc<DraggableSizeDriver>,
+}
+
+struct DraggableSizeDriver {
     from: f32,
     target: f32,
     duration: Duration,
-    elapsed: Duration,
+    elapsed: Cell<Duration>,
     generation: u64,
-    outcome: Option<DraggableAnimationStep>,
+    outcome: Cell<Option<DraggableAnimationStep>>,
     curve: Option<Curve>,
 }
 
 impl DraggableSizeAnimation {
-    /// Advances the animation one frame. A tick whose generation no
-    /// longer owns the sheet — newer animation, new drag, reset,
-    /// detach, or dropped state — reports interrupted without writing.
-    pub fn tick(&mut self, delta: Duration) -> DraggableAnimationStep {
-        if let Some(outcome) = self.outcome {
-            return outcome;
+    fn new(
+        state: &Rc<RefCell<SheetState>>,
+        from: f32,
+        target: f32,
+        duration: Duration,
+        generation: u64,
+        curve: Option<Curve>,
+    ) -> Self {
+        Self {
+            state: Rc::downgrade(state),
+            driver: Rc::new(DraggableSizeDriver {
+                from,
+                target,
+                duration,
+                elapsed: Cell::new(Duration::ZERO),
+                generation,
+                outcome: Cell::new(None),
+                curve,
+            }),
         }
-        let current = self.state.upgrade().and_then(|state| {
+    }
+
+    fn schedule(&self) {
+        let Some(state) = self.current_sheet() else { return };
+        let handle = self.clone();
+        let ticker = Ticker::new(move |elapsed| {
+            let delta = elapsed.saturating_sub(handle.driver.elapsed.get());
+            if handle.advance(delta) != DraggableAnimationStep::Active {
+                handle.stop_frame_ticker();
+            }
+        });
+        let _ = ticker.start();
+        state.borrow_mut().size_ticker = Some(ticker);
+    }
+
+    fn current_sheet(&self) -> Option<Rc<RefCell<SheetState>>> {
+        self.state.upgrade().and_then(|state| {
             let owned = state
                 .borrow()
                 .activity
-                .is_some_and(|activity| activity.generation == self.generation);
+                .is_some_and(|activity| activity.generation == self.driver.generation);
             owned.then_some(state)
-        });
-        let Some(state) = current else {
-            self.outcome = Some(DraggableAnimationStep::Interrupted);
+        })
+    }
+
+    fn stop_frame_ticker(&self) {
+        if let Some(state) = self.current_sheet() {
+            let ticker = state.borrow_mut().size_ticker.take();
+            drop(ticker);
+        }
+    }
+
+    /// Takes over the frame clock and advances from the last sampled
+    /// extent. A superseded handle reports interruption without writing.
+    pub fn tick(&mut self, delta: Duration) -> DraggableAnimationStep {
+        self.stop_frame_ticker();
+        self.advance(delta)
+    }
+
+    fn advance(&self, delta: Duration) -> DraggableAnimationStep {
+        let driver = &self.driver;
+        if let Some(outcome) = driver.outcome.get() {
+            return outcome;
+        }
+        let Some(state) = self.current_sheet() else {
+            driver.outcome.set(Some(DraggableAnimationStep::Interrupted));
             return DraggableAnimationStep::Interrupted;
         };
-        self.elapsed = self.elapsed.saturating_add(delta);
-        let progress = if self.duration.is_zero() {
+        let elapsed = driver.elapsed.get().saturating_add(delta);
+        driver.elapsed.set(elapsed);
+        let progress = if driver.duration.is_zero() {
             1.0
         } else {
-            (self.elapsed.as_secs_f32() / self.duration.as_secs_f32()).clamp(0.0, 1.0)
+            (elapsed.as_secs_f32() / driver.duration.as_secs_f32()).clamp(0.0, 1.0)
         };
         let value = if progress >= 1.0 {
-            self.target
+            driver.target
         } else {
-            let eased = self.curve.as_ref().map_or_else(
+            let eased = driver.curve.as_ref().map_or_else(
                 || 1.0 - (1.0 - progress).powi(3),
                 |curve| curve.transform(progress),
             );
-            self.from + (self.target - self.from) * eased
+            driver.from + (driver.target - driver.from) * eased
         };
-        // Owner-checked, never invalidating: the entry currency check
-        // above is this tick's validation, so it must not cancel its own
-        // generation on the way through.
+        // The generation was verified before the write. A listener may
+        // take over synchronously; completing must not clear its ticker.
         DraggableScrollableState { state }.set_size_internal(value, false);
         if progress >= 1.0 {
-            // Token-conditional completion: report this handle's outcome
-            // without touching ownership state. A listener may have
-            // started a newer driver inside the notification above — that
-            // tenure stands on its own generation, unaffected here.
-            self.outcome = Some(DraggableAnimationStep::Completed);
+            driver.outcome.set(Some(DraggableAnimationStep::Completed));
             return DraggableAnimationStep::Completed;
         }
         DraggableAnimationStep::Active
@@ -661,7 +714,7 @@ impl DraggableSizeAnimation {
     /// Returns the target fractional extent.
     #[must_use]
     pub fn target(&self) -> f32 {
-        self.target
+        self.driver.target
     }
 }
 
@@ -939,6 +992,7 @@ impl<T> DraggableSheetConfig<T> {
             self.snap.clone(),
             self.controller.clone(),
         )?;
+        state.state.borrow_mut().uses_frame_clock = true;
         let child = (self.builder)(&state.inner_controller());
         Ok((state, child))
     }
@@ -1021,6 +1075,8 @@ struct SheetState {
     actuator_subscription: Option<ActuatorSubscription>,
     activity: Option<SheetActivity>,
     next_activity: u64,
+    uses_frame_clock: bool,
+    size_ticker: Option<Ticker>,
     snap: DraggableSnap,
     /// The sheet extent as a scroll position (offset = pixels above the
     /// minimum), driven by the release ballistic.
@@ -1088,6 +1144,8 @@ impl DraggableScrollableState {
             actuator_subscription: None,
             activity: None,
             next_activity: 0,
+            uses_frame_clock: false,
+            size_ticker: None,
             snap,
             extent_controller: ScrollController::new(),
             extent_subscription: None,
@@ -1201,6 +1259,7 @@ impl DraggableScrollableState {
             .checked_add(1)
             .expect("draggable activity identity space exhausted");
         let generation = state.next_activity;
+        state.size_ticker = None;
         state.activity = Some(SheetActivity { generation });
         generation
     }
@@ -1239,31 +1298,38 @@ impl DraggableScrollableState {
             // Use the current geometry after layout. The next frame provides
             // the new ticker's starting timestamp, not the previous layout.
             tick_resnap(
-                DraggableSizeAnimation {
-                    state: Rc::downgrade(&state.state),
-                    from: extent.current_size,
-                    target: motion.target,
-                    duration: Duration::from_secs_f32(motion.seconds),
-                    elapsed: Duration::ZERO,
+                DraggableSizeAnimation::new(
+                    &state.state,
+                    extent.current_size,
+                    motion.target,
+                    Duration::from_secs_f32(motion.seconds),
                     generation,
-                    outcome: None,
-                    curve: Some(Curve::Linear),
-                },
+                    Some(Curve::Linear),
+                ),
                 None,
             );
         });
     }
 
     fn mark_programmatic_change(&self) {
-        let mut state = self.state.borrow_mut();
-        state.extent.has_dragged = false;
-        state.extent.has_changed = true;
-        state.extent_controller.abort_activity();
+        let inner = {
+            let mut state = self.state.borrow_mut();
+            state.extent.has_dragged = false;
+            state.extent.has_changed = true;
+            state.extent_controller.abort_activity();
+            state.inner_controller.clone()
+        };
+        // Flutter goes idle on the inner ScrollPosition without changing
+        // its pixels before starting a programmatic sheet move.
+        let _ = inner.take_pending_animation();
+        inner.end_activity();
     }
 
     /// Cancels the active activity.
     pub fn cancel_activity(&self) {
-        self.state.borrow_mut().activity = None;
+        let mut state = self.state.borrow_mut();
+        state.activity = None;
+        state.size_ticker = None;
     }
 
     /// Returns the active activity generation, if a drag/ballistic sequence is

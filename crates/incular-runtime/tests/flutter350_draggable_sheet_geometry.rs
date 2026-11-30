@@ -1481,14 +1481,9 @@ impl SheetRouting {
     fn settle_fling(&mut self) {
         for tick in 1..=500 {
             self.time += Duration::from_millis(16);
-            let requested = self
-                .runtime
-                .run_frame_at(Constraints::tight(VIEW), self.time)
-                .unwrap()
-                .1
-                .requested_another_frame;
+            frame(&mut self.runtime, self.time);
             // Even a Flutter settle with no existing frame pumps once.
-            if !requested {
+            if !self.runtime.frame_requested() {
                 return;
             }
             assert_ne!(tick, 500, "sheet fling still requests frames");
@@ -1732,4 +1727,182 @@ fn a_fling_selects_the_snap_target_in_the_direction_of_momentum() {
         trial.fling_from_row(1, 180., 1_000., true);
         assert_eq!(trial.extent.size(), Some(0.25), "{platform:?}");
     }
+}
+
+impl SheetRouting {
+    fn step(&mut self, millis: u64) {
+        self.time += Duration::from_millis(millis);
+        frame(&mut self.runtime, self.time);
+    }
+
+    fn move_linearly(&self, size: f32) -> incular_widgets::DraggableSizeAnimation {
+        self.extent
+            .animate_to_with_curve(
+                size,
+                Duration::from_millis(200),
+                incular_animation::Curve::Linear,
+            )
+            .expect("live programmatic sheet")
+    }
+
+    fn check_size(&self, expected: f32) {
+        assert!(
+            (self.extent.size().unwrap() - expected).abs() < 1e-6,
+            "sheet extent {:?}, wanted {expected}",
+            self.extent.size()
+        );
+        assert!((bounds(&self.runtime, LIST).size.height / 600. - expected).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn mounted_jumps_and_driven_extents_clamp_and_preserve_the_inner_offset() {
+    for animate in [false, true] {
+        let mut trial = SheetRouting::new(TargetPlatform::Android, 100, 0.5);
+        let command = |trial: &mut SheetRouting, target| {
+            if animate {
+                let _ = trial.move_linearly(target); // Runtime advances the command after the handle is dropped.
+            } else {
+                assert!(trial.extent.jump_to(target));
+            }
+            let mut frames = 0;
+            loop {
+                frames += 1;
+                trial.time += Duration::from_millis(100);
+                frame(&mut trial.runtime, trial.time);
+                if !trial.runtime.frame_requested() {
+                    break;
+                }
+                assert!(frames < 8);
+            }
+            frames
+        };
+
+        let expected_pumps = if animate { 3 } else { 1 };
+        assert_eq!(command(&mut trial, 0.6), expected_pumps);
+        trial.check_size(0.6);
+        trial.check_visible(&[1, 20], &[70]);
+        assert_eq!(command(&mut trial, 0.4), expected_pumps);
+        trial.check_size(0.4);
+        trial.check_visible(&[1], &[20, 70]);
+
+        trial.fling_from_row(1, -600., 100., true);
+        trial.check_size(1.);
+        trial.check_visible(&[20], &[1, 70]);
+        let child_offset = trial.offset();
+        assert!(child_offset > 0.);
+        assert_eq!(command(&mut trial, 0.8), expected_pumps);
+        trial.check_size(0.8);
+        trial.check_visible(&[20], &[1, 70]);
+        assert_eq!(trial.offset(), child_offset);
+
+        command(&mut trial, 0.5);
+        assert_eq!(command(&mut trial, 0.), expected_pumps);
+        trial.check_size(0.25);
+    }
+}
+
+#[test]
+fn sheet_animate_to_cancels_a_previous_inner_ballistic_without_moving_its_pixels() {
+    let mut trial = SheetRouting::new(TargetPlatform::Android, 100, 0.5);
+    trial.fling_from(Offset::new(0., 300.), -300., 2_000., false);
+    trial.step(1_000);
+    trial.check_size(1.);
+    trial.check_visible(&[1], &[]);
+    let child_offset = trial.offset();
+
+    let _ = trial.move_linearly(0.9);
+    trial.settle_fling();
+    trial.check_size(0.9);
+    trial.check_visible(&[1], &[]);
+    assert_eq!(trial.offset(), child_offset);
+}
+
+#[test]
+fn real_drag_cancels_a_programmatic_sheet_animation_at_its_current_fraction() {
+    use incular_widgets::DraggableAnimationStep;
+    let mut trial = SheetRouting::new(TargetPlatform::Android, 100, 0.5);
+    let mut animation = trial.move_linearly(1.);
+    trial.step(0);
+    trial.step(100);
+    trial.check_size(0.75);
+    trial.drag_from_row(1, 60.);
+    trial.settle_fling();
+    trial.check_size(0.65);
+    assert_eq!(
+        animation.tick(Duration::from_secs(1)),
+        DraggableAnimationStep::Interrupted
+    );
+}
+
+#[test]
+fn a_new_animation_then_jump_each_interrupts_the_previous_ticker() {
+    use incular_widgets::DraggableAnimationStep;
+    let mut trial = SheetRouting::new(TargetPlatform::Android, 100, 0.5);
+    let mut first = trial.move_linearly(1.);
+    trial.step(0);
+    trial.step(100);
+    trial.check_size(0.75);
+
+    let mut next = trial.move_linearly(0.25);
+    trial.step(0);
+    trial.step(100);
+    trial.check_size(0.5);
+    assert_eq!(
+        first.tick(Duration::ZERO),
+        DraggableAnimationStep::Interrupted
+    );
+
+    assert!(trial.extent.jump_to(0.6));
+    trial.settle_fling();
+    trial.check_size(0.6);
+    assert_eq!(
+        next.tick(Duration::ZERO),
+        DraggableAnimationStep::Interrupted
+    );
+    assert!(!trial.runtime.frame_requested());
+}
+
+#[test]
+fn detaching_a_sheet_during_animate_to_cancels_its_frame_clock() {
+    use incular_widgets::{DraggableAnimationStep, SizedBox};
+    let mut trial = SheetRouting::new(TargetPlatform::Android, 100, 0.5);
+    let mut motion = trial.move_linearly(0.);
+    trial.step(0);
+    assert!(trial.runtime.frame_requested());
+    let root = trial.runtime.tree().root().unwrap();
+    trial
+        .runtime
+        .schedule_update(root, with_direction(SizedBox::shrink()))
+        .unwrap();
+    trial.step(16);
+    trial.step(16);
+    assert!(!trial.extent.is_attached());
+    assert!(!trial.runtime.frame_requested());
+    assert_eq!(
+        motion.tick(Duration::ZERO),
+        DraggableAnimationStep::Interrupted
+    );
+}
+
+#[test]
+fn manually_ticking_can_take_over_after_the_mounted_clock_has_advanced() {
+    use incular_widgets::DraggableAnimationStep;
+    let mut trial = SheetRouting::new(TargetPlatform::Android, 100, 0.5);
+    let mut animation = trial.move_linearly(1.);
+    trial.step(0);
+    trial.step(100);
+    trial.check_size(0.75);
+    assert_eq!(
+        animation.tick(Duration::from_millis(50)),
+        DraggableAnimationStep::Active
+    );
+    trial.step(300);
+    trial.check_size(0.875);
+    assert_eq!(
+        animation.tick(Duration::from_millis(50)),
+        DraggableAnimationStep::Completed
+    );
+    trial.step(16);
+    trial.check_size(1.);
 }
