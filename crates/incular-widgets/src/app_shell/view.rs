@@ -681,6 +681,7 @@ impl AuxiliaryViewHost for NoopAuxiliaryViewHost {
 struct ViewAnchorState {
     data: ViewAnchorData,
     active: Option<AuxiliaryViewHandle>,
+    mount_owner: Weak<()>,
     last_request: Option<AuxiliaryViewRequest>,
     last_error: Option<AuxiliaryViewError>,
     revision: Rc<Cell<u64>>,
@@ -741,6 +742,7 @@ impl ViewAnchorController {
                 state: RefCell::new(ViewAnchorState {
                     data: ViewAnchorData::default(),
                     active: None,
+                    mount_owner: Weak::new(),
                     last_request: None,
                     last_error: None,
                     revision: Rc::new(Cell::new(0)),
@@ -793,13 +795,17 @@ impl ViewAnchorController {
                 "focused auxiliary views require a valid scale factor".into(),
             ));
         }
-        let existing = {
+        let mut existing = {
             let state = self.inner.state.borrow();
             if state.last_request.as_ref() == Some(&request) && state.active.is_some() {
                 return Ok(AuxiliaryViewOutcome::Unchanged(state.active));
             }
             state.active
         };
+        if existing.is_some_and(|handle| handle.view_id != request.view_id) {
+            self.detach();
+            existing = None;
+        }
         let outcome = if let Some(handle) = existing {
             match self.inner.host.update(handle, request.clone()) {
                 Ok(()) => AuxiliaryViewOutcome::Updated(handle),
@@ -880,9 +886,41 @@ impl ViewAnchorController {
         true
     }
 
+    fn claim_mount(&self, owner: &Rc<()>) -> bool {
+        let mut state = self.inner.state.borrow_mut();
+        if state
+            .mount_owner
+            .upgrade()
+            .is_some_and(|active| !Rc::ptr_eq(&active, owner))
+        {
+            return false;
+        }
+        state.mount_owner = Rc::downgrade(owner);
+        true
+    }
+
+    fn release_mount(&self, owner: &Rc<()>) {
+        let owned = {
+            let mut state = self.inner.state.borrow_mut();
+            let owned = Weak::ptr_eq(&state.mount_owner, &Rc::downgrade(owner));
+            if owned {
+                state.mount_owner = Weak::new();
+            }
+            owned
+        };
+        if owned {
+            self.detach();
+        }
+    }
+
     fn fail(&self, error: AuxiliaryViewError) -> Result<AuxiliaryViewOutcome, AuxiliaryViewError> {
         {
             let mut state = self.inner.state.borrow_mut();
+            if state.last_error.as_ref() == Some(&error)
+                && state.data.attached == state.active.is_some()
+            {
+                return Err(error);
+            }
             state.last_error = Some(error.clone());
             state.data.last_error = Some(error.to_string());
             state.data.attached = state.active.is_some();
@@ -1040,11 +1078,25 @@ impl ViewAnchor {
         let controller = self.controller;
         let anchor = self.anchor;
         let title = self.title;
-        let revision = controller.inner.state.borrow().revision.clone();
-        let retained_controller = controller.clone();
-        Widget::stateful_builder(revision, move |_| {
-            if let Some(view) = view.as_ref() {
-                let data = view.data();
+        Widget::mount_scoped_builder(ViewAnchorMount::new, move |mounted, _| {
+            if !mounted.bind(&controller, view.as_ref()) {
+                // A controller can own at most one side view. A second
+                // mount must neither mutate nor release the first one.
+                return Widget::environment_scope(
+                    ViewAnchorData {
+                        last_error: Some(
+                            "ViewAnchorController already belongs to another mounted anchor".into(),
+                        ),
+                        ..ViewAnchorData::default()
+                    },
+                    child.clone(),
+                );
+            }
+            if let Some((view, data)) = view
+                .as_ref()
+                .map(|view| (view, view.data()))
+                .filter(|(_, data)| !data.is_closed())
+            {
                 let request = AuxiliaryViewRequest {
                     view_id: data.id,
                     child: view.child.clone(),
@@ -1053,11 +1105,11 @@ impl ViewAnchor {
                     anchor,
                     title: title.clone(),
                 };
-                let _ = retained_controller.sync(request);
+                let _ = controller.sync(request);
             } else {
-                retained_controller.detach();
+                controller.detach();
             }
-            Widget::environment_scope(retained_controller.data(), child.clone())
+            Widget::environment_scope(controller.data(), child.clone())
         })
     }
 
@@ -1065,6 +1117,93 @@ impl ViewAnchor {
     #[must_use]
     pub fn widget(self) -> Widget {
         self.into_widget()
+    }
+}
+
+struct ViewAnchorMount {
+    owner: Rc<()>,
+    revision: Rc<RefCell<Rc<Cell<u64>>>>,
+    anchor: RefCell<Option<(ViewAnchorController, ViewAnchorSubscription)>>,
+    view: RefCell<Option<(ViewController, ViewSubscription)>>,
+}
+
+impl ViewAnchorMount {
+    fn new(revision: Rc<Cell<u64>>) -> Self {
+        Self {
+            owner: Rc::new(()),
+            revision: Rc::new(RefCell::new(revision)),
+            anchor: RefCell::new(None),
+            view: RefCell::new(None),
+        }
+    }
+
+    fn invalidate(revision: &RefCell<Rc<Cell<u64>>>) {
+        let revision = revision.borrow();
+        revision.set(revision.get().checked_add(1).expect("revision exhausted"));
+    }
+
+    fn bind(&self, controller: &ViewAnchorController, view: Option<&View>) -> bool {
+        let same_controller = self
+            .anchor
+            .borrow()
+            .as_ref()
+            .is_some_and(|(current, _)| Rc::ptr_eq(&current.inner, &controller.inner));
+        if !same_controller {
+            self.release_anchor();
+            if !controller.claim_mount(&self.owner) {
+                return false;
+            }
+            let revision = self.revision.clone();
+            let subscription = controller.subscribe(move |_| Self::invalidate(&revision));
+            self.anchor
+                .replace(Some((controller.clone(), subscription)));
+        }
+
+        let same_view = match (&*self.view.borrow(), view) {
+            (None, None) => true,
+            (Some((current, _)), Some(view)) => current.same_view(&view.controller),
+            _ => false,
+        };
+        if !same_view {
+            let binding = view.map(|view| {
+                let controller = view.controller();
+                let revision = self.revision.clone();
+                let subscription = controller.subscribe(move |event| {
+                    if matches!(
+                        event,
+                        ViewEvent::MetricsChanged(_)
+                            | ViewEvent::EnvironmentChanged(_)
+                            | ViewEvent::Disposed(_)
+                    ) {
+                        Self::invalidate(&revision);
+                    }
+                });
+                (controller, subscription)
+            });
+            self.view.replace(binding);
+        }
+        true
+    }
+
+    fn release_anchor(&self) {
+        let current = self.anchor.borrow_mut().take();
+        if let Some((controller, subscription)) = current {
+            drop(subscription);
+            controller.release_mount(&self.owner);
+        }
+        self.view.replace(None);
+    }
+}
+
+impl crate::tree::RetainedState for ViewAnchorMount {
+    const DISPOSE_ON_UNMOUNT: bool = true;
+
+    fn dispose(&self) {
+        self.release_anchor();
+    }
+
+    fn rebind_revision(&self, revision: Rc<Cell<u64>>) {
+        self.revision.replace(revision);
     }
 }
 
