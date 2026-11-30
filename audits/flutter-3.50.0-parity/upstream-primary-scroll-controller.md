@@ -80,3 +80,14 @@ also checks explicit-controller and explicit-physics precedence.
 
 The four focused targets passed 80 tests. The broader list target
 passed 69 tests and retained exactly the same 31 older failures.
+
+
+## Explicit position precedence
+
+ListView, GridView and CustomScrollView attach an explicit controller
+without attaching the surrounding primary controller, on both axes.
+The six original registrations and native mounted counterparts passed.
+A native control without explicit controllers independently checks that
+a horizontal view does not inherit a scope configured for the vertical
+axis. The primary-controller and directional-focus targets passed
+all 25 tests.

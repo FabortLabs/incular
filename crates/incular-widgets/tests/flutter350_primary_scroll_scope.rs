@@ -402,3 +402,67 @@ fn primary_defaults_and_explicit_physics_control_real_empty_list_drags() {
         }));
     }
 }
+
+#[test]
+fn an_explicit_position_stays_local_in_horizontal_and_vertical_views() {
+    use incular_widgets::{CustomScrollView, GridView, Sliver};
+
+    for axis in [Axis::Horizontal, Axis::Vertical] {
+        let custom = ScrollController::new();
+        let list = ScrollController::new();
+        let grid = ScrollController::new();
+        let views = [
+            (
+                "CustomScrollView",
+                custom.clone(),
+                Widget::from(
+                    CustomScrollView::new(Vec::<Box<dyn Sliver>>::new())
+                        .scroll_direction(axis)
+                        .controller(custom),
+                ),
+            ),
+            (
+                "ListView",
+                list.clone(),
+                Widget::from(
+                    ListView::new(Vec::<Widget>::new())
+                        .scroll_direction(axis)
+                        .controller(list),
+                ),
+            ),
+            (
+                "GridView",
+                grid.clone(),
+                Widget::from(
+                    GridView::count(1, Vec::<Widget>::new())
+                        .scroll_direction(axis)
+                        .controller(grid),
+                ),
+            ),
+        ];
+        for (name, local, view) in views {
+            let primary = ScrollController::new();
+            let _tree = mounted(TargetPlatform::Android, &primary, view);
+            assert!(!primary.has_clients(), "{name}, {axis:?}");
+            assert!(local.has_clients(), "{name}, {axis:?}");
+        }
+    }
+}
+
+#[test]
+fn default_horizontal_views_without_controllers_do_not_attach_the_vertical_scope() {
+    use incular_widgets::{CustomScrollView, GridView, Sliver};
+
+    let views = [
+        Widget::from(
+            CustomScrollView::new(Vec::<Box<dyn Sliver>>::new()).scroll_direction(Axis::Horizontal),
+        ),
+        Widget::from(ListView::new(Vec::<Widget>::new()).scroll_direction(Axis::Horizontal)),
+        Widget::from(GridView::count(1, Vec::<Widget>::new()).scroll_direction(Axis::Horizontal)),
+    ];
+    for view in views {
+        let primary = ScrollController::new();
+        let _tree = mounted(TargetPlatform::Android, &primary, view);
+        assert!(!primary.has_clients());
+    }
+}

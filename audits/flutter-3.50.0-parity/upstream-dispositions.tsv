@@ -6398,3 +6398,9 @@ packages/flutter/test/widgets/scroll_view_test.dart	1362	primary:true leads to s
 packages/flutter/test/widgets/scroll_view_test.dart	1380	primary:false leads to no scrolling	paired-match	upstream-primary-scroll-controller.md#default-drag-physics
 packages/flutter/test/widgets/scroll_view_test.dart	1398	physics:AlwaysScrollableScrollPhysics actually overrides primary:false default behavior	paired-match	upstream-primary-scroll-controller.md#default-drag-physics
 packages/flutter/test/widgets/scroll_view_test.dart	1419	physics:ScrollPhysics actually overrides primary:true default behavior	paired-match	upstream-primary-scroll-controller.md#default-drag-physics
+packages/flutter/test/widgets/scroll_view_test.dart	1168	Horizontal CustomScrollViews are non-primary by default	paired-match	upstream-primary-scroll-controller.md#explicit-position-precedence
+packages/flutter/test/widgets/scroll_view_test.dart	1184	Horizontal ListViews are non-primary by default	paired-match	upstream-primary-scroll-controller.md#explicit-position-precedence
+packages/flutter/test/widgets/scroll_view_test.dart	1198	Horizontal GridViews are non-primary by default	paired-match	upstream-primary-scroll-controller.md#explicit-position-precedence
+packages/flutter/test/widgets/scroll_view_test.dart	1216	CustomScrollViews with controllers are non-primary by default	paired-match	upstream-primary-scroll-controller.md#explicit-position-precedence
+packages/flutter/test/widgets/scroll_view_test.dart	1232	ListViews with controllers are non-primary by default	paired-match	upstream-primary-scroll-controller.md#explicit-position-precedence
+packages/flutter/test/widgets/scroll_view_test.dart	1246	GridViews with controllers are non-primary by default	paired-match	upstream-primary-scroll-controller.md#explicit-position-precedence
