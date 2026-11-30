@@ -76,3 +76,13 @@ An Incular test verifies an in-progress push opens with its animation
 completed instead of replaying. The upstream mid-transition entries are
 not yet credited here: their route restoration ID listener contract is being
 checked separately.
+
+## Non-restorable routes in the stack
+
+| Original line and registration | Native test | Comparison |
+| --- | --- | --- |
+| 615 `all routes up to first unrestorable are restored` | `restoration_truncates_a_stack_at_an_ordinary_route` | A named ordinary route truncates the saved prefix. The ordinary route and the named and factory routes above it mounted initially, but stay absent on restart. |
+| 647 `removing unrestorable routes restores all of them` | `removing_an_ordinary_route_makes_the_routes_above_it_restorable` | Removing the exact offstage break retains the actual upper element, extends the saved stack, and restarts all surviving routes in order. |
+
+Both originals passed in a focused reference run. No registration credit is
+claimed here for the route future or its argument-validation scenarios.

@@ -6659,3 +6659,5 @@ packages/flutter/test/widgets/navigator_restoration_test.dart	428	restorableRepl
 packages/flutter/test/widgets/navigator_restoration_test.dart	456	restoring a popped route	paired-match	upstream-navigator-restoration.md
 packages/flutter/test/widgets/navigator_restoration_test.dart	484	popped routes are not restored	paired-match	upstream-navigator-restoration.md
 packages/flutter/test/widgets/navigator_restoration_test.dart	577	routes are restored in the right order	paired-match	upstream-navigator-restoration.md
+packages/flutter/test/widgets/navigator_restoration_test.dart	615	all routes up to first unrestorable are restored	paired-match	upstream-navigator-restoration.md
+packages/flutter/test/widgets/navigator_restoration_test.dart	647	removing unrestorable routes restores all of them	paired-match	upstream-navigator-restoration.md

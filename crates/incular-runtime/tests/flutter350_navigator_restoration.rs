@@ -120,7 +120,7 @@ impl App {
         let scope = captured.borrow_mut().take().unwrap();
         let registry = RouteRegistry::default();
         for name in [
-            "home", "Foo", "Bar", "Anchor", "route1", "route2", "route3", "route4",
+            "home", "Foo", "Bar", "Anchor", "route1", "route2", "route3", "route4", "route5",
         ] {
             let state = scope.clone();
             registry
@@ -135,6 +135,7 @@ impl App {
                 let name = match args.as_str() {
                     Some("Foo") => "Foo",
                     Some("Bar") => "Bar",
+                    Some("route5") => "route5",
                     _ => {
                         return Err(RestorableRouteBuildError::invalid_arguments(
                             "expected a counter route name",
@@ -715,4 +716,79 @@ fn a_restored_push_is_presented_settled_not_replayed() {
         app.nav.current_restorable_route().unwrap().scope_key,
         original_id
     );
+}
+
+fn stack_with_a_non_restorable_gap(
+    app: &mut App,
+    top_from_factory: bool,
+) -> incular_navigation::RouteId {
+    app.expect_counter("home", None, 0);
+    for route in ["route1", "route2"] {
+        push_named_without_arguments(app, route);
+        app.expect_counter(route, None, 0);
+    }
+    let transient = counter_route("route3", &app.scope, &Value::Null, true, false).unwrap();
+    let gap = app.nav.push(transient);
+    app.frame();
+    app.expect_counter("route3", None, 0);
+    push_named_without_arguments(app, "route4");
+    app.expect_counter("route4", None, 0);
+    if top_from_factory {
+        app.registry
+            .navigate_restorable(&app.nav, recipe("counter-factory", json!("route5")))
+            .unwrap();
+        app.frame();
+        assert!(app.counter_is_visible("route5", None, 0));
+        assert!(app.nav.current().unwrap().settings.name_option().is_none());
+    } else {
+        push_named_without_arguments(app, "route5");
+        app.expect_counter("route5", None, 0);
+    }
+    assert!(app.mounted("route3"));
+    assert_eq!(app.nav.restoration_snapshot().routes.len(), 3);
+    gap
+}
+
+#[test]
+fn restoration_truncates_a_stack_at_an_ordinary_route() {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let mut app = App::start(store.clone());
+    stack_with_a_non_restorable_gap(&mut app, true);
+    app.save();
+
+    let app = App::start(store);
+    for excluded in ["route3", "route4", "route5"] {
+        assert!(!app.mounted(excluded), "{excluded} must not be recreated");
+    }
+    for mounted in ["home", "route1"] {
+        assert!(app.mounted(mounted));
+    }
+    app.expect_counter("route2", None, 0);
+}
+
+#[test]
+fn removing_an_ordinary_route_makes_the_routes_above_it_restorable() {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let mut app = App::start(store.clone());
+    let gap = stack_with_a_non_restorable_gap(&mut app, false);
+    let upper_key = Key::from("route5");
+    let original_upper = app.rt.tree().element_with_key(&upper_key).unwrap();
+    let removed = app.nav.remove_route(gap).unwrap();
+    assert_eq!(removed.settings.name(), "route3");
+    app.frame();
+    assert_eq!(
+        app.rt.tree().element_with_key(&upper_key),
+        Some(original_upper)
+    );
+    assert!(!app.mounted("route3"));
+    assert_eq!(app.nav.restoration_snapshot().routes.len(), 5);
+    app.save();
+
+    let app = App::start(store);
+    assert!(!app.mounted("route3"));
+    for mounted in ["home", "route1", "route2", "route4"] {
+        assert!(app.mounted(mounted));
+        assert!(!app.counter_is_visible(mounted, None, 0));
+    }
+    app.expect_counter("route5", None, 0);
 }
