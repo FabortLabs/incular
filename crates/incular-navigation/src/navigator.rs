@@ -40,6 +40,10 @@ use super::{
 use crate::route_observer::{ModalAspect, ModalAspects};
 use crate::transition_delegate::{PageTransition, PageTransitionDecisions, TransitionDelegate};
 
+mod route_announcements;
+pub use route_announcements::RouteAnnouncement;
+pub(crate) use route_announcements::RouteAnnouncementCallback;
+
 /// Observable lifecycle emitted by a [`Navigator`].
 ///
 /// Events carry declarative route values, never internal arena handles. An
@@ -525,6 +529,7 @@ struct NavigatorState {
     input_epoch: u64,
     routes: Vec<RouteEntry>,
     modal_aspects: HashMap<RouteId, ModalAspects>,
+    announced_routes: HashMap<RouteId, route_announcements::AnnouncedRoute>,
     mounted_pop_scopes: std::collections::HashMap<
         RouteId,
         std::rc::Weak<incular_widgets::NavigationBackButtonDispatcher>,
@@ -773,6 +778,8 @@ impl Navigator {
                 .expect("navigation input epoch exhausted");
         }
         let mut pending = None;
+        // Capture neighbor identities before any observer can reenter.
+        let mut announcements = self.collect_route_announcements(&effects.events);
         self.publish_modal_changes(&mut pending);
         for (scope_key, cleanup) in effects.cleanups {
             deliver_isolated(&mut pending, move || cleanup(&scope_key));
@@ -794,9 +801,11 @@ impl Navigator {
         if let Some((page, callback)) = effects.page_removal {
             deliver_isolated(&mut pending, move || callback(page));
         }
+        announcements.dispatch_popped_next(&mut pending);
         for event in effects.events {
             self.notify(event, &mut pending);
         }
+        announcements.dispatch_neighbors(&mut pending);
         resume_isolated(pending);
     }
 
@@ -1067,6 +1076,7 @@ impl Navigator {
                         request_focus: page.request_focus,
                         directional_traversal_edge_behavior: page.directional_traversal_edge_behavior,
                         heroes: RouteHeroes::new(),
+                        announcements: None,
                     },
                     restorable: Some(route),
                     key: None,
@@ -1110,6 +1120,7 @@ impl Navigator {
                         request_focus: page.request_focus,
                         directional_traversal_edge_behavior: page.directional_traversal_edge_behavior,
                         heroes: RouteHeroes::new(),
+                        announcements: None,
                     },
                     restorable: None,
                     key: None,
@@ -1322,6 +1333,7 @@ impl Navigator {
                             request_focus: page.request_focus,
                             directional_traversal_edge_behavior: page.directional_traversal_edge_behavior,
                             heroes: RouteHeroes::new(),
+                        announcements: None,
                         },
                         restorable: None,
                         key: page.key,

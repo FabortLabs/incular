@@ -18,7 +18,7 @@ pub use hero_controller::HeroController;
 pub use local_history::LocalHistoryEntry;
 pub use navigator::{
     BackAttachError, BackDispatchReport, BackDispatcher, DuplicatePageKey, NavigationEvent,
-    Navigator, NavigatorObserver, PendingRoute, PopDecision, PopResult, RouteLifetime,
+    Navigator, NavigatorObserver, PendingRoute, PopDecision, PopResult, RouteAnnouncement, RouteLifetime,
     RouteLifetimeSubscription, UserGestureEvent, UserGestureObserver,
 };
 pub use presentation::{

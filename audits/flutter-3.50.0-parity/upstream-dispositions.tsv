@@ -6174,3 +6174,4 @@ packages/flutter/test/widgets/navigator_test.dart	6579	Navigator.maybePop throws
 packages/flutter/test/widgets/navigator_test.dart	2285	didStartUserGesture observable	paired-match	upstream-navigator-user-gestures.md
 packages/flutter/test/widgets/navigator_test.dart	2325	ModalRoute.of sets up a route to rebuild if its state changes	paired-match	upstream-modal-route-dependencies.md
 packages/flutter/test/widgets/navigator_test.dart	2463	ModelRoute can be partially depended-on	paired-match	upstream-modal-route-dependencies.md
+packages/flutter/test/widgets/navigator_test.dart	3332	Route announce correctly for first route and last route	paired-match	upstream-route-neighbor-announcement.md

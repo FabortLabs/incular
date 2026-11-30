@@ -243,6 +243,8 @@ pub struct Route {
     /// The route's heroes, shared by its clones.
     #[builder(default, setter(skip))]
     pub(crate) heroes: RouteHeroes,
+    #[builder(default, setter(skip))]
+    pub(crate) announcements: Option<crate::navigator::RouteAnnouncementCallback>,
 }
 
 impl Route {
@@ -259,8 +261,18 @@ impl Route {
             request_focus: None,
             directional_traversal_edge_behavior: None,
             heroes: RouteHeroes::new(),
+            announcements: None,
         }
     }
+    /// Observes changes to this route's predecessor or successor and a
+    /// pop of its next route (`didChangePrevious`, `didChangeNext` and
+    /// `didPopNext`). Watching an initial edge reports `None`.
+    #[must_use]
+    pub fn on_announcement(mut self, callback: impl Fn(crate::RouteAnnouncement) + 'static) -> Self {
+        self.announcements = Some(Rc::new(callback));
+        self
+    }
+
     /// Replaces the route metadata and keeps the legacy `name` field in sync.
     #[must_use]
     pub fn settings(mut self, settings: RouteSettings) -> Self {
