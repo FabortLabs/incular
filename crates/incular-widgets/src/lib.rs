@@ -237,7 +237,7 @@ pub use explicit_animations::{
     AnimatedBuilder, Listenable, ListenableBuilder, TransitionBuilder, ValueListenable,
     ValueListenableBuilder,
 };
-pub use fade_in_image::FadeInImage;
+pub use fade_in_image::{FadeInImage, FadeInImageTransition};
 pub use flutter_logo::{FlutterLogo, FlutterLogoLayout, FlutterLogoStyle};
 pub use flutter_logo_decoration::FlutterLogoDecoration;
 pub use incular_gestures::{

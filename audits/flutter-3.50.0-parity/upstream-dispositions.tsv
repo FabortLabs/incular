@@ -6292,3 +6292,26 @@ packages/flutter/test/widgets/column_test.dart	809	Default Column.spacing value	
 packages/flutter/test/widgets/column_test.dart	817	Can update Column.spacing value	paired-match	upstream-row-column.md#column
 dev/integration_tests/widget_preview_scaffold/test/dtd_services_test.dart	78	'handles ${WidgetPreviewDtdServices.kHotRestartPreviewer} invocations'	partial-match	upstream-preview-preferences.md#native-restart-and-inspector-address
 dev/integration_tests/widget_preview_scaffold/test/dtd_services_test.dart	100	'handles ${WidgetPreviewDtdServices.kGetDevToolsUri} invocation'	partial-match	upstream-preview-preferences.md#native-restart-and-inspector-address
+packages/flutter/test/widgets/fade_in_image_test.dart	114	animates an uncached image	paired-match	upstream-fade-in-image-transitions.md
+packages/flutter/test/widgets/fade_in_image_test.dart	166	FadeInImage's image obeys gapless playback	paired-match	upstream-fade-in-image-transitions.md#gapless-provider-changes
+packages/flutter/test/widgets/fade_in_image_test.dart	208	FadeInImage's image obeys gapless playback when first image is cached but second isn't	paired-match	upstream-fade-in-image-transitions.md#gapless-provider-changes
+packages/flutter/test/widgets/fade_in_image_test.dart	245	FadeInImage's placeholder obeys gapless playback	paired-match	upstream-fade-in-image-transitions.md#gapless-provider-changes
+packages/flutter/test/widgets/fade_in_image_test.dart	277	shows a cached image immediately when skipFadeOnSynchronousLoad=true	paired-match	upstream-fade-in-image-transitions.md
+packages/flutter/test/widgets/fade_in_image_test.dart	292	handles updating the placeholder image	paired-match	upstream-fade-in-image-transitions.md#gapless-provider-changes
+packages/flutter/test/widgets/fade_in_image_test.dart	334	does not keep the placeholder in the tree if it is invisible	paired-match	upstream-fade-in-image-transitions.md
+packages/flutter/test/widgets/fade_in_image_test.dart	360	doesn't interrupt in-progress animation when animation values are updated	paired-match	upstream-fade-in-image-transitions.md
+packages/flutter/test/widgets/fade_in_image_test.dart	400	can be disposed while the fade animation is in progress	paired-match	upstream-fade-in-image-transitions.md
+packages/flutter/test/widgets/fade_in_image_test.dart	716	should be the image's FilterQuality when not set	reference-ran-incular-open	upstream-fade-in-image-transitions.md#gapless-provider-changes
+packages/flutter/test/widgets/fade_in_image_test.dart	731	should be the given value when set	reference-ran-incular-open	upstream-fade-in-image-transitions.md#gapless-provider-changes
+packages/flutter/test/widgets/fade_in_image_test.dart	750	sequential transition handles a zero fadeOutDuration	paired-match	upstream-fade-in-image-transitions.md
+packages/flutter/test/widgets/fade_in_image_test.dart	790	sequential transition handles a zero fadeInDuration	paired-match	upstream-fade-in-image-transitions.md
+packages/flutter/test/widgets/fade_in_image_test.dart	825	handles a zero fadeInDuration and fadeOutDuration	paired-match	upstream-fade-in-image-transitions.md
+packages/flutter/test/widgets/fade_in_image_test.dart	851	FadeInImage does not crash at zero area	paired-match	upstream-fade-in-image-transitions.md
+packages/flutter/test/widgets/fade_in_image_test.dart	869	Runtime switching between sequential and fadeInOver transitions	paired-match	upstream-fade-in-image-transitions.md
+packages/flutter/test/widgets/fade_in_image_test.dart	917	placeholder stays opaque while image fades in	paired-match	upstream-fade-in-image-transitions.md
+packages/flutter/test/widgets/fade_in_image_test.dart	958	placeholder is removed from tree once image fully fades in	paired-match	upstream-fade-in-image-transitions.md
+packages/flutter/test/widgets/fade_in_image_test.dart	984	image fades in within fadeInDuration without an added fade-out	paired-match	upstream-fade-in-image-transitions.md
+packages/flutter/test/widgets/fade_in_image_test.dart	1018	shows a cached image immediately when synchronously loaded	paired-match	upstream-fade-in-image-transitions.md
+packages/flutter/test/widgets/fade_in_image_test.dart	1039	handles a zero fadeInDuration	paired-match	upstream-fade-in-image-transitions.md
+packages/flutter/test/widgets/fade_in_image_test.dart	1066	asserts when fadeOutDuration is set	paired-match	upstream-fade-in-image-transitions.md
+packages/flutter/test/widgets/fade_in_image_test.dart	1078	asserts when fadeOutCurve is set	paired-match	upstream-fade-in-image-transitions.md
