@@ -4,90 +4,11 @@ use incular_core::{
     DiagnosticLevel, DiagnosticsNode, DiagnosticsProperty, IdGenerator, Rect, Transform,
 };
 
-use crate::{AttributedString, SemanticActionKind, SemanticNode, SemanticState, TextDirection};
+use crate::{AttributedString, SemanticActionKind, SemanticState, TextDirection};
+mod configuration;
 mod metadata;
+pub use configuration::{SemanticsActionCallback, SemanticsConfiguration};
 use metadata::{DraftMetadata, actions, flags};
-
-/// Text that will be copied into an ownerless semantics node. Each plain
-/// setter replaces the corresponding attributed value, not the other fields.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SemanticsConfiguration {
-    label: AttributedString,
-    value: AttributedString,
-    hint: AttributedString,
-}
-
-macro_rules! semantic_string {
-    ($field:ident, $read:ident, $write:ident, $attributed:ident, $write_attributed:ident) => {
-        #[must_use]
-        pub fn $read(&self) -> &str {
-            self.$field.as_str()
-        }
-
-        pub fn $write(&mut self, value: impl Into<String>) {
-            self.$field = AttributedString::new(value);
-        }
-
-        #[must_use]
-        pub fn $attributed(&self) -> &AttributedString {
-            &self.$field
-        }
-
-        pub fn $write_attributed(&mut self, value: AttributedString) {
-            self.$field = value;
-        }
-    };
-}
-
-impl SemanticsConfiguration {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    semantic_string!(
-        label,
-        label,
-        set_label,
-        attributed_label,
-        set_attributed_label
-    );
-    semantic_string!(
-        value,
-        value,
-        set_value,
-        attributed_value,
-        set_attributed_value
-    );
-    semantic_string!(hint, hint, set_hint, attributed_hint, set_attributed_hint);
-
-    /// Copies these three strings to a portable node. Unrelated state,
-    /// including increment/decrement value attributes, remains unchanged.
-    pub fn apply_to_node(&self, node: &mut SemanticNode) {
-        use std::sync::Arc;
-
-        let text = |value: &str| (!value.is_empty()).then(|| value.to_owned());
-        node.label = text(self.label());
-        node.value = text(self.value());
-        node.description = text(self.hint());
-        let fields_have_spans = [&self.label, &self.value, &self.hint]
-            .iter()
-            .any(|field| !field.attributes().is_empty());
-        if fields_have_spans || node.state.text_attributes.is_some() {
-            let attributes = node.state.text_attributes.get_or_insert_with(Arc::default);
-            let attributes = Arc::make_mut(attributes);
-            attributes.label.clear();
-            attributes.label.extend_from_slice(self.label.attributes());
-            attributes.value.clear();
-            attributes.value.extend_from_slice(self.value.attributes());
-            attributes.hint.clear();
-            attributes.hint.extend_from_slice(self.hint.attributes());
-            if attributes.is_empty() {
-                node.state.text_attributes = None;
-            }
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DetachedSemanticId {
@@ -120,6 +41,9 @@ impl DetachedSemanticNode {
     #[must_use]
     pub fn with_configuration(mut self, configuration: &SemanticsConfiguration) -> Self {
         self.configuration = Some(configuration.clone());
+        if let Some(metadata) = configuration.draft_metadata() {
+            self.metadata = Some(Box::new(metadata));
+        }
         self
     }
 

@@ -122,3 +122,21 @@ native token, not an address; the original ignores this field.
 The public draft consumes the actual portable flags/actions and permits
 optional local transforms. It leaves the size or memory layout of the
 mounted node unchanged. All 31 focused semantics tests passed.
+
+### Configured properties and actual callback identity
+
+The unchanged pinned `:970` registration passed. The native configuration
+checks every original initial flag and absent action, then sets the
+independent Button, Link and TextField flags, checked/selected and
+tri-state enable/focus, boundary, merge and paint-block policies.
+The same 12 action callbacks and one custom callback are returned by
+identity after registration. Dispatch goes through those actual
+callbacks, including the exact f64 scroll coordinates and extended
+selection booleans. Changing a cloned configuration does not alter
+the original object or the still-shared callback identities.
+
+The declaration keeps the callback objects on the UI side; publishing
+the same configuration to a real retained node exposes actions and
+custom identifiers without exporting Rust closures. Merge and paint
+blocking remain framework policy, rather than platform action data.
+All 31 targeted native semantics tests passed.

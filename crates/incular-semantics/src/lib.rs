@@ -25,7 +25,8 @@ pub use attributed_string::{
 };
 pub use custom_action::{CustomSemanticsAction, CustomSemanticsActionId};
 pub use detached::{
-    DetachedSemanticId, DetachedSemanticNode, DetachedSemantics, SemanticsConfiguration,
+    DetachedSemanticId, DetachedSemanticNode, DetachedSemantics, SemanticsActionCallback,
+    SemanticsConfiguration,
 };
 pub use incular_core::TextDirection;
 pub use label_builder::SemanticsLabelBuilder;
