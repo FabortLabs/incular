@@ -134,6 +134,14 @@ impl WidgetTree {
         use incular_core::{DiagnosticLevel, ErrorDiagnostic, FlutterError};
 
         if !cross.is_nan() && cross >= 0. {
+            if matches!(
+                self.render_object_kind(id),
+                Some(RenderKind::TwoDimensionalScrollView { .. } | RenderKind::TwoDimensionalViewport { .. })
+            ) {
+                return Err(FlutterError::new(
+                    "TwoDimensionalViewport does not support returning intrinsic dimensions.",
+                ));
+            }
             return Ok(self.dry_intrinsic_extent(id, axis, kind, cross));
         }
         let (name, argument) = match (axis, kind) {
@@ -426,6 +434,24 @@ impl WidgetTree {
         }
     }
 
+    /// Checked dry layout. A two-dimensional viewport with unbounded
+    /// input reports the unsupported axis rather than guessing a size.
+    pub fn try_dry_layout_size(
+        &self,
+        id: RenderObjectId,
+        constraints: Constraints,
+    ) -> Result<Option<Size>, incular_core::FlutterError> {
+        if matches!(
+            self.render_object_kind(id),
+            Some(RenderKind::TwoDimensionalScrollView { .. } | RenderKind::TwoDimensionalViewport { .. })
+        ) {
+            return bounded_grid_size(constraints).map(Some).ok_or_else(|| {
+                incular_core::FlutterError::new(grid_unbounded_message(constraints))
+            });
+        }
+        Ok(self.dry_layout_size(id, constraints))
+    }
+
     /// Computes a built-in box's dry size without laying out the mounted
     /// tree, changing existing geometry, or invoking a painter. Unsupported
     /// render kinds and stale IDs return no result rather than a wet estimate.
@@ -437,6 +463,8 @@ impl WidgetTree {
             None => Some(constraints.smallest()),
         };
         match node.object.kind() {
+            RenderKind::TwoDimensionalScrollView { .. }
+            | RenderKind::TwoDimensionalViewport { .. } => bounded_grid_size(constraints),
             RenderKind::Box { desired, .. } | RenderKind::Shape { desired, .. } => {
                 Some(constraints.constrain(*desired))
             }

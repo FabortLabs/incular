@@ -850,6 +850,12 @@ impl WidgetTree {
             }
             RenderKind::TwoDimensionalScrollView { .. }
             | RenderKind::TwoDimensionalViewport { .. } => {
+                let viewport_size = bounded_grid_size(constraints).ok_or_else(|| {
+                    TreeError::InvalidWidgetConfiguration {
+                        widget: "TwoDimensionalViewport",
+                        reason: grid_unbounded_message(constraints),
+                    }
+                })?;
                 self.prepare_two_dimensional_children(id, element_id, viewport_size)?;
             }
             _ => {}
@@ -2533,6 +2539,22 @@ impl WidgetTree {
         self.devtools_trace_end(trace);
         Ok(())
     }
+}
+
+fn grid_unbounded_message(constraints: Constraints) -> String {
+    let axes = match (constraints.max_width().is_finite(), constraints.max_height().is_finite()) {
+        (false, false) => "width and height",
+        (false, true) => "width",
+        (true, false) => "height",
+        (true, true) => unreachable!("both bounds are finite"),
+    };
+    format!("TwoDimensionalViewport received unbounded {axes}; both axes must be bounded.")
+}
+
+fn bounded_grid_size(constraints: Constraints) -> Option<Size> {
+    let width = constraints.max_width();
+    let height = constraints.max_height();
+    (width.is_finite() && height.is_finite()).then(|| Size::new(width, height))
 }
 
 fn advanced_viewport_size(constraints: Constraints) -> Size {

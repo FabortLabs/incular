@@ -6889,3 +6889,6 @@ packages/flutter/test/widgets/two_dimensional_viewport_test.dart	786	.of, .maybe
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	828	horizontal and vertical getters	paired-match	upstream-two-dimensional-position-scope.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	848	creates fallback ScrollControllers if not provided by ScrollableDetails	paired-match	upstream-two-dimensional-position-scope.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	873	asserts the axis directions do not conflict with one another	paired-match	upstream-two-dimensional-position-scope.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2021	asserts that both axes are bounded	paired-match	upstream-two-dimensional-measurement.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2058	computeDryLayout asserts axes are bounded	paired-match	upstream-two-dimensional-measurement.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2387	does not support intrinsics	paired-match	upstream-two-dimensional-measurement.md
