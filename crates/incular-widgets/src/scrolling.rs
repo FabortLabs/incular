@@ -19,6 +19,7 @@ use crate::drag_drop::DragDropContext;
 use crate::tree::{Key as WidgetKey, WidgetKind};
 use crate::{Column, Draggable, Padding, Row, SizedBox, Widget};
 
+type FixedSliverExtentEstimate = Rc<dyn Fn(incular_scroll::FixedExtentSliverMetrics) -> f64>;
 type FindChildIndex = Rc<dyn Fn(&WidgetKey) -> Option<usize>>;
 struct ListIndexLookup {
     index: FindChildIndex,

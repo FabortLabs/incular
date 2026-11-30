@@ -41,6 +41,26 @@ impl FixedExtentSliverMetrics {
         self.index_to_layout_offset(self.child_count)
     }
 
+    /// Whether a custom finite scroll extent represents a whole number of
+    /// fixed-size children within Flutter's pixel and index tolerances.
+    #[must_use]
+    pub fn accepts_estimated_scroll_extent(self, extent: f64) -> bool {
+        if !extent.is_finite() || extent < 0. {
+            return false;
+        }
+        if self.item_extent == 0. {
+            return true;
+        }
+        const PRECISION_ERROR_TOLERANCE: f64 = 1e-10;
+        let count = extent / self.item_extent;
+        if !count.is_finite() {
+            return false;
+        }
+        let difference = (count.round() - count).abs();
+        !(difference * self.item_extent > PRECISION_ERROR_TOLERANCE
+            && difference > PRECISION_ERROR_TOLERANCE)
+    }
+
     /// First child overlapping the beginning of a nonnegative scroll interval.
     #[must_use]
     pub fn min_child_index(self, offset: f64) -> usize {

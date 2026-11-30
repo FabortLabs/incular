@@ -1469,6 +1469,7 @@ pub struct SliverFixedExtentList {
     item_count: usize,
     item_extent: f32,
     builder: Rc<dyn Fn(usize) -> Widget>,
+    estimate_scroll_extent: Option<FixedSliverExtentEstimate>,
 }
 
 impl SliverFixedExtentList {
@@ -1485,8 +1486,22 @@ impl SliverFixedExtentList {
             item_count,
             item_extent: finite_non_negative(item_extent),
             builder: Rc::new(move |i| builder(i).into()),
+            estimate_scroll_extent: None,
         }
     }
+
+    /// Supplies a finite custom estimate for the scroll range. Layout
+    /// validates that it is a whole number of item extents, allowing
+    /// floating-point rounding as Flutter's fixed-extent adaptor does.
+    #[must_use]
+    pub fn estimate_max_scroll_offset(
+        mut self,
+        estimate: impl Fn(FixedExtentSliverMetrics) -> f64 + 'static,
+    ) -> Self {
+        self.estimate_scroll_extent = Some(Rc::new(estimate));
+        self
+    }
+
     /// Returns index and extent queries using this list's own item extent.
     #[must_use]
     pub fn extent_metrics(&self) -> FixedExtentSliverMetrics {
@@ -1514,11 +1529,13 @@ impl Sliver for SliverFixedExtentList {
         _axis: Axis,
         _reverse: bool,
     ) -> Box<dyn RenderSliver> {
-        Box::new(FixedExtentRenderSliver::new(
+        let mut sliver = FixedExtentRenderSliver::new(
             self.item_count,
             self.item_extent,
             self.builder.clone(),
-        ))
+        );
+        sliver.estimate_scroll_extent = self.estimate_scroll_extent.clone();
+        Box::new(sliver)
     }
 }
 

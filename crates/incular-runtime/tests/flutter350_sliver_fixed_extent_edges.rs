@@ -233,3 +233,73 @@ fn descriptors_expose_configured_index_offset_and_total_without_a_caller_extent(
         (111., 333.)
     );
 }
+
+#[test]
+fn keeping_the_middle_fixed_child_discards_one_predecessor_and_one_successor() {
+    let controller = ScrollController::new();
+    let scene = |cache| {
+        let sliver = SliverFixedExtentList::new(3, 30., |index| {
+            Widget::from(SizedBox::shrink()).with_key(index as u64)
+        });
+        let view = CustomScrollView::new([Box::new(sliver) as Box<dyn Sliver>])
+            .cache_extent(cache)
+            .controller(controller.clone());
+        Directionality::new(TextDirection::Ltr, view).into()
+    };
+    let mut runtime = Runtime::new(scene(100.)).unwrap();
+    let bounds = Constraints::tight(Size::new(800., 30.));
+    runtime.run_frame(bounds).unwrap();
+    assert!(controller.jump_to(30.));
+    runtime.run_frame(bounds).unwrap();
+    let before = [0u64, 1, 2].map(|index| runtime.tree().element_with_key(&index.into()).unwrap());
+
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene(0.)).unwrap();
+    runtime.run_frame(bounds).unwrap();
+    let tree = runtime.tree();
+    assert_eq!(tree.element_with_key(&1u64.into()), Some(before[1]));
+    assert!(
+        !tree.element_exists(before[0]),
+        "one leading child was collected"
+    );
+    assert!(
+        !tree.element_exists(before[2]),
+        "one trailing child was collected"
+    );
+    assert_eq!(tree.element_bounds(before[1]).unwrap().origin.y, 0.);
+    assert_eq!(controller.offset(), 30.);
+}
+
+fn custom_fixed_extent(estimate: f64) -> (Runtime, ScrollController) {
+    let controller = ScrollController::new();
+    let sliver = SliverFixedExtentList::new(2, 100., |_| SizedBox::shrink())
+        .estimate_max_scroll_offset(move |metrics| {
+            assert_eq!(metrics.item_extent(), 100.);
+            estimate
+        });
+    let view =
+        CustomScrollView::new([Box::new(sliver) as Box<dyn Sliver>]).controller(controller.clone());
+    let runtime = Runtime::new(Directionality::new(TextDirection::Ltr, view).into()).unwrap();
+    (runtime, controller)
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "not an even multiple of its itemExtent")]
+fn a_mounted_fixed_extent_sliver_rejects_a_non_multiple_scroll_range() {
+    let (mut runtime, _) = custom_fixed_extent(250.);
+    runtime
+        .run_frame(Constraints::tight(Size::new(800., 120.)))
+        .unwrap();
+}
+
+#[test]
+fn a_mounted_fixed_extent_sliver_accepts_rounding_in_a_double_scroll_range() {
+    let (mut runtime, controller) = custom_fixed_extent(200.0000000000001);
+    runtime
+        .run_frame(Constraints::tight(Size::new(800., 120.)))
+        .unwrap();
+    assert_eq!(controller.viewport_extent(), 120.);
+    assert_eq!(controller.max_offset(), 80.);
+    assert_eq!(controller.offset(), 0.);
+}

@@ -283,6 +283,7 @@ impl PrototypeExtent {
 pub(super) struct FixedExtentRenderSliver {
     pub(super) item_count: usize,
     pub(super) item_extent: f32,
+    pub(super) estimate_scroll_extent: Option<FixedSliverExtentEstimate>,
     prototype: Option<PrototypeExtent>,
     pub(super) builder: LazyBoxBuilder,
     pub(super) widgets: HashMap<usize, Widget>,
@@ -306,6 +307,7 @@ impl FixedExtentRenderSliver {
         Self {
             item_count,
             item_extent: finite_non_negative(item_extent),
+            estimate_scroll_extent: None,
             prototype: None,
             builder,
             widgets: HashMap::new(),
@@ -389,7 +391,22 @@ impl RenderSliver for FixedExtentRenderSliver {
                 break (metrics, range);
             }
         };
-        let total = metrics.max_scroll_extent() as f32;
+        let total = self.estimate_scroll_extent.as_ref().map_or_else(
+            || metrics.max_scroll_extent(),
+            |estimate| {
+                let extent = estimate(metrics);
+                debug_assert!(
+                    metrics.accepts_estimated_scroll_extent(extent),
+                    "estimated scroll extent {extent} is not an even multiple of its itemExtent {item_extent}",
+                );
+                if extent.is_finite() && extent >= 0. {
+                    extent
+                } else {
+                    metrics.max_scroll_extent()
+                }
+            },
+        );
+        let total = total.min(f64::from(f32::MAX)) as f32;
         let geometry = fixed_extent_geometry(constraints, total, &metrics, &range, 0.);
         let parked = retain_fixed_cache(&mut self.widgets, &range, self.item_count);
         let mut children: Vec<_> = fixed_cache_slots(range, &parked)

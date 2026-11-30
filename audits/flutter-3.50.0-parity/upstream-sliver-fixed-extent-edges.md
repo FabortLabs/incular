@@ -28,9 +28,18 @@ compares materialization, retained paint, and the real layout protocol.
   redundant extent argument in the Rust API. The mounted renderer
   also uses these metrics for total extent, child offsets, and
   the cache interval, without changing the compositor coordinate type.
-- Lines 328, 349, 381: the direct garbage-count query and a custom
-  adaptor overriding the total extent (invalid nonmultiple and valid
-  near-multiple) remain reference-only.
+- Line 328: with all three 30px children initially cached, contracting
+  the real retained window to its middle child removes exactly one
+  leading element and one trailing element. The middle child retains
+  its identity and paints at local zero with the position still at 30px.
+  Incular verifies actual retirement rather than querying Flutter's
+  inactive garbage plan.
+- Lines 349 and 381: a custom fixed sliver can estimate its scroll
+  extent. Debug layout rejects 250 for 100px children. It accepts
+  200.0000000000001, applying both of Flutter's 1e-10 tolerances in
+  double precision before narrowing to the native coordinate type.
+  The accepted estimate publishes an 80px maximum in a 120px viewport.
+  The three pinned originals and 20 focused native tests passed.
 
 The old viewport-sized layout used plain division for its cache
 boundaries, unlike the fixed-size list. Both now share the same
