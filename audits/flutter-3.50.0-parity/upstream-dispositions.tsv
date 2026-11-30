@@ -7428,3 +7428,6 @@ packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1533	Draggabl
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1481	Invalid controller interactions throw assertion errors	paired-mismatch	upstream-draggable-sheet-controller.md
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1520	DraggableScrollableController must be attached before using any of its parameters	paired-mismatch	upstream-draggable-sheet-controller.md
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1824	'$DraggableScrollableController dispatches creation in constructor.'	paired-match	upstream-draggable-sheet-controller.md
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	843	ScrollNotification correctly dispatched when flung without covering its container	paired-match	upstream-draggable-sheet-notifications.md
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	865	ScrollNotification correctly dispatched when flung with contents scroll	paired-match	upstream-draggable-sheet-notifications.md
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	892	Emits DraggableScrollableNotification with shouldCloseOnMinExtent set to non-default value	paired-match	upstream-draggable-sheet-notifications.md

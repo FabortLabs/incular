@@ -96,6 +96,13 @@ pub trait ScrollDriveDelegate {
         physics
     }
 
+    /// Whether this drag sample changes the position's user-scroll
+    /// direction. A custom position can consume a sample as non-scroll motion.
+    #[doc(hidden)]
+    fn publishes_user_scroll_direction(&self, _controller: &ScrollController, _delta: f32) -> bool {
+        true
+    }
+
     /// Applies one drag update of `delta` logical pixels (positive moves the
     /// offset forward) for `controller`, whose viewport resolved `physics`.
     /// The result's `unconsumed` part continues to enclosing viewports.
@@ -783,8 +790,11 @@ impl ScrollController {
             .and_then(|delegate| delegate.nested_coordinator())
             .and_then(|scope| scope.outer())
             .filter(|outer| outer != self);
+        let reports_direction = delegate
+            .as_ref()
+            .is_none_or(|delegate| delegate.publishes_user_scroll_direction(self, delta));
         if !header.is_none_or(|outer| outer.update_activity_user_direction(delta))
-            || !self.update_activity_user_direction(delta)
+            || (reports_direction && !self.update_activity_user_direction(delta))
         {
             return ScrollDelta {
                 position: self.offset(),

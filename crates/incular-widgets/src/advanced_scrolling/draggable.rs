@@ -1746,6 +1746,15 @@ fn release_snap(
     })
 }
 
+fn sheet_drag_resizes(extent: DraggableSheetExtent, offset: f32, delta: f32) -> bool {
+    let at_min = extent.is_at_min();
+    let at_max = extent.is_at_max();
+    // A positive logical offset grows the sheet. Once the list has
+    // moved from its leading edge, its own position handles the sample.
+    offset <= 0.
+        && (!(at_min || at_max) || (at_min && delta > 0.) || (at_max && delta < 0.))
+}
+
 impl incular_scroll::ScrollDriveDelegate for SheetDrive {
     fn resolve_position_physics(&self, physics: ScrollPhysics) -> ScrollPhysics {
         // The Flutter sheet position supplies AlwaysScrollable as its
@@ -1755,6 +1764,12 @@ impl incular_scroll::ScrollDriveDelegate for SheetDrive {
         } else {
             physics
         }
+    }
+
+    fn publishes_user_scroll_direction(&self, controller: &ScrollController, delta: f32) -> bool {
+        self.sheet.upgrade().is_none_or(|sheet| {
+            !sheet_drag_resizes(sheet.borrow().extent, controller.offset(), delta)
+        })
     }
 
     /// Flutter `_DraggableScrollableSheetScrollPosition.applyUserOffset`.
@@ -1774,14 +1789,7 @@ impl incular_scroll::ScrollDriveDelegate for SheetDrive {
         };
         let sheet = DraggableScrollableState { state: sheet };
         let extent = sheet.extent();
-        let list_should_scroll = controller.offset() > 0.;
-        let at_min = extent.is_at_min();
-        let at_max = extent.is_at_max();
-        // Positive `delta` moves the content forward: the finger moves up,
-        // which grows the sheet.
-        if !list_should_scroll
-            && (!(at_min || at_max) || (at_min && delta > 0.) || (at_max && delta < 0.))
-        {
+        if sheet_drag_resizes(extent, controller.offset(), delta) {
             sheet.state.borrow().extent_controller.abort_activity();
             let _ = sheet.start_activity();
             if extent.available_pixels > 0. {

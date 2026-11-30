@@ -1979,3 +1979,104 @@ fn draggable_controller_reports_one_creation_and_disposal_for_its_shared_owner()
     assert_eq!(events[1].kind, ObjectEventKind::Disposed);
     assert_eq!(events[0].id, events[1].id);
 }
+
+#[test]
+fn sheet_and_inner_scroll_use_the_correct_notification_streams() {
+    use incular_scroll::{ScrollNotification, ScrollNotificationType};
+    use incular_widgets::{SizedBox, Text};
+
+    for (start_at, dy, scroll_expected) in [
+        (
+            None,
+            -200.,
+            vec![ScrollNotificationType::Start, ScrollNotificationType::End],
+        ),
+        (Some(Offset::new(0., 325.)), -325., {
+            use ScrollNotificationType::{End, Start, Update, UserScroll};
+            let mut expected = vec![Start, UserScroll];
+            expected.extend([Update; 5]);
+            expected.extend([End, UserScroll]);
+            expected
+        }),
+    ] {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let extents = Rc::new(RefCell::new(Vec::new()));
+        let scroll = Rc::new(RefCell::new(None));
+        let sheet = DraggableScrollableSheet::new({
+            let events = events.clone();
+            let extents = extents.clone();
+            let scroll = scroll.clone();
+            move |position| {
+                *scroll.borrow_mut() = Some(position.clone());
+                let list = Widget::from(
+                    ListView::builder(100, |index| {
+                        Widget::from(
+                            SizedBox::new()
+                                .height(14.)
+                                .child(Text::new(format!("Item {index}"))),
+                        )
+                        .with_key(Key::Value(LABEL_BASE + index as u64))
+                    })
+                    .controller(position.clone()),
+                )
+                .with_key(LIST);
+                NotificationListener::new(NotificationListener::new(list).on({
+                    let extents = extents.clone();
+                    move |event: &DraggableScrollableNotification| {
+                        extents.borrow_mut().push((event.extent, event.should_close_on_min_extent));
+                        false
+                    }
+                }))
+                .on({
+                    let events = events.clone();
+                    move |event: &ScrollNotification| {
+                        if event.kind != ScrollNotificationType::Metrics {
+                            events.borrow_mut().push(event.kind);
+                        }
+                        false
+                    }
+                })
+                .into()
+            }
+        })
+        .extents(0.25, 1., 0.5)
+        .should_close_on_min_extent(false);
+        let extent = sheet.controller();
+        let mut runtime = Runtime::new(with_direction(sheet)).unwrap();
+        runtime.set_environment(incular_config::RuntimeEnvironment {
+            viewport: VIEW,
+            scale_factor: 3.,
+            ..Default::default()
+        });
+        let mut trial = SheetRouting {
+            runtime,
+            extent,
+            scroll,
+            clicks: Rc::new(std::cell::Cell::new(0)),
+            time: Instant::now(),
+        };
+        frame(&mut trial.runtime, trial.time);
+        if let Some(start_at) = start_at {
+            trial.fling_from(start_at, dy, 200., false);
+        } else {
+            trial.fling_from_row(1, dy, 200., false);
+        }
+        // Flutter pumpAndSettle samples the released ballistic every 100 ms.
+        // Counting updates against a 16 ms display cadence changes the trace.
+        for tick in 1..=40 {
+            trial.step(100);
+            if !trial.runtime.frame_requested() {
+                break;
+            }
+            assert_ne!(tick, 40, "sheet did not settle");
+        }
+        let observed_extents = extents.borrow();
+        assert!(!observed_extents.is_empty());
+        assert!(observed_extents.iter().all(|(_, close)| !close));
+        assert_eq!(
+            events.borrow().as_slice(),
+            scroll_expected.as_slice(),
+            "route at {start_at:?}"
+        );
+    }
+}
