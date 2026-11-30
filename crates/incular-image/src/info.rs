@@ -63,6 +63,12 @@ impl ImageInfo {
         self.debug_label.as_deref()
     }
 
+    #[doc(hidden)]
+    #[must_use]
+    pub fn shared_debug_label(&self) -> Option<Arc<str>> {
+        self.debug_label.clone()
+    }
+
     /// Decoded RGBA8 bytes, independent of the display scale and label.
     #[must_use]
     pub fn size_bytes(&self) -> usize {

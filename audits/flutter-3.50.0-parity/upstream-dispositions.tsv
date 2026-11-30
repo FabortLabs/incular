@@ -6927,3 +6927,8 @@ packages/flutter/test/widgets/image_test.dart	917	MediaQuery.disableAnimations c
 packages/flutter/test/widgets/image_test.dart	2365	Same image provider in multiple parts of the tree, no cache room left	paired-mismatch	upstream-mounted-image-stream.md
 packages/flutter/test/widgets/image_test.dart	2756	Keeps stream alive when ticker mode is disabled	paired-match	upstream-mounted-image-stream.md
 packages/flutter/test/widgets/image_test.dart	2772	Keeps stream alive when animations are disabled	paired-match	upstream-mounted-image-stream.md
+packages/flutter/test/widgets/image_test.dart	60	Verify Image does not use disposed handles	paired-match	upstream-provider-image-render-lifetime.md
+packages/flutter/test/widgets/image_test.dart	952	Verify Image shows correct RenderImage when changing to an already completed provider	paired-match	upstream-provider-image-render-lifetime.md
+packages/flutter/test/widgets/image_test.dart	997	Image State can be reconfigured to use another image	paired-match	upstream-provider-image-render-lifetime.md
+packages/flutter/test/widgets/image_test.dart	2681	Reports image size when painted	paired-match	upstream-provider-image-render-lifetime.md
+packages/flutter/test/widgets/image_test.dart	2721	Disposes image handle when disposed	paired-mismatch	upstream-provider-image-render-lifetime.md

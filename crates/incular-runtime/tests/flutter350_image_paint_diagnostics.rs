@@ -221,3 +221,81 @@ fn a_nearly_native_sized_image_does_not_gain_a_debug_effect() {
             .any(|c| matches!(c, PaintCommand::Image { .. }))
     );
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct StreamImage(incular_image::ImageStream);
+
+impl incular_image::ImageProvider for StreamImage {
+    fn load(&self) -> Result<ImageHandle, incular_image::ImageError> {
+        panic!("use the provider's stream")
+    }
+
+    fn resolve(&self, _: &incular_image::ImageConfiguration) -> incular_image::ImageStream {
+        self.0.clone()
+    }
+}
+
+#[test]
+fn mounted_provider_paint_reports_the_label_and_exact_physical_dimensions() {
+    use incular_image::ImageStream;
+    use incular_widgets::{Center, SizedBox};
+
+    let stream = ImageStream::ready(bitmap(100, 100)).with_debug_label("test.png");
+    let screen = Center::new(SizedBox::square(50.).child(Image::provider(StreamImage(stream))));
+    let mut runtime = Runtime::new(screen.into()).unwrap();
+    let seen = witness(&mut runtime);
+    let (list, _) = runtime.run_frame(size(200.)).unwrap();
+    assert!(list.commands().iter().any(|command| matches!(
+        command, PaintCommand::Image { destination, .. }
+            if destination.size == Size::new(50., 50.)
+    )));
+    assert_eq!(
+        *seen.borrow(),
+        [ImagePaintSizeInfo {
+            source: "test.png".into(),
+            image_size: Size::new(100., 100.),
+            display_size: Size::new(150., 150.),
+        }]
+    );
+    runtime.run_frame(size(200.)).unwrap();
+    assert_eq!(seen.borrow().len(), 1);
+}
+
+#[test]
+fn gapless_replacement_keeps_the_visible_frame_label_until_the_new_pixels_arrive() {
+    use incular_image::ImageStream;
+
+    let first = StreamImage(ImageStream::ready(bitmap(100, 90)).with_debug_label("first.png"));
+    let (pending, complete) = ImageStream::loading();
+    let second = StreamImage(pending.with_debug_label("second.png"));
+    let view = |source, width| {
+        Image::provider(source)
+            .width(width)
+            .height(40.)
+            .gapless_playback(true)
+            .into()
+    };
+    let mut runtime = Runtime::new(view(first, 50.)).unwrap();
+    let seen = witness(&mut runtime);
+    let limits = Constraints::loose(Size::new(100., 100.));
+    runtime.run_frame(limits).unwrap();
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, view(second, 30.)).unwrap();
+    runtime.run_frame(limits).unwrap();
+    assert!(complete.complete(bitmap(70, 80)));
+    runtime.run_frame(limits).unwrap();
+    let seen = seen.borrow();
+    assert_eq!(seen.len(), 3);
+    assert_eq!(
+        (&*seen[0].source, seen[0].image_size),
+        ("first.png", Size::new(100., 90.))
+    );
+    assert_eq!(
+        (&*seen[1].source, seen[1].display_size),
+        ("first.png", Size::new(90., 120.))
+    );
+    assert_eq!(
+        (&*seen[2].source, seen[2].image_size),
+        ("second.png", Size::new(70., 80.))
+    );
+}

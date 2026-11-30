@@ -251,10 +251,18 @@ impl ProviderImage {
 
     /// The image, or an empty box of the explicit size while there is none
     /// (Flutter's `RawImage` with a null image).
-    fn raw(&self, image: Option<ImageHandle>, scale_override: Option<f64>) -> Widget {
+    fn raw(
+        &self,
+        image: Option<ImageHandle>,
+        scale_override: Option<f64>,
+        debug_label: Option<Arc<str>>,
+    ) -> Widget {
         match image {
             Some(image) => {
                 let mut options = self.options.clone();
+                if options.debug_image_label.is_none() {
+                    options.debug_image_label = debug_label;
+                }
                 // The provider's scale maps decoded pixels to logical pixels.
                 // The widget builder's scale remains an additional explicit
                 // multiplier, preserving existing custom providers.
@@ -330,6 +338,13 @@ struct ChunkBinding {
     _subscription: ImageChunkSubscription,
 }
 
+/// Keep the label with its own decoded frame across gapless source swaps.
+#[derive(Clone, PartialEq)]
+struct DisplayedProviderFrame {
+    image: ImageHandle,
+    debug_label: Option<Arc<str>>,
+}
+
 /// `_ImageState`.
 #[derive(Default)]
 struct ProviderImageState {
@@ -341,7 +356,7 @@ struct ProviderImageState {
     error: RefCell<Option<ImageError>>,
     /// `_imageInfo`: the image last shown, kept across providers when the
     /// playback is gapless.
-    image: RefCell<Option<ImageHandle>>,
+    image: RefCell<Option<DisplayedProviderFrame>>,
     /// `_frameNumber`.
     frame: Cell<Option<u32>>,
     /// `_wasSynchronouslyLoaded`.
@@ -535,8 +550,12 @@ impl ProviderImageState {
                     self.synchronous.set(
                         self.synchronous.get() || self.complete_on_subscribe.get() || resuming,
                     );
-                    if self.image.borrow().as_ref() != Some(&image) {
-                        *self.image.borrow_mut() = Some(image);
+                    let displayed = DisplayedProviderFrame {
+                        image,
+                        debug_label: stream.debug_label(),
+                    };
+                    if self.image.borrow().as_ref() != Some(&displayed) {
+                        self.image.replace(Some(displayed));
                     }
                 }
                 ImageLoadState::Failed(error) => {
@@ -549,13 +568,15 @@ impl ProviderImageState {
         if let (Some(error), Some(builder)) = (&error, &config.error_builder) {
             return builder(context, error);
         }
-        config.decorate(
-            context,
-            config.raw(self.image.borrow().clone(), None),
-            self.frame.get(),
-            self.synchronous.get(),
-            progress,
-        )
+        let raw = {
+            let displayed = self.image.borrow();
+            config.raw(
+                displayed.as_ref().map(|frame| frame.image.clone()),
+                None,
+                displayed.as_ref().and_then(|frame| frame.debug_label.clone()),
+            )
+        };
+        config.decorate(context, raw, self.frame.get(), self.synchronous.get(), progress)
     }
 }
 
@@ -697,7 +718,8 @@ impl PlaybackImageState {
             return builder(context, error);
         }
         let scale = image.as_ref().map(|info| info.scale() * provider_density);
-        let raw = config.raw(image.map(ImageInfo::into_image), scale);
+        let debug_label = image.as_ref().and_then(ImageInfo::shared_debug_label);
+        let raw = config.raw(image.map(ImageInfo::into_image), scale, debug_label);
         config.decorate(context, raw, frame, synchronous, None)
     }
 }
