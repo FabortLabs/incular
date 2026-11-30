@@ -13,6 +13,43 @@ use incular_assets::{AssetBundle, AssetError, CachingAssetBundle};
 
 const MANIFEST: &str = "AssetManifest.json";
 
+struct StructuredEvictionAssets(Arc<AtomicUsize>);
+
+impl AssetBundle for StructuredEvictionAssets {
+    fn load(&self, key: &str) -> Result<Arc<[u8]>, AssetError> {
+        if key != "test" {
+            return Err(AssetError::NotFound(key.to_owned()));
+        }
+        self.0.fetch_add(1, Ordering::Relaxed);
+        Ok(Arc::from(&[0u8; 5][..]))
+    }
+}
+
+#[test]
+fn flutter350_service_evict_drops_parsed_data_without_loading_the_asset() {
+    let loads = Arc::new(AtomicUsize::new(0));
+    let bundle = CachingAssetBundle::new(StructuredEvictionAssets(Arc::clone(&loads)));
+    let parses = AtomicUsize::new(0);
+    let load = |result| {
+        bundle
+            .load_structured_data("test", |data| {
+                assert_eq!(data.as_bytes(), &[0; 5]);
+                parses.fetch_add(1, Ordering::Relaxed);
+                Ok::<_, Infallible>(result)
+            })
+            .unwrap()
+    };
+    let counts = || (loads.load(Ordering::Relaxed), parses.load(Ordering::Relaxed));
+    assert!(load(true));
+    assert_eq!(counts(), (1, 1));
+    assert!(load(false), "cache returns the original parsed result");
+    assert_eq!(counts(), (1, 1));
+    bundle.evict("test");
+    assert_eq!(counts(), (1, 1), "eviction must not preload or parse");
+    assert!(!load(false));
+    assert_eq!(counts(), (2, 2));
+}
+
 #[derive(Default)]
 struct TestAssets {
     counter: AtomicUsize,

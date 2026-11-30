@@ -238,3 +238,23 @@ fn performance_overlay_draws_recent_frames_only_when_enabled() {
     // Bounded by the 120-frame window: two rows of bars plus chrome and labels.
     assert!(on.len() > 240 && on.len() < 400, "{}", on.len());
 }
+
+#[test]
+fn flutter350_debug_overlay_reads_and_toggles_do_not_wake_an_idle_window() {
+    let (mut application, window) = application();
+    frame(&mut application, window);
+    let mut state = DevToolsState::new(None);
+    for option in [DebugOption::RepaintRainbow, DebugOption::PerformanceOverlay] {
+        assert!(!state.option_enabled(option));
+        assert!(!application.frame_requested(window));
+        assert!(!state.wants_redraw(window));
+        for enabled in [true, true, false, false] {
+            state.set_option(option, enabled);
+            for _ in 0..2 {
+                assert_eq!(state.option_enabled(option), enabled);
+                assert!(!application.frame_requested(window));
+                assert!(!state.wants_redraw(window));
+            }
+        }
+    }
+}

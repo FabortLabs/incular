@@ -167,6 +167,11 @@ impl DevToolsState {
         }
     }
 
+    /// Reads the current setting without scheduling a frame or changing the overlay.
+    pub fn option_enabled(&self, option: DebugOption) -> bool {
+        self.options.contains(&option)
+    }
+
     pub fn animation_speed(&self) -> f32 {
         self.animation_speed
     }

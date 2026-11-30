@@ -6722,3 +6722,6 @@ packages/flutter/test/foundation/isolates_test.dart	213	with valid message	paire
 packages/flutter/test/foundation/isolates_test.dart	216	with invalid message	partial-match	upstream-foundation-compute.md
 packages/flutter/test/foundation/isolates_test.dart	219	with valid error	paired-match	upstream-foundation-compute.md
 packages/flutter/test/foundation/isolates_test.dart	222	with invalid error	partial-match	upstream-foundation-compute.md
+packages/flutter/test/foundation/service_extensions_test.dart	839	Service extensions - evict	partial-match	upstream-foundation-diagnostics.md#repaint-rainbow-performance-overlay-and-structured-cache-eviction
+packages/flutter/test/foundation/service_extensions_test.dart	1020	Service extensions - repaintRainbow	partial-match	upstream-foundation-diagnostics.md#repaint-rainbow-performance-overlay-and-structured-cache-eviction
+packages/flutter/test/foundation/service_extensions_test.dart	1309	Service extensions - showPerformanceOverlay	partial-match	upstream-foundation-diagnostics.md#repaint-rainbow-performance-overlay-and-structured-cache-eviction
