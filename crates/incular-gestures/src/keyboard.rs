@@ -1117,6 +1117,41 @@ impl ActionDispatcher {
     }
 }
 
+/// An ordered group of intents, potentially from different command types.
+/// The focused context invokes only the first candidate with an enabled action.
+#[derive(Clone, Default)]
+pub struct PrioritizedIntents(Rc<Vec<ErasedIntent>>);
+
+impl PrioritizedIntents {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[must_use]
+    pub fn with_intent<C: CommandId>(mut self, intent: Intent<C>) -> Self {
+        Rc::make_mut(&mut self.0).push(ErasedIntent::from_intent(&intent));
+        self
+    }
+
+    #[must_use]
+    pub fn ordered_intents(&self) -> &[ErasedIntent] {
+        &self.0
+    }
+}
+
+impl PartialEq for PrioritizedIntents {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for PrioritizedIntents {}
+impl std::hash::Hash for PrioritizedIntents {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(&Rc::as_ptr(&self.0), state);
+    }
+}
+
 /// Result of looking up one local shortcut binding during ancestor dispatch.
 #[derive(Clone)]
 pub enum ShortcutMatch {
@@ -1298,6 +1333,13 @@ trait ActionRegistry {
         dispatcher: &DispatcherLookup<'_>,
         context: Option<&ActionContext<'_>>,
     ) -> Option<ActionOutput>;
+    fn invoke_enabled_shortcut(
+        &self,
+        erased: &ErasedIntent,
+        dispatcher: &DispatcherLookup<'_>,
+        context: Option<&ActionContext<'_>>,
+    ) -> Option<EnabledShortcutAction>;
+
     fn invoke_shortcut(
         &self,
         erased: &ErasedIntent,
@@ -1350,6 +1392,29 @@ impl<C: CommandId> ActionRegistry for Actions<C> {
         ))
     }
 
+    fn invoke_enabled_shortcut(
+        &self,
+        erased: &ErasedIntent,
+        dispatcher: &DispatcherLookup<'_>,
+        context: Option<&ActionContext<'_>>,
+    ) -> Option<EnabledShortcutAction> {
+        let command = erased.downcast_command::<C>()?;
+        let action = self.action_ref(command)?;
+        let resolved = context
+            .and_then(|context| context.ancestor_scopes)
+            .and_then(|ancestors| action.resolve_ancestor_overrides(ancestors));
+        let action = resolved.as_ref().unwrap_or(action);
+        let intent: Intent<C> = Intent::new(command.clone());
+        if !action.is_action_enabled_in_context(&intent, context) {
+            return Some(EnabledShortcutAction::Disabled);
+        }
+        let result = dispatch_bound_action_output(action, &intent, erased, dispatcher, context).result();
+        Some(EnabledShortcutAction::Invoked(match result {
+            ActionResult::Handled => action.to_key_event_result(&intent),
+            ActionResult::Ignored => KeyEventResult::Ignored,
+        }))
+    }
+
     fn invoke_shortcut(
         &self,
         erased: &ErasedIntent,
@@ -1370,6 +1435,13 @@ impl<C: CommandId> ActionRegistry for Actions<C> {
             ActionResult::Ignored => KeyEventResult::Ignored,
         })
     }
+}
+
+/// Result of selecting the nearest action for a prioritized shortcut.
+#[doc(hidden)]
+pub enum EnabledShortcutAction {
+    Disabled,
+    Invoked(KeyEventResult),
 }
 
 /// Type-erased mapping used by the retained widget tree.
@@ -1494,6 +1566,16 @@ impl ErasedActionScope {
         context: Option<&ActionContext<'_>>,
     ) -> Option<KeyEventResult> {
         self.registry.invoke_shortcut(intent, &find, context)
+    }
+
+    #[doc(hidden)]
+    pub fn invoke_enabled_shortcut_in_context(
+        &self,
+        intent: &ErasedIntent,
+        find: impl Fn() -> Option<Rc<ScopedActionDispatcher>>,
+        context: Option<&ActionContext<'_>>,
+    ) -> Option<EnabledShortcutAction> {
+        self.registry.invoke_enabled_shortcut(intent, &find, context)
     }
 }
 

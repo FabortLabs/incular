@@ -6693,3 +6693,4 @@ packages/flutter/test/widgets/shortcuts_test.dart	1854	doesn't override text fie
 packages/flutter/test/widgets/shortcuts_test.dart	2038	Updating shortcuts triggers dependency rebuild	paired-match	upstream-shortcut-registry-groups.md
 packages/flutter/test/widgets/shortcuts_test.dart	2109	using a disposed token asserts	paired-match	upstream-shortcut-registry-groups.md
 packages/flutter/test/widgets/shortcuts_test.dart	2121	setting duplicate bindings asserts	paired-match	upstream-shortcut-registry-groups.md
+packages/flutter/test/widgets/shortcuts_test.dart	1223	Shortcuts support multiple intents	paired-match	upstream-shortcuts-prioritized.md

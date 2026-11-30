@@ -299,6 +299,7 @@ pub mod prelude {
         ContextMenuButtonItemUpdate, ContextMenuButtonKind, ContextMenuButtonType, ContextMenuController,
         DecorationTween, EdgeInsetsDirectionalTween, EdgeInsetsTween,
         EditableTextContextMenuBuilder, FocusOrder, InheritedNotifier, LerpTween, LogicalKeySet,
+        PrioritizedIntents,
         RegistryActivator, ShortcutBinding, ShortcutRegistrar, ShortcutRegistry, ShortcutRegistryEntry, ShortcutRegistryError,
         TextContextMenu, TextSelectionToolbarAnchors, TextStyleTween,
     };

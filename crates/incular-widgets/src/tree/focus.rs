@@ -1538,30 +1538,55 @@ impl WidgetTree {
         focused: ElementId,
         intent: &incular_gestures::ErasedIntent,
     ) -> KeyEventResult {
-        let Some(origin) = self.element_address(focused) else {
-            return KeyEventResult::Ignored;
-        };
+        self.try_dispatch_shortcut_action(focused, intent, false).unwrap_or(KeyEventResult::Ignored)
+    }
+
+    fn try_dispatch_shortcut_action(
+        &self,
+        focused: ElementId,
+        intent: &incular_gestures::ErasedIntent,
+        require_enabled: bool,
+    ) -> Option<KeyEventResult> {
+        use incular_gestures::EnabledShortcutAction;
+        if let Some(prioritized) = intent.downcast_command::<crate::PrioritizedIntents>() {
+            return prioritized.ordered_intents().iter().find_map(|candidate| {
+                self.try_dispatch_shortcut_action(focused, candidate, true)
+            });
+        }
+        if require_enabled && self.is_text_field(focused)
+            && (intent.downcast_command::<crate::ActivateIntent>().is_some()
+                || intent.downcast_command::<crate::ButtonActivateIntent>().is_some())
+        {
+            // EditableText's enabled non-consuming action shadows activation.
+            return Some(KeyEventResult::Ignored);
+        }
+        let origin = self.element_address(focused)?;
         let source = &self.element_live(focused, "shortcut caller is mounted").build_context;
         let context = incular_gestures::ActionContext::new(&origin, source);
         let request_focus = intent.downcast_command::<crate::RequestFocusIntent>();
         let dismiss = intent.downcast_command::<crate::DismissIntent>().is_some();
         let mut current = Some(focused);
         while let Some(id) = current {
-            let Some(entry) = self.elements.get(id.0) else {
-                return KeyEventResult::Ignored;
-            };
+            let entry = self.elements.get(id.0)?;
             if let WidgetKind::Gesture { callbacks, .. } = entry.widget.kind()
-                && let Some(result) = callbacks.action_scope.as_ref().and_then(|scope| {
-                    let ancestors = |visit: &mut dyn FnMut(&incular_gestures::ErasedActionScope) -> bool| {
-                        self.visit_ancestor_action_scopes(id, visit);
-                    };
-                    let context = context.with_ancestor_scopes(&ancestors);
-                    // Unlike direct Actions.invoke, Shortcuts gets the
-                    // dispatcher from the original focused context.
-                    scope.invoke_shortcut_in_context(intent, || self.action_dispatcher_at(focused), Some(&context))
-                })
+                && let Some(scope) = callbacks.action_scope.as_ref()
             {
-                return result;
+                let ancestors = |visit: &mut dyn FnMut(&incular_gestures::ErasedActionScope) -> bool| {
+                    self.visit_ancestor_action_scopes(id, visit);
+                };
+                let context = context.with_ancestor_scopes(&ancestors);
+                // Unlike direct Actions.invoke, Shortcuts gets the
+                // dispatcher from the original focused context.
+                let dispatcher = || self.action_dispatcher_at(focused);
+                if require_enabled {
+                    match scope.invoke_enabled_shortcut_in_context(intent, dispatcher, Some(&context)) {
+                        Some(EnabledShortcutAction::Invoked(result)) => return Some(result),
+                        Some(EnabledShortcutAction::Disabled) => return None,
+                        None => {}
+                    }
+                } else if let Some(result) = scope.invoke_shortcut_in_context(intent, dispatcher, Some(&context)) {
+                    return Some(result);
+                }
             }
             if let Some(request) = request_focus
                 && let Some(action) = entry
@@ -1570,14 +1595,20 @@ impl WidgetTree {
                     .and_then(|scope| scope.value.downcast_ref::<crate::RequestFocusAction>())
             {
                 action.invoke(self, request);
-                return KeyEventResult::Handled;
+                return Some(KeyEventResult::Handled);
             }
             if dismiss && self.dismiss_editor_toolbar_at(id) {
-                return KeyEventResult::Handled;
+                return Some(KeyEventResult::Handled);
             }
             current = entry.parent;
         }
-        KeyEventResult::Ignored
+        if require_enabled {
+            intent.downcast_command::<crate::ScrollIntent>()
+                .filter(|&&scroll| self.apply_scroll_intent(focused, scroll))
+                .map(|_| KeyEventResult::Handled)
+        } else {
+            None
+        }
     }
 
     /// Delivers a legacy payload with no typed counterpart. This cannot

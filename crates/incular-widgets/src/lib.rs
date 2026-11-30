@@ -244,6 +244,7 @@ pub use explicit_animations::{
 pub use fade_in_image::{FadeInImage, FadeInImageTransition};
 pub use flutter_logo::{FlutterLogo, FlutterLogoLayout, FlutterLogoStyle};
 pub use flutter_logo_decoration::FlutterLogoDecoration;
+pub use incular_gestures::PrioritizedIntents;
 pub use incular_gestures::{
     AndroidRawKeyData, AppleKeyPlatform, AppleRawKeyData, FocusExtent, FocusKeyEventHandler, FocusRawKeyEventHandler, FocusRect,
     FuchsiaRawKeyData, LinuxKeyToolkit, LinuxRawKeyData, RawKeyEvent, RawKeyPlatformData,
