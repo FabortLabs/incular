@@ -1803,6 +1803,7 @@ impl Widget {
                     semantic_child_count: None,
                     semantic_indices_skip_separators: false,
                     inherit_physics: None,
+                    default_always_scrollable: false,
                     keyboard_dismissal: Default::default(),
                     behavior: Default::default(),
                 }),
@@ -1841,6 +1842,13 @@ impl Widget {
     pub(crate) fn with_sliver_semantic_child_count(mut self, count: Option<usize>) -> Self {
         if let WidgetKind::SliverViewport { config } = self.kind_mut() {
             Rc::make_mut(config).semantic_child_count = count;
+        }
+        self
+    }
+
+    pub(crate) fn with_sliver_default_scrollability(mut self, always_scrollable: bool) -> Self {
+        if always_scrollable && let WidgetKind::SliverViewport { config } = self.kind_mut() {
+            Rc::make_mut(config).default_always_scrollable = true;
         }
         self
     }

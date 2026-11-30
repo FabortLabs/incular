@@ -570,6 +570,7 @@ pub struct SliverViewportConfig {
     /// `Some(page)` when the view set no physics: lowering takes the ambient
     /// `ScrollBehavior`'s, with page snapping on top for `page`.
     pub(crate) inherit_physics: Option<bool>,
+    pub(crate) default_always_scrollable: bool,
     pub(crate) keyboard_dismissal: SliverKeyboardDismissal,
     /// The ambient scroll behavior, resolved at lowering.
     pub(crate) behavior: crate::scroll_behavior::ResolvedScrollBehavior,
@@ -706,6 +707,7 @@ impl PartialEq for SliverViewportConfig {
             && self.semantic_child_count == other.semantic_child_count
             && self.semantic_indices_skip_separators == other.semantic_indices_skip_separators
             && self.inherit_physics == other.inherit_physics
+            && self.default_always_scrollable == other.default_always_scrollable
             && self.keyboard_dismissal == other.keyboard_dismissal
             && self.behavior == other.behavior
             && Rc::ptr_eq(&self.delegate, &other.delegate)

@@ -797,6 +797,13 @@ impl From<CustomScrollView> for Widget {
 impl CustomScrollView {
     fn into_viewport(mut self, ambient_horizontal_axis: bool) -> Widget {
         let implicit = self.controller.is_none() && self.page_storage_key.is_none();
+        let always_scrollable = ambient_horizontal_axis
+            && self.physics.is_none()
+            && super::scroll_views::uses_primary_scrollability(
+                self.controller.is_some(),
+                self.primary,
+                self.scroll_direction,
+            );
         let primary = if ambient_horizontal_axis {
             PrimaryScrollSelection::for_view(self.controller.is_some(), self.primary)
         } else {
@@ -812,7 +819,8 @@ impl CustomScrollView {
             .is_none()
             .then_some(super::scroll_views::InheritedPhysics::Scroll);
         let mut viewport = custom_scroll_view_widget(self, ambient_horizontal_axis, primary)
-            .with_scroll_increment_calculator(increment_calculator);
+            .with_scroll_increment_calculator(increment_calculator)
+            .with_sliver_default_scrollability(always_scrollable);
         if implicit && let WidgetKind::SliverViewport { config } = viewport.kind_mut() {
             Rc::make_mut(config).preserve_implicit_scroll_position = true;
         }

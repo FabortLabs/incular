@@ -22,8 +22,8 @@ verify an explicitly supplied position wins. For a fixed-extent
 primary list, PageStorage restores and subsequently writes the
 selected position, not the unused local controller. Restoring
 into a still-provisional variable extent is a separate open case.
-Default drag physics and multi-position controller support are
-not credited here.
+Default drag physics is covered separately below. Multi-position
+controller support remains open.
 
 Seven focused primary controls, the finite builder and storage
 targets passed. The broader list target had the same 31 older
@@ -57,3 +57,26 @@ fallback. Raw Viewport still keeps explicit position ownership.
 
 Five original registrations and 44 focused native tests passed.
 The broader list suite retained its same 31 failures.
+
+
+## Default drag physics
+
+The ScrollView constructor declares always-scrollable physics for
+an explicit primary view or an implicit vertical view without a
+controller. That declaration is independent of whether the view
+actually inherits a primary position. Explicit physics overrides
+the constructor default. The shared rule applies in ListView,
+GridView and CustomScrollView, not in the lower-level Viewport.
+The default changes drag eligibility without replacing the ambient
+boundary policy (clamping or bouncing).
+
+All eight original registrations passed on the pinned reference:
+four constructor checks and four real drags of an empty ListView.
+The native drag at (100, 100) to (100, 200) now produces an overscroll
+notification only when allowed, with zero min/max extents, zero
+pixels and a negative overscroll amount. Previously the explicit
+primary list unexpectedly ignored the drag. The constructor test
+also checks explicit-controller and explicit-physics precedence.
+
+The four focused targets passed 80 tests. The broader list target
+passed 69 tests and retained exactly the same 31 older failures.

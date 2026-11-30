@@ -183,6 +183,18 @@ pub(super) fn inherit_physics(widget: Widget, inherit: Option<InheritedPhysics>)
     }
 }
 
+/// Whether a ScrollView declares always-scrollable physics by default.
+pub(super) const fn uses_primary_scrollability(
+    has_controller: bool,
+    primary: Option<bool>,
+    axis: Axis,
+) -> bool {
+    match primary {
+        Some(value) => value,
+        None => !has_controller && matches!(axis, Axis::Vertical),
+    }
+}
+
 /// Creates a local position eligible to inherit a surrounding nested scope.
 pub(super) fn scroll_view_controller(
     controller: &mut Option<ScrollController>,
@@ -537,6 +549,15 @@ impl Default for ListView {
 }
 
 impl ListView {
+    /// Declared scroll physics before composition with the ambient behavior.
+    #[must_use]
+    pub fn configured_physics(&self) -> Option<ScrollPhysics> {
+        self.physics.or_else(|| {
+            uses_primary_scrollability(self.controller.is_some(), self.primary, self.scroll_direction)
+                .then_some(ScrollPhysics::ALWAYS_SCROLLABLE)
+        })
+    }
+
     /// The explicit primary request, or None to use the inherited policy.
     #[must_use]
     pub const fn primary_setting(&self) -> Option<bool> {
@@ -866,6 +887,12 @@ impl ListView {
 
 impl From<ListView> for Widget {
     fn from(mut value: ListView) -> Self {
+        let always_scrollable = value.physics.is_none()
+            && uses_primary_scrollability(
+                value.controller.is_some(),
+                value.primary,
+                value.scroll_direction,
+            );
         let primary = PrimaryScrollSelection::for_view(value.controller.is_some(), value.primary);
         let controller = scroll_view_controller(&mut value.controller, value.primary, value.scroll_direction);
         let key = value.page_storage_key.take();
@@ -873,7 +900,8 @@ impl From<ListView> for Widget {
         let inherit = value.physics.is_none().then_some(InheritedPhysics::Scroll);
         let viewport = list_view_widget(value)
             .with_scroll_increment_calculator(increment_calculator)
-            .with_sliver_primary_selection(primary);
+            .with_sliver_primary_selection(primary)
+            .with_sliver_default_scrollability(always_scrollable);
         keep_scroll_offset(inherit_physics(viewport, inherit), &controller, key)
     }
 }
@@ -1399,12 +1427,23 @@ impl GridView {
 
 impl From<GridView> for Widget {
     fn from(mut value: GridView) -> Self {
+        let always_scrollable = value.physics.is_none()
+            && uses_primary_scrollability(
+                value.controller.is_some(),
+                value.primary,
+                value.scroll_direction,
+            );
         let primary = PrimaryScrollSelection::for_view(value.controller.is_some(), value.primary);
         let controller = scroll_view_controller(&mut value.controller, value.primary, value.scroll_direction);
         let key = value.page_storage_key.take();
         let inherit = value.physics.is_none().then_some(InheritedPhysics::Scroll);
         keep_scroll_offset(
-            inherit_physics(grid_view_widget(value).with_sliver_primary_selection(primary), inherit),
+            inherit_physics(
+                grid_view_widget(value)
+                    .with_sliver_primary_selection(primary)
+                    .with_sliver_default_scrollability(always_scrollable),
+                inherit,
+            ),
             &controller,
             key,
         )

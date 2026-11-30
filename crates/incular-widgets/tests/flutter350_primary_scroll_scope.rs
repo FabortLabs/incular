@@ -1,5 +1,5 @@
 //! Mounted checks for PrimaryScrollController selection in scroll_view_test.dart.
-use incular_config::{Constraints, TargetPlatform, TextDirection};
+use incular_config::{Axis, Constraints, TargetPlatform, TextDirection};
 use incular_core::Size;
 use incular_scroll::ScrollController;
 use incular_widgets::{
@@ -315,4 +315,90 @@ fn default_list_and_custom_views_leave_the_primary_request_unset() {
     let custom = CustomScrollView::new(Vec::<Box<dyn Sliver>>::new());
     assert_eq!(list.primary_setting(), None);
     assert_eq!(custom.primary_setting(), None);
+}
+
+#[test]
+fn list_declares_always_scrollable_only_for_primary_default_cases() {
+    use incular_scroll::ScrollPhysics;
+
+    let list = || ListView::new(Vec::<Widget>::new());
+    let always = Some(ScrollPhysics::ALWAYS_SCROLLABLE);
+    assert_eq!(list().primary(true).configured_physics(), always);
+    assert_eq!(list().primary(false).configured_physics(), None);
+    assert_eq!(list().configured_physics(), always);
+    assert_eq!(list().scroll_direction(Axis::Horizontal).configured_physics(), None);
+    assert_eq!(list().controller(ScrollController::new()).configured_physics(), None);
+    assert_eq!(
+        list().primary(true).physics(ScrollPhysics::default()).configured_physics(),
+        Some(ScrollPhysics::default()),
+    );
+}
+
+#[test]
+fn primary_defaults_and_explicit_physics_control_real_empty_list_drags() {
+    use incular_core::{Offset, PointerDeviceKind, PointerPhase, time::Instant};
+    use incular_gestures::PointerEvent;
+    use incular_scroll::{ScrollNotificationType, ScrollPhysics};
+    use incular_widgets::NotificationListener;
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+
+    for (primary, physics, expected) in [
+        (true, None, true),
+        (false, None, false),
+        (false, Some(ScrollPhysics::ALWAYS_SCROLLABLE), true),
+        (true, Some(ScrollPhysics::default()), false),
+    ] {
+        let mut list = ListView::new(Vec::<Widget>::new()).primary(primary);
+        if let Some(physics) = physics {
+            list = list.physics(physics);
+        }
+        let observed = Rc::new(RefCell::new(Vec::new()));
+        let copy = observed.clone();
+        let listen = NotificationListener::new(list).on_notification(move |notice| {
+            if notice.kind == ScrollNotificationType::Overscroll {
+                copy.borrow_mut().push(notice);
+            }
+            false
+        });
+        let scene = ScrollConfiguration::new(listen)
+            .behavior(ScrollBehavior::new().platform(TargetPlatform::Android));
+        let mut tree = WidgetTree::new();
+        tree.mount(Directionality::new(TextDirection::Ltr, scene).into())
+            .unwrap();
+        let size = Constraints::tight(Size::new(800., 600.));
+        let now = Instant::now();
+        tree.layout(size).unwrap();
+        for (phase, y, ms) in [
+            (PointerPhase::Down, 100., 0),
+            (PointerPhase::Move, 200., 40),
+            (PointerPhase::Up, 200., 1000),
+        ] {
+            let time = now + Duration::from_millis(ms);
+            tree.dispatch_pointer_gesture_in_window(
+                0,
+                1,
+                PointerDeviceKind::Touch,
+                PointerEvent {
+                    pointer: 1,
+                    position: Offset::new(100., y),
+                    phase,
+                    time,
+                },
+            );
+            tree.layout(size).unwrap();
+            tree.update_compositor(time).unwrap();
+        }
+        let seen = observed.borrow();
+        assert_eq!(
+            !seen.is_empty(),
+            expected,
+            "primary={primary}, physics={physics:?}"
+        );
+        assert!(seen.iter().all(|notice| {
+            notice.metrics.min_scroll_extent == 0.
+                && notice.metrics.max_scroll_extent == 0.
+                && notice.metrics.pixels == 0.
+                && notice.overscroll < 0.
+        }));
+    }
 }

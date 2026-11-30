@@ -94,6 +94,11 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
             let controller = inherited.unwrap_or_else(|| config.controller.clone());
             let physics = config.inherit_physics.map_or(config.physics, |page| {
                 let physics = inherited_physics(&behavior, page);
+                let physics = if config.default_always_scrollable {
+                    physics.always_scrollable()
+                } else {
+                    physics
+                };
                 config
                     .physics
                     .page_geometry_fraction()
