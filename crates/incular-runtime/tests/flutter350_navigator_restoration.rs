@@ -51,10 +51,11 @@ fn counter_route(
     name: &'static str,
     scope: &RestorationScope,
     arguments: &Value,
+    named: bool,
 ) -> Result<Route, RestorableRouteBuildError> {
     let arg =
         match arguments {
-            Value::Null if name == "home" => None,
+            Value::Null => None,
             value => Some(value.as_i64().ok_or_else(|| {
                 RestorableRouteBuildError::invalid_arguments("expected an integer")
             })?),
@@ -67,7 +68,11 @@ fn counter_route(
             .on_tap(move || increment.update(|value| *value += 1))
             .into()
     });
-    let settings = RouteSettings::new(name).with_arguments(arguments).unwrap();
+    let settings = if named {
+        RouteSettings::new(name).with_arguments(arguments).unwrap()
+    } else {
+        RouteSettings::default()
+    };
     Ok(Route::new(name, Widget::from(control).with_key(name)).settings(settings))
 }
 
@@ -103,9 +108,26 @@ impl App {
         for name in ["home", "Foo", "Bar"] {
             let state = scope.clone();
             registry
-                .register_restorable_route(name, move |args| counter_route(name, &state, args))
+                .register_restorable_route(name, move |args| {
+                    counter_route(name, &state, args, true)
+                })
                 .unwrap();
         }
+        let factory_scope = scope.clone();
+        registry
+            .register_restorable_route("counter-factory", move |args| {
+                let name = match args.as_str() {
+                    Some("Foo") => "Foo",
+                    Some("Bar") => "Bar",
+                    _ => {
+                        return Err(RestorableRouteBuildError::invalid_arguments(
+                            "expected a counter route name",
+                        ));
+                    }
+                };
+                counter_route(name, &factory_scope, &Value::Null, false)
+            })
+            .unwrap();
         let nav = Navigator::new();
         let (binding, report) =
             NavigatorRestoration::bind(&nav, &registry, scope.child(key("navigator")));
@@ -236,7 +258,28 @@ fn restoration_smoke_restarts_and_rolls_back_the_live_route_counter() {
     App::start(store).expect_counter("home", None, 2);
 }
 
-fn route_change_round_trip(home_survives: bool, change: impl FnOnce(&mut App)) {
+fn factory_recipe() -> RestorableRoute {
+    recipe("counter-factory", json!("Foo")).scope_key(RouteScopeKey::new("Foo").unwrap())
+}
+
+fn expect_foo(app: &App, named: bool, count: u32) {
+    if named {
+        app.expect_counter("Foo", Some(3), count);
+    } else {
+        let current = app.nav.current().unwrap();
+        assert_eq!(current.settings.name_option(), None);
+        assert!(current.settings.raw_arguments().is_null());
+        assert!(app.counter_is_visible("Foo", None, count));
+        let recipe = app.nav.current_restorable_route().unwrap();
+        assert_eq!(
+            recipe.route_id,
+            RestorableRouteId::new("counter-factory").unwrap()
+        );
+        assert_eq!(recipe.arguments, json!("Foo"));
+    }
+}
+
+fn route_change_round_trip(home_survives: bool, named: bool, change: impl FnOnce(&mut App)) {
     let store = Arc::new(InMemoryRestorationStore::new());
     let mut app = App::start(store.clone());
     app.expect_counter("home", None, 0);
@@ -247,31 +290,40 @@ fn route_change_round_trip(home_survives: bool, change: impl FnOnce(&mut App)) {
     change(&mut app);
     app.frame();
     app.expect_home_under_foo(home_survives);
-    app.expect_counter("Foo", Some(3), 0);
+    expect_foo(&app, named, 0);
     app.tap();
-    app.expect_counter("Foo", Some(3), 1);
+    expect_foo(&app, named, 1);
     app.save();
 
     let app = App::start(store.clone());
     app.expect_home_under_foo(home_survives);
-    app.expect_counter("Foo", Some(3), 1);
+    expect_foo(&app, named, 1);
     app.save();
     let checkpoint = store.bytes().unwrap();
 
     let mut app = App::start(store.clone());
     app.tap();
-    app.expect_counter("Foo", Some(3), 2);
-    app.push("Bar", 4);
-    app.expect_counter("Bar", Some(4), 0);
+    expect_foo(&app, named, 2);
+    if named {
+        app.push("Bar", 4);
+        app.expect_counter("Bar", Some(4), 0);
+    } else {
+        app.registry
+            .navigate_restorable(&app.nav, recipe("Bar", Value::Null))
+            .unwrap();
+        app.frame();
+        app.expect_counter("Bar", None, 0);
+    }
     app.save();
 
     store.set_bytes(Some(checkpoint));
     let mut app = App::start(store);
     assert!(!app.mounted("Bar"));
     app.expect_home_under_foo(home_survives);
-    app.expect_counter("Foo", Some(3), 1);
+    expect_foo(&app, named, 1);
     if home_survives {
-        assert_eq!(app.nav.pop().unwrap().settings.name(), "Foo");
+        let popped = app.nav.pop().unwrap();
+        assert_eq!(popped.settings.name_option(), named.then_some("Foo"));
         app.frame();
         app.expect_counter("home", None, 1);
     }
@@ -279,12 +331,12 @@ fn route_change_round_trip(home_survives: bool, change: impl FnOnce(&mut App)) {
 
 #[test]
 fn restorable_named_push_preserves_covered_route_state_and_argument() {
-    route_change_round_trip(true, |app| app.push("Foo", 3));
+    route_change_round_trip(true, true, |app| app.push("Foo", 3));
 }
 
 #[test]
 fn restorable_named_push_and_remove_until_does_not_resurrect_the_root() {
-    route_change_round_trip(false, |app| {
+    route_change_round_trip(false, true, |app| {
         app.registry
             .navigate_restorable_and_remove_until(&app.nav, recipe("Foo", json!(3)), |_| false)
             .unwrap();
@@ -317,4 +369,109 @@ fn a_rebound_navigator_saves_recipe_state_to_only_the_new_scope() {
     assert_eq!(original_scope.get_json(&storage_key), Some(original));
     app.save();
     assert!(store.bytes().is_some());
+}
+
+#[test]
+fn restorable_named_replacement_keeps_only_the_incoming_counter() {
+    route_change_round_trip(false, true, |app| {
+        app.registry
+            .navigate_restorable_replacement(&app.nav, recipe("Foo", json!(3)))
+            .unwrap()
+            .unwrap();
+    });
+}
+
+#[test]
+fn restorable_named_pop_and_push_removes_the_previous_root() {
+    route_change_round_trip(false, true, |app| {
+        app.registry
+            .pop_and_navigate_restorable(&app.nav, recipe("Foo", json!(3)))
+            .unwrap()
+            .unwrap();
+    });
+}
+
+#[test]
+fn restorable_factory_push_keeps_the_factory_argument_out_of_route_settings() {
+    route_change_round_trip(true, false, |app| {
+        app.registry
+            .navigate_restorable(&app.nav, factory_recipe())
+            .unwrap();
+    });
+}
+
+#[test]
+fn restorable_factory_push_also_mounts_immediately() {
+    let mut app = App::start(Arc::new(InMemoryRestorationStore::new()));
+    app.tap();
+    app.expect_counter("home", None, 1);
+    app.registry
+        .navigate_restorable(&app.nav, factory_recipe())
+        .unwrap();
+    app.frame();
+    expect_foo(&app, false, 0);
+    app.expect_home_under_foo(true);
+}
+
+#[test]
+fn restorable_factory_replacement_restores_the_same_anonymous_route() {
+    route_change_round_trip(false, false, |app| {
+        app.registry
+            .navigate_restorable_replacement(&app.nav, factory_recipe())
+            .unwrap()
+            .unwrap();
+    });
+}
+
+#[test]
+fn restorable_factory_replacement_also_mounts_immediately() {
+    let mut app = App::start(Arc::new(InMemoryRestorationStore::new()));
+    app.tap();
+    app.expect_counter("home", None, 1);
+    app.registry
+        .navigate_restorable_replacement(&app.nav, factory_recipe())
+        .unwrap()
+        .unwrap();
+    app.frame();
+    expect_foo(&app, false, 0);
+    app.expect_home_under_foo(false);
+}
+
+#[test]
+fn restorable_factory_bulk_push_does_not_restore_a_retired_root() {
+    route_change_round_trip(false, false, |app| {
+        app.registry
+            .navigate_restorable_and_remove_until(&app.nav, factory_recipe(), |_| false)
+            .unwrap();
+    });
+}
+
+#[test]
+fn failed_restorable_replacement_and_pop_and_push_leave_the_saved_history_unchanged() {
+    let mut app = App::start(Arc::new(InMemoryRestorationStore::new()));
+    app.tap();
+    let initial = app.nav.restoration_snapshot();
+    let current = app.nav.current().unwrap().id;
+    assert!(
+        app.registry
+            .navigate_restorable_replacement(&app.nav, recipe("Foo", json!(true)))
+            .is_err()
+    );
+    assert!(
+        app.registry
+            .pop_and_navigate_restorable(&app.nav, recipe("Foo", json!(true)))
+            .is_err()
+    );
+    app.nav
+        .set_pop_guard(|_| incular_navigation::PopDecision::Deny);
+    assert!(
+        app.registry
+            .pop_and_navigate_restorable(&app.nav, recipe("Foo", json!(3)))
+            .unwrap()
+            .is_none()
+    );
+    app.frame();
+    assert_eq!(app.nav.current().unwrap().id, current);
+    assert_eq!(app.nav.restoration_snapshot(), initial);
+    app.expect_counter("home", None, 1);
 }

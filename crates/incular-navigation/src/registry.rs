@@ -595,6 +595,42 @@ impl RouteRegistry {
         ))
     }
 
+    /// Pushes a registered replacement for the top route, using its normal
+    /// entrance transition. The old route is omitted from the saved stack as
+    /// soon as the replacement commits, even while its visual is retiring.
+    /// Returns None if there is no route to replace.
+    pub fn navigate_restorable_replacement(
+        &self,
+        navigator: &Navigator,
+        route: RestorableRoute,
+    ) -> Result<Option<RouteId>, RestorableNavigationError> {
+        if navigator.current().is_none() {
+            return Ok(None);
+        }
+        let (presentation, recipe) = self.build_restorable(route)?;
+        Ok(navigator.push_replacement_registered_restorable(
+            presentation.route,
+            recipe,
+            presentation.key,
+        ))
+    }
+
+    /// Pops the active route and pushes a registered route, retaining the new
+    /// recipe in the saved stack. Validation happens before the pop so bad
+    /// arguments do not discard the current route. A vetoed pop does not push.
+    pub fn pop_and_navigate_restorable(
+        &self,
+        navigator: &Navigator,
+        route: RestorableRoute,
+    ) -> Result<Option<RouteId>, RestorableNavigationError> {
+        let (presentation, recipe) = self.build_restorable(route)?;
+        Ok(navigator.pop_and_push_registered_restorable(
+            presentation.route,
+            recipe,
+            presentation.key,
+        ))
+    }
+
     /// Replaces a live route with a registered, persistent route and
     /// completes the previous route's awaiter without a value. A stale
     /// target returns None and does not run the registered builder.

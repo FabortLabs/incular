@@ -29,3 +29,23 @@ Evidence:
   with the exact titles above (five registrations passed in the initial run,
   including two not credited by this comparison).
 - Native: `cargo test --locked --offline -j1 -p incular-runtime --test flutter350_navigator_restoration -- --test-threads=1`.
+
+## Push replacement, pop-and-push, and registered factories
+
+| Original line and registration | Native test | Comparison |
+| --- | --- | --- |
+| 72 `restorablePushReplacementNamed` | `restorable_named_replacement_keeps_only_the_incoming_counter` | The displaced root never reappears. The named replacement restarts with its argument and count, and the checkpoint discards the later route. |
+| 107 `restorablePopAndPushNamed` | `restorable_named_pop_and_push_removes_the_previous_root` | Pop removes the old root and the subsequent named push becomes the new restorable root. |
+| 177 `restorablePush` | `restorable_factory_push_keeps_the_factory_argument_out_of_route_settings` | A registered factory consumes the string argument on every build without assigning a route name or exposing the factory argument in its route settings. Both counters and the covered root survive restoration. |
+| 216 `restorablePush adds route on all platforms` | `restorable_factory_push_also_mounts_immediately` | A factory route actually becomes visible after presentation with the older route mounted underneath. |
+| 228 `restorablePushReplacement` | `restorable_factory_replacement_restores_the_same_anonymous_route` | The anonymous replacement and its counter survive restart and earlier checkpoint recovery, unlike its displaced predecessor. |
+| 263 `restorablePushReplacement adds route on all platforms` | `restorable_factory_replacement_also_mounts_immediately` | The factory replacement mounts immediately and removes the previously tapped root. |
+| 275 `restorablePushAndRemoveUntil` | `restorable_factory_bulk_push_does_not_restore_a_retired_root` | A factory-produced new root restores correctly when the predicate removes all preceding routes. |
+
+The separate operations preserve the Flutter push-replacement vs. pop-and-push
+lifecycle distinction. Incular additionally validates the registered recipe
+before a pop and respects its explicit pop guard; a native-only control checks
+that invalid arguments and a veto do not change saved history. The pinned
+Linux reference and native comparison do not imply that browser or other
+platform binaries were exercised by the three platform-independent registration
+variants.

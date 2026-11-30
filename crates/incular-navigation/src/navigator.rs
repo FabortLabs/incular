@@ -1510,6 +1510,35 @@ impl Navigator {
         self.push_entry(route, Some(recipe), key)
     }
 
+    pub(crate) fn push_replacement_registered_restorable(
+        &self,
+        route: Route,
+        recipe: RestorableRoute,
+        key: Option<PageKey>,
+    ) -> Option<RouteId> {
+        self.replace_at(
+            route,
+            |state| state.routes.len().checked_sub(1),
+            false,
+            (key, Some(recipe)),
+        )
+        .map(|(_, id)| id)
+    }
+
+    pub(crate) fn pop_and_push_registered_restorable(
+        &self,
+        route: Route,
+        recipe: RestorableRoute,
+        key: Option<PageKey>,
+    ) -> Option<RouteId> {
+        match self.pop_reporting_mounted_scope(false, &mut None) {
+            PopResult::Popped(_) | PopResult::HandledLocally => {
+                Some(self.push_registered_restorable(route, recipe, key))
+            }
+            PopResult::Blocked | PopResult::Empty => None,
+        }
+    }
+
     pub(crate) fn replace_registered_restorable(
         &self,
         old: RouteId,
