@@ -143,5 +143,18 @@ An authored foreground case exercises the real Canvas.finish panic:
 the child still paints and the next frame can install a valid recording.
 The 11 focused sizing, recording, hit, and repaint tests passed.
 
-Seven existing painter semantics tests also reproduced failures at the
-unchanged baseline; their accessibility boundaries are audited separately.
+## Restored painter-region boundaries
+
+Seven existing native cases reproduced a regression on the unchanged
+baseline: a plain region label could merge into its surroundings instead
+of having its own bounds and accessibility identity. Each generated
+region is now an explicit node. The automatic painter boundary keeps
+its children separate in background, child, foreground order, including
+a child that supplies only ordinary text. The existing keyed diffing
+and size-change cases again keep independent IDs and native bounds.
+
+Five pinned Flutter originals (no regions, foreground, background,
+combined order, and resizing) passed again. All 68 focused native
+tests passed, including routing the 23 painter actions, overlay order,
+ordinary implicit label merging, and sliver semantics. Previously
+paired registrations were not counted again.

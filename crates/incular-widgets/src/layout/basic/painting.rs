@@ -237,7 +237,12 @@ impl From<CustomPaint> for Widget {
             .clip_behavior(Clip::None)
             .into();
         let stack = if has_region_boundary {
-            Widget::from(crate::Semantics::new(stack).container(true)).with_semantic_child_order()
+            Widget::from(
+                crate::Semantics::new(stack)
+                    .container(true)
+                    .explicit_child_nodes(true),
+            )
+            .with_semantic_child_order()
         } else {
             stack
         };

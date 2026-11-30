@@ -974,3 +974,25 @@ fn painted_regions_preserve_the_full_raw_flutter_flag_sets() {
         assert!(tree.focused_keyboard_element().is_none());
     }
 }
+
+#[test]
+fn ordinary_text_stays_between_independent_painted_regions() {
+    let tree = custom_paint_semantic_frame(
+        CustomPaint::new(Size::ZERO, DisplayList::default())
+            .painter(FixedRegion("background"))
+            .foreground_painter(FixedRegion("foreground"))
+            .child(incular_widgets::Text::new("ordinary child")),
+    );
+    let graph = tree.semantics();
+    let boundary = graph.node(graph.root().unwrap()).unwrap();
+    assert_eq!(boundary.label, None);
+    let direct: Vec<_> = boundary
+        .children
+        .iter()
+        .map(|id| graph.node(*id).unwrap().label.as_deref())
+        .collect();
+    assert_eq!(
+        direct,
+        [Some("background"), Some("ordinary child"), Some("foreground")]
+    );
+}

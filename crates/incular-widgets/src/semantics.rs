@@ -519,8 +519,11 @@ impl Semantics {
     }
 
     pub(crate) fn as_custom_painter_region(mut self) -> Self {
-        // Flutter assembles the region directly as a semantic node and
-        // gives this tag to the synthetic node, not to a widget child.
+        // Flutter assembles each declared region as a separate semantic
+        // node, even when the region has only a plain label. Do not let
+        // the generic implicit-text policy merge it into a larger target.
+        self.state.container = true;
+        // The source tag belongs to the synthetic node, not its child.
         if let Some(Some(tag)) = self.tag_for_children.take() {
             self.state.add_tag(tag);
         }
