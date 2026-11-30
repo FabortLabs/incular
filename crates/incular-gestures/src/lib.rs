@@ -87,7 +87,8 @@ pub use keyboard::{
 pub use least_squares::{LeastSquaresSolver, PolynomialFit};
 pub use long_press::LongPressGestureRecognizer;
 pub use managed_arena::{
-    GestureArenaClient, GestureArenaManager, GestureArenaRegistration, GestureArenaTrace,
+    GestureArenaClient, GestureArenaConsoleHandler, GestureArenaManager, GestureArenaRegistration,
+    GestureArenaTrace,
     GestureArenaTraceHandler, GestureArenaTracePhase, GestureArenaWinCause,
 };
 pub use mouse::MouseRegion;

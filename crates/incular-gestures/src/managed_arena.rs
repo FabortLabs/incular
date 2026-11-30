@@ -49,10 +49,20 @@ pub struct GestureArenaTrace {
 
 pub type GestureArenaTraceHandler = Rc<dyn Fn(GestureArenaTrace)>;
 
+/// Receives a rendered arena diagnostic line only when explicitly installed.
+pub type GestureArenaConsoleHandler = Rc<dyn Fn(&str)>;
+
 /// Callbacks of a contender registered in an explicitly managed arena.
 pub trait GestureArenaClient {
     fn accept_gesture(&self, key: GestureArenaKey);
     fn reject_gesture(&self, key: GestureArenaKey);
+
+    /// Live recognizer description for an opt-in developer console.
+    /// Called outside the arena's state borrow. No string is built when
+    /// the console is disabled; typed tracing works independently.
+    fn describe_for_trace(&self, _key: GestureArenaKey) -> Option<String> {
+        None
+    }
 }
 
 /// Handle to one registration. Resolutions from a finished or replaced
@@ -137,6 +147,7 @@ struct State {
     rounds: HashMap<GestureArenaKey, Round>,
     defaults: VecDeque<(GestureArenaKey, u64)>,
     trace: Option<GestureArenaTraceHandler>,
+    console: Option<GestureArenaConsoleHandler>,
 }
 
 /// Flutter-style ordered arena lifecycle: collect, close, resolve or sweep.
@@ -162,11 +173,38 @@ impl GestureArenaManager {
         std::mem::replace(&mut self.inner.borrow_mut().trace, handler)
     }
 
+    /// Enables full developer-console diagnostics separately from the compact
+    /// typed trace. The handler is invoked outside the arena's state borrow.
+    pub fn set_console_handler(
+        &self,
+        handler: Option<GestureArenaConsoleHandler>,
+    ) -> Option<GestureArenaConsoleHandler> {
+        std::mem::replace(&mut self.inner.borrow_mut().console, handler)
+    }
+
     fn trace(&self, key: GestureArenaKey, phase: GestureArenaTracePhase) {
-        let handler = self.inner.borrow().trace.clone();
+        self.trace_member(key, phase, None);
+    }
+
+    fn trace_member(
+        &self,
+        key: GestureArenaKey,
+        phase: GestureArenaTracePhase,
+        client: Option<&dyn GestureArenaClient>,
+    ) {
+        let (handler, console) = {
+            let state = self.inner.borrow();
+            (state.trace.clone(), state.console.clone())
+        };
         if let Some(handler) = handler {
             let _ = catch_unwind(AssertUnwindSafe(move || {
                 handler(GestureArenaTrace { key, phase })
+            }));
+        }
+        if let Some(console) = console {
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                let detail = client.and_then(|p| p.describe_for_trace(key));
+                console(&console_line(key, phase, detail.as_deref()));
             }));
         }
     }
@@ -181,6 +219,12 @@ impl GestureArenaManager {
         key: GestureArenaKey,
         client: Rc<dyn GestureArenaClient>,
     ) -> GestureArenaRegistration {
+        let console_client = self
+            .inner
+            .borrow()
+            .console
+            .is_some()
+            .then(|| client.clone());
         let (member, epoch, opened) = {
             let mut state = self.inner.borrow_mut();
             state.next_member = state
@@ -199,7 +243,11 @@ impl GestureArenaManager {
         if opened {
             self.trace(key, GestureArenaTracePhase::Opened);
         }
-        self.trace(key, GestureArenaTracePhase::Added { member });
+        self.trace_member(
+            key,
+            GestureArenaTracePhase::Added { member },
+            console_client.as_deref(),
+        );
         GestureArenaRegistration {
             manager: Rc::downgrade(&self.inner),
             key,
@@ -273,12 +321,13 @@ impl GestureArenaManager {
             );
             let mut members = round.members.into_iter();
             if let Some(winner) = members.next() {
-                self.trace(
+                self.trace_member(
                     key,
                     GestureArenaTracePhase::Winner {
                         member: winner.id,
                         cause: GestureArenaWinCause::Sweep,
                     },
+                    Some(winner.client.as_ref()),
                 );
                 winner.client.accept_gesture(key);
                 for loser in members {
@@ -310,12 +359,13 @@ impl GestureArenaManager {
                 }
             };
             if let Some(winner) = winner {
-                self.trace(
+                self.trace_member(
                     key,
                     GestureArenaTracePhase::Winner {
                         member: winner.id,
                         cause: GestureArenaWinCause::OnlyRemainingMember,
                     },
+                    Some(winner.client.as_ref()),
                 );
                 winner.client.accept_gesture(key);
             }
@@ -353,7 +403,11 @@ impl GestureArenaManager {
             }
             (round.members.remove(index).client, round.epoch)
         };
-        self.trace(key, GestureArenaTracePhase::Rejected { member });
+        self.trace_member(
+            key,
+            GestureArenaTracePhase::Rejected { member },
+            Some(client.as_ref()),
+        );
         client.reject_gesture(key);
         self.try_settle(key, epoch);
     }
@@ -402,16 +456,57 @@ impl GestureArenaManager {
         };
         // Explicit acceptance rejects the other members before calling the
         // winner. Sweep has the opposite order. No callback borrows State.
-        self.trace(
+        self.trace_member(
             key,
             GestureArenaTracePhase::Winner {
                 member: winner.id,
                 cause: GestureArenaWinCause::Accepted,
             },
+            Some(winner.client.as_ref()),
         );
         for loser in losers {
             loser.client.reject_gesture(key);
         }
         winner.client.accept_gesture(key);
     }
+}
+
+/// Prints a stable per-registration token. Never uses a process address.
+fn identify(description: Option<&str>, member: u64) -> String {
+    let description = description.unwrap_or("GestureArenaMember");
+    let split = description.find('(').unwrap_or(description.len());
+    let (name, detail) = description.split_at(split);
+    format!("{name}#{:05x}{detail}", member & 0xf_ffff)
+}
+
+fn console_line(
+    key: GestureArenaKey,
+    phase: GestureArenaTracePhase,
+    description: Option<&str>,
+) -> String {
+    let prefix = key.pointer_id().map_or_else(
+        || format!("Gesture arena {:?} ❙ ", key.source),
+        |pointer| format!("Gesture arena {pointer:<4} ❙ "),
+    );
+    let members = |verb: &str, count: usize| {
+        let plural = if count == 1 { "" } else { "s" };
+        format!("{verb} with {count} member{plural}.")
+    };
+    let format_member = |verb: &str, member| format!("{verb}: {}", identify(description, member));
+    let message = match phase {
+        GestureArenaTracePhase::Opened => "★ Opening new gesture arena.".to_owned(),
+        GestureArenaTracePhase::Added { member } => format_member("Adding", member),
+        GestureArenaTracePhase::Closed { members: count } => members("Closing", count),
+        GestureArenaTracePhase::Swept { members: count } => members("Sweeping", count),
+        GestureArenaTracePhase::Rejected { member } => format_member("Rejecting", member),
+        GestureArenaTracePhase::Winner { member, cause } => {
+            let verb = match cause {
+                GestureArenaWinCause::Sweep => "Winner",
+                GestureArenaWinCause::OnlyRemainingMember => "Default winner",
+                GestureArenaWinCause::Accepted => "Winner",
+            };
+            format_member(verb, member)
+        }
+    };
+    prefix + &message
 }

@@ -62,3 +62,18 @@ available to the arena's winner diagnostics. It does not invoke the tap
 until dispatch; afterwards the final position is cleared. That snapshot
 is compared with the pinned winner stage in `debug_test.dart:10`. The
 complete formatted arena and callback traces still remain partial.
+
+## Arena console lines use live contender state
+
+The unchanged pinned `debugPrintGestureArenaDiagnostics` at :10 passes.
+A native real tap routes the same press and release through the managed
+arena. Its independently enabled console reports the exact opening,
+adding, closing, sweeping, and winning lines, including the initial
+button and final position from the recognizer. Pending contact and
+release routing emit no premature lines, and disposal after resolution
+is silent. Incular replaces Dart's object hash with a stable registration
+token in the five-character field that the original test ignores.
+The `describe_for_trace` hook allows the contestant to format its own live
+state; it is not called on the ordinary input path with the console off.
+Twelve focused native tests passed. The two callback-console originals
+remain separate from this result.

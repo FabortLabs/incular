@@ -35,6 +35,7 @@ struct SimpleTap {
     release: Cell<Option<GestureAction>>,
     tracked: Cell<Option<u64>>,
     winner: Cell<bool>,
+    registering: Cell<Option<RawPointerEvent>>,
 }
 
 impl SimpleTap {
@@ -44,7 +45,22 @@ impl SimpleTap {
             release: Cell::new(None),
             tracked: Cell::new(None),
             winner: Cell::new(false),
+            registering: Cell::new(None),
         }
+    }
+
+    fn register(
+        self: &Rc<Self>,
+        arena: &GestureArenaManager,
+        key: GestureArenaKey,
+        down: RawPointerEvent,
+    ) -> GestureArenaRegistration {
+        assert_eq!(down.phase, PointerPhase::Down);
+        assert_eq!(key.pointer_id(), Some(down.pointer));
+        self.registering.set(Some(down));
+        let result = arena.add(key, self.clone());
+        self.registering.set(None);
+        result
     }
 
     fn route(&self, entry: &GestureArenaRegistration, event: RawPointerEvent) {
@@ -68,6 +84,14 @@ impl SimpleTap {
 }
 
 impl GestureArenaClient for SimpleTap {
+    fn describe_for_trace(&self, _: GestureArenaKey) -> Option<String> {
+        let mut state = self.recognizer.borrow().tap_diagnostics();
+        if let Some(event) = self.registering.get() {
+            state.buttons = Some(event.buttons);
+        }
+        Some(state.to_string())
+    }
+
     fn accept_gesture(&self, key: GestureArenaKey) {
         if key.pointer_id() != self.tracked.get() {
             return;
@@ -506,4 +530,81 @@ fn arena_and_tap_callback_traces_are_independent_and_keep_routing_order() {
         drop(tap);
         assert_eq!(*log.borrow(), expected);
     }
+}
+
+#[test]
+fn arena_console_reports_the_live_tap_description_in_the_original_trace() {
+    let arena = GestureArenaManager::new();
+    let key = GestureArenaKey::pointer(0, 1);
+    let lines = Rc::new(RefCell::new(Vec::new()));
+    arena.set_console_handler(Some(Rc::new({
+        let lines = lines.clone();
+        move |line| lines.borrow_mut().push(line.to_owned())
+    })));
+    let calls = Rc::new(Cell::new(0));
+    let tap = Rc::new(SimpleTap::new(GestureCallbacks {
+        on_tap_down: Some(Rc::new(|_| {})),
+        on_tap_up: Some(Rc::new(|_| {})),
+        on_tap: Some(Rc::new({
+            let calls = calls.clone();
+            move || calls.set(calls.get() + 1)
+        })),
+        on_tap_cancel: Some(Rc::new(|| {})),
+        ..GestureCallbacks::default()
+    }));
+    assert!(lines.borrow().is_empty());
+
+    let at = Instant::now();
+    let down = RawPointerEvent::new(
+        1,
+        0,
+        PointerDeviceKind::Touch,
+        1,
+        Offset::new(10., 10.),
+        PointerPhase::Down,
+        at,
+    );
+    let registration = tap.register(&arena, key, down);
+    assert_eq!(
+        lines.take(),
+        [
+            "Gesture arena 1    ❙ ★ Opening new gesture arena.",
+            "Gesture arena 1    ❙ Adding: TapGestureRecognizer#00001(state: ready, button: 1)",
+        ]
+    );
+    arena.close(key);
+    assert_eq!(
+        lines.take(),
+        ["Gesture arena 1    ❙ Closing with 1 member."]
+    );
+
+    tap.route(&registration, down);
+    assert!(lines.borrow().is_empty());
+    tap.route(
+        &registration,
+        RawPointerEvent::new(
+            1,
+            0,
+            PointerDeviceKind::Touch,
+            0,
+            Offset::new(12., 8.),
+            PointerPhase::Up,
+            at + Duration::from_millis(10),
+        ),
+    );
+    assert!(lines.borrow().is_empty());
+    assert_eq!(calls.get(), 0);
+
+    arena.sweep(key);
+    assert_eq!(
+        lines.take(),
+        [
+            "Gesture arena 1    ❙ Sweeping with 1 member.",
+            "Gesture arena 1    ❙ Winner: TapGestureRecognizer#00001(state: ready, finalPosition: Offset(12.0, 8.0), button: 1)",
+        ]
+    );
+    assert_eq!(calls.get(), 1);
+    arena.flush_deferred_resolutions();
+    drop(tap);
+    assert!(lines.borrow().is_empty());
 }
