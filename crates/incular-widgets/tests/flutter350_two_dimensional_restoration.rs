@@ -184,3 +184,58 @@ fn only_explicit_scopes_save_and_distinct_grid_identifiers_cannot_cross_restore(
         );
     }
 }
+
+#[test]
+fn cells_observe_the_grid_scope_and_a_default_grid_shadows_ambient_restoration() {
+    use incular_widgets::current_restoration_scope;
+
+    for identifier in [Some(GRID_ID), None] {
+        let observed: Rc<RefCell<Option<Option<RestorationScope>>>> = Rc::default();
+        let delegate = TwoDimensionalChildDelegate::new(1, 1, {
+            let observed = observed.clone();
+            move |_| {
+                let observed = observed.clone();
+                Some(Widget::from(incular_widgets::LayoutBuilder::new(
+                    move |context, _| {
+                        *observed.borrow_mut() = Some(current_restoration_scope(context));
+                        Widget::box_(Size::new(200.0, 200.0), Color::WHITE)
+                    },
+                )))
+            }
+        });
+        let view = TwoDimensionalScrollView::new(delegate, 200.0, 200.0);
+        let view: Widget = if let Some(id) = identifier {
+            view.restoration_id(id).into()
+        } else {
+            view.into()
+        };
+        let old_root = RestorationScope::root(Rc::new(Store::default()));
+        let new_root = RestorationScope::root(Rc::new(Store::default()));
+        let wrap = |scope: RestorationScope| {
+            Widget::from(UnmanagedRestorationScope::with_scope(scope, view.clone()))
+        };
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(wrap(old_root.clone())).unwrap();
+        frame(&mut tree);
+        for current in [old_root, new_root.clone()] {
+            let reported = observed.borrow();
+            let actual = reported
+                .as_ref()
+                .expect("mounted descendant read the scope");
+            match identifier {
+                Some(id) => assert!(
+                    actual
+                        .as_ref()
+                        .is_some_and(|value| { value.same_location(&current.child(key(id))) })
+                ),
+                None => assert!(actual.is_none()),
+            }
+            drop(reported);
+            if !current.same_location(&new_root) {
+                tree.update(root, wrap(new_root.clone())).unwrap();
+                frame(&mut tree);
+                frame(&mut tree);
+            }
+        }
+    }
+}

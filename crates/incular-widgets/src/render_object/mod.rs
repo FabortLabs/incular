@@ -334,6 +334,7 @@ pub(crate) struct RenderTwoDimensionalState {
     // so a keyed reorder cannot give the request to another cell.
     pub(crate) keep_alive: HashMap<ElementId, u8>,
     restoration: Option<GridRestorationBinding>,
+    pub(crate) descendant_restoration: Option<Rc<crate::navigation::RestorationEnvironment>>,
 }
 
 struct GridRestorationBinding {
@@ -380,7 +381,15 @@ impl RenderTwoDimensionalState {
         bucket: Option<incular_core::RestorationScope>,
         horizontal: &incular_scroll::ScrollController,
         vertical: &incular_scroll::ScrollController,
+        provide_scope: bool,
     ) {
+        if provide_scope {
+            self.descendant_restoration
+                .get_or_insert_with(|| Rc::new(crate::navigation::RestorationEnvironment::tracked()))
+                .update(bucket.clone());
+        } else {
+            self.descendant_restoration = None;
+        }
         let unchanged = match (&self.restoration, &bucket) {
             (Some(binding), Some(bucket)) => binding.bucket.same_location(bucket)
                 && &binding.axes[0].0 == horizontal && &binding.axes[1].0 == vertical,

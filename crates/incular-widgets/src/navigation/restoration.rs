@@ -1,11 +1,58 @@
 //! Explicit root and unmanaged restoration-scope ownership.
 
+use std::{cell::RefCell, rc::Rc};
+
 use crate::{BuildContext, Widget};
 use incular_core::{RestorationKey, RestorationScope as CoreRestorationScope};
 
 #[derive(Clone)]
-struct RestorationEnvironment {
-    scope: Option<CoreRestorationScope>,
+pub(crate) struct RestorationEnvironment(ScopeSource);
+
+#[derive(Clone)]
+enum ScopeSource {
+    Fixed(Option<CoreRestorationScope>),
+    Tracked(Rc<TrackedScope>),
+}
+
+#[derive(Default)]
+struct TrackedScope {
+    scope: RefCell<Option<CoreRestorationScope>>,
+    changes: incular_core::reactivity::DependencySource,
+}
+
+impl RestorationEnvironment {
+    fn fixed(scope: Option<CoreRestorationScope>) -> Self {
+        Self(ScopeSource::Fixed(scope))
+    }
+
+    pub(crate) fn tracked() -> Self {
+        Self(ScopeSource::Tracked(Rc::default()))
+    }
+
+    pub(crate) fn update(&self, next: Option<CoreRestorationScope>) {
+        let ScopeSource::Tracked(current) = &self.0 else {
+            return;
+        };
+        let unchanged = match (current.scope.borrow().as_ref(), next.as_ref()) {
+            (Some(current), Some(next)) => current.same_location(next),
+            (None, None) => true,
+            _ => false,
+        };
+        if !unchanged {
+            *current.scope.borrow_mut() = next;
+            current.changes.notify();
+        }
+    }
+
+    fn read(&self) -> Option<CoreRestorationScope> {
+        match &self.0 {
+            ScopeSource::Fixed(scope) => scope.clone(),
+            ScopeSource::Tracked(tracked) => {
+                tracked.changes.track();
+                tracked.scope.borrow().clone()
+            }
+        }
+    }
 }
 
 /// Reads the nearest explicit restoration scope while a deferred descendant
@@ -13,7 +60,7 @@ struct RestorationEnvironment {
 #[must_use]
 pub fn current_restoration_scope(context: &BuildContext<'_>) -> Option<CoreRestorationScope> {
     if let Some(environment) = context.depend_on::<RestorationEnvironment>() {
-        environment.scope
+        environment.read()
     } else {
         context.depend_on::<CoreRestorationScope>()
     }
@@ -23,7 +70,7 @@ pub(crate) fn render_restoration_scope(
     context: &incular_core::BuildContext,
 ) -> Option<CoreRestorationScope> {
     if let Some(environment) = context.depend::<RestorationEnvironment>() {
-        environment.scope
+        environment.read()
     } else {
         context.depend::<CoreRestorationScope>()
     }
@@ -92,7 +139,7 @@ impl UnmanagedRestorationScope {
 
 impl From<UnmanagedRestorationScope> for Widget {
     fn from(value: UnmanagedRestorationScope) -> Self {
-        Widget::environment_scope(RestorationEnvironment { scope: value.scope }, value.child)
+        Widget::environment_scope(RestorationEnvironment::fixed(value.scope), value.child)
     }
 }
 
@@ -195,7 +242,7 @@ impl From<RootRestorationScope> for Widget {
                     .map(|key| root.child(key)),
                 _ => None,
             };
-            Widget::environment_scope(RestorationEnvironment { scope }, child.clone())
+            Widget::environment_scope(RestorationEnvironment::fixed(scope), child.clone())
         })
     }
 }

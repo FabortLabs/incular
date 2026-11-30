@@ -513,6 +513,20 @@ impl WidgetTree {
         } else {
             parent_render.for_related_consumer(render_consumer)
         };
+        // Positions bind to the grid's scope, and descendants inherit that
+        // same scope. A disabled grid shadows the ambient restoration bucket
+        // without needing an extra element or render wrapper in each cell.
+        if !boundary
+            && let Some(restoration) = parent
+                .and_then(|id| self.elements.get(id.0))
+                .and_then(|element| self.renders.get(element.render.0))
+                .and_then(|render| render.two_dimensional_state())
+                .and_then(|state| state.descendant_restoration.as_ref())
+        {
+            let kind = TypeId::of::<crate::navigation::RestorationEnvironment>();
+            build = build.provide_erased(kind, restoration.clone());
+            render = render.provide_erased(kind, restoration.clone());
+        }
         // Indexed selection is inherited by the direct child and its
         // descendants. Insert only a context, not a widget or render wrapper:
         // Positioned parent data and keyed child reconciliation stay direct.

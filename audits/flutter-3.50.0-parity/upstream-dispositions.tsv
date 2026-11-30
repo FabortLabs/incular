@@ -6883,5 +6883,5 @@ packages/flutter/test/widgets/ensure_visible_test.dart	1150	both axes	paired-mat
 packages/flutter/test/widgets/ensure_visible_test.dart	1187	Axis.vertical reverse	paired-match	upstream-two-dimensional-ensure-visible.md
 packages/flutter/test/widgets/ensure_visible_test.dart	1228	Axis.horizontal reverse	paired-match	upstream-two-dimensional-ensure-visible.md
 packages/flutter/test/widgets/ensure_visible_test.dart	1268	both axes reverse	paired-match	upstream-two-dimensional-ensure-visible.md
-packages/flutter/test/widgets/two_dimensional_viewport_test.dart	937	correctly sets restorationIds	partial-match	upstream-two-dimensional-restoration.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	937	correctly sets restorationIds	paired-match	upstream-two-dimensional-restoration.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1015	Restoration works	paired-match	upstream-two-dimensional-restoration.md

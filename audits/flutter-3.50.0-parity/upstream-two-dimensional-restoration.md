@@ -10,10 +10,11 @@ positions under that ID with Flutter's distinct scope names:
 save offsets. Another explicitly named grid under the same root cannot
 restore the first grid's offsets.
 
-- **937, partial:** the native descriptor exposes the outer identifier and
-  both axis names, and actual saved values are stored under those paths.
-  Native descendants do not yet receive the grid-owned scope as their
-  own ambient restoration scope.
+- **937, paired:** both axis scopes use the pinned identifiers, and a
+  mounted cell's builder resolves the actual grid-owned parent scope.
+  Replacing the parent backend updates an already-mounted descendant to
+  the new scope. A grid without an identifier resolves no restoration
+  scope even when embedded inside an enabled parent.
 - **1015, paired:** both axes restore through a fresh mounted view and
   through replacement of the restoration bucket on an already-mounted
   grid. The native fixture saves asymmetrical offsets (137,263) instead
@@ -22,7 +23,10 @@ restore the first grid's offsets.
   relaunch and after live rollback; live rollback retains the same
   element and controllers.
 
-The two focused native cases in
+The three focused native cases in
 `flutter350_two_dimensional_restoration` passed with one offline Cargo job
 and single-threaded tests. The additional asymmetry and namespace
 controls do not count as additional upstream cases.
+
+The grid keep-alive checks and Runtime restoration bucket and regression
+controls also passed after the scope change.
