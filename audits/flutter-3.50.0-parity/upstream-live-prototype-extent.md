@@ -23,3 +23,19 @@ row likewise receives natural main-axis constraints and reports its actual
 height; its estimate is only used to locate the provisional cache window.
 A declared constant extent uses the fixed-extent index and does not build
 a per-row measurement table.
+
+## ListView prototype laziness and visible rows
+
+Two original Flutter cases at `widgets/list_view_builder_test.dart:286`
+and `widgets/scroll_view_test.dart:1730` passed on the pinned reference
+and in the native tree. A 300px prototype builds exactly [0, 1, 2]
+at offset zero and [27, 28, 29] on the jump to 8,400px. Only 0–1
+and 28–29 respectively occupy pixels in the viewport. A row
+touching an edge without positive overlap is not visible.
+
+The other mount requests case-specific heights 20, 30, and 40,
+but its prototype makes all three rows 30px. All three remain
+individually hit-testable; the retained prototype is measured but
+does not paint. This replaces an older control's assumption that
+there are only three retained elements, which incorrectly counted
+the measurement-only prototype as a list row.

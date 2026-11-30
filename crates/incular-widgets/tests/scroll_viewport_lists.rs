@@ -14,7 +14,7 @@ use incular_config::{Axis, Constraints, EdgeInsets};
 use incular_core::{Color, Offset, Size};
 use incular_scroll::{ScrollController, ScrollPhysics};
 use incular_semantics::SemanticRole;
-use incular_widgets::internal::TreeError;
+use incular_widgets::internal::{Key, TreeError};
 use incular_widgets::{
     Column, DraggableScrollableSheet, ListView, ListWheelScrollView, ListWheelViewport,
     RawScrollbar, Scrollable, Semantics, SingleChildScrollView, TwoDimensionalChildDelegate,
@@ -677,23 +677,89 @@ fn list_view_separated_interleaves_items_and_separators() {
 
 #[test]
 fn list_view_prototype_item_measures_children() {
-    // Items intrinsically 20px tall measure at the 40px prototype instead.
+    use incular_rendering::PaintCommand;
+
+    let prototype_ink = Color::rgba(243, 40, 160, 255);
     let mut tree = WidgetTree::new();
-    let root = mount_tight(
+    mount_tight(
         &mut tree,
-        ListView::builder(3, |_| Widget::box_(Size::new(80., 20.), Color::WHITE))
-            .prototype_item(Widget::box_(Size::new(80., 40.), Color::WHITE))
-            .into(),
+        ListView::builder(3, |index| {
+            Widget::box_(Size::new(80., 20. + index as f32 * 10.), Color::WHITE)
+                .with_key((700 + index) as u64)
+        })
+        .prototype_item(Widget::box_(Size::new(80., 30.), prototype_ink).with_key(800_u64))
+        .into(),
         200.,
         300.,
     );
-    let kids = tree.children(root).expect("items").to_vec();
-    assert_eq!(kids.len(), 3);
-    for (index, kid) in kids.iter().enumerate() {
-        let rect = tree.element_bounds(*kid).expect("bounds");
-        assert_eq!(rect.origin, Offset::new(0., index as f32 * 40.));
-        assert_eq!(rect.size, Size::new(200., 40.));
+    for index in 0..3 {
+        let kid = tree
+            .element_with_key(&Key::Value(700 + index))
+            .expect("list row");
+        let rect = tree.element_bounds(kid).expect("bounds");
+        assert_eq!(rect.origin, Offset::new(0., index as f32 * 30.));
+        assert_eq!(rect.size, Size::new(200., 30.));
+        let hit = tree
+            .hit_test(Offset::new(40., rect.origin.y + 15.))
+            .unwrap();
+        assert_eq!(tree.element_for_render(hit), Some(kid));
     }
+    assert!(
+        tree.element_with_key(&Key::Value(800)).is_some(),
+        "prototype is measured"
+    );
+    let display = tree.paint();
+    assert!(
+        !display
+            .commands()
+            .iter()
+            .any(|cmd| matches!(cmd, PaintCommand::Rect { color, .. } if *color == prototype_ink))
+    );
+}
+
+#[test]
+fn list_view_prototype_item_only_builds_the_new_cache_window_on_a_large_jump() {
+    use incular_core::Rect;
+    use std::{cell::RefCell, rc::Rc};
+
+    let built = Rc::new(RefCell::new(Vec::new()));
+    let record = built.clone();
+    let controller = ScrollController::new();
+    let mut tree = WidgetTree::new();
+    mount_tight(
+        &mut tree,
+        ListView::builder(30, move |index| {
+            record.borrow_mut().push(index);
+            Widget::box_(Size::new(100., 20.), Color::WHITE).with_key(index as u64)
+        })
+        .prototype_item(Widget::box_(Size::new(800., 300.), Color::BLACK))
+        .controller(controller.clone())
+        .into(),
+        800.,
+        600.,
+    );
+    tree.update_compositor(Instant::now()).unwrap();
+    assert_eq!(*built.borrow(), [0, 1, 2]);
+    assert_eq!(controller.max_offset(), 8400.);
+
+    let viewport = Rect::from_origin_size(Offset::ZERO, Size::new(800., 600.));
+    let visible = |tree: &WidgetTree| {
+        (0..30)
+            .filter(|&index| {
+                tree.element_with_key(&Key::Value(index))
+                    .and_then(|row| tree.element_bounds(row))
+                    .is_some_and(|rect| rect.intersects(viewport))
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(visible(&tree), [0, 1]);
+    built.borrow_mut().clear();
+    assert!(controller.jump_to(8400.));
+    tree.layout(Constraints::tight(viewport.size)).unwrap();
+    tree.update_compositor(Instant::now()).unwrap();
+    assert_eq!(controller.offset(), 8400.);
+    assert_eq!(*built.borrow(), [27, 28, 29]);
+    assert_eq!(visible(&tree), [28, 29]);
 }
 
 #[test]
