@@ -1,0 +1,320 @@
+use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
+
+use incular_config::{Constraints, TextDirection};
+use incular_core::{
+    InputEvent, Offset, PointerPhase, RestorationKey, RestorationScope, Size, time::Instant,
+};
+use incular_navigation::{
+    Navigator, NavigatorRestoration, RestorableRoute, RestorableRouteBuildError, RestorableRouteId,
+    Route, RouteRegistry, RouteScopeKey, RouteSettings,
+};
+use incular_platform::WindowOptions;
+use incular_runtime::{
+    Application, InMemoryRestorationStore, Restorable, RestorationConfig, RouteOutlet, Runtime,
+};
+use incular_widgets::{
+    Builder, Directionality, GestureDetector, HitTestBehavior, SizedBox, Stack, Text, Widget,
+    internal::Key,
+};
+use serde_json::{Value, json};
+
+const VIEW: Size = Size {
+    width: 120.,
+    height: 90.,
+};
+
+fn key(value: &str) -> RestorationKey {
+    RestorationKey::new(value).unwrap()
+}
+
+fn recipe(name: &str, argument: Value) -> RestorableRoute {
+    RestorableRoute::new(RestorableRouteId::new(name).unwrap(), argument)
+        .scope_key(RouteScopeKey::new(name).unwrap())
+}
+
+fn scoped_counter(scope: &RestorationScope, name: &str) -> Restorable<u32> {
+    Restorable::from_scope(
+        scope.child(key("counter-routes")).child(key(name)),
+        key("count"),
+        0,
+    )
+}
+
+fn label(name: &str, argument: Option<i64>, count: u32) -> String {
+    format!(
+        "{name}:{}:{count}",
+        argument.map_or(String::new(), |arg| arg.to_string())
+    )
+}
+
+fn counter_route(
+    name: &'static str,
+    scope: &RestorationScope,
+    arguments: &Value,
+) -> Result<Route, RestorableRouteBuildError> {
+    let arg =
+        match arguments {
+            Value::Null if name == "home" => None,
+            value => Some(value.as_i64().ok_or_else(|| {
+                RestorableRouteBuildError::invalid_arguments("expected an integer")
+            })?),
+        };
+    let counter = scoped_counter(scope, name);
+    let control = Builder::new(move |_| {
+        let increment = counter.clone();
+        GestureDetector::new(SizedBox::expand().child(Text::new(label(name, arg, counter.get()))))
+            .behavior(HitTestBehavior::Opaque)
+            .on_tap(move || increment.update(|value| *value += 1))
+            .into()
+    });
+    let settings = RouteSettings::new(name).with_arguments(arguments).unwrap();
+    Ok(Route::new(name, Widget::from(control).with_key(name)).settings(settings))
+}
+
+struct App {
+    backing: Application,
+    _binding: NavigatorRestoration,
+    scope: RestorationScope,
+    registry: RouteRegistry,
+    nav: Navigator,
+    rt: Runtime,
+    outlet: Rc<RefCell<RouteOutlet>>,
+    clock: Instant,
+}
+
+impl App {
+    fn start(store: Arc<InMemoryRestorationStore>) -> Self {
+        let captured = Rc::new(RefCell::new(None));
+        let backing = Application::new_with_restoration(
+            WindowOptions::default(),
+            RestorationConfig::new("org.incular.navigator-restoration", 1, store)
+                .with_debounce(Duration::ZERO),
+            {
+                let captured = captured.clone();
+                move |cx| {
+                    *captured.borrow_mut() = cx.restoration_scope();
+                    SizedBox::shrink().into()
+                }
+            },
+        )
+        .unwrap();
+        let scope = captured.borrow_mut().take().unwrap();
+        let registry = RouteRegistry::default();
+        for name in ["home", "Foo", "Bar"] {
+            let state = scope.clone();
+            registry
+                .register_restorable_route(name, move |args| counter_route(name, &state, args))
+                .unwrap();
+        }
+        let nav = Navigator::new();
+        let (binding, report) =
+            NavigatorRestoration::bind(&nav, &registry, scope.child(key("navigator")));
+        assert_eq!(report.invalid_routes, 0);
+        assert!(!report.unsupported_format);
+        if report.restored_routes == 0 {
+            registry
+                .navigate_restorable(&nav, recipe("home", Value::Null))
+                .unwrap();
+        }
+
+        let mut rt = Runtime::new(
+            Directionality::new(TextDirection::Ltr, Stack::new(Vec::<Widget>::new())).into(),
+        )
+        .unwrap();
+        let outlet = Rc::new(RefCell::new(RouteOutlet::new(&nav, &rt.spawner().scope())));
+        rt.register_builder(rt.tree().root().unwrap(), {
+            let outlet = outlet.clone();
+            move || Directionality::new(TextDirection::Ltr, outlet.borrow().widget()).into()
+        })
+        .unwrap();
+        let clock = Instant::now();
+        rt.run_frame_at(Constraints::tight(VIEW), clock).unwrap();
+        RouteOutlet::attach(&outlet, &mut rt).unwrap();
+        let mut app = Self {
+            backing,
+            _binding: binding,
+            scope,
+            registry,
+            nav,
+            rt,
+            outlet,
+            clock,
+        };
+        app.frame();
+        app
+    }
+
+    fn save(mut self) {
+        self.backing.shutdown();
+    }
+
+    fn frame(&mut self) {
+        self.clock += Duration::from_millis(16);
+        RouteOutlet::present_frame_at(
+            &self.outlet,
+            &mut self.rt,
+            Constraints::tight(VIEW),
+            self.clock,
+        )
+        .unwrap();
+        self.rt.tree().verify_invariants().unwrap();
+    }
+
+    fn tap(&mut self) {
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let _ = self.rt.handle_input(InputEvent::Pointer {
+                phase,
+                position: Offset::new(40., 30.),
+            });
+        }
+        self.frame();
+    }
+
+    fn push(&mut self, name: &str, arg: i64) {
+        self.registry
+            .navigate_restorable(&self.nav, recipe(name, json!(arg)))
+            .unwrap();
+        self.frame();
+    }
+
+    fn mounted(&self, name: &str) -> bool {
+        self.rt.tree().element_with_key(&Key::from(name)).is_some()
+    }
+
+    fn counter_is_visible(&self, name: &str, argument: Option<i64>, count: u32) -> bool {
+        let expected = label(name, argument, count);
+        self.rt
+            .tree()
+            .semantics()
+            .iter()
+            .any(|(_, node)| node.label.as_deref() == Some(expected.as_str()))
+    }
+
+    fn expect_counter(&self, name: &str, argument: Option<i64>, count: u32) {
+        let current = self.nav.routes().pop().unwrap();
+        assert_eq!(current.settings.name(), name);
+        assert_eq!(current.settings.raw_arguments().as_i64(), argument);
+        assert!(
+            self.counter_is_visible(name, argument, count),
+            "expected visible {}",
+            label(name, argument, count)
+        );
+    }
+
+    fn expect_home_under_foo(&self, home_survives: bool) {
+        assert_eq!(self.mounted("home"), home_survives);
+        assert!(!self.counter_is_visible("home", None, 1));
+        if home_survives {
+            assert_eq!(scoped_counter(&self.scope, "home").get(), 1);
+        }
+    }
+}
+
+#[test]
+fn restoration_smoke_restarts_and_rolls_back_the_live_route_counter() {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let mut app = App::start(store.clone());
+    app.expect_counter("home", None, 0);
+    app.tap();
+    app.expect_counter("home", None, 1);
+    app.save();
+
+    let mut app = App::start(store.clone());
+    app.expect_counter("home", None, 1);
+    app.tap();
+    app.expect_counter("home", None, 2);
+    app.save();
+    let checkpoint = store.bytes().unwrap();
+
+    let mut app = App::start(store.clone());
+    app.tap();
+    app.expect_counter("home", None, 3);
+    app.save();
+    assert_ne!(store.bytes().as_deref(), Some(checkpoint.as_slice()));
+
+    store.set_bytes(Some(checkpoint));
+    App::start(store).expect_counter("home", None, 2);
+}
+
+fn route_change_round_trip(home_survives: bool, change: impl FnOnce(&mut App)) {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let mut app = App::start(store.clone());
+    app.expect_counter("home", None, 0);
+    if home_survives {
+        app.tap();
+        app.expect_counter("home", None, 1);
+    }
+    change(&mut app);
+    app.frame();
+    app.expect_home_under_foo(home_survives);
+    app.expect_counter("Foo", Some(3), 0);
+    app.tap();
+    app.expect_counter("Foo", Some(3), 1);
+    app.save();
+
+    let app = App::start(store.clone());
+    app.expect_home_under_foo(home_survives);
+    app.expect_counter("Foo", Some(3), 1);
+    app.save();
+    let checkpoint = store.bytes().unwrap();
+
+    let mut app = App::start(store.clone());
+    app.tap();
+    app.expect_counter("Foo", Some(3), 2);
+    app.push("Bar", 4);
+    app.expect_counter("Bar", Some(4), 0);
+    app.save();
+
+    store.set_bytes(Some(checkpoint));
+    let mut app = App::start(store);
+    assert!(!app.mounted("Bar"));
+    app.expect_home_under_foo(home_survives);
+    app.expect_counter("Foo", Some(3), 1);
+    if home_survives {
+        assert_eq!(app.nav.pop().unwrap().settings.name(), "Foo");
+        app.frame();
+        app.expect_counter("home", None, 1);
+    }
+}
+
+#[test]
+fn restorable_named_push_preserves_covered_route_state_and_argument() {
+    route_change_round_trip(true, |app| app.push("Foo", 3));
+}
+
+#[test]
+fn restorable_named_push_and_remove_until_does_not_resurrect_the_root() {
+    route_change_round_trip(false, |app| {
+        app.registry
+            .navigate_restorable_and_remove_until(&app.nav, recipe("Foo", json!(3)), |_| false)
+            .unwrap();
+    });
+}
+
+#[test]
+fn a_rebound_navigator_saves_recipe_state_to_only_the_new_scope() {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let mut app = App::start(store.clone());
+    let original_scope = app.scope.child(key("navigator"));
+    let storage_key = key("stack");
+    let original = original_scope.get_json(&storage_key).unwrap();
+    let new_scope = app.scope.child(key("second-navigator"));
+    let (rebound, report) = NavigatorRestoration::bind(&app.nav, &app.registry, new_scope.clone());
+    assert_eq!(report.restored_routes, 0);
+    assert_eq!(new_scope.get_json(&storage_key), Some(original.clone()));
+
+    app.push("Foo", 3);
+    assert!(app.nav.set_current_restorable_state(json!({"tab": 2})));
+    let data = new_scope.get_json(&storage_key).unwrap();
+    assert_eq!(data["routes"][1]["state"], json!({"tab": 2}));
+    assert_eq!(
+        original_scope.get_json(&storage_key),
+        Some(original.clone())
+    );
+    drop(rebound);
+    assert!(app.nav.set_current_restorable_state(json!({"tab": 4})));
+    assert_eq!(new_scope.get_json(&storage_key), Some(data));
+    assert_eq!(original_scope.get_json(&storage_key), Some(original));
+    app.save();
+    assert!(store.bytes().is_some());
+}

@@ -6641,3 +6641,6 @@ packages/flutter/test/widgets/heroes_test.dart	3770	diverting to a keepalive but
 packages/flutter/test/widgets/heroes_test.dart	3202	Hero works with images that don't have both width and height specified	paired-match	upstream-hero-layout-lifetime.md#intrinsic-image-sizing-and-controller-memory-events
 packages/flutter/test/widgets/heroes_test.dart	3904	HeroController dispatches memory events	paired-match	upstream-hero-layout-lifetime.md#intrinsic-image-sizing-and-controller-memory-events
 packages/flutter/test/widgets/heroes_test.dart	3841	smooth transition between different incoming data	paired-match	upstream-hero-visibility.md#a-grid-image-stays-aligned-when-its-routes-padding-source-changes
+packages/flutter/test/widgets/navigator_restoration_test.dart	13	Restoration Smoke Test	paired-match	upstream-navigator-restoration.md
+packages/flutter/test/widgets/navigator_restoration_test.dart	35	restorablePushNamed	paired-match	upstream-navigator-restoration.md
+packages/flutter/test/widgets/navigator_restoration_test.dart	142	restorablePushNamedAndRemoveUntil	paired-match	upstream-navigator-restoration.md

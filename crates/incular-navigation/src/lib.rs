@@ -11,6 +11,7 @@ mod predictive_back;
 mod pop_error;
 mod presentation;
 mod registry;
+mod restoration_binding;
 mod route_data;
 mod route_observer;
 mod route_result;
@@ -46,6 +47,7 @@ pub use presentation::{
 };
 pub use incular_widgets::InitialRouteWarning;
 pub use registry::{InitialRouteError, InitialRouteErrorKind, InitialRouteReport, RouteRegistry};
+pub use restoration_binding::NavigatorRestoration;
 pub use route_data::{
     NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigationRestoreReport, NavigatorSnapshot, PageKey,
     PageKeyError, RestorableNavigationError, RestorableRoute, RestorableRouteBuildError,

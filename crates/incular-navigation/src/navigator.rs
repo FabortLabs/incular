@@ -783,6 +783,7 @@ struct NavigatorState {
         std::rc::Weak<incular_widgets::NavigationBackButtonDispatcher>,
     >,
     route_scope_cleanup: Option<RouteScopeCleanup>,
+    restoration_listener: Option<std::rc::Weak<RestorationListener>>,
     pop_guard: Option<PopGuard>,
     request_focus: Option<bool>,
     clip_behavior: Option<Clip>,
@@ -851,6 +852,7 @@ impl Drop for NavigatorState {
     }
 }
 
+pub(crate) type RestorationListener = dyn Fn(&Navigator);
 type RouteScopeCleanup = Rc<dyn Fn(&RouteScopeKey)>;
 type PopGuard = Rc<dyn Fn(&Route) -> PopDecision>;
 type LegacyPagePopCallback = Rc<dyn Fn(&Route, Option<&dyn Any>) -> bool>;
@@ -1149,6 +1151,7 @@ impl Navigator {
         let mut pending = None;
         // Capture neighbor identities before any observer can reenter.
         let mut announcements = self.collect_route_announcements(&effects.events);
+        self.publish_restoration(&mut pending);
         self.publish_modal_changes(&mut pending);
         for (scope_key, cleanup) in effects.cleanups {
             deliver_isolated(&mut pending, move || cleanup(&scope_key));
@@ -1630,6 +1633,17 @@ impl Navigator {
         drop(retired);
     }
 
+    pub(crate) fn set_restoration_listener(&self, listener: &Rc<RestorationListener>) {
+        self.state.borrow_mut().restoration_listener = Some(Rc::downgrade(listener));
+    }
+
+    fn publish_restoration(&self, pending: &mut Option<Box<dyn Any + Send>>) {
+        let listener = self.state.borrow().restoration_listener.as_ref().and_then(std::rc::Weak::upgrade);
+        if let Some(listener) = listener {
+            deliver_isolated(pending, || listener(self));
+        }
+    }
+
     /// Returns the versioned persistence payload for the longest fully
     /// restorable stack prefix.
     ///
@@ -1667,8 +1681,7 @@ impl Navigator {
     }
 
     /// Replaces the serializable application state of the current registered
-    /// route. Callers persist the fresh [`Self::restoration_snapshot`] through
-    /// their opt-in runtime restoration value after this mutation.
+    /// route. A live restoration binding persists the updated recipe.
     ///
     /// This does not affect the live widget directly. Applications rebuild or
     /// update their page state normally, while only the declarative JSON value
@@ -1686,6 +1699,10 @@ impl Navigator {
         }
         route.state = value;
         state.revision = state.revision.checked_add(1).expect("revision exhausted");
+        drop(state);
+        let mut pending = None;
+        self.publish_restoration(&mut pending);
+        resume_isolated(pending);
         true
     }
 

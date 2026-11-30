@@ -165,7 +165,7 @@ pub mod prelude {
         HeroController, HeroControllerScope, InitialRouteError, InitialRouteErrorKind, InitialRouteReport,
         InitialRouteWarning, LocalHistoryEntry,
         ModalBarrier, NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigationEvent, NavigationRestoreReport,
-        Navigator, NavigatorObserver, NavigatorObserverCallbacks, NavigatorPopResultError, NavigatorSnapshot, Overlay,
+        Navigator, NavigatorObserver, NavigatorObserverCallbacks, NavigatorPopResultError, NavigatorRestoration, NavigatorSnapshot, Overlay,
         OverlayEntry,
         OverlayEntryLifecycleError, OverlayInsertError, OverlayInsertPosition, Page,
         PageRouteBuilder, PendingRoute, PopDecision, PopResult, RawDialogRoute, RestorableNavigationError,
