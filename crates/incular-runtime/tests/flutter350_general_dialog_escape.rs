@@ -4,18 +4,18 @@ use std::{
     time::Duration,
 };
 
-use incular_config::Constraints;
+use incular_config::{Constraints, EdgeInsets};
 use incular_core::{
-    Code, Color, InputEvent, KeyboardEvent, KeyboardKey, NamedKey, Offset, PointerPhase, Size,
-    time::Instant,
+    Code, Color, InputEvent, KeyboardEvent, KeyboardKey, NamedKey, Offset, PointerPhase, Rect,
+    Size, time::Instant,
 };
 use incular_navigation::{
     GeneralDialog, GeneralDialogError, ModalBarrier, NavigationEvent, Navigator, PageRouteBuilder,
-    Route, RouteId, RoutePresentation,
+    Route, RouteBarrierDetails, RouteId, RoutePresentation,
 };
 use incular_rendering::{Brush, DisplayList, PaintCommand};
 use incular_runtime::{RouteOutlet, Runtime};
-use incular_widgets::{Curves, PopScope, SizedBox, Stack, Widget};
+use incular_widgets::{Curves, Padding, PopScope, SizedBox, Stack, Widget};
 
 struct Fixture {
     navigator: Navigator,
@@ -86,11 +86,15 @@ impl Fixture {
     }
 
     fn tap_barrier(&mut self, ms: u64) {
+        self.tap_at(ms, Offset::new(3., 3.));
+    }
+
+    fn tap_at(&mut self, ms: u64, position: Offset) {
         for (phase, delay) in [(PointerPhase::Down, 0), (PointerPhase::Up, 1)] {
             let _ = self.runtime.handle_input_at(
                 InputEvent::PointerWithId {
                     phase,
-                    position: Offset::new(3., 3.),
+                    position,
                     pointer: 7,
                 },
                 self.start + Duration::from_millis(ms + delay),
@@ -446,4 +450,63 @@ fn barrier_taps_respect_the_same_mounted_pop_scope_as_the_keyboard() {
     fixture.draw(5);
     assert_eq!(called.borrow().as_slice(), [false]);
     assert_eq!(fixture.navigator.current().unwrap().id, id);
+}
+
+/// routes_test.dart:2821
+#[test]
+fn a_custom_barrier_builder_receives_live_details_and_wraps_the_mounted_barrier() {
+    let mut fixture = Fixture::new(false);
+    let snapshot = Rc::new(RefCell::new(None::<RouteBarrierDetails>));
+    let green = Color::from_argb32(0xFF00FF00);
+    let id = fixture
+        .show(
+            dialog()
+                .barrier_dismissible(true)
+                .barrier_color(green)
+                .barrier_label("barrier_label")
+                .barrier_builder({
+                    let snapshot = snapshot.clone();
+                    move |context, details, child| {
+                        assert!(Navigator::maybe_of(context).is_some());
+                        snapshot.replace(Some(details));
+                        Widget::from(Padding::new(EdgeInsets::all(12.), child))
+                            .with_key("custom-barrier-padding")
+                    }
+                })
+                .transition_duration(Duration::ZERO),
+        )
+        .unwrap();
+    let list = fixture.draw(2);
+    let tree = fixture.runtime.tree();
+    assert!(
+        tree.element_with_key(&"custom-barrier-padding".into())
+            .is_some()
+    );
+    assert!(list.commands().iter().any(|command| match command {
+        PaintCommand::Rect { color, .. } => *color == green,
+        PaintCommand::RRect {
+            brush: Brush::Solid(color),
+            ..
+        } => *color == green,
+        _ => false,
+    }));
+    assert!(tree.semantics().iter().any(|(_, node)| {
+        node.label.as_deref() == Some("barrier_label")
+            && node.bounds == Rect::from_origin_size(Offset::new(12., 12.), Size::new(296., 216.))
+    }));
+    {
+        let recorded = snapshot.borrow();
+        let details = recorded.as_ref().unwrap();
+        assert_eq!(details.barrier_color, Some(green));
+        assert_eq!(details.barrier_label.as_deref(), Some("barrier_label"));
+        assert!(details.barrier_dismissible);
+        assert_eq!(details.animation.value(), 1.);
+    }
+
+    fixture.tap_at(3, Offset::new(3., 180.));
+    fixture.draw(5);
+    assert_eq!(fixture.navigator.current().unwrap().id, id);
+    fixture.tap_at(6, Offset::new(30., 180.));
+    fixture.draw(8);
+    assert_eq!(fixture.navigator.current().unwrap().id, fixture.home);
 }

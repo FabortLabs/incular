@@ -6191,3 +6191,4 @@ packages/flutter/test/widgets/routes_test.dart	1049	showGeneralDialog uses null 
 packages/flutter/test/widgets/routes_test.dart	1661	default barrierCurve	paired-match	upstream-general-dialog-escape.md#mounted-barrier-fade-and-dismissal
 packages/flutter/test/widgets/routes_test.dart	1723	custom barrierCurve	paired-match	upstream-general-dialog-escape.md#mounted-barrier-fade-and-dismissal
 packages/flutter/test/widgets/routes_test.dart	1786	white barrierColor	paired-match	upstream-general-dialog-escape.md#mounted-barrier-fade-and-dismissal
+packages/flutter/test/widgets/routes_test.dart	2821	showGeneralDialog applies custom barrierBuilder	paired-match	upstream-general-dialog-escape.md#custom-barrier-builder

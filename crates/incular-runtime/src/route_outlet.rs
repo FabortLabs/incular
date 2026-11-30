@@ -52,7 +52,7 @@ use incular_config::Constraints;
 use incular_core::IdGenerator;
 use incular_navigation::{
     ModalBarrier, ModalRoute, Navigator, PageEntering, PopResult, Route, RouteId, RoutePresentation,
-    RouteTransition,
+    RouteBarrierBuilder, RouteBarrierDetails, RouteTransition,
 };
 use incular_rendering::DisplayList;
 use incular_widgets::{
@@ -1282,7 +1282,7 @@ impl RouteOutlet {
         let mut layers = Vec::with_capacity(entries.len() * 2);
         for entry in entries {
             if let Some(barrier) = &entry.barrier {
-                layers.push(self.veil_widget(route.id, barrier, None, false));
+                layers.push(self.veil_widget(route.id, barrier, None, None, false));
             }
             layers.push(entry.child.clone());
         }
@@ -1467,10 +1467,18 @@ impl RouteOutlet {
     /// because an unsized barrier container collapses and lets taps fall
     /// through to the supposedly blocked content.
     fn route_veil_widget(&self, route: &Route, barrier: &ModalBarrier, exiting: bool) -> Widget {
-        let (animation, ignoring) = match &route.transition {
+        let (animation, builder, ignoring) = match &route.transition {
             RouteTransition::Animated(route_animation) => {
                 let controller = route_animation.animation();
                 let ignoring = exiting || !controller.is_forward_or_completed();
+                let builder = route.modal_barrier_builder().map(|builder| {
+                    (builder.clone(), RouteBarrierDetails {
+                        animation: DoubleAnimation::from(controller.clone()),
+                        barrier_color: Some(barrier.color),
+                        barrier_label: barrier.label.clone(),
+                        barrier_dismissible: barrier.dismissible,
+                    })
+                });
                 let animation = (barrier.color.alpha != 0).then(|| {
                     let mut transparent = barrier.color;
                     transparent.alpha = 0;
@@ -1479,11 +1487,11 @@ impl RouteOutlet {
                         TweenValue::curved(transparent, barrier.color, route.modal_barrier_curve()),
                     )
                 });
-                (animation, ignoring)
+                (animation, builder, ignoring)
             }
-            _ => (None, exiting),
+            _ => (None, None, exiting),
         };
-        self.veil_widget(route.id, barrier, animation, ignoring)
+        self.veil_widget(route.id, barrier, animation, builder, ignoring)
     }
 
     fn veil_widget(
@@ -1491,11 +1499,12 @@ impl RouteOutlet {
         route: RouteId,
         barrier: &ModalBarrier,
         animation: Option<Animation<incular_core::Color>>,
+        builder: Option<(RouteBarrierBuilder, RouteBarrierDetails)>,
         ignoring: bool,
     ) -> Widget {
         let navigator = self.navigator.clone();
         let barrier = barrier.clone();
-        let widget = Widget::from(LayoutBuilder::new(move |_, constraints| {
+        let widget = Widget::from(LayoutBuilder::new(move |context, constraints| {
             // Bounded hosts (windows, dialogs) size the veil to the outlet
             // area; unbounded heights fall back to the raw veil, which still
             // blocks its own content but cannot cover an unknown area.
@@ -1522,6 +1531,10 @@ impl RouteOutlet {
                     veil = veil.semantics_label(label.clone());
                 }
                 veil.into()
+            };
+            let veiled = match &builder {
+                Some((builder, details)) => builder(context, details.clone(), veiled),
+                None => veiled,
             };
             if size.width.is_finite() && size.height.is_finite() {
                 SizedBox::from_dimensions(Some(size.width), Some(size.height), Some(veiled)).into()

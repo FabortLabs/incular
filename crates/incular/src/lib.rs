@@ -167,7 +167,8 @@ pub mod prelude {
         PageRouteBuilder, PendingRoute, PopDecision, PopResult, RestorableNavigationError,
         RestorableRoute, RestorableRouteBuildError, RestorableRouteId, RestorableRouteIdError,
         RestorableRouteRegistrationError, Route, RouteLifetime, RouteLifetimeSubscription,
-        RoutePresentation, RouteRegistry, RouteResult, RouteScopeKey, RouteScopeKeyError,
+        RouteBarrierBuilder, RouteBarrierDetails, RoutePresentation, RouteRegistry, RouteResult,
+        RouteScopeKey, RouteScopeKeyError,
         RouteSettings, RouteTransition,
     };
     pub use incular_navigation::{ModalRoute, RouteAware, RouteAwareCallbacks, RouteObserver};

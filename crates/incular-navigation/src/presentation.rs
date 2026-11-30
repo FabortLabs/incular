@@ -14,7 +14,7 @@ use incular_widgets::{
 };
 use typed_builder::TypedBuilder;
 
-use super::{PageKey, RouteId, RouteSettings};
+use super::{PageKey, RouteBarrierBuilder, RouteId, RouteSettings};
 
 /// A reusable description of a navigable screen.
 ///
@@ -249,6 +249,8 @@ pub struct Route {
     pub(crate) general_dialog: bool,
     #[builder(default, setter(skip))]
     pub(crate) barrier_curve: Option<Rc<Curve>>,
+    #[builder(default, setter(skip))]
+    pub(crate) barrier_builder: Option<RouteBarrierBuilder>,
 }
 
 impl Route {
@@ -268,6 +270,7 @@ impl Route {
             announcements: None,
             general_dialog: false,
             barrier_curve: None,
+            barrier_builder: None,
         }
     }
     /// Observes changes to this route's predecessor or successor and a
@@ -327,6 +330,12 @@ impl Route {
     #[must_use]
     pub fn modal_barrier_curve(&self) -> Curve {
         self.barrier_curve.as_deref().cloned().unwrap_or(Curves::EASE)
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn modal_barrier_builder(&self) -> Option<&RouteBarrierBuilder> {
+        self.barrier_builder.as_ref()
     }
 
     #[must_use]

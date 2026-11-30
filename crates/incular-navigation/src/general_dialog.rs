@@ -17,6 +17,7 @@ pub struct GeneralDialog {
     barrier: ModalBarrier,
     duration: Duration,
     transition: Option<PageTransitionBuilder>,
+    barrier_builder: Option<RouteBarrierBuilder>,
     root_navigator: bool,
     request_focus: Option<bool>,
     settings: Option<RouteSettings>,
@@ -33,6 +34,7 @@ impl GeneralDialog {
             },
             duration: Duration::from_millis(200),
             transition: None,
+            barrier_builder: None,
             root_navigator: true,
             request_focus: None,
             settings: None,
@@ -51,6 +53,17 @@ impl GeneralDialog {
 
     pub fn barrier_label(mut self, label: impl Into<String>) -> Self {
         self.barrier.label = Some(label.into());
+        self
+    }
+
+    /// Wraps or replaces the default barrier in its own mounted context.
+    /// Keep the supplied barrier as a descendant to preserve its input
+    /// handling, painting and accessibility behavior.
+    pub fn barrier_builder(
+        mut self,
+        builder: impl for<'a> Fn(&BuildContext<'a>, RouteBarrierDetails, Widget) -> Widget + 'static,
+    ) -> Self {
+        self.barrier_builder = Some(Rc::new(builder));
         self
     }
 
@@ -117,9 +130,23 @@ impl GeneralDialog {
         }
         let mut route = builder.build();
         route.general_dialog = true;
+        route.barrier_builder = self.barrier_builder;
         Ok(navigator.push_with_result(route))
     }
 }
+
+/// The animation and configuration supplied to a dialog's barrier builder.
+#[derive(Clone)]
+pub struct RouteBarrierDetails {
+    pub animation: DoubleAnimation,
+    pub barrier_color: Option<Color>,
+    pub barrier_label: Option<String>,
+    pub barrier_dismissible: bool,
+}
+
+/// Builds the replacement or wrapper for a dialog's default barrier.
+pub type RouteBarrierBuilder =
+    Rc<dyn for<'a> Fn(&BuildContext<'a>, RouteBarrierDetails, Widget) -> Widget>;
 
 /// Reasons a neutral dialog could not be shown.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

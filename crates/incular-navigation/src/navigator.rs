@@ -1093,6 +1093,7 @@ impl Navigator {
                         announcements: None,
                         general_dialog: false,
                         barrier_curve: None,
+                        barrier_builder: None,
                     },
                     restorable: Some(route),
                     key: None,
@@ -1139,6 +1140,7 @@ impl Navigator {
                         announcements: None,
                         general_dialog: false,
                         barrier_curve: None,
+                        barrier_builder: None,
                     },
                     restorable: None,
                     key: None,
@@ -1328,9 +1330,10 @@ impl Navigator {
                     entry.route.settings.rename(page.name.clone());
                     entry.route.request_focus = page.request_focus;
                     entry.route.general_dialog = false;
-                    // Moving the old curve out delays drops of custom closures
-                    // until the navigator's exclusive borrow ends.
+                    // Delay drops of custom closures until the navigator's
+                    // exclusive borrow ends.
                     let old_curve = entry.route.barrier_curve.take();
+                    let old_barrier_builder = entry.route.barrier_builder.take();
                     entry.route.directional_traversal_edge_behavior =
                         page.directional_traversal_edge_behavior;
                     retired_children.push(std::mem::replace(&mut entry.route.child, page.child));
@@ -1338,7 +1341,7 @@ impl Navigator {
                         std::mem::replace(&mut entry.route.transition, page.transition);
                     let old_presentation =
                         std::mem::replace(&mut entry.route.presentation, page.presentation);
-                    retired_owned.push((old_transition, old_presentation, old_curve));
+                    retired_owned.push((old_transition, old_presentation, old_curve, old_barrier_builder));
                     next.push(entry);
                     added.push(false);
                 } else {
@@ -1358,6 +1361,7 @@ impl Navigator {
                             announcements: None,
                             general_dialog: false,
                             barrier_curve: None,
+                            barrier_builder: None,
                         },
                         restorable: None,
                         key: page.key,

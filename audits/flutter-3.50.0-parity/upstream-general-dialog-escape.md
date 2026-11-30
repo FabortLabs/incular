@@ -58,3 +58,14 @@ barrier has no label/dismiss action and disappears on explicit pop,
 and checked a mounted PopScope veto. All 13 focused cases and 36
 nearby controls passed. These cases verify sampled paint commands, not
 GPU blend rounding, native accessibility order, or predictive back.
+
+## Custom barrier builder
+
+Pinned original `routes_test.dart:2821` passed. The native public
+helper now exposes the mounted barrier builder with its own context,
+the live route animation, color, label and dismissibility. It can keep
+the supplied barrier as a child, wrap it, or replace it. The native
+counterpart wraps the original green barrier in 12 logical pixels of
+padding, verifies the paint, details and actual accessibility bounds,
+then taps both outside and inside the inset to check that only the
+inside tap dismisses the route. All 14 dialog and barrier checks passed.
