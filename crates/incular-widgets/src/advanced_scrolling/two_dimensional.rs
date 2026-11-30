@@ -691,6 +691,7 @@ pub struct TwoDimensionalViewport<T> {
     rows: MeasuredExtentIndex,
     columns: MeasuredExtentIndex,
     cache: BTreeMap<ChildVicinity, T>,
+    window_offset: Option<Offset>,
 }
 
 /// Immutable two-dimensional viewport configuration captured by a widget
@@ -818,6 +819,7 @@ impl<T> TwoDimensionalViewport<T> {
             row_estimate,
             column_estimate,
             cache: BTreeMap::new(),
+            window_offset: None,
         })
     }
 
@@ -959,6 +961,14 @@ impl<T> TwoDimensionalViewport<T> {
         )
     }
 
+    fn controller_offsets(&self) -> Offset {
+        Offset::new(self.horizontal_controller.offset(), self.vertical_controller.offset())
+    }
+
+    pub(crate) fn scroll_window_is_dirty(&self) -> bool {
+        self.window_offset.is_some_and(|offset| offset != self.controller_offsets())
+    }
+
     /// Performs a layout pass with each child constrained by its independent
     /// row and column extent, publishing through the checked unattached
     /// path: both axes must be free, validated before anything mutates.
@@ -1088,14 +1098,9 @@ impl<T> TwoDimensionalViewport<T> {
         )?;
 
         let (cache_x, cache_y) = self.cache_padding(size);
-        let row_range =
-            self.rows
-                .materialized_range(self.vertical_controller.offset(), size.height, cache_y);
-        let column_range = self.columns.materialized_range(
-            self.horizontal_controller.offset(),
-            size.width,
-            cache_x,
-        );
+        let window_offset = self.controller_offsets();
+        let row_range = self.rows.materialized_range(window_offset.y, size.height, cache_y);
+        let column_range = self.columns.materialized_range(window_offset.x, size.width, cache_x);
 
         let mut raw_children = Vec::new();
         let mut measured_rows = BTreeMap::<usize, f32>::new();
@@ -1253,6 +1258,7 @@ impl<T> TwoDimensionalViewport<T> {
             size.height + cache_y * 2.0,
             -cache_y,
         );
+        self.window_offset = Some(window_offset);
         Ok(TwoDimensionalViewportLayout {
             size,
             content_size,
@@ -1319,6 +1325,7 @@ impl<T: Clone> TwoDimensionalViewportConfig<T> {
             rows: MeasuredExtentIndex::new(self.delegate.row_count(), self.row_estimate),
             columns: MeasuredExtentIndex::new(self.delegate.column_count(), self.column_estimate),
             cache: BTreeMap::new(),
+            window_offset: None,
         }
     }
 

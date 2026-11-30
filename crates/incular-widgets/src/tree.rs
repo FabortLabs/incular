@@ -2186,7 +2186,7 @@ struct TrackedElements {
     /// Explicit overlays also need to paint even without an automatic scrollbar.
     raw_scrollbars: BTreeSet<ElementId>,
     sliver_viewports: BTreeSet<ElementId>,
-    wheels: BTreeSet<ElementId>,
+    advanced_scrollers: BTreeSet<ElementId>,
     stateful_layout_builders: BTreeSet<ElementId>,
     selection_boundaries: BTreeSet<ElementId>,
     notification_listeners: BTreeSet<ElementId>,
@@ -2285,12 +2285,14 @@ impl TrackedElements {
                 matches!(kind, WidgetKind::SliverViewport { .. }),
             ),
             (
-                &mut self.wheels,
+                &mut self.advanced_scrollers,
                 matches!(
                     kind,
                     WidgetKind::ListWheelScrollView { .. }
                         | WidgetKind::ListWheelViewport { .. }
                         | WidgetKind::DraggableScrollableSheet { .. }
+                        | WidgetKind::TwoDimensionalScrollView { .. }
+                        | WidgetKind::TwoDimensionalViewport { .. }
                 ),
             ),
             (
@@ -2408,7 +2410,7 @@ impl TrackedElements {
                 &mut self.text_fields,
                 &mut self.scroll_views,
                 &mut self.sliver_viewports,
-                &mut self.wheels,
+                &mut self.advanced_scrollers,
                 &mut self.stateful_layout_builders,
                 &mut self.selection_boundaries,
                 &mut self.notification_listeners,

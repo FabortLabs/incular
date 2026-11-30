@@ -6852,3 +6852,7 @@ packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1503	TwoDimensi
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1600	ChildVicinity comparable	paired-match	upstream-two-dimensional-viewport-guards.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1625	asserts against axes mismatch	partial-match	upstream-two-dimensional-viewport-guards.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2841	Does not throw when no child is laid out	paired-match	upstream-two-dimensional-viewport-guards.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1987	use cacheExtentStyle	paired-match	upstream-two-dimensional-viewport-resize.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2086	correctly resizes dimensions	paired-match	upstream-two-dimensional-viewport-resize.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2110	Rebuilds when delegate changes	paired-match	upstream-two-dimensional-viewport-resize.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2307	will not rebuild a child if it can be reused	partial-match	upstream-two-dimensional-viewport-resize.md

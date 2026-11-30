@@ -2731,49 +2731,41 @@ impl WidgetTree {
         }
     }
 
-    /// Re-prepares mounted wheel windows whose shared controller moved
-    /// since the last materialization. Mirrors `refresh_sliver_ranges`
-    /// without its delegate/cache nuance: every wheel child window derives
-    /// from the controller offset, so any revision change invalidates it.
-    pub(super) fn refresh_wheel_ranges(&mut self) {
+    /// Re-prepares retained advanced viewports when their controller windows
+    /// or draggable sheet size change without a widget rebuild.
+    pub(super) fn refresh_advanced_scroll_ranges(&mut self) {
         let pending = self
             .tracked
-            .wheels
+            .advanced_scrollers
             .iter()
             .filter_map(|id| {
                 let element = self.elements.get(id.0)?;
-                let raw = element.render.0;
-                let config = match &self.renders.get(raw)?.object.kind() {
+                let render = self.renders.get(element.render.0)?;
+                let changed = match render.object.kind() {
                     RenderKind::ListWheelScrollView { config }
-                    | RenderKind::ListWheelViewport { config } => config,
-                    _ => return None,
+                    | RenderKind::ListWheelViewport { config } => {
+                        element.wheel_scroll_revision() != config.controller_revision()
+                    }
+                    RenderKind::DraggableScrollableSheet { .. } => render
+                        .draggable_sheet_state()
+                        .and_then(|state| state.state.as_ref())
+                        .is_some_and(|state| state.take_layout_dirty()),
+                    RenderKind::TwoDimensionalScrollView { .. }
+                    | RenderKind::TwoDimensionalViewport { .. } => Self::two_dimensional_scroll_dirty(render),
+                    _ => false,
                 };
-                (element.wheel_scroll_revision() != config.controller_revision())
-                    .then_some(RenderObjectId(raw))
+                changed.then_some(element.render)
             })
             .collect::<Vec<_>>();
         for render in pending {
             self.mark_render_dirty(render, DirtyFlags::LAYOUT, true);
         }
-        // Draggable sheets (tracked with the wheels) resize under drags and
-        // their ballistic without a rebuild: a committed size relayouts them.
-        let sheets = self
-            .tracked
-            .wheels
-            .iter()
-            .filter_map(|id| {
-                let raw = self.elements.get(id.0)?.render.0;
-                let state = self.renders.get(raw)?.draggable_sheet_state()?;
-                state
-                    .state
-                    .as_ref()?
-                    .take_layout_dirty()
-                    .then_some(RenderObjectId(raw))
-            })
-            .collect::<Vec<_>>();
-        for render in sheets {
-            self.mark_render_dirty(render, DirtyFlags::LAYOUT, true);
-        }
+    }
+
+    pub(super) fn two_dimensional_scroll_dirty(render: &RenderNode) -> bool {
+        render.two_dimensional_state()
+            .and_then(|state| state.viewport.as_ref())
+            .is_some_and(|viewport| viewport.scroll_window_is_dirty())
     }
 
     fn check_scroll_notification_source_change(&mut self, render: RenderObjectId, next: &RenderKind) {

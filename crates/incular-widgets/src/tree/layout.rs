@@ -410,7 +410,7 @@ impl WidgetTree {
         self.refresh_text_fields();
         self.apply_automatic_keep_alive_changes();
         self.refresh_sliver_ranges();
-        self.refresh_wheel_ranges();
+        self.refresh_advanced_scroll_ranges();
         self.refresh_stateful_layout_builders();
         self.preview_layout_reports.clear();
         for element in std::mem::take(&mut self.pending_preview_error_cards) {

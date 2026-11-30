@@ -235,6 +235,11 @@ impl WidgetTree {
         self.dependency_root.has_dirty_consumers()
             || !self.automatic_keep_alives.is_empty()
             || !self.pending_layout_boundaries.is_empty()
+            || self.tracked.advanced_scrollers.iter().any(|id| {
+                self.elements.get(id.0)
+                    .and_then(|element| self.renders.get(element.render.0))
+                    .is_some_and(Self::two_dimensional_scroll_dirty)
+            })
     }
 
     /// Whether a mounted sliver's external controller changed after its last
