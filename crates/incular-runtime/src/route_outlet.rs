@@ -2236,7 +2236,12 @@ impl RouteOutlet {
     }
 
     fn navigation_notice(&mut self, runtime: &Runtime) -> Option<NavigationNotice> {
-        let scope = self.mount.get()?;
+        // A nested slot mounts a real outlet root without calling
+        // RouteOutlet::attach. Its committed stack still has to bubble
+        // availability to a NavigatorPopHandler above it.
+        let scope = self.mount.get()
+            .filter(|mount| runtime.tree().element_exists(*mount))
+            .or_else(|| runtime.tree().element_with_key(&self.root_key))?;
         let snapshot = self.consumed.as_ref()?;
         if snapshot.revision != self.navigator.revision() {
             return None;

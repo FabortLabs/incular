@@ -55,3 +55,15 @@ fallback pops that child; when the child reaches its root, the parent
 can follow the next swipe. Four focused native cases and 40 controls
 passed. These are supplemental cases, with the mounted path compared
 to the Flutter visibility probe above.
+
+## Nested handler result
+
+Pinned :6216 passed. A mounted native scene uses real taps to enter a
+nested navigator and push its next page. The inner outlet now bubbles
+its committed availability from its own mounted root. The pop handler
+uses that notification to veto the parent's guarded pop and passes the
+original typed string to its configured result callback. That callback
+pops the nested route once, leaving the outer route untouched. Once the
+inner navigator reaches its root, the next parent pop proceeds without
+another nested callback. Separate focused controls verified existing
+platform Back priority, explicit handler dispatchers, and mount teardown.

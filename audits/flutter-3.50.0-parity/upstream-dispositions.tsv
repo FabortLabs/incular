@@ -6523,3 +6523,4 @@ packages/flutter/test/widgets/navigator_test.dart	3843	can handle duplicate page
 packages/flutter/test/widgets/navigator_test.dart	4245	Pop no animation page does not crash	paired-match	upstream-navigator-interrupted-pages.md#batch-visibility-and-zero-duration-controls
 packages/flutter/test/widgets/navigator_test.dart	4267	Adds multiple pages won't suddenly jump before top most page finishes pushing	paired-match	upstream-navigator-interrupted-pages.md#batch-visibility-and-zero-duration-controls
 packages/flutter/test/widgets/navigator_test.dart	4839	can update pages before a pageless route has finished popping	paired-match	upstream-navigator-interrupted-pages.md#batch-visibility-and-zero-duration-controls
+packages/flutter/test/widgets/navigator_test.dart	6216	NavigatorPopHandler.onPopWithResult	paired-match	upstream-navigator-nested-back.md#nested-handler-result

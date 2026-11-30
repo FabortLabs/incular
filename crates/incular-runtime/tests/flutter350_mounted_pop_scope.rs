@@ -275,3 +275,105 @@ fn removing_the_veto_widget_restores_the_same_roots_bubbling_disposition() {
     assert_eq!(nav.current().unwrap().id, home);
     assert!(!runtime.handle_back_button());
 }
+
+#[test]
+fn a_typed_parent_maybe_pop_delivers_its_result_to_the_mounted_nested_handler_once() {
+    use incular_core::{InputEvent, Offset, PointerPhase};
+    use incular_widgets::{GestureDetector, HitTestBehavior, NavigatorPopHandler, Text};
+
+    let outer = Navigator::new();
+    let inner = Navigator::new();
+    let (mut runtime, outlet, inner_outlet) = scene(&outer, Some(&inner));
+    let inner_outlet = inner_outlet.unwrap();
+    let results = Rc::new(RefCell::new(Vec::new()));
+    let button = |label, callback: Rc<dyn Fn()>| {
+        GestureDetector::new(
+            SizedBox::expand()
+                .child(Text::new(label).text_direction(incular_config::TextDirection::Ltr)),
+        )
+        .behavior(HitTestBehavior::Opaque)
+        .on_tap(move || callback())
+    };
+    let inner_home = button("Nested - home", {
+        let inner = inner.clone();
+        Rc::new(move || {
+            inner.push(Route::new(
+                "/nested/one",
+                Text::new("Nested - page one").text_direction(incular_config::TextDirection::Ltr),
+            ));
+        })
+    });
+    inner.push(Route::new("/nested", inner_home));
+    let nested = Widget::from(
+        NavigatorPopHandler::new(RouteOutlet::nested_widget(&inner_outlet)).on_pop_with_result({
+            let (inner, results) = (inner.clone(), results.clone());
+            move |result| {
+                assert_eq!(inner.pop().unwrap().name, "/nested/one");
+                results.borrow_mut().push(result);
+            }
+        }),
+    );
+    let home = button("Home page", {
+        let outer = outer.clone();
+        Rc::new(move || {
+            let _pending = outer.push_with_result::<String>(Route::new("/nested", nested.clone()));
+        })
+    });
+    outer.push(Route::new("/", home));
+    begin(&mut runtime, &outlet, Some(&inner_outlet));
+    let visible = |runtime: &Runtime, name| {
+        runtime
+            .tree()
+            .semantics()
+            .iter()
+            .any(|(_, node)| node.label.as_deref() == Some(name))
+    };
+    let tap = |runtime: &mut Runtime| {
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let _ = runtime.handle_input(InputEvent::Pointer {
+                phase,
+                position: Offset::new(160., 120.),
+            });
+        }
+    };
+    assert!(visible(&runtime, "Home page"));
+    tap(&mut runtime);
+    draw(&mut runtime, &outlet);
+    assert!(visible(&runtime, "Nested - home"));
+    tap(&mut runtime);
+    draw(&mut runtime, &outlet);
+    assert!(visible(&runtime, "Nested - page one"));
+    assert!(results.borrow().is_empty());
+
+    let result = "i am a result".to_owned();
+    assert_eq!(
+        outer.maybe_pop_with_result(result.clone()).err(),
+        Some(result.clone())
+    );
+    assert_eq!(outer.current().unwrap().name, "/nested");
+    assert_eq!(*results.borrow(), [Some(serde_json::Value::String(result))]);
+    assert_eq!(inner.current().unwrap().name, "/nested");
+    draw(&mut runtime, &outlet);
+    draw(&mut runtime, &outlet);
+    assert!(
+        visible(&runtime, "Nested - home"),
+        "{}",
+        runtime.tree().semantics_debug_dump()
+    );
+    assert!(!visible(&runtime, "Nested - page one"));
+    assert_eq!(results.borrow().len(), 1);
+
+    // Once the nested navigator is at its root, the next parent pop is
+    // allowed and does not report another nested result.
+    assert_eq!(
+        outer
+            .maybe_pop_with_result("outer".to_owned())
+            .ok()
+            .unwrap()
+            .name,
+        "/nested"
+    );
+    draw(&mut runtime, &outlet);
+    assert!(visible(&runtime, "Home page"));
+    assert_eq!(results.borrow().len(), 1);
+}

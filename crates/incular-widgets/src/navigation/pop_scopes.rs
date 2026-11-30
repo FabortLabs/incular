@@ -15,6 +15,7 @@ use std::{
 type PopCallback = Rc<dyn Fn(bool, Option<Value>)>;
 type AnyPopCallback = Rc<dyn Fn(bool, Option<&dyn Any>)>;
 type ResultCallback = Rc<dyn Fn(Option<Value>)>;
+type AnyResultCallback = Rc<dyn Fn(Option<&dyn Any>)>;
 type PopHandler = Rc<dyn Fn() -> PopAttempt>;
 
 type InstallBackRegistration = Rc<dyn Fn(&BackButtonDispatcher) -> Option<BackRegistration>>;
@@ -283,6 +284,7 @@ struct NavigatorPopHandlerState {
     enabled: bool,
     can_pop: bool,
     on_pop: Option<ResultCallback>,
+    on_any_pop: Option<AnyResultCallback>,
     pop_handler: Option<PopHandler>,
 }
 
@@ -290,6 +292,7 @@ struct NavigatorPopHandlerState {
 #[derive(Clone)]
 pub struct NavigatorPopHandlerController {
     state: Rc<RefCell<NavigatorPopHandlerState>>,
+    can_pop_changes: DependencySource,
 }
 
 impl Default for NavigatorPopHandlerController {
@@ -300,6 +303,7 @@ impl Default for NavigatorPopHandlerController {
                 can_pop: true,
                 ..NavigatorPopHandlerState::default()
             })),
+            can_pop_changes: DependencySource::default(),
         }
     }
 }
@@ -313,7 +317,13 @@ impl NavigatorPopHandlerController {
 
     /// Sets whether this nested handler participates in back dispatch.
     pub fn set_enabled(&self, enabled: bool) {
-        self.state.borrow_mut().enabled = enabled;
+        let changed = {
+            let mut state = self.state.borrow_mut();
+            std::mem::replace(&mut state.enabled, enabled) != enabled
+        };
+        if changed {
+            self.can_pop_changes.notify();
+        }
     }
 
     /// Returns whether this handler is enabled.
@@ -324,7 +334,13 @@ impl NavigatorPopHandlerController {
 
     /// Updates whether the nested navigator currently owns a pop.
     pub fn set_can_pop(&self, can_pop: bool) {
-        self.state.borrow_mut().can_pop = can_pop;
+        let changed = {
+            let mut state = self.state.borrow_mut();
+            std::mem::replace(&mut state.can_pop, can_pop) != can_pop
+        };
+        if changed {
+            self.can_pop_changes.notify();
+        }
     }
 
     /// Returns the nested navigator's current pop ownership.
@@ -335,7 +351,66 @@ impl NavigatorPopHandlerController {
 
     /// Installs a callback that receives a nested navigator's pop result.
     pub fn set_on_pop_with_result(&self, callback: impl Fn(Option<Value>) + 'static) {
-        self.state.borrow_mut().on_pop = Some(Rc::new(callback));
+        let mut state = self.state.borrow_mut();
+        state.on_pop = Some(Rc::new(callback));
+        state.on_any_pop = None;
+    }
+
+    /// Installs a callback that borrows the caller's original result.
+    pub fn set_on_typed_pop_with_result<T: 'static>(
+        &self,
+        callback: impl Fn(Option<&T>) + 'static,
+    ) {
+        let mut state = self.state.borrow_mut();
+        state.on_any_pop = Some(Rc::new(move |value| {
+            callback(value.and_then(|value| value.downcast_ref::<T>()))
+        }));
+        state.on_pop = None;
+    }
+
+    fn owns_pop(&self) -> bool {
+        let state = self.state.borrow();
+        state.enabled && state.can_pop
+    }
+
+    fn notify_result(&self, result: Option<&dyn Any>) {
+        let (portable, typed) = {
+            let state = self.state.borrow();
+            (state.on_pop.clone(), state.on_any_pop.clone())
+        };
+        if let Some(typed) = typed {
+            typed(result);
+        } else if let Some(portable) = portable {
+            portable(result.and_then(|value| {
+                value
+                    .downcast_ref::<Value>()
+                    .cloned()
+                    .or_else(|| value.downcast_ref::<String>().cloned().map(Value::String))
+                    .or_else(|| {
+                        value
+                            .downcast_ref::<&str>()
+                            .map(|text| Value::String((*text).to_owned()))
+                    })
+            }));
+        }
+    }
+
+    fn register_parent_guard(&self, dispatcher: &BackButtonDispatcher) -> BackRegistration {
+        let (guard, portable, typed) = (self.clone(), self.clone(), self.clone());
+        dispatcher.register_typed_pop_scope(
+            move || !guard.owns_pop(),
+            move |attempt| {
+                if !attempt.did_pop && attempt.handled && portable.owns_pop() {
+                    portable.notify_result(attempt.result.as_ref().map(|value| value as &dyn Any));
+                }
+            },
+            move |did_pop, result| {
+                if !did_pop && typed.owns_pop() {
+                    typed.notify_result(result);
+                }
+            },
+            &self.can_pop_changes,
+        )
     }
 
     /// Installs the compatibility callback that ignores the nested result.
@@ -357,14 +432,9 @@ impl NavigatorPopHandlerController {
     /// platform action even when its result reports `did_pop == false`.
     #[must_use]
     pub fn handle_back(&self) -> BackHandlerResult {
-        let (enabled, can_pop, handler, callback) = {
+        let (enabled, can_pop, handler) = {
             let state = self.state.borrow();
-            (
-                state.enabled,
-                state.can_pop,
-                state.pop_handler.clone(),
-                state.on_pop.clone(),
-            )
+            (state.enabled, state.can_pop, state.pop_handler.clone())
         };
         if !enabled || !can_pop {
             return BackHandlerResult::unhandled();
@@ -373,9 +443,7 @@ impl NavigatorPopHandlerController {
         if !attempt.handled {
             return BackHandlerResult::unhandled();
         }
-        if let Some(callback) = callback {
-            callback(attempt.result.clone());
-        }
+        self.notify_result(attempt.result.as_ref().map(|value| value as &dyn Any));
         BackHandlerResult::from_pop(attempt)
     }
 
@@ -391,6 +459,7 @@ impl NavigatorPopHandlerController {
 pub struct NavigatorPopHandler {
     controller: NavigatorPopHandlerController,
     dispatcher: Option<BackButtonDispatcher>,
+    observe_child_navigation: bool,
     child: Widget,
 }
 
@@ -398,9 +467,12 @@ impl NavigatorPopHandler {
     /// Creates a nested navigator pop handler around `child`.
     #[must_use]
     pub fn new(child: impl Into<Widget>) -> Self {
+        let controller = NavigatorPopHandlerController::new();
+        controller.set_can_pop(false);
         Self {
-            controller: NavigatorPopHandlerController::new(),
+            controller,
             dispatcher: None,
+            observe_child_navigation: true,
             child: child.into(),
         }
     }
@@ -414,6 +486,7 @@ impl NavigatorPopHandler {
         Self {
             controller,
             dispatcher: None,
+            observe_child_navigation: false,
             child: child.into(),
         }
     }
@@ -427,7 +500,8 @@ impl NavigatorPopHandler {
 
     /// Sets the nested navigator's current pop state.
     #[must_use]
-    pub fn can_pop(self, can_pop: bool) -> Self {
+    pub fn can_pop(mut self, can_pop: bool) -> Self {
+        self.observe_child_navigation = false;
         self.controller.set_can_pop(can_pop);
         self
     }
@@ -443,6 +517,16 @@ impl NavigatorPopHandler {
     #[must_use]
     pub fn on_pop_with_result(self, callback: impl Fn(Option<Value>) + 'static) -> Self {
         self.controller.set_on_pop_with_result(callback);
+        self
+    }
+
+    /// Receives a borrowed typed result that a parent pop passed to this handler.
+    #[must_use]
+    pub fn on_typed_pop_with_result<T: 'static>(
+        self,
+        callback: impl Fn(Option<&T>) + 'static,
+    ) -> Self {
+        self.controller.set_on_typed_pop_with_result(callback);
         self
     }
 
@@ -476,10 +560,31 @@ impl NavigatorPopHandler {
 impl From<NavigatorPopHandler> for Widget {
     fn from(value: NavigatorPopHandler) -> Self {
         let controller = value.controller;
+        let child = if value.observe_child_navigation {
+            crate::NotificationListener::new(value.child)
+                .on::<crate::NavigationNotification>({
+                    let controller = controller.clone();
+                    move |notice| {
+                        controller.set_can_pop(notice.can_handle_pop);
+                        false
+                    }
+                })
+                .into()
+        } else {
+            value.child
+        };
+        let guard = mount_back_registration(
+            value.dispatcher.clone(),
+            Rc::new({
+                let controller = controller.clone();
+                move |dispatcher| Some(controller.register_parent_guard(dispatcher))
+            }),
+            child,
+        );
         mount_back_registration(
             value.dispatcher,
             Rc::new(move |dispatcher| Some(controller.register(dispatcher))),
-            value.child,
+            guard,
         )
     }
 }
