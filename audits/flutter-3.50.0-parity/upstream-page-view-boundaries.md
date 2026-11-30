@@ -220,3 +220,21 @@ controller replacement and attachment conflicts keep their existing
 paths. Three authored Flutter cases, twelve native controller cases
 and six nearby navigation-focus tests passed. No original registration
 credit is added for these combinations.
+
+### Published bounds and reveal geometry
+
+A later visibility change correctly clipped a partial page's published
+accessibility bounds but accidentally used that clipped rectangle for
+ShowOnScreen too. In the 400 × 200 control the node should expose a
+150 × 200 rectangle starting at x = 250; its retained layout still
+occupies 250 × 200. The reveal must see the full target: with implicit
+scrolling enabled it moves 100px immediately, then returns to zero.
+With the flag disabled it still leaves the page alone, and a nested
+vertical ancestor can reveal the child by moving 100px itself.
+
+The runtime now retains separate reveal geometry only for viewport-
+clipped nodes. Explicit paint clips still affect both rectangles.
+Both pinned Flutter probe controls and all 56 focused native tests
+passed, including oversized rows in both axes and directions, clipped
+portal semantics, and the default and opt-in page cases. These are
+regression controls, not additional original-suite credit.

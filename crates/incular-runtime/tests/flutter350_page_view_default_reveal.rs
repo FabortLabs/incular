@@ -3,7 +3,9 @@ use incular_config::{Constraints, TextDirection};
 use incular_core::{Offset, Rect, Size};
 use incular_runtime::Runtime;
 use incular_semantics::{SemanticAction, SemanticActionKind};
-use incular_widgets::{Directionality, PageController, PageView, Semantics, SizedBox, Widget};
+use incular_widgets::{
+    Directionality, PageController, PageView, Semantics, SizedBox, Widget, internal::Key,
+};
 
 #[test]
 fn a_partially_visible_page_has_semantics_but_default_reveal_does_not_scroll() {
@@ -14,7 +16,8 @@ fn a_partially_visible_page_has_semantics_but_default_reveal_does_not_scroll() {
             Semantics::new(SizedBox::expand())
                 .label("Adjacent page")
                 .button(true),
-        ),
+        )
+        .with_key("adjacent"),
         Widget::from(SizedBox::expand()),
     ])
     .controller(controller.clone())
@@ -29,8 +32,19 @@ fn a_partially_visible_page_has_semantics_but_default_reveal_does_not_scroll() {
         .iter()
         .find(|(_, node)| node.label.as_deref() == Some("Adjacent page"))
         .expect("the partly visible neighbor contributes semantics");
-    let expected = Rect::from_origin_size(Offset::new(250., 0.), Size::new(250., 200.));
-    assert_eq!(node.bounds, expected);
+    let tree = runtime.tree();
+    let child = tree.element_with_key(&Key::from("adjacent")).unwrap();
+    assert_eq!(
+        tree.element_bounds(child),
+        Some(Rect::from_origin_size(
+            Offset::new(250., 0.),
+            Size::new(250., 200.)
+        ))
+    );
+    assert_eq!(
+        node.bounds,
+        Rect::from_origin_size(Offset::new(250., 0.), Size::new(150., 200.))
+    );
     assert!(node.supports_action(SemanticActionKind::ShowOnScreen));
     assert_eq!(controller.offset(), 0.);
 
@@ -55,7 +69,8 @@ fn a_default_page_view_passes_an_implicit_reveal_to_an_outer_scroll_view() {
             Semantics::new(SizedBox::expand())
                 .label("Nested adjacent page")
                 .button(true),
-        ),
+        )
+        .with_key("nested adjacent"),
         Widget::from(SizedBox::expand()),
     ])
     .controller(inner.clone())
@@ -74,9 +89,20 @@ fn a_default_page_view_passes_an_implicit_reveal_to_an_outer_scroll_view() {
         .iter()
         .find(|(_, node)| node.label.as_deref() == Some("Nested adjacent page"))
         .expect("partly visible nested neighbor");
+    let tree = runtime.tree();
+    let child = tree
+        .element_with_key(&Key::from("nested adjacent"))
+        .unwrap();
+    assert_eq!(
+        tree.element_bounds(child),
+        Some(Rect::from_origin_size(
+            Offset::new(250., 100.),
+            Size::new(250., 200.)
+        ))
+    );
     assert_eq!(
         node.bounds,
-        Rect::from_origin_size(Offset::new(250., 100.), Size::new(250., 200.))
+        Rect::from_origin_size(Offset::new(250., 100.), Size::new(150., 100.))
     );
     assert_eq!((inner.offset(), outer.offset()), (0., 0.));
     assert!(runtime.dispatch_semantic_action(id, SemanticAction::ShowOnScreen));

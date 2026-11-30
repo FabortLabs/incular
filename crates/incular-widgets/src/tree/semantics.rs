@@ -294,11 +294,19 @@ pub(super) enum Collected {
     Bounds {
         element: ElementId,
         bounds: Rect,
+        reveal_bounds: Option<Rect>,
         hidden: Option<bool>,
     },
 }
 
 impl Collected {
+    fn reveal_bounds(&self) -> Option<Rect> {
+        match self {
+            Self::Full(build) => build.reveal_bounds,
+            Self::Bounds { reveal_bounds, .. } => *reveal_bounds,
+        }
+    }
+
     fn element(&self) -> ElementId {
         match self {
             Self::Full(build) => build.element,
@@ -390,6 +398,7 @@ impl WidgetTree {
             }
             self.semantics.set_root(None);
             self.paragraph_semantic_targets.clear();
+            self.semantic_reveal_bounds.clear();
             self.semantic_point_order.clear();
             // Marks recorded while the graph is released are not kept up to
             // date, so the next pass collects everything.
@@ -1033,6 +1042,11 @@ impl WidgetTree {
         for (index, build) in builds.drain(..).enumerate() {
             let element = build.element();
             let id = semantic_id(&self.semantic_ids, &element);
+            if let Some(bounds) = build.reveal_bounds() {
+                self.semantic_reveal_bounds.insert(element, bounds);
+            } else if !self.semantic_reveal_bounds.is_empty() {
+                self.semantic_reveal_bounds.remove(&element);
+            }
             let start = cursor;
             while cursor < edges.len() && edges[cursor].0 == index as u32 {
                 cursor += 1;
@@ -1199,6 +1213,8 @@ impl WidgetTree {
             let semantics = &self.semantics;
             self.semantic_ids
                 .retain(|_, node| semantics.node(*node).is_some());
+            self.semantic_reveal_bounds
+                .retain(|element, _| self.semantic_ids.contains_key(element));
             self.table_semantic_wrappers
                 .retain(|element, _| self.semantic_ids.contains_key(element));
             self.paragraph_semantic_nodes
@@ -1332,13 +1348,14 @@ impl WidgetTree {
             let bounds = semantic_bounds_clip.map_or(bounds, |clip| {
                 clip.intersection(bounds).unwrap_or_default()
             });
-            // A partly visible viewport child exposes only its painted
-            // portion. A wholly offscreen cached child keeps its location
-            // for show-on-screen and is marked hidden separately.
-            viewport_clip
+            // Only the published accessibility bounds take the viewport
+            // intersection. Show-on-screen still needs the whole target,
+            // including the portion this viewport has not exposed yet.
+            let visible = viewport_clip
                 .and_then(|clip| clip.intersection(bounds))
                 .filter(|visible| visible.size.width > 0. && visible.size.height > 0.)
-                .unwrap_or(bounds)
+                .unwrap_or(bounds);
+            (visible, (visible != bounds).then_some(bounds))
         };
         let child_bounds_clip = if let Some(local_clip) = render
             .object
@@ -1521,10 +1538,11 @@ impl WidgetTree {
                 return;
             }
             // Its bounds and child list are written.
-            let bounds = semantic_bounds();
+            let (bounds, reveal_bounds) = semantic_bounds();
             out.push(Collected::Bounds {
                 element,
                 bounds,
+                reveal_bounds,
                 hidden: viewport_clip.map(|clip| {
                     entry
                         .widget
@@ -2287,7 +2305,7 @@ impl WidgetTree {
             if semantic_parent != RETAINED_LIST {
                 edges.push((semantic_parent, edges.len() as u32, element));
             }
-            let bounds = semantic_bounds();
+            let (bounds, reveal_bounds) = semantic_bounds();
             state.hidden |= viewport_clip.is_some_and(|clip| !semantic_clip_overlaps(clip, bounds));
             out.push(Collected::Full(SemanticBuild {
                 element,
@@ -2305,6 +2323,7 @@ impl WidgetTree {
                 value,
                 description,
                 bounds,
+                reveal_bounds,
                 state,
                 actions,
             }));
@@ -2612,7 +2631,8 @@ impl WidgetTree {
         else {
             return false;
         };
-        self.reveal_semantic_bounds(element, node.bounds)
+        let bounds = self.semantic_reveal_bounds.get(&element).copied().unwrap_or(node.bounds);
+        self.reveal_semantic_bounds(element, bounds)
     }
 
     fn reveal_semantic_bounds(&self, element: ElementId, bounds: Rect) -> bool {

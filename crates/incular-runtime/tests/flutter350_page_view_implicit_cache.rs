@@ -1,5 +1,5 @@
 use incular_config::{Constraints, TextDirection};
-use incular_core::{Size, time::Instant};
+use incular_core::{Offset, Rect, Size, time::Instant};
 use incular_runtime::Runtime;
 use incular_semantics::{SemanticAction, SemanticActionKind};
 use incular_widgets::{
@@ -200,6 +200,18 @@ fn a_partial_neighbor_moves_immediately_and_then_snaps_back_when_enabled() {
     assert_eq!(controller.offset(), 0.);
 
     host.update(build(&controller, true, None));
+    let (_, neighbor) = host
+        .runtime
+        .tree()
+        .semantics()
+        .iter()
+        .find(|(_, node)| node.label.as_deref() == Some("Page 1"))
+        .expect("partially visible neighbor");
+    assert_eq!(
+        neighbor.bounds,
+        Rect::from_origin_size(Offset::new(250., 0.), Size::new(150., 200.)),
+        "accessibility bounds stay clipped despite the full reveal target"
+    );
     assert!(host.reveal(1));
     assert_eq!(controller.offset(), 100.);
     assert!(host.runtime.frame_requested());

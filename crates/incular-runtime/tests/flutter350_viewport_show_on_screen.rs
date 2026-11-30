@@ -1,12 +1,13 @@
 //! Mounted semantic ShowOnScreen forwards the target's real rectangle.
 
 use incular_config::{Axis, Constraints, EdgeInsets};
-use incular_core::{Offset, Size};
+use incular_core::{Offset, Rect, Size};
 use incular_runtime::Runtime;
 use incular_semantics::{SemanticAction, SemanticRole};
 use incular_widgets::{
     CustomScrollView, Directionality, ListView, ScrollController, ScrollPhysics, SizedBox, Sliver,
-    SliverPadding, SliverToBoxAdapter, TextDirection, Widget, internal::ExplicitSemantics,
+    SliverPadding, SliverToBoxAdapter, TextDirection, Widget,
+    internal::{ExplicitSemantics, Key},
 };
 
 fn labeled_box(width: f32, height: f32, label: impl Into<String>) -> Widget {
@@ -25,10 +26,13 @@ fn automatic_reveal_keeps_the_visible_part_of_a_large_tile() {
 
 fn check_oversized_reveal(axis: Axis, reverse: bool) {
     let controller = ScrollController::new().with_initial_scroll_offset(300.);
-    let list = ListView::new((0..20).map(|index| labeled_box(300., 300., format!("tile {index}"))))
-        .controller(controller.clone())
-        .scroll_direction(axis)
-        .reverse(reverse);
+    let list = ListView::new((0..20).map(|index| {
+        let label = format!("tile {index}");
+        labeled_box(300., 300., &label).with_key(label.as_str())
+    }))
+    .controller(controller.clone())
+    .scroll_direction(axis)
+    .reverse(reverse);
     let scene = Directionality::new(TextDirection::Ltr, list);
     let bounds = Constraints::tight(match axis {
         Axis::Vertical => Size::new(300., 200.),
@@ -45,11 +49,16 @@ fn check_oversized_reveal(axis: Axis, reverse: bool) {
             .find(|(_, node)| node.label.as_deref() == Some(label))
             .unwrap_or_else(|| panic!("missing semantic target {label}"));
         let geometry = semantic.bounds;
-        assert_eq!(
-            axis.main_extent(geometry.size),
-            300.,
-            "bounds for {label}: {geometry:?}"
-        );
+        let tree = runtime.tree();
+        let element = tree.element_with_key(&Key::from(label)).unwrap();
+        let full = tree.element_bounds(element).unwrap();
+        assert_eq!(axis.main_extent(full.size), 300.);
+        let viewport = Rect::from_origin_size(Offset::ZERO, bounds.biggest());
+        let exposed = viewport
+            .intersection(full)
+            .filter(|clip| clip.size.width > 0. && clip.size.height > 0.)
+            .unwrap_or(full);
+        assert_eq!(geometry, exposed, "published bounds for {label}");
         assert!(runtime.dispatch_semantic_action(node, SemanticAction::ShowOnScreen));
         runtime.run_frame(bounds).unwrap();
         assert_eq!(

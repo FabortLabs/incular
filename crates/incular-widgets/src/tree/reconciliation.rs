@@ -3591,6 +3591,7 @@ impl WidgetTree {
                     let indexed_element = self.render_elements.remove(&render);
                     debug_assert_eq!(indexed_element, Some(id));
                     if let Some(semantic) = self.semantic_ids.remove(&id) {
+                        self.semantic_reveal_bounds.remove(&id);
                         let _ = self.semantics.remove(semantic);
                         self.semantic_point_order.remove(&Some(semantic));
                     }

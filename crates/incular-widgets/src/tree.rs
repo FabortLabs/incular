@@ -1317,6 +1317,7 @@ struct SemanticBuild {
     value: Option<String>,
     description: Option<String>,
     bounds: Rect,
+    reveal_bounds: Option<Rect>,
     state: SemanticState,
     actions: Vec<SemanticActionKind>,
 }
@@ -1898,6 +1899,9 @@ pub struct WidgetTree {
     #[cfg(debug_assertions)]
     semantic_role_issues: Vec<incular_semantics::SemanticRoleIssue>,
     semantic_ids: FastHashMap<ElementId, SemanticNodeId>,
+    /// Geometry before the scrolling viewport's visibility clip. Only
+    /// partially visible nodes need a separate show-on-screen rectangle.
+    semantic_reveal_bounds: FastHashMap<ElementId, Rect>,
     /// A semantic parent (or the forest root) gets a separate point order
     /// only when its traversal children were sorted away from paint order.
     semantic_point_order: FastHashMap<Option<SemanticNodeId>, Vec<(u32, SemanticNodeId)>>,
