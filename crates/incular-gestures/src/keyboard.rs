@@ -1160,6 +1160,7 @@ pub enum ShortcutMatch {
 }
 
 mod shortcut_manager;
+mod shortcut_diagnostics;
 pub use shortcut_manager::ShortcutManager;
 
 type ScopedShortcutFinder =

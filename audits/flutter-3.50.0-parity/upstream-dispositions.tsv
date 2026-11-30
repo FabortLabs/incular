@@ -6696,3 +6696,10 @@ packages/flutter/test/widgets/shortcuts_test.dart	2121	setting duplicate binding
 packages/flutter/test/widgets/shortcuts_test.dart	1223	Shortcuts support multiple intents	paired-match	upstream-shortcuts-prioritized.md
 packages/flutter/test/widgets/shortcuts_test.dart	858	'$ShortcutManager dispatches object creation in constructor'	paired-match	upstream-shortcut-lifetimes.md
 packages/flutter/test/widgets/shortcuts_test.dart	2136	dispatches object creation in constructor	paired-match	upstream-shortcut-lifetimes.md
+packages/flutter/test/widgets/shortcuts_test.dart	265	LogicalKeySet diagnostics work.	paired-match	upstream-shortcut-activator-diagnostics.md
+packages/flutter/test/widgets/shortcuts_test.dart	655	single key	paired-match	upstream-shortcut-activator-diagnostics.md
+packages/flutter/test/widgets/shortcuts_test.dart	671	no repeats	paired-match	upstream-shortcut-activator-diagnostics.md
+packages/flutter/test/widgets/shortcuts_test.dart	691	combination	paired-match	upstream-shortcut-activator-diagnostics.md
+packages/flutter/test/widgets/shortcuts_test.dart	1550	single key	paired-match	upstream-shortcut-activator-diagnostics.md
+packages/flutter/test/widgets/shortcuts_test.dart	1566	no repeats	paired-match	upstream-shortcut-activator-diagnostics.md
+packages/flutter/test/widgets/shortcuts_test.dart	1583	combination	paired-match	upstream-shortcut-activator-diagnostics.md
