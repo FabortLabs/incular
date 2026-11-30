@@ -105,6 +105,13 @@ impl NotificationDispatcher {
         }
     }
 
+    /// Whether this context has an enclosing notification listener.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_listeners(&self) -> bool {
+        self.nearest.is_some()
+    }
+
     pub(crate) fn route(&self) -> NotificationRoute {
         NotificationRoute(self.ancestors().collect())
     }

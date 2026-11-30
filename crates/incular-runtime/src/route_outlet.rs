@@ -58,7 +58,7 @@ use incular_rendering::DisplayList;
 use incular_widgets::{
     AnimatedModalBarrier, ExcludeFocus, ExcludeFocusTraversal, FocusScope,
     FocusScopeNode, GlobalKey, IgnorePointer, LayoutBuilder, ModalBarrier as ModalBarrierWidget,
-    OptionalColorAnimation,
+    NavigationNotification, NavigationNotificationKind, NotificationDispatcher, OptionalColorAnimation,
     SizedBox, Stack, Visibility, Widget,
     internal::{
         ElementId, Key, ModalBarrierDismissScope, TapRegionRouteCurrent, TreeError, WidgetTree,
@@ -344,6 +344,18 @@ struct MountedRouteFocusScope {
     key: Key,
 }
 
+struct NavigationNotice {
+    dispatcher: NotificationDispatcher,
+    can_handle_pop: bool,
+}
+
+struct NotifiedNavigator {
+    owner_runtime: u64,
+    mount: ElementId,
+    snapshot: FrameAttempt,
+    can_handle_pop: bool,
+}
+
 /// Mounts one [`Navigator`] as presentation-aware stack content.
 ///
 /// The outlet owns the integration state the navigator cannot: per-route
@@ -409,6 +421,7 @@ pub struct RouteOutlet {
     /// Last successfully presented active route. Transitions capture
     /// against this and advance it only on commit — never on failure.
     presented: Option<RouteId>,
+    notified: Option<NotifiedNavigator>,
     /// Uncommitted capture: `Some` while a frame transition is in flight.
     pending: Option<PendingTransition>,
     /// Frame attempt counter: bumped by every [`Self::begin_frame`].
@@ -542,6 +555,7 @@ impl RouteOutlet {
             driver: RefCell::default(),
             task_parent: task_parent.clone(),
             presented: None,
+            notified: None,
             pending: None,
             epoch: Cell::new(0),
             composing: RefCell::default(),
@@ -1671,9 +1685,10 @@ impl RouteOutlet {
         // of silently omitting its content.
         outlet.borrow().preflight_tree()?;
         let mut focus_deliveries = Vec::new();
-        outlet
-            .borrow_mut()
-            .reconcile_tree(runtime, &mut focus_deliveries);
+        let mut navigation_notices = Vec::new();
+        outlet.borrow_mut().reconcile_tree(
+            runtime, &mut focus_deliveries, &mut navigation_notices,
+        );
         attempt.disarm();
         // Successful-but-stale output schedules its own follow-up: paint
         // may lag the bookkeeping by a frame, and the run_frame reset
@@ -1682,6 +1697,19 @@ impl RouteOutlet {
         outlet.borrow().flag_stale_frames(runtime);
         for delivery in focus_deliveries {
             delivery.deliver(runtime);
+        }
+        // Listener callbacks can navigate. They run after the mounted tree
+        // is committed and with no outlet or navigator borrow held.
+        if !navigation_notices.is_empty() {
+            for notice in navigation_notices {
+                notice.dispatcher.dispatch(&NavigationNotification {
+                    kind: NavigationNotificationKind::RouteStackChanged,
+                    route_information: None,
+                    can_handle_pop: notice.can_handle_pop,
+                    error: None,
+                });
+            }
+            outlet.borrow().flag_stale_frames(runtime);
         }
         Ok(output)
     }
@@ -2111,11 +2139,19 @@ impl RouteOutlet {
     /// children first so the outer context wins focus ties
     /// deterministically. Dead nested handles prune here, keeping
     /// registrations bounded no matter how often hosts replace outlets.
-    fn reconcile_tree(&mut self, runtime: &mut Runtime, deliveries: &mut Vec<FocusDelivery>) {
+    fn reconcile_tree(
+        &mut self,
+        runtime: &mut Runtime,
+        deliveries: &mut Vec<FocusDelivery>,
+        notices: &mut Vec<NavigationNotice>,
+    ) {
         for nested in self.live_nested() {
-            nested.borrow_mut().reconcile_tree(runtime, deliveries);
+            nested.borrow_mut().reconcile_tree(runtime, deliveries, notices);
         }
         self.reconcile_presented(runtime);
+        if let Some(notice) = self.navigation_notice(runtime) {
+            notices.push(notice);
+        }
         if let Some(accessibility) = &self.accessibility
             && let Some(delivery) = accessibility.ready(
                 &self.navigator,
@@ -2135,6 +2171,39 @@ impl RouteOutlet {
         self.nested
             .borrow_mut()
             .retain(|weak| weak.upgrade().is_some());
+    }
+
+    fn navigation_notice(&mut self, runtime: &Runtime) -> Option<NavigationNotice> {
+        let scope = self.mount.get()?;
+        let snapshot = self.consumed.as_ref()?;
+        if snapshot.revision != self.navigator.revision() {
+            return None;
+        }
+
+        let can_handle_pop = self.navigator.can_pop()
+            || snapshot.active.is_some_and(|route| {
+                self.route_back_scopes.borrow().get(&route)
+                    .is_some_and(|scope| scope.has_blocking_pop_guard())
+            });
+        if let Some(notified) = self.notified.as_mut()
+            && notified.owner_runtime == runtime.id()
+            && notified.mount == scope
+            && notified.can_handle_pop == can_handle_pop
+            && (notified.snapshot.revision == snapshot.revision
+                || notified.snapshot.members == snapshot.members)
+        {
+            notified.snapshot.revision = snapshot.revision;
+            return None;
+        }
+        let dispatcher = runtime.tree().with_element_context(scope, NotificationDispatcher::of)?;
+        let notify = dispatcher.has_listeners();
+        self.notified = Some(NotifiedNavigator {
+            owner_runtime: runtime.id(),
+            mount: scope,
+            snapshot: snapshot.clone(),
+            can_handle_pop,
+        });
+        notify.then_some(NavigationNotice { dispatcher, can_handle_pop })
     }
 
     /// Stable mount tag for a route, assigned once while the outlet lives.

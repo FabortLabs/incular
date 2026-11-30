@@ -986,6 +986,7 @@ impl From<RootBackButtonDispatcher> for BackButtonDispatcher {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavigationNotificationKind {
     RouteInformationChanged,
+    RouteStackChanged,
     DelegateChanged,
     Restored,
     BackHandled,
@@ -993,7 +994,7 @@ pub enum NavigationNotificationKind {
     ParseFailed,
 }
 
-/// A router event suitable for an application-level notification hook.
+/// A route event delivered to a router listener or bubbled by a mounted navigator.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NavigationNotification {
     pub kind: NavigationNotificationKind,
