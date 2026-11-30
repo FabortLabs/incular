@@ -166,6 +166,20 @@ impl ScrollController {
         }
     }
 
+    /// The current displacement from the viewport's scroll origin, in
+    /// logical pixels along its physical axis.
+    #[must_use]
+    pub fn delta_to_scroll_origin(&self) -> incular_core::Offset {
+        use incular_config::AxisDirection;
+        let metrics = self.metrics();
+        match metrics.axis_direction {
+            AxisDirection::Up => incular_core::Offset::new(0., -metrics.pixels),
+            AxisDirection::Down => incular_core::Offset::new(0., metrics.pixels),
+            AxisDirection::Left => incular_core::Offset::new(-metrics.pixels, 0.),
+            AxisDirection::Right => incular_core::Offset::new(metrics.pixels, 0.),
+        }
+    }
+
     /// Declares the axis context for a controller no viewport owns, so
     /// headless hosts and tests can make notifications and metrics
     /// describe their interpreter. Refused while an attachment owns the

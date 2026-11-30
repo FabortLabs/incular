@@ -225,6 +225,8 @@ pub struct ScrollPhysics {
     pub scrollability: Scrollability,
     pub boundary: BoundaryPhysics,
     pub snap: SnapPhysics,
+    // Always/NeverScrollable override acceptance, not platform boundaries.
+    inherit_boundary: bool,
     maintain_range: bool,
     /// Device pixel ratio that scales the tolerances (Flutter reads it from
     /// `ScrollMetrics.devicePixelRatio`).
@@ -246,10 +248,16 @@ impl ScrollPhysics {
     /// Flutter's `BouncingScrollPhysics()`.
     pub const BOUNCING: Self = Self::clamping().bouncing();
     /// Flutter's `NeverScrollableScrollPhysics()`: no user scrolling.
-    pub const NEVER_SCROLLABLE: Self = Self::clamping().never_scrollable();
+    pub const NEVER_SCROLLABLE: Self = Self {
+        inherit_boundary: true,
+        ..Self::clamping().never_scrollable()
+    };
     /// Flutter's `AlwaysScrollableScrollPhysics()`: user scrolling even when
-    /// the content fits, clamping at the edges.
-    pub const ALWAYS_SCROLLABLE: Self = Self::clamping().always_scrollable();
+    /// the content fits, using the ambient viewport's boundary physics.
+    pub const ALWAYS_SCROLLABLE: Self = Self {
+        inherit_boundary: true,
+        ..Self::clamping().always_scrollable()
+    };
 
     #[must_use]
     pub const fn clamping() -> Self {
@@ -257,6 +265,7 @@ impl ScrollPhysics {
             scrollability: Scrollability::WhenScrollable,
             boundary: BoundaryPhysics::Clamping,
             snap: SnapPhysics::None,
+            inherit_boundary: false,
             maintain_range: false,
             device_pixel_ratio: 1.,
             page_geometry_fraction: None,
@@ -284,6 +293,7 @@ impl ScrollPhysics {
         self.boundary = BoundaryPhysics::Bouncing {
             deceleration_rate: ScrollDecelerationRate::Normal,
         };
+        self.inherit_boundary = false;
         self
     }
 
@@ -291,6 +301,25 @@ impl ScrollPhysics {
     #[must_use]
     pub const fn bouncing_with(mut self, deceleration_rate: ScrollDecelerationRate) -> Self {
         self.boundary = BoundaryPhysics::Bouncing { deceleration_rate };
+        self.inherit_boundary = false;
+        self
+    }
+
+    /// Resolves a scrollability wrapper against the host scroll behavior.
+    /// Fully explicit boundary policies keep their own choices.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn resolve_with_ambient(mut self, ambient: impl FnOnce() -> Self) -> Self {
+        if self.inherit_boundary {
+            let ambient = ambient();
+            // Directly replacing the public boundary with bouncing is
+            // also an explicit override.
+            if self.boundary == BoundaryPhysics::Clamping {
+                self.boundary = ambient.boundary;
+            }
+            self.maintain_range |= ambient.maintain_range;
+            self.inherit_boundary = false;
+        }
         self
     }
 

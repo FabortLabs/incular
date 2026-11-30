@@ -44,8 +44,10 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
                 controller: inherited.unwrap_or_else(|| controller.clone()),
                 axis: *axis,
                 reverse: *reverse ^ rtl,
-                physics: inherit_physics
-                    .map_or(*physics, |page| inherited_physics(&behavior, page)),
+                physics: inherit_physics.map_or_else(
+                    || physics.resolve_with_ambient(|| behavior.get_scroll_physics()),
+                    |page| inherited_physics(&behavior, page),
+                ),
                 clip_behavior: *clip_behavior,
                 drag_start_behavior: *drag_start_behavior,
                 behavior: resolved,
@@ -113,22 +115,25 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
             let inherited = resolve_primary_controller(context, config.primary_selection, &behavior, config.axis);
             let uses_primary_scope = inherited.is_some();
             let controller = inherited.unwrap_or_else(|| config.controller.clone());
-            let physics = config.inherit_physics.map_or(config.physics, |page| {
-                let physics = inherited_physics(&behavior, page);
-                let physics = if config.default_always_scrollable {
-                    physics.always_scrollable()
-                } else {
-                    physics
-                };
-                config
-                    .physics
-                    .page_geometry_fraction()
-                    .map_or(physics, |fraction| {
+            let physics = config.inherit_physics.map_or_else(
+                || config.physics.resolve_with_ambient(|| behavior.get_scroll_physics()),
+                |page| {
+                    let physics = inherited_physics(&behavior, page);
+                    let physics = if config.default_always_scrollable {
+                        physics.always_scrollable()
+                    } else {
                         physics
-                            .with_page_geometry(fraction)
-                            .with_implicit_scrolling(config.physics.allows_implicit_scrolling())
-                    })
-            });
+                    };
+                    config
+                        .physics
+                        .page_geometry_fraction()
+                        .map_or(physics, |fraction| {
+                            physics
+                                .with_page_geometry(fraction)
+                                .with_implicit_scrolling(config.physics.allows_implicit_scrolling())
+                        })
+                },
+            );
             use crate::scrolling::SliverKeyboardDismissal;
             let mut resolved = behavior.resolve();
             resolved.keyboard_dismiss = match config.keyboard_dismissal {

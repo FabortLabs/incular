@@ -700,7 +700,15 @@ impl Scrollable {
             // revealed rectangle is that target's box, clipped to the size of
             // the object being revealed (`object.paintBounds.intersect(
             // targetRenderObject.paintBounds)`), carried into the object.
-            let rect = match first_target {
+            // _PagePosition drops targetRenderObject when an inner view
+            // already handled it. Align the whole enclosing page instead
+            // of dragging a cell inside it to the far edge of the pager.
+            let preserved_target = if viewport.physics.page_geometry_fraction().is_some() {
+                None
+            } else {
+                first_target
+            };
+            let rect = match preserved_target {
                 Some((target, size)) => tree.rect_in_viewport(
                     target,
                     Rect::from_origin_size(
