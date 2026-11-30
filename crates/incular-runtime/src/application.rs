@@ -48,7 +48,7 @@ use incular_accessibility::{
 };
 use incular_config::{Constraints, RuntimeEnvironment};
 use incular_core::time::Instant;
-use incular_core::{InputEvent, RestorationKey};
+use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails, InputEvent, RestorationKey};
 use incular_platform::{
     ApplicationActivation, Clipboard, DisplayId, DisplaySnapshot, ExternalDragEvent,
     ExternalDragResponse, FileDialogError, FileDialogOutcome, FileDialogRequest,
@@ -1433,8 +1433,21 @@ impl Application {
             .filter_map(Weak::upgrade)
             .collect();
         for observer in observers {
-            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| observer(event))).is_err() {
-                tracing::error!(window = %event.window_id, "window focus observer panicked");
+            if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                observer(event);
+            })) {
+                let message = payload
+                    .downcast_ref::<&str>()
+                    .copied()
+                    .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                    .unwrap_or("window focus observer panicked");
+                let details = FlutterErrorDetails::new(message)
+                    .library("widgets library")
+                    .context(ErrorDescription::new(format!(
+                        "while dispatching view focus for window {}",
+                        event.window_id,
+                    )));
+                FlutterError::report_error(&details);
             }
         }
     }

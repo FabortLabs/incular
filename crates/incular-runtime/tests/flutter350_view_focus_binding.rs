@@ -129,3 +129,55 @@ fn stale_native_handles_and_dropped_observers_do_not_receive_focus_events() {
     assert!(seen.take().is_empty());
     assert!(!app.window_diagnostics(new).unwrap().native_focused);
 }
+
+#[test]
+fn a_throwing_view_focus_observer_is_reported_without_starving_the_next_observer() {
+    use incular_core::FlutterError;
+
+    let mut app = Application::new(|_| Widget::box_(SIZE, Color::WHITE)).unwrap();
+    let primary = app.primary_window();
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let order = Rc::new(RefCell::new(Vec::new()));
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let _failing = app.observe_window_focus({
+        let order = order.clone();
+        move |_| {
+            order.borrow_mut().push("failing observer");
+            panic!("view focus observer failed");
+        }
+    });
+    let _receiving = app.observe_window_focus({
+        let seen = seen.clone();
+        let order = order.clone();
+        move |event| {
+            order.borrow_mut().push("receiving observer");
+            seen.borrow_mut().push(event);
+        }
+    });
+    let focus = WindowFocusEvent {
+        window_id: primary,
+        focused: true,
+        direction: WindowFocusDirection::Forward,
+    };
+    FlutterError::with_error_handler(
+        {
+            let reports = reports.clone();
+            let order = order.clone();
+            move |details| {
+                order.borrow_mut().push("report");
+                reports
+                    .borrow_mut()
+                    .push(details.summary().as_str().to_owned());
+            }
+        },
+        || app.handle_window_event(WindowEvent::focus(focus)),
+    );
+
+    assert_eq!(*seen.borrow(), [focus]);
+    assert!(app.window_diagnostics(primary).unwrap().native_focused);
+    assert_eq!(*reports.borrow(), ["view focus observer failed"]);
+    assert_eq!(
+        *order.borrow(),
+        ["failing observer", "report", "receiving observer"]
+    );
+}
