@@ -7439,3 +7439,8 @@ packages/flutter/test/widgets/slivers_test.dart	152	Viewport anchor test	paired-
 packages/flutter/test/widgets/slivers_test.dart	210	Multiple grids and lists	paired-match	upstream-slivers-mounted-viewport.md
 packages/flutter/test/widgets/slivers_test.dart	1441	SliverGrid.list with empty children list	paired-match	upstream-slivers-mounted-viewport.md
 packages/flutter/test/widgets/slivers_test.dart	1498	SliverGridRegularTileLayout.computeMaxScrollOffset handles 0 children	paired-match	upstream-slivers-mounted-viewport.md
+packages/flutter/test/widgets/slivers_test.dart	429	SliverGrid Correctly layout children after rearranging	paired-match	upstream-slivers-mounted-viewport.md#grid-reflow-semantic-indices-and-live-layout-dimensions
+packages/flutter/test/widgets/slivers_test.dart	464	SliverGrid negative usableCrossAxisExtent	paired-match	upstream-slivers-mounted-viewport.md#grid-reflow-semantic-indices-and-live-layout-dimensions
+packages/flutter/test/widgets/slivers_test.dart	1088	SliverFixedExtentList.builder should respect semanticIndexOffset	paired-mismatch	upstream-slivers-mounted-viewport.md#grid-reflow-semantic-indices-and-live-layout-dimensions
+packages/flutter/test/widgets/slivers_test.dart	1461	SliverGrid.builder respects semanticIndexOffset	paired-match	upstream-slivers-mounted-viewport.md#grid-reflow-semantic-indices-and-live-layout-dimensions
+packages/flutter/test/widgets/slivers_test.dart	1554	RenderSliverFixedExtentBoxAdaptor.layoutDimensions reflects the current constraints	paired-match	upstream-slivers-mounted-viewport.md#grid-reflow-semantic-indices-and-live-layout-dimensions

@@ -192,11 +192,7 @@ fn mixed_slivers_share_the_same_scroll_coordinate_through_a_real_drag() {
     for (index, (phase, movement, visible)) in [
         (PointerPhase::Down, 0., None),
         (PointerPhase::Move, -70., Some([false, true, false, false])),
-        (
-            PointerPhase::Move,
-            -140.,
-            Some([false, false, true, false]),
-        ),
+        (PointerPhase::Move, -140., Some([false, false, true, false])),
         (PointerPhase::Move, -210., Some([false, false, false, true])),
         (PointerPhase::Cancel, -210., None),
     ]
@@ -221,5 +217,135 @@ fn mixed_slivers_share_the_same_scroll_coordinate_through_a_real_drag() {
             assert!((controller.offset() - expected).abs() < 0.0001);
             check(&tree, visible);
         }
+    }
+}
+
+fn grid_scene(values: &[usize]) -> Widget {
+    let grid = SliverGrid::list(
+        SliverGridDelegate::fixed_cross_axis_count(2),
+        values
+            .iter()
+            .map(|&value| Widget::from(Text::new(format!("item {value}"))).with_key(key(value))),
+    );
+    Directionality::new(
+        TextDirection::Ltr,
+        CustomScrollView::new([Box::new(grid) as Box<dyn Sliver>]),
+    )
+    .into()
+}
+
+#[test]
+fn a_grid_reflow_uses_the_actual_new_rows_and_columns_after_insertions() {
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(grid_scene(&[0, 1])).unwrap();
+    let at = Instant::now();
+    frame(&mut tree, at);
+    tree.update(root, grid_scene(&[0, 3, 4, 1])).unwrap();
+    frame(&mut tree, at + Duration::from_millis(16));
+    for (value, expected) in [
+        (0, Offset::ZERO),
+        (3, Offset::new(400., 0.)),
+        (4, Offset::new(0., 400.)),
+        (1, Offset::new(400., 400.)),
+    ] {
+        let rect = bounds(&tree, &key(value));
+        assert_eq!(rect.origin, expected);
+        assert_eq!(rect.size, Size::new(400., 400.));
+    }
+}
+
+#[test]
+fn larger_cross_spacing_never_makes_a_grid_tile_negative() {
+    let grid = SliverGrid::list(
+        SliverGridDelegate::fixed_cross_axis_count(2)
+            .cross_axis_spacing(8.)
+            .main_axis_spacing(8.),
+        ["A", "B", "C", "D"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| Widget::from(Center::new(Text::new(name))).with_key(key(index))),
+    );
+    let view = Directionality::new(
+        TextDirection::Ltr,
+        CustomScrollView::new([Box::new(grid) as Box<dyn Sliver>]),
+    );
+    let mut tree = WidgetTree::new();
+    tree.mount(Center::new(SizedBox::square(4.).child(view)).into())
+        .unwrap();
+    frame(&mut tree, Instant::now());
+    for index in 0..4 {
+        assert_eq!(bounds(&tree, &key(index)).size, Size::ZERO);
+    }
+}
+
+#[test]
+fn nonzero_fixed_and_grid_child_semantic_indices_reach_the_published_nodes() {
+    use incular_widgets::{IndexedSemantics, SliverChildBuilderDelegate};
+    for (grid, offset) in [(false, 10), (true, 7)] {
+        let sliver: Box<dyn Sliver> = if grid {
+            Box::new(SliverGrid::delegate(
+                SliverChildBuilderDelegate::new(|index| {
+                    Some(Center::new(Text::new(format!("item {index}"))).into())
+                })
+                .child_count(3)
+                .semantic_index_offset(offset),
+                SliverGridDelegate::fixed_cross_axis_count(2),
+            ))
+        } else {
+            Box::new(SliverFixedExtentList::new(3, 50., move |index| {
+                IndexedSemantics::new(index + offset, Text::new(format!("item {index}")))
+            }))
+        };
+        let mut tree = WidgetTree::new();
+        tree.mount(Directionality::new(TextDirection::Ltr, CustomScrollView::new([sliver])).into())
+            .unwrap();
+        frame(&mut tree, Instant::now());
+        tree.update_semantics();
+        for index in 0..3 {
+            let label = format!("item {index}");
+            let node = tree
+                .semantics()
+                .iter()
+                .find_map(|(_, node)| {
+                    (node.label.as_deref() == Some(label.as_str())).then_some(node)
+                })
+                .unwrap();
+            assert_eq!(
+                node.state.item_index,
+                Some(index + offset),
+                "grid={grid} {label}"
+            );
+        }
+    }
+}
+
+#[test]
+fn fixed_sliver_layout_dimensions_can_be_read_before_and_after_a_jump() {
+    use incular_scroll::SliverLayoutDimensions;
+
+    let controller = ScrollController::new();
+    let fixed = SliverFixedExtentList::new(20, 100., |index| Text::new(format!("Item {index}")));
+    let list =
+        CustomScrollView::new([Box::new(fixed) as Box<dyn Sliver>]).controller(controller.clone());
+    let widget = Directionality::new(TextDirection::Ltr, Widget::from(list).with_key(PORT));
+    let mut tree = WidgetTree::new();
+    tree.mount(widget.into()).unwrap();
+    let at = Instant::now();
+    for (step, offset) in [0., 150.].into_iter().enumerate() {
+        if step != 0 {
+            assert!(controller.jump_to(offset));
+        }
+        frame(&mut tree, at + Duration::from_millis(step as u64 * 16));
+        let viewport = tree.element_with_key(&PORT).unwrap();
+        assert_eq!(
+            tree.viewport_sliver_layout_dimensions(viewport, 0),
+            Some(SliverLayoutDimensions {
+                scroll_offset: offset,
+                preceding_scroll_extent: 0.,
+                viewport_main_axis_extent: 600.,
+                cross_axis_extent: 800.,
+            })
+        );
+        assert_eq!(tree.viewport_sliver_layout_dimensions(viewport, 1), None);
     }
 }

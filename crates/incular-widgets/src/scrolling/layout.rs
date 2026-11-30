@@ -284,6 +284,7 @@ pub(super) struct FixedExtentRenderSliver {
     pub(super) item_count: usize,
     pub(super) item_extent: f32,
     pub(super) estimate_scroll_extent: Option<FixedSliverExtentEstimate>,
+    dimensions: Option<incular_scroll::SliverLayoutDimensions>,
     prototype: Option<PrototypeExtent>,
     pub(super) builder: LazyBoxBuilder,
     pub(super) widgets: HashMap<usize, Widget>,
@@ -308,6 +309,7 @@ impl FixedExtentRenderSliver {
             item_count,
             item_extent: finite_non_negative(item_extent),
             estimate_scroll_extent: None,
+            dimensions: None,
             prototype: None,
             builder,
             widgets: HashMap::new(),
@@ -371,7 +373,12 @@ impl RenderSliver for FixedExtentRenderSliver {
                 .is_some_and(|prototype| prototype.record(extent))
     }
 
+    fn layout_dimensions(&self) -> Option<incular_scroll::SliverLayoutDimensions> {
+        self.dimensions
+    }
+
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
+        self.dimensions = Some(constraints.layout_dimensions());
         let item_extent = self
             .prototype
             .as_ref()
@@ -5117,6 +5124,10 @@ impl SequenceViewportDelegate {
 }
 
 impl SliverViewportDelegate for SequenceViewportDelegate {
+    fn sliver_layout_dimensions(&self, index: usize) -> Option<incular_scroll::SliverLayoutDimensions> {
+        self.sequence.try_borrow().ok()?.children.get(index)?.try_borrow().ok()?.layout_dimensions()
+    }
+
     fn append_padding_hit_path(&self, child: SliverChildId, path: &mut Vec<SliverPaddingExtents>) {
         if let Ok(sequence) = self.sequence.try_borrow() {
             sequence.append_padding_hit_path(child, path);

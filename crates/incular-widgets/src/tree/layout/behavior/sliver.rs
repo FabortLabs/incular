@@ -40,6 +40,24 @@ struct PublishedViewportAttempt {
 }
 
 impl WidgetTree {
+    /// Last layout dimensions exposed by a viewport's indexed top-level sliver.
+    #[must_use]
+    pub fn viewport_sliver_layout_dimensions(
+        &self,
+        viewport: ElementId,
+        sliver_index: usize,
+    ) -> Option<incular_scroll::SliverLayoutDimensions> {
+        let render = self.renders.get(self.render_id(viewport)?.0)?;
+        let RenderKind::SliverViewport { config } = render.object.kind() else {
+            return None;
+        };
+        if render.dirty.contains(DirtyFlags::LAYOUT) {
+            return None;
+        }
+        config.delegate.sliver_layout_dimensions(sliver_index)
+    }
+
+
     /// Publishes one sliver-viewport attempt — geometry plus axis context
     /// committed together — through the viewport's lease, or the checked
     /// context-free write when the render has no element, then records

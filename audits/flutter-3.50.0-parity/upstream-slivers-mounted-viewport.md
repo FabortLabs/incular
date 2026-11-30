@@ -20,3 +20,20 @@ pinned Flutter. The native target is
 - The native SliverList, SliverFixedExtentList and SliverGrid static
   constructors use the normal child delegate rather than an eager
   layout path.
+
+## Grid reflow, semantic indices and live layout dimensions
+
+Five more originals passed on pinned Flutter.
+
+- :429: inserting intermediate children keeps the four expected cells
+  at their exact new coordinates in two rows and two columns.
+- :464: a 4 px cross extent with 8 px spacing and two tiles is valid;
+  all four materialized tiles have zero rather than negative sizes.
+- :1088 and :1461: mounted fixed-list items publish indices 10–12,
+  and the grid's child builder delegate publishes 7–9. The fixed
+  list needs explicit IndexedSemantics wrapping, so its Dart
+  builder-option case is a paired API mismatch.
+- :1554: a native fixed sliver now exposes its last layout dimensions
+  through the viewport. Main and cross extents are 600 and 800,
+  preceding extent is zero, and the jump changes the sliver's
+  scroll offset from 0 to exactly 150 in that frame.

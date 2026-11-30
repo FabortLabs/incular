@@ -238,6 +238,12 @@ pub struct SliverPaddingExtents {
 pub trait RenderSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout;
 
+    /// Dimensions observed by the most recent layout, where the sliver
+    /// exposes them. A newly constructed sliver has no dimensions yet.
+    fn layout_dimensions(&self) -> Option<incular_scroll::SliverLayoutDimensions> {
+        None
+    }
+
     /// Lets a variable sliver use a measured leading estimate when its
     /// reported extent also determines where later group members start.
     #[doc(hidden)]
@@ -442,6 +448,9 @@ impl SliverRevealGeometry {
 
 /// Private bridge for widget materialization and viewport-scoped child IDs.
 pub(crate) trait SliverViewportDelegate {
+    fn sliver_layout_dimensions(&self, _index: usize) -> Option<incular_scroll::SliverLayoutDimensions> {
+        None
+    }
     fn scroll_layout_dependency(&self) -> SliverScrollDependency;
     fn perform_layout(&self, constraints: SliverConstraints) -> SliverViewportLayout;
     fn set_child_extent(&self, child: SliverChildId, extent: f32) -> bool;
