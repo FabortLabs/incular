@@ -97,3 +97,28 @@ bash audits/flutter-3.50.0-parity/run-service-extension-reference-linux.sh \
 cargo test --locked --offline -j1 -p incular-runtime --features devtools,hot-reload \
   --test flutter350_debug_tree_diagnostics --test hot_reload -- --test-threads=1
 ```
+
+## Opt-in build, layout and paint profiling
+
+All four pinned callbacks passed in isolation. In the mounted Incular
+comparison, enabling profiling twice and arming the bounded deep trace
+do not wake the view. A real signal changes padding and color on the next
+frame; actual Build, Layout and Paint events are present with valid
+parent indices, no drops, and nonzero layout and repaint work counts.
+Reading consumes the one-frame trace. Disabling profiling does not wake
+the view. The next real update still renders but adds no trace or
+profiler history entry. Frame history is completed by the host's normal
+render-metrics handoff; no GPU timings are asserted by this test.
+
+The native profiler doesn't offer independent identical Flutter timeline
+flags. In particular, it doesn't have Flutter's application-source-only
+build filter. The results at lines 612, 658, 704 and 750 are partial,
+not paired credit.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-service-extension-reference-linux.sh \
+  'Service extensions - profileWidgetBuilds' 'Service extensions - profileUserWidgetBuilds' \
+  'Service extensions - profileRenderObjectPaints' 'Service extensions - profileRenderObjectLayouts'
+cargo test --locked --offline -j1 -p incular-runtime --features devtools,hot-reload \
+  --test flutter350_debug_profile_phases -- --test-threads=1
+```

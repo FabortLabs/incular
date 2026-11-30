@@ -6729,3 +6729,7 @@ packages/flutter/test/foundation/service_extensions_test.dart	281	Service extens
 packages/flutter/test/foundation/service_extensions_test.dart	312	Service extensions - debugDumpRenderTree	partial-match	upstream-foundation-diagnostics.md#app-render-and-layer-tree-diagnostics-reassemble
 packages/flutter/test/foundation/service_extensions_test.dart	335	Service extensions - debugDumpLayerTree	partial-match	upstream-foundation-diagnostics.md#app-render-and-layer-tree-diagnostics-reassemble
 packages/flutter/test/foundation/service_extensions_test.dart	1277	Service extensions - reassemble	partial-match	upstream-foundation-diagnostics.md#app-render-and-layer-tree-diagnostics-reassemble
+packages/flutter/test/foundation/service_extensions_test.dart	612	Service extensions - profileWidgetBuilds	partial-match	upstream-foundation-diagnostics.md#opt-in-build-layout-and-paint-profiling
+packages/flutter/test/foundation/service_extensions_test.dart	658	Service extensions - profileUserWidgetBuilds	partial-match	upstream-foundation-diagnostics.md#opt-in-build-layout-and-paint-profiling
+packages/flutter/test/foundation/service_extensions_test.dart	704	Service extensions - profileRenderObjectPaints	partial-match	upstream-foundation-diagnostics.md#opt-in-build-layout-and-paint-profiling
+packages/flutter/test/foundation/service_extensions_test.dart	750	Service extensions - profileRenderObjectLayouts	partial-match	upstream-foundation-diagnostics.md#opt-in-build-layout-and-paint-profiling
