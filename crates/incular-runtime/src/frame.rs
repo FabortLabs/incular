@@ -5635,13 +5635,23 @@ impl Runtime {
             return true;
         }
         let lock_modes = event.modifiers | self.hardware_keyboard.lock_modes_enabled();
-        let (focus_result, runtime_intent) = self.tree.route_keyboard_with_runtime_intent_and_prefix(
+        let focused_editor = self.focused.is_some_and(|id| self.tree.is_text_field(id));
+        let platform = self.text_shortcut_platform;
+        let held_locks = self.hardware_keyboard.lock_modes_enabled();
+        let (focus_result, runtime_intent) = self.tree.route_keyboard_prioritizing_editor(
             self.focused,
             &corrections,
             last_typed.clone(),
             lock_modes,
             message_source.raw_delivery(),
             Some(&self.hardware_keyboard),
+            |key| {
+                focused_editor
+                    && key.state.is_down()
+                    && (crate::text_shortcuts::resolve(platform, key.code, key.modifiers | held_locks).is_some()
+                        || (self.browser_text_input
+                            && crate::text_shortcuts::delegates_to_web_editor(platform, key, key.modifiers | held_locks)))
+            },
         );
         let late_result = if has_focus_root && focus_result != KeyEventResult::Handled {
             self.late_focus_key_handlers.dispatch(&corrections, last_typed)

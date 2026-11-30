@@ -299,7 +299,7 @@ pub mod prelude {
         ContextMenuButtonItemUpdate, ContextMenuButtonKind, ContextMenuButtonType, ContextMenuController,
         DecorationTween, EdgeInsetsDirectionalTween, EdgeInsetsTween,
         EditableTextContextMenuBuilder, FocusOrder, InheritedNotifier, LerpTween, LogicalKeySet,
-        RegistryActivator, ShortcutRegistrar, ShortcutRegistry, ShortcutRegistryEntry,
+        RegistryActivator, ShortcutBinding, ShortcutRegistrar, ShortcutRegistry, ShortcutRegistryEntry, ShortcutRegistryError,
         TextContextMenu, TextSelectionToolbarAnchors, TextStyleTween,
     };
     // Developer-experience layers: chainable modifiers, effect chains and

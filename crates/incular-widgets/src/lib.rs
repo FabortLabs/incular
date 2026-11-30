@@ -499,8 +499,8 @@ pub use semantics::{BlockSemantics, ExcludeSemantics, MergeSemantics, Semantics}
 pub use semantics_announcement_host::{SemanticsAnnouncementError, SemanticsAnnouncementHost};
 pub use semantics_debugger::{DEFAULT_SEMANTICS_DEBUGGER_NODE_LIMIT, SemanticsDebugger};
 pub use shortcut_registry::{
-    CharacterActivator, RegistryActivator, ShortcutRegistrar, ShortcutRegistry,
-    ShortcutRegistryEntry,
+    CharacterActivator, RegistryActivator, ShortcutBinding, ShortcutRegistrar, ShortcutRegistry,
+    ShortcutRegistryEntry, ShortcutRegistryError,
 };
 pub use size_changed::{SizeChangedLayoutNotification, SizeChangedLayoutNotifier};
 pub use spell_check::{

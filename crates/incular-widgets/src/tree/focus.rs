@@ -1698,10 +1698,31 @@ impl WidgetTree {
         raw_delivery: incular_gestures::RawKeyDelivery<'_>,
         keyboard: Option<&incular_core::HardwareKeyboardState>,
     ) -> (KeyEventResult, Option<crate::RuntimeKeyIntent>) {
+        self.route_keyboard_prioritizing_editor(
+            focused, prefixes, event, lock_modes, raw_delivery, keyboard, |_| false,
+        )
+    }
+
+    /// Runtime focus routing that lets a reserved editor chord bypass
+    /// application ShortcutRegistrars without suppressing explicit local
+    /// Shortcuts, FocusNode handlers, or raw keyboard transitions.
+    #[doc(hidden)]
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn route_keyboard_prioritizing_editor(
+        &self,
+        focused: Option<ElementId>,
+        prefixes: &[KeyboardEvent],
+        event: KeyboardEvent,
+        lock_modes: incular_core::Modifiers,
+        raw_delivery: incular_gestures::RawKeyDelivery<'_>,
+        keyboard: Option<&incular_core::HardwareKeyboardState>,
+        registrar_yields: impl Fn(&KeyboardEvent) -> bool,
+    ) -> (KeyEventResult, Option<crate::RuntimeKeyIntent>) {
         let mut intent = None;
         let result = self.dispatch_keyboard_where_with_prefix(
             focused, prefixes, event, lock_modes, raw_delivery, keyboard, |_| true,
-            Some((&mut intent, true)),
+            Some((&mut intent, true)), registrar_yields,
         );
         (result, intent)
     }
@@ -1760,7 +1781,7 @@ impl WidgetTree {
         runtime_intent: Option<(&mut Option<crate::RuntimeKeyIntent>, bool)>,
     ) -> KeyEventResult {
         self.dispatch_keyboard_where_with_prefix(
-            focused, &[], event, lock_modes, raw_delivery, keyboard, serve, runtime_intent,
+            focused, &[], event, lock_modes, raw_delivery, keyboard, serve, runtime_intent, |_| false,
         )
     }
 
@@ -1775,6 +1796,7 @@ impl WidgetTree {
         keyboard: Option<&incular_core::HardwareKeyboardState>,
         mut serve: impl FnMut(&incular_gestures::GestureCallbacks) -> bool,
         mut runtime_intent: Option<(&mut Option<crate::RuntimeKeyIntent>, bool)>,
+        registrar_yields: impl Fn(&KeyboardEvent) -> bool,
     ) -> KeyEventResult {
         for key in prefixes {
             self.notify_key_observers(focused, key);
@@ -1800,6 +1822,9 @@ impl WidgetTree {
                     .chain(std::iter::once((&event, raw_delivery)));
                 let mut combined = None;
                 for (key, raw) in keys {
+                    if callbacks.application_shortcut_registrar && registrar_yields(key) {
+                        continue;
+                    }
                     if let Some(result) = self.dispatch_key_at_focus_node(
                         focused, callbacks, key, lock_modes, raw, keyboard, &mut runtime_intent,
                     ) {

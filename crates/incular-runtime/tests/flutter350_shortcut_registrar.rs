@@ -329,3 +329,178 @@ fn registrar_logical_key_sets_require_the_actual_set_and_precede_character_fallb
             .is_empty()
     );
 }
+
+#[test]
+fn a_registered_control_a_does_not_override_the_focused_editors_select_all() {
+    use incular_config::TextDirection;
+    use incular_text::TextEditingController;
+    use incular_widgets::{EditableText, FocusNode, ShortcutBinding};
+
+    let text = TextEditingController::new();
+    let focus = FocusNode::new();
+    let called = Rc::new(Cell::new(0));
+    let registry = ShortcutRegistry::new();
+    let _handle = registry
+        .try_add_all([
+            ShortcutBinding::new(
+                SingleActivator::new(KeyboardKey::Character("a".into()), Modifiers::CONTROL),
+                increment(&called),
+            ),
+            ShortcutBinding::new(activator("b"), increment(&called)),
+        ])
+        .unwrap();
+    let editor = EditableText::new(text.clone())
+        .focus_node(focus.clone())
+        .text_direction(TextDirection::Ltr)
+        .autofocus(true)
+        .size(Size::new(180., 40.));
+    let mut runtime =
+        mount(WidgetsApp::new(ShortcutRegistrar::with_registry(registry, editor)).into());
+    assert!(focus.has_primary_focus());
+    text.set_text("Testing");
+    text.set_selection(incular_text::TextSelection::collapsed(7));
+    runtime
+        .run_frame(Constraints::tight(Size::new(220., 80.)))
+        .unwrap();
+
+    assert_eq!(text.selection(), incular_text::TextSelection::collapsed(7));
+    let control = KeyboardKey::Named(NamedKey::Control);
+    let _ = send(&mut runtime, control.clone(), Code::ControlLeft, true);
+    for down in [true, false] {
+        let a = KeyboardKey::Character("a".into());
+        let mut event = if down {
+            KeyboardEvent::key_down(a, Code::KeyA)
+        } else {
+            KeyboardEvent::key_up(a, Code::KeyA)
+        };
+        event.modifiers = Modifiers::CONTROL;
+        let _ = runtime.dispatch_keyboard_event(event);
+    }
+    let _ = send(&mut runtime, control, Code::ControlLeft, false);
+    runtime
+        .run_frame(Constraints::tight(Size::new(220., 80.)))
+        .unwrap();
+    let selection = text.selection();
+    assert_eq!(selection.base, 0);
+    assert_eq!(selection.extent, 7);
+    assert_eq!(text.text(), "Testing");
+    assert!(focus.has_primary_focus());
+    assert_eq!(
+        called.get(),
+        0,
+        "the app registry must not steal the editor's key"
+    );
+    assert!(letter(&mut runtime, "b", Code::KeyB, true));
+    assert_eq!(
+        called.get(),
+        1,
+        "unreserved application shortcuts stay live"
+    );
+}
+
+#[test]
+fn replacing_a_registration_group_rebuilds_a_mounted_dependent_with_the_new_keys() {
+    use incular_widgets::ShortcutBinding;
+    let registry = ShortcutRegistry::new();
+    let hits_a = Rc::new(Cell::new(0));
+    let hits_b = Rc::new(Cell::new(0));
+    let a = ShortcutBinding::new(activator("a"), increment(&hits_a));
+    let b = ShortcutBinding::new(activator("b"), increment(&hits_b));
+    let token = registry.try_add_all([a.clone(), b.clone()]).unwrap();
+    let snapshots = Rc::new(RefCell::new(Vec::new()));
+    let probe = Builder::new({
+        let snapshots = snapshots.clone();
+        move |cx| {
+            let registry = ShortcutRegistry::maybe_of(cx).unwrap();
+            snapshots.borrow_mut().push(registry.bindings());
+            child().into()
+        }
+    });
+    let mut runtime = mount(ShortcutRegistrar::with_registry(registry.clone(), probe).into());
+    let limits = Constraints::tight(Size::new(20., 20.));
+    let both = vec![activator("a").into(), activator("b").into()];
+    assert_eq!(*snapshots.borrow(), [both.clone()]);
+
+    token.try_replace_all([a.clone()]).unwrap();
+    for _ in 0..2 {
+        runtime.run_frame(limits).unwrap();
+    }
+    assert_eq!(
+        *snapshots.borrow(),
+        [both.clone(), vec![activator("a").into()]]
+    );
+    assert!(!letter(&mut runtime, "b", Code::KeyB, true));
+    let _ = letter(&mut runtime, "b", Code::KeyB, false);
+    assert_eq!(hits_b.get(), 0);
+
+    token.try_replace_all([a.clone(), b.clone()]).unwrap();
+    for _ in 0..2 {
+        runtime.run_frame(limits).unwrap();
+    }
+    assert_eq!(
+        &*snapshots.borrow(),
+        &[both.clone(), vec![activator("a").into()], both]
+    );
+    assert!(letter(&mut runtime, "b", Code::KeyB, true));
+    let _ = letter(&mut runtime, "b", Code::KeyB, false);
+    assert_eq!(hits_b.get(), 1);
+
+    token.try_replace_all([a, b]).unwrap();
+    for _ in 0..2 {
+        runtime.run_frame(limits).unwrap();
+    }
+    assert_eq!(
+        snapshots.borrow().len(),
+        3,
+        "identical replacements should not add a frame"
+    );
+}
+
+#[test]
+fn a_disposed_registration_token_cannot_replace_or_readmit_bindings() {
+    use incular_widgets::{ShortcutBinding, ShortcutRegistryError};
+    let registry = ShortcutRegistry::new();
+    let hits = Rc::new(Cell::new(0));
+    let token = registry
+        .try_add_all([ShortcutBinding::new(activator("a"), increment(&hits))])
+        .unwrap();
+    let mut runtime = mount(ShortcutRegistrar::with_registry(registry.clone(), child()).into());
+    assert!(token.dispose());
+    assert!(!token.dispose());
+    assert_eq!(
+        token.try_replace_all([]),
+        Err(ShortcutRegistryError::DisposedEntry)
+    );
+    assert_eq!(
+        token.try_replace_all([ShortcutBinding::new(activator("a"), increment(&hits))]),
+        Err(ShortcutRegistryError::DisposedEntry)
+    );
+    assert!(registry.is_empty());
+    assert!(!letter(&mut runtime, "a", Code::KeyA, true));
+    assert_eq!(hits.get(), 0);
+}
+
+#[test]
+fn duplicate_registrations_are_rejected_atomically_without_displacing_the_original() {
+    use incular_widgets::{ShortcutBinding, ShortcutRegistryError};
+    let registry = ShortcutRegistry::new();
+    let original = Rc::new(Cell::new(0));
+    let rejected = Rc::new(Cell::new(0));
+    let a = || ShortcutBinding::new(activator("a"), increment(&rejected));
+    let b = || ShortcutBinding::new(activator("b"), increment(&rejected));
+    let _outline = registry
+        .try_add_all([ShortcutBinding::new(activator("a"), increment(&original))])
+        .unwrap();
+    assert!(
+        matches!(registry.try_add_all([b(), a()]), Err(ShortcutRegistryError::DuplicateBinding(key)) if key == activator("a").into())
+    );
+    assert!(
+        matches!(registry.try_add_all([b(), b()]), Err(ShortcutRegistryError::DuplicateBinding(key)) if key == activator("b").into())
+    );
+    assert_eq!(registry.bindings(), [activator("a").into()]);
+    let mut runtime = mount(ShortcutRegistrar::with_registry(registry, child()).into());
+    assert!(letter(&mut runtime, "a", Code::KeyA, true));
+    let _ = letter(&mut runtime, "a", Code::KeyA, false);
+    assert!(!letter(&mut runtime, "b", Code::KeyB, true));
+    assert_eq!((original.get(), rejected.get()), (1, 0));
+}

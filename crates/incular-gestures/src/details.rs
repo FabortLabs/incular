@@ -919,6 +919,9 @@ pub struct GestureCallbacks {
     /// Optional shortcut dispatcher that can inspect held logical keys.
     #[doc(hidden)]
     pub on_shortcut_with_keyboard_state: Option<Rc<StatefulShortcutHandler>>,
+    /// Application registrar callbacks yield to the editor's own shortcuts.
+    #[doc(hidden)]
+    pub application_shortcut_registrar: bool,
     /// A typed shortcut scope retained separately from the callback above so
     /// the widget tree can resolve an intent against action ancestors.
     pub shortcut_scope: Option<Rc<ErasedShortcutScope>>,
