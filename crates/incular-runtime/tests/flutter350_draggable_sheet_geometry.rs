@@ -1142,6 +1142,17 @@ struct SheetRouting {
 
 impl SheetRouting {
     fn new(platform: TargetPlatform, item_count: usize, initial: f32) -> Self {
+        Self::configure(platform, item_count, initial, |sheet| sheet)
+    }
+
+    fn configure(
+        platform: TargetPlatform,
+        item_count: usize,
+        initial: f32,
+        configure: impl FnOnce(
+            DraggableScrollableSheet<Widget>,
+        ) -> DraggableScrollableSheet<Widget>,
+    ) -> Self {
         use incular_widgets::{GestureDetector, SizedBox, Text};
 
         let clicks = Rc::new(std::cell::Cell::new(0));
@@ -1171,6 +1182,7 @@ impl SheetRouting {
             }
         })
         .extents(0.25, 1., initial);
+        let fitted = configure(fitted);
         let extent = fitted.controller();
         let scene = with_direction(
             ScrollConfiguration::new(Stack::new([Widget::from(behind), Widget::from(fitted)]))
@@ -1614,4 +1626,110 @@ fn disposing_a_rebounding_sheet_stops_requesting_frames_and_detaches_both_contro
     assert!(!scroll.has_clients());
     assert!(!trial.extent.is_attached());
     assert!(!trial.runtime.frame_requested());
+}
+#[test]
+fn a_reversed_drag_interrupts_the_sheet_fling_before_list_handoff() {
+    for platform in ALL_PLATFORMS {
+        let mut sheet = SheetRouting::new(platform, 100, 0.5);
+        sheet.tap_background();
+        assert_eq!(sheet.clicks.get(), 1);
+        sheet.check_visible(&[1], &[31, 70]);
+
+        sheet.fling_from_row(1, -200., 2_000., false);
+        // WidgetTester.tap does not pump the already scheduled fling.
+        let background = Offset::new(40., 7.);
+        pointer(
+            &mut sheet.runtime,
+            sheet.time,
+            PointerPhase::Down,
+            background,
+        );
+        sheet.time += Duration::from_millis(10);
+        pointer(&mut sheet.runtime, sheet.time, PointerPhase::Up, background);
+        assert_eq!(sheet.clicks.get(), 2, "{platform:?}");
+        sheet.check_visible(&[1, 31], &[70]);
+
+        sheet.drag_from(Offset::new(0., 200.), 200.);
+        sheet.settle_fling();
+        sheet.tap_background();
+        assert_eq!(sheet.clicks.get(), 3, "{platform:?}");
+        sheet.check_visible(&[1], &[31, 70]);
+        assert_eq!(sheet.offset(), 0.);
+    }
+}
+
+#[test]
+fn removing_the_tree_before_the_release_frame_does_not_leave_a_running_sheet() {
+    let mut sheet = SheetRouting::new(TargetPlatform::Android, 100, 0.5);
+    sheet.fling_from(Offset::new(0., 325.), 325., 200., false);
+    let position = sheet.scroll.borrow().as_ref().unwrap().clone();
+    assert!(position.has_clients());
+    let root = sheet.runtime.tree().root().unwrap();
+    sheet
+        .runtime
+        .schedule_update(root, with_direction(incular_widgets::SizedBox::shrink()))
+        .unwrap();
+    sheet.time += Duration::from_millis(16);
+    frame(&mut sheet.runtime, sheet.time);
+    sheet.time += Duration::from_millis(16);
+    frame(&mut sheet.runtime, sheet.time);
+    assert!(!position.has_clients());
+    assert!(!sheet.extent.is_attached());
+    assert!(!sheet.runtime.frame_requested());
+}
+
+#[test]
+fn stationary_drags_choose_the_nearer_snap_point_at_both_durations() {
+    for platform in ALL_PLATFORMS {
+        for duration in [Duration::ZERO, Duration::from_secs(2)] {
+            let mut trial = SheetRouting::configure(platform, 100, 0.5, |sheet| {
+                sheet.try_snap([0.25, 0.5, 0.75, 1.], duration).unwrap()
+            });
+            for (dy, expected) in [(-210., 0.75), (-120., 1.), (60., 1.), (270., 0.5)] {
+                trial.drag_from_row(1, dy);
+                trial.settle_fling();
+                assert_eq!(
+                    trial.extent.size(),
+                    Some(expected),
+                    "{platform:?} {duration:?} dy={dy}"
+                );
+            }
+            trial.fling_from_row(1, 60., 1., true);
+            assert_eq!(trial.extent.size(), Some(0.5), "{platform:?} {duration:?}");
+        }
+    }
+}
+
+#[test]
+fn omitted_and_empty_snap_sizes_both_provide_the_extent_limits() {
+    for platform in ALL_PLATFORMS {
+        for use_explicit in [false, true] {
+            let mut trial = SheetRouting::configure(platform, 100, 0.5, |sheet| {
+                if use_explicit {
+                    sheet.try_snap([], Duration::ZERO).unwrap()
+                } else {
+                    sheet.snap([], Duration::ZERO)
+                }
+            });
+            trial.drag_from_row(1, -240.);
+            trial.settle_fling();
+            assert_eq!(trial.extent.size(), Some(1.), "{platform:?}");
+            trial.drag_from_row(1, 420.);
+            trial.settle_fling();
+            assert_eq!(trial.extent.size(), Some(0.25), "{platform:?}");
+        }
+    }
+}
+
+#[test]
+fn a_fling_selects_the_snap_target_in_the_direction_of_momentum() {
+    for platform in ALL_PLATFORMS {
+        let mut trial = SheetRouting::configure(platform, 100, 0.5, |sheet| {
+            sheet.try_snap([0.5, 0.75], Duration::ZERO).unwrap()
+        });
+        trial.fling_from_row(1, -60., 1_000., true);
+        assert_eq!(trial.extent.size(), Some(0.75), "{platform:?}");
+        trial.fling_from_row(1, 180., 1_000., true);
+        assert_eq!(trial.extent.size(), Some(0.25), "{platform:?}");
+    }
 }

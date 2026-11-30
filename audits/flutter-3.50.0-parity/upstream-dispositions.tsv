@@ -7415,3 +7415,8 @@ packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	281	Can be fl
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	306	Can be flung down when not full height	paired-match	upstream-draggable-sheet-flings.md
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	319	Can be flung up and then back down	paired-match	upstream-draggable-sheet-flings.md
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	396	Ballistic animation on fling should not leak Ticker	paired-match	upstream-draggable-sheet-flings.md
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	362	Ballistic animation on fling can be interrupted	paired-match	upstream-draggable-sheet-snap.md
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	509	'Zero velocity drag snaps to nearest snap target with ' 'snapAnimationDuration: $snapAnimationDuration'	paired-match	upstream-draggable-sheet-snap.md
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	569	'Setting snapSizes to $snapSizes resolves to min and max'	paired-match	upstream-draggable-sheet-snap.md
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	743	Fling snaps in direction of momentum	paired-match	upstream-draggable-sheet-snap.md
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	913	Do not crash when remove the tree during animation.	paired-match	upstream-draggable-sheet-snap.md
