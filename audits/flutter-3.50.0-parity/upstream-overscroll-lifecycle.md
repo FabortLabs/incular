@@ -71,3 +71,23 @@ The depth-one explicit vertical predicate outside a horizontal viewport
 observes the inner vertical overscroll and adds its glow alongside the
 inner default Android glow. No production changes were needed for these
 five comparisons.
+
+## Centered slivers, settings and edge clamp
+
+The remaining five registrations at :334, :354, :421, :465 and :522
+pass in both implementations.
+
+- A 2,000-pixel pull in a vertical list nested in a PageView settles
+  without throwing or replacing the list.
+- Updating reverse direction and glow color on the same mounted
+  horizontal view preserves its identity and produces the expected
+  green and blue paints, each at alpha 10.
+- A keyed center keeps the preceding sliver out of view until dragging
+  reveals it. At that sliver's scroll edge the glow remains at the
+  viewport edge without an override, and 50 pixels inside with one.
+- Both edges move inward by 50, then 20 pixels during reverse scroll.
+  At and beyond the 50-pixel return distance, the paint stays on the
+  viewport edge instead of crossing it.
+
+No additional production changes were needed for these registrations.
+All 20 cases in `widgets/overscroll_indicator_test.dart` are now paired.

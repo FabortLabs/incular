@@ -7119,6 +7119,11 @@ packages/flutter/test/widgets/overscroll_indicator_test.dart	174	down	paired-mat
 packages/flutter/test/widgets/overscroll_indicator_test.dart	202	up	paired-match	upstream-overscroll-lifecycle.md#reversed-horizontal-and-nested-viewports
 packages/flutter/test/widgets/overscroll_indicator_test.dart	232	Overscroll in both directions	paired-match	upstream-overscroll-lifecycle.md#reversed-horizontal-and-nested-viewports
 packages/flutter/test/widgets/overscroll_indicator_test.dart	292	Overscroll horizontally	paired-match	upstream-overscroll-lifecycle.md#reversed-horizontal-and-nested-viewports
+packages/flutter/test/widgets/overscroll_indicator_test.dart	334	Nested overscrolls do not throw exceptions	paired-match	upstream-overscroll-lifecycle.md#centered-slivers-settings-and-edge-clamp
+packages/flutter/test/widgets/overscroll_indicator_test.dart	354	Changing settings	paired-match	upstream-overscroll-lifecycle.md#centered-slivers-settings-and-edge-clamp
+packages/flutter/test/widgets/overscroll_indicator_test.dart	421	CustomScrollView overscroll indicator works if there is sliver before center	paired-match	upstream-overscroll-lifecycle.md#centered-slivers-settings-and-edge-clamp
+packages/flutter/test/widgets/overscroll_indicator_test.dart	465	CustomScrollView overscroll indicator works well with [CustomScrollView.center] and [OverscrollIndicatorNotification.paintOffset]	paired-match	upstream-overscroll-lifecycle.md#centered-slivers-settings-and-edge-clamp
+packages/flutter/test/widgets/overscroll_indicator_test.dart	522	The OverscrollIndicator should not overflow the scrollable view edge	paired-match	upstream-overscroll-lifecycle.md#centered-slivers-settings-and-edge-clamp
 packages/flutter/test/widgets/overscroll_indicator_test.dart	735	StretchingOverscrollIndicator does not crash when child is null	paired-match	upstream-overscroll-lifecycle.md
 packages/flutter/test/widgets/overscroll_indicator_test.dart	747	StretchingOverscrollIndicator does not crash when disposed mid stretch animation	paired-match	upstream-overscroll-lifecycle.md
 packages/flutter/test/widgets/overscroll_indicator_test.dart	783	GlowingOverscrollIndicator does not crash at zero area	paired-match	upstream-overscroll-lifecycle.md

@@ -166,6 +166,15 @@ fn leading_and_trailing_offsets_move_inward_then_follow_content() {
             if leading { 20. } else { 580. }
         );
         assert_eq!(*confirmed.borrow(), [leading; 10]);
+        for amount in [20., 10.] {
+            scene.move_once(Offset::new(200., 200.), Offset::new(0., -sign * amount));
+            let glows = scene.glows();
+            assert_eq!(glows.len(), 1);
+            assert_eq!(
+                glows[0].1.translation_offset().y,
+                if leading { 0. } else { SIZE.height }
+            );
+        }
     }
 }
 
@@ -383,4 +392,115 @@ fn a_depth_one_predicate_can_add_an_outer_glow_to_the_inner_platform_glow() {
     let mut scene = Scene::new(habitat(outer, true));
     scene.slow_drag(Offset::new(200., 200.), Offset::new(0., 5.));
     assert_eq!(scene.glows().len(), 2);
+}
+
+#[test]
+fn changing_color_and_reverse_keeps_the_view_and_reconfigures_its_glow() {
+    use incular_config::Axis;
+    let controller = ScrollController::new();
+    let view = |reverse, color| {
+        Directionality::new(
+            TextDirection::Ltr,
+            ScrollConfiguration::new(
+                scroll(controller.clone(), 20.)
+                    .scroll_direction(Axis::Horizontal)
+                    .physics(ScrollPhysics::ALWAYS_SCROLLABLE)
+                    .reverse(reverse),
+            )
+            .behavior(
+                ScrollBehavior::new()
+                    .platform(TargetPlatform::Android)
+                    .glow_color(color),
+            ),
+        )
+        .into()
+    };
+    let green = Color::rgba(0, 255, 0, 255);
+    let blue = Color::rgba(0, 0, 255, 255);
+    let mut scene = Scene::new(view(true, green));
+    let root = scene.tree.root().unwrap();
+    let old = viewport(&scene.tree, root).unwrap();
+    for (index, color) in [green, blue].into_iter().enumerate() {
+        if index == 1 {
+            scene.tree.update(root, view(false, color)).unwrap();
+            scene.pump(0);
+            assert_eq!(viewport(&scene.tree, root), Some(old));
+        }
+        scene.slow_drag(Offset::new(200., 200.), Offset::new(5., 0.));
+        let glows = scene.glows();
+        assert_eq!(glows.len(), 1);
+        assert_eq!(
+            glows[0].2,
+            Color::rgba(color.red, color.green, color.blue, 10)
+        );
+        assert!((glows[0].1.coefficients()[1] - 1.).abs() < 1e-6);
+        scene.pump(1000);
+        scene.pump(1000);
+        assert!(scene.glows().is_empty());
+    }
+}
+
+#[test]
+fn a_large_pull_inside_a_nested_page_view_settles_without_disposing_the_list() {
+    use incular_widgets::{ListView, PageView};
+    let list = Widget::from(ListView::new([Widget::box_(
+        Size::new(2000., 2000.),
+        Color::rgba(0, 255, 0, 255),
+    )]))
+    .with_key("nested list");
+    let mut scene = Scene::new(habitat(PageView::new([list]), true));
+    let original = scene.tree.element_with_key(&"nested list".into()).unwrap();
+    scene.move_once(Offset::new(100., 100.), Offset::new(0., 2000.));
+    for _ in 0..120 {
+        scene.pump(16);
+    }
+    assert_eq!(
+        scene.tree.element_with_key(&"nested list".into()),
+        Some(original)
+    );
+    assert!(scene.glows().is_empty());
+}
+
+#[test]
+fn centered_slivers_glow_at_the_content_edge_before_and_after_setting_an_inset() {
+    use incular_core::Rect;
+    use incular_widgets::SliverList;
+    for paint_offset in [0., 50.] {
+        let controller = ScrollController::new();
+        let before = SliverList::builder(2, |index| {
+            Widget::from(SizedBox::new().height(14.)).with_key(if index == 1 {
+                "before 1"
+            } else {
+                "before 0"
+            })
+        });
+        let after =
+            SliverList::builder(5, |_| SizedBox::new().height(14.)).with_key("center sliver");
+        let slivers: [Box<dyn Sliver>; 2] = [Box::new(before), Box::new(after)];
+        let view = CustomScrollView::new(slivers)
+            .center_key("center sliver")
+            .controller(controller.clone())
+            .physics(ScrollPhysics::ALWAYS_SCROLLABLE);
+        let view =
+            NotificationListener::new(view).on::<OverscrollIndicatorNotification>(move |note| {
+                if note.leading {
+                    note.set_paint_offset(paint_offset);
+                }
+                false
+            });
+        let mut scene = Scene::new(habitat(view, true));
+        let visible = |tree: &WidgetTree| {
+            tree.element_with_key(&"before 1".into())
+                .and_then(|id| tree.element_bounds(id))
+                .is_some_and(|bounds| bounds.intersects(Rect::from_origin_size(Offset::ZERO, SIZE)))
+        };
+        assert!(!visible(&scene.tree));
+        let step = if paint_offset == 0. { 300. } else { 5. };
+        scene.slow_drag(Offset::new(200., 200.), Offset::new(0., step));
+        assert!(visible(&scene.tree));
+        assert!(controller.offset() < 0.);
+        let glows = scene.glows();
+        assert_eq!(glows.len(), 1);
+        assert_eq!(glows[0].1.translation_offset().y, paint_offset);
+    }
 }
