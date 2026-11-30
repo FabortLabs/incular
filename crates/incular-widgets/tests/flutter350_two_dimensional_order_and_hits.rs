@@ -1,0 +1,181 @@
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+use incular_config::{Axis, AxisDirection, Constraints};
+use incular_core::{Color, Offset, PointerPhase, Size};
+use incular_gestures::PointerEvent;
+use incular_rendering::{DisplayList, PaintCommand};
+use incular_scroll::ScrollController;
+use incular_widgets::{
+    CacheExtentStyle, Center, ChildVicinity, GestureDetector, GlobalKey, HitTestBehavior,
+    TwoDimensionalChildDelegate, TwoDimensionalViewport, Widget, internal::WidgetTree,
+};
+
+type Delegate = TwoDimensionalChildDelegate<Widget>;
+
+fn viewport(
+    delegate: Delegate,
+    controllers: &[ScrollController; 2],
+    main: Axis,
+    directions: (AxisDirection, AxisDirection),
+    cache: f32,
+) -> Widget {
+    let mut next = TwoDimensionalViewport::new(
+        delegate,
+        controllers[0].clone(),
+        controllers[1].clone(),
+        200.0,
+        200.0,
+    );
+    next.set_main_axis(main);
+    next.set_axis_directions(directions.0, directions.1);
+    next.set_cache_extent(cache, CacheExtentStyle::Pixels);
+    next.into()
+}
+
+fn frame(tree: &mut WidgetTree, size: Size) -> DisplayList {
+    tree.layout(Constraints::tight(size)).unwrap();
+    tree.update_compositor(Instant::now()).unwrap();
+    tree.try_paint().unwrap()
+}
+
+fn color(cell: ChildVicinity) -> Color {
+    Color::rgba(cell.x_index as u8 + 1, cell.y_index as u8 + 1, 17, 255)
+}
+
+fn ordered_cells(rows: usize, cols: usize, main: Axis) -> Vec<ChildVicinity> {
+    if main == Axis::Vertical {
+        (0..rows)
+            .flat_map(|y| (0..cols).map(move |x| ChildVicinity::new(x, y)))
+            .collect()
+    } else {
+        (0..cols)
+            .flat_map(|x| (0..rows).map(move |y| ChildVicinity::new(x, y)))
+            .collect()
+    }
+}
+
+#[test]
+fn main_axis_changes_the_live_child_order_in_partial_and_complete_grids() {
+    for (rows, cols, shown_rows, shown_cols, size) in [
+        (6, 6, 4, 5, Size::new(800.0, 600.0)),
+        (10, 5, 10, 5, Size::new(1000.0, 2000.0)),
+    ] {
+        let controllers = [ScrollController::new(), ScrollController::new()];
+        let delegate = TwoDimensionalChildDelegate::new(rows, cols, |cell| {
+            Some(Widget::box_(Size::new(200.0, 200.0), color(cell)))
+        });
+        let view = |main| {
+            viewport(
+                delegate.clone(),
+                &controllers,
+                main,
+                (AxisDirection::Right, AxisDirection::Down),
+                0.0,
+            )
+        };
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(view(Axis::Vertical)).unwrap();
+        for main in [Axis::Vertical, Axis::Horizontal, Axis::Vertical] {
+            tree.update(root, view(main)).unwrap();
+            let display = frame(&mut tree, size);
+            let children = tree.children(root).unwrap();
+            let expected = ordered_cells(shown_rows, shown_cols, main);
+            assert_eq!(children.len(), expected.len());
+            for (&child, &cell) in children.iter().zip(&expected) {
+                let actual = tree.element_bounds(child).unwrap();
+                assert_eq!(
+                    actual.origin,
+                    Offset::new(200.0 * cell.x_index as f32, 200.0 * cell.y_index as f32)
+                );
+                assert_eq!(actual.size, Size::new(200.0, 200.0));
+                assert!(tree.render_compositing_layer(child).is_some());
+            }
+            if rows == shown_rows && cols == shown_cols {
+                let painted: Vec<_> = display
+                    .commands()
+                    .iter()
+                    .filter_map(|command| match command {
+                        PaintCommand::Rect { color, .. } => Some(*color),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(painted, expected.into_iter().map(color).collect::<Vec<_>>());
+            }
+        }
+    }
+}
+
+#[test]
+fn only_the_visible_centered_cells_receive_real_taps_in_each_orientation() {
+    let controllers = [ScrollController::new(), ScrollController::new()];
+    let keys = Rc::new((0..400).map(|_| GlobalKey::new()).collect::<Vec<_>>());
+    let tapped = Rc::new(RefCell::new(Vec::new()));
+    let delegate = TwoDimensionalChildDelegate::new(20, 20, {
+        let keys = keys.clone();
+        let tapped = tapped.clone();
+        move |cell| {
+            let target = GestureDetector::new(Widget::box_(Size::new(56.0, 56.0), Color::WHITE))
+                .behavior(HitTestBehavior::Opaque)
+                .on_tap({
+                    let tapped = tapped.clone();
+                    move || tapped.borrow_mut().push(cell)
+                });
+            Some(
+                Center::new(Widget::from(target).with_key(keys[cell.y_index * 20 + cell.x_index]))
+                    .into(),
+            )
+        }
+    });
+    let view = |directions| {
+        viewport(
+            delegate.clone(),
+            &controllers,
+            Axis::Vertical,
+            directions,
+            500.0,
+        )
+    };
+    let forward = (AxisDirection::Right, AxisDirection::Down);
+    let reverse = (AxisDirection::Left, AxisDirection::Up);
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(view(forward)).unwrap();
+    for (directions, centers) in [
+        (
+            forward,
+            [Offset::new(100.0, 100.0), Offset::new(500.0, 500.0)],
+        ),
+        (
+            reverse,
+            [Offset::new(700.0, 500.0), Offset::new(300.0, 100.0)],
+        ),
+    ] {
+        tree.update(root, view(directions)).unwrap();
+        let _ = frame(&mut tree, Size::new(800.0, 600.0));
+        tapped.borrow_mut().clear();
+        let offscreen = tree.element_with_key(&keys[5 * 20 + 5].into()).unwrap();
+        let rect = tree.element_bounds(offscreen).unwrap();
+        let outside = Offset::new(
+            rect.origin.x + rect.size.width / 2.0,
+            rect.origin.y + rect.size.height / 2.0,
+        );
+        let now = Instant::now();
+        for (index, position) in centers.into_iter().chain([outside]).enumerate() {
+            for (phase, delay) in [(PointerPhase::Down, 0), (PointerPhase::Up, 10)] {
+                tree.dispatch_gesture(PointerEvent {
+                    pointer: index as u64 + 1,
+                    position,
+                    phase,
+                    time: now + Duration::from_millis(100 * index as u64 + delay),
+                });
+            }
+        }
+        assert_eq!(
+            &*tapped.borrow(),
+            &[ChildVicinity::new(0, 0), ChildVicinity::new(2, 2)]
+        );
+    }
+}

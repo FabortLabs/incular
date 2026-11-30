@@ -6862,3 +6862,7 @@ packages/flutter/test/widgets/two_dimensional_viewport_test.dart	390	builder del
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	587	list delegate supports automatic keep alive - default true	paired-match	upstream-two-dimensional-keep-alive.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	655	Ensure KeepAlive widget is not held onto when it no longer should be kept alive offscreen	partial-match	upstream-two-dimensional-keep-alive.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	718	list delegate will not add automatic keep alives	paired-match	upstream-two-dimensional-keep-alive.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1765	Children are organized according to mainAxis	paired-match	upstream-two-dimensional-order-and-hits.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1963	debugDescribeChildren	partial-match	upstream-two-dimensional-order-and-hits.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2150	hitTestChildren	paired-match	upstream-two-dimensional-order-and-hits.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2955	Child sorting and layout logic remain consistent	paired-match	upstream-two-dimensional-order-and-hits.md
