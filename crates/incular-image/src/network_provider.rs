@@ -338,6 +338,10 @@ impl PartialEq for NetworkImage {
 impl Eq for NetworkImage {}
 
 impl ImageProvider for NetworkImage {
+    fn configuration_key_eq(&self, _: &ImageConfiguration, _: &ImageConfiguration) -> bool {
+        true
+    }
+
     fn load(&self) -> Result<ImageHandle, ImageError> {
         self.request.load(self.loader.0.client.as_ref(), |_| {})
     }

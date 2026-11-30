@@ -1084,6 +1084,7 @@ impl ImageStreamCompleter {
 pub struct AnyImageProvider {
     provider: Rc<dyn Any>,
     eq: fn(&dyn Any, &dyn Any) -> bool,
+    configuration_key_eq: fn(&dyn Any, &ImageConfiguration, &ImageConfiguration) -> bool,
     hash_identity: fn(&dyn Any, &mut dyn Hasher),
     resolve: fn(&dyn Any, &ImageConfiguration, Option<ImageResizeOptions>) -> ImageStream,
     load: fn(
@@ -1100,6 +1101,16 @@ fn eq_erased<P: ImageProvider + 'static>(left: &dyn Any, right: &dyn Any) -> boo
         (Some(left), Some(right)) => left == right,
         _ => false,
     }
+}
+
+fn configuration_key_eq_erased<P: ImageProvider + 'static>(
+    provider: &dyn Any,
+    first: &ImageConfiguration,
+    second: &ImageConfiguration,
+) -> bool {
+    provider
+        .downcast_ref::<P>()
+        .is_some_and(|provider| provider.configuration_key_eq(first, second))
 }
 
 fn hash_erased<P: ImageProvider + 'static>(provider: &dyn Any, mut state: &mut dyn Hasher) {
@@ -1163,12 +1174,23 @@ impl AnyImageProvider {
         Self {
             provider: Rc::new(provider),
             eq: eq_erased::<P>,
+            configuration_key_eq: configuration_key_eq_erased::<P>,
             hash_identity: hash_erased::<P>,
             resolve: resolve_erased::<P>,
             load: load_erased::<P>,
             cached: cached_erased::<P>,
             debug: debug_erased::<P>,
         }
+    }
+
+    /// Whether these configurations resolve to the same provider key.
+    #[must_use]
+    pub fn configuration_key_eq(
+        &self,
+        first: &ImageConfiguration,
+        second: &ImageConfiguration,
+    ) -> bool {
+        first == second || (self.configuration_key_eq)(&*self.provider, first, second)
     }
 
     /// Returns shared bytes when this is a memory provider whose WebP

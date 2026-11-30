@@ -302,6 +302,11 @@ fn label_resize(stream: ImageStream, options: ImageResizeOptions) -> ImageStream
 }
 
 impl ImageProvider for ResizeImage {
+    fn configuration_key_eq(&self, first: &ImageConfiguration, second: &ImageConfiguration) -> bool {
+        self.image_provider.configuration_key_eq(first, second)
+            && self.options.physical(first) == self.options.physical(second)
+    }
+
     fn hash_identity(&self, state: &mut impl std::hash::Hasher) {
         std::hash::Hash::hash(self, state);
     }

@@ -235,6 +235,19 @@ pub trait ImageProvider: Clone + fmt::Debug + PartialEq + Eq {
     /// Equal values of this provider type must write the same hash data.
     fn hash_identity(&self, _state: &mut impl std::hash::Hasher) {}
 
+    /// Whether two environment configurations select the same source key.
+    /// Override this when resolution ignores some fields. An image widget
+    /// can then keep the same stream instead of reacquiring the source.
+    /// The default preserves provider behavior for all environment fields.
+    /// The relation must be stable and symmetric for equal providers.
+    fn configuration_key_eq(
+        &self,
+        first: &ImageConfiguration,
+        second: &ImageConfiguration,
+    ) -> bool {
+        first == second
+    }
+
     /// Resolves this provider for a target environment. Providers with
     /// density- or locale-specific sources can override this; the common
     /// single-source case remains a zero-cost compatibility default.
@@ -386,6 +399,10 @@ impl MemoryImage {
 }
 
 impl ImageProvider for MemoryImage {
+    fn configuration_key_eq(&self, _: &ImageConfiguration, _: &ImageConfiguration) -> bool {
+        true
+    }
+
     fn hash_identity(&self, state: &mut impl std::hash::Hasher) {
         std::hash::Hash::hash(self, state);
     }
@@ -481,6 +498,10 @@ impl FileImage {
 }
 
 impl ImageProvider for FileImage {
+    fn configuration_key_eq(&self, _: &ImageConfiguration, _: &ImageConfiguration) -> bool {
+        true
+    }
+
     fn hash_identity(&self, state: &mut impl std::hash::Hasher) {
         std::hash::Hash::hash(self, state);
     }

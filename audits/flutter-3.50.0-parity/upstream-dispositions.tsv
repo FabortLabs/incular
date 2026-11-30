@@ -6938,3 +6938,7 @@ packages/flutter/test/widgets/image_test.dart	853	Precache completes with onErro
 packages/flutter/test/widgets/image_test.dart	2424	precacheImage does not hold weak ref for more than a frame	paired-match	upstream-precache-image.md
 packages/flutter/test/widgets/image_test.dart	2482	precacheImage allows time to take over weak reference	paired-match	upstream-precache-image.md
 packages/flutter/test/widgets/image_test.dart	2540	evict an image during precache	paired-match	upstream-precache-image.md
+packages/flutter/test/widgets/image_test.dart	243	Verify ImageProvider configuration inheritance	paired-match	upstream-image-provider-configuration.md
+packages/flutter/test/widgets/image_test.dart	285	Verify ImageProvider configuration inheritance again	paired-match	upstream-image-provider-configuration.md
+packages/flutter/test/widgets/image_test.dart	336	Verify ImageProvider does not inherit configuration when it does not key to it	paired-match	upstream-image-provider-configuration.md
+packages/flutter/test/widgets/image_test.dart	380	Verify ImageProvider does not inherit configuration when it does not key to it again	paired-match	upstream-image-provider-configuration.md

@@ -375,6 +375,11 @@ impl PartialEq for AssetImage {
 impl Eq for AssetImage {}
 
 impl ImageProvider for AssetImage {
+    fn configuration_key_eq(&self, first: &ImageConfiguration, second: &ImageConfiguration) -> bool {
+        self.available_bundle(first) == self.available_bundle(second)
+            && first.target_device_pixel_ratio() == second.target_device_pixel_ratio()
+    }
+
     fn hash_identity(&self, state: &mut impl Hasher) {
         self.bundle.hash(state);
         let canonical_name = self.key_name();
@@ -537,6 +542,10 @@ impl PartialEq for ExactAssetImage {
 impl Eq for ExactAssetImage {}
 
 impl ImageProvider for ExactAssetImage {
+    fn configuration_key_eq(&self, first: &ImageConfiguration, second: &ImageConfiguration) -> bool {
+        select_bundle(self.bundle.as_ref(), first) == select_bundle(self.bundle.as_ref(), second)
+    }
+
     fn hash_identity(&self, state: &mut impl Hasher) {
         self.key_name().hash(state);
         self.bundle.hash(state);

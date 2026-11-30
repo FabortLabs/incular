@@ -412,8 +412,10 @@ impl ProviderImageState {
         if let (Some((provider, current, resize)), Some(stream)) =
             (resolved.as_ref(), stream.as_ref())
             && provider == requested_provider
-            && *current == configuration
             && *resize == config.cache_resize
+            && requested_provider.configuration_key_eq(current, &configuration)
+            && (!resize.use_logical_size
+                || resize.physical(current) == resize.physical(&configuration))
         {
             return stream.clone();
         }
