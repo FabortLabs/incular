@@ -1177,6 +1177,11 @@ impl SheetRouting {
                 .behavior(ScrollBehavior::new().platform(platform).scrollbars(false)),
         );
         let mut runtime = Runtime::new(scene).unwrap();
+        runtime.set_environment(incular_config::RuntimeEnvironment {
+            viewport: VIEW,
+            scale_factor: 3.,
+            ..Default::default()
+        });
         let time = Instant::now();
         frame(&mut runtime, time);
         Self {
@@ -1416,4 +1421,197 @@ fn replacing_scrollbar_behavior_mid_drag_keeps_a_draggable_sheet_attached() {
     frame(&mut runtime, at + Duration::from_millis(1136));
     assert!(extent.pixels().unwrap() < partial);
     assert!(!after.1.is_scrolling());
+}
+
+impl SheetRouting {
+    fn fling_from_row(&mut self, index: usize, dy: f32, speed: f32, settle: bool) {
+        let row = self.rect(index).unwrap();
+        self.fling_from(
+            Offset::new(400., row.origin.y + row.size.height / 2.),
+            dy,
+            speed,
+            settle,
+        );
+    }
+
+    fn fling_from(&mut self, at: Offset, dy: f32, speed: f32, settle: bool) {
+        self.time += Duration::from_millis(20);
+        let start = self.time;
+        let step = f64::from(dy.abs()) * 1e6 / (50. * f64::from(speed));
+        pointer(&mut self.runtime, start, PointerPhase::Down, at);
+        let mut last_frame = 0;
+        for i in 0..=50 {
+            let stamp = (f64::from(i) * step).round() as u64;
+            pointer(
+                &mut self.runtime,
+                start + Duration::from_micros(stamp),
+                PointerPhase::Move,
+                at + Offset::new(0., dy * i as f32 / 50.),
+            );
+            let next = (f64::from(i + 1) * step) as u64;
+            if next - last_frame > 16_000 {
+                frame(&mut self.runtime, start + Duration::from_micros(next));
+                last_frame = next;
+            }
+        }
+        self.time = start + Duration::from_micros((51. * step).round() as u64);
+        pointer(
+            &mut self.runtime,
+            self.time,
+            PointerPhase::Up,
+            at + Offset::new(0., dy),
+        );
+        if settle {
+            self.settle_fling();
+        }
+    }
+
+    fn settle_fling(&mut self) {
+        for tick in 1..=500 {
+            self.time += Duration::from_millis(16);
+            let requested = self
+                .runtime
+                .run_frame_at(Constraints::tight(VIEW), self.time)
+                .unwrap()
+                .1
+                .requested_another_frame;
+            // Even a Flutter settle with no existing frame pumps once.
+            if !requested {
+                return;
+            }
+            assert_ne!(tick, 500, "sheet fling still requests frames");
+        }
+    }
+}
+
+#[test]
+fn a_gentle_fling_leaves_the_background_interactive() {
+    for platform in ALL_PLATFORMS {
+        let mut sheet = SheetRouting::new(platform, 100, 0.5);
+        sheet.tap_background();
+        assert_eq!(sheet.clicks.get(), 1);
+        sheet.check_visible(&[1, 21], &[36, 70]);
+        sheet.fling_from_row(1, -200., 350., true);
+        sheet.tap_background();
+        assert_eq!(sheet.clicks.get(), 2, "{platform:?}");
+        sheet.check_visible(&[1, 21, 36], &[70]);
+    }
+}
+
+#[test]
+fn a_strong_fling_hands_motion_to_the_list_at_full_height() {
+    for platform in ALL_PLATFORMS {
+        let mut sheet = SheetRouting::new(platform, 100, 0.5);
+        sheet.tap_background();
+        assert_eq!(sheet.clicks.get(), 1);
+        sheet.check_visible(&[1, 21], &[70]);
+        sheet.fling_from_row(1, -200., 2_000., true);
+        sheet.tap_background();
+        assert_eq!(sheet.clicks.get(), 1, "{platform:?}");
+        let row = if platform == TargetPlatform::MacOs {
+            40
+        } else {
+            70
+        };
+        sheet.check_visible(&[row], &[1, 21]);
+        assert_eq!(sheet.extent.size(), Some(1.), "{platform:?}");
+        assert!(sheet.offset() > 0.);
+    }
+}
+
+#[test]
+fn a_downward_fling_on_the_partial_sheet_reaches_minimum() {
+    for platform in ALL_PLATFORMS {
+        let mut sheet = SheetRouting::new(platform, 100, 0.5);
+        sheet.check_visible(&[1, 21], &[36]);
+        sheet.fling_from_row(1, 325., 2_000., true);
+        sheet.check_visible(&[1], &[21, 36]);
+        assert_eq!(sheet.extent.size(), Some(0.25), "{platform:?}");
+    }
+}
+
+#[test]
+fn reverse_flings_scroll_the_list_before_moving_the_sheet() {
+    for platform in ALL_PLATFORMS {
+        let mut sheet = SheetRouting::new(platform, 100, 0.5);
+        sheet.tap_background();
+        assert_eq!(sheet.clicks.get(), 1);
+        sheet.check_visible(&[1, 21], &[70]);
+        sheet.fling_from_row(1, -200., 2_000., true);
+        sheet.tap_background();
+        assert_eq!(sheet.clicks.get(), 1, "{platform:?}");
+        let row = if platform == TargetPlatform::MacOs {
+            40
+        } else {
+            70
+        };
+        sheet.check_visible(&[row], &[1, 21]);
+        sheet.fling_from_row(row, 200., 2_000., true);
+        sheet.tap_background();
+        assert_eq!(sheet.clicks.get(), 1, "{platform:?}");
+        sheet.check_visible(&[1, 21], &[70]);
+
+        sheet.fling_from_row(1, 200., 2_000., true);
+        sheet.tap_background();
+        assert_eq!(sheet.clicks.get(), 2, "{platform:?}");
+        sheet.check_visible(&[1], &[21, 70]);
+    }
+}
+
+#[test]
+fn disposing_a_rebounding_sheet_stops_requesting_frames_and_detaches_both_controllers() {
+    use incular_config::Alignment;
+    use incular_widgets::{Align, SizedBox, Text};
+
+    let scroll = Rc::new(RefCell::new(None));
+    let sheet = DraggableScrollableSheet::new({
+        let scroll = scroll.clone();
+        move |controller| {
+            *scroll.borrow_mut() = Some(controller.clone());
+            let rows = ListView::builder(100, |i| {
+                Widget::from(
+                    SizedBox::new()
+                        .height(100.)
+                        .child(Text::new(format!("Item {i}"))),
+                )
+                .with_key(Key::Value(LABEL_BASE + i as u64))
+            })
+            .controller(controller.clone())
+            .physics(ScrollPhysics::BOUNCING);
+            Widget::from(rows).with_key(LIST)
+        }
+    })
+    .extents(0.2, 0.9, 0.8)
+    .expand(false);
+    let extent = sheet.controller();
+    let runtime =
+        Runtime::new(with_direction(Align::new(Alignment::BOTTOM_CENTER, sheet))).unwrap();
+    let mut trial = SheetRouting {
+        runtime,
+        extent,
+        scroll,
+        clicks: Rc::new(std::cell::Cell::new(0)),
+        time: Instant::now(),
+    };
+    frame(&mut trial.runtime, trial.time);
+    trial.fling_from_row(1, 50., 10_000., false);
+    for _ in 0..22 {
+        trial.time += Duration::from_millis(10);
+        frame(&mut trial.runtime, trial.time);
+    }
+
+    let scroll = trial.scroll.borrow().as_ref().unwrap().clone();
+    assert!(scroll.has_clients() && trial.extent.is_attached());
+    let root = trial.runtime.tree().root().unwrap();
+    trial
+        .runtime
+        .schedule_update(root, with_direction(SizedBox::shrink()))
+        .unwrap();
+    for _ in 0..2 {
+        trial.time += Duration::from_millis(16);
+        frame(&mut trial.runtime, trial.time);
+    }
+    assert!(!scroll.has_clients());
+    assert!(!trial.extent.is_attached());
+    assert!(!trial.runtime.frame_requested());
 }

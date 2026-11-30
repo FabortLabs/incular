@@ -7410,3 +7410,8 @@ packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	172	Can be dr
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	193	Can be dragged down when not full height	paired-match	upstream-draggable-sheet-routing.md
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	206	Can be dragged down when list is shorter than full height	paired-match	upstream-draggable-sheet-routing.md
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	225	Can be dragged up and cover its container and scroll in single motion, and then dragged back down	paired-match	upstream-draggable-sheet-routing.md
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	258	Can be flung up gently	paired-match	upstream-draggable-sheet-flings.md
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	281	Can be flung up	paired-match	upstream-draggable-sheet-flings.md
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	306	Can be flung down when not full height	paired-match	upstream-draggable-sheet-flings.md
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	319	Can be flung up and then back down	paired-match	upstream-draggable-sheet-flings.md
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	396	Ballistic animation on fling should not leak Ticker	paired-match	upstream-draggable-sheet-flings.md
