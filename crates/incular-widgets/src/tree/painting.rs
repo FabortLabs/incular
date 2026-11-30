@@ -2832,11 +2832,11 @@ impl WidgetTree {
         crate::scrolling::sliver_paint_slots(element.sliver_child_ids(), config.paint_order)
     }
 
-    /// A moving Flutter Scrollable can ignore pointer hits on its content
-    /// without taking the viewport's own recognizer out of the hit path. A
-    /// stop tap ends the old ballistic; that contact never hits a child.
+    /// A recognized drag or ballistic can ignore pointer hits on its
+    /// content without taking the viewport recognizer out of the hit path.
+    /// A press that is only holding remains interactive.
     fn viewport_ignores_child_pointers(&self, id: RenderObjectId, kind: &RenderKind) -> bool {
-        if self.input.scroll_flings.is_empty() {
+        if self.input.scroll_brackets.is_empty() && self.input.scroll_flings.is_empty() {
             return false;
         }
         let controller = match kind {
@@ -2845,12 +2845,13 @@ impl WidgetTree {
             RenderKind::ListWheelScrollView { config } => config.scroll_interaction().0,
             _ => return false,
         };
-        self.input.scroll_flings.iter().any(|driver| {
-            driver.ignores_child_pointers
-                && driver.controller == *controller
-                && driver.activity.is_current()
-                && driver.expected_revision == controller.revision()
-        }) && self
+        (controller.drag_suppresses_child_hits()
+            || self.input.scroll_flings.iter().any(|driver| {
+                driver.ignores_child_pointers
+                    && driver.controller == *controller
+                    && driver.activity.is_current()
+                    && driver.expected_revision == controller.revision()
+            })) && self
             .element_for_render(id)
             .is_some_and(|element| self.viewport_lease_live(element, controller))
     }

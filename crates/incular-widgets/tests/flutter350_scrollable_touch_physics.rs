@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 use incular_config::{Constraints, RuntimeEnvironment, TargetPlatform, TextDirection};
 use incular_core::{Offset, PointerDeviceKind, PointerPhase, Size};
 use incular_gestures::PointerEvent;
+use incular_scroll::ScrollPhysics;
 use incular_widgets::{
     CustomScrollView, Directionality, ScrollBehavior, ScrollConfiguration, ScrollController,
     SizedBox, Sliver, SliverToBoxAdapter, internal::WidgetTree,
@@ -251,4 +252,181 @@ fn holding_a_running_fling_discards_momentum_and_a_held_rebound_can_restart() {
         assert!(!scene.pump(60_000));
         assert_eq!(scene.controller.offset(), 0.);
     }
+}
+
+fn interactive_scene(
+    controller: &ScrollController,
+    physics: ScrollPhysics,
+) -> incular_widgets::Widget {
+    use incular_core::Color;
+    use incular_widgets::{GestureDetector, Widget};
+    let child =
+        Widget::box_(Size::new(800., 2000.), Color::WHITE).with_key("interactive scroll child");
+    let child = GestureDetector::new(child).on_tap(|| {});
+    let content = Box::new(SliverToBoxAdapter::new(child)) as Box<dyn Sliver>;
+    let scroll = CustomScrollView::new([content])
+        .controller(controller.clone())
+        .physics(physics);
+    Directionality::new(TextDirection::Ltr, scroll).into()
+}
+
+impl ScrollRig {
+    fn interactive() -> Self {
+        Self::interactive_with_physics(ScrollPhysics::ALWAYS_SCROLLABLE)
+    }
+
+    fn interactive_with_physics(physics: ScrollPhysics) -> Self {
+        let mut rig = Self::new(TargetPlatform::Android);
+        let root = rig.tree.root().unwrap();
+        rig.tree
+            .update(root, interactive_scene(&rig.controller, physics))
+            .unwrap();
+        rig.pump(0);
+        rig
+    }
+
+    fn hits_content(&self) -> bool {
+        let child = self
+            .tree
+            .element_with_key(&"interactive scroll child".into())
+            .unwrap();
+        self.tree.hit_test(Offset::new(400., 300.)) == self.tree.render_id(child)
+    }
+
+    fn disable_drag(&mut self) {
+        let root = self.tree.root().unwrap();
+        self.tree
+            .update(
+                root,
+                interactive_scene(&self.controller, ScrollPhysics::NEVER_SCROLLABLE),
+            )
+            .unwrap();
+        self.pump(0);
+    }
+}
+
+#[test]
+fn a_hold_keeps_scroll_content_interactive_even_when_drag_becomes_disabled() {
+    let mut rig = ScrollRig::interactive();
+    assert!(rig.hits_content());
+    rig.touch(PointerPhase::Down, 300., 0);
+    assert!(rig.hits_content());
+    rig.disable_drag();
+    assert!(rig.hits_content());
+    rig.touch(PointerPhase::Up, 300., 200);
+    assert!(rig.hits_content());
+}
+
+#[test]
+fn a_recognized_drag_blocks_child_hits_until_drag_is_disabled() {
+    let mut rig = ScrollRig::interactive();
+    assert!(rig.hits_content());
+    rig.touch(PointerPhase::Down, 300., 0);
+    assert!(rig.hits_content());
+    rig.touch(PointerPhase::Move, 200., 100);
+    assert!(
+        !rig.hits_content(),
+        "an accepted touch drag ignores new child hits"
+    );
+    rig.disable_drag();
+    assert!(rig.hits_content());
+    let disabled_at = rig.controller.offset();
+    rig.touch(PointerPhase::Move, 100., 200);
+    assert_eq!(
+        rig.controller.offset(),
+        disabled_at,
+        "the canceled contact cannot keep scrolling"
+    );
+    rig.touch(PointerPhase::Up, 100., 300);
+    assert!(rig.hits_content());
+}
+
+#[test]
+fn a_ballistic_cannot_hit_children_until_it_stops() {
+    let mut rig = ScrollRig::interactive();
+    assert!(rig.hits_content());
+    rig.fling(-100., 1000.);
+    assert!(!rig.hits_content());
+    for tick in 1..=120 {
+        if !rig.pump(16) {
+            break;
+        }
+        assert_ne!(tick, 120, "fling did not settle");
+    }
+    assert!(!rig.controller.is_scrolling());
+    assert!(rig.hits_content());
+}
+
+#[test]
+fn pointer_inertia_cancel_pins_the_exact_midfling_coordinate() {
+    let mut rig = ScrollRig::new(TargetPlatform::Android);
+    rig.fling(-200., 1000.);
+    assert_eq!(rig.controller.offset(), 200.);
+    assert!(rig.pump(200));
+    let cursor = Offset::new(400., 300.);
+    assert!(rig.tree.cancel_pointer_scroll_inertia_at(cursor));
+    assert!(!rig.pump(0));
+    let held = rig.controller.offset();
+    assert!((held - 344.064_2).abs() <= 0.0001, "{held}");
+    assert!(!rig.pump(4800));
+    assert_eq!(rig.controller.offset(), held);
+}
+
+#[test]
+fn held_drag_and_pointer_scroll_report_the_same_non_idle_direction() {
+    use std::{cell::Cell, rc::Rc};
+
+    let mut rig = ScrollRig::new(TargetPlatform::Fuchsia);
+    let last = Rc::new(Cell::new(0));
+    let _observe = rig.controller.add_position_listener({
+        let last = last.clone();
+        let controller = rig.controller.clone();
+        move || {
+            let direction = controller.user_scroll_direction_sign();
+            if direction != 0 {
+                last.set(direction);
+            }
+        }
+    });
+    for (index, (motion, wheel, expected)) in
+        [(-20., 20., 1), (20., -20., -1)].into_iter().enumerate()
+    {
+        let now = 1000 * index as u64;
+        rig.touch(PointerPhase::Down, 300., now);
+        rig.touch(PointerPhase::Move, 300. + motion, now + 100);
+        assert_eq!(last.get(), expected);
+        rig.touch(PointerPhase::Up, 300. + motion, now + 800);
+        assert_eq!(last.get(), expected);
+        last.set(0);
+        assert!(
+            rig.tree
+                .scroll_at(Offset::new(400., 300.), Offset::new(0., wheel))
+        );
+        assert_eq!(last.get(), expected);
+    }
+    assert_eq!(rig.controller.offset(), 0.);
+}
+
+#[test]
+fn a_touch_drag_releases_child_hits_after_leaving_the_scroll_range() {
+    let mut rig = ScrollRig::interactive_with_physics(ScrollPhysics::BOUNCING);
+    rig.touch(PointerPhase::Down, 300., 0);
+    rig.touch(PointerPhase::Move, 200., 75);
+    rig.touch(PointerPhase::Move, 170., 100);
+    assert!(!rig.controller.metrics().out_of_range());
+    assert!(!rig.hits_content());
+
+    rig.touch(PointerPhase::Move, 250., 175);
+    rig.pump(0);
+    assert!(rig.controller.metrics().out_of_range());
+    assert!(rig.hits_content());
+
+    rig.touch(PointerPhase::Move, 10., 250);
+    rig.pump(0);
+    assert!(!rig.controller.metrics().out_of_range());
+    assert!(
+        rig.hits_content(),
+        "a drag that already released the hit gate must not reactivate it"
+    );
+    rig.touch(PointerPhase::Cancel, 10., 300);
 }

@@ -7363,3 +7363,8 @@ packages/flutter/test/widgets/scrollable_test.dart	217	Repeated flings do not bu
 packages/flutter/test/widgets/scrollable_test.dart	230	A slower final fling does not apply carried momentum	paired-match	upstream-scrollable-touch-physics.md#fling-momentum-and-holds
 packages/flutter/test/widgets/scrollable_test.dart	254	No iOS/macOS momentum build with flings in opposite directions	paired-match	upstream-scrollable-touch-physics.md#fling-momentum-and-holds
 packages/flutter/test/widgets/scrollable_test.dart	274	No iOS/macOS momentum kept on hold gestures	paired-match	upstream-scrollable-touch-physics.md#fling-momentum-and-holds
+packages/flutter/test/widgets/scrollable_test.dart	577	Holding scroll and Scroll pointer signal will update ScrollDirection.forward / ScrollDirection.reverse	paired-match	upstream-scrollable-touch-physics.md#pointer-eligibility-and-inertia-cancel
+packages/flutter/test/widgets/scrollable_test.dart	754	Hold does not disable user interaction	paired-match	upstream-scrollable-touch-physics.md#pointer-eligibility-and-inertia-cancel
+packages/flutter/test/widgets/scrollable_test.dart	775	Drag disables user interaction when recognized	paired-match	upstream-scrollable-touch-physics.md#pointer-eligibility-and-inertia-cancel
+packages/flutter/test/widgets/scrollable_test.dart	799	Ballistic disables user interaction until it stops	paired-match	upstream-scrollable-touch-physics.md#pointer-eligibility-and-inertia-cancel
+packages/flutter/test/widgets/scrollable_test.dart	1462	Scroll inertia cancel event	paired-match	upstream-scrollable-touch-physics.md#pointer-eligibility-and-inertia-cancel

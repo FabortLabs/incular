@@ -111,6 +111,12 @@ impl ScrollState {
     fn reports_scrolling(&self) -> bool {
         self.activity_active || self.wheel_scrolling_depth != 0
     }
+
+    fn accepts_viewport_drag(&self) -> bool {
+        self.last_physics
+            .unwrap_or_default()
+            .should_accept_user_offset(self.offset, self.min_offset, self.max_offset)
+    }
 }
 
 /// Flutter publishes the wheel's scrolling flag before forcePixels, but
@@ -268,6 +274,11 @@ impl ScrollController {
             let notify = !state.reports_scrolling();
             state.activity_active = true;
             state.activity_has_drag_contact = details.is_some();
+            state.activity_drag_blocks_children = matches!(
+                details,
+                Some(ScrollDragDetails::Start { kind, .. })
+                    if kind != Some(incular_core::PointerDeviceKind::Trackpad)
+            ) && (state.min_offset..=state.max_offset).contains(&state.offset);
             let generation = next_activity_generation(&mut state);
             (started, notify, generation)
         };
@@ -297,6 +308,25 @@ impl ScrollController {
         state.activity_active.then(|| ActivityId {
             generation: state.activity_generation,
         })
+    }
+
+    /// Whether the mounted position's current physics allow a user drag.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn accepts_viewport_drag(&self) -> bool {
+        self.state.borrow().accepts_viewport_drag()
+    }
+
+    /// A recognized physical drag suppresses child hits until canceled,
+    /// released, or transferred outside the scroll extents.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn drag_suppresses_child_hits(&self) -> bool {
+        let state = self.state.borrow();
+        state.activity_active
+            && state.activity_has_drag_contact
+            && state.activity_drag_blocks_children
+            && state.accepts_viewport_drag()
     }
 
     /// Ends a user-driven scroll activity and emits one `End` event.

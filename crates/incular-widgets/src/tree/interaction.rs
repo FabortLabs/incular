@@ -809,13 +809,18 @@ impl WidgetTree {
             candidate.element,
             &bracket.controller,
             bracket.attachment,
-        ) && bracket.parallel_grid.as_ref().is_none_or(|parallel| {
-            self.grid_drag_mode(candidate.element) == Some(parallel.mode)
-                && bracket.outer.iter().any(|link| {
-                    link.attachment == parallel.attachment
-                        && self.viewport_scroll_attachment_is_live(link.element, &link.controller, link.attachment)
-                })
-        })
+        ) && bracket.controller.accepts_viewport_drag()
+            && bracket.parallel_grid.as_ref().is_none_or(|parallel| {
+                self.grid_drag_mode(candidate.element) == Some(parallel.mode)
+                    && bracket.outer.iter().any(|link| {
+                        link.attachment == parallel.attachment
+                            && self.viewport_scroll_attachment_is_live(
+                                link.element,
+                                &link.controller,
+                                link.attachment,
+                            )
+                    })
+            })
     }
 
     /// Opens the scroll bracket for an accepted motion action on this

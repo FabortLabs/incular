@@ -39,3 +39,24 @@ enough while held, and after release two minute-spaced frames settle
 rather than Flutter's three. Incular does not request the extra
 stationary frame, so this original is a paired scheduling mismatch,
 not a failure of the physical hold or rebound.
+
+## Pointer eligibility and inertia cancel
+
+All five pinned originals passed. A hold leaves the child hittable,
+whereas recognition of a touch drag suppresses new child hits until
+the drag is disabled or ends. Turning drag off in the mounted view
+restores hits immediately and prevents later movement of the stale
+contact from scrolling. A ballistic blocks the child's hit region
+until its real motion ends (:754, :775, and :799).
+
+Previously only ballistics turned off child hit testing. A recognized
+physical drag now does so as well when in bounds. A real bounce and
+return on one held contact confirms that leaving the extents restores
+child hits for the rest of that drag; it does not rearm the gate on
+re-entry. The scrollable itself stays available to handle its own
+gestures.
+
+Position listeners see both the held drag and the wheel report the
+non-idle direction for forward and reverse scrolls (:577). An actual
+1000 px/s fling canceled after 200 ms stays at 344.0642 px within
+0.0001, including after another 4.8 s (:1462).

@@ -1112,6 +1112,9 @@ impl ScrollController {
         let persistence = {
             let mut state = self.state.borrow_mut();
             state.offset = result.position;
+            if !(state.min_offset..=state.max_offset).contains(&state.offset) {
+                state.activity_drag_blocks_children = false;
+            }
             state.pending_restored_offset = None;
             state.revision += 1;
             matches!(physics.boundary, BoundaryPhysics::Clamping)
@@ -1453,6 +1456,8 @@ impl ScrollController {
         };
         if (min..=max).contains(&state.offset) {
             state.springing_back = false;
+        } else {
+            state.activity_drag_blocks_children = false;
         }
         if matches!(update.physics.snap, SnapPhysics::PageViewport) {
             if previous_physics

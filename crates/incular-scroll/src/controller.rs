@@ -234,6 +234,8 @@ pub(crate) struct ScrollState {
     pub(crate) notification_context: Option<(incular_config::Axis, bool)>,
     pub(crate) activity_active: bool,
     pub(crate) activity_has_drag_contact: bool,
+    /// Irreversibly cleared for this drag once pixels leave the range.
+    pub(crate) activity_drag_blocks_children: bool,
     pub(crate) interrupted_drag_generation: Option<u64>,
     pub(crate) wheel_scrolling_depth: usize,
     pub(crate) activity_changes: Option<incular_core::ChangeNotifier>,
