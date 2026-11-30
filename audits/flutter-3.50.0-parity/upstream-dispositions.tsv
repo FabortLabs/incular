@@ -6376,3 +6376,8 @@ packages/flutter/test/widgets/list_view_builder_test.dart	237	ListView.builder 1
 packages/flutter/test/widgets/list_view_builder_test.dart	333	ListView.separated	paired-match	upstream-list-builder-cache.md
 packages/flutter/test/widgets/list_view_builder_test.dart	372	ListView.separated uses correct semanticChildCount	paired-match	upstream-list-builder-cache.md
 packages/flutter/test/widgets/list_view_builder_test.dart	411	ListView.builder and SingleChildScrollView can work well together	paired-match	upstream-list-builder-cache.md
+packages/flutter/test/widgets/scroll_view_test.dart	1063	PrimaryScrollController.automaticallyInheritOnPlatforms defaults to all mobile platforms	paired-match	upstream-primary-scroll-controller.md
+packages/flutter/test/widgets/scroll_view_test.dart	1113	Vertical ListViews use PrimaryScrollController by default on mobile	paired-match	upstream-primary-scroll-controller.md
+packages/flutter/test/widgets/scroll_view_test.dart	1124	Vertical ListViews don't use PrimaryScrollController by default on desktop	paired-match	upstream-primary-scroll-controller.md
+packages/flutter/test/widgets/scroll_view_test.dart	1278	ListView sets PrimaryScrollController when primary	paired-match	upstream-primary-scroll-controller.md
+packages/flutter/test/widgets/scroll_view_test.dart	1310	Nested scrollables have a null PrimaryScrollController	paired-match	upstream-primary-scroll-controller.md

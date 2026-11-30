@@ -138,7 +138,7 @@ pub use geometry::{
     SliverViewportConfig,
 };
 pub(crate) use geometry::{
-    SliverAxisResolution, SliverKeyboardDismissal, SliverRevealGeometry, SliverViewportDelegate, SliverViewportLayout,
+    PrimaryScrollSelection, SliverAxisResolution, SliverKeyboardDismissal, SliverRevealGeometry, SliverViewportDelegate, SliverViewportLayout,
     sliver_paint_slots,
 };
 
@@ -186,21 +186,38 @@ fn keep_scroll_offset(
     controller: &ScrollController,
     key: Option<crate::PageStorageKey>,
 ) -> Widget {
-    let Some(key) = key.filter(|_| controller.keep_scroll_offset()) else {
+    let (selection, axis) = match view.kind() {
+        WidgetKind::SliverViewport { config } => (config.primary_selection, config.axis),
+        _ => (PrimaryScrollSelection::Local, Axis::Vertical),
+    };
+    let Some(key) = key.filter(|_| {
+        selection != PrimaryScrollSelection::Local || controller.keep_scroll_offset()
+    }) else {
         return view;
     };
     let controller = controller.clone();
     let subscription: Rc<
-        RefCell<Option<(crate::PageStorageBucket, ScrollNotificationSubscription)>>,
+        RefCell<Option<(crate::PageStorageBucket, ScrollController, ScrollNotificationSubscription)>>,
     > = Rc::new(RefCell::new(None));
     Widget::stateful_builder(Rc::new(Cell::new(0)), move |context| {
-        let bucket = crate::PageStorage::maybe_of(context);
+        let selected = (selection != PrimaryScrollSelection::Local)
+            .then(|| context.depend_on::<crate::environment::PrimaryScrollScope>())
+            .flatten()
+            .and_then(|scope| {
+                selection.resolve(scope, crate::ScrollConfiguration::of(context).get_platform(), axis)
+            })
+            .unwrap_or_else(|| controller.clone());
+        let desired = selected
+            .keep_scroll_offset()
+            .then(|| crate::PageStorage::maybe_of(context))
+            .flatten()
+            .map(|bucket| (bucket, selected));
         let current = subscription
             .borrow()
             .as_ref()
-            .map(|(bucket, _)| bucket.clone());
-        if bucket != current {
-            *subscription.borrow_mut() = bucket.map(|bucket| {
+            .map(|(bucket, controller, _)| (bucket.clone(), controller.clone()));
+        if desired != current {
+            *subscription.borrow_mut() = desired.map(|(bucket, controller)| {
                 if controller.attachment_id().is_none()
                     && let Some(offset) = bucket.read_state(&key).and_then(|value| value.as_f64())
                 {
@@ -226,7 +243,7 @@ fn keep_scroll_offset(
                         false
                     })
                 };
-                (bucket, listener)
+                (bucket, controller, listener)
             });
         }
         Widget::environment_scope(ExplicitScrollStorage, view.clone())

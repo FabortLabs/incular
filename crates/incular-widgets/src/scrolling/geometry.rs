@@ -510,6 +510,8 @@ pub(crate) enum SliverAxisResolution {
 #[derive(Clone)]
 pub struct SliverViewportConfig {
     pub(crate) controller: ScrollController,
+    pub(crate) primary_selection: PrimaryScrollSelection,
+    pub(crate) uses_primary_scope: bool,
     /// Preserve the current position when rebuilding a scroll view that
     /// has no caller-supplied controller or PageStorage key.
     pub(crate) preserve_implicit_scroll_position: bool,
@@ -541,6 +543,39 @@ pub struct SliverViewportConfig {
     pub(crate) keyboard_dismissal: SliverKeyboardDismissal,
     /// The ambient scroll behavior, resolved at lowering.
     pub(crate) behavior: crate::scroll_behavior::ResolvedScrollBehavior,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PrimaryScrollSelection {
+    #[default]
+    Local,
+    Automatic,
+    Forced,
+}
+
+impl PrimaryScrollSelection {
+    pub(crate) fn for_view(has_controller: bool, primary: Option<bool>) -> Self {
+        if has_controller || primary == Some(false) {
+            Self::Local
+        } else if primary == Some(true) {
+            Self::Forced
+        } else {
+            Self::Automatic
+        }
+    }
+
+    pub(crate) fn resolve(
+        self,
+        scope: crate::environment::PrimaryScrollScope,
+        platform: incular_config::TargetPlatform,
+        axis: Axis,
+    ) -> Option<ScrollController> {
+        match self {
+            Self::Forced => scope.controller,
+            Self::Automatic if scope.accepts(platform, axis) => scope.controller,
+            _ => None,
+        }
+    }
 }
 
 /// A raw Viewport paints slivers but does not install the ScrollView's
@@ -622,6 +657,8 @@ impl std::fmt::Debug for SliverViewportConfig {
 impl PartialEq for SliverViewportConfig {
     fn eq(&self, other: &Self) -> bool {
         self.controller == other.controller
+            && self.primary_selection == other.primary_selection
+            && self.uses_primary_scope == other.uses_primary_scope
             && self.preserve_implicit_scroll_position == other.preserve_implicit_scroll_position
             && self.axis == other.axis
             && self.reverse == other.reverse

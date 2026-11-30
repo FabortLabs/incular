@@ -860,12 +860,14 @@ impl ListView {
 
 impl From<ListView> for Widget {
     fn from(mut value: ListView) -> Self {
+        let primary = PrimaryScrollSelection::for_view(value.controller.is_some(), value.primary);
         let controller = scroll_view_controller(&mut value.controller, value.primary, value.scroll_direction);
         let key = value.page_storage_key.take();
         let increment_calculator = value.increment_calculator.take();
         let inherit = value.physics.is_none().then_some(InheritedPhysics::Scroll);
         let viewport = list_view_widget(value)
-            .with_scroll_increment_calculator(increment_calculator);
+            .with_scroll_increment_calculator(increment_calculator)
+            .with_sliver_primary_selection(primary);
         keep_scroll_offset(inherit_physics(viewport, inherit), &controller, key)
     }
 }

@@ -1781,6 +1781,8 @@ impl Widget {
             kind: WidgetKind::SliverViewport {
                 config: Rc::new(SliverViewportConfig {
                     controller,
+                    primary_selection: Default::default(),
+                    uses_primary_scope: false,
                     preserve_implicit_scroll_position: false,
                     axis,
                     reverse,
@@ -1838,6 +1840,16 @@ impl Widget {
     pub(crate) fn with_sliver_semantic_child_count(mut self, count: Option<usize>) -> Self {
         if let WidgetKind::SliverViewport { config } = self.kind_mut() {
             Rc::make_mut(config).semantic_child_count = count;
+        }
+        self
+    }
+
+    pub(crate) fn with_sliver_primary_selection(
+        mut self,
+        selection: crate::scrolling::PrimaryScrollSelection,
+    ) -> Self {
+        if let WidgetKind::SliverViewport { config } = self.kind_mut() {
+            Rc::make_mut(config).primary_selection = selection;
         }
         self
     }

@@ -83,6 +83,15 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
         WidgetKind::NotificationListener { .. } => RenderKind::Gesture,
         WidgetKind::SliverViewport { config } => {
             let behavior = ambient_scroll_behavior(context);
+            use crate::scrolling::PrimaryScrollSelection;
+            let inherited = match config.primary_selection {
+                PrimaryScrollSelection::Local => None,
+                selection => context
+                    .depend::<crate::environment::PrimaryScrollScope>()
+                    .and_then(|scope| selection.resolve(scope, behavior.get_platform(), config.axis)),
+            };
+            let uses_primary_scope = inherited.is_some();
+            let controller = inherited.unwrap_or_else(|| config.controller.clone());
             let physics = config.inherit_physics.map_or(config.physics, |page| {
                 let physics = inherited_physics(&behavior, page);
                 config
@@ -106,6 +115,8 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
                 .depend::<crate::tree::context::RuntimeSafeInsets>()
                 .map_or(EdgeInsets::ZERO, |padding| padding.0);
             let config = if physics == config.physics
+                && controller == config.controller
+                && uses_primary_scope == config.uses_primary_scope
                 && resolved == config.behavior
                 && text_direction == config.text_direction
                 && safe_insets == config.safe_insets
@@ -113,6 +124,8 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
                 config.clone()
             } else {
                 let mut config = (**config).clone();
+                config.controller = controller;
+                config.uses_primary_scope = uses_primary_scope;
                 config.physics = physics;
                 config.behavior = resolved;
                 config.text_direction = text_direction;

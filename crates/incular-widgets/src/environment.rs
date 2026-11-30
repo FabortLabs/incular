@@ -1,8 +1,8 @@
 //! Ambient configuration and inherited environment widgets.
 
 use incular_config::{
-    Locale, LocaleResolver, LocalizationCatalog, LocalizedMessage, RuntimeEnvironment,
-    TextDirection,
+    Axis, Locale, LocaleResolver, LocalizationCatalog, LocalizedMessage, RuntimeEnvironment,
+    TargetPlatform, TextDirection,
 };
 use incular_core::Color;
 use incular_scroll::{ScrollController, ScrollPhysics};
@@ -923,8 +923,10 @@ impl From<ScrollConfiguration> for Widget {
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
 pub struct PrimaryScrollController {
     controller: ScrollController,
-    #[builder(default = true, setter(skip))]
-    automatically_inherit_for_platforms: bool,
+    #[builder(default = default_primary_scroll_platforms(), setter(skip))]
+    automatically_inherit_for_platforms: Rc<[TargetPlatform]>,
+    #[builder(default = Some(Axis::Vertical))]
+    scroll_direction: Option<Axis>,
     #[builder(setter(into))]
     child: Widget,
 }
@@ -934,7 +936,8 @@ impl PrimaryScrollController {
     pub fn new(controller: ScrollController, child: impl Into<Widget>) -> Self {
         Self {
             controller,
-            automatically_inherit_for_platforms: true,
+            automatically_inherit_for_platforms: default_primary_scroll_platforms(),
+            scroll_direction: Some(Axis::Vertical),
             child: child.into(),
         }
     }
@@ -943,11 +946,81 @@ impl PrimaryScrollController {
     pub fn controller(&self) -> &ScrollController {
         &self.controller
     }
+
+    /// The platforms on which eligible scroll views inherit automatically.
+    #[must_use]
+    pub fn inheriting_platforms(&self) -> &[TargetPlatform] {
+        &self.automatically_inherit_for_platforms
+    }
+
+    #[must_use]
+    pub fn automatically_inherit_for_platforms(
+        mut self,
+        platforms: impl IntoIterator<Item = TargetPlatform>,
+    ) -> Self {
+        self.automatically_inherit_for_platforms = platforms.into_iter().collect();
+        self
+    }
+
+    /// Configures the automatically inherited axis; None requires explicit primary.
+    #[must_use]
+    pub fn scroll_direction(mut self, axis: Option<Axis>) -> Self {
+        self.scroll_direction = axis;
+        self
+    }
+
+    /// Masks the nearest controller without masking unrelated inherited values.
+    #[must_use]
+    pub fn none(child: impl Into<Widget>) -> Widget {
+        Widget::environment_scope(PrimaryScrollScope::default(), child.into())
+    }
+
+    #[must_use]
+    pub fn maybe_of(context: &BuildContext<'_>) -> Option<ScrollController> {
+        context.depend_on::<PrimaryScrollScope>()?.controller
+    }
+
+    #[must_use]
+    pub fn of(context: &BuildContext<'_>) -> ScrollController {
+        Self::maybe_of(context)
+            .expect("PrimaryScrollController::of requires an enclosing controller")
+    }
+
+    /// Whether a view with no explicit controller or primary flag inherits.
+    #[must_use]
+    pub fn should_inherit(context: &BuildContext<'_>, axis: Axis) -> bool {
+        let platform = ScrollConfiguration::of(context).get_platform();
+        context.find::<PrimaryScrollScope>().is_some_and(|scope| scope.accepts(platform, axis))
+    }
 }
 
 impl From<PrimaryScrollController> for Widget {
     fn from(value: PrimaryScrollController) -> Self {
-        Widget::environment_scope(value.controller, value.child)
+        let scope = PrimaryScrollScope {
+            controller: Some(value.controller.clone()),
+            platforms: value.automatically_inherit_for_platforms,
+            axis: value.scroll_direction,
+        };
+        // Keep the original raw environment value for existing direct readers.
+        let child = Widget::environment_scope(value.controller, value.child);
+        Widget::environment_scope(scope, child)
+    }
+}
+
+fn default_primary_scroll_platforms() -> Rc<[TargetPlatform]> {
+    Rc::from([TargetPlatform::Android, TargetPlatform::Ios, TargetPlatform::Fuchsia])
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct PrimaryScrollScope {
+    pub(crate) controller: Option<ScrollController>,
+    platforms: Rc<[TargetPlatform]>,
+    axis: Option<Axis>,
+}
+
+impl PrimaryScrollScope {
+    pub(crate) fn accepts(&self, platform: TargetPlatform, axis: Axis) -> bool {
+        self.controller.is_some() && self.axis == Some(axis) && self.platforms.contains(&platform)
     }
 }
 

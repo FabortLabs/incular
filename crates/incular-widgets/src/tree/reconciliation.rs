@@ -11,6 +11,10 @@ use crate::overscroll_indicator::ScrollOverscrollIndicator;
 use crate::scroll_behavior::OverscrollStyle;
 use crate::scrolling::SliverKeepAliveSource;
 
+fn uses_primary_scope(kind: &RenderKind) -> bool {
+    matches!(kind, RenderKind::SliverViewport { config } if config.uses_primary_scope)
+}
+
 // A raw ListWheelViewport only lays out rows; the scroll-view wrapper
 // delivers the scroll position's notifications.
 fn wheel_notification_controller(kind: &RenderKind) -> Option<&ScrollController> {
@@ -530,6 +534,20 @@ impl WidgetTree {
                     visible: stack_visible,
                 })
             });
+        if !boundary
+            && parent.and_then(|id| self.elements.get(id.0)).is_some_and(|element| {
+                self.renders.get(element.render.0).is_some_and(|render| {
+                    uses_primary_scope(render.object.kind())
+                })
+            })
+        {
+            // The selected view can use the inherited position, but its
+            // descendants must not attach to that same controller.
+            let kind = TypeId::of::<crate::environment::PrimaryScrollScope>();
+            let masked = Rc::new(crate::environment::PrimaryScrollScope::default());
+            build = build.provide_erased(kind, masked.clone());
+            render = render.provide_erased(kind, masked);
+        }
         if let Some(scope) = scope {
             build = build.provide_erased(scope.value_type(), scope.value.clone());
             render = render.provide_erased(scope.value_type(), scope.value.clone());
@@ -1083,6 +1101,8 @@ impl WidgetTree {
                     };
                     let (new_kind, insets) =
                         context.build(|context| render_configuration(&widget, context));
+                    let primary_scope_changed = uses_primary_scope(&new_kind)
+                        != uses_primary_scope(self.render_live(render, "inherited render").object.kind());
                     self.check_scroll_notification_source_change(render, &new_kind);
                     self.update_semantic_bounds_insets(render, insets);
                     let invalidation = self
@@ -1104,6 +1124,12 @@ impl WidgetTree {
                         self.mark_render_dirty(render, DirtyFlags::PAINT, false);
                     }
                     self.apply_inherited_composite_update(render, invalidation);
+                    if primary_scope_changed {
+                        let children = self.element_live(id, "inherited scroll scope").children.clone();
+                        for child in children {
+                            self.rebind_inherited_subtree(child, false);
+                        }
+                    }
                 }
             }
         }
@@ -1572,6 +1598,7 @@ impl WidgetTree {
             self.queue_proxy_repaint(render);
         }
         if environment_topology_changed
+            || uses_primary_scope(&old_kind) != uses_primary_scope(&new_kind)
             || (environment_value_changed && widget.has_implicit_keep_alive_scope())
         {
             self.rebind_inherited_subtree(id, false);
