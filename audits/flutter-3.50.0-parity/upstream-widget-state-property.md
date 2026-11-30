@@ -54,7 +54,18 @@ Flutter's interpolated exact 0.5 alpha gives [128, 128, 255, 255]
 against white, whereas Incular gives [127, 127, 255, 255].
 Both give [127, 127, 255, 255] for an explicitly packed 0x800000ff
 input. The identical packing of the Flutter midpoint and the explicit
-byte color therefore does not imply identical blending. Retaining
-fractional alpha through paint lowering is still open. The geometry
+byte color therefore does not imply identical blending. The geometry
 test passes, and the separate opt-in exact midpoint test reproduces
 the failure. These authored readbacks add no original registration.
+
+The focused `flutter350_half_alpha_blending` test isolates a second
+cause below any widget or paint geometry. On Mesa 25.0.7 software
+Vulkan, a straight 0.5 alpha submitted directly from the shader,
+an explicit packed 128/255 alpha, and premultiplied exact 0.5 all
+give [127, 127, 255, 255] when fixed-function blending targets
+RGBA8. A shader composing first and writing the result once gives
+[128, 128, 255, 255]. In RGBA16Float both exact-alpha blend modes
+retain exactly 0.5 in the red and green output channels; the
+packed control stays below 0.5. Keeping unrounded source color is
+necessary but does not by itself fix the application pixels. The
+production framebuffer and renderer are unchanged.
