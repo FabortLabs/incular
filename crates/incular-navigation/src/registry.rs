@@ -7,13 +7,19 @@ use super::route_data::normalize_location;
 use super::{
     NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigationRestoreReport, Navigator, NavigatorSnapshot, Page,
     PageKey, PendingRoute, RestorableNavigationError, RestorableRoute, RestorableRouteBuildError,
-    RestorableRouteId, RestorableRouteRegistrationError, Route, RouteId,
+    RestorableRouteId, RestorableRouteRegistrationError, Route, RouteId, RouteSettings,
 };
 
 /// Maps external locations to declarative [`Page`] builders without coupling
 /// navigation to URL, file-association, or platform APIs.
 type PageBuilder = Rc<dyn Fn() -> Page>;
 type RouteBuilders = Rc<RefCell<HashMap<String, PageBuilder>>>;
+type NamedRouteGenerator = Rc<dyn Fn(&RouteSettings) -> Option<Route>>;
+
+struct NamedPresentation {
+    route: Route,
+    key: Option<PageKey>,
+}
 type RestorableRouteBuilder =
     Rc<dyn Fn(&Value) -> Result<RestorablePresentation, RestorableRouteBuildError>>;
 
@@ -32,6 +38,7 @@ struct RestorableRouteDefinition {
 #[derive(Clone, Default)]
 pub struct RouteRegistry {
     builders: RouteBuilders,
+    named_route_generator: Rc<RefCell<Option<NamedRouteGenerator>>>,
     restorable_builders: RestorableRouteBuilders,
 }
 impl RouteRegistry {
@@ -57,8 +64,39 @@ impl RouteRegistry {
             .cloned()?;
         Some(builder())
     }
+    /// Sets the fallback factory for named routes that have no registered
+    /// page. It receives the exact requested settings and owns the returned
+    /// route, including its settings, transition and presentation.
+    pub fn set_on_generate_route(
+        &self,
+        generator: impl Fn(&RouteSettings) -> Option<Route> + 'static,
+    ) {
+        *self.named_route_generator.borrow_mut() = Some(Rc::new(move |settings| {
+            incular_core::hot_reload::call_with(&mut &generator, settings)
+        }));
+    }
+
+    fn resolve_navigation(
+        &self,
+        requested: &RouteSettings,
+        explicit_settings: bool,
+    ) -> Option<NamedPresentation> {
+        let name = requested.name_option()?;
+        if let Some(page) = self.resolve(name) {
+            let key = page.key.clone();
+            let mut route: Route = page.into();
+            if explicit_settings {
+                route = route.settings(requested.clone());
+            }
+            return Some(NamedPresentation { route, key });
+        }
+        let generator = self.named_route_generator.borrow().clone()?;
+        generator(requested).map(|route| NamedPresentation { route, key: None })
+    }
+
     pub fn navigate(&self, navigator: &Navigator, location: &str) -> Option<RouteId> {
-        self.resolve(location).map(|page| navigator.push_page(page))
+        let p = self.resolve_navigation(&RouteSettings::new(location), false)?;
+        Some(navigator.push_entry(p.route, None, p.key))
     }
 
     /// Resolves and pushes a named route with a typed result.
@@ -67,37 +105,87 @@ impl RouteRegistry {
         navigator: &Navigator,
         location: &str,
     ) -> Option<PendingRoute<T>> {
-        self.resolve(location)
-            .map(|page| navigator.push_page_with_result(page))
+        let p = self.resolve_navigation(&RouteSettings::new(location), false)?;
+        Some(navigator.push_with_completion(p.route, p.key, None))
+    }
+
+    /// Pushes a named route with explicit settings, including arguments.
+    pub fn navigate_with_settings<T: 'static>(
+        &self,
+        navigator: &Navigator,
+        settings: RouteSettings,
+    ) -> Option<PendingRoute<T>> {
+        let p = self.resolve_navigation(&settings, true)?;
+        Some(navigator.push_with_completion(p.route, p.key, None))
     }
 
     /// Resolves a named top replacement and returns its typed result.
     pub fn navigate_replacement_with_result<T: 'static>(
-        &self, navigator: &Navigator, location: &str,
+        &self,
+        navigator: &Navigator,
+        location: &str,
     ) -> Option<PendingRoute<T>> {
-        navigator.push_replacement_page_with_result(self.resolve(location)?)
+        let p = self.resolve_navigation(&RouteSettings::new(location), false)?;
+        navigator.replace_keyed_with_pending(p.route, p.key, &mut None)
+    }
+
+    /// Pushes a named replacement with explicit settings.
+    pub fn navigate_replacement_with_settings<T: 'static>(
+        &self,
+        navigator: &Navigator,
+        settings: RouteSettings,
+    ) -> Option<PendingRoute<T>> {
+        let p = self.resolve_navigation(&settings, true)?;
+        navigator.replace_keyed_with_pending(p.route, p.key, &mut None)
     }
 
     /// Resolves a named replacement with separate typed results for
     /// the outgoing and incoming routes.
     pub fn navigate_replacement_with_results<T: 'static, U: 'static>(
-        &self, navigator: &Navigator, location: &str, outgoing: U,
+        &self,
+        navigator: &Navigator,
+        location: &str,
+        outgoing: U,
     ) -> Result<PendingRoute<T>, U> {
-        let Some(page) = self.resolve(location) else {
+        let Some(p) = self.resolve_navigation(&RouteSettings::new(location), false) else {
             return Err(outgoing);
         };
-        navigator.push_replacement_page_with_results(page, outgoing)
+        navigator.replace_keyed_with_results(p.route, p.key, outgoing)
+    }
+
+    /// Pushes a named replacement with explicit settings and an independent
+    /// typed result for the displaced route.
+    pub fn navigate_replacement_with_settings_and_results<T: 'static, U: 'static>(
+        &self,
+        navigator: &Navigator,
+        settings: RouteSettings,
+        outgoing: U,
+    ) -> Result<PendingRoute<T>, U> {
+        let Some(p) = self.resolve_navigation(&settings, true) else {
+            return Err(outgoing);
+        };
+        navigator.replace_keyed_with_results(p.route, p.key, outgoing)
     }
 
     /// Resolves a named push, pops the active route, then pushes the
-    /// resolved page. An unresolved name leaves all existing routes intact.
+    /// resolved route. An unresolved name leaves all existing routes intact.
     pub fn pop_and_navigate_with_result<T: 'static>(
         &self,
         navigator: &Navigator,
         location: &str,
     ) -> Option<PendingRoute<T>> {
-        let page = self.resolve(location)?;
-        navigator.pop_and_push_page_with_result(page)
+        let p = self.resolve_navigation(&RouteSettings::new(location), false)?;
+        navigator.pop_and_push_keyed_with_result(p.route, p.key)
+    }
+
+    /// Pops and pushes a named route with explicit settings.
+    pub fn pop_and_navigate_with_settings<T: 'static>(
+        &self,
+        navigator: &Navigator,
+        settings: RouteSettings,
+    ) -> Option<PendingRoute<T>> {
+        let p = self.resolve_navigation(&settings, true)?;
+        navigator.pop_and_push_keyed_with_result(p.route, p.key)
     }
 
     /// Pushes a named route and retires the previous routes until the
@@ -109,10 +197,8 @@ impl RouteRegistry {
         location: &str,
         predicate: impl Fn(&Route) -> bool,
     ) -> Option<RouteId> {
-        self.resolve(location).map(|page| {
-            let key = page.key.clone();
-            navigator.push_and_remove_until_with_recipe(page.into(), None, key, predicate)
-        })
+        let p = self.resolve_navigation(&RouteSettings::new(location), false)?;
+        Some(navigator.push_and_remove_until_with_recipe(p.route, None, p.key, predicate))
     }
 
     /// Resolves a named push before changing the history and returns the
@@ -123,10 +209,20 @@ impl RouteRegistry {
         location: &str,
         predicate: impl Fn(&Route) -> bool,
     ) -> Option<PendingRoute<T>> {
-        self.resolve(location).map(|page| {
-            let key = page.key.clone();
-            navigator.push_keyed_and_remove_until_with_result(page.into(), key, predicate)
-        })
+        let p = self.resolve_navigation(&RouteSettings::new(location), false)?;
+        Some(navigator.push_keyed_and_remove_until_with_result(p.route, p.key, predicate))
+    }
+
+    /// Pushes a named route with explicit settings before retiring the
+    /// histories above the matching predecessor.
+    pub fn navigate_and_remove_until_with_settings<T: 'static>(
+        &self,
+        navigator: &Navigator,
+        settings: RouteSettings,
+        predicate: impl Fn(&Route) -> bool,
+    ) -> Option<PendingRoute<T>> {
+        let p = self.resolve_navigation(&settings, true)?;
+        Some(navigator.push_keyed_and_remove_until_with_result(p.route, p.key, predicate))
     }
 
     /// Registers a route builder that may be written into a

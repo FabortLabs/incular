@@ -187,3 +187,16 @@ A real tap on B produces the expected B result and reveals the
 surviving root. A wrong outgoing result type is rejected before
 the history changes. Twenty-eight focused native checks and the
 two exact replacement reruns passed.
+
+## Named route settings and arguments
+
+Pinned :2601 and :2670 passed. A settings-aware factory receives one
+request per navigation, starting with a null argument on the root.
+Mounted widget lookup and direct Navigator handle tests both push A,
+pop and push B, push C while keeping only the root, and replace C
+with D. Each verifies the sole onscreen route, the surviving root's
+identity, and the argument read from its mounted modal context.
+An additional native control checks opaque argument identity in both
+the generator and widget context and shows that an unresolved route
+does not pop, replace, remove, or complete existing routes. All
+three focused settings tests and six named result regressions passed.

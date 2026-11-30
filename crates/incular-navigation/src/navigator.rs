@@ -1115,7 +1115,7 @@ impl Navigator {
         self.push_with_completion(route, None, Some(Box::new(default)))
     }
 
-    fn push_with_completion<T: 'static>(
+    pub(crate) fn push_with_completion<T: 'static>(
         &self,
         route: Route,
         key: Option<PageKey>,
@@ -1144,17 +1144,25 @@ impl Navigator {
 
     /// Pops the active route, then pushes a prepared page and returns
     /// its own result. A rejected pop never pushes the prepared page.
-    pub fn pop_and_push_page_with_result<T: 'static>(
+    pub fn pop_and_push_page_with_result<T: 'static>(&self, page: Page) -> Option<PendingRoute<T>> {
+        let key = page.key.clone();
+        self.pop_and_push_keyed_with_result(page.into(), key)
+    }
+
+    pub(crate) fn pop_and_push_keyed_with_result<T: 'static>(
         &self,
-        page: Page,
+        route: Route,
+        key: Option<PageKey>,
     ) -> Option<PendingRoute<T>> {
         match self.pop_reporting_mounted_scope(false, &mut None) {
-            PopResult::Popped(_) | PopResult::HandledLocally => Some(self.push_page_with_result(page)),
+            PopResult::Popped(_) | PopResult::HandledLocally => {
+                Some(self.push_with_completion(route, key, None))
+            }
             PopResult::Blocked | PopResult::Empty => None,
         }
     }
 
-    fn push_entry(
+    pub(crate) fn push_entry(
         &self,
         route: Route,
         restorable: Option<RestorableRoute>,
@@ -1905,11 +1913,9 @@ impl Navigator {
 
     /// Pushes the prepared page as the top replacement and returns its
     /// result. The displaced route completes without a supplied value.
-    pub fn push_replacement_page_with_result<T: 'static>(
-        &self,
-        page: Page,
-    ) -> Option<PendingRoute<T>> {
-        self.replace_page_with_pending(page, &mut None)
+    pub fn push_replacement_page_with_result<T: 'static>(&self, page: Page) -> Option<PendingRoute<T>> {
+        let key = page.key.clone();
+        self.replace_keyed_with_pending(page.into(), key, &mut None)
     }
 
     /// Gives the displaced route its typed result while preparing an
@@ -1920,20 +1926,30 @@ impl Navigator {
         page: Page,
         outgoing: U,
     ) -> Result<PendingRoute<T>, U> {
+        let key = page.key.clone();
+        self.replace_keyed_with_results(page.into(), key, outgoing)
+    }
+
+    pub(crate) fn replace_keyed_with_results<T: 'static, U: 'static>(
+        &self,
+        route: Route,
+        key: Option<PageKey>,
+        outgoing: U,
+    ) -> Result<PendingRoute<T>, U> {
         let mut outgoing: Option<Box<dyn Any>> = Some(Box::new(outgoing));
-        self.replace_page_with_pending(page, &mut outgoing)
+        self.replace_keyed_with_pending(route, key, &mut outgoing)
             .ok_or_else(|| uncommitted_result(&mut outgoing))
     }
 
-    fn replace_page_with_pending<T: 'static>(
+    pub(crate) fn replace_keyed_with_pending<T: 'static>(
         &self,
-        page: Page,
+        route: Route,
+        key: Option<PageKey>,
         outgoing: &mut Option<Box<dyn Any>>,
     ) -> Option<PendingRoute<T>> {
-        let key = page.key.clone();
         let (lifetime, result) = RouteLifetime::with_pending_result(None);
         let (_, id) = self.replace_at_with_results(
-            page.into(),
+            route,
             |state| state.routes.len().checked_sub(1),
             false,
             (key, None),
