@@ -7392,8 +7392,14 @@ impl Runtime {
             // still creating it. Retain that acknowledgement for a remount.
             PlatformViewHostEvent::Created(_) => {
                 if !record.controller.is_created() {
+                    let mounted = record.mounted;
                     record.controller.acknowledge_creation();
-                    self.request_frame();
+                    // The independently owned controller can finish after
+                    // its surface is removed. There is then nothing to
+                    // paint; a later remount will observe the created state.
+                    if mounted {
+                        self.request_frame();
+                    }
                 }
             }
             PlatformViewHostEvent::Focused(_) => {

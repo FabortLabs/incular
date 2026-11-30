@@ -6764,3 +6764,7 @@ packages/flutter/test/rendering/non_normalized_constraints_test.dart	38	Stack pa
 packages/flutter/test/rendering/performance_overlay_test.dart	9	RenderPerformanceOverlay intrinsic height respects optionsMask	partial-match	upstream-render-layout-edge-cases.md
 packages/flutter/test/rendering/table_border_test.dart	114	TableBorder.lerp identical a,b	partial-match	upstream-render-layout-edge-cases.md
 packages/flutter/test/rendering/dynamic_intrinsics_test.dart	112	Intrinsic checks are turned on	reference-ran-incular-open	upstream-render-layout-edge-cases.md
+packages/flutter/test/rendering/platform_view_test.dart	228	created callback is reset when controller is changed	partial-match	upstream-render-platform-controller-lifecycle.md
+packages/flutter/test/rendering/platform_view_test.dart	260	render object changed its visual appearance after texture is created	partial-match	upstream-render-platform-controller-lifecycle.md
+packages/flutter/test/rendering/platform_view_test.dart	304	markNeedsPaint does not get called on a disposed RO	paired-match	upstream-render-platform-controller-lifecycle.md
+packages/flutter/test/rendering/platform_view_test.dart	406	markNeedsPaint does not get called when setting the same viewController	paired-match	upstream-render-platform-controller-lifecycle.md
