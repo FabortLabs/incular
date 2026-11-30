@@ -39,3 +39,17 @@ For :2765 Incular also discards the unfinished prefix stack if its
 leaf is unknown, and mounts only the root. It does not emit Flutter's
 debug-only error report, so the original remains a partial match.
 Fourteen focused native startup, retention and fallback cases passed.
+
+## Replacing a route during its animation
+
+Unchanged Flutter :2394 passed. The mounted Incular reproduction used
+three real animated page routes with a context-reading page builder.
+Before the fix, the first replacement rebuilt the exiting page under
+a different wrapper and dropped its ModalRoute scope, causing the old
+builder to fail. The outlet now uses the same retained wrapper and
+toggles input and focus exclusion for the exit. The old element stays
+mounted during the animation without rebuilding. Each new page builds
+once and reads `can_pop == false` in its own route context. Exact 150 ms
+and 200 ms checkpoints and an additional animation-completion control
+preserve that count and element identity. Thirty-four nearby navigation,
+paint, pointer, accessibility-focus and tap-region tests passed.

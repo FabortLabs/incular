@@ -56,9 +56,9 @@ use incular_navigation::{
 };
 use incular_rendering::DisplayList;
 use incular_widgets::{
-    DoubleAnimation, ExcludeFocusTraversal, FocusScope, FocusScopeNode, GlobalKey, IgnorePointer,
-    LayoutBuilder, ModalBarrier as ModalBarrierWidget, SizedBox, Stack, Visibility, Widget,
-    always_dismissed,
+    DoubleAnimation, ExcludeFocus, ExcludeFocusTraversal, FocusScope, FocusScopeNode, GlobalKey,
+    IgnorePointer, LayoutBuilder, ModalBarrier as ModalBarrierWidget, SizedBox, Stack, Visibility,
+    Widget, always_dismissed,
     internal::{
         ElementId, Key, ModalBarrierDismissScope, TapRegionRouteCurrent, TreeError, WidgetTree,
     },
@@ -1107,6 +1107,7 @@ impl RouteOutlet {
                     visible,
                     attempt.active == Some(route.id),
                     retained_focus_owner == Some(route.id) || staged_focus_owner == Some(route.id),
+                    false,
                 ));
             }
             // Routes leaving above this one: replaced routes stay under
@@ -1168,6 +1169,7 @@ impl RouteOutlet {
         visible: bool,
         is_current: bool,
         retained_focus: bool,
+        exiting: bool,
     ) -> Widget {
         // `ModalRoute.of` for everything the route presents, when enabled.
         let mut content = if self.modal_route_scopes {
@@ -1214,13 +1216,19 @@ impl RouteOutlet {
                 content,
             );
         }
+        // A retiring page is still the same mounted subtree for the rest
+        // of its animation. Toggle policies on the persistent wrappers
+        // rather than replacing the route's scope and rebuilding its body.
+        let content = IgnorePointer::new(content).ignoring(exiting);
         let mut wrapped: Widget = Visibility::new(content)
             .visible(visible)
             .maintain_state(true)
             .defer_layout_while_hidden()
             .maintain_focusability(retained_focus)
             .into();
-        if !visible {
+        if exiting {
+            wrapped = ExcludeFocus::new(ExcludeFocusTraversal::new(wrapped)).into();
+        } else if !visible {
             wrapped = ExcludeFocusTraversal::new(wrapped).into();
         } else if overlay_has_barrier(&route.presentation) {
             // A barrier entry veils every earlier route: semantic blocking
@@ -1256,14 +1264,7 @@ impl RouteOutlet {
     /// A popped or replaced route still animating: its content under its
     /// old tag, so it keeps its state, without input or focus.
     fn exiting_widget(&self, route: &Route) -> Widget {
-        let content = self.route_body(route);
-        let content = if self.modal_route_scopes {
-            Widget::environment_scope(TapRegionRouteCurrent(false), content)
-        } else {
-            content
-        };
-        let content: Widget = IgnorePointer::new(content).into();
-        Widget::from(ExcludeFocusTraversal::new(content)).with_key(self.tag_for(route.id))
+        self.content_widget(route, true, false, false, true)
     }
 
     /// Flutter's route animation lifecycle, once per frame before

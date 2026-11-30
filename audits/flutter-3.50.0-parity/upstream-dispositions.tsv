@@ -6153,3 +6153,4 @@ packages/flutter/test/widgets/navigator_test.dart	3037	initial routes below opaq
 packages/flutter/test/widgets/navigator_test.dart	2734	Initial route can have gaps	paired-match	upstream-navigator-named-retention.md#initial-generation
 packages/flutter/test/widgets/navigator_test.dart	2765	The full initial route has to be matched	partial-match	upstream-navigator-named-retention.md#initial-generation
 packages/flutter/test/widgets/navigator_test.dart	3079	Can provide custom onGenerateInitialRoutes	paired-match	upstream-navigator-named-retention.md#initial-generation
+packages/flutter/test/widgets/navigator_test.dart	2394	Routes don't rebuild just because their animations ended	paired-match	upstream-navigator-named-retention.md#replacing-a-route-during-its-animation
