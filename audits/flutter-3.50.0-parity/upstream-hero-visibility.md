@@ -104,3 +104,25 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_hero_first_frame --test flutter350_hero_regression \
   -- --test-threads=1
 ```
+
+## Inherited safe-area padding in the default shuttle
+
+The authored neutral reference and native tests place a small marker
+according to the mounted shuttle child's MediaQuery. Before the fix,
+the first native push sample used the overlay's inset and padding
+(5, 3), rather than the destination inset with the source padding
+(44, 12). The default shuttle now samples both endpoints, interpolates
+only safe-area padding, and preserves the destination's other fields.
+At the initial, half, and settled push checkpoints the top padding is
+12, 24, 36; an ordinary pop reverses it to 36, 24, 12. The inset
+stays 44 on the push and 7 on the pop. An explicit shuttle builder
+continues to inherit the overlay's values (5, 3) in both directions.
+These authored controls do not add upstream registration credit.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe hero_shuttle_media_padding_test.dart
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_hero_shuttle_media --test flutter350_hero_first_frame \
+  --test flutter350_hero_user_gesture --test flutter350_hero_interruption \
+  -- --test-threads=1
+```

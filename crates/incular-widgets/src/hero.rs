@@ -10,6 +10,7 @@ use std::{
 };
 
 use incular_animation::scheduler::{add_post_frame_callback, schedule_frame};
+use incular_config::EdgeInsets;
 use incular_core::{
     DiagnosticLevel, DiagnosticsNode, DiagnosticsTreeStyle, ErrorDiagnostic, FlutterError,
     FlutterErrorDetails, Lerp, Offset, Rect, Size, Transform, time::Instant,
@@ -19,7 +20,7 @@ use crate::animation_transitions::AnimationListenerState;
 use crate::tree::{FrameDelegate, FrameGeometry, FrameTick, RetainedState};
 use crate::{
     AnimationController, AnimationStatus, BuildContext, Builder, Curve, IgnorePointer, Offstage, Opacity,
-    Positioned, SizedBox, Stack, TickerMode, Widget,
+    MediaQuery, MediaQueryData, Positioned, SizedBox, Stack, TickerMode, Widget,
 };
 
 /// A hero's identity: heroes with the same tag in the routes of a
@@ -343,6 +344,7 @@ impl HeroBoxProbe {
 struct HeroEntry {
     config: RefCell<Hero>,
     geometry: HeroBoxProbe,
+    media: RefCell<Option<Rc<MediaQueryData>>>,
     route: RefCell<Weak<RouteHeroesInner>>,
     enabled: Cell<bool>,
     /// `_placeholderSize`.
@@ -405,6 +407,7 @@ impl RetainedState for HeroState {
     fn dispose(&self) {
         self.0.enabled.set(false);
         self.0.geometry.geometry.0.set(None);
+        self.0.media.borrow_mut().take();
     }
 
     fn rebind_revision(&self, revision: Rc<Cell<u64>>) {
@@ -427,6 +430,7 @@ impl From<Hero> for Widget {
                     HeroState(Rc::new(HeroEntry {
                         config: RefCell::new(value.clone()),
                         geometry: HeroBoxProbe::new(),
+                        media: RefCell::new(None),
                         route: RefCell::new(Weak::new()),
                         enabled: Cell::new(true),
                         placeholder: Cell::new(None),
@@ -444,6 +448,7 @@ impl From<Hero> for Widget {
                 }
                 let entry = &state.0;
                 *entry.config.borrow_mut() = value.clone();
+                *entry.media.borrow_mut() = context.depend_on_shared::<MediaQueryData>();
                 entry
                     .enabled
                     .set(context.depend_on::<HeroModeScope>().is_none_or(|mode| mode.0));
@@ -669,6 +674,28 @@ impl RouteHeroes {
     }
 }
 
+/// Inherited media is sampled at both mounted endpoints as the flight
+/// starts, not from the Navigator overlay. Only padding is interpolated.
+#[derive(Clone)]
+struct ShuttleMedia {
+    departing_padding: EdgeInsets,
+    arrival: Rc<MediaQueryData>,
+}
+
+impl ShuttleMedia {
+    fn from_endpoints(from: &HeroEntry, to: &HeroEntry) -> Option<Self> {
+        let departing_padding = from.media.borrow().as_ref()?.safe_insets;
+        let arrival = to.media.borrow().clone()?;
+        Some(Self { departing_padding, arrival })
+    }
+
+    fn wrap(&self, progress: f32, child: Widget) -> Widget {
+        let mut data = self.arrival.as_ref().clone();
+        data.safe_insets = self.departing_padding.lerp(&self.arrival.safe_insets, progress);
+        MediaQuery::new(data, child).into()
+    }
+}
+
 /// `_HeroFlightManifest`.
 #[derive(Clone)]
 struct Manifest {
@@ -680,6 +707,7 @@ struct Manifest {
     from_route: RouteHeroes,
     to_route: RouteHeroes,
     create_rect_tween: Option<CreateRectTween>,
+    default_shuttle_media: Option<ShuttleMedia>,
     curve: Curve,
 }
 
@@ -731,7 +759,10 @@ impl Manifest {
                     to_child: to.child,
                 },
             ),
-            None => to.child,
+            None => match &self.default_shuttle_media {
+                Some(media) => media.wrap(self.progress(), to.child),
+                None => to.child,
+            },
         }
     }
 }
@@ -1133,6 +1164,7 @@ impl HeroFlights {
                         from_route: pending.from.clone(),
                         to_route: pending.to.clone(),
                         create_rect_tween: pending.create_rect_tween.clone(),
+                        default_shuttle_media: ShuttleMedia::from_endpoints(&from_hero, &to_hero),
                         curve,
                     })
                 }
