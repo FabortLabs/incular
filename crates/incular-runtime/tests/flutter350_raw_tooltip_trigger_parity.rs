@@ -293,3 +293,154 @@ fn initial_tooltip_build_shows_only_the_anchor_even_when_the_overlay_builder_has
         assert_eq!(runtime.tree().transient_surfaces().len(), 1);
     }
 }
+
+const DAY_MS: u64 = 86_400_000;
+const DEFAULT_EXIT: Duration = Duration::from_millis(100);
+
+#[test]
+fn zero_delay_hover_survives_a_day_and_hides_when_the_cursor_leaves() {
+    let mut probe = Fixture::with_hover_delays(
+        TooltipTriggerMode::LongPress,
+        NORMAL_DELAY,
+        Duration::ZERO,
+        DEFAULT_EXIT,
+    );
+    probe.pointer_at(
+        1,
+        PointerDeviceKind::Mouse,
+        PointerPhase::Move,
+        5,
+        Offset::ZERO,
+    );
+    assert!(!probe.frame(5));
+    probe.pointer(1, PointerDeviceKind::Mouse, PointerPhase::Move, 10);
+    assert!(probe.frame(10));
+    assert!(probe.frame(DAY_MS + 10));
+    probe.pointer_at(
+        1,
+        PointerDeviceKind::Mouse,
+        PointerPhase::Move,
+        DAY_MS + 20,
+        Offset::ZERO,
+    );
+    assert!(!probe.frame(DAY_MS + 220));
+}
+
+#[test]
+fn mouse_hover_keeps_a_tooltip_open_after_a_touch_long_press_and_release() {
+    let mut probe = Fixture::with_hover_delays(
+        TooltipTriggerMode::LongPress,
+        NORMAL_DELAY,
+        Duration::ZERO,
+        DEFAULT_EXIT,
+    );
+    probe.pointer_at(
+        1,
+        PointerDeviceKind::Mouse,
+        PointerPhase::Move,
+        5,
+        Offset::ZERO,
+    );
+    probe.pointer(1, PointerDeviceKind::Mouse, PointerPhase::Move, 10);
+    assert!(probe.frame(10));
+    assert!(probe.frame(DAY_MS));
+    assert_eq!(probe.long_press(2, DAY_MS + 20), (true, true));
+    assert_eq!(probe.controller.pending_deadline(), None);
+    assert!(probe.frame(2 * DAY_MS));
+    assert!(probe.frame(3 * DAY_MS));
+
+    probe.pointer_at(
+        1,
+        PointerDeviceKind::Mouse,
+        PointerPhase::Move,
+        3 * DAY_MS + 20,
+        Offset::ZERO,
+    );
+    assert!(!probe.frame(4 * DAY_MS));
+}
+
+#[test]
+fn a_longer_touch_delay_does_not_change_the_hover_exit_deadline() {
+    let mut probe = Fixture::with_hover_delays(
+        TooltipTriggerMode::LongPress,
+        Duration::from_secs(1),
+        Duration::ZERO,
+        DEFAULT_EXIT,
+    );
+    probe.pointer(1, PointerDeviceKind::Mouse, PointerPhase::Move, 10);
+    assert!(probe.frame(1010));
+    probe.pointer_at(
+        1,
+        PointerDeviceKind::Mouse,
+        PointerPhase::Move,
+        1020,
+        Offset::ZERO,
+    );
+    assert!(probe.frame(1119));
+    probe.frame(1120);
+    assert!(
+        !probe.frame(1196),
+        "exit uses 100 ms, not the one-second touch delay"
+    );
+}
+
+#[test]
+fn a_mouse_moving_onto_the_anchor_with_a_held_button_still_hovers() {
+    let mut probe = Fixture::with_hover_delays(
+        TooltipTriggerMode::LongPress,
+        NORMAL_DELAY,
+        Duration::from_secs(1),
+        DEFAULT_EXIT,
+    );
+    probe.pointer_at(
+        1,
+        PointerDeviceKind::Mouse,
+        PointerPhase::Down,
+        10,
+        Offset::ZERO,
+    );
+    probe.runtime.handle_input_at(
+        InputEvent::PointerWithMetadata {
+            pointer: 1,
+            device: 1,
+            kind: PointerDeviceKind::Mouse,
+            buttons: PRIMARY_POINTER_BUTTON,
+            button: None,
+            sample: PointerSampleMetadata::EMPTY,
+            phase: PointerPhase::Move,
+            position: Offset::new(400., 300.),
+        },
+        probe.start + Duration::from_millis(20),
+    );
+    assert!(!probe.frame(1019));
+    assert!(probe.frame(1020));
+
+    probe.pointer(1, PointerDeviceKind::Mouse, PointerPhase::Up, 1030);
+    assert!(probe.frame(10 * DAY_MS + 1030));
+    probe.pointer_at(
+        1,
+        PointerDeviceKind::Mouse,
+        PointerPhase::Move,
+        10 * DAY_MS + 1040,
+        Offset::ZERO,
+    );
+    assert!(!probe.frame(10 * DAY_MS + 2040));
+}
+
+#[test]
+fn a_still_mouse_press_is_not_a_hover_trigger_even_in_tap_mode() {
+    for mode in [TooltipTriggerMode::LongPress, TooltipTriggerMode::Tap] {
+        let mut probe =
+            Fixture::with_hover_delays(mode, NORMAL_DELAY, Duration::from_secs(1), DEFAULT_EXIT);
+        probe.pointer(1, PointerDeviceKind::Mouse, PointerPhase::Down, 10);
+        let release = if mode == TooltipTriggerMode::LongPress {
+            1010
+        } else {
+            110
+        };
+        assert!(!probe.frame(release));
+        probe.pointer(1, PointerDeviceKind::Mouse, PointerPhase::Up, release);
+        assert!(!probe.frame(release + 1010));
+        assert_eq!(probe.triggers.get(), 0);
+    }
+}

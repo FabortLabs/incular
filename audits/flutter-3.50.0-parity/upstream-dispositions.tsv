@@ -1436,7 +1436,7 @@ packages/flutter/test/rendering/box_test.dart	1037	addWithRawTransform	paired-ma
 packages/flutter/test/rendering/box_test.dart	1108	addWithOutOfBandPosition	paired-match	upstream-hit-transforms.md
 packages/flutter/test/widgets/raw_tooltip_test.dart	601	RawTooltip is dismissed after a long press and touchDelay expired	paired-match	upstream-raw-tooltip-trigger-and-hold.md#current-mounted-deadline-behavior
 packages/flutter/test/widgets/raw_tooltip_test.dart	622	RawTooltip is dismissed after a tap and touchDelay expired	paired-match	upstream-raw-tooltip-trigger-and-hold.md#current-mounted-deadline-behavior
-packages/flutter/test/widgets/raw_tooltip_test.dart	829	Tooltip shows/hides when hovered	partial-match	upstream-raw-tooltip-trigger-and-hold.md#current-mounted-deadline-behavior
+packages/flutter/test/widgets/raw_tooltip_test.dart	829	Tooltip shows/hides when hovered	paired-match	upstream-raw-tooltip-trigger-extra.md#hover-ownership-with-and-without-a-pressed-mouse-button
 packages/flutter/test/widgets/animated_cross_fade_test.dart	424	AnimatedCrossFade onEnd callback is called when animation completes forward	paired-match	upstream-cross-fade-focus-and-input.md#current-completion-and-clipping
 packages/flutter/test/widgets/animated_cross_fade_test.dart	471	AnimatedCrossFade onEnd callback is called when animation completes reverse	paired-match	upstream-cross-fade-focus-and-input.md#current-completion-and-clipping
 packages/flutter/test/widgets/animated_cross_fade_test.dart	557	AnimatedCrossFade clipBehavior defaults to hardEdge	paired-match	upstream-cross-fade-focus-and-input.md#current-completion-and-clipping
@@ -7159,3 +7159,7 @@ packages/flutter/test/widgets/raw_tooltip_test.dart	1782	Tooltip does not trigge
 packages/flutter/test/widgets/raw_tooltip_test.dart	1807	Tooltip onTriggered is called when Tooltip triggers	paired-match	upstream-raw-tooltip-trigger-extra.md
 packages/flutter/test/widgets/raw_tooltip_test.dart	2129	Tooltip should not be shown with empty message (with child)	paired-match	upstream-raw-tooltip-trigger-extra.md
 packages/flutter/test/widgets/raw_tooltip_test.dart	2155	Tooltip should not be shown with empty message (without child)	paired-match	upstream-raw-tooltip-trigger-extra.md
+packages/flutter/test/widgets/raw_tooltip_test.dart	1917	Hovered tooltips do not dismiss after touchDelay	paired-match	upstream-raw-tooltip-trigger-extra.md#hover-ownership-with-and-without-a-pressed-mouse-button
+packages/flutter/test/widgets/raw_tooltip_test.dart	1973	Hovered tooltips with touchDelay set do dismiss when hovering elsewhere	paired-match	upstream-raw-tooltip-trigger-extra.md#hover-ownership-with-and-without-a-pressed-mouse-button
+packages/flutter/test/widgets/raw_tooltip_test.dart	2306	Hold mouse button down and hover over the Tooltip widget	paired-match	upstream-raw-tooltip-trigger-extra.md#hover-ownership-with-and-without-a-pressed-mouse-button
+packages/flutter/test/widgets/raw_tooltip_test.dart	2443	Mouse tap and hover over the Tooltip widget	paired-match	upstream-raw-tooltip-trigger-extra.md#hover-ownership-with-and-without-a-pressed-mouse-button

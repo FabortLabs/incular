@@ -19,3 +19,19 @@ overlay surfaces after input is dispatched to a mounted runtime.
 All ten targeted native tooltip trigger tests passed. The four
 native Dismissible pending-confirmation tests also passed again
 after the retained-row diagnostic change.
+
+## Hover ownership with and without a pressed mouse button
+
+Five exact pinned registrations passed: 829, 1917, 1973, 2306,
+and 2443. Matching native fixtures send actual mouse and touch
+events to the mounted tooltip. A zero-delay hover survives a
+one-day clock advance, and a touch long press and release while
+the mouse remains over the anchor does not start a hide countdown.
+An exit schedules the 100 ms hover delay instead of the one-second
+touch delay.
+
+The runtime also distinguishes movement from button state: moving
+onto the anchor with the primary button held opens the tooltip,
+and release without moving leaves it open. A stationary press
+at the anchor does not create a hover in either tap or long-press
+mode. All 15 focused native trigger cases passed.
