@@ -1906,3 +1906,76 @@ fn manually_ticking_can_take_over_after_the_mounted_clock_has_advanced() {
     trial.step(16);
     trial.check_size(1.);
 }
+
+#[test]
+fn attachment_gate_returns_no_values_until_a_sheet_is_mounted() {
+    let controller = DraggableScrollableController::new();
+    assert!(!controller.is_attached());
+    assert_eq!(controller.size(), None);
+    assert_eq!(controller.pixels(), None);
+    assert_eq!(controller.size_to_pixels(0.), None);
+    assert_eq!(controller.pixels_to_size(0.), None);
+    assert!(!controller.jump_to(0.1));
+    assert!(
+        controller
+            .animate_to(0.5, Duration::from_millis(1))
+            .is_none()
+    );
+
+    let scene =
+        with_direction(sheet(0.4, 1., 0.5, false, None).with_controller(controller.clone()));
+    let mut runtime = Runtime::new(scene).unwrap();
+    let at = Instant::now();
+    frame(&mut runtime, at);
+    assert!(controller.is_attached());
+    assert_eq!(controller.size(), Some(0.5));
+    assert_eq!(controller.pixels(), Some(300.));
+    assert_eq!(controller.size_to_pixels(0.4), Some(240.));
+    assert_eq!(controller.pixels_to_size(240.), Some(0.4));
+
+    // Pinned Dart asserts for these invalid arguments. Incular's typed
+    // position clamps and defines a zero-duration command as immediate.
+    assert!(controller.jump_to(-1.));
+    assert_eq!(controller.size(), Some(0.4));
+    assert!(controller.jump_to(1.1));
+    assert_eq!(controller.size(), Some(1.));
+    let low = controller
+        .animate_to(-1., Duration::from_millis(1))
+        .unwrap();
+    assert_eq!(low.target(), 0.4);
+    let high = controller
+        .animate_to(1.1, Duration::from_millis(1))
+        .unwrap();
+    assert_eq!(high.target(), 1.);
+    let zero = controller.animate_to(0.5, Duration::ZERO).unwrap();
+    assert_eq!(zero.target(), 0.5);
+    frame(&mut runtime, at + Duration::from_millis(16));
+    assert_eq!(controller.size(), Some(0.5));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn draggable_controller_reports_one_creation_and_disposal_for_its_shared_owner() {
+    use incular_core::memory::allocations::{MemoryAllocations, ObjectEventKind};
+
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let _subscription = MemoryAllocations::current().add_listener({
+        let events = events.clone();
+        move |event| {
+            if event.class_name == "DraggableScrollableController" {
+                events.borrow_mut().push(event);
+            }
+        }
+    });
+    let controller = DraggableScrollableController::new();
+    assert_eq!(events.borrow().len(), 1);
+    assert_eq!(events.borrow()[0].kind, ObjectEventKind::Created);
+    let clone = controller.clone();
+    drop(controller);
+    assert_eq!(events.borrow().len(), 1);
+    drop(clone);
+    let events = events.borrow();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[1].kind, ObjectEventKind::Disposed);
+    assert_eq!(events[0].id, events[1].id);
+}

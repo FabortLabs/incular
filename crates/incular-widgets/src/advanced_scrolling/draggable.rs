@@ -399,15 +399,34 @@ impl DraggableScrollableActuator {
 pub struct DraggableControllerInUse;
 
 /// A controller for a mounted [`DraggableScrollableSheet`].
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct DraggableScrollableController {
     state: Rc<RefCell<ControllerState>>,
 }
 
-#[derive(Default)]
 struct ControllerState {
     sheet: Option<Weak<RefCell<SheetState>>>,
     size_changes: Option<ChangeNotifier>,
+    #[cfg(debug_assertions)]
+    _allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
+}
+
+impl Default for DraggableScrollableController {
+    fn default() -> Self {
+        Self {
+            state: Rc::new(RefCell::new(ControllerState {
+                sheet: None,
+                size_changes: None,
+                #[cfg(debug_assertions)]
+                _allocation: {
+                    use incular_core::memory::allocations::{MemoryAllocations, ObjectLifetime};
+                    MemoryAllocations::current().has_listeners().then(|| {
+                        ObjectLifetime::new("widgets", "DraggableScrollableController")
+                    })
+                },
+            })),
+        }
+    }
 }
 
 impl DraggableScrollableController {
