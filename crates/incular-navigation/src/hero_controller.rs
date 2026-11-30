@@ -44,6 +44,8 @@ pub struct HeroController {
     scopes: Rc<RefCell<ScopeClaims>>,
     scope_value: Rc<RefCell<Weak<ScopedHeroController>>>,
     id: u64,
+    #[cfg(debug_assertions)]
+    _allocation: Rc<incular_core::memory::allocations::ObjectLifetime>,
 }
 
 struct HeroGestureObserver {
@@ -168,6 +170,11 @@ impl HeroController {
             scopes: Rc::new(RefCell::new(ScopeClaims::default())),
             scope_value: Rc::new(RefCell::new(Weak::new())),
             id: HERO_CONTROLLER_IDS.next(),
+            #[cfg(debug_assertions)]
+            _allocation: Rc::new(incular_core::memory::allocations::ObjectLifetime::new(
+                "widgets",
+                "HeroController",
+            )),
         }
     }
 

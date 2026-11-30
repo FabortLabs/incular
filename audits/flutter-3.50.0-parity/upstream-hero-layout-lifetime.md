@@ -71,3 +71,29 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_navigator_interrupted_pages --test flutter350_navigator_bulk_replace \
   -- --test-threads=1
 ```
+
+## Intrinsic image sizing and controller memory events
+
+Pinned :3202 and :3904 passed. Incular lays out and paints a real
+decoded square image without explicit image dimensions, then
+constrains it only through its parent's 100-pixel width. When a
+back gesture interrupts the entrance and is nearly complete,
+the image stays within 0.01 logical pixels of its original
+100×100 rectangle, and the neighboring Row child remains
+aligned with its right edge. The committed gesture restores the
+same rectangle exactly.
+
+The debug memory registry reports one HeroController creation and
+one disposal with the same identity and widget library. Cloning
+the Rust handle does not allocate or emit a second controller;
+disposal occurs when its final owner is released. Twelve focused
+native checks passed.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/heroes_test.dart \
+  "Hero works with images that don't have both width and height specified" \
+  'HeroController dispatches memory events'
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_hero_image_intrinsics --test flutter350_hero_layout_lifetime \
+  --test flutter350_hero_user_gesture -- --test-threads=1
+```
