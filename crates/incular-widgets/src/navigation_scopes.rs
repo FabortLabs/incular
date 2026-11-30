@@ -168,6 +168,8 @@ pub(crate) struct OverlayHosts {
     nearest: OverlayInsets,
     root: OverlayInsets,
     pub(crate) uses_rendered_bounds: bool,
+    nearest_rendered_clip: Option<crate::Clip>,
+    root_rendered_clip: Option<crate::Clip>,
 }
 
 fn overlay_view(context: &crate::BuildContext<'_>) -> Option<crate::ViewId> {
@@ -188,20 +190,20 @@ fn overlay_hosts(context: &crate::BuildContext<'_>, view: Option<crate::ViewId>)
 #[derive(Clone)]
 pub struct OverlayHost {
     child: Widget,
-    uses_rendered_bounds: bool,
+    rendered_clip: Option<crate::Clip>,
 }
 
 impl OverlayHost {
     #[must_use]
     pub fn new(child: impl Into<Widget>) -> Self {
-        Self { child: child.into(), uses_rendered_bounds: false }
+        Self { child: child.into(), rendered_clip: None }
     }
 
     /// Bridges a manual Overlay's measured render bounds to its in-view portals.
     #[doc(hidden)]
     #[must_use]
-    pub fn with_rendered_bounds(child: impl Into<Widget>) -> Self {
-        Self { child: child.into(), uses_rendered_bounds: true }
+    pub fn with_rendered_bounds(child: impl Into<Widget>, clip: crate::Clip) -> Self {
+        Self { child: child.into(), rendered_clip: Some(clip) }
     }
 }
 
@@ -227,9 +229,19 @@ impl From<OverlayHost> for Widget {
                 }
             };
             let view = overlay_view(context);
-            let root = overlay_hosts(context, view).map_or(nearest, |hosts| hosts.root);
+            let inherited = overlay_hosts(context, view);
+            let root = inherited.map_or(nearest, |hosts| hosts.root);
             Widget::environment_scope(
-                OverlayHosts { view, nearest, root, uses_rendered_bounds: value.uses_rendered_bounds },
+                OverlayHosts {
+                    view,
+                    nearest,
+                    root,
+                    uses_rendered_bounds: value.rendered_clip.is_some(),
+                    nearest_rendered_clip: value.rendered_clip
+                        .or_else(|| inherited.and_then(|hosts| hosts.nearest_rendered_clip)),
+                    root_rendered_clip: inherited.and_then(|hosts| hosts.root_rendered_clip)
+                        .or(value.rendered_clip),
+                },
                 value.child.clone(),
             )
         })
@@ -237,7 +249,11 @@ impl From<OverlayHost> for Widget {
     }
 }
 
-fn overlay_media_child(child: Widget, root_overlay: bool) -> Widget {
+fn overlay_media_child(
+    child: Widget,
+    root_overlay: bool,
+    presentation: TransientPresentation,
+) -> Widget {
     crate::Builder::new(move |context| {
         let Some(hosts) = overlay_hosts(context, overlay_view(context)) else {
             return child.clone();
@@ -247,8 +263,18 @@ fn overlay_media_child(child: Widget, root_overlay: bool) -> Widget {
         data.safe_insets = insets.padding;
         data.view_insets = insets.view_insets;
         data.view_padding = insets.view_padding;
+        let clip = if root_overlay { hosts.root_rendered_clip } else { hosts.nearest_rendered_clip };
+        let child = match (presentation, clip) {
+            (TransientPresentation::Overlay, Some(clip)) => {
+                // Surface lifting discards clips from the declaration's
+                // ancestors. Retain the target Overlay's own clip inside
+                // the partition, in the target's coordinate space.
+                crate::ClipRect::new(child.clone()).clip_behavior(clip).into()
+            }
+            _ => child.clone(),
+        };
         crate::MediaQuery::with_text_scaler(
-            data, crate::MediaQuery::text_scaler_of(context), child.clone(),
+            data, crate::MediaQuery::text_scaler_of(context), child,
         )
     })
     .into()
@@ -538,7 +564,9 @@ impl OverlayPortal {
             // independently and assigns its final offset after root layout.
             // An all-null Positioned is non-positioned (like Flutter's
             // StackParentData), so give the placeholder an explicit corner.
-            let popup: Widget = Positioned::new(overlay_media_child(popup, value.root_overlay))
+            let popup: Widget = Positioned::new(overlay_media_child(
+                popup, value.root_overlay, value.presentation,
+            ))
                 .left(0.)
                 .top(0.)
                 .into();

@@ -2196,6 +2196,7 @@ dependencies = [
  "incular-devtools-protocol",
  "incular-host",
  "incular-image",
+ "incular-navigation",
  "incular-platform",
  "incular-rendering",
  "incular-runtime",

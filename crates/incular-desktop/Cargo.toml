@@ -45,6 +45,7 @@ url = { workspace = true }
 tungstenite = { workspace = true, optional = true }
 
 [dev-dependencies]
+incular-navigation = { workspace = true }
 wgpu = { workspace = true, features = ["wgsl"] }
 incular-wgpu = { workspace = true, features = ["dx12", "metal", "vulkan", "gl"] }
 tempfile = { workspace = true }

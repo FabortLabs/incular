@@ -6130,3 +6130,4 @@ packages/flutter/test/widgets/overlay_portal_test.dart	1372	Removing child	paire
 packages/flutter/test/widgets/overlay_portal_test.dart	626	Properly size itself when the theater is given unbounded constraints	paired-match	upstream-overlay-host-sizing.md
 packages/flutter/test/widgets/overlay_portal_test.dart	668	'OverlayPortal opens in a shrink-wrapped Overlay ' '(bounded: $bounded, layoutBuilder: $useLayoutBuilder, tightAnchor: $tightAnchor)'	paired-match	upstream-overlay-host-sizing.md
 packages/flutter/test/widgets/overlay_portal_test.dart	1462	Change overlay constraints	paired-match	upstream-overlay-host-sizing.md
+packages/flutter/test/widgets/overlay_portal_test.dart	1554	Can target the root overlay	partial-match	upstream-overlay-target-clipping.md

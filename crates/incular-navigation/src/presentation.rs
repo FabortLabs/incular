@@ -1210,7 +1210,7 @@ impl Overlay {
                     StackFit::Expand
                 })
                 .clip_behavior(Clip::None);
-            ClipRect::new(incular_widgets::OverlayHost::with_rendered_bounds(surface))
+            ClipRect::new(incular_widgets::OverlayHost::with_rendered_bounds(surface, clip))
                 .clip_behavior(clip)
                 .into()
         });
