@@ -62,3 +62,18 @@ per UI tap, and none while entering or mounting the page.
 All twelve native Back ownership fixtures passed. Neither the default
 Android scroll or system animation nor a physical device was used as
 a substitute for these framework-level assertions.
+
+## Activity recreation
+
+The native engine and mounted routes survive a same-process Activity
+replacement, but the outgoing Activity unregisters its Back callback.
+The next frame now sends ownership to the replacement even if the
+boolean has not changed. The bridge regression covers active child,
+Activity replacement, unchanged active child, another unchanged frame,
+then root fallback. It expects true, true, no duplicate, and false.
+All three Android bridge tests and the aarch64 Android check passed.
+
+The device follow-up is to recreate an Activity over a retained child
+in the same process, verify the first real edge gesture pops only the
+child, and verify the next root gesture previews the operating system.
+This adds no new scored Flutter registration.

@@ -6,6 +6,12 @@ use incular_platform::{BackGestureEvent, PredictiveBackEvent};
 pub(super) struct BackOwnership(Option<bool>);
 
 impl BackOwnership {
+    /// The Activity owns the callback registration; a replacement Activity
+    /// has not received anything even if its Rust navigator is retained.
+    pub(super) fn replace_activity(&mut self) {
+        self.0 = None;
+    }
+
     /// Publish the initial choice even if false, then only changed choices.
     pub(super) fn update(&mut self, handles: bool) -> Option<bool> {
         (self.0.replace(handles) != Some(handles)).then_some(handles)
@@ -44,6 +50,16 @@ mod tests {
             [false, false, true, true, false, false].map(|value| state.update(value)),
             [Some(false), None, Some(true), None, Some(false), None]
         );
+    }
+
+    #[test]
+    fn recreated_activity_receives_the_unchanged_child_ownership_once() {
+        let mut state = BackOwnership::default();
+        assert_eq!(state.update(true), Some(true));
+        state.replace_activity();
+        assert_eq!(state.update(true), Some(true));
+        assert_eq!(state.update(true), None);
+        assert_eq!(state.update(false), Some(false));
     }
 
     #[test]

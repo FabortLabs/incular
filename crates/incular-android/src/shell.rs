@@ -362,8 +362,18 @@ extern "system" fn native_create(
         // `Once` keeps the process-wide registration to one call.
         unsafe { publish_android_context(env, context) };
     });
-    if SHELL.with(|shell| shell.borrow().is_some()) {
-        // The activity was recreated; keep the running engine.
+    let reattached = SHELL.with(|shell| {
+        let mut shell = shell.borrow_mut();
+        if let Some(shell) = shell.as_mut() {
+            // Keep the running engine, but replay ownership to the new
+            // Activity: the old instance unregistered its callback.
+            shell.back_ownership.replace_activity();
+            true
+        } else {
+            false
+        }
+    });
+    if reattached {
         return 1;
     }
     // SAFETY: JNI passes a valid env and a local `String` reference.
