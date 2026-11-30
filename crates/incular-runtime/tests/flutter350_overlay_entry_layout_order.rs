@@ -191,3 +191,124 @@ fn a_reparented_entry_lays_out_the_popup_only_in_its_new_branch() {
     frame(&mut runtime);
     assert_eq!(*observed.borrow(), [(false, 0), (true, 1)]);
 }
+
+/// overlay_portal_test.dart:1850. Remove the actual first entry rather
+/// than supplying new initial entries to an already mounted overlay.
+#[test]
+fn a_controller_can_attach_to_a_new_manual_entry_after_deactivation() {
+    let controller = OverlayPortalController::new();
+    let overlay = Overlay::new();
+    let entry = |anchor, content| {
+        OverlayEntry::new(
+            OverlayPortal::new(Widget::from(SizedBox::square(12.)).with_key(anchor))
+                .presentation(TransientPresentation::Overlay)
+                .controller(controller.clone())
+                .overlay_child(Widget::from(SizedBox::shrink()).with_key(content)),
+        )
+    };
+    let first = overlay.insert(entry("former anchor", "former popup"));
+    let mut runtime = Runtime::new(overlay.host()).unwrap();
+    let bounds = Constraints::tight(Size::new(800., 600.));
+    let exists = |runtime: &Runtime, key: &'static str| {
+        runtime.tree().element_with_key(&key.into()).is_some()
+    };
+    runtime.run_frame(bounds).unwrap();
+    assert!(exists(&runtime, "former anchor"));
+    assert!(!controller.is_showing());
+
+    assert!(overlay.remove(first).is_some());
+    overlay.insert(entry("replacement anchor", "replacement popup"));
+    runtime.run_frame(bounds).unwrap();
+    assert!(!exists(&runtime, "former anchor"));
+    assert!(exists(&runtime, "replacement anchor"));
+    assert!(!controller.is_showing());
+    assert!(runtime.transient_surfaces().is_empty());
+    assert!(!runtime.frame_requested());
+
+    controller.show();
+    runtime.run_frame(bounds).unwrap();
+    assert!(!exists(&runtime, "former popup"));
+    assert!(exists(&runtime, "replacement popup"));
+    assert_eq!(runtime.transient_surfaces().len(), 1);
+}
+
+/// overlay_portal_test.dart:3493. Independently dirty the popup and
+/// recreate its declaration's wrapper underneath a LayoutBuilder.
+#[test]
+fn a_dirty_popup_survives_reinflating_its_wrapper_during_layout() {
+    use incular_widgets::LayoutBuilder;
+
+    let controller = OverlayPortalController::new();
+    controller.show();
+    let layout_revision = Rc::new(Cell::new(0));
+    let subtree_revision = Rc::new(Cell::new(0));
+    let builds = Rc::new(RefCell::new(Vec::new()));
+    let wrapper_key = Rc::new(Cell::new(None));
+    let popup = Widget::stateful_layout_builder(layout_revision.clone(), {
+        let (revision, builds) = (layout_revision.clone(), builds.clone());
+        move |_, constraints| {
+            assert_eq!(constraints, Constraints::tight(Size::new(800., 600.)));
+            builds.borrow_mut().push(revision.get());
+            SizedBox::shrink().into()
+        }
+    })
+    .with_key("layout-order popup");
+    let content = portal(
+        &controller,
+        GlobalKey::new(),
+        Widget::from(SizedBox::square(20.)).with_key("layout-order anchor"),
+        popup,
+    );
+    let subtree = Widget::stateful_builder(subtree_revision.clone(), {
+        let wrapper_key = wrapper_key.clone();
+        move |_| {
+            let key = GlobalKey::new();
+            wrapper_key.set(Some(key));
+            incular_widgets::KeyedSubtree::new(key, content.clone()).into()
+        }
+    });
+    let overlay = Overlay::new();
+    overlay.insert(OverlayEntry::new(LayoutBuilder::new(move |_, _| {
+        subtree.clone()
+    })));
+    let mut runtime = Runtime::new(overlay.host()).unwrap();
+    frame(&mut runtime);
+    assert_eq!(*builds.borrow(), [0]);
+    let old_wrapper = wrapper_key.get().unwrap();
+    let anchor = runtime
+        .tree()
+        .element_with_key(&"layout-order anchor".into())
+        .unwrap();
+    let popup = runtime
+        .tree()
+        .element_with_key(&"layout-order popup".into())
+        .unwrap();
+
+    layout_revision.set(1);
+    subtree_revision.set(1);
+    frame(&mut runtime);
+    let new_wrapper = wrapper_key.get().unwrap();
+    assert_ne!(old_wrapper, new_wrapper);
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&old_wrapper.into())
+            .is_none()
+    );
+    assert_eq!(
+        runtime
+            .tree()
+            .element_with_key(&"layout-order anchor".into()),
+        Some(anchor)
+    );
+    assert_eq!(
+        runtime
+            .tree()
+            .element_with_key(&"layout-order popup".into()),
+        Some(popup)
+    );
+    assert_eq!(*builds.borrow(), [0, 1]);
+    assert_eq!(runtime.transient_surfaces().len(), 1);
+    frame(&mut runtime);
+    assert_eq!(*builds.borrow(), [0, 1]);
+}

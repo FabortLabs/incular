@@ -47,3 +47,12 @@ the shallow third entry records no callback in the departed branch.
 The new branch sees the anchor's current revision on its only
 callback. The mounted renders are clean and an idle frame does
 not run either callback again.
+
+The unchanged :1850 and :3493 registrations passed. A real removal of
+the first manual entry releases its hidden portal's controller, which
+attaches to the replacement in the same frame and can subsequently
+show only the new popup. Replacing a KeyedSubtree wrapper while
+independently dirtying its popup retains the keyed anchor and the
+popup element, produces one new layout callback, and leaves exactly
+one live surface. The following unchanged frame does no extra work.
+Nineteen focused native layout and controller cases passed.
