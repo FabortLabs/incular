@@ -35,3 +35,11 @@ onto the anchor with the primary button held opens the tooltip,
 and release without moving leaves it open. A stationary press
 at the anchor does not create a hover in either tap or long-press
 mode. All 15 focused native trigger cases passed.
+
+## Tap arbitration with an ancestor drag
+
+Pinned case 683 passed. The native fixture mounts a tap-triggered
+tooltip beneath a vertical drag recognizer. Its real down and up
+events allow the tap to win, do not dispatch a vertical drag, and
+start a three-second touch deadline. The tooltip stays present just
+before that deadline and is gone after it.

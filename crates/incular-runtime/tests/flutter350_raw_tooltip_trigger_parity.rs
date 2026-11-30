@@ -444,3 +444,36 @@ fn a_still_mouse_press_is_not_a_hover_trigger_even_in_tap_mode() {
         assert_eq!(probe.triggers.get(), 0);
     }
 }
+
+#[test]
+fn a_tap_wins_against_an_ancestor_vertical_drag_and_expires_at_touch_delay() {
+    use incular_widgets::GestureDetector;
+
+    let controller = RawTooltipController::new();
+    let drags = Rc::new(Cell::new(0));
+    let raw = RawTooltip::with_builder(
+        Widget::box_(Size::new(100., 100.), Color::WHITE),
+        TooltipComponentBuilder::new(|| Widget::box_(Size::new(40., 20.), Color::BLACK)),
+    )
+    .controller(controller.clone())
+    .trigger_mode(TooltipTriggerMode::Tap)
+    .touch_delay(Duration::from_secs(3));
+    let scene = GestureDetector::new(Center::new(raw)).on_vertical_drag_start({
+        let drags = drags.clone();
+        move |_| drags.set(drags.get() + 1)
+    });
+    let mut probe = Fixture {
+        runtime: Runtime::new(scene.into()).unwrap(),
+        start: Instant::now(),
+        controller,
+        triggers: Rc::new(Cell::new(0)),
+    };
+    assert!(!probe.frame(0));
+    probe.pointer(1, PointerDeviceKind::Touch, PointerPhase::Down, 10);
+    probe.pointer(1, PointerDeviceKind::Touch, PointerPhase::Up, 20);
+    assert!(probe.frame(120));
+    assert!(probe.frame(3019));
+    probe.frame(3020);
+    assert!(!probe.frame(3120));
+    assert_eq!(drags.get(), 0);
+}

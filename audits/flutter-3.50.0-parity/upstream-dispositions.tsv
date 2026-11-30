@@ -7163,3 +7163,6 @@ packages/flutter/test/widgets/raw_tooltip_test.dart	1917	Hovered tooltips do not
 packages/flutter/test/widgets/raw_tooltip_test.dart	1973	Hovered tooltips with touchDelay set do dismiss when hovering elsewhere	paired-match	upstream-raw-tooltip-trigger-extra.md#hover-ownership-with-and-without-a-pressed-mouse-button
 packages/flutter/test/widgets/raw_tooltip_test.dart	2306	Hold mouse button down and hover over the Tooltip widget	paired-match	upstream-raw-tooltip-trigger-extra.md#hover-ownership-with-and-without-a-pressed-mouse-button
 packages/flutter/test/widgets/raw_tooltip_test.dart	2443	Mouse tap and hover over the Tooltip widget	paired-match	upstream-raw-tooltip-trigger-extra.md#hover-ownership-with-and-without-a-pressed-mouse-button
+packages/flutter/test/widgets/raw_tooltip_test.dart	683	Tooltip is dismissed after a tap and touchDelay expired when competing with a GestureDetector	paired-match	upstream-raw-tooltip-trigger-extra.md#tap-arbitration-with-an-ancestor-drag
+packages/flutter/test/widgets/raw_tooltip_test.dart	1355	Does tooltip contribute semantics	paired-match	upstream-raw-tooltip-overlay-semantics.md
+packages/flutter/test/widgets/raw_tooltip_test.dart	1422	Tooltip semantics does not merge into child	paired-match	upstream-raw-tooltip-overlay-semantics.md

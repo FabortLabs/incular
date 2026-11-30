@@ -1710,6 +1710,19 @@ impl RawTooltip {
         popup = IgnorePointer::new(popup)
             .ignoring(self.ignore_pointer)
             .into();
+        if presented && self.animated_builder.is_some() {
+            // Keep an unlabeled semantic container for the visible portal
+            // even at opacity zero. The fade still controls whether the
+            // content contributes its own label. A measured overlay grafts
+            // this branch under the anchor without merging the two labels.
+            popup = popup.semantics(
+                crate::ExplicitSemantics::new(incular_semantics::SemanticRole::GenericContainer)
+                    .state(incular_semantics::SemanticState {
+                        container: true,
+                        ..Default::default()
+                    }),
+            );
+        }
 
         let dismiss_controller = controller.clone();
         let portal = OverlayPortal::new(anchor)
