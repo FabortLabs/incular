@@ -20,3 +20,27 @@ then verifies the viewport or child geometry after layout:
 The native comparisons additionally check the retained node identity
 and that a revealed row's rect does not change height or become a
 different accessibility target. No implementation change was needed.
+
+## Follow-up: published bounds after a cache-window relayout
+
+Rechecking the earlier native suite found four failures on the prior
+published master. Three initial assertions were using the raw layout
+coordinate as the published accessibility coordinate after clipping
+was intentionally introduced. The tests now assert both independently:
+a partially visible row keeps its original 40 or 100 px layout size,
+but its projected bounds are intersected with the viewport. ShowOnScreen
+continues to reveal the whole retained target, using the same node ID.
+
+With a centered viewport and zero cache, the negative leading and
+trailing cases also exposed a real stale-projection bug. The controller
+offset and retained row geometry moved to the intended location, but
+projected bounds stayed at the previous clipped rectangle. Scroll-driven
+cache relayout now marks affected semantics bounds explicitly; it no
+longer depends on the separate compositor pass seeing the transform
+change. Both negative cases now republish full 100 px bounds on the
+same frame.
+
+The five relevant pristine Flutter originals passed again, along with
+all nine native reveal cases, eight viewport ShowOnScreen cases and
+three semantics cache controls. These are repairs to existing paired
+evidence, not new registration credit.

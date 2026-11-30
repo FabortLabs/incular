@@ -12,13 +12,38 @@ const WINDOW: Size = Size {
     height: 600.,
 };
 
+fn item_key(index: usize) -> incular_widgets::internal::Key {
+    incular_widgets::internal::Key::Value(70_000 + index as u64)
+}
+
 fn item(index: usize, extent: f32) -> Widget {
-    MergeSemantics::new(
+    Widget::from(MergeSemantics::new(
         SizedBox::new()
             .height(extent)
             .child(Text::new(format!("container {index}"))),
-    )
-    .into()
+    ))
+    .with_key(item_key(index))
+}
+
+fn expect_projected_bounds(
+    runtime: &Runtime,
+    index: usize,
+    raw_y: f32,
+    height: f32,
+    pane: [f32; 2],
+) {
+    let row = runtime.tree().element_with_key(&item_key(index)).unwrap();
+    let raw = runtime.tree().element_bounds(row).unwrap();
+    assert_eq!(
+        (raw.origin.y, raw.size.height),
+        (raw_y, height),
+        "retained row {index}"
+    );
+    let expected_top = raw_y.max(pane[0]);
+    let expected_bottom = (raw_y + height).min(pane[1]);
+    let (_, projected) = target(runtime, index);
+    assert_eq!(projected.origin.y, expected_top, "published row {index}");
+    assert_eq!(projected.size.height, expected_bottom - expected_top);
 }
 
 fn mount(content: impl Into<Widget>) -> Runtime {
@@ -52,9 +77,9 @@ fn show_on_screen_reveals_the_first_item_in_an_eighty_item_list() {
     let scroll = ScrollController::new().with_initial_scroll_offset(20.);
     let list = ListView::new((0..80).map(|i| item(i, 40.))).controller(scroll.clone());
     let mut runtime = mount(list);
-    let (id, rect) = target(&runtime, 0);
+    let (id, _) = target(&runtime, 0);
     assert_eq!(scroll.offset(), 20.);
-    assert_eq!(rect.origin.y, -20.);
+    expect_projected_bounds(&runtime, 0, -20., 40., [0., 600.]);
     show(&mut runtime, id);
     assert_eq!(scroll.offset(), 0.);
     let (updated, rect) = target(&runtime, 0);
@@ -68,14 +93,19 @@ fn positive_reveal(index: usize, destination: f32, y: f32) {
     let list = ListView::new((0..10).map(|i| item(i, 100.))).controller(scroll.clone());
     let mut runtime = mount(Center::new(SizedBox::new().height(200.).child(list)));
     assert_eq!(scroll.offset(), 50.);
-    let (id, before) = target(&runtime, index);
-    assert_eq!(before.origin.y, 150. + 100. * index as f32);
+    let (id, _) = target(&runtime, index);
+    expect_projected_bounds(
+        &runtime,
+        index,
+        150. + 100. * index as f32,
+        100.,
+        [200., 400.],
+    );
     show(&mut runtime, id);
     assert_eq!(scroll.offset(), destination);
-    let (updated, rect) = target(&runtime, index);
+    let (updated, _) = target(&runtime, index);
     assert_eq!(updated, id);
-    assert_eq!(rect.origin.y, y);
-    assert_eq!(rect.size.height, 100.);
+    expect_projected_bounds(&runtime, index, y, 100., [200., 400.]);
 }
 
 #[test]
@@ -106,14 +136,19 @@ fn negative_reveal(index: usize, destination: f32, y: f32) {
     .controller(scroll.clone());
     let mut runtime = mount(Center::new(SizedBox::new().height(200.).child(list)));
     assert_eq!(scroll.offset(), -250.);
-    let (id, before) = target(&runtime, index);
-    assert_eq!(before.origin.y, 150. + 100. * (index as f32 - 2.));
+    let (id, _) = target(&runtime, index);
+    expect_projected_bounds(
+        &runtime,
+        index,
+        150. + 100. * (index as f32 - 2.),
+        100.,
+        [200., 400.],
+    );
     show(&mut runtime, id);
     assert_eq!(scroll.offset(), destination);
-    let (updated, rect) = target(&runtime, index);
+    let (updated, _) = target(&runtime, index);
     assert_eq!(updated, id);
-    assert_eq!(rect.origin.y, y);
-    assert_eq!(rect.size.height, 100.);
+    expect_projected_bounds(&runtime, index, y, 100., [200., 400.]);
 }
 
 #[test]

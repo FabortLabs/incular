@@ -2828,11 +2828,20 @@ impl WidgetTree {
                                 element,
                                 config,
                             ))))
-                .then_some(RenderObjectId(raw))
+                .then_some((RenderObjectId(raw), scroll_changed))
             })
             .collect::<Vec<_>>();
-        for render in pending {
+        for (render, scroll_changed) in pending {
             self.mark_render_dirty(render, DirtyFlags::LAYOUT, true);
+            if scroll_changed {
+                // A scroll can relayout a cache window and install its
+                // translation before the separate compositor pass sees
+                // it. Its semantic descendants still need new bounds.
+                self.mark_render_semantics(
+                    render,
+                    SemanticsDirty::Bounds.union(SemanticsDirty::Node),
+                );
+            }
         }
     }
 
