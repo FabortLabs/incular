@@ -7209,3 +7209,4 @@ packages/flutter/test/widgets/media_query_test.dart	1500	DeviceGestureSettings h
 packages/flutter/test/widgets/media_query_test.dart	1509	DeviceGestureSettings has reasonable equality	paired-match	upstream-media-query-display-metadata.md#platform-preferences-text-scalers-and-gesture-settings
 packages/flutter/test/widgets/media_query_test.dart	1480	MediaQueryData.fromWindow is created using window values	paired-match	upstream-media-query-display-metadata.md#legacy-window-projection-and-dimension-isolation
 packages/flutter/test/widgets/media_query_test.dart	2018	MediaQuery width and height can be listened to independently	paired-match	upstream-media-query-display-metadata.md#legacy-window-projection-and-dimension-isolation
+packages/flutter/test/widgets/media_query_test.dart	1773	MediaQuery partial dependencies	paired-match	upstream-media-query-display-metadata.md#full-aspect-dependency-matrix

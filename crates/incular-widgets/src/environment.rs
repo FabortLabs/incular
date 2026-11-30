@@ -38,6 +38,36 @@ pub struct MediaQuery {
 /// type to keep synchronized.
 pub type MediaQueryData = RuntimeEnvironment;
 
+macro_rules! media_field {
+    ($read:ident, $maybe:ident, $ty:ty, $context_read:ident, $fallback:expr) => {
+        #[doc = concat!("Reads only the nearest MediaQuery's `", stringify!($context_read), "` aspect, or its default.")]
+        #[must_use]
+        pub fn $read(context: &BuildContext<'_>) -> $ty {
+            Self::$maybe(context).unwrap_or_else(|| $fallback)
+        }
+
+        #[doc = concat!("Subscribes to `", stringify!($context_read), "` in the nearest MediaQuery, if one exists.")]
+        #[must_use]
+        pub fn $maybe(context: &BuildContext<'_>) -> Option<$ty> {
+            context.has_media_query_scope().then(|| context.$context_read())
+        }
+    };
+    ($read:ident, $maybe:ident, $ty:ty, $context_read:ident) => {
+        #[doc = concat!("Reads only the nearest MediaQuery's `", stringify!($context_read), "` aspect. Panics without a MediaQuery.")]
+        #[must_use]
+        #[track_caller]
+        pub fn $read(context: &BuildContext<'_>) -> $ty {
+            Self::$maybe(context).expect("No MediaQuery widget ancestor found")
+        }
+
+        #[doc = concat!("Subscribes to `", stringify!($context_read), "` in the nearest MediaQuery, if one exists.")]
+        #[must_use]
+        pub fn $maybe(context: &BuildContext<'_>) -> Option<$ty> {
+            context.has_media_query_scope().then(|| context.$context_read())
+        }
+    };
+}
+
 impl MediaQuery {
     #[must_use]
     pub fn new(data: RuntimeEnvironment, child: impl Into<Widget>) -> Self {
@@ -296,6 +326,63 @@ impl MediaQuery {
     #[track_caller]
     pub fn reduce_motion_of(context: &BuildContext<'_>) -> bool {
         Self::maybe_reduce_motion_of(context).expect("No MediaQuery widget ancestor found")
+    }
+
+    media_field!(padding_of, maybe_padding_of, incular_config::EdgeInsets, safe_insets);
+    media_field!(view_padding_of, maybe_view_padding_of, incular_config::EdgeInsets, view_padding);
+    media_field!(view_insets_of, maybe_view_insets_of, incular_config::EdgeInsets, view_insets);
+    media_field!(system_gesture_insets_of, maybe_system_gesture_insets_of, incular_config::EdgeInsets, system_gesture_insets);
+    media_field!(always_use_24_hour_format_of, maybe_always_use_24_hour_format_of, bool, always_use_24_hour_format);
+    media_field!(accessible_navigation_of, maybe_accessible_navigation_of, bool, accessible_navigation);
+    media_field!(invert_colors_of, maybe_invert_colors_of, bool, invert_colors);
+    media_field!(high_contrast_of, maybe_high_contrast_of, bool, high_contrast, false);
+    media_field!(on_off_switch_labels_of, maybe_on_off_switch_labels_of, bool, on_off_switch_labels, false);
+    media_field!(supports_announce_of, maybe_supports_announce_of, bool, supports_announce, false);
+    media_field!(bold_text_of, maybe_bold_text_of, bool, bold_text, false);
+    media_field!(navigation_mode_of, maybe_navigation_mode_of, incular_config::NavigationMode, navigation_mode);
+    media_field!(display_features_of, maybe_display_features_of, Vec<incular_config::DisplayFeature>, display_features);
+
+    /// Nearest MediaQuery's device gesture configuration. Panics without a scope.
+    #[must_use]
+    #[track_caller]
+    pub fn gesture_settings_of(context: &BuildContext<'_>) -> incular_config::DeviceGestureSettings {
+        Self::maybe_gesture_settings_of(context).expect("No MediaQuery widget ancestor found")
+    }
+
+    /// Subscribes only to the nearest MediaQuery's gesture configuration.
+    #[must_use]
+    pub fn maybe_gesture_settings_of(context: &BuildContext<'_>) -> Option<incular_config::DeviceGestureSettings> {
+        context.media_query_gesture_settings()
+    }
+
+    /// Reads the nearest scoped brightness, defaulting to light.
+    #[must_use]
+    pub fn platform_brightness_of(context: &BuildContext<'_>) -> incular_config::Brightness {
+        Self::maybe_platform_brightness_of(context).unwrap_or(incular_config::Brightness::Light)
+    }
+
+    /// Subscribes only to the nearest MediaQuery's brightness, if present.
+    #[must_use]
+    pub fn maybe_platform_brightness_of(context: &BuildContext<'_>) -> Option<incular_config::Brightness> {
+        context.media_query_platform_brightness()
+    }
+
+    /// The text scaler of the nearest MediaQuery, without host fallback.
+    #[must_use]
+    pub fn maybe_text_scaler_of(context: &BuildContext<'_>) -> Option<TextScaler> {
+        context.media_query_text_scaler()
+    }
+
+    /// The compatibility scale factor of the nearest MediaQuery, or 1.
+    #[must_use]
+    pub fn text_scale_factor_of(context: &BuildContext<'_>) -> f32 {
+        Self::maybe_text_scale_factor_of(context).unwrap_or(1.)
+    }
+
+    /// Subscribes to the nearest MediaQuery's compatibility scale factor.
+    #[must_use]
+    pub fn maybe_text_scale_factor_of(context: &BuildContext<'_>) -> Option<f32> {
+        context.media_query_text_scale()
     }
 
     /// Removes selected safe padding from the nearest media scope.

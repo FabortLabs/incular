@@ -87,6 +87,11 @@ struct RuntimeParagraphSpacingOverride(Option<f32>);
 // depends only on the field it reads and is not invalidated by changes to the
 // others. They are distinct from the `Runtime*` window values, so
 // `BuildContext::viewport` keeps ignoring `MediaQuery` overrides.
+#[derive(Clone, Copy)]
+struct MediaQueryScope;
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MediaQueryGestureSettings(incular_config::DeviceGestureSettings);
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct MediaQuerySize(Size);
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -136,6 +141,7 @@ macro_rules! media_query_aspects {
         /// Installs every aspect of `environment` into `context`, which must
         /// be the fresh environment of a `RuntimeEnvironment` scope.
         fn install_media_query_aspects(context: &DependencyContext, environment: &RuntimeEnvironment) {
+            context.set_erased(TypeId::of::<MediaQueryScope>(), Rc::new(MediaQueryScope));
             context.set_erased(TypeId::of::<MediaQueryWidth>(), Rc::new(MediaQueryWidth(environment.viewport.width)));
             context.set_erased(TypeId::of::<MediaQueryHeight>(), Rc::new(MediaQueryHeight(environment.viewport.height)));
             context.set_erased(TypeId::of::<MediaQueryOrientation>(), Rc::new(MediaQueryOrientation(orientation(environment.viewport))));
@@ -210,6 +216,7 @@ media_query_aspects! {
     RuntimeSystemGestureInsets from system_gesture_insets,
     RuntimeDisplayFeatures from display_features,
     MediaQueryDisplayCornerRadii from display_corner_radii,
+    MediaQueryGestureSettings from gesture_settings,
     RuntimeAlwaysUse24HourFormat from always_use_24_hour_format,
     RuntimeAccessibleNavigation from accessible_navigation,
     RuntimeInvertColors from invert_colors,
@@ -959,11 +966,11 @@ impl<'a> BuildContext<'a> {
             .and_then(|value| value.0)
     }
 
-    /// Flutter's `MediaQueryData.disableAnimations`, which Incular reads
-    /// from the reduced-motion preference.
+    /// Reads the scoped disable-animations preference, with the runtime's
+    /// reduced-motion setting as the fallback outside any MediaQuery.
     #[must_use]
     pub fn disable_animations(&self) -> bool {
-        self.reduced_motion()
+        self.media_query_disable_animations().unwrap_or_else(|| self.reduced_motion())
     }
 
     pub(crate) fn host_view_environment(&self) -> RuntimeEnvironment {
@@ -1042,6 +1049,18 @@ impl<'a> BuildContext<'a> {
     #[must_use]
     pub fn media_query_disable_animations(&self) -> Option<bool> {
         self.inner.depend::<MediaQueryDisableAnimations>().map(|value| value.0)
+    }
+
+    pub(crate) fn has_media_query_scope(&self) -> bool {
+        self.inner.depend::<MediaQueryScope>().is_some()
+    }
+
+    pub(crate) fn media_query_gesture_settings(&self) -> Option<incular_config::DeviceGestureSettings> {
+        self.inner.depend::<MediaQueryGestureSettings>().map(|settings| settings.0)
+    }
+
+    pub(crate) fn media_query_text_scaler(&self) -> Option<incular_text::TextScaler> {
+        self.inner.depend::<MediaQueryTextScale>().map(|scaler| scaler.0)
     }
 
     pub(crate) fn media_query_reduce_motion(&self) -> Option<bool> {

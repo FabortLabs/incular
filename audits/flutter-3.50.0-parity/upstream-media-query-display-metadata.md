@@ -54,3 +54,14 @@ Mounted width and height subscribers observe the exact 800/600,
 900/600, and 900/700 sequence. The height reader does not rebuild
 for the first change, and the width reader does not rebuild for
 the second. All thirteen focused native view and lookup cases passed.
+
+## Full aspect dependency matrix
+
+All 50 exact variants of pinned registration 1773 passed. Incular
+now exposes the scoped required and optional accessors for the same
+25 fields. Each mounted native reader is checked through its first
+build, an equal snapshot copy, an unrelated field change, its own
+field change, and another equal copy. Only its own field change
+rebuilds it. A separate no-scope check verifies optional absence and
+the defined light, false, or unit-scale fallback. All 21 focused
+native scope, view, and accessibility-flag tests passed.
