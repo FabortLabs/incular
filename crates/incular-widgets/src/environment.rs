@@ -146,6 +146,7 @@ impl MediaQuery {
             data.accessible_navigation = platform.accessible_navigation;
             data.invert_colors = platform.invert_colors;
             data.reduced_motion = platform.reduced_motion;
+            data.disable_animations = platform.disable_animations;
             data.bold_text = platform.bold_text;
             data.high_contrast = platform.high_contrast;
             data.on_off_switch_labels = platform.on_off_switch_labels;
@@ -259,6 +260,18 @@ impl MediaQuery {
     #[track_caller]
     pub fn disable_animations_of(context: &BuildContext<'_>) -> bool {
         Self::maybe_disable_animations_of(context).expect("No MediaQuery widget ancestor found")
+    }
+
+    /// Reads only the nearest scope's separate reduced-motion preference.
+    #[must_use]
+    pub fn maybe_reduce_motion_of(context: &BuildContext<'_>) -> Option<bool> {
+        context.media_query_reduce_motion()
+    }
+
+    #[must_use]
+    #[track_caller]
+    pub fn reduce_motion_of(context: &BuildContext<'_>) -> bool {
+        Self::maybe_reduce_motion_of(context).expect("No MediaQuery widget ancestor found")
     }
 
     /// Removes selected safe padding from the nearest media scope.

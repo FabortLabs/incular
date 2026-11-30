@@ -297,6 +297,9 @@ pub struct RuntimeEnvironment {
     pub locales: Vec<Locale>,
     pub text_direction: TextDirection,
     pub reduced_motion: bool,
+    /// An independent disable-animations preference. Unspecified hosts
+    /// that report only one motion preference retain the old fallback.
+    pub disable_animations: Option<bool>,
     /// Native high-contrast/accessibility preference. This is intentionally
     /// independent of [`Brightness`]; platforms that cannot observe it leave
     /// the documented default (`false`) rather than inferring it from theme.
@@ -364,6 +367,7 @@ impl Default for RuntimeEnvironment {
             locales: Vec::new(),
             text_direction: defaults.text_direction,
             reduced_motion: defaults.reduced_motion,
+            disable_animations: None,
             high_contrast: false,
             system_gesture_insets: EdgeInsets::ZERO,
             display_features: Vec::new(),
@@ -438,6 +442,15 @@ impl MediaQueryEdges {
 }
 
 impl RuntimeEnvironment {
+    /// Effective Flutter disableAnimations value for this snapshot.
+    #[must_use]
+    pub const fn animations_disabled(&self) -> bool {
+        match self.disable_animations {
+            Some(disabled) => disabled,
+            None => self.reduced_motion,
+        }
+    }
+
     /// Replaces or clears this view's corner metadata, leaving every other
     /// media field unchanged (Flutter's applyDisplayCornerRadii).
     #[must_use]

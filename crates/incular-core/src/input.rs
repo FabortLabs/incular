@@ -319,6 +319,14 @@ pub struct DeviceGestureSettings {
     pub touch_slop: Option<f32>,
 }
 
+impl std::hash::Hash for DeviceGestureSettings {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        // PartialEq treats positive and negative zero as equal.
+        let bits = self.touch_slop.map(|value| if value == 0. { 0 } else { value.to_bits() });
+        std::hash::Hash::hash(&bits, state);
+    }
+}
+
 impl DeviceGestureSettings {
     /// Settings with the given touch slop.
     #[must_use]

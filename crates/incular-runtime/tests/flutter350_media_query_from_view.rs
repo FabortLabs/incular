@@ -194,3 +194,219 @@ fn widgets_app_explicit_media_snapshot_does_not_follow_host_metrics() {
         Size::new(640., 450.)
     );
 }
+
+#[test]
+fn a_mounted_from_view_merges_platform_preferences_without_overriding_view_metrics() {
+    use incular_config::{
+        DeviceGestureSettings, DisplayCornerRadii, DisplayFeature, DisplayFeatureState,
+        DisplayFeatureType,
+    };
+    use incular_core::{Offset, Rect};
+    use incular_text::{TextScaler, TextScalerKind};
+
+    let view_data = RuntimeEnvironment {
+        safe_insets: EdgeInsets::all(4.),
+        view_padding: EdgeInsets::all(8.),
+        view_insets: EdgeInsets::all(12.),
+        system_gesture_insets: EdgeInsets::all(16.),
+        display_corner_radii: Some(DisplayCornerRadii::all(Size::new(15., 19.))),
+        display_features: vec![DisplayFeature {
+            bounds: Rect::from_origin_size(Offset::new(15., 10.), Size::new(20., 2.)),
+            kind: DisplayFeatureType::Cutout,
+            state: DisplayFeatureState::Unknown,
+        }],
+        gesture_settings: DeviceGestureSettings::new(Some(7.)),
+        text_scale: 123.,
+        brightness: Brightness::Dark,
+        accessible_navigation: true,
+        invert_colors: true,
+        reduced_motion: true,
+        disable_animations: Some(true),
+        bold_text: true,
+        high_contrast: true,
+        on_off_switch_labels: true,
+        supports_announce: true,
+        always_use_24_hour_format: true,
+        navigation_mode: NavigationMode::Directional,
+        ..Default::default()
+    };
+    let platform = RuntimeEnvironment {
+        accessible_navigation: true,
+        invert_colors: true,
+        reduced_motion: true,
+        disable_animations: Some(true),
+        bold_text: true,
+        high_contrast: true,
+        on_off_switch_labels: true,
+        supports_announce: true,
+        always_use_24_hour_format: true,
+        navigation_mode: NavigationMode::Directional,
+        brightness: Brightness::Dark,
+        text_scale: 1234.,
+        viewport: Size::new(999., 999.),
+        scale_factor: 99.,
+        safe_insets: EdgeInsets::all(99.),
+        view_padding: EdgeInsets::all(99.),
+        view_insets: EdgeInsets::all(99.),
+        system_gesture_insets: EdgeInsets::all(99.),
+        gesture_settings: DeviceGestureSettings::new(Some(99.)),
+        ..Default::default()
+    };
+
+    for overridden in [false, true] {
+        let mut source = view_data.clone();
+        if overridden {
+            // Deliberately conflict with every parent preference, but
+            // keep the same physical view and gesture settings.
+            source.brightness = Brightness::Light;
+            source.accessible_navigation = false;
+            source.invert_colors = false;
+            source.reduced_motion = false;
+            source.disable_animations = Some(false);
+            source.bold_text = false;
+            source.high_contrast = false;
+            source.on_off_switch_labels = false;
+            source.supports_announce = false;
+            source.always_use_24_hour_format = false;
+            source.navigation_mode = NavigationMode::Traditional;
+        }
+        let view = ViewController::new(ViewId::PRIMARY, ViewMetrics::new(2400, 1800, 3.), source);
+        let captured = Rc::new(RefCell::new(None));
+        let child = Builder::new({
+            let captured = captured.clone();
+            move |context| {
+                let scaler = MediaQuery::text_scaler_of(context);
+                captured.replace(Some((
+                    MediaQuery::of(context),
+                    scaler,
+                    MediaQuery::disable_animations_of(context),
+                    MediaQuery::reduce_motion_of(context),
+                )));
+                SizedBox::shrink().into()
+            }
+        });
+        let scoped = MediaQuery::from_view(view.clone(), child);
+        let root = if overridden {
+            Widget::from(MediaQuery::new(platform.clone(), scoped))
+        } else {
+            scoped
+        };
+        let mut runtime = Runtime::new(root).unwrap();
+        frame(&mut runtime);
+        let (data, scaler, disables, reduces) = captured.borrow_mut().take().unwrap();
+        assert_eq!(data.viewport, Size::new(800., 600.));
+        assert_eq!(data.scale_factor, 3.);
+        assert_eq!(data.safe_insets, view_data.safe_insets);
+        assert_eq!(data.view_padding, view_data.view_padding);
+        assert_eq!(data.view_insets, view_data.view_insets);
+        assert_eq!(data.system_gesture_insets, view_data.system_gesture_insets);
+        assert_eq!(data.gesture_settings, view_data.gesture_settings);
+        assert_eq!(data.display_features, view_data.display_features);
+        assert_eq!(data.display_corner_radii, view_data.display_corner_radii);
+
+        let raw = MediaQuery::data_from_view(&view, overridden.then_some(&platform));
+        assert_eq!(data, raw, "mounted and direct view projections match");
+        assert!(!format!("{data:?}").contains('\n'));
+        assert_eq!(data, data.clone());
+        assert_eq!(data.brightness, Brightness::Dark);
+        assert!(
+            data.accessible_navigation
+                && data.invert_colors
+                && data.bold_text
+                && data.high_contrast
+        );
+        assert!(
+            data.on_off_switch_labels && data.supports_announce && data.always_use_24_hour_format
+        );
+        assert!(disables && reduces);
+        if overridden {
+            assert_eq!(data.navigation_mode, NavigationMode::Directional);
+            assert_eq!(scaler.kind(), TextScalerKind::Linear);
+            assert_eq!(scaler, TextScaler::linear(1234.));
+        } else {
+            assert_eq!(data.navigation_mode, NavigationMode::Traditional);
+            assert_eq!(scaler.kind(), TextScalerKind::System);
+            assert_eq!(scaler, TextScaler::system(123.));
+            assert_eq!(MediaQuery::system_text_scaler_from_view(&view), scaler);
+        }
+    }
+}
+
+#[test]
+fn animation_disabling_and_reduced_motion_are_independent_aspects() {
+    use incular_widgets::Column;
+
+    let disables = Rc::new(RefCell::new(Vec::new()));
+    let reduces = Rc::new(RefCell::new(Vec::new()));
+    let disable_child = Widget::from(Builder::new({
+        let reads = disables.clone();
+        move |context| {
+            reads
+                .borrow_mut()
+                .push(MediaQuery::disable_animations_of(context));
+            SizedBox::shrink().into()
+        }
+    }));
+    let reduce_child = Widget::from(Builder::new({
+        let reads = reduces.clone();
+        move |context| {
+            reads
+                .borrow_mut()
+                .push(MediaQuery::reduce_motion_of(context));
+            SizedBox::shrink().into()
+        }
+    }));
+    let body: Widget = Column::new([disable_child, reduce_child]).into();
+    let scene = |disable_animations, reduced_motion| {
+        Widget::from(MediaQuery::new(
+            RuntimeEnvironment {
+                disable_animations: Some(disable_animations),
+                reduced_motion,
+                ..Default::default()
+            },
+            body.clone(),
+        ))
+    };
+    let mut runtime = Runtime::new(scene(false, false)).unwrap();
+    frame(&mut runtime);
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene(false, true)).unwrap();
+    frame(&mut runtime);
+    assert_eq!(disables.borrow().as_slice(), [false]);
+    assert_eq!(reduces.borrow().as_slice(), [false, true]);
+
+    runtime.schedule_update(root, scene(true, true)).unwrap();
+    frame(&mut runtime);
+    assert_eq!(disables.borrow().as_slice(), [false, true]);
+    assert_eq!(reduces.borrow().as_slice(), [false, true]);
+    assert!(
+        RuntimeEnvironment {
+            reduced_motion: true,
+            ..Default::default()
+        }
+        .animations_disabled()
+    );
+}
+
+#[test]
+fn the_device_gesture_snapshot_compares_and_hashes_the_touch_slop_value() {
+    use incular_config::DeviceGestureSettings;
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let hash = |settings: DeviceGestureSettings| {
+        let mut hasher = DefaultHasher::new();
+        settings.hash(&mut hasher);
+        hasher.finish()
+    };
+    let a = DeviceGestureSettings::new(Some(16.));
+    let b = DeviceGestureSettings::new(Some(8.));
+    let c = DeviceGestureSettings::from_physical(Some(48.), 3.);
+    assert_eq!(a, c);
+    assert_ne!(a, b);
+    assert_eq!(hash(a), hash(c));
+    assert_ne!(hash(a), hash(b));
+    // Rust float equality equates both encodings of zero.
+    let positive = DeviceGestureSettings::new(Some(0.));
+    let negative = DeviceGestureSettings::new(Some(-0.));
+    assert_eq!(positive, negative);
+    assert_eq!(hash(positive), hash(negative));
+}

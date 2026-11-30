@@ -121,6 +121,8 @@ struct MediaQueryPlatformBrightness(Brightness);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct MediaQueryDisableAnimations(bool);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MediaQueryReduceMotion(bool);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct MediaQueryNavigationMode(incular_config::NavigationMode);
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct MediaQueryPadding(EdgeInsets);
@@ -140,6 +142,10 @@ macro_rules! media_query_aspects {
             context.set_erased(
                 TypeId::of::<MediaQueryTextScale>(),
                 Rc::new(MediaQueryTextScale(incular_text::TextScaler::linear(environment.text_scale))),
+            );
+            context.set_erased(
+                TypeId::of::<MediaQueryDisableAnimations>(),
+                Rc::new(MediaQueryDisableAnimations(environment.animations_disabled())),
             );
             $(
                 context.set_erased(
@@ -170,6 +176,12 @@ macro_rules! media_query_aspects {
                     Rc::new(MediaQueryTextScale(incular_text::TextScaler::linear(next.text_scale))),
                 );
             }
+            if previous.animations_disabled() != next.animations_disabled() {
+                context.set_erased(
+                    TypeId::of::<MediaQueryDisableAnimations>(),
+                    Rc::new(MediaQueryDisableAnimations(next.animations_disabled())),
+                );
+            }
             $(
                 if previous.$field != next.$field {
                     context.set_erased(
@@ -186,7 +198,7 @@ media_query_aspects! {
     MediaQuerySize from viewport,
     MediaQueryDevicePixelRatio from scale_factor,
     MediaQueryPlatformBrightness from brightness,
-    MediaQueryDisableAnimations from reduced_motion,
+    MediaQueryReduceMotion from reduced_motion,
     MediaQueryNavigationMode from navigation_mode,
     MediaQueryPadding from safe_insets,
     MediaQueryViewPadding from view_padding,
@@ -1030,6 +1042,10 @@ impl<'a> BuildContext<'a> {
     #[must_use]
     pub fn media_query_disable_animations(&self) -> Option<bool> {
         self.inner.depend::<MediaQueryDisableAnimations>().map(|value| value.0)
+    }
+
+    pub(crate) fn media_query_reduce_motion(&self) -> Option<bool> {
+        self.inner.depend::<MediaQueryReduceMotion>().map(|value| value.0)
     }
 
     pub(crate) fn media_query_display_corner_radii(

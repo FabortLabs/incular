@@ -20,5 +20,24 @@ The default direct from-view case is partial: native verifies size,
 scale, all default flags represented by the snapshot, absent display
 corners, empty display features and a one-line debug view. Raw native
 environment snapshots are structurally comparable, but do not expose
-Dart's hashCode contract or separate default motion values on the
-same platform preference. All twelve focused native tests passed.
+Dart's hashCode contract. All twelve focused native tests passed.
+
+## Platform preferences, text scalers, and gesture settings
+
+The exact pinned cases at 169, 222, 281, 351, 1446, 1471, 1500,
+and 1509 passed. Native from-view projection uses a retained view's
+dimensions, padding, insets, gestures, features and corners even
+when every parent value conflicts. Parent data supplies platform
+preferences and a linear text scaler; without it, the view supplies
+the settings and a system scaler. Mounted and direct projections
+agree. The two direct projection registrations at 169 and 222 are
+partial because their full-data hashCode assertion has no native
+snapshot API.
+
+The scoped flags for disabling animations and reducing motion now
+update their own subscribers independently. A host that only
+supplies the existing reduced-motion preference retains its fallback
+behavior. Equal touch slop values compare and hash alike, including
+both signed encodings of zero; different fixture values give
+different hashes. All fifteen focused native metadata, view and
+lookup tests passed.
