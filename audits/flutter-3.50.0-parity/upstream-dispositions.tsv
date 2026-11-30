@@ -6566,3 +6566,8 @@ packages/flutter/test/widgets/navigator_test.dart	5705	nested Navigators with a 
 packages/flutter/test/widgets/navigator_test.dart	5833	starting with one route as usual	paired-match	upstream-navigator-android-back-ownership.md#declarative-page-stacks
 packages/flutter/test/widgets/navigator_test.dart	5946	starting with existing route history	paired-match	upstream-navigator-android-back-ownership.md#declarative-page-stacks
 packages/flutter/test/widgets/navigator_test.dart	6032	popping a page with canPop true still calls onPopInvoked	paired-match	upstream-navigator-android-back-ownership.md#declarative-page-stacks
+packages/flutter/test/widgets/navigator_test.dart	239	Navigator can push Route created through page class as Pageless route	paired-match	upstream-navigator-page-lifetimes.md
+packages/flutter/test/widgets/navigator_test.dart	1037	Page-based route pop before push finishes	paired-match	upstream-navigator-page-lifetimes.md
+packages/flutter/test/widgets/navigator_test.dart	1066	Pages update does update overlay correctly	paired-match	upstream-navigator-page-lifetimes.md
+packages/flutter/test/widgets/navigator_test.dart	3810	can initialize with pages list	paired-match	upstream-navigator-page-lifetimes.md
+packages/flutter/test/widgets/navigator_test.dart	4315	can work with pageless route	paired-match	upstream-navigator-page-lifetimes.md

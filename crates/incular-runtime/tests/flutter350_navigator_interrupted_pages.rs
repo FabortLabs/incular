@@ -687,3 +687,207 @@ fn a_declarative_animated_pop_reports_only_surviving_predecessors() {
         ["pop top root", "remove middle root", "top root top"]
     );
 }
+
+fn assert_only_page(host: &Host, visible: &str, candidates: &[&str]) {
+    for &candidate in candidates {
+        assert_eq!(
+            host.visible(candidate),
+            usize::from(candidate == visible),
+            "{candidate}"
+        );
+    }
+    assert_eq!(host.nav.current().unwrap().name, visible);
+}
+
+/// navigator_test.dart:239
+#[test]
+fn a_route_built_from_a_page_can_be_pushed_as_a_pageless_route() {
+    let home = page("home");
+    let mut host = Host::mount([home]);
+    let home_id = host.id();
+    let removed = Rc::new(RefCell::new(Vec::<String>::new()));
+    host.nav.set_on_did_remove_page({
+        let removed = removed.clone();
+        move |page| removed.borrow_mut().push(page.name)
+    });
+
+    let buffered = host.nav.push_with_result::<()>(Route::from(page("page")));
+    host.settle(1);
+    assert_only_page(&host, "page", &["home", "page"]);
+    assert!(!buffered.is_complete());
+    assert_eq!(host.nav.pop().unwrap().name, "page");
+    host.settle(1_100_000);
+    assert_only_page(&host, "home", &["home", "page"]);
+    assert_eq!(host.id(), home_id);
+    assert!(buffered.is_complete());
+    assert!(
+        removed.borrow().is_empty(),
+        "a pageless push never removes a Page declaration"
+    );
+}
+
+/// navigator_test.dart:1037
+#[test]
+fn popping_a_declarative_page_before_its_push_settles_restores_the_original_element() {
+    let first = page("Page 1");
+    let mut host = Host::mount([first.clone()]);
+    let key = Key::from("Page 1");
+    let old_home = host.runtime.tree().element_with_key(&key).unwrap();
+    let removed = Rc::new(RefCell::new(Vec::<String>::new()));
+    host.nav.set_on_did_remove_page({
+        let removed = removed.clone();
+        move |page| removed.borrow_mut().push(page.name)
+    });
+    host.set([first, page("Page 2")], 1);
+    host.draw(1);
+    host.draw(1);
+    let entering = host.nav.current().unwrap().transition.animation().unwrap();
+    assert!(entering.is_animating() && !entering.is_completed());
+    assert_eq!(host.nav.pop().unwrap().name, "Page 2");
+    host.settle(2);
+    assert_only_page(&host, "Page 1", &["Page 1", "Page 2"]);
+    assert_eq!(host.runtime.tree().element_with_key(&key), Some(old_home));
+    assert_eq!(removed.take(), ["Page 2"]);
+}
+
+/// navigator_test.dart:1066
+#[test]
+fn removing_a_lower_page_updates_the_overlay_without_replacing_the_visible_page() {
+    let visible = page("page 1");
+    let mut host = Host::mount([page("page 0"), visible.clone()]);
+    let key = Key::from("page 1");
+    let top = host.runtime.tree().element_with_key(&key).unwrap();
+    let route_id = host.id();
+    assert_only_page(&host, "page 1", &["page 0", "page 1"]);
+    assert!(host.mounted("page 0"));
+
+    host.set([visible], 1);
+    assert_only_page(&host, "page 1", &["page 0", "page 1"]);
+    assert!(!host.mounted("page 0"));
+    assert_eq!(host.runtime.tree().element_with_key(&key), Some(top));
+    host.settle(2);
+    assert_only_page(&host, "page 1", &["page 0", "page 1"]);
+    assert_eq!(host.runtime.tree().element_with_key(&key), Some(top));
+    assert_eq!(host.id(), route_id);
+}
+
+/// navigator_test.dart:3810
+#[test]
+fn an_initial_declarative_history_reveals_its_mounted_pages_in_reverse_order() {
+    let nav = Navigator::new();
+    let declaration = Rc::new(RefCell::new(vec![
+        "initial".to_owned(),
+        "second".to_owned(),
+        "third".to_owned(),
+    ]));
+    nav.set_on_did_remove_page({
+        let declaration = declaration.clone();
+        move |page| assert_eq!(declaration.borrow_mut().pop(), Some(page.name))
+    });
+    let titles = ["initial", "second", "third"];
+    let mut host = Host::mount_navigator(nav, titles.map(page));
+    let element_ids = titles.map(|name| {
+        host.runtime
+            .tree()
+            .element_with_key(&Key::from(name))
+            .unwrap()
+    });
+    assert_only_page(&host, "third", &titles);
+    for (step, name) in [(1, "second"), (2, "initial")] {
+        assert_eq!(host.nav.pop().unwrap().name, titles[3 - step]);
+        host.settle(1_100_000 * step as u64);
+        assert_only_page(&host, name, &titles);
+        assert_eq!(
+            host.runtime.tree().element_with_key(&Key::from(name)),
+            Some(element_ids[2 - step])
+        );
+        assert_eq!(declaration.borrow().len(), 3 - step);
+    }
+}
+
+/// navigator_test.dart:4315
+#[test]
+fn pageless_routes_reorder_with_their_owner_and_do_not_remove_page_declarations() {
+    let [first, second, third] = ["initial", "second", "third"].map(page);
+    let mut host = Host::mount([first.clone(), second.clone()]);
+    let names = [
+        "initial",
+        "second",
+        "third",
+        "second-pageless1",
+        "second-pageless2",
+        "third-pageless1",
+    ];
+    let declaration = Rc::new(RefCell::new(vec![
+        "initial".to_owned(),
+        "second".to_owned(),
+    ]));
+    host.nav.set_on_did_remove_page({
+        let declaration = declaration.clone();
+        move |page| {
+            declaration
+                .borrow_mut()
+                .retain(|current| *current != page.name)
+        }
+    });
+    assert_only_page(&host, "second", &names);
+    for name in ["second-pageless1", "second-pageless2"] {
+        host.nav.push(Route::from(page(name)));
+    }
+    host.settle(1);
+    assert_only_page(&host, "second-pageless2", &names);
+    declaration.borrow_mut().push("third".to_owned());
+    host.set([first.clone(), second.clone(), third.clone()], 1_100_000);
+    host.settle(1_100_001);
+    assert_only_page(&host, "third", &names);
+    host.nav.push(Route::from(page("third-pageless1")));
+    host.settle(2_200_000);
+    assert_only_page(&host, "third-pageless1", &names);
+
+    declaration.borrow_mut().swap(1, 2);
+    let kept = host
+        .runtime
+        .tree()
+        .element_with_key(&Key::from("second-pageless2"))
+        .unwrap();
+    host.set([first, third, second], 3_300_000);
+    assert_only_page(&host, "second-pageless2", &names);
+    assert_eq!(
+        host.runtime
+            .tree()
+            .element_with_key(&Key::from("second-pageless2")),
+        Some(kept)
+    );
+    assert_eq!(
+        host.nav
+            .routes()
+            .iter()
+            .map(|route| route.name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "initial",
+            "third",
+            "third-pageless1",
+            "second",
+            "second-pageless1",
+            "second-pageless2"
+        ]
+    );
+
+    for (i, (next, remaining)) in [
+        ("second-pageless1", 3),
+        ("second", 3),
+        ("third-pageless1", 2),
+        ("third", 2),
+        ("initial", 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let outgoing = host.nav.pop().unwrap().name;
+        host.settle(4_400_000 + i as u64 * 1_100_000);
+        assert_only_page(&host, next, &names);
+        assert!(!host.mounted(&outgoing));
+        assert_eq!(declaration.borrow().len(), remaining);
+    }
+}
