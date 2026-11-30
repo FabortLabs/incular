@@ -162,7 +162,7 @@ pub mod prelude {
         BackDispatchReport, BackDispatcher, BottomSheet, DeclarativePagesError, DelegatedTransition,
         Dialog, GeneralDialog,
         GeneralDialogError,
-        HeroController, InitialRouteError, InitialRouteErrorKind, InitialRouteReport,
+        HeroController, HeroControllerScope, InitialRouteError, InitialRouteErrorKind, InitialRouteReport,
         InitialRouteWarning, LocalHistoryEntry,
         ModalBarrier, NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigationEvent, NavigationRestoreReport,
         Navigator, NavigatorObserver, NavigatorSnapshot, Overlay, OverlayEntry,

@@ -294,3 +294,44 @@ fn a_page_route_builder_starts_and_reverses_a_hero_flight() {
         assert_curve_flight(pop, true, Curve::Linear, None, |t| t);
     }
 }
+
+
+#[test]
+fn an_inherited_controller_automatically_paints_its_shuttle_in_the_navigator_overlay() {
+    use incular_navigation::HeroControllerScope;
+
+    let navigator = Navigator::new();
+    let controller = HeroController::with_create_rect_tween(HeroRectTween::linear);
+    navigator.push(Route::new("/home", hero_page(10., 20., 40., 40., BLUE)));
+    let mut runtime = Runtime::new(Stack::new(Vec::<Widget>::new()).into()).unwrap();
+    let outlet = Rc::new(RefCell::new(RouteOutlet::new(&navigator, &runtime.spawner().scope())));
+    runtime.register_builder(runtime.tree().root().unwrap(), {
+        let outlet = outlet.clone();
+        let controller = controller.clone();
+        move || Stack::new([Widget::from(HeroControllerScope::new(controller.clone(), outlet.borrow().widget()))]).into()
+    }).unwrap();
+    let constraints = Constraints::tight(Size::new(800., 600.));
+    let start = Instant::now();
+    runtime.run_frame_at(constraints, start).unwrap();
+    RouteOutlet::attach(&outlet, &mut runtime).unwrap();
+    let present = |runtime: &mut Runtime, frame| {
+        RouteOutlet::present_frame_at(&outlet, runtime, constraints, start + Duration::from_millis(frame * FRAME_MS)).unwrap().0
+    };
+    for frame in 0..3 {
+        present(&mut runtime, frame);
+    }
+    assert_eq!(controller.navigator().unwrap().current().unwrap().name, "/home");
+
+    navigator.push(PageRouteBuilder::new("/details", hero_page(100., 150., 80., 60., ORANGE)).build());
+    for frame in 3..10 {
+        present(&mut runtime, frame);
+    }
+    let push = present(&mut runtime, 10);
+    assert!(paints_shuttle(&push), "no extra user-supplied flight overlay is required");
+    assert!(runtime.tree().element_with_key(&shuttle_key()).is_some());
+    for frame in 11..25 {
+        present(&mut runtime, frame);
+    }
+    assert!(runtime.tree().element_with_key(&shuttle_key()).is_none());
+    assert!(!paints_shuttle(&present(&mut runtime, 25)));
+}

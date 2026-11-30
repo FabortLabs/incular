@@ -3,17 +3,25 @@
 
 use std::{
     cell::{Cell, RefCell},
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
-use incular_core::Rect;
+use incular_core::{FlutterError, FlutterErrorDetails, IdGenerator, Rect};
 use incular_widgets::internal::HeroFlights;
 use incular_widgets::{
-    AnimationController, AnimationStatus, CreateRectTween, HeroFlightDirection, HeroRectTween,
-    Widget,
+    AnimationController, AnimationStatus, BuildContext, CreateRectTween, HeroFlightDirection,
+    HeroRectTween, Widget,
 };
 
+use super::navigator::WeakNavigator;
 use super::{NavigationEvent, Navigator, NavigatorObserver, Route, RouteId, RoutePresentation};
+
+static HERO_CONTROLLER_IDS: IdGenerator = IdGenerator::new();
+type NavigationObserver = Rc<dyn Fn(&NavigationEvent)>;
+
+thread_local! {
+    static EMPTY_HERO_SCOPE: Rc<ScopedHeroController> = Rc::new(ScopedHeroController(None));
+}
 
 /// Flutter's `HeroController`: when a navigator's top route changes between
 /// two pages, the heroes with a tag in both fly from one to the other along
@@ -27,6 +35,90 @@ use super::{NavigationEvent, Navigator, NavigatorObserver, Route, RouteId, Route
 pub struct HeroController {
     flights: HeroFlights,
     observer: Rc<RefCell<Option<NavigatorObserver>>>,
+    observe_navigation: Rc<RefCell<Option<NavigationObserver>>>,
+    scopes: Rc<RefCell<ScopeClaims>>,
+    scope_value: Rc<RefCell<Weak<ScopedHeroController>>>,
+    id: u64,
+}
+
+#[derive(Default)]
+struct ScopeClaims {
+    next: u64,
+    claims: Vec<(u64, WeakNavigator)>,
+    validation_queued: bool,
+}
+
+/// One mounted Navigator's claim to a scoped controller.
+#[doc(hidden)]
+pub struct HeroControllerAttachment {
+    controller: HeroController,
+    claim: u64,
+}
+
+impl Drop for HeroControllerAttachment {
+    fn drop(&mut self) {
+        self.controller.release_scope(self.claim);
+    }
+}
+
+/// Supplies a HeroController to the closest descendant Navigator, or
+/// deliberately hides an inherited controller from a subtree.
+#[derive(Clone)]
+pub struct HeroControllerScope {
+    controller: Option<HeroController>,
+    child: Widget,
+}
+
+#[derive(Clone)]
+struct ScopedHeroController(Option<HeroController>);
+
+impl HeroControllerScope {
+    #[must_use]
+    pub fn new(controller: HeroController, child: impl Into<Widget>) -> Self {
+        Self {
+            controller: Some(controller),
+            child: child.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn none(child: impl Into<Widget>) -> Self {
+        Self {
+            controller: None,
+            child: child.into(),
+        }
+    }
+
+    /// Returns the controller hosted by this scope, if it does not mask one.
+    #[must_use]
+    pub fn controller(&self) -> Option<&HeroController> {
+        self.controller.as_ref()
+    }
+
+    /// Resolves the nearest mounted scope, registering a dependency.
+    #[must_use]
+    pub fn maybe_of(context: &BuildContext<'_>) -> Option<HeroController> {
+        context.depend_on::<ScopedHeroController>()?.0
+    }
+
+    /// Gets the nearest scoped controller.
+    ///
+    /// # Panics
+    /// Panics when no controller is visible in this context.
+    #[must_use]
+    pub fn of(context: &BuildContext<'_>) -> HeroController {
+        Self::maybe_of(context).expect("HeroControllerScope::of found no visible controller")
+    }
+}
+
+impl From<HeroControllerScope> for Widget {
+    fn from(scope: HeroControllerScope) -> Self {
+        let value = match scope.controller {
+            Some(controller) => controller.inherited_scope_value(),
+            None => EMPTY_HERO_SCOPE.with(Clone::clone),
+        };
+        incular_widgets::internal::shared_environment_scope(value, scope.child)
+    }
 }
 
 impl Default for HeroController {
@@ -53,18 +145,55 @@ impl HeroController {
         Self {
             flights: HeroFlights::new(create_rect_tween),
             observer: Rc::new(RefCell::new(None)),
+            observe_navigation: Rc::new(RefCell::new(None)),
+            scopes: Rc::new(RefCell::new(ScopeClaims::default())),
+            scope_value: Rc::new(RefCell::new(Weak::new())),
+            id: HERO_CONTROLLER_IDS.next(),
         }
+    }
+
+    fn inherited_scope_value(&self) -> Rc<ScopedHeroController> {
+        // Dependents are notified only when the controller identity changes.
+        // Keep a weak cache so the scope and its controller cannot own a cycle.
+        let mut cached = self.scope_value.borrow_mut();
+        if let Some(value) = cached.upgrade() {
+            return value;
+        }
+        let value = Rc::new(ScopedHeroController(Some(self.clone())));
+        *cached = Rc::downgrade(&value);
+        value
+    }
+
+    /// Observes the actual lifecycle events received by this controller.
+    /// Only the attached navigator contributes events. Replacing the
+    /// callback does not move the controller or replay history.
+    pub fn set_navigation_observer(&self, observe: impl Fn(&NavigationEvent) + 'static) {
+        let previous = self
+            .observe_navigation
+            .borrow_mut()
+            .replace(Rc::new(observe));
+        drop(previous);
     }
 
     /// Observes `navigator`, replacing any navigator observed before.
     /// From then on its routes register their heroes; a route already
     /// mounted rebuilds its content once to do so.
     pub fn attach(&self, navigator: &Navigator) {
+        if self
+            .observer
+            .borrow()
+            .as_ref()
+            .and_then(NavigatorObserver::navigator)
+            .is_some_and(|current| current.downgrade().points_to(navigator))
+        {
+            return;
+        }
         for route in navigator.routes() {
             route.heroes().activate();
         }
-        let controller = self.clone();
-        let routes = navigator.clone();
+        let flights = self.flights.clone();
+        let routes = navigator.downgrade();
+        let observe = Rc::downgrade(&self.observe_navigation);
         // A pop commits `Popped` immediately before its `ActiveRouteChanged`,
         // so the popped route is known when the top change arrives. Its
         // reverse animation starts on the next frame, after this event.
@@ -73,26 +202,39 @@ impl HeroController {
         let pushing = Cell::new(None::<RouteId>);
         let observer = navigator.observe(move |event| {
             // Pushes, replacements and page reconciliation all add routes.
-            for route in routes.routes() {
+            let Some(navigator) = routes.upgrade() else {
+                return;
+            };
+            for route in navigator.routes() {
                 route.heroes().activate();
             }
-            match event {
+            match &event {
                 NavigationEvent::Pushed { route, .. } => pushing.set(Some(route.id)),
                 NavigationEvent::Popped { route, .. } => popping.set(Some(route.id)),
                 NavigationEvent::Removed { route, .. } => removing.set(Some(route.id)),
                 NavigationEvent::ActiveRouteChanged { previous, current } => {
-                    let (popped, removed, pushed) = (popping.take(), removing.take(), pushing.take());
-                    let (Some(previous), Some(current)) = (previous, current) else {
-                        return;
-                    };
-                    if removed == Some(previous.id) && pushed != Some(current.id) {
-                        // An immediate removal has no outgoing animation,
-                        // except that a batch push still has its own flight.
-                        return;
+                    let (popped, removed, pushed) =
+                        (popping.take(), removing.take(), pushing.take());
+                    if let (Some(previous), Some(current)) = (previous, current)
+                        && (removed != Some(previous.id) || pushed == Some(current.id))
+                    {
+                        // Immediate removal has no outgoing flight, unless
+                        // a batch push still contributes its own animation.
+                        Self::maybe_start_hero_transition(
+                            &flights,
+                            previous,
+                            current,
+                            popped == Some(previous.id),
+                        );
                     }
-                    controller.did_change_top(&current, &previous, popped == Some(previous.id));
                 }
                 _ => {}
+            }
+            let callback = observe
+                .upgrade()
+                .and_then(|observe| observe.borrow().clone());
+            if let Some(callback) = callback {
+                callback(&event);
             }
         });
         *self.observer.borrow_mut() = Some(observer);
@@ -110,14 +252,128 @@ impl HeroController {
         self.flights.overlay()
     }
 
-    /// `didChangeTop`, with `popped` for `didPop` (the previous top left the
-    /// stack) rather than `didPush` or a replacement.
-    fn did_change_top(&self, top: &Route, previous_top: &Route, popped: bool) {
-        self.maybe_start_hero_transition(previous_top, top, popped);
+    /// The navigator that currently owns this controller, if any.
+    #[must_use]
+    pub fn navigator(&self) -> Option<Navigator> {
+        self.observer
+            .borrow()
+            .as_ref()
+            .and_then(NavigatorObserver::navigator)
     }
 
-    /// `_maybeStartHeroTransition`.
-    fn maybe_start_hero_transition(&self, from: &Route, to: &Route, popped: bool) {
+    /// A stable identifier for its mounted overlay and scope-marker keys.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn scope_id(&self) -> u64 {
+        self.id
+    }
+
+    /// Binds a mounted scope claim until its widget unmounts.
+    #[doc(hidden)]
+    pub fn attach_scoped(&self, navigator: &Navigator) -> HeroControllerAttachment {
+        let (claim, validate) = {
+            let mut scopes = self.scopes.borrow_mut();
+            scopes.next = scopes
+                .next
+                .checked_add(1)
+                .expect("hero scope claim exhausted");
+            let claim = scopes.next;
+            scopes.claims.retain(|(_, owner)| owner.upgrade().is_some());
+            let shared = scopes
+                .claims
+                .iter()
+                .any(|(_, owner)| !owner.points_to(navigator));
+            scopes.claims.push((claim, navigator.downgrade()));
+            let validate = shared && !scopes.validation_queued && cfg!(debug_assertions);
+            scopes.validation_queued |= validate;
+            (claim, validate)
+        };
+        self.attach(navigator);
+        if validate {
+            let controller = self.clone();
+            incular_animation::scheduler::add_post_frame_callback(move |_| {
+                controller.validate_scopes();
+            });
+        }
+        HeroControllerAttachment {
+            controller: self.clone(),
+            claim,
+        }
+    }
+
+    fn release_scope(&self, claim: u64) {
+        let (released, fallback) = {
+            let mut scopes = self.scopes.borrow_mut();
+            let released = scopes
+                .claims
+                .iter()
+                .position(|(id, _)| *id == claim)
+                .and_then(|position| scopes.claims.remove(position).1.upgrade());
+            let fallback = scopes
+                .claims
+                .iter()
+                .rev()
+                .find_map(|(_, owner)| owner.upgrade());
+            (released, fallback)
+        };
+        if self.navigator().is_some_and(|owner| {
+            released
+                .as_ref()
+                .is_some_and(|released| owner.downgrade().points_to(released))
+        }) {
+            if let Some(fallback) = fallback {
+                self.attach(&fallback);
+            } else {
+                self.detach();
+            }
+        }
+    }
+
+    fn validate_scopes(&self) {
+        let pair = {
+            let mut scopes = self.scopes.borrow_mut();
+            scopes.validation_queued = false;
+            scopes.claims.retain(|(_, owner)| owner.upgrade().is_some());
+            let mut owners = scopes
+                .claims
+                .iter()
+                .rev()
+                .filter_map(|(_, owner)| owner.upgrade());
+            let primary = owners.next();
+            primary.and_then(|primary| {
+                owners
+                    .find(|candidate| !candidate.downgrade().points_to(&primary))
+                    .map(|other| (primary, other))
+            })
+        };
+        let Some((first, second)) = pair else {
+            return;
+        };
+        let describe = |navigator: &Navigator| {
+            let count = navigator
+                .routes()
+                .iter()
+                .filter(|route| route.transition.route_animation().is_some())
+                .count();
+            let noun = if count == 1 { "ticker" } else { "tickers" };
+            format!(
+                "NavigatorState#{:05x}(tickers: tracking {count} {noun})",
+                navigator.diagnostic_short_id()
+            )
+        };
+        let message = format!(
+            "A HeroController can not be shared by multiple Navigators. The Navigators that share the same HeroController are:\n- {}\n- {}\nPlease create a HeroControllerScope for each Navigator or use a HeroControllerScope.none to prevent subtree from receiving a HeroController.",
+            describe(&first),
+            describe(&second),
+        );
+        FlutterError::report_error(
+            &FlutterErrorDetails::from_error(&FlutterError::new(message)).library("widget library"),
+        );
+    }
+
+    /// Computes the flight for `didChangeTop`; popped selects the old
+    /// route's reverse animation rather than the new route's push.
+    fn maybe_start_hero_transition(flights: &HeroFlights, from: &Route, to: &Route, popped: bool) {
         let is_page = |route: &Route| matches!(route.presentation, RoutePresentation::Page { .. });
         if from.id == to.id || !is_page(from) || !is_page(to) {
             return;
@@ -152,8 +408,7 @@ impl HeroController {
         } else {
             new_animation
         };
-        self.flights
-            .transition(from.heroes(), to.heroes(), direction, animation);
+        flights.transition(from.heroes(), to.heroes(), direction, animation);
     }
 }
 

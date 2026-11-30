@@ -19,7 +19,9 @@ mod transition_delegate;
 pub use general_dialog::{
     GeneralDialog, GeneralDialogError, RawDialogRoute, RouteBarrierBuilder, RouteBarrierDetails,
 };
-pub use hero_controller::HeroController;
+#[doc(hidden)]
+pub use hero_controller::HeroControllerAttachment;
+pub use hero_controller::{HeroController, HeroControllerScope};
 pub use local_history::LocalHistoryEntry;
 pub use navigator::{
     BackAttachError, BackDispatchReport, BackDispatcher, DeclarativePagesError, DuplicatePageKey,

@@ -6581,3 +6581,8 @@ packages/flutter/test/widgets/navigator_test.dart	4442	complex case 1	paired-mat
 packages/flutter/test/widgets/navigator_test.dart	4555	Complex case 2	paired-match	upstream-navigator-page-lifetimes.md#live-secondary-animations-and-pageless-results
 packages/flutter/test/widgets/navigator_test.dart	4607	complex case 1 - with always remove transition delegate	paired-match	upstream-navigator-page-lifetimes.md#live-secondary-animations-and-pageless-results
 packages/flutter/test/widgets/navigator_test.dart	943	'$Route  dispatches memory events'	paired-match	upstream-navigator-page-lifetimes.md#debug-route-memory-events
+packages/flutter/test/widgets/navigator_test.dart	3385	hero controller scope works	paired-match	upstream-navigator-hero-scope.md
+packages/flutter/test/widgets/navigator_test.dart	3461	hero controller can correctly transfer subscription - replacing navigator	paired-match	upstream-navigator-hero-scope.md
+packages/flutter/test/widgets/navigator_test.dart	3536	hero controller can correctly transfer subscription - swapping navigator	paired-match	upstream-navigator-hero-scope.md
+packages/flutter/test/widgets/navigator_test.dart	3685	hero controller subscribes to multiple navigators does throw	paired-match	upstream-navigator-hero-scope.md
+packages/flutter/test/widgets/navigator_test.dart	3727	hero controller throws has correct error message	paired-match	upstream-navigator-hero-scope.md

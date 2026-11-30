@@ -2079,13 +2079,23 @@ impl FocusTraversalGroup {
     #[must_use]
     pub fn with_inherited_policy(child: impl Into<Widget>) -> Widget {
         let child = child.into();
+        Self::with_inherited_policy_builder(move |_| child.clone())
+    }
+
+    /// Builds an outlet's content and its inherited traversal group from
+    /// the same mounted context, without a second Builder wrapper.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_inherited_policy_builder(
+        child: impl for<'a> Fn(&crate::BuildContext<'a>) -> Widget + 'static,
+    ) -> Widget {
         crate::Builder::new(move |ctx| {
             let policy = Self::maybe_of(ctx).unwrap_or_default();
             Self {
                 policy: policy.kind,
                 custom_policy: policy.custom,
                 request_focus_callback: policy.request,
-                ..Self::new(child.clone())
+                ..Self::new(child(ctx))
             }
             .into()
         })

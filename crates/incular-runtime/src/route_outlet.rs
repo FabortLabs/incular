@@ -51,9 +51,9 @@ use incular_animation::{AnimationController, Tween};
 use incular_config::Constraints;
 use incular_core::IdGenerator;
 use incular_navigation::{
-    ModalBarrier, ModalRoute, Navigator, NavigatorObserver, PageEntering, PopResult, Route, RouteId,
-    RoutePresentation,
-    RouteBarrierBuilder, RouteBarrierDetails, RouteTransition,
+    HeroControllerScope, ModalBarrier, ModalRoute, Navigator, NavigatorObserver, PageEntering,
+    PopResult, Route, RouteBarrierBuilder, RouteBarrierDetails, RouteId, RoutePresentation,
+    RouteTransition,
 };
 use incular_rendering::DisplayList;
 use incular_widgets::{
@@ -1172,13 +1172,45 @@ impl RouteOutlet {
         // route tags live on the per-route wrappers inside. A stable scope
         // wraps the stack even when empty, so the nearest
         // nested outlet owns the default dismissal of barriers within it.
-        let stack = Widget::from(Stack::new(children).clip_behavior(self.navigator.clip_behavior()));
-        let stack = if let Some(slot) = navigation_prebuild_slot {
-            stack.with_navigation_prebuild_slot(slot)
-        } else {
-            stack
-        };
-        let root = self.barrier_dismiss_scope.wrap(FocusTraversalGroup::with_inherited_policy(stack));
+        let navigator = self.navigator.clone();
+        let namespace = self.namespace;
+        let clip = navigator.clip_behavior();
+        let stack = FocusTraversalGroup::with_inherited_policy_builder(move |context| {
+            let mut scoped_children = children.clone();
+            if let Some(controller) = HeroControllerScope::maybe_of(context) {
+                let controller_id = controller.scope_id();
+                scoped_children.push(controller.overlay().with_key(Key::String(format!(
+                    "route-hero-overlay-{namespace}-{controller_id}",
+                ))));
+                let attachment = Widget::from(SizedBox::shrink())
+                    .observe_retained_mount({
+                        let navigator = navigator.clone();
+                        let lease = RefCell::new(None);
+                        move |mounted| {
+                            if mounted {
+                                *lease.borrow_mut() = Some(controller.attach_scoped(&navigator));
+                            } else {
+                                drop(lease.borrow_mut().take());
+                            }
+                        }
+                    })
+                    .with_key(Key::String(format!(
+                        "route-hero-attachment-{namespace}-{controller_id}",
+                    )));
+                scoped_children.push(attachment);
+            }
+            let stack = Widget::from(Stack::new(scoped_children).clip_behavior(clip));
+            let stack = if let Some(slot) = navigation_prebuild_slot.clone() {
+                stack.with_navigation_prebuild_slot(slot)
+            } else {
+                stack
+            };
+            // As in Flutter, a Navigator consumes the inherited controller
+            // itself. Its page content cannot accidentally forward it to
+            // another Navigator.
+            HeroControllerScope::none(stack).into()
+        });
+        let root = self.barrier_dismiss_scope.wrap(stack);
         let root = incular_widgets::internal::RouteInputFence::new({
             let navigator = self.navigator.clone();
             move || navigator.input_epoch() == input_epoch
