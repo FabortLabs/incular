@@ -7043,3 +7043,8 @@ packages/flutter/test/widgets/reorderable_list_test.dart	1095	SliverReorderableL
 packages/flutter/test/widgets/reorderable_list_test.dart	1176	ReorderableList calls old onReorder callback correctly	paired-match	upstream-reorderable-gesture-and-callback-indices.md
 packages/flutter/test/widgets/reorderable_list_test.dart	1239	ReorderableList calls onReorderItem callback correctly	paired-match	upstream-reorderable-gesture-and-callback-indices.md
 packages/flutter/test/widgets/reorderable_list_test.dart	182	SliverReorderableList.builder respects findChildIndexCallback	paired-match	upstream-reorderable-child-index.md
+packages/flutter/test/widgets/reorderable_list_test.dart	333	SliverReorderableList, drag and drop, fixed height items	paired-match	upstream-reorderable-listener-drops.md
+packages/flutter/test/widgets/reorderable_list_test.dart	1484	It should allow the item to be dragged when enabled is true	paired-match	upstream-reorderable-listener-drops.md
+packages/flutter/test/widgets/reorderable_list_test.dart	1530	It should not allow the item to be dragged when enabled is false	paired-match	upstream-reorderable-listener-drops.md
+packages/flutter/test/widgets/reorderable_list_test.dart	1579	It should allow the item to be dragged when enabled is true	paired-match	upstream-reorderable-listener-drops.md
+packages/flutter/test/widgets/reorderable_list_test.dart	1626	It should not allow the item to be dragged when enabled is false	paired-match	upstream-reorderable-listener-drops.md

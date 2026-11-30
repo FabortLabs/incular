@@ -1064,6 +1064,160 @@ fn scoped_eight_pixel_touch_slop_starts_and_drops_the_first_shifting_row() {
     assert_eq!(order.order(), [1, 0, 2, 3, 4]);
 }
 
+#[test]
+fn reorder_listener_enable_flag_controls_exact_half_row_drops() {
+    use incular_widgets::{Directionality, SizedBox, Text, TextDirection};
+
+    let size = Size::new(800., 600.);
+    for delayed in [false, true] {
+        for enabled in [false, true] {
+            let callbacks = Rc::new(RefCell::new(Vec::new()));
+            let items = Rc::new(RefCell::new(vec![0, 1, 2, 3, 4]));
+            let list = ReorderableList::new(5, {
+                let items = items.clone();
+                move |index| {
+                    let item = items.borrow()[index];
+                    let label = Widget::from(Text::new(format!("item {item}")))
+                        .with_key(1000 + item as u64);
+                    let listener: Widget = if delayed {
+                        ReorderableDelayedDragStartListener::new(index, label)
+                            .enabled(enabled)
+                            .into()
+                    } else {
+                        ReorderableDragStartListener::new(index, label)
+                            .enabled(enabled)
+                            .into()
+                    };
+                    Widget::from(SizedBox::new().height(100.).child(listener)).with_key(item as u64)
+                }
+            })
+            .on_reorder_item({
+                let callbacks = callbacks.clone();
+                let items = items.clone();
+                move |from, to| {
+                    callbacks.borrow_mut().push((from, to));
+                    let mut items = items.borrow_mut();
+                    let item = items.remove(from);
+                    items.insert(to, item);
+                }
+            });
+            let mut tree = WidgetTree::new();
+            tree.mount(Directionality::new(TextDirection::Ltr, list).into())
+                .unwrap();
+            tree.layout(Constraints::tight(size)).unwrap();
+            let key = incular_widgets::internal::Key::Value(1000);
+            let start = row_center(&tree, &key);
+            let now = std::time::Instant::now();
+            dispatch(&mut tree, 1, now, PointerPhase::Down, start);
+            let held = now
+                + if delayed || !enabled {
+                    PointerGestureRecognizer::LONG_PRESS_TIMEOUT
+                } else {
+                    Duration::from_millis(100)
+                };
+            let _ = tree.pump_gesture_timers(held);
+            let end = start + Offset::new(0., 50.);
+            dispatch(&mut tree, 1, held, PointerPhase::Move, end);
+            tree.layout(Constraints::tight(size)).unwrap();
+            let released = held + Duration::from_millis(16);
+            dispatch(&mut tree, 1, released, PointerPhase::Up, end);
+            settle(&mut tree, released, size);
+            let case = format!("delayed={delayed}, enabled={enabled}");
+            if enabled {
+                assert_eq!(*callbacks.borrow(), [(0, 1)], "{case}");
+                assert_eq!(*items.borrow(), [1, 0, 2, 3, 4], "{case}");
+            } else {
+                assert!(callbacks.borrow().is_empty(), "{case}");
+                assert_eq!(*items.borrow(), [0, 1, 2, 3, 4], "{case}");
+            }
+            assert_eq!(row_y(&tree, 0), if enabled { 100. } else { 0. }, "{case}");
+        }
+    }
+}
+
+fn row_center(tree: &WidgetTree, key: &incular_widgets::internal::Key) -> Offset {
+    let element = tree.element_with_key(key).expect("row label is mounted");
+    let (transform, _) = tree
+        .element_geometry(element)
+        .expect("row label is laid out");
+    let size = tree.element_bounds(element).unwrap().size;
+    transform.transform_point(Offset::new(size.width / 2., size.height / 2.))
+}
+
+#[test]
+fn sliver_reorderable_releases_fixed_height_items_at_reference_drop_positions() {
+    use incular_config::CrossAxisAlignment;
+    use incular_widgets::internal::Key;
+    use incular_widgets::{
+        CustomScrollView, Directionality, Row, SizedBox, Sliver, SliverReorderableList, Text,
+        TextDirection,
+    };
+
+    let list = SliverReorderableList::new(8, |index| {
+        let label = Widget::from(Text::new(format!("item {index}"))).with_key(1000 + index as u64);
+        let content = Row::new([label]).cross_axis_alignment(CrossAxisAlignment::Start);
+        Widget::from(
+            SizedBox::new()
+                .height(100.)
+                .child(ReorderableDragStartListener::new(index, content)),
+        )
+        .with_key(index as u64)
+    });
+    let order = list.reorder_controller();
+    let slivers: Vec<Box<dyn Sliver>> = vec![Box::new(list)];
+    let mut tree = WidgetTree::new();
+    tree.mount(Directionality::new(TextDirection::Ltr, CustomScrollView::new(slivers)).into())
+        .unwrap();
+    let size = Size::new(800., 600.);
+    tree.layout(Constraints::tight(size)).unwrap();
+
+    let normal = [0, 1, 2, 3, 4, 5, 6, 7];
+    let check = |tree: &WidgetTree, expected: [usize; 8]| {
+        assert_eq!(order.order(), expected);
+        for (slot, item) in expected.into_iter().enumerate() {
+            let center = row_center(tree, &Key::Value(1000 + item as u64));
+            assert_eq!(row_y(tree, item), 100. * slot as f32);
+            let label = tree
+                .element_with_key(&Key::Value(1000 + item as u64))
+                .unwrap();
+            assert_eq!(
+                tree.hit_test(center) == tree.render_id(label),
+                slot < 6,
+                "only the first six labels are hit-testable: item {item}, slot {slot}"
+            );
+        }
+    };
+    check(&tree, normal);
+
+    let now = std::time::Instant::now();
+    for (step, (item, delta, expected)) in [
+        (None, Offset::new(12., 60.), normal),
+        (Some(0), Offset::new(0., 51.), [1, 0, 2, 3, 4, 5, 6, 7]),
+        (Some(0), Offset::new(0., -51.), normal),
+        (Some(1), Offset::new(0., 151.), [0, 2, 3, 1, 4, 5, 6, 7]),
+        (Some(1), Offset::new(0., -200.), normal),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let start = item.map_or(Offset::new(12., 50.), |item| {
+            row_center(&tree, &Key::Value(1000 + item as u64))
+        });
+        let now = now + Duration::from_millis(1000 * step as u64);
+        dispatch(&mut tree, 1, now, PointerPhase::Down, start);
+        let moved = now + Duration::from_millis(100);
+        let _ = tree.pump_gesture_timers(moved);
+        dispatch(&mut tree, 1, moved, PointerPhase::Move, start + delta);
+        tree.layout(Constraints::tight(size)).unwrap();
+        let released = moved + Duration::from_millis(100);
+        let _ = tree.tick_animations(released);
+        tree.layout(Constraints::tight(size)).unwrap();
+        dispatch(&mut tree, 1, released, PointerPhase::Up, start + delta);
+        settle(&mut tree, released, size);
+        check(&tree, expected);
+    }
+}
+
 fn callback_row(index: usize) -> Widget {
     Widget::from(incular_widgets::SizedBox::new().height(100.).child(
         ReorderableDragStartListener::new(index, Widget::box_(Size::new(120., 100.), Color::BLACK)),
