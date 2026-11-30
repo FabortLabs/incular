@@ -1126,10 +1126,11 @@ impl ScrollController {
     ) -> ExtentPublication {
         state.externally_published_metrics = state.metric_attachment.is_none();
         let old_offset = state.offset;
-        // Fixed-extent positioning during layout uses correctPixels, not a
-        // scroll update. A deferred explicit jump is still a scroll request.
-        let notify_offset_change =
-            update.fixed_item_extent.is_none() || state.pending_jump_offset.is_some();
+        // An attached viewport correcting its pixels for new dimensions uses
+        // Flutter's correctPixels, not a scroll update. Keep the unattached
+        // controller's explicit extent-update behavior and deferred jumps.
+        let notify_offset_change = state.pending_jump_offset.is_some()
+            || (state.metric_attachment.is_none() && update.fixed_item_extent.is_none());
         let old_content = state.content_extent;
         let old_viewport = state.viewport_extent;
         let old_min_offset = state.min_offset;
