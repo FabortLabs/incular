@@ -534,8 +534,8 @@ pub struct ListView {
     primary: Option<bool>,
     #[builder(default, setter(strip_option))]
     padding: Option<EdgeInsets>,
-    #[builder(default, setter(strip_option))]
-    cache_extent: Option<f32>,
+    #[builder(default, setter(strip_option, into))]
+    cache_extent: Option<ScrollCacheExtent>,
     #[builder(default, setter(strip_option))]
     semantic_child_count: Option<usize>,
     #[builder(default, setter(strip_option))]
@@ -799,8 +799,22 @@ impl ListView {
     /// Sets cache extent in logical pixels.
     #[must_use]
     pub fn cache_extent(mut self, cache_extent: f32) -> Self {
-        self.cache_extent = Some(finite_non_negative(cache_extent));
+        self.cache_extent = Some(ScrollCacheExtent::pixels(finite_non_negative(cache_extent)));
         self
+    }
+
+    /// Offscreen cache on each side, in logical pixels or viewport lengths.
+    #[must_use]
+    pub fn scroll_cache_extent(mut self, extent: ScrollCacheExtent) -> Self {
+        self.cache_extent = Some(extent);
+        self
+    }
+
+    /// Typed cache policy, including the default 250 logical pixels.
+    #[must_use]
+    pub fn effective_scroll_cache_extent(&self) -> ScrollCacheExtent {
+        self.cache_extent
+            .unwrap_or(ScrollCacheExtent::pixels(DEFAULT_SLIVER_CACHE_EXTENT))
     }
 
     /// Sets scroll physics.
@@ -1121,13 +1135,16 @@ fn list_view_widget(value: ListView) -> Widget {
             axis: value.scroll_direction,
             reverse: value.reverse,
             physics: value.physics.unwrap_or_default(),
-            cache_extent: value.cache_extent.unwrap_or(DEFAULT_SLIVER_CACHE_EXTENT),
+            cache_extent: DEFAULT_SLIVER_CACHE_EXTENT,
             clip_behavior: value.clip_behavior,
             drag_start_behavior: value.drag_start_behavior,
             hit_test_behavior: value.hit_test_behavior,
             shrink_wrap: value.shrink_wrap,
         },
         sliver,
+    )
+    .with_sliver_cache_extent(
+        value.cache_extent.unwrap_or(ScrollCacheExtent::pixels(DEFAULT_SLIVER_CACHE_EXTENT)),
     )
     .with_sliver_keyboard_dismissal(value.keyboard_dismiss_behavior)
     .with_ambient_sliver_axis()
@@ -1244,8 +1261,8 @@ pub struct GridView {
     primary: Option<bool>,
     #[builder(default, setter(strip_option))]
     padding: Option<EdgeInsets>,
-    #[builder(default, setter(strip_option))]
-    cache_extent: Option<f32>,
+    #[builder(default, setter(strip_option, into))]
+    cache_extent: Option<ScrollCacheExtent>,
     #[builder(default, setter(strip_option))]
     physics: Option<ScrollPhysics>,
     /// Flutter `clipBehavior`; defaults to `Clip.hardEdge`.
@@ -1453,8 +1470,22 @@ impl GridView {
     /// Sets the lazy child cache in logical pixels.
     #[must_use]
     pub fn cache_extent(mut self, cache_extent: f32) -> Self {
-        self.cache_extent = Some(finite_non_negative(cache_extent));
+        self.cache_extent = Some(ScrollCacheExtent::pixels(finite_non_negative(cache_extent)));
         self
+    }
+
+    /// Offscreen cache on each side, in logical pixels or viewport lengths.
+    #[must_use]
+    pub fn scroll_cache_extent(mut self, extent: ScrollCacheExtent) -> Self {
+        self.cache_extent = Some(extent);
+        self
+    }
+
+    /// Typed cache policy, including the default 250 logical pixels.
+    #[must_use]
+    pub fn effective_scroll_cache_extent(&self) -> ScrollCacheExtent {
+        self.cache_extent
+            .unwrap_or(ScrollCacheExtent::pixels(DEFAULT_SLIVER_CACHE_EXTENT))
     }
 
     /// Sets scroll physics for the retained grid viewport.
@@ -1618,13 +1649,16 @@ fn grid_view_widget(value: GridView) -> Widget {
             axis: value.scroll_direction,
             reverse: value.reverse,
             physics: value.physics.unwrap_or_default(),
-            cache_extent: value.cache_extent.unwrap_or(DEFAULT_SLIVER_CACHE_EXTENT),
+            cache_extent: DEFAULT_SLIVER_CACHE_EXTENT,
             clip_behavior: value.clip_behavior,
             drag_start_behavior: value.drag_start_behavior,
             hit_test_behavior: value.hit_test_behavior,
             shrink_wrap: value.shrink_wrap,
         },
         sliver,
+    )
+    .with_sliver_cache_extent(
+        value.cache_extent.unwrap_or(ScrollCacheExtent::pixels(DEFAULT_SLIVER_CACHE_EXTENT)),
     )
     .with_sliver_keyboard_dismissal(value.keyboard_dismiss_behavior)
     .with_ambient_sliver_axis()

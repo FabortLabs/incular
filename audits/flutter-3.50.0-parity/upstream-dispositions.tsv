@@ -7336,3 +7336,13 @@ packages/flutter/test/widgets/range_maintaining_scroll_physics_test.dart	169	shr
 packages/flutter/test/widgets/range_maintaining_scroll_physics_test.dart	238	expanding page views	paired-match	upstream-range-maintaining-scroll.md#viewport-size-changes
 packages/flutter/test/widgets/range_maintaining_scroll_physics_test.dart	251	changing the size of the viewport when overscrolled	paired-match	upstream-range-maintaining-scroll.md#viewport-size-changes
 packages/flutter/test/widgets/range_maintaining_scroll_physics_test.dart	291	inserting and removing an item when overscrolled	paired-mismatch	upstream-range-maintaining-scroll.md#inserting-and-removing-content-during-overscroll
+packages/flutter/test/widgets/scroll_cache_extent_test.dart	10	CustomScrollView respects scrollCacheExtent	paired-match	upstream-scroll-cache-extent.md#constructor-forwarding-and-materialization
+packages/flutter/test/widgets/scroll_cache_extent_test.dart	21	ListView respects scrollCacheExtent	paired-match	upstream-scroll-cache-extent.md#constructor-forwarding-and-materialization
+packages/flutter/test/widgets/scroll_cache_extent_test.dart	32	ListView.builder respects scrollCacheExtent	paired-match	upstream-scroll-cache-extent.md#constructor-forwarding-and-materialization
+packages/flutter/test/widgets/scroll_cache_extent_test.dart	47	ListView.separated respects scrollCacheExtent	paired-match	upstream-scroll-cache-extent.md#constructor-forwarding-and-materialization
+packages/flutter/test/widgets/scroll_cache_extent_test.dart	63	ListView.custom respects scrollCacheExtent	paired-match	upstream-scroll-cache-extent.md#constructor-forwarding-and-materialization
+packages/flutter/test/widgets/scroll_cache_extent_test.dart	77	GridView respects scrollCacheExtent	paired-match	upstream-scroll-cache-extent.md#constructor-forwarding-and-materialization
+packages/flutter/test/widgets/scroll_cache_extent_test.dart	91	GridView.builder respects scrollCacheExtent	paired-match	upstream-scroll-cache-extent.md#constructor-forwarding-and-materialization
+packages/flutter/test/widgets/scroll_cache_extent_test.dart	107	GridView.custom respects scrollCacheExtent	paired-match	upstream-scroll-cache-extent.md#constructor-forwarding-and-materialization
+packages/flutter/test/widgets/scroll_cache_extent_test.dart	122	GridView.count respects scrollCacheExtent	paired-match	upstream-scroll-cache-extent.md#constructor-forwarding-and-materialization
+packages/flutter/test/widgets/scroll_cache_extent_test.dart	136	GridView.extent respects scrollCacheExtent	paired-match	upstream-scroll-cache-extent.md#constructor-forwarding-and-materialization

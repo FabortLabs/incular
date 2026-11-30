@@ -36,6 +36,12 @@ impl ScrollCacheExtent {
     }
 }
 
+impl From<f32> for ScrollCacheExtent {
+    fn from(value: f32) -> Self {
+        Self::pixels(value)
+    }
+}
+
 /// Stable identity for a child materialized by a sliver.
 ///
 /// The low 32 bits are owned by the leaf sliver. The high 32 bits contain a
@@ -658,6 +664,27 @@ pub(crate) enum SliverKeyboardDismissal {
 }
 
 impl SliverViewportConfig {
+    /// The viewport's configured prefetch extent (not the resolved length).
+    #[must_use]
+    pub const fn scroll_cache_extent(&self) -> ScrollCacheExtent {
+        self.cache_extent
+    }
+
+    /// Numeric compatibility view of the extent, in the configured units.
+    #[must_use]
+    pub const fn cache_extent(&self) -> f32 {
+        self.cache_extent.value()
+    }
+
+    /// Whether the numeric compatibility value denotes pixels or viewports.
+    #[must_use]
+    pub const fn cache_extent_style(&self) -> crate::CacheExtentStyle {
+        match self.cache_extent {
+            ScrollCacheExtent::Pixels(_) => crate::CacheExtentStyle::Pixels,
+            ScrollCacheExtent::Viewport(_) => crate::CacheExtentStyle::Viewport,
+        }
+    }
+
     /// The retained viewport's configured clip, even if its content fits.
     #[must_use]
     pub const fn clip_behavior(&self) -> Clip {
