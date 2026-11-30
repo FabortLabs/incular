@@ -7091,6 +7091,23 @@ packages/flutter/test/widgets/image_icon_test.dart	101	ImageIcon respects IconTh
 packages/flutter/test/widgets/image_icon_test.dart	116	ImageIcon ignores IconTheme color when useOriginalColors is true	paired-match	upstream-image-icon.md
 packages/flutter/test/widgets/image_icon_test.dart	133	ImageIcon throws assertion error if color is provided and useOriginalColors is true	paired-match	upstream-image-icon.md
 packages/flutter/test/widgets/image_icon_test.dart	145	ImageIcon does not crash at zero area	paired-match	upstream-image-icon.md
+packages/flutter/test/widgets/image_rtl_test.dart	38	DecorationImage RTL with alignment topEnd and match	paired-match	upstream-image-rtl.md
+packages/flutter/test/widgets/image_rtl_test.dart	107	DecorationImage LTR with alignment topEnd (and pointless match)	paired-match	upstream-image-rtl.md
+packages/flutter/test/widgets/image_rtl_test.dart	168	DecorationImage RTL with alignment topEnd	paired-match	upstream-image-rtl.md
+packages/flutter/test/widgets/image_rtl_test.dart	226	DecorationImage LTR with alignment topEnd	paired-match	upstream-image-rtl.md
+packages/flutter/test/widgets/image_rtl_test.dart	284	DecorationImage RTL with alignment center-right and match	paired-match	upstream-image-rtl.md
+packages/flutter/test/widgets/image_rtl_test.dart	337	DecorationImage RTL with alignment center-right and no match	paired-match	upstream-image-rtl.md
+packages/flutter/test/widgets/image_rtl_test.dart	377	DecorationImage LTR with alignment center-right and match	paired-match	upstream-image-rtl.md
+packages/flutter/test/widgets/image_rtl_test.dart	418	DecorationImage LTR with alignment center-right and no match	paired-match	upstream-image-rtl.md
+packages/flutter/test/widgets/image_rtl_test.dart	459	Image RTL with alignment topEnd and match	paired-match	upstream-image-rtl.md
+packages/flutter/test/widgets/image_rtl_test.dart	528	Image LTR with alignment topEnd (and pointless match)	paired-match	upstream-image-rtl.md
+packages/flutter/test/widgets/image_rtl_test.dart	585	Image RTL with alignment topEnd	paired-match	upstream-image-rtl.md
+packages/flutter/test/widgets/image_rtl_test.dart	641	Image LTR with alignment topEnd	paired-match	upstream-image-rtl.md
+packages/flutter/test/widgets/image_rtl_test.dart	697	Image RTL with alignment center-right and match	paired-match	upstream-image-rtl.md
+packages/flutter/test/widgets/image_rtl_test.dart	744	Image RTL with alignment center-right and no match	paired-match	upstream-image-rtl.md
+packages/flutter/test/widgets/image_rtl_test.dart	777	Image LTR with alignment center-right and match	paired-match	upstream-image-rtl.md
+packages/flutter/test/widgets/image_rtl_test.dart	814	Image LTR with alignment center-right and no match	paired-match	upstream-image-rtl.md
+packages/flutter/test/widgets/image_rtl_test.dart	851	Image - Switch needing direction	paired-match	upstream-image-rtl.md
 packages/flutter/test/widgets/reorderable_list_test.dart	401	SliverReorderableList, items inherit DefaultTextStyle, IconTheme	paired-match	upstream-reorderable-proxy-inheritance.md
 packages/flutter/test/widgets/reorderable_list_test.dart	505	ReorderableList supports items with nested list views without throwing layout exception.	paired-match	upstream-reorderable-proxy-inheritance.md
 packages/flutter/test/widgets/reorderable_list_test.dart	561	ReorderableList supports items with nested list views without throwing layout exception.	paired-match	upstream-reorderable-proxy-inheritance.md
