@@ -1477,6 +1477,146 @@ fn reorder_builders_select_one_extent_mode_instead_of_combining_them() {
     }
 }
 
+fn animated_reorder_tree(
+    count: usize,
+    reverse: bool,
+) -> (WidgetTree, incular_widgets::SliverReorderController) {
+    use incular_config::CrossAxisAlignment;
+    use incular_widgets::{
+        CustomScrollView, Directionality, Row, SizedBox, Sliver, SliverReorderableList, Text,
+        TextDirection,
+    };
+
+    let list = SliverReorderableList::new(count, |index| {
+        let label = Widget::from(Text::new(format!("item {index}"))).with_key(1000 + index as u64);
+        let row = Row::new([label]).cross_axis_alignment(CrossAxisAlignment::Start);
+        Widget::from(
+            SizedBox::new()
+                .height(100.)
+                .child(ReorderableDragStartListener::new(index, row)),
+        )
+        .with_key(index as u64)
+    });
+    let order = list.reorder_controller();
+    let slivers: Vec<Box<dyn Sliver>> = vec![Box::new(list)];
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        Directionality::new(
+            TextDirection::Ltr,
+            CustomScrollView::new(slivers).reverse(reverse),
+        )
+        .into(),
+    )
+    .unwrap();
+    tree.layout(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    (tree, order)
+}
+
+#[test]
+fn reversed_sliver_drop_moves_toward_the_target_without_a_jump() {
+    use incular_widgets::internal::Key;
+    let size = Size::new(800., 600.);
+    for (delta, target, next) in [(-50., 400., 500.), (50., 500., 400.)] {
+        let (mut tree, order) = animated_reorder_tree(8, true);
+        assert_eq!(row_y(&tree, 0), 500.);
+        assert_eq!(row_y(&tree, 1), 400.);
+        assert_eq!(row_y(&tree, 2), 300.);
+        let start = row_center(&tree, &Key::Value(1000));
+        let down = std::time::Instant::now();
+        let moved = down + Duration::from_millis(100);
+        dispatch(&mut tree, 1, down, PointerPhase::Down, start);
+        let _ = tree.pump_gesture_timers(moved);
+        let drag_position = start + Offset::new(0., delta);
+        dispatch(&mut tree, 1, moved, PointerPhase::Move, drag_position);
+        settle(&mut tree, moved, size);
+        let released = moved + Duration::from_millis(401);
+        dispatch(&mut tree, 1, released, PointerPhase::Up, drag_position);
+        let _ = tree.tick_animations(released);
+        tree.layout(Constraints::tight(size)).unwrap();
+
+        let initial = 500. + delta;
+        assert_eq!(row_y(&tree, 0), initial, "delta={delta}");
+        assert_eq!(row_y(&tree, 1), next, "delta={delta}");
+        assert_eq!(row_y(&tree, 2), 300., "delta={delta}");
+        let mut previous = initial;
+        for elapsed in [10, 135, 235] {
+            let now = released + Duration::from_millis(elapsed);
+            let _ = tree.tick_animations(now);
+            tree.layout(Constraints::tight(size)).unwrap();
+            let y = row_y(&tree, 0);
+            assert!(
+                y > target && y < previous,
+                "delta={delta}, {elapsed}ms: y={y}"
+            );
+            previous = y;
+        }
+        settle(&mut tree, released + Duration::from_millis(235), size);
+        assert_eq!(row_y(&tree, 0), target);
+        if delta < 0. {
+            assert_eq!(order.order(), [1, 0, 2, 3, 4, 5, 6, 7]);
+        } else {
+            assert_eq!(order.order(), [0, 1, 2, 3, 4, 5, 6, 7]);
+        }
+    }
+}
+
+#[test]
+fn reorder_drop_near_starting_edge_matches_overshoot_and_undershoot() {
+    use incular_widgets::internal::Key;
+
+    let size = Size::new(800., 600.);
+    for (reverse, back) in [(false, 110.), (false, 90.), (true, 110.), (true, 90.)] {
+        let (mut tree, _order) = animated_reorder_tree(3, reverse);
+        let (item, initial, neighbor) = if reverse {
+            (2, 300., 400.)
+        } else {
+            (0, 0., 100.)
+        };
+        assert_eq!(row_y(&tree, item), initial);
+        assert_eq!(row_y(&tree, 1), neighbor);
+        let start = row_center(&tree, &Key::Value(1000 + item as u64));
+        let now = std::time::Instant::now();
+        dispatch(&mut tree, 1, now, PointerPhase::Down, start);
+        let out = now + Duration::from_millis(100);
+        let _ = tree.pump_gesture_timers(out);
+        dispatch(
+            &mut tree,
+            1,
+            out,
+            PointerPhase::Move,
+            start + Offset::new(0., 100.),
+        );
+        settle(&mut tree, out, size);
+
+        let returned = out + Duration::from_millis(401);
+        let point = start + Offset::new(0., 100. - back);
+        dispatch(&mut tree, 1, returned, PointerPhase::Move, point);
+        let _ = tree.tick_animations(returned);
+        tree.layout(Constraints::tight(size)).unwrap();
+        assert_eq!(row_y(&tree, item), initial + 100. - back);
+        assert_eq!(row_y(&tree, 1), if reverse { 300. } else { 100. });
+
+        let released = returned + Duration::from_millis(1);
+        dispatch(&mut tree, 1, released, PointerPhase::Up, point);
+        let _ = tree.tick_animations(released);
+        tree.layout(Constraints::tight(size)).unwrap();
+        let _ = tree.tick_animations(released + Duration::from_millis(200));
+        tree.layout(Constraints::tight(size)).unwrap();
+        let y = row_y(&tree, item);
+        let matches = match (reverse, back == 110.) {
+            (false, true) => y < 50.,
+            (false, false) => y < 10.,
+            (true, true) => y > 350.,
+            (true, false) => (y - 300.).abs() <= 10.,
+        };
+        assert!(
+            matches,
+            "reverse={reverse}, final movement=-{back}, sampled y={y}"
+        );
+    }
+}
+
 fn callback_row(index: usize) -> Widget {
     Widget::from(incular_widgets::SizedBox::new().height(100.).child(
         ReorderableDragStartListener::new(index, Widget::box_(Size::new(120., 100.), Color::BLACK)),

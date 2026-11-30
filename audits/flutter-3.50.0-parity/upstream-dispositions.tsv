@@ -7064,3 +7064,9 @@ packages/flutter/test/widgets/reorderable_list_test.dart	1293	ReorderableList as
 packages/flutter/test/widgets/reorderable_list_test.dart	1302	ReorderableList asserts if both onReorder and onReorderItem are provided	paired-mismatch	upstream-reorderable-construction.md
 packages/flutter/test/widgets/reorderable_list_test.dart	1316	ReorderableList asserts on both non-null itemExtent and prototypeItem	paired-mismatch	upstream-reorderable-construction.md
 packages/flutter/test/widgets/reorderable_list_test.dart	1377	SliverReorderableList asserts on both non-null itemExtent and prototypeItem	paired-mismatch	upstream-reorderable-construction.md
+packages/flutter/test/widgets/reorderable_list_test.dart	618	SliverReorderableList - properly animates the drop in a reversed list	paired-match	upstream-reorderable-drop-animation.md
+packages/flutter/test/widgets/reorderable_list_test.dart	671	SliverReorderableList - properly animates the drop at starting position in a reversed list	paired-match	upstream-reorderable-drop-animation.md
+packages/flutter/test/widgets/reorderable_list_test.dart	717	SliverReorderableList - properly animates the drop at starting position	paired-match	upstream-reorderable-drop-animation.md
+packages/flutter/test/widgets/reorderable_list_test.dart	751	SliverReorderableList - properly animates the drop at starting position with reverse:true	paired-match	upstream-reorderable-drop-animation.md
+packages/flutter/test/widgets/reorderable_list_test.dart	786	SliverReorderableList - properly animates the drop at starting position (undershoot)	paired-match	upstream-reorderable-drop-animation.md
+packages/flutter/test/widgets/reorderable_list_test.dart	821	SliverReorderableList - properly animates the drop at starting position with reverse:true (undershoot)	paired-match	upstream-reorderable-drop-animation.md
