@@ -551,3 +551,67 @@ fn raw_scrollbar_thumb_drags_send_start_two_updates_and_end() {
         assert_eq!(seen.last().unwrap().kind, kind);
     }
 }
+
+#[test]
+fn typed_metrics_and_motion_listeners_receive_disjoint_bubbling_streams() {
+    use incular_scroll::ScrollMetricsNotification;
+
+    let geometry = Rc::new(RefCell::new(Vec::new()));
+    let motion = Events::default();
+    let outer = Events::default();
+    let controller = ScrollController::new();
+    let scene = |height| {
+        let geometry = geometry.clone();
+        let motion = motion.clone();
+        let inner = NotificationListener::new(
+            SingleChildScrollView::new(SizedBox::new().height(height))
+                .controller(controller.clone()),
+        )
+        .on(move |notice: &ScrollMetricsNotification| {
+            geometry.borrow_mut().push(*notice);
+            true
+        })
+        .on(move |notice: &ScrollNotification| {
+            motion.borrow_mut().push(*notice);
+            false
+        });
+        observe(inner, &outer).into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(1200.)).unwrap();
+    let now = Instant::now();
+    frame(&mut tree, now);
+    assert!(motion.borrow().is_empty());
+    assert!(
+        outer.borrow().is_empty(),
+        "typed metrics listener stopped bubbling"
+    );
+    let first = geometry.borrow()[0];
+    assert_eq!(first.depth, 0);
+    assert_eq!(first.metrics.extent_total(), 1200.);
+    let update = first.as_scroll_update();
+    assert_eq!(update.kind, ScrollNotificationType::Update);
+    assert_eq!(update.depth, first.depth);
+    assert_eq!(update.metrics, first.metrics);
+    assert_eq!(update.delta, 0.);
+    assert_eq!(update.drag_details, None);
+
+    touch(
+        &mut tree,
+        now + Duration::from_secs(1),
+        Offset::new(100., 100.),
+        Offset::new(-10., -10.),
+    );
+    assert_eq!(geometry.borrow().len(), 1);
+    assert_eq!(kinds(&motion), LIFECYCLE);
+    assert_eq!(*motion.borrow(), *outer.borrow());
+    motion.borrow_mut().clear();
+    outer.borrow_mut().clear();
+
+    tree.update(root, scene(500.)).unwrap();
+    frame(&mut tree, now + Duration::from_secs(4));
+    assert_eq!(geometry.borrow().len(), 2);
+    assert_eq!(geometry.borrow()[1].metrics.extent_total(), 600.);
+    assert!(motion.borrow().is_empty());
+    assert!(outer.borrow().is_empty());
+}

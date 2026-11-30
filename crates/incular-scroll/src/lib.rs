@@ -34,7 +34,8 @@ pub use extent_index::{ExtentIndexMetrics, MeasuredExtentIndex};
 pub use fixed_extent::FixedExtentSliverMetrics;
 pub use metrics::{PageMetrics, PageMetricsUpdate, ScrollMetrics};
 pub use notifications::{
-    ScrollDragDetails, ScrollNotification, ScrollNotificationSubscription, ScrollNotificationType,
+    ScrollDragDetails, ScrollMetricsNotification, ScrollNotification, ScrollNotificationSubscription,
+    ScrollNotificationType,
 };
 pub use physics::{
     BoundaryPhysics, ClampingScrollPhysics, ScrollBallisticFactory, ScrollDecelerationRate, ScrollDelta, ScrollPhysics,

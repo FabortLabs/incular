@@ -78,3 +78,21 @@ distance by the scroll range before division, narrowing only the
 final value to f32. The pinned original and all 58 targeted native
 notification and scrollbar tests passed. All six registrations in
 the original notification file now have paired native evidence.
+
+## Typed geometry notifications
+
+The authored `typed_scroll_metrics_notifications_test.dart` verifies
+that a typed metrics listener receives the initial 1,200px extent and
+the later 600px extent, but none of the five touch activity events. Its
+true return stops only metrics from reaching the outer listener. A
+typed scroll listener and the outer untyped listener still receive
+the same complete touch lifecycle.
+
+Native `ScrollMetricsNotification` carries the metrics snapshot and
+viewport depth independently of `ScrollNotification`. The previously
+available normalized `on_notification` callback still receives both.
+Converting a metrics event for an observer retains its depth and
+snapshot, with no drag payload. Flutter's synthetic update has a null
+scroll delta; the existing normalized native stream represents that
+as zero, without claiming actual movement. The pinned authored case
+and 62 focused native tests passed; this adds no registration credit.

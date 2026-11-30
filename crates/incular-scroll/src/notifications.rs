@@ -74,6 +74,31 @@ pub struct ScrollNotification {
     pub depth: usize,
 }
 
+/// A geometry change from a viewport, not a scroll activity notification.
+/// Typed widget listeners see this separately from [`ScrollNotification`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollMetricsNotification {
+    pub metrics: ScrollMetrics,
+    pub depth: usize,
+}
+
+impl ScrollMetricsNotification {
+    /// Adapts a geometry snapshot for an observer's scroll event stream.
+    #[must_use]
+    pub fn as_scroll_update(self) -> ScrollNotification {
+        ScrollNotification {
+            kind: ScrollNotificationType::Update,
+            metrics: self.metrics,
+            delta: 0.,
+            overscroll: 0.,
+            velocity: 0.,
+            drag_position: None,
+            drag_details: None,
+            depth: self.depth,
+        }
+    }
+}
+
 /// RAII subscription returned by [`ScrollController::add_listener`].
 pub struct ScrollNotificationSubscription {
     state: Weak<RefCell<ScrollState>>,

@@ -1,5 +1,6 @@
 use super::*;
 use incular_core::{ChangeNotifier, ChangeNotifierSubscription};
+use incular_scroll::ScrollMetricsNotification;
 
 /// Flutter's `NotificationListener`: listens for notifications bubbling up
 /// the widget tree.
@@ -39,7 +40,9 @@ impl NotificationListener {
     }
 
     /// Receives scroll notifications from descendant viewports. Returning
-    /// `true` stops the notification from reaching an outer listener.
+    /// `true` stops the notification from reaching an outer listener. This
+    /// normalized stream includes geometry changes as `Metrics`; use
+    /// [`Self::on`] for separate typed metrics and activity notifications.
     #[must_use]
     pub fn on_notification(
         mut self,
@@ -59,6 +62,7 @@ impl From<NotificationListener> for Widget {
             .iter()
             .filter(|handler| {
                 handler.handles::<ScrollNotification>()
+                    || handler.handles::<ScrollMetricsNotification>()
                     || handler.handles::<LayoutChangedNotification>()
             })
             .cloned()
@@ -69,6 +73,15 @@ impl From<NotificationListener> for Widget {
             callback = Some(Rc::new(move |scroll| {
                 if direct.as_ref().is_some_and(|direct| direct(scroll)) {
                     return true;
+                }
+                if scroll.kind == ScrollNotificationType::Metrics {
+                    let metrics = ScrollMetricsNotification {
+                        metrics: scroll.metrics,
+                        depth: scroll.depth,
+                    };
+                    return scroll_handlers
+                        .iter()
+                        .any(|handler| handler.notify(&metrics, None));
                 }
                 let layout_change = LayoutChangedNotification::for_notification(&scroll);
                 scroll_handlers
@@ -157,12 +170,18 @@ impl ScrollNotificationObserverState {
         })
     }
 
-    fn dispatch(&self, mut notification: ScrollNotification) {
-        if notification.kind == ScrollNotificationType::Metrics {
+    fn dispatch(&self, notification: ScrollNotification) {
+        let notification = if notification.kind == ScrollNotificationType::Metrics {
             // Flutter's ScrollMetricsNotification.asScrollUpdate gives an
             // observer a geometry snapshot even when no scrolling occurred.
-            notification.kind = ScrollNotificationType::Update;
-        }
+            ScrollMetricsNotification {
+                metrics: notification.metrics,
+                depth: notification.depth,
+            }
+            .as_scroll_update()
+        } else {
+            notification
+        };
         let previous = self.current.replace(Some(notification));
         let _reset = ObserverDelivery {
             current: &self.current,
