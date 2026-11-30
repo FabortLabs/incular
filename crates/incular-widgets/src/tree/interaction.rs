@@ -3571,15 +3571,19 @@ impl WidgetTree {
             }
             return;
         }
-        let local = if starting {
-            self.element_global_to_local(element, start, None)
-                .unwrap_or(Offset::ZERO)
+        let anchor = if starting {
+            let Some(context) = BuildContext::for_element(self, element) else {
+                return;
+            };
+            let local = self.element_global_to_local(element, start, None)
+                .unwrap_or(Offset::ZERO);
+            source.anchor(&context, start, local)
         } else {
             Offset::ZERO
         };
         let active = self.input.active_drags.entry(key).or_insert_with(|| {
             let session = DragSessionId::next();
-            source.start(session, start, local);
+            source.start(session, start, anchor);
             ActiveDrag {
                 session,
                 source: source.clone(),

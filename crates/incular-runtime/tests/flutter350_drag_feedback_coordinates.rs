@@ -226,3 +226,73 @@ fn the_default_child_anchor_uses_local_coordinates_in_a_scaled_overlay() {
     host.send(PointerPhase::Up, center);
     assert!(host.project("feedback", Offset::ZERO).is_none());
 }
+
+#[test]
+fn a_custom_anchor_runs_once_before_drag_started_and_places_payloadless_feedback() {
+    for delayed in [false, true] {
+        let context = DragDropContext::<i32>::new();
+        let events = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let press = Offset::new(42., 7.);
+        let custom = if delayed {
+            Offset::new(8., 3.)
+        } else {
+            Offset::ZERO
+        };
+        let anchor = {
+            let events = events.clone();
+            move |context: &incular_widgets::BuildContext<'_>, view, local| {
+                assert_eq!(context.text_direction(), Some(TextDirection::Ltr));
+                assert_eq!(view, press);
+                assert_eq!(local, press);
+                events.borrow_mut().push("anchor");
+                custom
+            }
+        };
+        let started = {
+            let events = events.clone();
+            move || events.borrow_mut().push("start")
+        };
+        let source = shape("source", 84., 14.);
+        let feedback = shape("feedback", 112., 14.);
+        let source: Widget = if delayed {
+            incular_widgets::LongPressDraggable::without_data(context.clone(), source)
+                .feedback_widget(feedback)
+                .drag_anchor_with(anchor)
+                .on_drag_started(started)
+                .into()
+        } else {
+            Draggable::without_data(context.clone(), source)
+                .feedback_widget(feedback)
+                .drag_anchor_with(anchor)
+                .on_drag_started(started)
+                .into()
+        };
+        let root = Overlay::wrap(Align::new(Alignment::TOP_LEFT, source));
+        let mut host = Host {
+            runtime: Runtime::new(Directionality::new(TextDirection::Ltr, root).into()).unwrap(),
+            time: Instant::now(),
+            starts: Rc::default(),
+            drops: Rc::default(),
+        };
+        host.frame();
+        let down = host.time;
+        assert!(events.borrow().is_empty());
+        host.send(PointerPhase::Down, press);
+        if delayed {
+            assert!(events.borrow().is_empty());
+            assert!(host.project("feedback", Offset::ZERO).is_none());
+            host.time = down + Duration::from_millis(500);
+            host.frame();
+        }
+        assert_eq!(*events.borrow(), ["anchor", "start"]);
+        assert!(context.is_dragging());
+        assert_eq!(host.project("feedback", Offset::ZERO), Some(press - custom));
+        let next = press + Offset::new(100., 100.);
+        host.send(PointerPhase::Move, next);
+        assert_eq!(host.project("feedback", Offset::ZERO), Some(next - custom));
+        host.send(PointerPhase::Up, next);
+        assert!(!context.is_dragging());
+        assert!(host.project("feedback", Offset::ZERO).is_none());
+        assert_eq!(*events.borrow(), ["anchor", "start"]);
+    }
+}

@@ -294,3 +294,17 @@ however, synthesizes a down at (436.32,-198.68), outside the owning
 view. Incular intentionally does not widen its owning view's hit-scene
 boundary. That exact port remains an ignored diagnostic and :3807
 remains partial.
+
+## Custom anchors and data-free start
+
+Pinned :3713 passes: a custom anchor is called at the first real drag
+start even without a payload. The native callback receives the mounted
+source context and both view and child-local press coordinates,
+and genuinely places the feedback at the returned offset. It runs
+before the payload-independent drag-start notification, and does not
+rerun on moves or on release. A delayed control verifies the same
+behavior beginning at precisely 500 ms with a nonzero anchor. The pinned
+:4027 property checks passed on Flutter; native delayed behavior is
+verified but Dart's subclass and constructor member reflection are
+not duplicated, so it remains partial. All 12 focused native checks
+passed; the outside-view diagnostic was separately ignored.

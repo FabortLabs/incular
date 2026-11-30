@@ -6507,3 +6507,5 @@ packages/flutter/test/widgets/draggable_test.dart	3260	Drag feedback with child 
 packages/flutter/test/widgets/draggable_test.dart	3746	Drag and drop - feedback matches pointer in scaled WidgetsApp	paired-match	upstream-draggable-target-path.md#feedback-placement-in-overlay-coordinates
 packages/flutter/test/widgets/draggable_test.dart	3775	Drag and drop - childDragAnchorStrategy works in scaled WidgetsApp	paired-match	upstream-draggable-target-path.md#feedback-placement-in-overlay-coordinates
 packages/flutter/test/widgets/draggable_test.dart	3807	Drag and drop - feedback matches pointer in rotated WidgetsApp	partial-match	upstream-draggable-target-path.md#feedback-placement-in-overlay-coordinates
+packages/flutter/test/widgets/draggable_test.dart	3713	Drag and drop - when a dragAnchorStrategy is provided it gets called	paired-match	upstream-draggable-target-path.md#custom-anchors-and-data-free-start
+packages/flutter/test/widgets/draggable_test.dart	4027	LongPressDraggable.dragAnchorStrategy	partial-match	upstream-draggable-target-path.md#custom-anchors-and-data-free-start

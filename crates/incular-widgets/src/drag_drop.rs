@@ -17,7 +17,9 @@ use incular_config::Axis;
 use incular_core::{Offset, PRIMARY_POINTER_BUTTON};
 
 use crate::gestures::{HitTestBehavior, Velocity};
-use crate::{ExcludeSemantics, IgnorePointer, OverlayPortal, Positioned, Stack, Widget};
+use crate::{
+    BuildContext, ExcludeSemantics, IgnorePointer, OverlayPortal, Positioned, Stack, Widget,
+};
 
 #[derive(Clone)]
 pub struct DragFeedback {
@@ -164,8 +166,10 @@ pub trait RetainedDragSource {
     fn start_delay(&self) -> Option<Duration> {
         None
     }
-    /// Captures the down position in view and draggable-local coordinates.
-    fn start(&self, session: DragSessionId, position: Offset, local_position: Offset);
+    /// Computes the drag offset while the source's mounted context is live.
+    fn anchor(&self, context: &BuildContext<'_>, position: Offset, local: Offset) -> Offset;
+    /// Starts the avatar with the already-resolved feedback anchor.
+    fn start(&self, session: DragSessionId, position: Offset, anchor: Offset);
     fn update(&self, session: DragSessionId, position: Offset) -> Option<DragPosition>;
     /// The drag ended; `accepted` when a target took the payload.
     fn finish(&self, session: DragSessionId, accepted: bool, velocity: Velocity);
@@ -206,6 +210,7 @@ pub struct DraggableDetails {
 }
 
 type DragFeedbackBuilder<T> = Rc<dyn Fn(Option<T>) -> Option<Widget>>;
+type DragAnchorBuilder = Rc<dyn for<'a> Fn(&BuildContext<'a>, Offset, Offset) -> Offset>;
 
 /// Typed retained drag source. Its payload stays within its supplied
 /// `DragDropContext`, and may be previewed by an application overlay through
@@ -230,10 +235,12 @@ pub struct Draggable<T: Clone + 'static> {
     allowed_buttons_filter: Option<Rc<dyn Fn(u32) -> bool>>,
     feedback_offset: Offset,
     drag_anchor_strategy: DragAnchorStrategy,
+    drag_anchor: Option<DragAnchorBuilder>,
     max_simultaneous_drags: Option<usize>,
     start_delay: Option<Duration>,
     haptic_feedback_on_start: bool,
     on_start: Option<Rc<dyn Fn(T)>>,
+    on_drag_started: Option<Rc<dyn Fn()>>,
     on_end: Option<Rc<dyn Fn(T)>>,
     on_cancel: Option<Rc<dyn Fn(T)>>,
     on_drag_update: Option<Rc<dyn Fn(Offset)>>,
@@ -270,10 +277,12 @@ impl<T: Clone + 'static> Draggable<T> {
             allowed_buttons_filter: None,
             feedback_offset: Offset::ZERO,
             drag_anchor_strategy: DragAnchorStrategy::Child,
+            drag_anchor: None,
             max_simultaneous_drags: None,
             start_delay: None,
             haptic_feedback_on_start: false,
             on_start: None,
+            on_drag_started: None,
             on_end: None,
             on_cancel: None,
             on_drag_update: None,
@@ -357,6 +366,19 @@ impl<T: Clone + 'static> Draggable<T> {
     #[must_use]
     pub fn drag_anchor_strategy(mut self, strategy: DragAnchorStrategy) -> Self {
         self.drag_anchor_strategy = strategy;
+        self.drag_anchor = None;
+        self
+    }
+
+    /// Resolves a custom anchor once when a drag begins. Receives the mounted
+    /// source context and the original press in view and source-local
+    /// coordinates. The returned offset is relative to the feedback's origin.
+    #[must_use]
+    pub fn drag_anchor_with(
+        mut self,
+        anchor: impl for<'a> Fn(&BuildContext<'a>, Offset, Offset) -> Offset + 'static,
+    ) -> Self {
+        self.drag_anchor = Some(Rc::new(anchor));
         self
     }
     /// Limits concurrent drags; `0` disables dragging. Unlimited by default.
@@ -372,10 +394,16 @@ impl<T: Clone + 'static> Draggable<T> {
         self.start_delay = Some(delay);
         self
     }
-    /// Flutter `onDragStarted`, with the payload.
+    /// Reports start with the payload when one is present.
     #[must_use]
     pub fn on_start(mut self, callback: impl Fn(T) + 'static) -> Self {
         self.on_start = Some(Rc::new(callback));
+        self
+    }
+    /// Flutter `onDragStarted`, including for a drag without data.
+    #[must_use]
+    pub fn on_drag_started(mut self, callback: impl Fn() + 'static) -> Self {
+        self.on_drag_started = Some(Rc::new(callback));
         self
     }
     /// Called when the pointer is released, whether or not a target
@@ -428,10 +456,12 @@ struct DragSourceBinding<T: Clone + 'static> {
     allowed_buttons_filter: Option<Rc<dyn Fn(u32) -> bool>>,
     feedback_offset: Offset,
     drag_anchor_strategy: DragAnchorStrategy,
+    drag_anchor: Option<DragAnchorBuilder>,
     max_simultaneous_drags: Option<usize>,
     start_delay: Option<Duration>,
     haptic_feedback_on_start: bool,
     on_start: Option<Rc<dyn Fn(T)>>,
+    on_drag_started: Option<Rc<dyn Fn()>>,
     on_end: Option<Rc<dyn Fn(T)>>,
     on_cancel: Option<Rc<dyn Fn(T)>>,
     on_drag_update: Option<Rc<dyn Fn(Offset)>>,
@@ -505,13 +535,17 @@ impl<T: Clone + 'static> RetainedDragSource for DragSourceBinding<T> {
         self.max_simultaneous_drags
             .is_none_or(|max| self.active.get() < max)
     }
-    fn start(&self, session: DragSessionId, position: Offset, local_position: Offset) {
-        // Flutter obtains the child anchor with globalToLocal, including
-        // rotation/scale. A pointer anchor has no feedback displacement.
-        let anchor = match self.drag_anchor_strategy {
-            DragAnchorStrategy::Child => local_position,
+    fn anchor(&self, context: &BuildContext<'_>, position: Offset, local: Offset) -> Offset {
+        if let Some(resolve) = &self.drag_anchor {
+            return resolve(context, position, local);
+        }
+        match self.drag_anchor_strategy {
+            DragAnchorStrategy::Child => local,
             DragAnchorStrategy::Pointer => Offset::ZERO,
-        };
+        }
+    }
+
+    fn start(&self, session: DragSessionId, position: Offset, anchor: Offset) {
         self.set_active(self.active.get() + 1);
         let feedback = self
             .feedback
@@ -526,6 +560,9 @@ impl<T: Clone + 'static> RetainedDragSource for DragSourceBinding<T> {
             pointer: position,
             feedback,
         });
+        if let Some(callback) = &self.on_drag_started {
+            callback();
+        }
         if let (Some(callback), Some(payload)) = (&self.on_start, &self.payload) {
             callback(payload.clone());
         }
@@ -639,10 +676,12 @@ impl<T: Clone + 'static> From<Draggable<T>> for Widget {
                 allowed_buttons_filter: value.allowed_buttons_filter,
                 feedback_offset: value.feedback_offset,
                 drag_anchor_strategy: value.drag_anchor_strategy,
+                drag_anchor: value.drag_anchor,
                 max_simultaneous_drags: value.max_simultaneous_drags,
                 start_delay: value.start_delay,
                 haptic_feedback_on_start: value.haptic_feedback_on_start,
                 on_start: value.on_start,
+                on_drag_started: value.on_drag_started,
                 on_end: value.on_end,
                 on_cancel: value.on_cancel,
                 on_drag_update: value.on_drag_update,
@@ -1074,6 +1113,21 @@ impl<T: Clone + 'static> LongPressDraggable<T> {
         self.draggable = self.draggable.ignoring_feedback_semantics(ignoring);
         self
     }
+    /// See [Draggable::drag_anchor_strategy].
+    #[must_use]
+    pub fn drag_anchor_strategy(mut self, strategy: DragAnchorStrategy) -> Self {
+        self.draggable = self.draggable.drag_anchor_strategy(strategy);
+        self
+    }
+    /// See [Draggable::drag_anchor_with].
+    #[must_use]
+    pub fn drag_anchor_with(
+        mut self,
+        anchor: impl for<'a> Fn(&BuildContext<'a>, Offset, Offset) -> Offset + 'static,
+    ) -> Self {
+        self.draggable = self.draggable.drag_anchor_with(anchor);
+        self
+    }
     /// See [Draggable::root_overlay].
     #[must_use]
     pub fn root_overlay(mut self, root: bool) -> Self {
@@ -1102,6 +1156,12 @@ impl<T: Clone + 'static> LongPressDraggable<T> {
     #[must_use]
     pub fn on_start(mut self, callback: impl Fn(T) + 'static) -> Self {
         self.draggable = self.draggable.on_start(callback);
+        self
+    }
+    /// See [Draggable::on_drag_started].
+    #[must_use]
+    pub fn on_drag_started(mut self, callback: impl Fn() + 'static) -> Self {
+        self.draggable = self.draggable.on_drag_started(callback);
         self
     }
     /// See [`Draggable::on_end`].
