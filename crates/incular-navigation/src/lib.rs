@@ -35,7 +35,7 @@ pub use route_data::{
     RestorableRouteId, RestorableRouteIdError, RestorableRouteRegistrationError, RouteId,
     RouteScopeKey, RouteScopeKeyError, RouteSettings,
 };
-pub use route_observer::{ModalRoute, RouteAware, RouteAwareCallbacks, RouteObserver};
+pub use route_observer::{ModalRoute, RouteAware, RouteAwareCallbacks, RouteObserver, RoutePopDisposition};
 pub use transition_delegate::{
     DefaultTransitionDelegate, ExitingPageRoute, PageEntering, PageExiting, PageRouteRecord,
     PageTransition, PageTransitionDecisions, TransitionDelegate,

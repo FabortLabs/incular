@@ -13,6 +13,14 @@ use incular_widgets::BuildContext;
 
 use super::{NavigationEvent, Navigator, NavigatorObserver, Route, RouteId, RouteSettings};
 
+/// The result of asking a modal route whether a Back request should pop it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RoutePopDisposition {
+    Pop,
+    DoNotPop,
+    Bubble,
+}
+
 /// The route presenting a widget, as Flutter's `ModalRoute.of` returns it.
 ///
 /// Route outlets publish it around every route's content. The route value is
@@ -114,6 +122,24 @@ impl ModalRoute {
 
     pub fn add_local_history_entry(&self, entry: crate::LocalHistoryEntry) -> bool {
         self.navigator.add_local_history_entry(self.route.id, entry)
+    }
+
+    /// Flutter's `ModalRoute.popDisposition`: a mounted PopScope may veto
+    /// without making Back bubble out of the navigator. Otherwise a sole
+    /// route bubbles unless it can consume local history.
+    #[must_use]
+    pub fn pop_disposition(&self) -> RoutePopDisposition {
+        if self
+            .navigator
+            .mounted_pop_scope(self.route.id)
+            .is_some_and(|scope| scope.has_blocking_pop_guard())
+        {
+            RoutePopDisposition::DoNotPop
+        } else if self.can_pop() {
+            RoutePopDisposition::Pop
+        } else {
+            RoutePopDisposition::Bubble
+        }
     }
 
     /// Flutter's `ModalRoute.canPop`: there is a preceding route or this

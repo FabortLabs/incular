@@ -203,3 +203,75 @@ fn a_mounted_pop_veto_prevents_a_visual_swipe_until_it_is_removed() {
     assert!(runtime.handle_back_gesture(BackGestureEvent::Commit));
     assert_eq!(nav.current().unwrap().id, home);
 }
+
+fn modal_disposition(runtime: &Runtime, key: &str) -> incular_navigation::RoutePopDisposition {
+    let tree = runtime.tree();
+    let id = tree.element_with_key(&key.into()).unwrap();
+    tree.with_element_context(id, |context| {
+        incular_navigation::ModalRoute::of(context)
+            .expect("mounted neutral page")
+            .pop_disposition()
+    })
+    .unwrap()
+}
+
+/// pop_scope_test.dart:40 (route disposition; Android host bit is separate).
+#[test]
+fn toggling_a_mounted_root_scope_switches_between_do_not_pop_and_bubble() {
+    use incular_navigation::RoutePopDisposition::{Bubble, DoNotPop, Pop};
+
+    let nav = Navigator::new();
+    let scope =
+        PopScope::new(Widget::from(SizedBox::expand()).with_key("root probe")).can_pop(false);
+    let veto = scope.controller();
+    let home = nav.push(Route::new("/", scope));
+    let (mut runtime, outlet, _) = scene(&nav, None);
+    begin(&mut runtime, &outlet, None);
+    assert_eq!(modal_disposition(&runtime, "root probe"), DoNotPop);
+
+    veto.set_can_pop(true);
+    draw(&mut runtime, &outlet);
+    assert_eq!(modal_disposition(&runtime, "root probe"), Bubble);
+    assert_eq!(nav.current().unwrap().id, home);
+
+    nav.push(Route::new(
+        "/eligible",
+        Widget::from(SizedBox::expand()).with_key("eligible"),
+    ));
+    draw(&mut runtime, &outlet);
+    assert_eq!(modal_disposition(&runtime, "eligible"), Pop);
+    assert_eq!(modal_disposition(&runtime, "root probe"), Bubble);
+}
+
+/// pop_scope_test.dart:321 (route disposition; Android host bit is separate).
+#[test]
+fn removing_the_veto_widget_restores_the_same_roots_bubbling_disposition() {
+    use incular_navigation::RoutePopDisposition::{Bubble, DoNotPop};
+    use std::cell::Cell;
+
+    let nav = Navigator::new();
+    let revision = Rc::new(Cell::new(0));
+    let home = nav.push(Route::new(
+        "/",
+        Widget::stateful_builder(revision.clone(), {
+            let revision = revision.clone();
+            move |_| {
+                let probe = Widget::from(SizedBox::expand()).with_key("root probe");
+                if revision.get() == 0 {
+                    PopScope::new(probe).can_pop(false).into()
+                } else {
+                    probe
+                }
+            }
+        }),
+    ));
+    let (mut runtime, outlet, _) = scene(&nav, None);
+    begin(&mut runtime, &outlet, None);
+    assert_eq!(modal_disposition(&runtime, "root probe"), DoNotPop);
+
+    revision.set(1);
+    draw(&mut runtime, &outlet);
+    assert_eq!(modal_disposition(&runtime, "root probe"), Bubble);
+    assert_eq!(nav.current().unwrap().id, home);
+    assert!(!runtime.handle_back_button());
+}

@@ -43,3 +43,15 @@ also prevents predictive motion from starting on that route.
 Four direct tests and 34 nearby native controls passed. Programmatic
 opaque result delivery and Android's host capability reporting remain
 separate checks.
+
+## Mounted route disposition
+
+Pinned :40 and :321 each passed on all six TargetPlatform variants.
+The mounted native `ModalRoute::pop_disposition` reports DoNotPop for
+the root with a live veto, changes to Bubble as the veto is allowed or
+the actual widget is removed, and reports Pop for an eligible secondary
+route. The root route remains the same route. The navigator holds only
+a weak reference to each mounted guard dispatcher so a queried route
+cannot keep a detached widget or its registration alive. Six focused
+native cases and 20 nearby controls passed. The original registrations
+stay partial because the Android host message is still open.

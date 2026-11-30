@@ -491,6 +491,10 @@ struct NavigatorState {
     revision: u64,
     input_epoch: u64,
     routes: Vec<RouteEntry>,
+    mounted_pop_scopes: std::collections::HashMap<
+        RouteId,
+        std::rc::Weak<incular_widgets::NavigationBackButtonDispatcher>,
+    >,
     route_scope_cleanup: Option<RouteScopeCleanup>,
     pop_guard: Option<PopGuard>,
     request_focus: Option<bool>,
@@ -1354,6 +1358,26 @@ impl Navigator {
         self.dispatch_effects(effects);
         Ok(())
     }
+    /// Binds the retained widget dispatcher for one route without letting
+    /// the route keep a mounted outlet or its widget registrations alive.
+    #[doc(hidden)]
+    pub fn bind_mounted_pop_scope(
+        &self,
+        route: RouteId,
+        dispatcher: &Rc<incular_widgets::NavigationBackButtonDispatcher>,
+    ) {
+        let mut state = self.state.borrow_mut();
+        state.mounted_pop_scopes.retain(|_, scope| scope.strong_count() != 0);
+        state.mounted_pop_scopes.insert(route, Rc::downgrade(dispatcher));
+    }
+
+    pub(crate) fn mounted_pop_scope(
+        &self,
+        route: RouteId,
+    ) -> Option<Rc<incular_widgets::NavigationBackButtonDispatcher>> {
+        self.state.borrow().mounted_pop_scopes.get(&route)?.upgrade()
+    }
+
     /// Attempts a guarded pop. Unlike [`Self::pop`], this distinguishes an
     /// empty navigator from a blocked operation. If a guard mutates the stack,
     /// its changes remain and this outer operation returns `Blocked`.

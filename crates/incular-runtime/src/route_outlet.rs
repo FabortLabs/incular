@@ -1249,13 +1249,15 @@ impl RouteOutlet {
             .entry(id)
             .or_insert_with(|| {
                 let navigator = self.navigator.clone();
-                Rc::new(incular_widgets::NavigationBackButtonDispatcher::for_mounted_route(
+                let dispatcher = Rc::new(incular_widgets::NavigationBackButtonDispatcher::for_mounted_route(
                     move || navigator.current().is_some_and(|route| route.id == id),
                     {
                         let navigator = self.navigator.clone();
                         move || navigator.mounted_pop_attempt()
                     },
-                ))
+                ));
+                self.navigator.bind_mounted_pop_scope(id, &dispatcher);
+                dispatcher
             })
             .clone()
     }
