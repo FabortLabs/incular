@@ -120,3 +120,74 @@ fn adjacent_filled_shapes_do_not_leave_a_strokable_seam() {
         assert!(result.contains(Offset::new(10., 5.), FillRule::NonZero));
     }
 }
+
+fn push_rect(builder: &mut incular_rendering::PathBuilder, l: f32, t: f32, r: f32, b: f32) {
+    builder
+        .move_to(Offset::new(l, t))
+        .line_to(Offset::new(r, t))
+        .line_to(Offset::new(r, b))
+        .line_to(Offset::new(l, b))
+        .close();
+}
+
+#[test]
+fn each_operand_applies_its_own_fill_rule_even_with_identical_commands() {
+    let mut paths = Path::builder();
+    push_rect(&mut paths, 4., 4., 44., 44.);
+    push_rect(&mut paths, 14., 14., 34., 34.);
+    let first = paths.build();
+    let second = first.clone().with_fill_rule(FillRule::EvenOdd);
+    let center = Offset::new(24., 24.);
+    let shell = Offset::new(10., 24.);
+    assert_eq!(
+        first.id(),
+        second.id(),
+        "fill rules do not reintern geometry"
+    );
+    assert!(first.contains_filled(center));
+    assert!(!second.contains_filled(center));
+    assert!(first.contains_filled(shell));
+    assert!(second.contains_filled(shell));
+
+    for (operation, expected) in [
+        (PathOperation::Difference, [true, false]),
+        (PathOperation::ReverseDifference, [false, false]),
+        (PathOperation::Intersect, [false, true]),
+        (PathOperation::Union, [true, true]),
+        (PathOperation::Xor, [true, false]),
+    ] {
+        let output = Path::combine(operation, &first, &second).unwrap();
+        assert_eq!(
+            [center, shell].map(|p| output.contains_filled(p)),
+            expected,
+            "{operation:?}"
+        );
+    }
+    let first = first.with_fill_rule(FillRule::EvenOdd);
+    let both_odd = Path::combine(PathOperation::Union, &first, &second).unwrap();
+    assert!(!both_odd.contains_filled(center));
+    assert!(both_odd.contains_filled(shell));
+
+    let shifted = first.transformed(incular_core::Transform::translation(Offset::new(5., 7.)));
+    assert_eq!(shifted.fill_rule(), FillRule::EvenOdd);
+    assert!(!shifted.contains_filled(Offset::new(29., 31.)));
+}
+
+#[test]
+fn a_disjoint_operation_resolves_overlap_inside_the_subject() {
+    let mut paths = Path::builder();
+    push_rect(&mut paths, 4., 4., 32., 28.);
+    push_rect(&mut paths, 20., 4., 48., 28.);
+    let first = paths.build();
+    let second = rectangle(52., 4., 60., 28., true);
+    let output = Path::combine(PathOperation::Difference, &first, &second).unwrap();
+    assert!(output.contains_filled(Offset::new(26., 16.)));
+    assert!(!output.contains_filled(Offset::new(56., 16.)));
+    let contours = output
+        .bez_path()
+        .elements()
+        .iter()
+        .filter(|element| matches!(element, PathEl::MoveTo(_)))
+        .count();
+    assert_eq!(contours, 1, "the filled shape has one strokable outline");
+}

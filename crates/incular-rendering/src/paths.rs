@@ -25,6 +25,7 @@ pub struct PathId(u64);
 pub struct Path {
     id: PathId,
     geometry: Arc<PathGeometry>,
+    fill_rule: FillRule,
 }
 #[derive(Debug)]
 struct PathGeometry {
@@ -33,11 +34,11 @@ struct PathGeometry {
     tight_bounds: Option<Rect>,
     control_bounds: OnceLock<Option<Rect>>,
 }
-/// One identity is one geometry, so comparing identities never walks a
-/// segment.
+/// Geometry is interned independently of the fill rule. Comparing paths
+/// accounts for both without walking their segments.
 impl PartialEq for Path {
     fn eq(&self, other: &Self) -> bool {
-        self.id() == other.id()
+        self.id() == other.id() && self.fill_rule == other.fill_rule
     }
 }
 
@@ -80,6 +81,7 @@ impl InternTable {
             return Path {
                 id: geometry.id,
                 geometry,
+                fill_rule: FillRule::NonZero,
             };
         }
         if self.paths.len() >= self.sweep_at.max(Self::MIN_SWEEP) {
@@ -101,6 +103,7 @@ impl InternTable {
         Path {
             id: geometry.id,
             geometry,
+            fill_rule: FillRule::NonZero,
         }
     }
 }
@@ -197,6 +200,48 @@ impl Path {
     pub const fn id(&self) -> PathId {
         self.id
     }
+    /// How the immutable geometry determines filled area. The default is
+    /// nonzero winding, as on Flutter paths.
+    #[must_use]
+    pub const fn fill_rule(&self) -> FillRule {
+        self.fill_rule
+    }
+
+    /// Changes the fill interpretation without modifying or reinterning the
+    /// path's shared geometry.
+    pub fn set_fill_rule(&mut self, rule: FillRule) {
+        self.fill_rule = rule;
+    }
+
+    #[must_use]
+    pub fn with_fill_rule(mut self, rule: FillRule) -> Self {
+        self.set_fill_rule(rule);
+        self
+    }
+
+    /// Tests containment under the path's own fill rule.
+    #[must_use]
+    pub fn contains_filled(&self, point: Offset) -> bool {
+        self.contains(point, self.fill_rule)
+    }
+
+    pub(crate) fn closed_rectangle_corners(&self) -> Option<(Point, Point)> {
+        let [
+            PathEl::MoveTo(a),
+            PathEl::LineTo(b),
+            PathEl::LineTo(c),
+            PathEl::LineTo(d),
+            PathEl::ClosePath,
+        ] = self.bez_path().elements()
+        else {
+            return None;
+        };
+        let axis_aligned = (a.x == b.x && b.y == c.y && c.x == d.x && d.y == a.y)
+            || (a.y == b.y && b.x == c.x && c.y == d.y && d.x == a.x);
+        (axis_aligned && a.x != c.x && a.y != c.y && a.is_finite() && c.is_finite())
+            .then_some((*a, *c))
+    }
+
     /// Renderer-neutral filled-path containment. Single rectangular edges
     /// and extremal joins of a lone filled contour are inclusive as in
     /// Flutter; other closed polygon edges are inclusive when they separate
@@ -205,20 +250,7 @@ impl Path {
     pub fn contains(&self, point: Offset, rule: FillRule) -> bool {
         let offset = point;
         let point = Point::new(f64::from(point.x), f64::from(point.y));
-        if let [
-            PathEl::MoveTo(a),
-            PathEl::LineTo(b),
-            PathEl::LineTo(c),
-            PathEl::LineTo(d),
-            PathEl::ClosePath,
-        ] = self.bez_path().elements()
-            && ((a.x == b.x && b.y == c.y && c.x == d.x && d.y == a.y)
-                || (a.y == b.y && b.x == c.x && c.y == d.y && d.x == a.x))
-            && a.x != c.x
-            && a.y != c.y
-            && a.is_finite()
-            && c.is_finite()
-        {
+        if let Some((a, c)) = self.closed_rectangle_corners() {
             return point.x >= a.x.min(c.x)
                 && point.x <= a.x.max(c.x)
                 && point.y >= a.y.min(c.y)
@@ -309,7 +341,7 @@ impl Path {
     pub fn transformed(&self, transform: Transform) -> Self {
         let mut path = self.bez_path().clone();
         path.apply_affine(transform.to_kurbo());
-        Self::from_bez_path(path)
+        Self::from_bez_path(path).with_fill_rule(self.fill_rule)
     }
 }
 impl Default for Path {

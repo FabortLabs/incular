@@ -1,11 +1,12 @@
 //! Curve-preserving Boolean operations on retained paths.
 
 use i_curve::{
-    FillRule, FloatCurveOverlay, FloatCurvePath, FloatCurveSegment, FloatCurveShape, OverlayRule,
+    CurveResource, FillRule as CurveFillRule, FloatCurveOverlay, FloatCurvePath, FloatCurveSegment,
+    FloatCurveShape, OverlayRule,
 };
 use kurbo::{BezPath, PathEl, Point, Shape};
 
-use crate::Path;
+use crate::{FillRule, Path};
 
 /// How two filled path regions are combined.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,9 +45,9 @@ type CurveShape = FloatCurveShape<CurvePoint>;
 type Curve = FloatCurveSegment<CurvePoint>;
 
 impl Path {
-    /// Combines filled regions using nonzero winding. Subpaths close
-    /// implicitly for filling. The result remains a vector path, including
-    /// its clipped Bézier segments, and is ready for fill, stroke or hit tests.
+    /// Combines regions using the fill rule of each operand. Subpaths close
+    /// implicitly for filling. The result has non-overlapping boundaries
+    /// (including clipped Béziers) and uses the default nonzero fill rule.
     pub fn combine(
         operation: PathOperation,
         first: &Self,
@@ -71,12 +72,12 @@ impl Path {
         }
         if !overlap {
             return match operation {
-                PathOperation::Difference => closed_fill_outline(first),
+                PathOperation::Difference => resolved_fill_outline(first),
                 PathOperation::Intersect => Ok(empty()),
                 PathOperation::Union | PathOperation::Xor => {
-                    let mut path = closed_fill_outline(first)?.bez_path().clone();
+                    let mut path = resolved_fill_outline(first)?.bez_path().clone();
                     path.extend(
-                        closed_fill_outline(second)?
+                        resolved_fill_outline(second)?
                             .bez_path()
                             .elements()
                             .iter()
@@ -94,19 +95,17 @@ impl Path {
             return match operation {
                 PathOperation::Intersect => Ok(empty()),
                 PathOperation::Difference if first_shape.is_none() => Ok(empty()),
-                PathOperation::Difference => closed_fill_outline(first),
+                PathOperation::Difference => resolved_fill_outline(first),
                 PathOperation::Union | PathOperation::Xor => {
                     if first_shape.is_some() {
-                        closed_fill_outline(first)
+                        resolved_fill_outline(first)
                     } else {
-                        closed_fill_outline(second)
+                        resolved_fill_outline(second)
                     }
                 }
                 PathOperation::ReverseDifference => unreachable!("operands already swapped"),
             };
         };
-        let overlay = FloatCurveOverlay::<CurvePoint, i64>::try_new(subject, clip)
-            .map_err(|_| PathBooleanError::CoordinateRange)?;
         let rule = match operation {
             PathOperation::Difference => OverlayRule::Difference,
             PathOperation::Intersect => OverlayRule::Intersect,
@@ -114,27 +113,62 @@ impl Path {
             PathOperation::Xor => OverlayRule::Xor,
             PathOperation::ReverseDifference => unreachable!("operands already swapped"),
         };
-        curve_result(overlay.overlay(rule, FillRule::NonZero)).map(Self::from_bez_path)
+        match (first.fill_rule(), second.fill_rule()) {
+            (FillRule::EvenOdd, FillRule::EvenOdd) => {
+                combine_outlines(subject, clip, rule, CurveFillRule::EvenOdd)
+            }
+            (FillRule::NonZero, FillRule::NonZero) => {
+                combine_outlines(subject, clip, rule, CurveFillRule::NonZero)
+            }
+            // iCurve applies one rule to both inputs. Resolve only the
+            // parity-filled operand first, yielding oriented, nonzero
+            // contours for the shared second pass.
+            (FillRule::EvenOdd, FillRule::NonZero) => {
+                let normalized = resolve_shape(subject, CurveFillRule::EvenOdd)?;
+                combine_outlines(&normalized, clip, rule, CurveFillRule::NonZero)
+            }
+            (FillRule::NonZero, FillRule::EvenOdd) => {
+                let normalized = resolve_shape(clip, CurveFillRule::EvenOdd)?;
+                combine_outlines(subject, &normalized, rule, CurveFillRule::NonZero)
+            }
+        }
     }
 }
 
-fn closed_fill_outline(path: &Path) -> Result<Path, PathBooleanError> {
-    let mut open = false;
-    let mut needs_close = false;
-    for element in path.bez_path().elements() {
-        match element {
-            PathEl::MoveTo(_) => {
-                needs_close |= open;
-                open = true;
-            }
-            PathEl::ClosePath => open = false,
-            _ => (),
-        }
+fn combine_outlines(
+    subject: &(impl CurveResource<CurvePoint> + ?Sized),
+    clip: &(impl CurveResource<CurvePoint> + ?Sized),
+    operation: OverlayRule,
+    fill_rule: CurveFillRule,
+) -> Result<Path, PathBooleanError> {
+    let overlay = FloatCurveOverlay::<CurvePoint, i64>::try_new(subject, clip)
+        .map_err(|_| PathBooleanError::CoordinateRange)?;
+    curve_result(overlay.overlay(operation, fill_rule)).map(Path::from_bez_path)
+}
+
+fn resolve_shape(
+    shape: &CurveShape,
+    fill_rule: CurveFillRule,
+) -> Result<Vec<CurveShape>, PathBooleanError> {
+    let overlay = FloatCurveOverlay::<CurvePoint, i64>::try_from_subject(shape)
+        .map_err(|_| PathBooleanError::CoordinateRange)?;
+    Ok(overlay.resolve_subject(fill_rule))
+}
+
+fn resolved_fill_outline(path: &Path) -> Result<Path, PathBooleanError> {
+    // A proven single rectangle has no internal edges, and its region is
+    // independent of the fill rule. Preserve the retained geometry identity.
+    if path.closed_rectangle_corners().is_some() {
+        return Ok(path.clone().with_fill_rule(FillRule::NonZero));
     }
-    if !(open || needs_close) {
-        return Ok(path.clone());
-    }
-    curve_result(curve_shape(path.bez_path())?.into_iter().collect()).map(Path::from_bez_path)
+    let Some(shape) = curve_shape(path.bez_path())? else {
+        return Ok(Path::default());
+    };
+    let rule = match path.fill_rule() {
+        FillRule::EvenOdd => CurveFillRule::EvenOdd,
+        FillRule::NonZero => CurveFillRule::NonZero,
+    };
+    curve_result(resolve_shape(&shape, rule)?).map(Path::from_bez_path)
 }
 
 fn curve_shape(path: &BezPath) -> Result<Option<CurveShape>, PathBooleanError> {
