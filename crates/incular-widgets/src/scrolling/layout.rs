@@ -3096,6 +3096,7 @@ pub(super) struct SliverSafePadding {
     pub(super) minimum: EdgeInsets,
     pub(super) edges: incular_config::MediaQueryEdges,
     pub(super) preserve_view_padding: bool,
+    pub(super) geometry_only: bool,
 }
 
 pub(super) struct PaddingRenderSliver {
@@ -3166,6 +3167,10 @@ impl RenderSliver for PaddingRenderSliver {
                 .try_resolve(constraints.text_direction)
                 .expect("directional SliverPadding requires Directionality")
         };
+        if padding == EdgeInsets::ZERO && self.safe_padding.is_some_and(|safe| safe.geometry_only) {
+            self.resolved_main_axis = None;
+            return self.inner.get_mut().perform_layout(constraints);
+        }
         debug_assert!(
             [padding.left, padding.top, padding.right, padding.bottom]
                 .into_iter()
@@ -3243,6 +3248,7 @@ impl RenderSliver for PaddingRenderSliver {
             if let Some(SliverSafePadding {
                 edges,
                 preserve_view_padding,
+                geometry_only: false,
                 ..
             }) = self.safe_padding
             {

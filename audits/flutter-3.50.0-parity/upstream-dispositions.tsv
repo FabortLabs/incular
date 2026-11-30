@@ -7395,3 +7395,8 @@ packages/flutter/test/widgets/list_view_test.dart	763	ListView does not clips if
 packages/flutter/test/widgets/list_view_test.dart	779	ListView (fixed extent) clips if overflow is smaller than cacheExtent	paired-match	upstream-list-view-cache-lifecycle.md#clip-requests-and-changing-axis
 packages/flutter/test/widgets/list_view_test.dart	807	ListView (fixed extent) does not clips if no overflow	paired-match	upstream-list-view-cache-lifecycle.md#clip-requests-and-changing-axis
 packages/flutter/test/widgets/list_view_test.dart	855	Updates viewport dimensions when scroll direction changes	paired-match	upstream-list-view-cache-lifecycle.md#clip-requests-and-changing-axis
+packages/flutter/test/widgets/list_view_test.dart	244	ListView large scroll jump and keepAlive first child not keepAlive	paired-match	upstream-list-view-cache-lifecycle.md#keep-alive-hidden-semantics-and-safe-padding
+packages/flutter/test/widgets/list_view_test.dart	371	ListView with shrink wrap in bounded context correctly uses cache extent	paired-match	upstream-list-view-cache-lifecycle.md#keep-alive-hidden-semantics-and-safe-padding
+packages/flutter/test/widgets/list_view_test.dart	406	ListView hidden items should stay hidden if their semantics are updated	paired-match	upstream-list-view-cache-lifecycle.md#keep-alive-hidden-semantics-and-safe-padding
+packages/flutter/test/widgets/list_view_test.dart	492	ListView automatically pad MediaQuery on axis	paired-match	upstream-list-view-cache-lifecycle.md#keep-alive-hidden-semantics-and-safe-padding
+packages/flutter/test/widgets/list_view_test.dart	827	ListView.horizontal has implicit scrolling by default	paired-mismatch	upstream-list-view-cache-lifecycle.md#keep-alive-hidden-semantics-and-safe-padding

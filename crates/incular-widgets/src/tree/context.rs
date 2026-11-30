@@ -130,7 +130,7 @@ struct MediaQueryReduceMotion(bool);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct MediaQueryNavigationMode(incular_config::NavigationMode);
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct MediaQueryPadding(EdgeInsets);
+pub(super) struct MediaQueryPadding(pub(super) EdgeInsets);
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct MediaQueryViewPadding(EdgeInsets);
 #[derive(Clone, Copy, Debug, PartialEq)]

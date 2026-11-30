@@ -593,6 +593,7 @@ pub struct SliverViewportConfig {
     pub(crate) reverse: bool,
     pub(crate) text_direction: Option<TextDirection>,
     pub(crate) safe_insets: EdgeInsets,
+    pub(crate) media_axis_padding: MediaAxisPadding,
     /// Raw viewports supply a physical axis; high-level scroll views
     /// resolve a horizontal axis against Directionality.
     pub(crate) axis_resolution: SliverAxisResolution,
@@ -618,6 +619,27 @@ pub struct SliverViewportConfig {
     pub(crate) keyboard_dismissal: SliverKeyboardDismissal,
     /// The ambient scroll behavior, resolved at lowering.
     pub(crate) behavior: crate::scroll_behavior::ResolvedScrollBehavior,
+}
+
+/// ListView without explicit padding consumes the nearest MediaQuery's
+/// main-axis padding and leaves the rest visible to its logical children.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum MediaAxisPadding {
+    #[default]
+    Disabled,
+    Missing,
+    Scoped,
+}
+
+impl MediaAxisPadding {
+    pub(crate) fn edges(axis: Axis) -> incular_config::MediaQueryEdges {
+        incular_config::MediaQueryEdges {
+            left: axis == Axis::Horizontal,
+            top: axis == Axis::Vertical,
+            right: axis == Axis::Horizontal,
+            bottom: axis == Axis::Vertical,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -760,6 +782,7 @@ impl PartialEq for SliverViewportConfig {
             && self.reverse == other.reverse
             && self.text_direction == other.text_direction
             && self.safe_insets == other.safe_insets
+            && self.media_axis_padding == other.media_axis_padding
             && self.physics == other.physics
             && self.increment_calculator == other.increment_calculator
             && self.cache_extent == other.cache_extent

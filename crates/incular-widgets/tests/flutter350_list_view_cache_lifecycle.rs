@@ -270,3 +270,247 @@ fn retained_list_position_publishes_the_new_dimension_for_each_axis() {
         assert_eq!(controller.metrics().axis, axis);
     }
 }
+
+#[test]
+fn bounded_shrink_wrap_keeps_cached_rows_hidden_after_a_semantics_update() {
+    let controller = ScrollController::new();
+    let list =
+        ListView::new((0..20).map(|index| {
+            Widget::from(Text::new(format!("Text {index}"))).with_key(row_key(index))
+        }))
+        .item_extent(100.)
+        .shrink_wrap(true)
+        .controller(controller.clone());
+    let mut tree = WidgetTree::new();
+    tree.mount(direction(SizedBox::new().height(400.).child(list)))
+        .unwrap();
+    let at = Instant::now();
+    frame(&mut tree, at);
+    tree.update_semantics();
+
+    // Like the pinned fixture, the tight root constraints take precedence
+    // over the root SizedBox's requested 400 px height.
+    assert_eq!(controller.metrics().viewport_dimension, 600.);
+    let row_semantics = |tree: &WidgetTree, index: usize| {
+        let label = format!("Text {index}");
+        tree.semantics().iter().find_map(|(id, node)| {
+            (node.label.as_deref() == Some(label.as_str())).then_some((id, node.state.hidden))
+        })
+    };
+    assert_eq!(row_semantics(&tree, 5).map(|(_, h)| h), Some(false));
+    for index in 6..=8 {
+        assert!(tree.element_with_key(&row_key(index)).is_some());
+        assert_eq!(row_semantics(&tree, index).map(|(_, h)| h), Some(true));
+    }
+    assert!(tree.element_with_key(&row_key(9)).is_none());
+    let before = row_semantics(&tree, 6);
+    let row = tree.element_with_key(&row_key(6)).unwrap();
+    assert!(tree.mark_needs_semantics_update(tree.render_id(row).unwrap()));
+    frame(&mut tree, at + Duration::from_millis(16));
+    tree.update_semantics();
+    assert_eq!(row_semantics(&tree, 6), before);
+}
+
+#[test]
+fn list_applies_only_main_axis_safe_padding_and_preserves_remaining_media_insets() {
+    use incular_widgets::{MediaQuery, MediaQueryData};
+
+    let captured = Rc::new(RefCell::new(None));
+    let next = Builder::new({
+        let captured = captured.clone();
+        move |context| {
+            captured.replace(Some(MediaQuery::padding_of(context)));
+            SizedBox::new().height(1.).into()
+        }
+    });
+    let top = Widget::from(Text::new("top")).with_key(row_key(0));
+    let list = ListView::new([top, next.into()]);
+    let scene = direction(MediaQuery::new(
+        MediaQueryData {
+            safe_insets: EdgeInsets::all(30.),
+            ..Default::default()
+        },
+        list,
+    ));
+    let mut tree = WidgetTree::new();
+    tree.mount(scene).unwrap();
+    frame(&mut tree, Instant::now());
+    let top = tree.element_with_key(&row_key(0)).unwrap();
+    assert_eq!(tree.element_bounds(top).unwrap().origin.y, 30.);
+    assert_eq!(*captured.borrow(), Some(EdgeInsets::symmetric(30., 0.)));
+}
+
+#[test]
+fn horizontal_underfull_list_still_publishes_an_implicit_scroll_pane() {
+    use incular_config::Axis;
+    use incular_semantics::Role;
+
+    let controller = ScrollController::new();
+    let list = ListView::new([SizedBox::new().height(100.)])
+        .scroll_direction(Axis::Horizontal)
+        .item_extent(100.)
+        .controller(controller.clone());
+    let mut tree = WidgetTree::new();
+    tree.mount(direction(Center::new(
+        SizedBox::new().height(200.).child(list),
+    )))
+    .unwrap();
+    frame(&mut tree, Instant::now());
+    tree.update_semantics();
+
+    assert_eq!(controller.metrics().viewport_dimension, 800.);
+    assert_eq!(controller.max_offset(), 0.);
+    let semantic_tree = tree.semantics();
+    let node = semantic_tree
+        .iter()
+        .find_map(|(_, node)| {
+            (node.role == Role::ScrollView && node.state.has_implicit_scrolling).then_some(node)
+        })
+        .expect("implicit scrolling survives a fitting child");
+    // Native semantics omit the otherwise empty Scrollable wrappers.
+    assert!(semantic_tree.roots().contains(&node.id));
+}
+
+#[test]
+fn automatic_keep_alive_retains_only_requested_rows_across_a_large_jump() {
+    use incular_widgets::{AutomaticKeepAliveClient, AutomaticKeepAliveClientController};
+
+    let controller = ScrollController::new();
+    let scene = |keep_zero| {
+        let list = ListView::new((0..200).map(move |index| {
+            Builder::new(move |_| {
+                let keep = index % 3 == 0 && (keep_zero || index > 2);
+                let client = AutomaticKeepAliveClientController::new(keep);
+                let child =
+                    Widget::from(Text::new(format!("{index}:{keep}"))).with_key(row_key(index));
+                SizedBox::new()
+                    .height(14.)
+                    .child(AutomaticKeepAliveClient::new(client, child))
+                    .into()
+            })
+        }))
+        .controller(controller.clone());
+        direction(list)
+    };
+
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(false)).unwrap();
+    let start = Instant::now();
+    for (step, keep_zero) in [false, true].into_iter().enumerate() {
+        let at = start + Duration::from_millis(step as u64 * 100);
+        if step > 0 {
+            tree.update(root, scene(keep_zero)).unwrap();
+        }
+        frame(&mut tree, at);
+        let row = |tree: &WidgetTree, index| tree.element_with_key(&row_key(index));
+        let first = row(&tree, 0).unwrap();
+        let retained = row(&tree, 3).unwrap();
+        assert!(row(&tree, 1).is_some() && row(&tree, 2).is_some());
+        assert!(row(&tree, 116).is_none());
+        assert!(controller.jump_to(1025.));
+        frame(&mut tree, at + Duration::from_millis(16));
+        tree.update_semantics();
+        assert_eq!(controller.offset(), 1025.);
+        assert_eq!(row(&tree, 0) == Some(first), keep_zero);
+        assert!(row(&tree, 1).is_none() && row(&tree, 2).is_none());
+        assert_eq!(row(&tree, 3), Some(retained));
+        assert!(row(&tree, 116).is_some());
+        assert!(
+            !tree
+                .semantics()
+                .iter()
+                .any(|(_, node)| { node.label.as_deref() == Some("3:true") && !node.state.hidden })
+        );
+
+        // Rebuild the descriptor and return while state is held offstage.
+        tree.update(root, scene(keep_zero)).unwrap();
+        assert!(controller.jump_to(0.));
+        frame(&mut tree, at + Duration::from_millis(32));
+        frame(&mut tree, at + Duration::from_millis(48));
+        assert_eq!(row(&tree, 3), Some(retained));
+        if keep_zero {
+            assert_eq!(row(&tree, 0), Some(first));
+        }
+        for index in 0..=3 {
+            assert!(row(&tree, index).is_some());
+        }
+    }
+}
+
+#[test]
+fn scoped_media_padding_updates_in_place_without_rebuilding_rows_during_scroll() {
+    use incular_widgets::{MediaQuery, MediaQueryData};
+
+    let controller = ScrollController::new();
+    let built = Rc::new(RefCell::new(Vec::new()));
+    let tracked = Builder::new({
+        let built = built.clone();
+        move |context| {
+            built.borrow_mut().push((
+                MediaQuery::padding_of(context),
+                MediaQuery::view_padding_of(context),
+            ));
+            Widget::from(Text::new("tracked")).with_key(row_key(0))
+        }
+    });
+    let list = ListView::new(std::iter::once(Widget::from(tracked)).chain(rows(30).skip(1)))
+        .item_extent(100.)
+        .controller(controller.clone());
+    let list: Widget = list.into();
+    let scene = |top, left| {
+        direction(MediaQuery::new(
+            MediaQueryData {
+                safe_insets: EdgeInsets::only(left, top, 12., 0.),
+                view_padding: EdgeInsets::all(73.),
+                ..Default::default()
+            },
+            list.clone(),
+        ))
+    };
+
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(30., 20.)).unwrap();
+    let at = Instant::now();
+    frame(&mut tree, at);
+    let tracked = tree.element_with_key(&row_key(0)).unwrap();
+    assert_eq!(tree.element_bounds(tracked).unwrap().origin.y, 30.);
+    let before = [(EdgeInsets::only(20., 0., 12., 0.), EdgeInsets::all(73.))];
+    assert_eq!(built.borrow().as_slice(), &before);
+    assert!(controller.jump_to(15.));
+    frame(&mut tree, at + Duration::from_millis(16));
+    assert_eq!(tree.element_bounds(tracked).unwrap().origin.y, 15.);
+    assert_eq!(built.borrow().as_slice(), &before);
+
+    tree.update(root, scene(0., 25.)).unwrap();
+    frame(&mut tree, at + Duration::from_millis(32));
+    assert_eq!(tree.element_with_key(&row_key(0)), Some(tracked));
+    assert_eq!(tree.element_bounds(tracked).unwrap().origin.y, -15.);
+    assert_eq!(
+        built.borrow().last().copied(),
+        Some((EdgeInsets::only(25., 0., 12., 0.), EdgeInsets::all(73.),))
+    );
+    assert_eq!(built.borrow().len(), 2);
+}
+
+#[test]
+fn explicitly_zero_list_padding_leaves_all_nearest_media_padding_visible() {
+    use incular_widgets::{MediaQuery, MediaQueryData};
+
+    let child = Builder::new(|context| {
+        assert_eq!(MediaQuery::padding_of(context), EdgeInsets::all(30.));
+        Widget::from(Text::new("top")).with_key(row_key(0))
+    });
+    let list = ListView::new([child]).padding(EdgeInsets::ZERO);
+    let mut tree = WidgetTree::new();
+    tree.mount(direction(MediaQuery::new(
+        MediaQueryData {
+            safe_insets: EdgeInsets::all(30.),
+            ..Default::default()
+        },
+        list,
+    )))
+    .unwrap();
+    frame(&mut tree, Instant::now());
+    let top = tree.element_with_key(&row_key(0)).unwrap();
+    assert_eq!(tree.element_bounds(top).unwrap().origin.y, 0.);
+}

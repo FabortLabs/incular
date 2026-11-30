@@ -1,5 +1,5 @@
 use super::super::super::*;
-use crate::scrolling::PrimaryScrollSelection;
+use crate::scrolling::{MediaAxisPadding, PrimaryScrollSelection};
 
 fn resolve_primary_controller(
     context: &DependencyContext,
@@ -142,15 +142,25 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
                 SliverKeyboardDismissal::Explicit(policy) => policy,
             };
             let text_direction = context.depend::<TextDirection>();
-            let safe_insets = context
-                .depend::<crate::tree::context::RuntimeSafeInsets>()
-                .map_or(EdgeInsets::ZERO, |padding| padding.0);
+            let (safe_insets, media_axis_padding) = if config.media_axis_padding
+                == MediaAxisPadding::Disabled
+            {
+                let padding = context
+                    .depend::<crate::tree::context::RuntimeSafeInsets>()
+                    .map_or(EdgeInsets::ZERO, |padding| padding.0);
+                (padding, MediaAxisPadding::Disabled)
+            } else if let Some(padding) = context.depend::<crate::tree::context::MediaQueryPadding>() {
+                (padding.0, MediaAxisPadding::Scoped)
+            } else {
+                (EdgeInsets::ZERO, MediaAxisPadding::Missing)
+            };
             let config = if physics == config.physics
                 && controller == config.controller
                 && uses_primary_scope == config.uses_primary_scope
                 && resolved == config.behavior
                 && text_direction == config.text_direction
                 && safe_insets == config.safe_insets
+                && media_axis_padding == config.media_axis_padding
             {
                 config.clone()
             } else {
@@ -161,6 +171,7 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
                 config.behavior = resolved;
                 config.text_direction = text_direction;
                 config.safe_insets = safe_insets;
+                config.media_axis_padding = media_axis_padding;
                 if text_direction == Some(TextDirection::Rtl) {
                     use crate::scrolling::SliverAxisResolution;
                     match &config.axis_resolution {

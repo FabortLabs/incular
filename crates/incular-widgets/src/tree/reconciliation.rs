@@ -274,6 +274,47 @@ enum ChildProvenance {
     Fresh { replaces_slot: bool },
 }
 
+impl SliverScopedMediaRows {
+    fn begin(&mut self, axis: Axis) {
+        if self.axis != axis {
+            self.axis = axis;
+            self.descriptors.clear();
+        }
+        self.sweep = !self.sweep;
+    }
+
+    fn scope(&mut self, id: SliverChildId, unscoped: Widget) -> Widget {
+        if let Some(existing) = self.descriptors.get_mut(&id)
+            && existing.unscoped == unscoped
+        {
+            existing.seen = self.sweep;
+            return existing.scoped.clone();
+        }
+        let mut child = unscoped.clone();
+        let key = child.key().cloned();
+        if key.is_some() {
+            child.set_key(None);
+        }
+        let mut scoped = crate::MediaQuery::remove_only_padding(
+            child,
+            crate::scrolling::MediaAxisPadding::edges(self.axis),
+        );
+        if key.is_some() {
+            scoped.set_key(key);
+        }
+        self.descriptors.insert(id, ScopedMediaRow {
+            unscoped,
+            scoped: scoped.clone(),
+            seen: self.sweep,
+        });
+        scoped
+    }
+
+    fn finish(&mut self) {
+        self.descriptors.retain(|_, row| row.seen == self.sweep);
+    }
+}
+
 impl WidgetTree {
     // A detector has static children, but its focus permission depends on
     // inherited navigation. Apply that permission without introducing a lazy
@@ -2070,6 +2111,23 @@ impl WidgetTree {
             let element = self.element_live(element_id, "sliver viewport element must remain live");
             element.sliver_child_ids().to_vec()
         };
+        let mut scope = {
+            let state = self.elements.get_mut(element_id.0).unwrap().scrolling_state_mut();
+            if config.media_axis_padding == crate::scrolling::MediaAxisPadding::Scoped {
+                let scope = state.scoped_media_rows.get_or_insert_with(|| {
+                    Box::new(SliverScopedMediaRows {
+                        axis: config.axis,
+                        sweep: false,
+                        descriptors: Default::default(),
+                    })
+                });
+                scope.begin(config.axis);
+                Some(scope)
+            } else {
+                state.scoped_media_rows = None;
+                None
+            }
+        };
         let mut placements = None::<Vec<_>>;
         let desired = layout
             .children
@@ -2080,9 +2138,15 @@ impl WidgetTree {
                 if let Some(clips) = widget.take_sliver_layers() {
                     placements.get_or_insert_with(|| vec![None; layout.children.len()])[index] = Some(clips);
                 }
+                if let Some(scope) = scope.as_mut() {
+                    widget = scope.scope(child.id, widget);
+                }
                 DesiredDynamicChild { key: child.id, widget }
             })
             .collect::<Vec<_>>();
+        if let Some(scope) = scope {
+            scope.finish();
+        }
         let reconciled =
             self.reconcile_dynamic_children(element_id, &old_ids, desired, true, |key| {
                 GeneratedChildIdentity::Sliver(format!("{key:?}"))

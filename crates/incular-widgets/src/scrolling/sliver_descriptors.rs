@@ -2899,6 +2899,7 @@ impl Sliver for SliverSafeArea {
                 minimum: self.minimum,
                 edges: self.edges,
                 preserve_view_padding: self.preserve_view_padding,
+                geometry_only: false,
             }),
             resolved_main_axis: None,
         })

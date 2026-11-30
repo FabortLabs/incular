@@ -33,3 +33,27 @@ neither causes nor suppresses clipping.
 - :855: rebuilding the same controller's viewport from horizontal to
   vertical and back publishes main-axis dimensions 100 → 200 → 100
   and the correct axis in each frame.
+
+## Keep-alive, hidden semantics and safe padding
+
+The five further pinned cases passed on Flutter.
+
+- :244: after the 1,025 px jump, ordinary rows 1 and 2 unmount
+  and row 3 remains mounted but unavailable to visible semantics.
+  Row 0 is only retained when its keep-alive client requests it;
+  the late row 116 is materialized. Returning after an update
+  restores the expected rows and retains the kept element IDs.
+- :371 and :406: under the fixture's tight 600 px root bounds row 5
+  is exposed and rows 6 through 8 are cached with hidden semantics.
+  Explicitly marking row 6 dirty preserves its hidden flag and ID.
+- :492: Incular used to ignore the nearest MediaQuery's implicit
+  padding on ListView. It now consumes only its scroll axis, so the
+  first child starts at y=30 and descendants still see 30 px on the
+  horizontal edges. Explicit zero padding leaves the media data
+  untouched. Controls verify persistent view padding is unmodified,
+  scoped updates preserve row identity, and scrolling does not
+  rebuild unchanged cached rows to reapply the scope.
+- :827: both frameworks expose implicit scrolling for the short
+  horizontal list even with no scroll extent. Flutter matches a
+  nested three-node semantics shape. Incular presents the scroll
+  pane directly at the root, so this is a paired topology mismatch.

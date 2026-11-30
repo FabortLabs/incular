@@ -143,6 +143,7 @@ pub use geometry::{
     SliverViewportConfig,
 };
 pub(crate) use geometry::{
+    MediaAxisPadding,
     PrimaryScrollSelection, SliverAxisResolution, SliverKeyboardDismissal, SliverRevealGeometry, SliverViewportDelegate, SliverViewportLayout,
     sliver_paint_slots,
 };

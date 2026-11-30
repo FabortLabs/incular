@@ -468,9 +468,23 @@ struct ElementScrollingState {
     sliver_scroll_revision: u64,
     /// Offset used by the last completed sliver layout.
     sliver_layout_offset: Option<f32>,
+    scoped_media_rows: Option<Box<SliverScopedMediaRows>>,
     /// Last consumed wheel-controller revision, mirroring
     /// `sliver_scroll_revision`.
     wheel_scroll_revision: u64,
+}
+
+/// Retains transparent MediaQuery wrappers while lazy rows stay materialized.
+struct SliverScopedMediaRows {
+    axis: Axis,
+    sweep: bool,
+    descriptors: FastHashMap<SliverChildId, ScopedMediaRow>,
+}
+
+struct ScopedMediaRow {
+    unscoped: Widget,
+    scoped: Widget,
+    seen: bool,
 }
 
 /// A scroll view's overscroll indicator with the subscription that feeds it.

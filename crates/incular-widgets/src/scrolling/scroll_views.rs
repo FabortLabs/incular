@@ -1116,14 +1116,18 @@ fn list_view_widget(value: ListView) -> Widget {
         ),
     };
 
-    if let Some(padding) = value.padding {
-        sliver = Box::new(PaddingRenderSliver {
-            inner: RefCell::new(sliver),
-            padding: padding.into(),
-            safe_padding: None,
-            resolved_main_axis: None,
-        });
-    }
+    let implicit_media_padding = value.padding.is_none();
+    sliver = Box::new(PaddingRenderSliver {
+        inner: RefCell::new(sliver),
+        padding: value.padding.unwrap_or(EdgeInsets::ZERO).into(),
+        safe_padding: implicit_media_padding.then(|| super::layout::SliverSafePadding {
+            minimum: EdgeInsets::ZERO,
+            edges: MediaAxisPadding::edges(value.scroll_direction),
+            preserve_view_padding: true,
+            geometry_only: true,
+        }),
+        resolved_main_axis: None,
+    });
     let semantic_child_count = value.semantic_child_count.or_else(|| {
         sliver.child_count().map(|slots| {
             if separated { slots.div_ceil(2) } else { slots }
@@ -1148,6 +1152,7 @@ fn list_view_widget(value: ListView) -> Widget {
     )
     .with_sliver_keyboard_dismissal(value.keyboard_dismiss_behavior)
     .with_ambient_sliver_axis()
+    .with_ambient_sliver_media_padding(implicit_media_padding)
     .with_sliver_semantic_child_count(semantic_child_count)
     .with_sliver_separated_semantics(separated)
 }

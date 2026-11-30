@@ -1824,6 +1824,7 @@ impl Widget {
                     reverse,
                     text_direction: None,
                     safe_insets: EdgeInsets::ZERO,
+                    media_axis_padding: Default::default(),
                     axis_resolution: Default::default(),
                     physics,
                     increment_calculator: None,
@@ -1877,6 +1878,13 @@ impl Widget {
     pub(crate) fn with_sliver_semantic_child_count(mut self, count: Option<usize>) -> Self {
         if let WidgetKind::SliverViewport { config } = self.kind_mut() {
             Rc::make_mut(config).semantic_child_count = count;
+        }
+        self
+    }
+
+    pub(crate) fn with_ambient_sliver_media_padding(mut self, enabled: bool) -> Self {
+        if enabled && let WidgetKind::SliverViewport { config } = self.kind_mut() {
+            Rc::make_mut(config).media_axis_padding = crate::scrolling::MediaAxisPadding::Missing;
         }
         self
     }
