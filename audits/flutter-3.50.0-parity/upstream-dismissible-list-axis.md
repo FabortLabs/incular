@@ -29,3 +29,19 @@ the slide. At a further 100 ms, the foreground is still mounted; at
 300 ms it has left as the collapse begins. The native paired tests
 use the same event speed, frame intervals, order of items, and actual
 retained foreground labels. All seven focused native cases passed.
+
+## One-way gestures and writing direction
+
+Thirteen exact pinned registrations passed: 351, 368, 383, 401,
+420, 437, 453, 470, 489, 504, 519, 534, and 551. The native matrix
+checks both the rejected and accepted gestures in an actual ListView.
+It changes the inherited text direction for all left/right combinations
+and tests fixed up/down independently of reading order. Each accepted
+motion checks the reported direction and removes the intended row,
+including the two-row sequences. The threshold-of-one test completes
+a full drag without dismissing, then dismisses the same row the other way.
+
+The Flutter cases at 420 and 470 say “fling” but use the default drag
+helper. The native matrix covers those exact drags plus real flings
+with the same direction settings. All ten native test functions passed,
+including the eight horizontal and four vertical one-way variations.

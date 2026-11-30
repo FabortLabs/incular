@@ -319,9 +319,9 @@ packages/flutter/test/widgets/editable_text_test.dart	3152	cut and copy are disa
 packages/flutter/test/widgets/editable_text_test.dart	3235	select all does nothing if obscured and read-only, even if explicitly called	paired-match	upstream-fit-overlays-scroll-notifications-clipboard.md#explicit-selection
 packages/flutter/test/widgets/color_filter_test.dart	33	Color filter - sepia	partial-match	upstream-fit-overlays-scroll-notifications-clipboard.md
 packages/flutter/test/widgets/color_filter_test.dart	119	ColorFiltered does not crash at zero area	paired-match	upstream-fit-overlays-scroll-notifications-clipboard.md#childless-colorfiltered
-packages/flutter/test/widgets/dismissible_test.dart	351	drag-left with DismissDirection.endToStart triggers dismiss (LTR)	partial-match	upstream-dismissible-direction-and-confirmation.md
-packages/flutter/test/widgets/dismissible_test.dart	383	drag-right with DismissDirection.endToStart triggers dismiss (RTL)	partial-match	upstream-dismissible-direction-and-confirmation.md
-packages/flutter/test/widgets/dismissible_test.dart	551	drag-left has no effect on dismissible with a high dismiss threshold	partial-match	upstream-dismissible-direction-and-confirmation.md
+packages/flutter/test/widgets/dismissible_test.dart	351	drag-left with DismissDirection.endToStart triggers dismiss (LTR)	paired-match	upstream-dismissible-list-axis.md#one-way-gestures-and-writing-direction
+packages/flutter/test/widgets/dismissible_test.dart	383	drag-right with DismissDirection.endToStart triggers dismiss (RTL)	paired-match	upstream-dismissible-list-axis.md#one-way-gestures-and-writing-direction
+packages/flutter/test/widgets/dismissible_test.dart	551	drag-left has no effect on dismissible with a high dismiss threshold	paired-match	upstream-dismissible-list-axis.md#one-way-gestures-and-writing-direction
 packages/flutter/test/widgets/dismissible_test.dart	781	Pending confirmDismiss does not cause errors	paired-match	upstream-dismissible-direction-and-confirmation.md#pending-confirmation-now-matches
 packages/flutter/test/widgets/dismissible_test.dart	843	Dismissible cannot be dragged with pending confirmDismiss	paired-match	upstream-dismissible-direction-and-confirmation.md#pending-confirmation-now-matches
 packages/flutter/test/widgets/dismissible_test.dart	869	Drag to end and release - items does not get stuck if confirmDismiss returns false	paired-match	upstream-dismissible-direction-and-confirmation.md#pending-confirmation-now-matches
@@ -7137,3 +7137,13 @@ packages/flutter/test/widgets/dismissible_test.dart	566	fling-left has no effect
 packages/flutter/test/widgets/dismissible_test.dart	642	Dismissible starts from the full size when collapsing	paired-match	upstream-dismissible-collapse.md
 packages/flutter/test/widgets/dismissible_test.dart	656	Checking fling item before movementDuration completes	paired-match	upstream-dismissible-list-axis.md#foreground-lifetime-while-the-fling-animates
 packages/flutter/test/widgets/dismissible_test.dart	677	Checking fling item after movementDuration	paired-match	upstream-dismissible-list-axis.md#foreground-lifetime-while-the-fling-animates
+packages/flutter/test/widgets/dismissible_test.dart	368	drag-right with DismissDirection.startToEnd triggers dismiss (LTR)	paired-match	upstream-dismissible-list-axis.md#one-way-gestures-and-writing-direction
+packages/flutter/test/widgets/dismissible_test.dart	401	drag-left with DismissDirection.startToEnd triggers dismiss (RTL)	paired-match	upstream-dismissible-list-axis.md#one-way-gestures-and-writing-direction
+packages/flutter/test/widgets/dismissible_test.dart	420	fling-left with DismissDirection.endToStart triggers dismiss (LTR)	paired-match	upstream-dismissible-list-axis.md#one-way-gestures-and-writing-direction
+packages/flutter/test/widgets/dismissible_test.dart	437	fling-right with DismissDirection.startToEnd triggers dismiss (LTR)	paired-match	upstream-dismissible-list-axis.md#one-way-gestures-and-writing-direction
+packages/flutter/test/widgets/dismissible_test.dart	453	fling-right with DismissDirection.endToStart triggers dismiss (RTL)	paired-match	upstream-dismissible-list-axis.md#one-way-gestures-and-writing-direction
+packages/flutter/test/widgets/dismissible_test.dart	470	fling-left with DismissDirection.startToEnd triggers dismiss (RTL)	paired-match	upstream-dismissible-list-axis.md#one-way-gestures-and-writing-direction
+packages/flutter/test/widgets/dismissible_test.dart	489	drag-up with DismissDirection.up triggers dismiss	paired-match	upstream-dismissible-list-axis.md#one-way-gestures-and-writing-direction
+packages/flutter/test/widgets/dismissible_test.dart	504	drag-down with DismissDirection.down triggers dismiss	paired-match	upstream-dismissible-list-axis.md#one-way-gestures-and-writing-direction
+packages/flutter/test/widgets/dismissible_test.dart	519	fling-up with DismissDirection.up triggers dismiss	paired-match	upstream-dismissible-list-axis.md#one-way-gestures-and-writing-direction
+packages/flutter/test/widgets/dismissible_test.dart	534	fling-down with DismissDirection.down triggers dismiss	paired-match	upstream-dismissible-list-axis.md#one-way-gestures-and-writing-direction

@@ -38,6 +38,7 @@ struct Scene {
     axis: Axis,
     direction: DismissDirection,
     threshold: Option<f32>,
+    text_direction: TextDirection,
     controller: ScrollController,
     dismissals: Dismissals,
 }
@@ -77,7 +78,11 @@ impl Scene {
             .drag_start_behavior(DragStartBehavior::Down)
             .item_extent(100.)
             .controller(self.controller.clone());
-        Directionality::new(TextDirection::Ltr, Padding::new(EdgeInsets::all(10.), list)).into()
+        Directionality::new(
+            self.text_direction,
+            Padding::new(EdgeInsets::all(10.), list),
+        )
+        .into()
     }
 }
 
@@ -91,10 +96,20 @@ struct Fixture {
 
 impl Fixture {
     fn new(axis: Axis, direction: DismissDirection, threshold: Option<f32>) -> Self {
+        Self::with_text_direction(axis, direction, threshold, TextDirection::Ltr)
+    }
+
+    fn with_text_direction(
+        axis: Axis,
+        direction: DismissDirection,
+        threshold: Option<f32>,
+        text_direction: TextDirection,
+    ) -> Self {
         let scene = Scene {
             axis,
             direction,
             threshold,
+            text_direction,
             controller: ScrollController::new(),
             dismissals: Rc::new(RefCell::new(Vec::new())),
         };
@@ -271,7 +286,7 @@ fn a_threshold_of_one_keeps_the_row_in_that_direction_even_when_flinging() {
 }
 
 #[test]
-fn a_flung_rows_foreground_is_still_mounted_at_100_milliseconds() {
+fn flung_row_foreground_is_still_mounted_at_100_milliseconds() {
     let mut fixture = Fixture::new(Axis::Vertical, DismissDirection::Horizontal, None);
     for (item, delta) in [(0, -300.), (1, 300.)] {
         fixture.fling_input(item, Offset::new(delta, 0.), false);
@@ -285,7 +300,7 @@ fn a_flung_rows_foreground_is_still_mounted_at_100_milliseconds() {
 }
 
 #[test]
-fn a_flung_rows_foreground_has_departed_at_300_milliseconds() {
+fn flung_row_foreground_has_departed_at_300_milliseconds() {
     let mut fixture = Fixture::new(Axis::Vertical, DismissDirection::Horizontal, None);
     for (item, delta) in [(1, -300.), (0, 300.)] {
         fixture.fling_input(item, Offset::new(delta, 0.), false);
@@ -296,4 +311,124 @@ fn a_flung_rows_foreground_has_departed_at_300_milliseconds() {
             "row {item} has entered the collapse"
         );
     }
+}
+
+fn check_one_direction(
+    axis: Axis,
+    direction: DismissDirection,
+    text_direction: TextDirection,
+    accepts_positive: bool,
+    fling: bool,
+    multiple_rows: bool,
+) {
+    let mut fixture = Fixture::with_text_direction(axis, direction, None, text_direction);
+    let sign = if accepts_positive { 1. } else { -1. };
+    let extent = if fling {
+        300.
+    } else if axis == Axis::Vertical {
+        770.
+    } else {
+        570.
+    };
+    let allowed = if axis == Axis::Vertical {
+        Offset::new(sign * extent, 0.)
+    } else {
+        Offset::new(0., sign * extent)
+    };
+    let gesture = |f: &mut Fixture, item, delta| {
+        if fling {
+            f.fling(item, delta, false);
+        } else {
+            f.drag(item, delta);
+        }
+    };
+    let count = if multiple_rows { 2 } else { 1 };
+    for row in 0..count {
+        gesture(&mut fixture, row, scale(allowed, -1.));
+        fixture.expect(&[]);
+        fixture.retained(row);
+    }
+    let mut dismissed = Vec::new();
+    for row in 0..count {
+        gesture(&mut fixture, row, allowed);
+        dismissed.push((row, direction));
+        fixture.expect(&dismissed);
+    }
+}
+
+#[test]
+fn left_and_right_drag_and_fling_respect_the_configured_reading_direction() {
+    for (text_direction, direction, accepts_positive, multiple_rows) in [
+        (
+            TextDirection::Ltr,
+            DismissDirection::EndToStart,
+            false,
+            true,
+        ),
+        (
+            TextDirection::Ltr,
+            DismissDirection::StartToEnd,
+            true,
+            false,
+        ),
+        (
+            TextDirection::Rtl,
+            DismissDirection::EndToStart,
+            true,
+            false,
+        ),
+        (
+            TextDirection::Rtl,
+            DismissDirection::StartToEnd,
+            false,
+            true,
+        ),
+    ] {
+        for fling in [false, true] {
+            check_one_direction(
+                Axis::Vertical,
+                direction,
+                text_direction,
+                accepts_positive,
+                fling,
+                multiple_rows,
+            );
+        }
+    }
+}
+
+#[test]
+fn up_and_down_drag_and_fling_reject_the_disallowed_direction() {
+    for (direction, accepts_positive) in [
+        (DismissDirection::Up, false),
+        (DismissDirection::Down, true),
+    ] {
+        for fling in [false, true] {
+            check_one_direction(
+                Axis::Horizontal,
+                direction,
+                TextDirection::Ltr,
+                accepts_positive,
+                fling,
+                false,
+            );
+        }
+    }
+}
+
+#[test]
+fn a_threshold_of_one_keeps_the_row_in_that_direction_even_on_a_full_drag() {
+    let mut fixture = Fixture::new(Axis::Vertical, DismissDirection::Horizontal, Some(1.0));
+    // Start just inside the row and pass its right edge. The whole row
+    // extent has been dragged, so this exercises move completion as well.
+    let start = fixture.center(0) - Offset::new(389.9, 0.);
+    let end = start + Offset::new(780.1, 0.);
+    fixture.event(PointerPhase::Down, start, 20);
+    fixture.event(PointerPhase::Move, end, 500);
+    fixture.event(PointerPhase::Up, end, 200);
+    fixture.settle();
+    fixture.expect(&[]);
+    fixture.retained(0);
+    fixture.drag(0, Offset::new(-770., 0.));
+    fixture.expect(&[(0, DismissDirection::EndToStart)]);
 }
