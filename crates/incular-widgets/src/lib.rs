@@ -461,7 +461,7 @@ pub use scrolling::{
     ReorderableDragStartListener, ReorderableList, ScrollCacheExtent, ScrollNotificationObserver,
     ScrollNotificationObserverState,
     RevealedOffset, ScrollIncrementCalculator, ScrollIncrementDetails, ScrollIncrementType,
-    ScrollIntent, ScrollPositionAlignmentPolicy, Scrollable, SemanticIndexCallback,
+    ScrollIntent, ScrollItemBuilderResult, ScrollPositionAlignmentPolicy, Scrollable, SemanticIndexCallback,
     ShowOnScreen, ShrinkWrappingViewport,
     SingleChildScrollView, Sliver, SliverAnimatedList, SliverAnimatedListController,
     SliverAnimatedOpacity, SliverChildBuilderDelegate, SliverChildDelegate,

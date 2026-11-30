@@ -1,0 +1,126 @@
+use std::{collections::HashMap, ops::Range, rc::Rc};
+
+use crate::Widget;
+
+/// The result of a lazy scroll item builder. A widget always creates a child;
+/// an optional widget can end the sequence by returning `None`.
+pub trait ScrollItemBuilderResult {
+    #[doc(hidden)]
+    const MAY_END_SEQUENCE: bool;
+
+    #[doc(hidden)]
+    fn into_scroll_item(self) -> Option<Widget>;
+}
+
+impl<W: Into<Widget>> ScrollItemBuilderResult for W {
+    const MAY_END_SEQUENCE: bool = false;
+
+    fn into_scroll_item(self) -> Option<Widget> {
+        Some(self.into())
+    }
+}
+
+impl<W: Into<Widget>> ScrollItemBuilderResult for Option<W> {
+    const MAY_END_SEQUENCE: bool = true;
+
+    fn into_scroll_item(self) -> Option<Widget> {
+        self.map(Into::into)
+    }
+}
+
+#[derive(Clone)]
+pub(super) enum LazyBoxBuilder {
+    Required(Rc<dyn Fn(usize) -> Widget>),
+    Nullable(Rc<dyn Fn(usize) -> Option<Widget>>),
+}
+
+impl LazyBoxBuilder {
+    pub(super) fn from_items<W: ScrollItemBuilderResult>(
+        build: impl Fn(usize) -> W + 'static,
+    ) -> Self {
+        if W::MAY_END_SEQUENCE {
+            Self::Nullable(Rc::new(move |index| build(index).into_scroll_item()))
+        } else {
+            Self::Required(Rc::new(move |index| {
+                build(index)
+                    .into_scroll_item()
+                    .expect("required item builder returned no widget")
+            }))
+        }
+    }
+
+    pub(super) fn from_separated<W: ScrollItemBuilderResult, S: Into<Widget>>(
+        item: impl Fn(usize) -> W + 'static,
+        separator: impl Fn(usize) -> S + 'static,
+    ) -> Self {
+        if W::MAY_END_SEQUENCE {
+            Self::Nullable(Rc::new(move |slot| {
+                if slot.is_multiple_of(2) {
+                    item(slot / 2).into_scroll_item()
+                } else {
+                    Some(separator(slot / 2).into())
+                }
+            }))
+        } else {
+            Self::Required(Rc::new(move |slot| {
+                if slot.is_multiple_of(2) {
+                    item(slot / 2)
+                        .into_scroll_item()
+                        .expect("required item builder returned no widget")
+                } else {
+                    separator(slot / 2).into()
+                }
+            }))
+        }
+    }
+
+    pub(super) fn with_automatic_keep_alive(self, enabled: bool) -> Self {
+        if !enabled {
+            return self;
+        }
+        match self {
+            Self::Required(build) => Self::Required(Rc::new(move |index| {
+                build(index).with_implicit_keep_alive_scope()
+            })),
+            Self::Nullable(build) => Self::Nullable(Rc::new(move |index| {
+                build(index).map(Widget::with_implicit_keep_alive_scope)
+            })),
+        }
+    }
+
+    pub(super) fn build(&self, index: usize) -> Option<Widget> {
+        match self {
+            Self::Required(build) => Some(build(index)),
+            Self::Nullable(build) => build(index),
+        }
+    }
+
+    pub(super) fn required(&self, index: usize) -> Widget {
+        match self {
+            Self::Required(build) => build(index),
+            Self::Nullable(_) => unreachable!("nullable children are built before layout"),
+        }
+    }
+
+    /// Resolves only the current lazy window, retaining ready descriptors so
+    /// layout never calls the user's builder twice. A missing slot is the
+    /// exclusive end. Required builders keep the single-pass layout path.
+    pub(super) fn materialize_until_end(
+        &self,
+        range: Range<usize>,
+        widgets: &mut HashMap<usize, Widget>,
+    ) -> Option<usize> {
+        let Self::Nullable(build) = self else {
+            return None;
+        };
+        for index in range {
+            if let std::collections::hash_map::Entry::Vacant(slot) = widgets.entry(index) {
+                let Some(widget) = build(index) else {
+                    return Some(index);
+                };
+                slot.insert(widget);
+            }
+        }
+        None
+    }
+}

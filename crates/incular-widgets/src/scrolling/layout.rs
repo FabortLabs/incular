@@ -284,7 +284,7 @@ pub(super) struct FixedExtentRenderSliver {
     pub(super) item_count: usize,
     pub(super) item_extent: f32,
     prototype: Option<PrototypeExtent>,
-    pub(super) builder: Rc<dyn Fn(usize) -> Widget>,
+    pub(super) builder: LazyBoxBuilder,
     pub(super) widgets: HashMap<usize, Widget>,
     pub(super) find_child_index: Option<ListIndexLookup>,
 }
@@ -294,6 +294,14 @@ impl FixedExtentRenderSliver {
         item_count: usize,
         item_extent: f32,
         builder: Rc<dyn Fn(usize) -> Widget>,
+    ) -> Self {
+        Self::from_builder(item_count, item_extent, LazyBoxBuilder::Required(builder))
+    }
+
+    pub(super) fn from_builder(
+        item_count: usize,
+        item_extent: f32,
+        builder: LazyBoxBuilder,
     ) -> Self {
         Self {
             item_count,
@@ -310,7 +318,15 @@ impl FixedExtentRenderSliver {
         prototype: Widget,
         builder: Rc<dyn Fn(usize) -> Widget>,
     ) -> Self {
-        let mut sliver = Self::new(item_count, 0., builder);
+        Self::from_prototype_builder(item_count, prototype, LazyBoxBuilder::Required(builder))
+    }
+
+    pub(super) fn from_prototype_builder(
+        item_count: usize,
+        prototype: Widget,
+        builder: LazyBoxBuilder,
+    ) -> Self {
+        let mut sliver = Self::from_builder(item_count, 0., builder);
         sliver.prototype = Some(PrototypeExtent::new(prototype));
         sliver
     }
@@ -318,7 +334,7 @@ impl FixedExtentRenderSliver {
     fn child_widget(&mut self, index: usize) -> Widget {
         self.widgets
             .entry(index)
-            .or_insert_with(|| (self.builder)(index))
+            .or_insert_with(|| self.builder.required(index))
             .clone()
     }
 }
@@ -358,15 +374,22 @@ impl RenderSliver for FixedExtentRenderSliver {
             .prototype
             .as_ref()
             .map_or(self.item_extent, |p| p.extent(constraints.axis));
-        let metrics = FixedExtentSliverMetrics::new(self.item_count, f64::from(item_extent));
-        let total = metrics.max_scroll_extent() as f32;
         let cache_start = (constraints.scroll_offset + constraints.cache_origin).max(0.);
         let cache_end = (cache_start + constraints.remaining_cache_extent).max(cache_start);
-        let range = if self.prototype.as_ref().is_some_and(|p| !p.is_measured()) {
-            0..0
-        } else {
-            metrics.cache_range_f32(cache_start, cache_end)
+        let (metrics, range) = loop {
+            let metrics = FixedExtentSliverMetrics::new(self.item_count, f64::from(item_extent));
+            let range = if self.prototype.as_ref().is_some_and(|p| !p.is_measured()) {
+                0..0
+            } else {
+                metrics.cache_range_f32(cache_start, cache_end)
+            };
+            if let Some(end) = self.builder.materialize_until_end(range.clone(), &mut self.widgets) {
+                self.item_count = end;
+            } else {
+                break (metrics, range);
+            }
         };
+        let total = metrics.max_scroll_extent() as f32;
         let geometry = fixed_extent_geometry(constraints, total, &metrics, &range, 0.);
         let parked = retain_fixed_cache(&mut self.widgets, &range, self.item_count);
         let mut children: Vec<_> = fixed_cache_slots(range, &parked)
@@ -431,6 +454,11 @@ impl LayoutExtentPrefix {
         }
     }
 
+    fn truncate_at(&mut self, exclusive_end: usize) {
+        self.prefix.truncate(exclusive_end + 1);
+        self.complete = true;
+    }
+
     pub(super) fn edge(&self, index: usize) -> f32 {
         self.prefix[index].min(f64::from(f32::MAX)) as f32
     }
@@ -490,7 +518,7 @@ impl LayoutExtentPrefix {
 pub(super) struct LayoutExtentRenderSliver {
     pub(super) item_count: usize,
     extents: LayoutExtentPrefix,
-    pub(super) builder: Rc<dyn Fn(usize) -> Widget>,
+    pub(super) builder: LazyBoxBuilder,
     pub(super) widgets: HashMap<usize, Widget>,
     pub(super) find_child_index: Option<ListIndexLookup>,
 }
@@ -500,6 +528,14 @@ impl LayoutExtentRenderSliver {
         item_count: usize,
         extent_for_layout: ExtentForLayout,
         builder: Rc<dyn Fn(usize) -> Widget>,
+    ) -> Self {
+        Self::from_builder(item_count, extent_for_layout, LazyBoxBuilder::Required(builder))
+    }
+
+    pub(super) fn from_builder(
+        item_count: usize,
+        extent_for_layout: ExtentForLayout,
+        builder: LazyBoxBuilder,
     ) -> Self {
         Self {
             item_count,
@@ -513,7 +549,15 @@ impl LayoutExtentRenderSliver {
 
 impl RenderSliver for LayoutExtentRenderSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
-        let (range, total) = self.extents.resolve(self.item_count, constraints);
+        let (range, total) = loop {
+            let (range, total) = self.extents.resolve(self.item_count, constraints);
+            if let Some(end) = self.builder.materialize_until_end(range.clone(), &mut self.widgets) {
+                self.item_count = end;
+                self.extents.truncate_at(end);
+            } else {
+                break (range, total);
+            }
+        };
         let total_count = self.extents.child_count(self.item_count);
         let paint_end = constraints.scroll_offset + constraints.remaining_paint_extent;
         // Flutter's callback-backed index search stops at the final
@@ -528,7 +572,7 @@ impl RenderSliver for LayoutExtentRenderSliver {
                 let widget = self
                     .widgets
                     .entry(index)
-                    .or_insert_with(|| (self.builder)(index))
+                    .or_insert_with(|| self.builder.required(index))
                     .clone();
                 // Parked children outside this prefix keep their retained
                 // layout and are not measured, painted or hit-tested.
@@ -741,7 +785,7 @@ impl RenderSliver for GridRenderSliver {
 
 pub(super) struct VariableExtentRenderSliver {
     pub(super) index: MeasuredExtentIndex,
-    pub(super) builder: Rc<dyn Fn(usize) -> Widget>,
+    pub(super) builder: LazyBoxBuilder,
     pub(super) widgets: HashMap<usize, Widget>,
     pub(super) find_child_index: Option<ListIndexLookup>,
     /// Slots the last compatible-state transfer wrote without
@@ -799,6 +843,10 @@ struct ReenteredLeadingRange {
 
 impl VariableExtentRenderSliver {
     pub(super) fn new(index: MeasuredExtentIndex, builder: Rc<dyn Fn(usize) -> Widget>) -> Self {
+        Self::from_builder(index, LazyBoxBuilder::Required(builder))
+    }
+
+    pub(super) fn from_builder(index: MeasuredExtentIndex, builder: LazyBoxBuilder) -> Self {
         Self {
             index,
             builder,
@@ -822,7 +870,7 @@ impl VariableExtentRenderSliver {
     fn child_widget(&mut self, index: usize) -> Widget {
         self.widgets
             .entry(index)
-            .or_insert_with(|| (self.builder)(index))
+            .or_insert_with(|| self.builder.required(index))
             .clone()
     }
 
@@ -1048,6 +1096,10 @@ impl RenderSliver for VariableExtentRenderSliver {
             {
                 range = materialized_range(bias);
             }
+        }
+        while let Some(end) = self.builder.materialize_until_end(range.clone(), &mut self.widgets) {
+            self.index.set_len(end);
+            range = materialized_range(bias);
         }
         if self.known_static_bias.is_none()
             && self.rebuilt_prefix_anchor.is_none()
@@ -4352,7 +4404,7 @@ fn transfer_keep_alives(
     retained: &HashMap<usize, Widget>,
     fresh: &mut HashMap<usize, Widget>,
     count: usize,
-    build: impl Fn(usize) -> Widget,
+    build: impl Fn(usize) -> Option<Widget>,
     find_child_index: Option<&ListIndexLookup>,
     probes: &mut u64,
 ) {
@@ -4376,7 +4428,9 @@ fn transfer_keep_alives(
             continue;
         }
         *probes += 1;
-        let new = build(destination);
+        let Some(new) = build(destination) else {
+            continue;
+        };
         let same_child = old.key() == new.key()
             && std::mem::discriminant(old.kind()) == std::mem::discriminant(new.kind());
         if !new.keep_alive_request() || same_child {
@@ -4423,7 +4477,7 @@ fn adopt_indexed_keep_alives(
             &retained.widgets,
             &mut fresh.widgets,
             fresh.item_count,
-            |index| (fresh.builder)(index),
+            |index| fresh.builder.build(index),
             fresh.find_child_index.as_ref(),
             probes,
         );
@@ -4441,7 +4495,7 @@ fn adopt_indexed_keep_alives(
             &retained.widgets,
             &mut fresh.widgets,
             fresh.item_count,
-            |index| (fresh.builder)(index),
+            |index| fresh.builder.build(index),
             fresh.find_child_index.as_ref(),
             probes,
         );
@@ -4470,7 +4524,6 @@ fn adopt_indexed_keep_alives(
                     .and_then(|children| children.get(index))
                     .cloned()
                     .or_else(|| builder.map(|builder| builder(index)))
-                    .unwrap_or_else(|| SizedBox::shrink().into())
             },
             None,
             probes,
@@ -4489,7 +4542,7 @@ fn adopt_indexed_keep_alives(
             &retained.widgets,
             &mut fresh.widgets,
             fresh.item_count,
-            |index| (fresh.builder)(index),
+            |index| Some((fresh.builder)(index)),
             None,
             probes,
         );
@@ -4524,7 +4577,7 @@ fn adopt_variable_extent_measurements(
         &retained.widgets,
         &mut fresh.widgets,
         fresh.index.len(),
-        |index| (fresh.builder)(index),
+        |index| fresh.builder.build(index),
         fresh.find_child_index.as_ref(),
         probes,
     );
@@ -4559,9 +4612,12 @@ fn adopt_variable_extent_measurements(
         let (index, offset) = (anchor.index, anchor.offset);
         let key = anchor.key.clone();
         let kind = anchor.kind;
-        let child = fresh.child_widget(index);
-        if child.key() == key.as_ref() && std::mem::discriminant(child.kind()) == kind {
-            fresh.rebuilt_prefix_anchor = Some((index, offset));
+        let child = fresh.widgets.get(&index).cloned().or_else(|| fresh.builder.build(index));
+        if let Some(child) = child {
+            if child.key() == key.as_ref() && std::mem::discriminant(child.kind()) == kind {
+                fresh.rebuilt_prefix_anchor = Some((index, offset));
+            }
+            fresh.widgets.entry(index).or_insert(child);
         }
     }
     if let Some(bias) = &mut fresh.known_static_bias {
@@ -4571,8 +4627,8 @@ fn adopt_variable_extent_measurements(
                 .leading_anchor
                 .as_ref()
                 .filter(|anchor| anchor.index > 0)
+            && let Some(widget) = fresh.builder.build(anchor.index)
         {
-            let widget = (fresh.builder)(anchor.index);
             if widget.key() == anchor.key.as_ref()
                 && std::mem::discriminant(widget.kind()) == anchor.kind
             {

@@ -76,3 +76,25 @@ policy overrides.
 
 Nine list controls and 21 sliver semantics controls passed. The wider
 sliver suite retained the same six older transfer failures.
+
+
+## Nullable finite builders
+
+A finite ListView.builder or ListView.separated item callback now accepts
+an optional widget. The first missing item ends the materialized range;
+the framework never inserts an empty substitute or invokes later callbacks
+in that window. An ordinary widget-returning callback keeps the single-pass
+layout path. Existing extent strategies cap their geometry at the discovered
+end without losing the previously measured prefix.
+
+The two original Flutter ListView registrations now match the native
+mounted controls. A 42-item declaration returning null at item 5 shows only
+five items. The separated version retains exactly five separators,
+including the separator immediately before the missing item. Native controls
+record callback indices and verify the same early end for fixed, prototype,
+and layout-dependent extent strategies. All 12 narrow tests passed. The
+wider list and sliver targets retained the same 31 and 6 older failures.
+
+The bounded GridView and PageView originals also passed on Flutter, but
+their native implementations are tracked separately. This does not address
+unbounded builders.

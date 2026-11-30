@@ -467,7 +467,7 @@ enum ListViewStrategy {
     Children(Vec<Widget>),
     Builder {
         item_count: usize,
-        builder: Rc<dyn Fn(usize) -> Widget>,
+        builder: LazyBoxBuilder,
         separated: bool,
     },
 }
@@ -600,17 +600,18 @@ impl ListView {
         }
     }
 
-    /// Creates a lazily virtualized ListView with a child builder closure.
+    /// Creates a lazily virtualized ListView. A builder returning an optional
+    /// widget may end the list early with `None`.
     #[must_use]
     pub fn builder<W>(item_count: usize, builder: impl Fn(usize) -> W + 'static) -> Self
     where
-        W: Into<Widget> + 'static,
+        W: ScrollItemBuilderResult + 'static,
     {
         Self {
             children: Vec::new(),
             strategy: Some(ListViewStrategy::Builder {
                 item_count,
-                builder: Rc::new(move |i| builder(i).into()),
+                builder: LazyBoxBuilder::from_items(builder),
                 separated: false,
             }),
             item_extent: None,
@@ -652,24 +653,16 @@ impl ListView {
         separator_builder: impl Fn(usize) -> S + 'static,
     ) -> Self
     where
-        W: Into<Widget> + 'static,
+        W: ScrollItemBuilderResult + 'static,
         S: Into<Widget> + 'static,
     {
         let total_count = separated_slot_count(item_count);
-        let item_builder = Rc::new(move |i| item_builder(i).into());
-        let separator_builder = Rc::new(move |i| separator_builder(i).into());
         Self {
             children: Vec::new(),
             strategy: Some(ListViewStrategy::Builder {
                 item_count: total_count,
                 separated: true,
-                builder: Rc::new(move |index| {
-                    if index % 2 == 0 {
-                        item_builder(index / 2)
-                    } else {
-                        separator_builder(index / 2)
-                    }
-                }),
+                builder: LazyBoxBuilder::from_separated(item_builder, separator_builder),
             }),
             item_extent: None,
             item_extent_builder: None,
@@ -995,7 +988,7 @@ fn list_view_widget(value: ListView) -> Widget {
             } else {
                 build_list_render_sliver(
                     item_count,
-                    builder,
+                    LazyBoxBuilder::Required(builder),
                     item_extent,
                     item_extent_builder,
                     prototype_item,
@@ -1009,7 +1002,7 @@ fn list_view_widget(value: ListView) -> Widget {
             ..
         } => build_list_render_sliver(
             item_count,
-            automatic_keep_alive_builder(builder, automatic),
+            builder.with_automatic_keep_alive(automatic),
             item_extent,
             item_extent_builder,
             prototype_item,
@@ -1081,26 +1074,26 @@ fn uniform_explicit_item_extent(children: &[Widget], axis: Axis) -> Option<f32> 
 
 fn build_list_render_sliver(
     item_count: usize,
-    builder: Rc<dyn Fn(usize) -> Widget>,
+    builder: LazyBoxBuilder,
     item_extent: Option<f32>,
     item_extent_builder: Option<ListItemExtentBuilder>,
     prototype_item: Option<Widget>,
     find_child_index: Option<ListIndexLookup>,
 ) -> Box<dyn RenderSliver> {
     if let Some(extent) = item_extent {
-        let mut sliver = FixedExtentRenderSliver::new(item_count, extent, builder);
+        let mut sliver = FixedExtentRenderSliver::from_builder(item_count, extent, builder);
         sliver.find_child_index = find_child_index;
         return Box::new(sliver);
     }
     if let Some(prototype) = prototype_item {
-        let mut sliver = FixedExtentRenderSliver::with_prototype(item_count, prototype, builder);
+        let mut sliver = FixedExtentRenderSliver::from_prototype_builder(item_count, prototype, builder);
         sliver.find_child_index = find_child_index;
         return Box::new(sliver);
     }
     let sample_scroll_extent = item_extent_builder.is_none();
     let index = match item_extent_builder {
         Some(ListItemExtentBuilder::WithDimensions(extents)) => {
-            let mut sliver = super::layout::LayoutExtentRenderSliver::new(item_count, extents, builder);
+            let mut sliver = super::layout::LayoutExtentRenderSliver::from_builder(item_count, extents, builder);
             sliver.find_child_index = find_child_index;
             return Box::new(sliver);
         }
@@ -1111,7 +1104,7 @@ fn build_list_render_sliver(
         }
         None => MeasuredExtentIndex::new(item_count, DEFAULT_LAZY_ITEM_EXTENT),
     };
-    let mut sliver = VariableExtentRenderSliver::new(index, builder);
+    let mut sliver = VariableExtentRenderSliver::from_builder(index, builder);
     sliver.find_child_index = find_child_index;
     // A ListView without supplied item extents uses the same sampled
     // range as its underlying Flutter SliverList, including for
