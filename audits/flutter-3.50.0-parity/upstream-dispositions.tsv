@@ -6113,3 +6113,7 @@ packages/flutter/test/widgets/widget_state_property_test.dart	135	.fromMap() con
 packages/flutter/test/widgets/undo_history_test.dart	236	allows undo and redo to be called using the keyboard	paired-match	upstream-undo-history-controller.md#keyboard-and-focused-platform-undo
 packages/flutter/test/widgets/undo_history_test.dart	333	duplicate changes do not affect the undo history	paired-match	upstream-undo-history-controller.md#keyboard-and-focused-platform-undo
 packages/flutter/test/widgets/undo_history_test.dart	386	ignores value changes pushed during onTriggered	paired-match	upstream-undo-history-controller.md#keyboard-and-focused-platform-undo
+packages/flutter/test/widgets/overlay_portal_test.dart	340	Safe to deactivate and re-activate OverlayPortal	paired-match	upstream-overlay-reactivation.md
+packages/flutter/test/widgets/overlay_portal_test.dart	370	Safe to deactivate and re-activate OverlayPortal	paired-match	upstream-overlay-reactivation.md
+packages/flutter/test/widgets/overlay_portal_test.dart	500	Safe to hide overlay child and reparent OverlayPortal in the same frame 2	paired-match	upstream-overlay-reactivation.md
+packages/flutter/test/widgets/overlay_portal_test.dart	536	Overlay child remains accessible via tree walk when there is no relayout boundary between OverlayPortal and Overlay	paired-match	upstream-overlay-reactivation.md
