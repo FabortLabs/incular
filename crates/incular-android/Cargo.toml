@@ -47,6 +47,10 @@ raw-window-handle = { workspace = true }
 rustls-platform-verifier = { workspace = true, optional = true }
 tracing-subscriber = { workspace = true }
 
+[dev-dependencies]
+incular-core = { workspace = true }
+incular-platform = { workspace = true }
+
 [package.metadata.docs.rs]
 all-features = true
 default-target = "aarch64-linux-android"

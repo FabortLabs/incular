@@ -5972,6 +5972,13 @@ impl Runtime {
         followed
     }
 
+    /// The Android embedder's full Back gesture contract. A commit with
+    /// no interactive follower still performs one ordinary pop-route.
+    pub fn handle_host_back_gesture(&mut self, event: BackGestureEvent) -> bool {
+        self.handle_back_gesture(event)
+            || (matches!(event, BackGestureEvent::Commit) && self.handle_pop_route())
+    }
+
     /// The system back button (Android's back key or a committed back
     /// gesture), as Flutter handles it: the key goes to the focused widgets
     /// first (`LogicalKeyboardKey.goBack`, [`Code::BrowserBack`] here);

@@ -1720,7 +1720,8 @@ impl Application {
             .is_some_and(|record| record.runtime.framework_handles_back())
     }
 
-    /// Sends a native predictive Back stage to the owning window.
+    /// Sends a native predictive Back stage to the owning window. A
+    /// commit with no follower falls through to ordinary pop-route.
     pub fn handle_window_back_gesture(
         &mut self,
         window_id: WindowId,
@@ -1728,7 +1729,7 @@ impl Application {
     ) -> bool {
         self.with_window_mut(window_id, |record| {
             record.input_events = record.input_events.wrapping_add(1);
-            record.runtime.handle_back_gesture(event)
+            record.runtime.handle_host_back_gesture(event)
         })
         .unwrap_or(false)
     }

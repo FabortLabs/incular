@@ -12,6 +12,8 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.ViewConfiguration
+import android.window.BackEvent
+import android.window.OnBackAnimationCallback
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import android.view.View
@@ -30,6 +32,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var surfaceView: IncularInputView
     private var surfaceAttached = false
     private var started = false
+    private var backCallback: OnBackInvokedCallback? = null
     private val mouseButtons = SparseIntArray()
 
     private companion object {
@@ -51,6 +54,11 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
         const val PHASE_HOVER_ENTER = 4
         const val PHASE_HOVER_EXIT = 5
 
+        private const val BACK_START = 0
+        private const val BACK_PROGRESS = 1
+        private const val BACK_COMMIT = 2
+        private const val BACK_CANCEL = 3
+
         /** Passed as a history index to mean the event's current sample rather than a historical one. */
         const val CURRENT_SAMPLE = -1
     }
@@ -70,28 +78,54 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
         setContentView(surfaceView)
         started = IncularNative.create(applicationContext, filesDir.absolutePath)
         if (!started) finish() else {
-            registerBack()
             sendSettings(resources.configuration)
         }
     }
 
     /**
-     * The back button and the back gesture go to Rust first (Flutter's `popRoute`): it closes
-     * a popup or pops a route. When nothing used them the activity finishes, as Flutter's
-     * `SystemNavigator.pop` does. Android 13+ reports them to [OnBackInvokedCallback] (the
-     * manifest opts in); older versions call [onBackPressed]. The soft keyboard takes the
-     * back press first while it is open.
+     * Claim the Android callback only while a committed route or PopScope
+     * consumes Back. At an unguarded root, Android keeps its own cross-
+     * activity or back-to-home predictive animation.
      */
-    private fun registerBack() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    internal fun setFrameworkHandlesBack(handles: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (handles && started) {
+            if (backCallback != null) return
+            val callback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                createAnimatedBackCallback()
+            } else {
+                OnBackInvokedCallback { if (!IncularNative.nativeBack()) finish() }
+            }
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-                OnBackInvokedCallback { if (!IncularNative.nativeBack()) finish() },
+                callback,
             )
+            backCallback = callback
+        } else {
+            backCallback?.let(onBackInvokedDispatcher::unregisterOnBackInvokedCallback)
+            backCallback = null
         }
     }
 
-    @Deprecated("Android 13+ uses the OnBackInvokedCallback registered in registerBack")
+    private fun createAnimatedBackCallback(): OnBackInvokedCallback = object : OnBackAnimationCallback {
+        override fun onBackStarted(event: BackEvent) {
+            IncularNative.nativeBackGesture(BACK_START, event.touchX, event.touchY, event.progress, event.swipeEdge)
+        }
+
+        override fun onBackProgressed(event: BackEvent) {
+            IncularNative.nativeBackGesture(BACK_PROGRESS, event.touchX, event.touchY, event.progress, event.swipeEdge)
+        }
+
+        override fun onBackInvoked() {
+            if (!IncularNative.nativeBackGesture(BACK_COMMIT, 0f, 0f, 0f, 0)) finish()
+        }
+
+        override fun onBackCancelled() {
+            IncularNative.nativeBackGesture(BACK_CANCEL, 0f, 0f, 0f, 0)
+        }
+    }
+
+    @Deprecated("Android 13+ uses the mounted OnBackInvokedCallback")
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (started && IncularNative.nativeBack()) return
@@ -99,6 +133,8 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun onDestroy() {
+        started = false
+        setFrameworkHandlesBack(false)
         if (IncularNative.input === surfaceView) IncularNative.input = null
         if (IncularNative.activity === this) IncularNative.activity = null
         super.onDestroy()

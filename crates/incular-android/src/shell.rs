@@ -34,6 +34,8 @@ use std::{
     sync::Arc,
 };
 
+use crate::back_bridge::{self, BackOwnership};
+
 mod java;
 mod system_chrome;
 mod text_input;
@@ -55,6 +57,7 @@ struct AndroidShell {
     /// the activity reports them before the surface reports the density.
     physical_insets: [jint; 5],
     environment: MobileEnvironment,
+    back_ownership: BackOwnership,
 }
 
 impl AndroidShell {
@@ -83,12 +86,33 @@ thread_local! {
     static FRAME_POSTED: Cell<bool> = const { Cell::new(false) };
 }
 
+/// Forwards Android 14+ predictive Back stages on the main thread.
+extern "system" fn native_back_gesture(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    phase: jint,
+    x: jfloat,
+    y: jfloat,
+    progress: jfloat,
+    edge: jint,
+) -> jboolean {
+    let mut handled = false;
+    with_shell(|shell| {
+        let Some(event) = back_bridge::gesture(phase, x, y, progress, edge, shell.density) else {
+            return;
+        };
+        handled = shell.engine.back_gesture(event);
+    });
+    jboolean::from(handled)
+}
+
 /// The platform requests a shell drains after running the engine: text input
 /// commands and the system bar style.
 #[derive(Default)]
 struct PlatformRequests {
     text_input: Vec<TextInputCommand>,
     system_ui_overlay_style: Option<SystemUiOverlayStyle>,
+    back_ownership: Option<bool>,
 }
 
 impl PlatformRequests {
@@ -96,6 +120,7 @@ impl PlatformRequests {
         Self {
             text_input: shell.engine.take_text_input_commands(),
             system_ui_overlay_style: shell.engine.take_system_ui_overlay_style(),
+            back_ownership: None,
         }
     }
 
@@ -104,6 +129,13 @@ impl PlatformRequests {
         text_input::apply(self.text_input);
         if let Some(style) = self.system_ui_overlay_style {
             system_chrome::apply(style);
+        }
+        if let Some(handles) = self.back_ownership {
+            java::call_void(
+                c"setFrameworkHandlesBack",
+                c"(Z)V",
+                &[java::Arg::Bool(handles)],
+            );
         }
     }
 }
@@ -189,7 +221,13 @@ unsafe extern "C" fn on_frame(_frame_time_nanos: c_long, _data: *mut c_void) {
             || (false, PlatformRequests::default()),
             |shell| {
                 let again = shell.engine.frame(Instant::now());
-                (again, PlatformRequests::take(shell))
+                let mut requests = PlatformRequests::take(shell);
+                // Back availability reads the committed retained tree.
+                // Only sample after frame work, not on every pointer or JNI call.
+                requests.back_ownership = shell
+                    .back_ownership
+                    .update(shell.engine.framework_handles_back());
+                (again, requests)
             },
         )
     });
@@ -371,6 +409,7 @@ extern "system" fn native_create(
             density: 1.0,
             physical_insets: [0; 5],
             environment: MobileEnvironment::default(),
+            back_ownership: BackOwnership::default(),
         });
     });
     1
@@ -652,6 +691,11 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
             c"nativeBack",
             c"()Z",
             text_input::native_back as *mut c_void,
+        ),
+        method(
+            c"nativeBackGesture",
+            c"(IFFFI)Z",
+            native_back_gesture as *mut c_void,
         ),
     ];
     // SAFETY: `vm` is valid for the duration of the call; every pointer

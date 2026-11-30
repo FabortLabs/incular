@@ -21,8 +21,30 @@ on native Android only. The runtime and mobile engine can now query
 the actual mounted view's Back availability and deliver predictive
 Back stages to one window.
 
-**Remaining:** the shipped Android Activity still registers its
-Android 13 callback unconditionally and forwards only final Back.
-It needs to honor the mounted availability state and forward
-Android 14 start, progress, cancellation and commit. The five
-cases remain partial until the shipping path is verified.
+## Shipping host and nested ownership
+
+The Android Activity now registers Back only while the framework owns
+it, preserving the system's back-to-home transition at an unguarded
+root. The Android 14 callback forwards start, progress, commit and
+cancel. Ownership is sampled after frame work and the host gets the
+initial value and changes, without polling on pointer input. A commit
+without an interactive follower calls ordinary pop-route once, not a
+synthetic physical key. Unit checks verify registration edges, phase
+decoding, coordinate conversion and unsupported phase rejection.
+
+Both pinned runtime instances of :5604 passed, as did :5705. The native
+scenes drive actual mounted nested outlets using both Back mechanisms
+and show the expected page at each step. A veto in the deepest active
+PopScope leaves ownership true and prevents a fallthrough pop of the
+outer route; re-enabling it resumes the inner-then-outer Back order.
+Separate controls verify that a committed followed gesture and its
+unfollowed fallback each remove at most one route.
+
+Nine mounted ownership and gesture tests, seven mounted PopScope tests,
+five nested-back tests, seven platform command tests and two Android
+bridge unit tests passed. The complete Kotlin shell compiled with
+Kotlin 2.1.0 against Android API 35; the JNI descriptors were checked
+in the compiled classes. The actual Rust Android backend passed
+cargo check for aarch64-linux-android with NDK r27c. These pair the
+framework ownership assertions, not the visual system animation on a
+physical Android device. No emulator or device test was run.

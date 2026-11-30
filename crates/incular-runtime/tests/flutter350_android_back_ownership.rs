@@ -197,3 +197,277 @@ fn a_root_pop_scope_that_starts_enabled_updates_android_back_ownership() {
 fn a_root_pop_scope_that_starts_disabled_updates_android_back_ownership() {
     guarded_root(false);
 }
+
+type RouteAction = Rc<dyn Fn(&Navigator)>;
+
+fn links(title: &'static str, actions: [RouteAction; 2]) -> Widget {
+    use incular_widgets::{Column, Expanded, Row};
+    Builder::new(move |context| {
+        let navigator = Navigator::of(context);
+        let links = actions.each_ref().map(|action| {
+            let navigator = navigator.clone();
+            let action = action.clone();
+            Expanded::new(
+                GestureDetector::new(SizedBox::expand())
+                    .behavior(HitTestBehavior::Opaque)
+                    .on_tap(move || action(&navigator)),
+            )
+        });
+        Column::new([
+            Widget::from(Text::new(title)),
+            Widget::from(Expanded::new(Row::new(links))),
+        ])
+        .into()
+    })
+    .into()
+}
+
+struct Nested {
+    host: Host,
+    inner: Navigator,
+    guard: Option<incular_widgets::PopScopeController>,
+}
+
+impl Nested {
+    fn mount(with_guard: bool) -> Self {
+        use incular_widgets::NavigatorPopHandler;
+        let outer = Navigator::new();
+        let inner = Navigator::new();
+        let (detail, guard) = if with_guard {
+            let pop = PopScope::new(Text::new("Nested PopScope"));
+            let controller = pop.controller();
+            (Route::new("Nested PopScope", pop), Some(controller))
+        } else {
+            (
+                Route::new("Nested details", Text::new("Nested details")),
+                None,
+            )
+        };
+        inner.push(Route::new(
+            "Nested home",
+            links(
+                "Nested home",
+                [
+                    Rc::new(|_| {}),
+                    Rc::new(move |navigator| {
+                        navigator.push(detail.clone());
+                    }),
+                ],
+            ),
+        ));
+
+        let nested_outlet = Rc::new(RefCell::new(None::<Rc<RefCell<RouteOutlet>>>));
+        outer.push(Route::new(
+            "/",
+            links(
+                "/",
+                [
+                    Rc::new(|nav| {
+                        nav.push(Route::new("/one", Text::new("/one")));
+                    }),
+                    Rc::new({
+                        let nested_outlet = nested_outlet.clone();
+                        let inner = inner.clone();
+                        let guard = guard.clone();
+                        move |nav| {
+                            let widget = RouteOutlet::nested_widget(
+                                nested_outlet.borrow().as_ref().unwrap(),
+                            );
+                            let child = NavigatorPopHandler::new(widget).on_pop_with_result({
+                                let inner = inner.clone();
+                                let guard = guard.clone();
+                                move |_| {
+                                    if guard.as_ref().is_none_or(|guard| guard.can_pop()) {
+                                        let _ = inner.pop();
+                                    }
+                                }
+                            });
+                            nav.push(Route::new("/nested", child));
+                        }
+                    }),
+                ],
+            ),
+        ));
+        let mut host = Host::mount(outer);
+        let outlet = Rc::new(RefCell::new(RouteOutlet::new(
+            &inner,
+            &host.runtime.spawner().scope(),
+        )));
+        RouteOutlet::attach_nested(&host.outlet, &outlet).unwrap();
+        *nested_outlet.borrow_mut() = Some(outlet);
+        host.present();
+        Self { host, inner, guard }
+    }
+
+    fn expect(&self, label: &str, handles: bool) {
+        let visible: Vec<_> = self
+            .host
+            .runtime
+            .tree()
+            .semantics()
+            .iter()
+            .filter_map(|(_, node)| node.label.as_deref())
+            .filter(|label| {
+                [
+                    "/",
+                    "/one",
+                    "Nested home",
+                    "Nested details",
+                    "Nested PopScope",
+                ]
+                .contains(label)
+            })
+            .collect();
+        assert_eq!(visible, [label]);
+        assert_eq!(
+            self.host.runtime.framework_handles_back(),
+            handles,
+            "at {label}"
+        );
+    }
+
+    fn back(&mut self, system: bool) {
+        if system {
+            assert!(self.host.runtime.handle_pop_route());
+        } else if self.host.navigator.current().unwrap().name == "/nested" && self.inner.can_pop() {
+            self.inner.pop().unwrap();
+        } else {
+            self.host.navigator.pop().unwrap();
+        }
+        self.host.present();
+    }
+}
+
+/// navigator_test.dart:5604, both runtime expansions
+#[test]
+fn nested_back_ownership_remains_true_until_the_outer_stack_returns_home() {
+    for system in [true, false] {
+        let mut scene = Nested::mount(false);
+        scene.expect("/", false);
+        scene.host.tap(200.);
+        scene.expect("/one", true);
+        scene.back(system);
+        scene.expect("/", false);
+        scene.host.tap(600.);
+        scene.expect("Nested home", true);
+        scene.host.tap(600.);
+        scene.expect("Nested details", true);
+        scene.back(system);
+        scene.expect("Nested home", true);
+        scene.back(system);
+        scene.expect("/", false);
+    }
+}
+
+/// navigator_test.dart:5705
+#[test]
+fn nested_pop_veto_does_not_return_android_back_ownership_to_the_os() {
+    let mut scene = Nested::mount(true);
+    scene.expect("/", false);
+    scene.host.tap(200.);
+    scene.expect("/one", true);
+    scene.back(true);
+    scene.expect("/", false);
+    scene.host.tap(600.);
+    scene.expect("Nested home", true);
+    scene.host.tap(600.);
+    scene.expect("Nested PopScope", true);
+    scene.back(true);
+    scene.expect("Nested home", true);
+    scene.host.tap(600.);
+    scene.expect("Nested PopScope", true);
+
+    scene.guard.as_ref().unwrap().set_can_pop(false);
+    scene.host.present();
+    scene.expect("Nested PopScope", true);
+    scene.back(true);
+    scene.expect("Nested PopScope", true);
+    scene.guard.as_ref().unwrap().set_can_pop(true);
+    scene.host.present();
+    scene.expect("Nested PopScope", true);
+    scene.back(true);
+    scene.expect("Nested home", true);
+    scene.back(true);
+    scene.expect("/", false);
+}
+
+#[test]
+fn unclaimed_predictive_commit_falls_back_to_pop_route_once() {
+    use incular_widgets::{BackGestureEvent, PredictiveBackEvent, SwipeEdge};
+    let nav = Navigator::new();
+    for name in ["/", "/one", "/one/one"] {
+        nav.push(Route::new(name, Text::new(name)));
+    }
+    let mut host = Host::mount(nav);
+    let event = PredictiveBackEvent::new(Some(Offset::new(8., 100.)), 0., SwipeEdge::Left);
+    assert!(
+        !host
+            .runtime
+            .handle_host_back_gesture(BackGestureEvent::Start(event))
+    );
+    assert!(
+        host.runtime
+            .handle_host_back_gesture(BackGestureEvent::Commit)
+    );
+    host.present();
+    host.expect("/one", true);
+    assert!(
+        host.runtime
+            .handle_host_back_gesture(BackGestureEvent::Commit)
+    );
+    host.present();
+    host.expect("/", false);
+    assert!(
+        !host
+            .runtime
+            .handle_host_back_gesture(BackGestureEvent::Commit)
+    );
+}
+
+#[test]
+fn a_followed_predictive_commit_never_also_falls_back_to_back() {
+    use incular_navigation::PageRouteBuilder;
+    use incular_widgets::{BackGestureEvent, PredictiveBackEvent, SwipeEdge};
+    use std::time::Duration;
+
+    let nav = Navigator::new();
+    for name in ["/", "/one", "/one/one"] {
+        nav.push(
+            PageRouteBuilder::new(name, Text::new(name))
+                .reverse_transition_duration(Duration::ZERO)
+                .build(),
+        );
+    }
+    let mut host = Host::mount(nav);
+    assert!(
+        host.navigator
+            .current()
+            .unwrap()
+            .transition
+            .animation()
+            .unwrap()
+            .is_completed()
+    );
+    let swipe =
+        |progress| PredictiveBackEvent::new(Some(Offset::new(8., 100.)), progress, SwipeEdge::Left);
+    assert!(
+        host.runtime
+            .handle_host_back_gesture(BackGestureEvent::Start(swipe(0.)))
+    );
+    assert!(
+        host.runtime
+            .handle_host_back_gesture(BackGestureEvent::Update(swipe(0.5)))
+    );
+    assert!(
+        host.runtime
+            .handle_host_back_gesture(BackGestureEvent::Commit)
+    );
+    assert_eq!(
+        host.navigator
+            .routes()
+            .iter()
+            .map(|route| route.name.as_str())
+            .collect::<Vec<_>>(),
+        ["/", "/one"]
+    );
+}

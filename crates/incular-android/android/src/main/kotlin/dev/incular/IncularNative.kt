@@ -90,6 +90,16 @@ internal object IncularNative {
     /** The back button; returns false when the app did not use it and the activity should finish. */
     @JvmStatic external fun nativeBack(): Boolean
 
+    /** Predictive Back stage from Android 14+: start, progress, commit or cancel. */
+    @JvmStatic external fun nativeBackGesture(
+        phase: Int, x: Float, y: Float, progress: Float, swipeEdge: Int,
+    ): Boolean
+
+    /** Updates the Activity's native Back registration after Rust commits a frame. */
+    @JvmStatic fun setFrameworkHandlesBack(handles: Boolean) {
+        activity?.setFrameworkHandlesBack(handles)
+    }
+
     /** Applies the style Rust asked for; see `IncularActivity.applySystemUiOverlayStyle`. */
     @JvmStatic fun setSystemUiOverlayStyle(statusIcons: Int, navIcons: Int, statusColor: Int, navColor: Int, flags: Int) {
         activity?.applySystemUiOverlayStyle(statusIcons, navIcons, statusColor, navColor, flags)
