@@ -56,3 +56,13 @@ independently dirtying its popup retains the keyed anchor and the
 popup element, produces one new layout callback, and leaves exactly
 one live surface. The following unchanged frame does no extra work.
 Nineteen focused native layout and controller cases passed.
+
+All six unchanged Swapping registrations (:2464, :2525, :2591, :2657,
+:2732 and :2781) passed. Native tests use a real single-child layout
+delegate's child-position callback as the layout counter, not a
+widget name or a declaration rebuild. They move the same two keyed
+boxes between a base entry and a popup, between two popups, and
+between an anchor and its popup. Each runs with ordinary and
+layout-built portal declarations. Both box identities survive both
+directions; their layout counts follow [1,1], [2,2], [3,3], and a further
+idle frame does not add layout work. All six native cases passed.

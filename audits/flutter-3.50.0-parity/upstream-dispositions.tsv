@@ -6137,3 +6137,9 @@ packages/flutter/test/widgets/overlay_portal_test.dart	2022	child is laid out be
 packages/flutter/test/widgets/overlay_portal_test.dart	2105	widget is laid out before overlay child after reparenting	paired-match	upstream-overlay-deferred-layout.md
 packages/flutter/test/widgets/overlay_portal_test.dart	1850	PortalController can be assigned to another after deactivate	paired-match	upstream-overlay-deferred-layout.md
 packages/flutter/test/widgets/overlay_portal_test.dart	3493	OverlayPortal does not throw when reparenting and overlay child requests re-layout	paired-match	upstream-overlay-deferred-layout.md
+packages/flutter/test/widgets/overlay_portal_test.dart	2464	between OverlayEntry & overlayChild	paired-match	upstream-overlay-deferred-layout.md
+packages/flutter/test/widgets/overlay_portal_test.dart	2525	between OverlayEntry & overlayChild, featuring LayoutBuilder	paired-match	upstream-overlay-deferred-layout.md
+packages/flutter/test/widgets/overlay_portal_test.dart	2591	between overlayChild & overlayChild	paired-match	upstream-overlay-deferred-layout.md
+packages/flutter/test/widgets/overlay_portal_test.dart	2657	between overlayChild & overlayChild, featuring LayoutBuilder	paired-match	upstream-overlay-deferred-layout.md
+packages/flutter/test/widgets/overlay_portal_test.dart	2732	between child & overlayChild	paired-match	upstream-overlay-deferred-layout.md
+packages/flutter/test/widgets/overlay_portal_test.dart	2781	between child & overlayChild, featuring LayoutBuilder	paired-match	upstream-overlay-deferred-layout.md
