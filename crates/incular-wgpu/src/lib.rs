@@ -27,7 +27,7 @@ mod prelude {
         BlendMode, BlurProfile, Brush, ColorFilter, DisplayList, DropShadowEffect, FillRule,
         GaussianBlur, GlyphRun, GradientId, ImageSampling, LineCap, LineJoin, PaintCommand, Path,
         PathId, RRect, Stroke, blur_bounds, drop_shadow_bounds, gaussian_kernel_weights,
-        normalize_opacity, normalize_sigma, sample_gradient_stops,
+        normalize_opacity, normalize_sigma,
     };
     pub(crate) use kurbo::PathEl;
     pub(crate) use lyon_tessellation::{

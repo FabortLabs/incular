@@ -1,8 +1,11 @@
 #![cfg(target_os = "linux")]
 
 use incular_config::{Constraints, EdgeInsets};
-use incular_core::{Offset, Rect, Size, Transform};
-use incular_rendering::LayerTree;
+use incular_core::{Color, Offset, Rect, Size, Transform};
+use incular_rendering::{
+    Brush, Canvas, FillRule, GradientStops, LayerTree, LinearGradient, PathBuilder, RRect,
+    RadialGradient, SweepGradient,
+};
 use incular_runtime::Runtime;
 use incular_wgpu::WgpuRenderer;
 use incular_widgets::{DecorationPosition, FlutterLogoDecoration, SizedBox};
@@ -49,6 +52,96 @@ fn opaque_beams_margin_and_group_alpha_reach_real_wgpu_pixels_at_two_dprs() {
                 assert_eq!(sample(130, 20), [0; 4]);
             }
             assert_eq!(sample(20, 180), [0; 4]);
+        }
+    }
+}
+
+#[test]
+fn gradients_interpolate_transparent_stop_hue_before_compositing() {
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(_) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => return,
+        Err(error) => panic!("Required WGPU renderer unavailable: {error}"),
+    };
+    let shared = renderer.shared_context();
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(64., 64.));
+    let center = Offset::new(32.5, 32.5);
+    let opaque = GradientStops::even(&[Color::rgba(0, 0, 255, 255), Color::rgba(255, 0, 0, 255)]);
+    let faded = GradientStops::even(&[Color::rgba(0, 0, 255, 0), Color::rgba(255, 0, 0, 255)]);
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    tree.set_root(root);
+    for (stops, expected, count) in [
+        (
+            &opaque,
+            [[64, 0, 191, 255], [128, 0, 128, 255], [191, 0, 64, 255]],
+            1,
+        ),
+        (
+            &faded,
+            [[16, 0, 48, 255], [64, 0, 64, 255], [143, 0, 48, 255]],
+            2,
+        ),
+    ] {
+        let cases = [
+            (
+                "linear",
+                Brush::LinearGradient(LinearGradient::new(
+                    Offset::new(8.5, 32.5),
+                    Offset::new(56.5, 32.5),
+                    stops.clone(),
+                )),
+                [(20, 32), (32, 32), (44, 32)],
+            ),
+            (
+                "radial",
+                Brush::RadialGradient(RadialGradient::new(center, 16., stops.clone())),
+                [(36, 32), (40, 32), (44, 32)],
+            ),
+            (
+                "sweep",
+                Brush::SweepGradient(SweepGradient::new(center, 0., stops.clone())),
+                [(32, 48), (16, 32), (32, 16)],
+            ),
+        ];
+        for (name, brush, points) in cases {
+            let mut canvas = Canvas::default();
+            canvas.rect(bounds, Color::BLACK);
+            match name {
+                "linear" => canvas.rrect(RRect::uniform(bounds, 0.), brush),
+                "radial" => canvas.rrect(RRect::uniform(bounds, 6.), brush),
+                "sweep" => {
+                    let mut path = PathBuilder::default();
+                    path.move_to(Offset::ZERO)
+                        .line_to(Offset::new(64., 0.))
+                        .line_to(Offset::new(64., 64.))
+                        .line_to(Offset::new(0., 64.))
+                        .close();
+                    canvas.fill_path(std::sync::Arc::new(path.build()), brush, FillRule::NonZero);
+                }
+                _ => unreachable!(),
+            }
+            let picture = tree.create_picture(canvas.finish(), bounds);
+            tree.set_children(root, vec![picture]);
+            let scene = tree
+                .record_offset_layer_for_image(root, bounds, 1.)
+                .unwrap();
+            let image = renderer.capture_layer_image(&scene).unwrap();
+            for ((x, y), expected) in points.into_iter().zip(expected) {
+                let start = ((y * image.width + x) * 4) as usize;
+                let observed = &image.rgba8[start..start + 4];
+                assert!(
+                    observed
+                        .iter()
+                        .zip(expected)
+                        .all(|(a, b)| a.abs_diff(b) <= 1),
+                    "{name} gradient at ({x}, {y}): {observed:?}, expected {expected:?}"
+                );
+            }
+            // Changing geometry with identical stops reuses the uploaded texture.
+            let cached = shared.diagnostics();
+            assert_eq!(cached.shared_gradient_resources, count);
+            assert_eq!(cached.shared_gradient_texel_bytes, 1024 * count as u64);
         }
     }
 }

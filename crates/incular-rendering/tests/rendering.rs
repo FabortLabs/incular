@@ -664,10 +664,9 @@ fn gradient_sampling_preserves_middle_stops_duplicate_edges_and_alpha() {
     assert_eq!(sample_gradient_stops(&stops, 0.), [1., 0., 0., 1.]);
     assert_eq!(sample_gradient_stops(&stops, 1.), [0., 0., 1., 1.]);
     let quarter = sample_gradient_stops(&stops, 0.25);
-    assert!(
-        quarter[0] > 0.4 && quarter[3] > 0.4,
-        "premultiplied transparent transition"
-    );
+    assert_eq!(quarter, [0.25, 0.25, 0., 0.5]);
+    assert_eq!(stops.sample_straight(0.25), [0.5, 0.5, 0., 0.5]);
+    assert_eq!(stops.sample_straight(0.5), [0., 1., 0., 0.]);
     let hard = GradientStops::new(vec![
         GradientStop {
             offset: 0.,
@@ -2248,7 +2247,6 @@ fn offset_layer_image_recording_keeps_its_local_bounds_and_nested_effects() {
 
 #[test]
 fn blur_tile_mode_invalidates_downstream_pixels_without_repainting_the_source() {
-
     let mut tree = LayerTree::new();
     let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(8., 6.));
     let child = tree.create_picture(DisplayList::new(), bounds);

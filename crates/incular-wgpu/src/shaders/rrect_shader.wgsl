@@ -18,8 +18,8 @@ fn lookup(t: f32) -> vec4<f32> {
     // at those same parameter values instead of shifting the endpoints.
     let width = f32(textureDimensions(gradient_lut, 0).x);
     let u = (clamp(t, 0., 1.) * (width - 1.) + .5) / width;
-    let p = textureSampleLevel(gradient_lut, gradient_sampler, vec2(u, .5), 0.);
-    return select(vec4(0.), vec4(p.rgb / max(p.a, .00001), p.a), p.a > 0.);
+    // Filter straight RGB and alpha; the blend stage applies alpha.
+    return textureSampleLevel(gradient_lut, gradient_sampler, vec2(u, .5), 0.);
 }
 fn tile(t: f32, mode: f32) -> f32 { if (mode == 1.) { return fract(t); } if (mode == 2.) { let p = fract(t * .5); return 1. - abs(p * 2. - 1.); } return clamp(t, 0., 1.); }
 fn conical(p: vec2<f32>, f: vec2<f32>, fr: f32, c: vec2<f32>, r: f32) -> vec2<f32> { let cd=c-f; let dr=r-fr; let pd=p-f; let a=dot(cd,cd)-dr*dr; let b=dot(pd,cd)+fr*dr; let cc=dot(pd,pd)-fr*fr; if (abs(a) <= 1.1920929e-7) { if (b == 0.) { return vec2(0.,0.); } let t=cc/(2.*b); return vec2(t, select(0.,1.,fr+t*dr>=0.)); } let disc=b*b-a*cc; if (disc < 0.) { return vec2(0.,0.); } let root=sqrt(disc); let hi=max((b+root)/a,(b-root)/a); let lo=min((b+root)/a,(b-root)/a); if (fr+hi*dr >= 0.) { return vec2(hi,1.); } if (fr+lo*dr >= 0.) { return vec2(lo,1.); } return vec2(0.,0.); }

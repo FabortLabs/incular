@@ -39,6 +39,23 @@ before interpolation, used for wgpu LUT generation. The pinned
 `flutter350_gradient_stop_sampling` fails at the expected pixels.
 No claim about descriptor interpolation or every GPU/platform.
 
+### Straight-stop sampling fixed and verified on Linux wgpu
+
+The 256-sample RGBA8 ramp now retains straight encoded-sRGB color
+and alpha as separate channels. The square, rounded rectangle and
+path shaders sample those channels directly so the blend stage
+multiplies by alpha only after interpolation. The CPU sampler still
+returns premultiplied output, but likewise applies alpha after mixing
+the stop colors. Texture size and cache identity are unchanged.
+
+The pinned authored Flutter probe and required Mesa Vulkan readback
+now agree within one byte on all listed samples of linear, radial
+and sweep gradients, including the opaque controls. The GPU fixture
+also checks that switching geometry with cloned stops reuses one
+1,024-byte texture per stop list. This fixes the stop-color mismatch,
+not all gradient edge cases or the exact logo golden. The Windows
+live fixture has not been rerun after the fix.
+
 ## Retained cursor-only paint
 
 Pinned `:1665` and `:1726` now match: the cursor updates or defers to its

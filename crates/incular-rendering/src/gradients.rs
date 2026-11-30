@@ -60,42 +60,12 @@ impl std::fmt::Display for GradientStopsError {
 
 impl std::error::Error for GradientStopsError {}
 
-/// Samples normalized stops using pad spread and premultiplied interpolation
-/// in the encoded-sRGB working space (see [`crate::working_rgba`]). At a duplicate offset the last duplicate wins, allowing a
-/// hard transition without division by zero.
+/// Samples a padded gradient in encoded sRGB. Color and alpha are
+/// interpolated independently before premultiplying the result.
 #[must_use]
 pub fn sample_gradient_stops(stops: &GradientStops, t: f32) -> [f32; 4] {
-    let stops = stops.as_slice();
-    let t = finite_or_zero(t);
-    if t <= stops[0].offset {
-        return premultiplied(stops[0].color);
-    }
-    let last = stops.last().expect("normalized stops are non-empty");
-    if t >= last.offset {
-        return premultiplied(last.color);
-    }
-    let mut left = 0;
-    for index in 1..stops.len() {
-        if stops[index].offset <= t {
-            left = index;
-        } else {
-            let a = stops[left];
-            let b = stops[index];
-            let amount = ((t - a.offset) / (b.offset - a.offset)).clamp(0., 1.);
-            let a = premultiplied(a.color);
-            let b = premultiplied(b.color);
-            return [
-                a[0] + (b[0] - a[0]) * amount,
-                a[1] + (b[1] - a[1]) * amount,
-                a[2] + (b[2] - a[2]) * amount,
-                a[3] + (b[3] - a[3]) * amount,
-            ];
-        }
-    }
-    premultiplied(last.color)
-}
-fn premultiplied(color: Color) -> [f32; 4] {
-    crate::premultiplied_working_rgba(color)
+    let [r, g, b, a] = stops.sample_straight(t);
+    [r * a, g * a, b * a, a]
 }
 /// Pad-spread linear parameter in local logical coordinates. A zero-length
 /// axis deterministically chooses the last stop (`t = 1`).
@@ -293,6 +263,28 @@ impl GradientStops {
     pub fn as_slice(&self) -> &[GradientStop] {
         &self.stops
     }
+
+    /// Padded straight encoded-sRGB sample, without dropping the RGB of
+    /// transparent stops. GPU lookup textures filter these channels
+    /// independently before applying coverage and blending.
+    #[must_use]
+    pub fn sample_straight(&self, t: f32) -> [f32; 4] {
+        let t = finite_or_zero(t);
+        let stops = self.as_slice();
+        if t <= stops[0].offset {
+            return crate::working_rgba(stops[0].color);
+        }
+        let right = stops.partition_point(|stop| stop.offset <= t);
+        let a = stops[right - 1];
+        let Some(b) = stops.get(right) else {
+            return crate::working_rgba(a.color);
+        };
+        let amount = (t - a.offset) / (b.offset - a.offset);
+        let a = crate::working_rgba(a.color);
+        let b = crate::working_rgba(b.color);
+        std::array::from_fn(|i| a[i] + (b[i] - a[i]) * amount)
+    }
+
     /// Identity is computed when normalized stops are constructed, never while
     /// rendering. Clones intentionally retain the same cached GPU resource.
     #[must_use]

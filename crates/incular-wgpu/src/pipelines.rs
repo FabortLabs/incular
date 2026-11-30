@@ -1517,7 +1517,8 @@ pub(crate) fn gradient_lut_pixels(stops: &incular_painting::GradientStops) -> Ve
     (0..GRADIENT_LUT_SAMPLES)
         .map(|index| {
             let t = index as f32 / (GRADIENT_LUT_SAMPLES - 1) as f32;
-            sample_gradient_stops(stops, t)
+            stops
+                .sample_straight(t)
                 .map(|channel| (channel.clamp(0., 1.) * 255.).round() as u8)
         })
         .collect()

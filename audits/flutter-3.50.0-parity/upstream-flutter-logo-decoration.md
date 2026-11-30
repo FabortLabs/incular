@@ -28,13 +28,13 @@ cross-platform font and antialiasing equality.
 The unchanged original `painting/flutter_logo_test.dart:85` passed
 on pinned Flutter. An authored capture of the same default 800×600
 surface then compared every straight-RGBA pixel against the required
-Mesa Vulkan wgpu output. Of 480,000 pixels, 5,493 differed. Coverage
-differed at 371 pixels. There were 2,446 differences where both pixels
-were fully opaque: 2,424 differed by one byte in the most changed
-channel, 21 by two, and one by three, around the overlap/shade area.
-The remaining differences include comparison of different edge
-coverage. The full golden is therefore a paired mismatch, not
-inferred from the passing interior samples.
+Mesa Vulkan wgpu output. Before fixing gradient stop sampling, 5,493
+of 480,000 pixels differed. With straight RGBA gradient lookups,
+5,457 differ, including 2,410 fully opaque pixels (down from 2,446).
+Of the opaque differences, 2,393 differ by one byte in the most
+changed channel, 16 by two, and one by three. The 371 differences in
+whether a pixel is transparent are unchanged. The full golden remains
+a paired mismatch; the exact comparison has not been relaxed.
 
 Reproduce by running
 `bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe flutter_logo_full_raster_test.dart`.
@@ -42,5 +42,4 @@ It writes `flutter-logo-800x600.rgba` inside the reported scratch
 directory. Set `INCULAR_LOGO_REFERENCE_RGBA` to that file and run the
 ignored `full_default_logo_golden_matches_pinned_flutter_pixels`
 test in `incular-desktop` with a working wgpu backend. Binary
-captures are not committed. No renderer or threshold is changed
-to hide the mismatch.
+captures are not committed.
