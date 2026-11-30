@@ -144,14 +144,21 @@ fn a_bulk_push_keeps_the_matched_route_and_every_route_below_it() {
 }
 
 #[test]
-#[ignore = "bulk push currently retires offstage pages before its transition completes"]
 fn a_bulk_push_retains_every_retiring_page_until_the_new_push_finishes() {
     let nav = Navigator::new();
     let first = nav.push(page("root"));
     let mut host = Host::mount(&nav);
     assert!(visible(&host.rt, "root"));
+    let mut results = Vec::new();
+    let mut subscriptions = Vec::new();
+    let completed = Rc::new(RefCell::new(Vec::new()));
     for (index, name) in ["1", "2", "3"].into_iter().enumerate() {
-        nav.push(page(name));
+        let result = nav.push_with_result::<()>(page(name));
+        let completed = completed.clone();
+        subscriptions.push(nav.lifetime_of(result.id()).unwrap().on_ended(move || {
+            completed.borrow_mut().push(name);
+        }));
+        results.push(result);
         host.settle(1 + (index as u64) * 550);
         assert!(visible(&host.rt, name));
     }
@@ -162,6 +169,8 @@ fn a_bulk_push_retains_every_retiring_page_until_the_new_push_finishes() {
     );
     nav.push_and_remove_until(page("4"), |route| route.id == first);
     let entry = nav.current().unwrap().transition.animation().unwrap();
+    assert!(results.iter().all(|result| result.is_complete()));
+    assert_eq!(*completed.borrow(), ["3", "2", "1"]);
     host.frame(1651);
     host.frame(1651);
     for (millis, progress) in [(1651, 0.), (1771, 0.4), (1891, 0.8)] {

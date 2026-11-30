@@ -6529,4 +6529,4 @@ packages/flutter/test/widgets/navigator_test.dart	1360	Able to pop all routes	pa
 packages/flutter/test/widgets/navigator_test.dart	1520	pushAndRemoveUntil triggers secondaryAnimation	paired-match	upstream-navigator-bulk-replacement.md#predicate-boundaries-secondary-motion-and-mounted-results
 packages/flutter/test/widgets/navigator_test.dart	1576	pushAndRemoveUntil does not remove routes below the first route that pass the predicate	paired-match	upstream-navigator-bulk-replacement.md#predicate-boundaries-secondary-motion-and-mounted-results
 packages/flutter/test/widgets/navigator_test.dart	2543	route semantics	paired-match	upstream-navigator-bulk-replacement.md#predicate-boundaries-secondary-motion-and-mounted-results
-packages/flutter/test/widgets/navigator_test.dart	3204	pushAndRemove until animates the push	paired-mismatch	upstream-navigator-bulk-replacement.md#predicate-boundaries-secondary-motion-and-mounted-results
+packages/flutter/test/widgets/navigator_test.dart	3204	pushAndRemove until animates the push	paired-match	upstream-navigator-bulk-replacement.md#predicate-boundaries-secondary-motion-and-mounted-results

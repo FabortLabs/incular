@@ -592,6 +592,9 @@ struct NavigatorState {
     transition_delegate: Option<Rc<dyn TransitionDelegate>>,
     /// Decisions of declarative updates the presenter has not read yet.
     page_transitions: PageTransitionDecisions,
+    /// Routes that leave the logical history immediately but stay mounted
+    /// until the actual bulk-push replacement completes its transition.
+    bulk_visual_retirements: HashMap<RouteId, RouteId>,
     /// Whether a presenter reads the decisions; until one does, none are
     /// kept, so a navigator without a presenter accumulates nothing.
     records_page_transitions: bool,
@@ -1077,6 +1080,13 @@ impl Navigator {
         state.records_page_transitions = true;
         std::mem::take(&mut state.page_transitions)
     }
+    /// The committed bulk-push batches waiting for the route presenter.
+    /// This concerns mounted content only; results complete at removal.
+    #[doc(hidden)]
+    pub fn take_bulk_visual_retirements(&self) -> HashMap<RouteId, RouteId> {
+        std::mem::take(&mut self.state.borrow_mut().bulk_visual_retirements)
+    }
+
     pub fn push(&self, route: Route) -> RouteId {
         self.push_entry(route, None, None)
     }
@@ -2110,8 +2120,9 @@ impl Navigator {
     }
 
     /// Flutter `pushAndRemoveUntil`: pushes `route`, then removes the routes
-    /// below it, top-down, until `predicate` accepts one. Removal is
-    /// immediate, as Flutter's imperative removal is. Returns the pushed id.
+    /// below it, top-down, until `predicate` accepts one. Logical removal
+    /// and result completion are immediate; a presenter can retain the
+    /// outgoing widgets until the new route's animation ends.
     pub fn push_and_remove_until(
         &self,
         mut route: Route,
@@ -2143,6 +2154,9 @@ impl Navigator {
             state.routes = kept;
             route.assign_identity(next_route_id(&mut state));
             let id = route.id;
+            if state.records_page_transitions && route.transition.animation().is_some() {
+                state.bulk_visual_retirements.extend(removed.iter().map(|(entry, _)| (entry.route.id, id)));
+            }
             state.routes.push(RouteEntry {
                 route: route.clone(),
                 restorable: None,

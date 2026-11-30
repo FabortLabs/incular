@@ -1071,7 +1071,8 @@ impl RouteOutlet {
             .iter()
             .filter_map(|leaving| match leaving.placement {
                 ExitPlacement::Above(under)
-                    if leaving.until.is_some()
+                    if leaving.visible
+                        && leaving.until.is_some()
                         && leaving.route.presentation.is_opaque()
                         && transition_settled(&leaving.route.transition) =>
                 {
@@ -1105,7 +1106,7 @@ impl RouteOutlet {
             .iter()
             .filter(|leaving| leaving.placement == ExitPlacement::Bottom)
         {
-            self.append_exiting_widgets(&mut children, &leaving.route);
+            self.append_exiting_widgets(&mut children, leaving);
         }
         for (route, visible) in routes.iter().zip(visible) {
             if deferred.contains(&route.id) {
@@ -1150,7 +1151,7 @@ impl RouteOutlet {
                 .iter()
                 .filter(|leaving| leaving.placement == ExitPlacement::Above(route.id))
             {
-                self.append_exiting_widgets(&mut children, &leaving.route);
+                self.append_exiting_widgets(&mut children, leaving);
             }
         }
         // Popped routes animate out on top.
@@ -1158,7 +1159,7 @@ impl RouteOutlet {
             .iter()
             .filter(|leaving| leaving.placement == ExitPlacement::Top)
         {
-            self.append_exiting_widgets(&mut children, &leaving.route);
+            self.append_exiting_widgets(&mut children, leaving);
         }
         // The outlet root carries the mount tag so `attach` locates it;
         // route tags live on the per-route wrappers inside. A stable scope
@@ -1320,13 +1321,14 @@ impl RouteOutlet {
     /// Retains a popped or replaced route's paint and content until its
     /// animation ends. Its barrier stays below its old content, and
     /// neither layer takes input or focus from the new current route.
-    fn append_exiting_widgets(&self, children: &mut Vec<Widget>, route: &Route) {
-        if matches!(route.transition, RouteTransition::Animated(_))
+    fn append_exiting_widgets(&self, children: &mut Vec<Widget>, leaving: &Exiting) {
+        let route = &leaving.route;
+        if leaving.visible && matches!(route.transition, RouteTransition::Animated(_))
             && let Some(barrier) = route.presentation.barrier()
         {
             children.push(self.route_veil_widget(route, barrier, true));
         }
-        children.push(self.content_widget(route, true, false, false, true));
+        children.push(self.content_widget(route, leaving.visible, false, false, true));
     }
 
     /// Flutter's route animation lifecycle, once per frame before
@@ -1340,7 +1342,12 @@ impl RouteOutlet {
     /// navigator's transition delegate instead (Flutter
     /// `TransitionDelegate`): an added route pushes or appears at once, and
     /// a removed route pops where it was or leaves at once.
-    fn drive_route_animations(&self, now: incular_core::time::Instant, ticker: (bool, bool)) {
+    fn drive_route_animations(
+        &self,
+        tree: &WidgetTree,
+        now: incular_core::time::Instant,
+        ticker: (bool, bool),
+    ) {
         let (muted, force_frames) = ticker;
         let set_policy = |controller: &AnimationController| {
             controller.set_ticker_muted(muted);
@@ -1348,6 +1355,7 @@ impl RouteOutlet {
         };
         let routes = self.navigator.routes();
         let decisions = self.navigator.take_page_transitions();
+        let bulk_retirements = self.navigator.take_bulk_visual_retirements();
         let mut state = self.animated.borrow_mut();
         let initial = !state.started;
         state.started = true;
@@ -1414,11 +1422,29 @@ impl RouteOutlet {
         let previous = std::mem::take(&mut state.presented);
         let top = routes.last().map(|route| route.id);
         let previous_top = previous.last().map(|route| route.id);
+        let mut preceding_live = None;
         for old in &previous {
             if live.contains(&old.id) {
+                preceding_live = Some(old.id);
                 continue;
             }
             state.seen.remove(&old.id);
+            if let Some(&replacement) = bulk_retirements.get(&old.id)
+                && live.contains(&replacement)
+            {
+                let was_mounted = self.tags.borrow().get(&old.id)
+                    .is_some_and(|key| tree.element_with_key(key).is_some());
+                if was_mounted {
+                    state.exiting.push(Exiting {
+                        route: old.clone(),
+                        placement: preceding_live.map_or(ExitPlacement::Bottom, ExitPlacement::Above),
+                        visible: previous_top == Some(old.id),
+                        until: Some(replacement),
+                    });
+                }
+                // Uninstalled routes do not get mounted just to retire.
+                continue;
+            }
             let Some(controller) = old.transition.animation() else {
                 continue;
             };
@@ -1439,6 +1465,7 @@ impl RouteOutlet {
                     state.exiting.push(Exiting {
                         route: old.clone(),
                         placement,
+                        visible: true,
                         until: None,
                     });
                 }
@@ -1460,6 +1487,7 @@ impl RouteOutlet {
                 state.exiting.push(Exiting {
                     route: old.clone(),
                     placement,
+                    visible: true,
                     until: Some(replacement),
                 });
             } else {
@@ -1468,6 +1496,7 @@ impl RouteOutlet {
                 state.exiting.push(Exiting {
                     route: old.clone(),
                     placement: ExitPlacement::Top,
+                    visible: true,
                     until: None,
                 });
             }
@@ -2172,7 +2201,7 @@ impl RouteOutlet {
             .filter(|&element| runtime.tree().element_exists(element))
             .map(|element| runtime.tree().owner_ticker_policy(element))
             .unwrap_or((false, false));
-        self.drive_route_animations(now, ticker);
+        self.drive_route_animations(runtime.tree(), now, ticker);
         self.revision.set(
             self.revision
                 .get()
@@ -2385,6 +2414,8 @@ enum ExitPlacement {
 struct Exiting {
     route: Route,
     placement: ExitPlacement,
+    /// Lower pages in a bulk removal remain mounted but unpainted and inert.
+    visible: bool,
     /// For a replaced route, the replacement whose animation it waits for;
     /// a popped route waits for its own reverse animation.
     until: Option<RouteId>,

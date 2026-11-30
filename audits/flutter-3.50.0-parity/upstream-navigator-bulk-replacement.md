@@ -51,8 +51,13 @@ The named-route semantics test checks the live scope, header and
 route-name flags for Pages 1, 2, and 3 after actual pointer taps.
 No departed route leaks a second heading.
 
-Pinned :3204 has a verified mismatch. The 300 ms push starts at 0,
-and its 0.4 and 0.8 samples preserve the correct outgoing top and
-incoming page, but the lower removed pages unmount early. Flutter
-retains them offstage until the new route settles. The native
-reproduction is opt-in while this behavior is fixed.
+Pinned :3204 now matches. The 300 ms push starts at 0, and at its
+0.4 and 0.8 samples the outgoing top and incoming page are visible
+while earlier retired pages stay mounted offstage. The outlet removes
+only that committed batch when the replacement settles, never reviving
+a route whose content had already unmounted. Back reveals the
+original root. The authored pinned
+`bulk_route_completion_before_unmount_test.dart` confirms that old
+route results complete before their widgets unmount, in top-down
+order. The native test checks those real results and mounted
+lifetimes separately. Twenty-nine focused native checks passed.
