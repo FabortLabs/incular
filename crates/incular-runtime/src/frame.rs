@@ -5539,6 +5539,7 @@ impl Runtime {
                 .tree
                 .dismiss_transients(incular_widgets::TransientDismissReason::Escape)
                 > 0
+                || self.dismiss_mounted_modal_on_escape()
             {
                 self.frame_requested = true;
                 return true;

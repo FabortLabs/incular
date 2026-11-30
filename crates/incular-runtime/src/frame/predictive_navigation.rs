@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use incular_navigation::Navigator;
+use incular_navigation::{Navigator, PopResult, RoutePresentation};
 use incular_widgets::{
     BackGestureEvent, BackGestureNotification as Notification, NavigationBackButtonDispatcher,
     WidgetsAppController,
@@ -87,6 +87,41 @@ impl Runtime {
             self.mounted_pop_routes()
                 .into_iter()
                 .map(|(_, route)| move || route.dispatch()),
+        )
+    }
+
+    pub(super) fn dismiss_mounted_modal_on_escape(&self) -> bool {
+        let nearest = self
+            .mounted_pop_routes()
+            .into_iter()
+            .find_map(|(_, scope)| {
+                let MountedPopRoute::Animated(navigator) = scope else {
+                    return None;
+                };
+                let route = navigator.current()?;
+                let dismissible = match &route.presentation {
+                    RoutePresentation::Modal { barrier }
+                    | RoutePresentation::Popup {
+                        barrier: Some(barrier),
+                        ..
+                    } => barrier.dismissible,
+                    RoutePresentation::Overlay { entries } => {
+                        entries
+                            .iter()
+                            .rev()
+                            .find_map(|entry| entry.barrier.as_ref())?
+                            .dismissible
+                    }
+                    _ => return None,
+                };
+                Some((navigator, dismissible))
+            });
+        let Some((navigator, true)) = nearest else {
+            return false;
+        };
+        matches!(
+            navigator.maybe_pop(),
+            PopResult::Popped(_) | PopResult::HandledLocally | PopResult::Blocked
         )
     }
 
