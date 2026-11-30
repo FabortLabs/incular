@@ -240,13 +240,14 @@ struct DynamicChildResult<K> {
 }
 
 /// Where one reconciled dynamic child came from: a reused old element
-/// (and whether it changed position) or a fresh mount. Measurement
-/// adoption and the scroll-anchor gate consume this; callers without
+/// (and whether it changed position) or a fresh mount replacing a slot
+/// versus entering the cache. Measurement adoption and the scroll-anchor
+/// gate consume this; callers without
 /// anchor math ignore it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ChildProvenance {
     Reused { moved: bool },
-    Fresh,
+    Fresh { replaces_slot: bool },
 }
 
 impl WidgetTree {
@@ -2060,7 +2061,11 @@ impl WidgetTree {
                         crate::scrolling::adopt_reconciled_measurement(delegate, scoped, size);
                     }
                 }
-                ChildProvenance::Fresh => {
+                ChildProvenance::Fresh { replaces_slot } => {
+                    // A different child at the same generated slot cannot
+                    // preserve the old visual anchor. This is a structural
+                    // edit, unlike extending a stable cache window.
+                    mapping_changed |= replaces_slot;
                     crate::scrolling::invalidate_transferred_measurement(delegate, scoped);
                 }
             }
@@ -2272,9 +2277,8 @@ impl WidgetTree {
             // which must be unconsumed since sibling keys are unique.
             // The filter enforces one-element-once structurally,
             // falling through instead of aliasing.
-            let (child, origin) = if let Some(candidate) = existing
-                .get(&key)
-                .copied()
+            let old_at_key = existing.get(&key).copied();
+            let (child, origin) = if let Some(candidate) = old_at_key
                 .filter(|candidate| !retained.contains(candidate))
                 .filter(|candidate| self.compatible(*candidate, &widget))
             {
@@ -2317,7 +2321,7 @@ impl WidgetTree {
                 if account_items {
                     self.diagnostics.items_mounted += 1;
                 }
-                (child, ChildProvenance::Fresh)
+                (child, ChildProvenance::Fresh { replaces_slot: old_at_key.is_some() })
             };
             retained.insert(child);
             next_keys.push(key);

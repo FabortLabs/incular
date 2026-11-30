@@ -1200,19 +1200,14 @@ fn transfer_unequal_rebuild_holds_anchor() {
             assert!(kids.contains(id), "seeded={seeded}: no element lost");
         }
         let window = window_keys(&tree, &kids, &keys);
-        // Total composition (hand-derived best-available accounting):
-        // materialized rows contribute adopted/measured truth, rows
-        // never visited contribute honest estimates — seeded exactness
-        // where the variant carries explicit knowledge (48.0 lazy
-        // fallback elsewhere) — plus retained truth in slots whose
-        // rows left the window (same content, informative, harmless).
-        // Bare here: truth rows 0..=10 (550) + retained row-11 truth
-        // (74) + 28 fallbacks (1344) = 1968, max 1868.
+        // Flutter estimates the unseen tail from the active sample:
+        // rows 0..=10 total 550px, so 40 × (550 / 11) − 100 = 1900.
+        // The Incular indexed extent builder supplies exact sizes instead.
         if seeded {
             assert_eq!(max, 4220.);
         } else {
             assert_eq!(window, (0..11).collect::<Vec<_>>());
-            assert_eq!(max, 1868.);
+            assert_eq!(max, 1900.);
         }
         for key in [4u64, 5, 6] {
             assert!(
@@ -1291,12 +1286,10 @@ fn transfer_insertion_before_viewport_keeps_pixels() {
         if seeded {
             assert_eq!(max, 4270.);
         } else {
-            // The reused old row 10 also established its 70px measurement
-            // before leaving the cache: 50 + sum(30..=70 step 4) + 29*48.
-            assert_eq!(
-                max,
-                50. + base_heights(11).iter().sum::<f32>() + 29. * 48. - 100.
-            );
+            // Eleven active rows (new 50px plus old rows 0 through 9)
+            // measure 530px. Flutter extrapolates that sample to 41 rows.
+            let sampled_max = (41. * 530. / 11. - 100.) as f32;
+            assert!((max - sampled_max).abs() < 0.001);
         }
     }
 }
@@ -1362,12 +1355,8 @@ fn transfer_removal_before_viewport_keeps_pixels() {
         if seeded {
             assert_eq!(max, 4190.);
         } else {
-            // Surviving measurements belong to old rows 1..=11, including
-            // the row reconciled before the final cache window narrowed.
-            assert_eq!(
-                max,
-                base_heights(12)[1..].iter().sum::<f32>() + 28. * 48. - 100.
-            );
+            // The 10 surviving sampled rows measure 520px.
+            assert_eq!(max, 39. * (520. / 10.) - 100.);
         }
     }
 }
@@ -1430,7 +1419,7 @@ fn transfer_distant_reorder_keeps_pixels() {
             // Same multiset in new positions: adopted truth rows
             // 0..=10 sums identically (550), plus retained row-11
             // truth (74, same content) with 28 fallbacks (1344).
-            assert_eq!(max, 1868.);
+            assert_eq!(max, 1900.);
         }
     }
 }
@@ -1487,41 +1476,20 @@ fn transfer_replacement_content_revalidates_coherently() {
             !dump.contains("label=Some(\"row5\")"),
             "seeded={seeded}: stale labels gone"
         );
-        if seeded {
-            // Forty uniform 44px rows: total 1760, max 1660. Offset
-            // holds (exact seeds, nothing to refine); rows at 44px
-            // pitch paint at -18, 26, 70.
-            assert_eq!(offset, 150.);
-            assert_eq!(max, 1660.);
-            assert_eq!(
-                paint,
-                vec![
-                    Offset::new(0., -18.),
-                    Offset::new(0., 26.),
-                    Offset::new(0., 70.)
-                ]
-            );
-        } else {
-            // Bare replacement: no row identity survives, so the
-            // transferred guesses are demoted and the first sight
-            // refines like fresh estimates — the anchor holds the
-            // newly measured content stable instead of jumping.
-            // Estimates place row 3 at 144; truth is 132; the -12
-            // correction lands at 138 with rows at 44px pitch. Twelve
-            // rows materialize (12×44 measured) with 28 fallbacks:
-            // total 1872, max 1772 — honest estimates, no stale rows.
-            assert_eq!(offset, 138.);
-            assert_eq!(kids.len(), 12);
-            assert_eq!(max, 1772.);
-            assert_eq!(
-                paint,
-                vec![
-                    Offset::new(0., -6.),
-                    Offset::new(0., 38.),
-                    Offset::new(0., 82.)
-                ]
-            );
-        }
+        // The new 44px rows replace every identity. Flutter keeps the
+        // literal position, rather than anchoring to a provisional slot.
+        // Its measured cache sample and the exact indexed totals agree.
+        assert_eq!(offset, 150.);
+        assert_eq!(kids.len(), 12);
+        assert_eq!(max, 1660.);
+        assert_eq!(
+            paint,
+            vec![
+                Offset::new(0., -18.),
+                Offset::new(0., 26.),
+                Offset::new(0., 70.)
+            ]
+        );
     }
 }
 
@@ -1637,7 +1605,10 @@ fn offscreen_transfers_are_provisional_until_materialized_or_seeded() {
         controller.jump_to(0.);
         tree.layout(constraints).unwrap();
         assert_eq!(prefix_builds.get(), 10);
-        assert_eq!(controller.max_offset(), 10. * 20. + 90. * 48. - 100.);
+        // At zero Flutter's sample has 10 × 20 and 4 × 48 = 392px over
+        // 14 rows. Explicit indexed extents remain authoritative.
+        let expected = if seeded { 4420. } else { 2700. };
+        assert_eq!(controller.max_offset(), expected);
         let (_, _, paint, _, dump) = snapshot(&mut tree, &controller, root);
         assert!(paint.contains(&Offset::new(0., 20.)));
         assert!(dump.contains("row1000"));

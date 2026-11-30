@@ -422,9 +422,9 @@ impl WidgetTree {
                             perform_layout(offset_after_extent, viewport_extent)?,
                         );
                     }
-                    // A structural layout keeps pixels: moved index names
-                    // address different rows now, so comparing them would
-                    // correct for the edit itself, not a refinement. The
+                    // A structural layout keeps pixels: moved or replaced
+                    // slots address different rows now, so comparing them
+                    // would correct for the edit itself, not a refinement. The
                     // flag is sticky because later passes see a stable
                     // mapping; genuine refinements then correct as before.
                     if !structural

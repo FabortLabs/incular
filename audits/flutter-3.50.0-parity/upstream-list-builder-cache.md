@@ -150,3 +150,29 @@ Rust's public unsigned counts reject those arguments at compile time,
 verified by two compile-fail doctests, rather than by Flutter's runtime
 assertions. All 38 narrow tests passed; the wider list target retained
 the same 31 older failures.
+
+## Exact scroll limits after keyed rebuilds
+
+The focused transfer suite had six open failures. A pinned, mounted
+reference compares real scroll position, visible origins, and lazily
+materialized keys after no-op, insertion, removal, reorder, total
+replacement, and an offscreen prefix change. The older native assertions
+used a constant unknown-row size. Flutter actually extrapolates from the
+current laid-out sample: at 150px the 40-row control estimates a 1,900px
+maximum; a 50px inserted row produces 1,875.454545px; deleting the first
+row produces 1,928px. After revealing a changed prefix with 14 measured
+rows, the correct (still provisional) maximum is 2,700px. Explicit
+Incular index extents remain authoritative, not silently replaced with
+the sampled estimate.
+
+The probe also exposed a real divergence: fully replacing the row
+identities moved the native position from 150px to 138px to preserve an
+estimated slot. Flutter keeps 150px, with the new rows at y = -18, 26,
+and 70. The viewport now distinguishes a replacement at an existing
+generated slot from a genuinely new cache entry, so no correction
+anchors to an identity that was replaced. Keyed transfer, paint, hit,
+semantics, laziness, and explicit-count checks remain in the native tests.
+
+All 12 reference checks and 172 focused native tests passed, including
+all 39 tests in the prior failing sliver transfer suite and all 100
+viewport list tests. No original registration was added to the ledger.
