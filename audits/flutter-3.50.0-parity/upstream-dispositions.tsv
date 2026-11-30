@@ -6845,3 +6845,5 @@ packages/flutter/test/rendering/painting_mocks_test.dart	20	createSceneBuilder e
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	81	will return null from build for exceeding maxXIndex and maxYIndex	paired-match	upstream-two-dimensional-delegate-bounds.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	112	maxXIndex and maxYIndex assertions	paired-match	upstream-two-dimensional-delegate-bounds.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	536	will return null for a ChildVicinity outside of list bounds	paired-match	upstream-two-dimensional-delegate-bounds.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	16	repaintBoundaries	paired-match	upstream-two-dimensional-repaint-boundaries.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	467	repaintBoundaries	paired-match	upstream-two-dimensional-repaint-boundaries.md

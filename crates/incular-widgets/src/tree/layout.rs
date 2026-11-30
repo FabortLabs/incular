@@ -1183,6 +1183,22 @@ impl WidgetTree {
                 viewport_size,
                 |_, child_constraints| child_constraints.biggest(),
                 (first, second),
+                |child, add_boundary| {
+                    if !add_boundary {
+                        return child;
+                    }
+                    // Retain Incular's keyed cell moves at the viewport
+                    // level. A GlobalKey must remain on the child alone.
+                    let local_key = child
+                        .key()
+                        .filter(|key| !matches!(key, Key::Global(_)))
+                        .cloned();
+                    let boundary = Widget::from(crate::RepaintBoundary::new(child));
+                    match local_key {
+                        Some(key) => boundary.with_key(key),
+                        None => boundary,
+                    }
+                },
             )
             .expect("lent axis pair stays live for the call");
         let desired = layout
