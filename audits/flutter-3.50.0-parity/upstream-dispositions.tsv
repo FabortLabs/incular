@@ -6910,3 +6910,8 @@ packages/flutter/test/widgets/image_test.dart	760	Image.memory control test	pair
 packages/flutter/test/widgets/image_test.dart	766	Image color and colorBlend parameters	paired-match	upstream-provider-image-paint-options.md
 packages/flutter/test/widgets/image_test.dart	780	Image opacity parameter	paired-match	upstream-provider-image-paint-options.md
 packages/flutter/test/widgets/image_test.dart	2965	Animated GIFs do not require layout for subsequent frames	paired-match	upstream-animated-gif-layout.md
+packages/flutter/test/widgets/image_test.dart	2893	Image.file throws a non-implemented error on web	partial-match	upstream-image-constructor-cache-size.md#native-and-web-file-availability
+packages/flutter/test/widgets/image_test.dart	2909	Image.network forwards useLogicalCacheSize to ResizeImage	paired-match	upstream-image-constructor-cache-size.md
+packages/flutter/test/widgets/image_test.dart	2925	Image.asset forwards useLogicalCacheSize to ResizeImage	paired-match	upstream-image-constructor-cache-size.md
+packages/flutter/test/widgets/image_test.dart	2941	Image.memory forwards useLogicalCacheSize to ResizeImage	paired-match	upstream-image-constructor-cache-size.md
+packages/flutter/test/widgets/image_test.dart	2953	Image.file forwards useLogicalCacheSize to ResizeImage	paired-match	upstream-image-constructor-cache-size.md
