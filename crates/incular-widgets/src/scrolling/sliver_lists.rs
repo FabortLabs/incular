@@ -5,7 +5,7 @@ use super::{
 };
 use crate::advanced_slivers::{AnimatedItem, AnimatedItemBuilder, AnimatedItemPhase, AnimatedRemovedItemBuilder};
 use incular_config::TextDirection;
-use incular_scroll::FixedExtentSliverMetrics;
+use incular_scroll::{ActivityOrigin, FixedExtentSliverMetrics, OwnedActivity};
 use incular_semantics::CustomSemanticsAction;
 
 /// Retained state for a reorderable sliver. The order stores logical item
@@ -26,6 +26,15 @@ struct SliverReorderState {
 /// lift and drop (`_DragInfo.startDrag`) and each item's gap move
 /// (`_ReorderableItemState.updateForGap`) run 250 ms.
 const REORDER_ANIMATION: Duration = Duration::from_millis(250);
+pub(super) const DEFAULT_REORDER_AUTO_SCROLL_VELOCITY: f32 = 50.;
+const MAX_REORDER_OVERDRAG: f32 = 20.;
+
+struct ReorderAutoScroll {
+    activity: OwnedActivity,
+    from: f32,
+    to: f32,
+    started: Instant,
+}
 
 /// The callbacks a drag start and release report.
 #[derive(Clone, Default)]
@@ -490,6 +499,8 @@ pub(super) struct ReorderableRenderSliver {
     index: ReorderExtentIndex,
     builder: Rc<dyn Fn(usize) -> Widget>,
     controller: SliverReorderController,
+    scroll: ScrollController,
+    auto_scroll_velocity: f32,
     drag_context: DragDropContext<usize>,
     on_reorder: Option<Rc<dyn Fn(usize, usize)>>,
     on_reorder_item: Option<Rc<dyn Fn(usize, usize)>>,
@@ -501,6 +512,8 @@ pub(super) struct ReorderableRenderSliver {
     widgets: HashMap<usize, Widget>,
     row_identities: HashMap<usize, ReorderRowIdentity>,
     materialized: std::ops::Range<usize>,
+    viewport_content_origin: f32,
+    auto_scroll: Option<ReorderAutoScroll>,
     order: Vec<usize>,
     item_positions: HashMap<usize, usize>,
     controller_revision: u64,
@@ -512,6 +525,8 @@ pub(super) struct ReorderableRenderSliver {
 
 struct ReorderableRenderSliverParams {
     controller: SliverReorderController,
+    scroll: ScrollController,
+    auto_scroll_velocity: f32,
     builder: Rc<dyn Fn(usize) -> Widget>,
     drag_context: DragDropContext<usize>,
     on_reorder: Option<Rc<dyn Fn(usize, usize)>>,
@@ -540,6 +555,8 @@ impl ReorderableRenderSliver {
     fn new(params: ReorderableRenderSliverParams) -> Self {
         let ReorderableRenderSliverParams {
             controller,
+            scroll,
+            auto_scroll_velocity,
             builder,
             drag_context,
             on_reorder,
@@ -585,6 +602,8 @@ impl ReorderableRenderSliver {
             builder,
             controller_revision: controller.revision(),
             controller,
+            scroll,
+            auto_scroll_velocity,
             drag_context,
             on_reorder,
             on_reorder_item,
@@ -596,6 +615,8 @@ impl ReorderableRenderSliver {
             widgets: HashMap::new(),
             row_identities: HashMap::new(),
             materialized: 0..0,
+            viewport_content_origin: 0.,
+            auto_scroll: None,
             item_positions: item_position_map(&order),
             order,
             axis,
@@ -696,6 +717,105 @@ impl ReorderableRenderSliver {
             };
         }
         Some(row.wrapper_key)
+    }
+
+    fn auto_scroll_duration(&self) -> Option<Duration> {
+        let velocity = f64::from(self.auto_scroll_velocity);
+        if !velocity.is_finite() || velocity <= 0. {
+            return None;
+        }
+        let millis = (1000. / velocity).round().max(1.);
+        Duration::try_from_secs_f64(millis / 1000.).ok()
+    }
+
+    fn auto_scroll_target(&self) -> Option<f32> {
+        let drag = self.drag.borrow();
+        let active = drag
+            .active
+            .as_ref()
+            .filter(|active| active.drop.is_none())?;
+        let pixel = self.scroll.offset();
+        let min = self.scroll.min_offset();
+        let max = self.scroll.max_offset();
+        let viewport = self.scroll.viewport_extent();
+        if !self.scroll.has_clients()
+            || viewport <= 0.
+            || active.extent > viewport
+            || !self
+                .scroll
+                .attached_physics()
+                .should_accept_user_offset(pixel, min, max)
+        {
+            return None;
+        }
+        // Offsets are measured from the content's leading edge, even in a
+        // physically reversed viewport. A positive edge spill always means
+        // increasing the logical scroll position.
+        let start = self.viewport_content_origin + active.origin + drag.travel - pixel;
+        let end = start + active.extent;
+        let target = if start < 0. && pixel > min {
+            (pixel - (-start).min(MAX_REORDER_OVERDRAG)).max(min)
+        } else if end > viewport && pixel < max {
+            (pixel + (end - viewport).min(MAX_REORDER_OVERDRAG)).min(max)
+        } else {
+            return None;
+        };
+        ((target - pixel).abs() >= 1.).then_some(target)
+    }
+
+    fn tick_auto_scroll(&mut self, now: Instant) -> bool {
+        let duration = self.auto_scroll_duration();
+        let target = duration.and_then(|_| self.auto_scroll_target());
+        let (Some(duration), Some(target)) = (duration, target) else {
+            if let Some(segment) = self.auto_scroll.take() {
+                segment.activity.finish();
+            }
+            return false;
+        };
+        let offset = self.scroll.offset();
+        let Some(segment) = &mut self.auto_scroll else {
+            let activity = self.scroll.start_owned_activity(ActivityOrigin::Animation);
+            if activity.is_current() {
+                self.auto_scroll = Some(ReorderAutoScroll {
+                    activity,
+                    from: offset,
+                    to: target,
+                    started: now,
+                });
+            }
+            return false;
+        };
+        let elapsed = now.saturating_duration_since(segment.started);
+        let fraction = (elapsed.as_secs_f32() / duration.as_secs_f32()).min(1.);
+        let sample = if fraction == 1. {
+            segment.to
+        } else {
+            segment.from + (segment.to - segment.from) * fraction
+        };
+        let velocity = (segment.to - segment.from) / duration.as_secs_f32();
+        let _ = segment.activity.set_velocity(velocity);
+        let Some(moved) = segment.activity.drive(sample - offset) else {
+            // A programmatic jump or a different driver has taken over.
+            self.auto_scroll = None;
+            return false;
+        };
+        let delta = moved.offset - offset;
+        if delta != 0. {
+            // Keep the floating proxy at the same screen position while the
+            // list moves underneath it. The drop target follows the scroll.
+            self.drag.borrow_mut().update(delta);
+        }
+        if fraction == 1. {
+            if let Some(target) = self.auto_scroll_target() {
+                let segment = self.auto_scroll.as_mut().expect("active scroll segment");
+                segment.started = now;
+                segment.from = moved.offset;
+                segment.to = target;
+            } else if let Some(segment) = self.auto_scroll.take() {
+                segment.activity.finish();
+            }
+        }
+        delta != 0.
     }
 
     fn semantics_for_item(
@@ -916,6 +1036,7 @@ fn dispatch_reorder(
 impl RenderSliver for ReorderableRenderSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         self.sync_controller();
+        self.viewport_content_origin = constraints.preceding_scroll_extent;
         let direction = constraints.text_direction.unwrap_or(TextDirection::Ltr);
         if self.axis == Axis::Horizontal && self.semantic_direction != direction {
             self.semantic_direction = direction;
@@ -972,13 +1093,13 @@ impl RenderSliver for ReorderableRenderSliver {
         // drag (then its drop) and paints above the others, which move aside
         // by their gap translations (Flutter `_DragItemProxy` and
         // `_ReorderableItemState.offset`).
-        let (proxy, gaps): (Option<(usize, f32)>, Vec<f32>) = {
+        let (proxy, gaps): (Option<(usize, usize, f32, f32)>, Vec<f32>) = {
             let drag = self.drag.borrow();
             (
                 drag.active
                     .as_ref()
                     .zip(drag.proxy_offset())
-                    .map(|(active, offset)| (active.index, offset)),
+                    .map(|(active, offset)| (active.item, active.index, offset, active.extent)),
                 range
                     .clone()
                     .map(|position| drag.gap_offset(position))
@@ -987,6 +1108,7 @@ impl RenderSliver for ReorderableRenderSliver {
         };
         let first = range.start;
         self.materialized = range.clone();
+        let uncached_proxy = proxy.filter(|&(_, position, _, _)| !range.contains(&position));
         let mut children: Vec<SliverChildLayout> = range
             .zip(gaps)
             .zip(offsets.windows(2))
@@ -995,7 +1117,7 @@ impl RenderSliver for ReorderableRenderSliver {
                 let slot = edges[0];
                 let extent = edges[1] - slot;
                 let (offset, placement) = match proxy {
-                    Some((index, offset)) if index == position => {
+                    Some((_, index, offset, _)) if index == position => {
                         (offset, crate::scrolling::SliverChildPlacement::Floating)
                     }
                     _ => (slot + gap, crate::scrolling::SliverChildPlacement::Flow),
@@ -1016,6 +1138,24 @@ impl RenderSliver for ReorderableRenderSliver {
                 }
             })
             .collect();
+        if let Some((item, position, offset, extent)) = uncached_proxy {
+            if self.item_positions.contains_key(&item) {
+                children.push(SliverChildLayout {
+                    id: SliverChildId::list_item(item),
+                    widget: self.child_widget(position, item, count),
+                    semantic_index: Some(position),
+                    offset,
+                    cross_offset: 0.,
+                    constraints: sliver_child_constraints(
+                        constraints.axis,
+                        constraints.cross_axis_extent,
+                        tight.then_some(extent),
+                    ),
+                    extent,
+                    placement: crate::scrolling::SliverChildPlacement::Floating,
+                });
+            }
+        }
         // The built items' geometry also drives pointer-to-drop-slot mapping.
         {
             let mut drag = self.drag.borrow_mut();
@@ -1082,11 +1222,12 @@ impl RenderSliver for ReorderableRenderSliver {
     /// Advances the reorder proxy and gap animations before layout, and
     /// reports a landed drop (`_dropCompleted`).
     fn tick(&mut self, now: Instant) -> bool {
+        let scrolled = self.tick_auto_scroll(now);
         let (changed, completed) = self.drag.borrow_mut().tick(now);
         if let Some((from, to)) = completed {
             self.complete_reorder(from, to);
         }
-        changed
+        changed || scrolled
     }
 
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
@@ -1094,7 +1235,7 @@ impl RenderSliver for ReorderableRenderSliver {
     }
 
     fn is_animating(&self) -> bool {
-        self.drag.borrow().is_animating()
+        self.auto_scroll.is_some() || self.drag.borrow().is_animating()
     }
 }
 
@@ -1113,6 +1254,7 @@ pub struct SliverReorderableList {
     item_extent_builder: Option<ListItemExtentBuilder>,
     prototype_item: Option<Widget>,
     require_drag_listener: bool,
+    auto_scroll_velocity: f32,
     find_child_index: Option<FindChildIndex>,
 }
 
@@ -1134,6 +1276,7 @@ impl SliverReorderableList {
             item_extent_builder: None,
             prototype_item: None,
             require_drag_listener: false,
+            auto_scroll_velocity: DEFAULT_REORDER_AUTO_SCROLL_VELOCITY,
             find_child_index: None,
         }
     }
@@ -1148,6 +1291,14 @@ impl SliverReorderableList {
     #[must_use]
     pub fn reorder_controller(&self) -> SliverReorderController {
         self.controller.clone()
+    }
+
+    /// Sets scroll speed while a drag proxy extends beyond the viewport.
+    /// The Flutter default is 50; zero disables edge scrolling.
+    #[must_use]
+    pub fn auto_scroller_velocity_scalar(mut self, velocity: f32) -> Self {
+        self.auto_scroll_velocity = incular_core::finite_non_negative(velocity);
+        self
     }
 
     /// Finds the new builder index of a retained keyed row when the list is
@@ -1252,13 +1403,15 @@ impl Sliver for SliverReorderableList {
 
     fn create_render_sliver(
         &self,
-        _controller: &ScrollController,
+        scroll: &ScrollController,
         _axis: Axis,
         _reverse: bool,
     ) -> Box<dyn RenderSliver> {
         Box::new(ReorderableRenderSliver::new(
             ReorderableRenderSliverParams {
                 controller: self.controller.clone(),
+                scroll: scroll.clone(),
+                auto_scroll_velocity: self.auto_scroll_velocity,
                 builder: self.builder.clone(),
                 drag_context: self.drag_context.clone(),
                 on_reorder: self.on_reorder.clone(),

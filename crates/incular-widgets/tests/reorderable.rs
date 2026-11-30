@@ -1772,6 +1772,105 @@ fn horizontal_reorder_does_not_expose_an_offscreen_fourth_row_when_a_gap_opens()
     settle(&mut tree, released, size);
 }
 
+#[test]
+fn reorder_edge_autoscroll_uses_velocity_and_keeps_proxy_at_the_pointer() {
+    use incular_scroll::ScrollPhysics;
+    use incular_widgets::internal::Key;
+    use incular_widgets::{
+        CustomScrollView, Directionality, Sliver, SliverReorderableList, TextDirection,
+    };
+
+    let run = |velocity: f32, never_scrollable, reverse, cache_extent: f32| {
+        let size = Size::new(800., 600.);
+        let controller = ScrollController::new();
+        let list =
+            SliverReorderableList::new(10, callback_row).auto_scroller_velocity_scalar(velocity);
+        let slivers: Vec<Box<dyn Sliver>> = vec![Box::new(list)];
+        let mut view = CustomScrollView::new(slivers)
+            .controller(controller.clone())
+            .reverse(reverse)
+            .cache_extent(cache_extent);
+        if never_scrollable {
+            view = view.physics(ScrollPhysics::NEVER_SCROLLABLE);
+        }
+        let mut tree = WidgetTree::new();
+        tree.mount(Directionality::new(TextDirection::Ltr, view).into())
+            .unwrap();
+        tree.layout(Constraints::tight(size)).unwrap();
+        assert_eq!(controller.offset(), 0.);
+
+        let key = Key::Value(0);
+        let row = tree.element_with_key(&key).unwrap();
+        let start = row_center(&tree, &key);
+        let sign = if reverse { -1. } else { 1. };
+        let edge = start + Offset::new(0., sign * 500.);
+        let past_edge = edge + Offset::new(0., sign * 50.);
+        let t0 = std::time::Instant::now();
+        dispatch(&mut tree, 1, t0, PointerPhase::Down, start);
+        dispatch(
+            &mut tree,
+            1,
+            t0 + Duration::from_millis(1),
+            PointerPhase::Move,
+            edge,
+        );
+        let frame = |tree: &mut WidgetTree, elapsed| {
+            let _ = tree.tick_animations(t0 + Duration::from_millis(elapsed));
+            tree.layout(Constraints::tight(size)).unwrap();
+        };
+        for t in [1, 52, 103, 154, 205] {
+            frame(&mut tree, t);
+        }
+        assert_eq!(controller.offset(), 0., "touching the edge is not enough");
+
+        dispatch(
+            &mut tree,
+            1,
+            t0 + Duration::from_millis(206),
+            PointerPhase::Move,
+            past_edge,
+        );
+        frame(&mut tree, 206);
+        let cadence = if velocity > 0. {
+            (1000. / velocity).round() as u64
+        } else {
+            50
+        };
+        let steps = 600_u64.div_ceil(cadence);
+        for step in 1..=steps {
+            frame(&mut tree, 206 + step * (cadence + 1));
+        }
+        let offset = controller.offset();
+        assert_eq!(
+            tree.element_with_key(&key),
+            Some(row),
+            "the proxy remains mounted even outside the cache"
+        );
+        assert_eq!(row_center(&tree, &key), past_edge);
+        let up = 207 + steps * (cadence + 1);
+        dispatch(
+            &mut tree,
+            1,
+            t0 + Duration::from_millis(up),
+            PointerPhase::Up,
+            past_edge,
+        );
+        for t in [up, up + 50, up + 100, up + 300] {
+            frame(&mut tree, t);
+        }
+        assert_eq!(controller.offset(), offset, "release stops auto-scroll");
+        assert!(!controller.is_scrolling());
+        offset
+    };
+
+    let fast = run(20., false, false, 250.);
+    let slow = run(5., false, false, 250.);
+    assert_eq!((fast, slow, fast / slow), (240., 60., 4.));
+    assert_eq!(run(20., false, true, 0.), fast);
+    assert_eq!(run(20., true, false, 250.), 0.);
+    assert_eq!(run(0., false, false, 250.), 0.);
+}
+
 fn callback_row(index: usize) -> Widget {
     Widget::from(incular_widgets::SizedBox::new().height(100.).child(
         ReorderableDragStartListener::new(index, Widget::box_(Size::new(120., 100.), Color::BLACK)),

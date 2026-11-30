@@ -315,6 +315,7 @@ pub struct ReorderableList {
     on_reorder_item: Option<Rc<dyn Fn(usize, usize)>>,
     on_reorder_start: Option<Rc<dyn Fn(usize)>>,
     on_reorder_end: Option<Rc<dyn Fn(usize)>>,
+    auto_scroll_velocity: f32,
     item_extent: Option<f32>,
     item_extent_builder: Option<ListItemExtentBuilder>,
     prototype_item: Option<Widget>,
@@ -343,6 +344,7 @@ impl ReorderableList {
             on_reorder_item: None,
             on_reorder_start: None,
             on_reorder_end: None,
+            auto_scroll_velocity: super::sliver_lists::DEFAULT_REORDER_AUTO_SCROLL_VELOCITY,
             item_extent: None,
             item_extent_builder: None,
             prototype_item: None,
@@ -412,6 +414,14 @@ impl ReorderableList {
     #[must_use]
     pub fn on_reorder_end(mut self, callback: impl Fn(usize) + 'static) -> Self {
         self.on_reorder_end = Some(Rc::new(callback));
+        self
+    }
+
+    /// Sets scroll speed while a drag proxy extends beyond the viewport.
+    /// The Flutter default is 50; zero disables edge scrolling.
+    #[must_use]
+    pub fn auto_scroller_velocity_scalar(mut self, velocity: f32) -> Self {
+        self.auto_scroll_velocity = finite_non_negative(velocity);
         self
     }
 
@@ -514,6 +524,7 @@ impl From<ReorderableList> for Widget {
             builder(index)
         })
         .controller(order_controller)
+        .auto_scroller_velocity_scalar(value.auto_scroll_velocity)
         .require_drag_listener(true);
         if let Some(item_extent) = value.item_extent {
             sliver = sliver.item_extent(item_extent);
