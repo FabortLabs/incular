@@ -6744,3 +6744,10 @@ packages/flutter/test/foundation/covariant_templates_test.dart	16	Assignment thr
 packages/flutter/test/foundation/stack_frame_test.dart	48	Live handling of Stack Overflows	reference-ran-incular-open	upstream-foundation-diagnostics.md#binding-typed-state-live-stack-overflow-and-devtools-discovery
 packages/flutter/test/foundation/service_extensions_test.dart	1436	Service extensions - activeDevToolsServerAddress	partial-match	upstream-foundation-diagnostics.md#binding-typed-state-live-stack-overflow-and-devtools-discovery
 packages/flutter/test/foundation/service_extensions_test.dart	1460	Service extensions - connectedVmServiceUri	reference-ran-incular-open	upstream-foundation-diagnostics.md#binding-typed-state-live-stack-overflow-and-devtools-discovery
+packages/flutter/test/rendering/object_test.dart	263	PaintingContext.pushClipRect reuses the layer	paired-match	upstream-render-object-layer-reuse.md
+packages/flutter/test/rendering/object_test.dart	280	PaintingContext.pushClipRRect reuses the layer	paired-match	upstream-render-object-layer-reuse.md
+packages/flutter/test/rendering/object_test.dart	298	PaintingContext.pushClipRSuperellipse reuses the layer	partial-match	upstream-render-object-layer-reuse.md
+packages/flutter/test/rendering/object_test.dart	316	PaintingContext.pushClipPath reuses the layer	paired-match	upstream-render-object-layer-reuse.md
+packages/flutter/test/rendering/object_test.dart	334	PaintingContext.pushColorFilter reuses the layer	paired-match	upstream-render-object-layer-reuse.md
+packages/flutter/test/rendering/object_test.dart	350	PaintingContext.pushTransform reuses the layer	paired-match	upstream-render-object-layer-reuse.md
+packages/flutter/test/rendering/object_test.dart	367	PaintingContext.pushOpacity reuses the layer	paired-match	upstream-render-object-layer-reuse.md
