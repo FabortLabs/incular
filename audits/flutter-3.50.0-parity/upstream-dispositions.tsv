@@ -6959,3 +6959,77 @@ packages/flutter/test/widgets/windowing_test.dart	2091	Can access WindowScope.ma
 packages/flutter/test/widgets/windowing_test.dart	2201	WindowScope.maybeIsDestroyedOf returns null without a WindowScope ancestor	paired-match	upstream-native-window-scope.md#confirmed-destruction-for-a-regular-window
 packages/flutter/test/widgets/windowing_test.dart	2220	Dependent rebuilds when the window is destroyed	paired-match	upstream-native-window-scope.md#confirmed-destruction-for-a-regular-window
 packages/flutter/test/widgets/windowing_test.dart	418	Window uses TestFlutterView metrics when rootView is resolved from WidgetsBinding.instance.platformDispatcher.view	paired-match	upstream-window-host-media-metrics.md
+packages/flutter/test/widgets/windowing_test.dart	341	createDefaultOwner returns a WindowingOwner	reference-ran-incular-open	upstream-auxiliary-window-controller-boundaries.md#disabled-windowing-and-missing-scope
+packages/flutter/test/widgets/windowing_test.dart	346	default WindowingOwner throws when accessing createWindowController	reference-ran-incular-open	upstream-auxiliary-window-controller-boundaries.md#disabled-windowing-and-missing-scope
+packages/flutter/test/widgets/windowing_test.dart	354	default WindowingOwner throws when accessing createDialogWindowController	reference-ran-incular-open	upstream-auxiliary-window-controller-boundaries.md#disabled-windowing-and-missing-scope
+packages/flutter/test/widgets/windowing_test.dart	365	DialogWindow throws UnsupportedError	partial-mismatch	upstream-auxiliary-window-controller-boundaries.md#disabled-windowing-and-missing-scope
+packages/flutter/test/widgets/windowing_test.dart	375	TooltipWindow throws UnsupportedError	partial-mismatch	upstream-auxiliary-window-controller-boundaries.md#disabled-windowing-and-missing-scope
+packages/flutter/test/widgets/windowing_test.dart	385	PopupWindow throws UnsupportedError	partial-mismatch	upstream-auxiliary-window-controller-boundaries.md#disabled-windowing-and-missing-scope
+packages/flutter/test/widgets/windowing_test.dart	395	SatelliteWindow throws UnsupportedError	partial-mismatch	upstream-auxiliary-window-controller-boundaries.md#disabled-windowing-and-missing-scope
+packages/flutter/test/widgets/windowing_test.dart	405	Accessing WindowScope.of throws UnsupportedError	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#disabled-windowing-and-missing-scope
+packages/flutter/test/widgets/windowing_test.dart	467	Dialog does not throw	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	496	Can access WindowScope.of for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	516	Can access WindowScope.of for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	536	Can access WindowScope.of for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	556	Can access WindowScope.of for satellite windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	576	Can access WindowScope.maybeOf for regular windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	598	Can access WindowScope.maybeOf for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	618	Can access WindowScope.maybeOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	640	Can access WindowScope.maybeOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	660	Can access WindowScope.maybeOf for satellite windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	704	Can access WindowScope.contentSizeOf for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	726	Can access WindowScope.contentSizeOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	748	Can access WindowScope.contentSizeOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	770	Can access WindowScope.contentSizeOf for satellite windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	814	Can access WindowScope.maybeContentSizeOf for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	836	Can access WindowScope.maybeContentSizeOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	858	Can access WindowScope.maybeContentSizeOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	880	Can access WindowScope.maybeContentSizeOf for satellite windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	924	Can access WindowScope.titleOf for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	944	Can access WindowScope.titleOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	966	Can access WindowScope.titleOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	986	Can access WindowScope.titleOf for satellite windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1030	Can access WindowScope.maybeTitleOf for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1052	Can access WindowScope.maybeTitleOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1074	Can access WindowScope.maybeTitleOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1096	Can access WindowScope.maybeTitleOf for satellite windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1140	Can access WindowScope.isActivatedOf for dialog windows	partial-mismatch	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1162	Can access WindowScope.isActivatedOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1184	Can access WindowScope.isActivatedOf for popup windows	partial-mismatch	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1206	Can access WindowScope.isActivatedOf for satellite windows	partial-mismatch	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1228	Can access WindowScope.maybeIsActivatedOf for regular windows	paired-mismatch	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1250	Can access WindowScope.maybeIsActivatedOf for dialog windows	partial-mismatch	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1272	Can access WindowScope.maybeIsActivatedOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1294	Can access WindowScope.maybeIsActivatedOf for popup windows	partial-mismatch	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1316	Can access WindowScope.maybeIsActivatedOf for satellite windows	partial-mismatch	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1360	Can access WindowScope.isMinimizedOf for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1382	Can access WindowScope.isMinimizedOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1404	Can access WindowScope.isMinimizedOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1448	Can access WindowScope.maybeIsMinimizedOf for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1470	Can access WindowScope.maybeIsMinimizedOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1492	Can access WindowScope.maybeIsMinimizedOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1536	Can access WindowScope.isMaximizedOf for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1558	Can access WindowScope.isMaximizedOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1580	Can access WindowScope.isMaximizedOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1602	Can access WindowScope.isMaximizedOf for satellite windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1646	Can access WindowScope.maybeIsMaximizedOf for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1668	Can access WindowScope.maybeIsMaximizedOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1690	Can access WindowScope.maybeIsMaximizedOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1712	Can access WindowScope.maybeIsMaximizedOf for satellite windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1756	Can access WindowScope.isFullscreenOf for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1778	Can access WindowScope.isFullscreenOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1800	Can access WindowScope.isFullscreenOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1822	Can access WindowScope.isFullscreenOf for satellite windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1866	Can access WindowScope.maybeIsFullscreenOf for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1888	Can access WindowScope.maybeIsFullscreenOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1910	Can access WindowScope.maybeIsFullscreenOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	1932	Can access WindowScope.maybeIsFullscreenOf for satellite windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	2003	Can access WindowScope.isDestroyedOf for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	2025	Can access WindowScope.isDestroyedOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	2047	Can access WindowScope.isDestroyedOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	2069	Can access WindowScope.isDestroyedOf for satellite windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	2113	Can access WindowScope.maybeIsDestroyedOf for dialog windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	2135	Can access WindowScope.maybeIsDestroyedOf for tooltip windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	2157	Can access WindowScope.maybeIsDestroyedOf for popup windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	2179	Can access WindowScope.maybeIsDestroyedOf for satellite windows	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
+packages/flutter/test/widgets/windowing_test.dart	2248	SatelliteWindow does not throw	partial-match	upstream-auxiliary-window-controller-boundaries.md#common-window-state
