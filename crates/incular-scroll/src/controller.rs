@@ -959,8 +959,11 @@ impl ScrollController {
                 state.implied_velocity,
             )
         };
-        physics
-            .recommend_deferred_loading(self.activity_velocity() + implied, physical_longest_side)
+        physics.recommend_deferred_loading_at(
+            self.activity_velocity() + implied,
+            physical_longest_side,
+            || self.metrics(),
+        )
     }
 
     /// Flutter `ScrollPosition.correctPixels`: a layout-time correction of the

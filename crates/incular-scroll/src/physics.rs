@@ -212,6 +212,20 @@ pub type ScrollBallisticFactory = fn(crate::ScrollMetrics, f32) -> Option<FlingS
 #[derive(Clone, Copy, Debug)]
 struct BallisticFactory(ScrollBallisticFactory);
 
+/// Decides when a scrolling position should defer expensive content work.
+/// Receives logical velocity, the current position, and the longest
+/// physical side of the view.
+pub type ScrollDeferredLoadingHeuristic = fn(f32, crate::ScrollMetrics, f32) -> bool;
+
+#[derive(Clone, Copy, Debug)]
+struct DeferredLoadingHeuristic(ScrollDeferredLoadingHeuristic);
+
+impl PartialEq for DeferredLoadingHeuristic {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.0, other.0)
+    }
+}
+
 impl PartialEq for BallisticFactory {
     fn eq(&self, other: &Self) -> bool {
         std::ptr::fn_addr_eq(self.0, other.0)
@@ -234,6 +248,7 @@ pub struct ScrollPhysics {
     page_geometry_fraction: Option<f32>,
     implicit_scrolling: Option<bool>,
     ballistic_factory: Option<BallisticFactory>,
+    deferred_loading_heuristic: Option<DeferredLoadingHeuristic>,
 }
 
 impl Default for ScrollPhysics {
@@ -271,6 +286,7 @@ impl ScrollPhysics {
             page_geometry_fraction: None,
             implicit_scrolling: None,
             ballistic_factory: None,
+            deferred_loading_heuristic: None,
         }
     }
 
@@ -318,6 +334,9 @@ impl ScrollPhysics {
                 self.boundary = ambient.boundary;
             }
             self.maintain_range |= ambient.maintain_range;
+            self.deferred_loading_heuristic = self
+                .deferred_loading_heuristic
+                .or(ambient.deferred_loading_heuristic);
             self.inherit_boundary = false;
         }
         self
@@ -814,11 +833,34 @@ impl ScrollPhysics {
     /// moving at `velocity` (logical pixels per second) is fast enough that
     /// expensive work, such as resolving images, should wait. Flutter's root
     /// physics compare the speed with the longest side of the view in
-    /// physical pixels, `physical_longest_side`; no built-in physics
-    /// override it, so every Incular physics value uses that rule.
+    /// physical pixels, `physical_longest_side`. This scalar method is
+    /// the default rule; the controller also honors custom heuristics
+    /// that inspect its position metrics.
     #[must_use]
     pub fn recommend_deferred_loading(&self, velocity: f32, physical_longest_side: f32) -> bool {
         velocity.abs() > physical_longest_side
+    }
+
+    /// Overrides the recommendation used by builders inside this viewport.
+    #[must_use]
+    pub const fn with_deferred_loading_heuristic(
+        mut self,
+        heuristic: ScrollDeferredLoadingHeuristic,
+    ) -> Self {
+        self.deferred_loading_heuristic = Some(DeferredLoadingHeuristic(heuristic));
+        self
+    }
+
+    pub(crate) fn recommend_deferred_loading_at(
+        &self,
+        velocity: f32,
+        physical_longest_side: f32,
+        metrics: impl FnOnce() -> crate::ScrollMetrics,
+    ) -> bool {
+        match self.deferred_loading_heuristic {
+            Some(heuristic) => (heuristic.0)(velocity, metrics(), physical_longest_side),
+            None => self.recommend_deferred_loading(velocity, physical_longest_side),
+        }
     }
 
     /// Flutter `ScrollPhysics.minFlingDistance`: `kTouchSlop`.

@@ -276,6 +276,10 @@ impl WidgetTree {
                 // viewport's lease, including the bounded-fallback
                 // republish, which restates identical values.
                 let viewport_element = self.element_for_render(id);
+                let externally_scrolled = viewport_element
+                    .and_then(|element| self.elements.get(element.0)?.scrolling_state.as_ref())
+                    .and_then(|state| state.sliver_layout_offset)
+                    .is_some_and(|previous| previous != config.controller.offset());
                 // Flutter retains the PagePosition on controller replacement
                 // and reapplies the new controller's fraction to that page.
                 // Read the old lease before claiming; a failed claim must not
@@ -484,7 +488,11 @@ impl WidgetTree {
                     // would correct for the edit itself, not a refinement. The
                     // flag is sticky because later passes see a stable
                     // mapping; genuine refinements then correct as before.
+                    // Anchor at rest only. Measurements reached while moving
+                    // must not feed back into the caller's requested pixels,
+                    // including the exact final position of a driven scroll.
                     if !structural
+                        && !externally_scrolled
                         && corrections_before == explicit_corrections.get()
                         && let Some((anchor_id, anchor_offset)) = anchor_before
                         && let Some(updated) = next_layout
@@ -593,6 +601,11 @@ impl WidgetTree {
                     && self.sliver_layer_scopes_present(owner)
                 {
                     self.sync_render_children(owner);
+                }
+                if let Some(state) = viewport_element
+                    .and_then(|element| self.elements.get_mut(element.0)?.scrolling_state.as_mut())
+                {
+                    state.sliver_layout_offset = Some(config.controller.offset());
                 }
                 self.diagnostics.lazy_layouts += 1;
                 (size, ChildOffsets::default())

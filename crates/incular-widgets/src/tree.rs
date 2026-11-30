@@ -466,6 +466,8 @@ struct ElementScrollingState {
     advanced_child_keys: Vec<AdvancedChildKey>,
     sliver_delegate_revision: u64,
     sliver_scroll_revision: u64,
+    /// Offset used by the last completed sliver layout.
+    sliver_layout_offset: Option<f32>,
     /// Last consumed wheel-controller revision, mirroring
     /// `sliver_scroll_revision`.
     wheel_scroll_revision: u64,
