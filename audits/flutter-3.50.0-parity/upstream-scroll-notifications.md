@@ -140,3 +140,17 @@ direction-listener jump also no longer applies a stale drag sample.
 The original Flutter case, 88 adjacent widget checks, and 32 scroll
 core checks passed. The wider list suite retained the same 31 older
 failures and added none.
+
+### Older viewport test expectations
+
+The pinned direction and ballistic detail probes were rerun. A drag
+publishes its first user direction before the first update or outward
+overscroll; velocity does not create a fresh direction event; the final
+End precedes the idle event. Twelve older native checks for taps and drag
+competition, layout shifts during a drag, and boundary flings now assert
+the complete event sequences rather than the older direction-free ones.
+The three hard-boundary controls also independently require the correct
+positive or negative direction followed by zero. Offset, geometry, no-
+movement and end-of-animation assertions are unchanged. The larger list
+target moves from 69 to 81 passing tests; 19 expectations remain open.
+This backfill adds no original-suite credit.

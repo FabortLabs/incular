@@ -2161,7 +2161,7 @@ fn outward_fling_at_hard_boundary_stops_promptly() {
     // of scheduling useless frames until the velocity decays. One
     // Start, one End, zero travel.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start};
+    use incular_scroll::ScrollNotificationType::{End, Start, UserScroll};
     use std::time::{Duration, Instant};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -2173,10 +2173,22 @@ fn outward_fling_at_hard_boundary_stops_promptly() {
     );
     assert!(controller.jump_to(200.));
     let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let directions = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let _subscription = controller.add_listener({
         let events = events.clone();
+        let directions = directions.clone();
         move |notification| {
             events.borrow_mut().push(notification.kind);
+            if notification.kind == UserScroll {
+                let sign = if notification.delta == 0. {
+                    0
+                } else if notification.delta > 0. {
+                    1
+                } else {
+                    -1
+                };
+                directions.borrow_mut().push(sign);
+            }
             false
         }
     });
@@ -2199,10 +2211,13 @@ fn outward_fling_at_hard_boundary_stops_promptly() {
         events.borrow().as_slice(),
         &[
             Start,
+            UserScroll,
             incular_scroll::ScrollNotificationType::Overscroll,
-            End
+            End,
+            UserScroll
         ]
     );
+    assert_eq!(directions.borrow().as_slice(), &[1, 0]);
 }
 
 #[test]
@@ -2212,7 +2227,7 @@ fn fling_arriving_at_upper_boundary_finishes_on_that_step() {
     // position and its Update are preserved, exactly one End fires,
     // and no extra frame is demanded.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Overscroll, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Overscroll, Start, Update, UserScroll};
     use std::time::{Duration, Instant};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -2224,10 +2239,22 @@ fn fling_arriving_at_upper_boundary_finishes_on_that_step() {
     );
     assert!(controller.jump_to(150.));
     let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let directions = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let _subscription = controller.add_listener({
         let events = events.clone();
+        let directions = directions.clone();
         move |notification| {
             events.borrow_mut().push(notification.kind);
+            if notification.kind == UserScroll {
+                let sign = if notification.delta == 0. {
+                    0
+                } else if notification.delta > 0. {
+                    1
+                } else {
+                    -1
+                };
+                directions.borrow_mut().push(sign);
+            }
             false
         }
     });
@@ -2251,9 +2278,10 @@ fn fling_arriving_at_upper_boundary_finishes_on_that_step() {
     assert_eq!(controller.offset(), 200.);
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, Update, Update, Update, Overscroll, End],
+        &[Start, UserScroll, Update, Update, Update, Overscroll, End, UserScroll],
         "final movement and its Update are preserved; the clamped excess reports Overscroll"
     );
+    assert_eq!(directions.borrow().as_slice(), &[1, 0]);
 }
 
 #[test]
@@ -2264,7 +2292,7 @@ fn fling_arriving_at_lower_boundary_finishes_on_that_step() {
     // _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag),
     // both moves scroll: 50 - 20 - 20 = 10.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Overscroll, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Overscroll, Start, Update, UserScroll};
     use std::time::{Duration, Instant};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -2276,10 +2304,22 @@ fn fling_arriving_at_lower_boundary_finishes_on_that_step() {
     );
     assert!(controller.jump_to(50.));
     let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let directions = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let _subscription = controller.add_listener({
         let events = events.clone();
+        let directions = directions.clone();
         move |notification| {
             events.borrow_mut().push(notification.kind);
+            if notification.kind == UserScroll {
+                let sign = if notification.delta == 0. {
+                    0
+                } else if notification.delta > 0. {
+                    1
+                } else {
+                    -1
+                };
+                directions.borrow_mut().push(sign);
+            }
             false
         }
     });
@@ -2301,9 +2341,10 @@ fn fling_arriving_at_lower_boundary_finishes_on_that_step() {
     assert_eq!(controller.offset(), 0.);
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, Update, Update, Update, Overscroll, End],
+        &[Start, UserScroll, Update, Update, Update, Overscroll, End, UserScroll],
         "final movement and its Update are preserved; the clamped excess reports Overscroll"
     );
+    assert_eq!(directions.borrow().as_slice(), &[-1, 0]);
 }
 
 #[test]
@@ -2748,7 +2789,7 @@ fn tap_child_taps_and_still_scrolls() {
     // with no bracket, while a drag past slop scrolls without tapping.
     // Both share one arena stream; acceptance decides, not presence.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let controller = ScrollController::new();
     let taps = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let content: Widget = GestureDetector::new(Widget::box_(Size::new(200., 300.), Color::WHITE))
@@ -2796,7 +2837,7 @@ fn tap_child_taps_and_still_scrolls() {
     touch(&mut tree, 2, Offset::new(50., 74.), Up, 2_000);
     assert_eq!(taps.get(), 1, "drag is not a tap");
     assert_eq!(controller.offset(), 78.);
-    assert_eq!(events.borrow().as_slice(), &[Start, Update, End]);
+    assert_eq!(events.borrow().as_slice(), &[Start, UserScroll, Update, End, UserScroll]);
 }
 
 #[test]
@@ -2807,7 +2848,7 @@ fn competing_drag_child_arbitrates_by_axis() {
     // child stays silent. Cross-axis movement never accepts through
     // the scroll member, so the arena decides per axis.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let controller = ScrollController::new();
     let child_deltas = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let content: Widget = GestureDetector::new(Widget::box_(Size::new(200., 300.), Color::WHITE))
@@ -2862,7 +2903,7 @@ fn competing_drag_child_arbitrates_by_axis() {
     // The accepting move starts the drag with no update; the move to y=74 scrolls by 22.
     assert_eq!(controller.offset(), 78.);
     assert_eq!(child_deltas.borrow().len(), 1, "child stays silent");
-    assert_eq!(events.borrow().as_slice(), &[Start, Update, End]);
+    assert_eq!(events.borrow().as_slice(), &[Start, UserScroll, Update, End, UserScroll]);
 }
 
 #[test]
@@ -3661,7 +3702,7 @@ fn list_insert_during_drag_keeps_offset_and_continues() {
     // range), widens the range per the model, and the same stream
     // keeps driving afterward — one bracket throughout.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Update};
+    use incular_scroll::ScrollNotificationType::{End, Update, UserScroll};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
     let root = mount_tight(
@@ -3698,7 +3739,7 @@ fn list_insert_during_drag_keeps_offset_and_continues() {
     touch(&mut tree, 1, Offset::new(50., 26.), Up, 2_000);
     assert_eq!(controller.offset(), 100.);
     assert_eq!(controller.max_offset(), grown.max());
-    assert_eq!(events.borrow().as_slice(), &[Update, End]);
+    assert_eq!(events.borrow().as_slice(), &[Update, End, UserScroll]);
     assert!(controller.begin_activity());
     assert!(controller.end_activity());
 }
@@ -3710,7 +3751,7 @@ fn list_remove_visible_head_during_drag_clamps_coherently() {
     // with the clamped position, and the release still closes the
     // one bracket.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::End;
+    use incular_scroll::ScrollNotificationType::{End, UserScroll};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
     let root = mount_tight(
@@ -3744,7 +3785,7 @@ fn list_remove_visible_head_during_drag_clamps_coherently() {
     touch(&mut tree, 1, Offset::new(50., 4.), Move, 2_000);
     touch(&mut tree, 1, Offset::new(50., 4.), Up, 2_000);
     assert_eq!(controller.offset(), 100.);
-    assert_eq!(events.borrow().as_slice(), &[End]);
+    assert_eq!(events.borrow().as_slice(), &[End, UserScroll]);
     // Paint and hit agree with the clamped offset: the first row sits
     // exactly one viewport above the visible origin, and the middle
     // of the viewport hits content.
@@ -3765,7 +3806,7 @@ fn sliver_reorder_during_drag_reuses_identities() {
     // reuse, no rebuild), the same total keeps the offset, and the
     // stream drives on afterward.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Update};
+    use incular_scroll::ScrollNotificationType::{End, Update, UserScroll};
     use incular_widgets::internal::ElementId;
     fn keyed_slivers(order: Vec<usize>) -> Vec<Box<dyn Sliver>> {
         vec![Box::new(SliverList::builder(order.len(), move |position| {
@@ -3818,7 +3859,7 @@ fn sliver_reorder_during_drag_reuses_identities() {
     touch(&mut tree, 1, Offset::new(50., 4.), Move, 20);
     touch(&mut tree, 1, Offset::new(50., 4.), Up, 2_000);
     assert_eq!(controller.offset(), 100.);
-    assert_eq!(events.borrow().as_slice(), &[Update, End]);
+    assert_eq!(events.borrow().as_slice(), &[Update, End, UserScroll]);
     assert!(controller.begin_activity());
     assert!(controller.end_activity());
 }
@@ -3829,7 +3870,7 @@ fn viewport_resize_during_drag_re_ranges_coherently() {
     // offset with every retained child alive, and driving continues
     // into the new range.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Update};
+    use incular_scroll::ScrollNotificationType::{End, Update, UserScroll};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
     let root = mount_tight(
@@ -3862,7 +3903,7 @@ fn viewport_resize_during_drag_re_ranges_coherently() {
     touch(&mut tree, 1, Offset::new(50., 4.), Move, 20);
     touch(&mut tree, 1, Offset::new(50., 4.), Up, 2_000);
     assert_eq!(controller.offset(), 122.);
-    assert_eq!(events.borrow().as_slice(), &[Update, End]);
+    assert_eq!(events.borrow().as_slice(), &[Update, End, UserScroll]);
     assert!(controller.begin_activity());
     assert!(controller.end_activity());
 }
@@ -3875,7 +3916,7 @@ fn range_maintaining_growth_at_edge_keeps_pixels_during_drag() {
     // does not follow the new max) mid-drag; the bracket never closes and
     // the release ends it exactly once.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::End;
+    use incular_scroll::ScrollNotificationType::{End, UserScroll};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
     let root = mount_tight(
@@ -3910,7 +3951,7 @@ fn range_maintaining_growth_at_edge_keeps_pixels_during_drag() {
     );
     let (events, _guard) = listen(&controller);
     touch(&mut tree, 1, Offset::new(50., 92.), Up, 2_000);
-    assert_eq!(events.borrow().as_slice(), &[End]);
+    assert_eq!(events.borrow().as_slice(), &[End, UserScroll]);
     assert_eq!(controller.offset(), 100.);
 }
 
@@ -3921,7 +3962,7 @@ fn variable_extent_change_during_drag_updates_metrics() {
     // while the offset and the open bracket survive. The seed tracks
     // the same shared heights so unmeasured content stays consistent.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Update};
+    use incular_scroll::ScrollNotificationType::{End, Update, UserScroll};
     let heights = std::rc::Rc::new(std::cell::RefCell::new(vec![30., 50., 30., 50., 30., 50.]));
     let build_list = |heights: std::rc::Rc<std::cell::RefCell<Vec<f32>>>| {
         let widget_heights = heights.clone();
@@ -3977,7 +4018,7 @@ fn variable_extent_change_during_drag_updates_metrics() {
     touch(&mut tree, 1, Offset::new(50., 4.), Move, 20);
     touch(&mut tree, 1, Offset::new(50., 4.), Up, 2_000);
     assert_eq!(controller.offset(), 126.);
-    assert_eq!(events.borrow().as_slice(), &[Update, End]);
+    assert_eq!(events.borrow().as_slice(), &[Update, End, UserScroll]);
     assert!(controller.begin_activity());
     assert!(controller.end_activity());
 }
@@ -3988,7 +4029,7 @@ fn lazy_head_removal_during_drag_stays_lazy_and_coherent() {
     // mid-drag keeps the offset, keeps materialization lazy (no full
     // build as a workaround), and the stream closes exactly once.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Update};
+    use incular_scroll::ScrollNotificationType::{End, Update, UserScroll};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
     let root = mount_tight(
@@ -4032,7 +4073,7 @@ fn lazy_head_removal_during_drag_stays_lazy_and_coherent() {
     touch(&mut tree, 1, Offset::new(50., 26.), Move, 2_000);
     touch(&mut tree, 1, Offset::new(50., 26.), Up, 2_000);
     assert_eq!(controller.offset(), 2044.);
-    assert_eq!(events.borrow().as_slice(), &[Update, End]);
+    assert_eq!(events.borrow().as_slice(), &[Update, End, UserScroll]);
     assert!(controller.begin_activity());
     assert!(controller.end_activity());
 }
