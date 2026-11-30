@@ -504,3 +504,119 @@ fn centered_slivers_glow_at_the_content_edge_before_and_after_setting_an_inset()
         assert_eq!(glows[0].1.translation_offset().y, paint_offset);
     }
 }
+
+fn stretch_fixture(
+    horizontal: bool,
+    enabled: bool,
+    count: usize,
+    extent: f32,
+) -> impl Into<Widget> {
+    use incular_config::Axis;
+    use incular_widgets::SliverList;
+    let axis = if horizontal {
+        Axis::Horizontal
+    } else {
+        Axis::Vertical
+    };
+    let builder = SliverList::builder(count, move |index| {
+        let child = if horizontal {
+            SizedBox::new().width(extent)
+        } else {
+            SizedBox::new().height(extent)
+        };
+        let child = Widget::from(child);
+        if index == 1 {
+            child.with_key("stretch measured row")
+        } else {
+            child
+        }
+    });
+    let slivers: [Box<dyn Sliver>; 1] = [Box::new(builder)];
+    let scroll = CustomScrollView::new(slivers)
+        .scroll_direction(axis)
+        .physics(ScrollPhysics::ALWAYS_SCROLLABLE);
+    let direction = if enabled == horizontal {
+        AxisDirection::Right
+    } else {
+        AxisDirection::Down
+    };
+    StretchingOverscrollIndicator::new(direction, scroll)
+}
+
+fn stretch_row_center(scene: &Scene) -> Offset {
+    let id = scene
+        .tree
+        .element_with_key(&"stretch measured row".into())
+        .unwrap();
+    let bounds = scene.tree.element_bounds(id).unwrap();
+    bounds.origin + Offset::new(bounds.size.width * 0.5, bounds.size.height * 0.5)
+}
+
+fn stretch_filter(scene: &mut Scene) -> bool {
+    scene
+        .tree
+        .paint()
+        .commands()
+        .iter()
+        .any(|op| matches!(op, PaintCommand::PushMatrixFilter { .. }))
+}
+
+#[test]
+fn stretch_ignores_wrong_axis_and_veto_without_changing_child_geometry() {
+    for align in [false, true] {
+        let offers = Rc::new(RefCell::new(0));
+        let fixture = stretch_fixture(false, align, 3, 250.);
+        let rig = NotificationListener::new(fixture).on::<OverscrollIndicatorNotification>({
+            let offers = offers.clone();
+            move |note| {
+                *offers.borrow_mut() += 1;
+                note.disallow_indicator();
+                false
+            }
+        });
+        let mut scene = Scene::new(habitat(rig, false));
+        let initial = stretch_row_center(&scene);
+        assert_eq!(initial.y, 375.);
+        scene.send(PointerPhase::Down, Offset::new(400., 300.));
+        scene.send(PointerPhase::Move, Offset::new(400., 500.));
+        scene.pump(16);
+        assert_eq!(stretch_row_center(&scene), initial);
+        assert!(!stretch_filter(&mut scene));
+        assert_eq!(*offers.borrow(), usize::from(align));
+        scene.send(PointerPhase::Up, Offset::new(400., 500.));
+        scene.pump(1000);
+        scene.pump(1000);
+        assert_eq!(stretch_row_center(&scene), initial);
+    }
+}
+
+#[test]
+fn stretch_uses_matrix_filter_only_while_the_independent_transform_is_active() {
+    // Flutter's fallback puts medium filtering on the stretched frame only.
+    let fixture = stretch_fixture(true, true, 3, 300.);
+    let mut scene = Scene::new(habitat(fixture, false));
+    assert!(!stretch_filter(&mut scene));
+    let initial = stretch_row_center(&scene);
+    scene.send(PointerPhase::Down, Offset::new(400., 300.));
+    scene.send(PointerPhase::Move, Offset::new(600., 300.));
+    scene.pump(16);
+    assert!(stretch_row_center(&scene).x > initial.x);
+    assert!(stretch_filter(&mut scene));
+    scene.send(PointerPhase::Up, Offset::new(600., 300.));
+    scene.pump(1000);
+    scene.pump(1000);
+    assert!(!stretch_filter(&mut scene));
+}
+
+#[test]
+fn enormous_pull_is_clamped_to_the_same_flutter_maximum_extent() {
+    let fixture = stretch_fixture(false, true, 20, 34.);
+    let mut scene = Scene::new(habitat(fixture, false));
+    assert_eq!(stretch_row_center(&scene).y, 51.);
+    scene.send(PointerPhase::Down, Offset::new(400., 51.));
+    for distance in [610., 1000.] {
+        scene.send(PointerPhase::Move, Offset::new(400., 51. + distance));
+        scene.pump(16);
+        assert!((stretch_row_center(&scene).y - 52.631784).abs() < 0.00002);
+    }
+}

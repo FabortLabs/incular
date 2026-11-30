@@ -7128,6 +7128,10 @@ packages/flutter/test/widgets/overscroll_indicator_test.dart	735	StretchingOvers
 packages/flutter/test/widgets/overscroll_indicator_test.dart	747	StretchingOverscrollIndicator does not crash when disposed mid stretch animation	paired-match	upstream-overscroll-lifecycle.md
 packages/flutter/test/widgets/overscroll_indicator_test.dart	783	GlowingOverscrollIndicator does not crash at zero area	paired-match	upstream-overscroll-lifecycle.md
 packages/flutter/test/widgets/overscroll_indicator_test.dart	802	StretchingOverscrollIndicator does not crash at zero area	paired-match	upstream-overscroll-lifecycle.md
+packages/flutter/test/widgets/overscroll_stretch_indicator_test.dart	96	Stretch overscroll will do nothing when axes do not match	paired-match	upstream-overscroll-stretch.md
+packages/flutter/test/widgets/overscroll_stretch_indicator_test.dart	557	Disallow stretching overscroll	paired-match	upstream-overscroll-stretch.md
+packages/flutter/test/widgets/overscroll_stretch_indicator_test.dart	875	Stretch limit	paired-match	upstream-overscroll-stretch.md
+packages/flutter/test/widgets/overscroll_stretch_indicator_test.dart	1336	Stretch overscroll only uses image filter during stretch effect	paired-match	upstream-overscroll-stretch.md
 packages/flutter/test/widgets/reorderable_list_test.dart	401	SliverReorderableList, items inherit DefaultTextStyle, IconTheme	paired-match	upstream-reorderable-proxy-inheritance.md
 packages/flutter/test/widgets/reorderable_list_test.dart	505	ReorderableList supports items with nested list views without throwing layout exception.	paired-match	upstream-reorderable-proxy-inheritance.md
 packages/flutter/test/widgets/reorderable_list_test.dart	561	ReorderableList supports items with nested list views without throwing layout exception.	paired-match	upstream-reorderable-proxy-inheritance.md
