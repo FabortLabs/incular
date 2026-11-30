@@ -6171,3 +6171,4 @@ packages/flutter/test/widgets/pop_scope_test.dart	79	pop scope can receive resul
 packages/flutter/test/widgets/pop_scope_test.dart	107	pop scope can have Object? generic type while route has stricter generic type	paired-match	upstream-pop-scope-mounted-lifetime.md#results-from-programmatic-pop-attempts
 packages/flutter/test/widgets/navigator_test.dart	6515	Navigator.pop throws FlutterError when popped with mismatched type	partial-match	upstream-navigator-result-type-rejection.md
 packages/flutter/test/widgets/navigator_test.dart	6579	Navigator.maybePop throws FlutterError when popped with mismatched type	partial-match	upstream-navigator-result-type-rejection.md
+packages/flutter/test/widgets/navigator_test.dart	2285	didStartUserGesture observable	paired-match	upstream-navigator-user-gestures.md

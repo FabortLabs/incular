@@ -66,6 +66,23 @@ pub enum NavigationEvent {
     },
 }
 
+/// Navigator observer events for the first start and final stop of an
+/// interaction that drives route navigation.
+#[derive(Clone)]
+pub enum UserGestureEvent {
+    Started {
+        route: Route,
+        previous: Option<Route>,
+    },
+    Stopped,
+}
+
+/// Keeps a user-gesture observer registered with its navigator.
+#[must_use = "dropping the observer removes the gesture callback"]
+pub struct UserGestureObserver {
+    _callback: Rc<dyn Fn(UserGestureEvent)>,
+}
+
 /// Decision supplied by a route-pop guard.
 ///
 /// A guard can return [`Self::Deny`] while it presents an unsaved-work dialog;
@@ -526,6 +543,8 @@ struct NavigatorState {
     records_page_transitions: bool,
     /// The predictive back gesture the current route follows.
     back_gesture: crate::predictive_back::BackGestureState,
+    user_gestures: u32,
+    gesture_observers: Vec<std::rc::Weak<dyn Fn(UserGestureEvent)>>,
     /// Keeps this navigator registered as a back gesture observer; dropped
     /// with the last clone, which unregisters it.
     back_gesture_registration: Option<incular_widgets::BackGestureObserverRegistration>,
@@ -2025,6 +2044,73 @@ impl Navigator {
 
     pub(crate) fn pop_guard(&self) -> Option<PopGuard> {
         self.state.borrow().pop_guard.clone()
+    }
+
+    /// Observes Flutter-style first-start and final-stop notifications.
+    pub fn observe_user_gesture(
+        &self,
+        callback: impl Fn(UserGestureEvent) + 'static,
+    ) -> UserGestureObserver {
+        let callback: Rc<dyn Fn(UserGestureEvent)> = Rc::new(callback);
+        self.state.borrow_mut().gesture_observers.push(Rc::downgrade(&callback));
+        UserGestureObserver { _callback: callback }
+    }
+
+    /// Starts a user-controlled navigation gesture. Nested starts share
+    /// one observer notification until the last gesture ends.
+    pub fn did_start_user_gesture(&self) {
+        let event = {
+            let mut state = self.state.borrow_mut();
+            if state.routes.is_empty() {
+                return;
+            }
+            state.user_gestures = state.user_gestures.checked_add(1).expect("gesture count exhausted");
+            if state.user_gestures != 1 {
+                return;
+            }
+            let len = state.routes.len();
+            let route = &state.routes[len - 1];
+            let previous = if len > 1 && !route.lifetime.handles_pop_internally() {
+                Some(state.routes[len - 2].route.clone())
+            } else {
+                None
+            };
+            UserGestureEvent::Started { route: route.route.clone(), previous }
+        };
+        self.notify_user_gesture(event);
+    }
+
+    /// Ends one active user gesture. An unmatched stop is ignored.
+    pub fn did_stop_user_gesture(&self) {
+        let dispatch = {
+            let mut state = self.state.borrow_mut();
+            let Some(remaining) = state.user_gestures.checked_sub(1) else {
+                return;
+            };
+            state.user_gestures = remaining;
+            remaining == 0
+        };
+        if dispatch {
+            self.notify_user_gesture(UserGestureEvent::Stopped);
+        }
+    }
+
+    pub(crate) fn has_user_gesture(&self) -> bool {
+        self.state.borrow().user_gestures != 0
+    }
+
+    fn notify_user_gesture(&self, event: UserGestureEvent) {
+        let observers: Vec<_> = {
+            let mut state = self.state.borrow_mut();
+            state.gesture_observers.retain(|observer| observer.strong_count() != 0);
+            state.gesture_observers.iter().filter_map(std::rc::Weak::upgrade).collect()
+        };
+        let mut pending = None;
+        for observer in observers {
+            let event = event.clone();
+            deliver_isolated(&mut pending, move || observer(event));
+        }
+        resume_isolated(pending);
     }
 
     pub(crate) fn back_gesture(&self) -> crate::predictive_back::BackGestureState {

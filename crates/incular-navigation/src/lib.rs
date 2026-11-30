@@ -19,7 +19,7 @@ pub use local_history::LocalHistoryEntry;
 pub use navigator::{
     BackAttachError, BackDispatchReport, BackDispatcher, DuplicatePageKey, NavigationEvent,
     Navigator, NavigatorObserver, PendingRoute, PopDecision, PopResult, RouteLifetime,
-    RouteLifetimeSubscription,
+    RouteLifetimeSubscription, UserGestureEvent, UserGestureObserver,
 };
 pub use presentation::{
     BottomSheet, BottomSheetBuilder, Dialog, DialogBuilder, ModalBarrier, ModalBarrierBuilder,

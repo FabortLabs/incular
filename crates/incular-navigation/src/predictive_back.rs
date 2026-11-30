@@ -49,7 +49,7 @@ impl Navigator {
     /// transition.
     #[must_use]
     pub fn user_gesture_in_progress(&self) -> bool {
-        self.back_gesture().user_gesture
+        self.has_user_gesture()
     }
 
     /// Flutter `TransitionRoute.popGestureEnabled` for the current route:
@@ -82,10 +82,14 @@ impl Navigator {
         let controller = animation.animation();
         controller.stop();
         controller.set_value(progress.clamp(0., 1.));
+        let already_following = self.back_gesture().user_gesture;
         self.set_back_gesture(BackGestureState {
             route: Some(route.id),
             user_gesture: true,
         });
+        if !already_following {
+            self.did_start_user_gesture();
+        }
         true
     }
 
@@ -104,25 +108,35 @@ impl Navigator {
     /// route transitions have none, so continuing from the gesture keeps the
     /// route where the finger left it.
     pub fn handle_commit_back_gesture(&self) {
-        if self.back_gesture_controller().is_some()
-            && !matches!(self.maybe_pop(), crate::PopResult::Popped(_))
-            && let Some(controller) = self.back_gesture_controller()
-            && !controller.is_completed()
-        {
-            // A guarded or route-local pop leaves this same route up.
-            controller.forward_on_next_tick();
-        }
-        self.end_back_gesture();
+        self.finish_back_gesture(|| {
+            if self.back_gesture_controller().is_some()
+                && !matches!(self.maybe_pop(), crate::PopResult::Popped(_))
+                && let Some(controller) = self.back_gesture_controller()
+                && !controller.is_completed()
+            {
+                // A guarded or route-local pop leaves this route up.
+                controller.forward_on_next_tick();
+            }
+        });
     }
 
     /// Flutter `handleCancelBackGesture`: the route animates back in.
     pub fn handle_cancel_back_gesture(&self) {
-        if let Some(controller) = self.back_gesture_controller()
-            && !controller.is_completed()
-        {
-            controller.forward_on_next_tick();
-        }
-        self.end_back_gesture();
+        self.finish_back_gesture(|| {
+            if let Some(controller) = self.back_gesture_controller()
+                && !controller.is_completed()
+            {
+                controller.forward_on_next_tick();
+            }
+        });
+    }
+
+    fn finish_back_gesture(&self, update_route: impl FnOnce()) {
+        use crate::navigator::{deliver_isolated, resume_isolated};
+        let mut failure = None;
+        deliver_isolated(&mut failure, update_route);
+        deliver_isolated(&mut failure, || self.end_back_gesture());
+        resume_isolated(failure);
     }
 
     /// The current route's animation while it is the route that started
@@ -136,7 +150,11 @@ impl Navigator {
     /// Flutter `didStopUserGesture`. Flutter waits for the settling
     /// animation's next status change; the gesture ends here at once.
     fn end_back_gesture(&self) {
+        let followed = self.back_gesture().user_gesture;
         self.set_back_gesture(BackGestureState::default());
+        if followed {
+            self.did_stop_user_gesture();
+        }
     }
 }
 

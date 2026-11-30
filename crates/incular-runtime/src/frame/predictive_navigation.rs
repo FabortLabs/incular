@@ -109,8 +109,13 @@ impl Runtime {
             let followed = run_mounted_back_callback(Notification::Start, || {
                 navigator.pop_gesture_enabled()
                     && navigator.handle_start_back_gesture(1. - start.progress)
-            })
-            .unwrap_or(false);
+            });
+            let Some(followed) = followed else {
+                run_mounted_back_callback(Notification::Cancel, || {
+                    navigator.handle_cancel_back_gesture();
+                });
+                return false;
+            };
             if followed {
                 self.predictive_navigation.follower = Some(Follower {
                     mount,
