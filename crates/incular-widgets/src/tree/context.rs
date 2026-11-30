@@ -542,6 +542,15 @@ impl<'a> BuildContext<'a> {
         found
     }
 
+    pub(crate) fn render_world_transform(
+        &self,
+        render: RenderObjectId,
+    ) -> Option<incular_core::Transform> {
+        let tree = self.location?.tree;
+        tree.renders.get(render.0)?;
+        Some(tree.render_world_transform(render))
+    }
+
     pub(crate) fn boundary_hides_render_ancestor(
         &self,
         mut matches: impl FnMut(&RenderKind) -> bool,

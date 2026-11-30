@@ -1958,6 +1958,222 @@ fn reorder_proxy_decorator_lifts_and_fades_only_the_mounted_dragged_row() {
     assert_eq!(tree.element_with_key(&label_key), Some(original));
 }
 
+#[test]
+fn reorder_proxy_respects_the_nearest_drag_boundary() {
+    use incular_config::{Alignment, EdgeInsets};
+    use incular_widgets::internal::Key;
+    use incular_widgets::{
+        Align, CustomScrollView, Directionality, DragBoundary, Padding, SizedBox, Sliver,
+        SliverReorderableList, Text, TextDirection,
+    };
+
+    let list = SliverReorderableList::new(5, |index| {
+        let label = Widget::from(Text::new(index.to_string())).with_key(1000 + index as u64);
+        Widget::from(ReorderableDragStartListener::new(index, label)).with_key(index as u64)
+    })
+    .on_reorder_item(|_, _| {});
+    let slivers: Vec<Box<dyn Sliver>> = vec![Box::new(list)];
+    let area = Padding::new(
+        EdgeInsets::only(0., 100., 0., 0.),
+        SizedBox::new()
+            .height(300.)
+            .child(DragBoundary::new(CustomScrollView::new(slivers))),
+    );
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        Directionality::new(TextDirection::Ltr, Align::new(Alignment::TOP_LEFT, area)).into(),
+    )
+    .unwrap();
+    let size = Size::new(800., 600.);
+    tree.layout(Constraints::tight(size)).unwrap();
+    let _ = tree.paint();
+    let key = Key::Value(1000);
+    let label = tree.element_with_key(&key).unwrap();
+    let height = tree.element_bounds(label).unwrap().size.height;
+    assert_eq!(row_y(&tree, 0), 100.);
+    let t0 = std::time::Instant::now();
+    for (pass, delta) in [-400., 800.].into_iter().enumerate() {
+        let start = row_center(&tree, &key);
+        let down = t0 + Duration::from_secs(pass as u64 * 2);
+        dispatch(&mut tree, 1, down, PointerPhase::Down, start);
+        let held = down + PointerGestureRecognizer::LONG_PRESS_TIMEOUT;
+        let _ = tree.pump_gesture_timers(held);
+        let end = start + Offset::new(0., delta);
+        dispatch(&mut tree, 1, held, PointerPhase::Move, end);
+        settle(&mut tree, held, size);
+        if delta < 0. {
+            assert_eq!(row_y(&tree, 0), 100.);
+        } else {
+            assert!((row_y(&tree, 0) + height - 400.).abs() < 0.001);
+        }
+        let release = held + Duration::from_millis(401);
+        dispatch(&mut tree, 1, release, PointerPhase::Up, end);
+        settle(&mut tree, release, size);
+        let _ = tree.paint();
+    }
+}
+
+#[test]
+fn varied_extent_reorders_land_at_the_exact_slot_on_both_axes() {
+    use incular_widgets::internal::Key;
+    use incular_widgets::{
+        Builder, CustomScrollView, Directionality, SizedBox, Sliver, SliverReorderableList, Text,
+        TextDirection,
+    };
+
+    let viewport = Size::new(800., 600.);
+    let sizes = [20., 50., 30., 80., 100., 30.];
+    for (from, to) in [(3, 1), (3, 3), (3, 5), (0, 5), (5, 0)] {
+        for axis in [Axis::Vertical, Axis::Horizontal] {
+            for reverse in [false, true] {
+                let list = SliverReorderableList::new(sizes.len(), move |index| {
+                    Widget::from(ReorderableDragStartListener::new(
+                        index,
+                        Builder::new(move |_| {
+                            let text = Widget::from(Text::new(index.to_string()))
+                                .with_key(1000 + index as u64);
+                            let mut box_ = SizedBox::new();
+                            box_ = if axis == Axis::Vertical {
+                                box_.height(sizes[index])
+                            } else {
+                                box_.width(sizes[index])
+                            };
+                            box_.child(text).into()
+                        }),
+                    ))
+                    .with_key(index as u64)
+                })
+                .on_reorder_item(|_, _| {});
+                let slivers: Vec<Box<dyn Sliver>> = vec![Box::new(list)];
+                let view = CustomScrollView::new(slivers)
+                    .scroll_direction(axis)
+                    .reverse(reverse);
+                let mut tree = WidgetTree::new();
+                tree.mount(Directionality::new(TextDirection::Ltr, view).into())
+                    .unwrap();
+                tree.layout(Constraints::tight(viewport)).unwrap();
+                let key = Key::Value(1000 + from as u64);
+                let visual_position = |tree: &WidgetTree| {
+                    let id = tree.element_with_key(&key).unwrap();
+                    tree.element_geometry(id)
+                        .unwrap()
+                        .0
+                        .transform_point(Offset::ZERO)
+                };
+                let mut other = sizes.to_vec();
+                let extent = other.remove(from);
+                let slot: f32 = other[..to].iter().sum();
+                let edge = if axis == Axis::Vertical {
+                    viewport.height
+                } else {
+                    viewport.width
+                };
+                let landing = if reverse { edge - slot - extent } else { slot };
+                let target = if axis == Axis::Vertical {
+                    Offset::new(0., landing)
+                } else {
+                    Offset::new(landing, 0.)
+                };
+                let delta = target - visual_position(&tree);
+
+                let start = row_center(&tree, &key);
+                let t0 = std::time::Instant::now();
+                dispatch(&mut tree, 1, t0, PointerPhase::Down, start);
+                let frame = |tree: &mut WidgetTree, now| {
+                    let _ = tree.tick_animations(now);
+                    tree.layout(Constraints::tight(viewport)).unwrap();
+                };
+                for step in 1..=60 {
+                    let now = t0 + Duration::from_micros(1_000_000 * step / 60);
+                    let fraction = step as f32 / 60.;
+                    let point = start + Offset::new(delta.x * fraction, delta.y * fraction);
+                    dispatch(&mut tree, 1, now, PointerPhase::Move, point);
+                    frame(&mut tree, now);
+                }
+                let released = t0 + Duration::from_secs(1);
+                dispatch(&mut tree, 1, released, PointerPhase::Up, start + delta);
+                frame(&mut tree, released);
+                let begin = visual_position(&tree);
+                frame(&mut tree, released + Duration::from_millis(125));
+                let halfway = visual_position(&tree);
+                let expected = Offset::new((begin.x + target.x) / 2., (begin.y + target.y) / 2.);
+                assert!(
+                    (halfway.x - expected.x).abs() < 0.001
+                        && (halfway.y - expected.y).abs() < 0.001,
+                    "midpoint {axis:?}, reverse={reverse}, {from}->{to}: {halfway:?}, expected {expected:?}"
+                );
+                frame(&mut tree, released + Duration::from_millis(250));
+                assert_eq!(
+                    visual_position(&tree),
+                    target,
+                    "endpoint {axis:?}, reverse={reverse}, {from}->{to}"
+                );
+                settle(&mut tree, released + Duration::from_millis(250), viewport);
+            }
+        }
+    }
+}
+
+#[test]
+fn moving_a_reorder_proxy_does_not_change_retained_row_layout_constraints() {
+    use incular_widgets::internal::Key;
+    use incular_widgets::{
+        CustomScrollView, Directionality, LayoutBuilder, SizedBox, Sliver, SliverReorderableList,
+        Text, TextDirection,
+    };
+    use std::collections::BTreeMap;
+
+    let seen = Rc::new(RefCell::new(BTreeMap::new()));
+    let list = SliverReorderableList::new(5, {
+        let seen = seen.clone();
+        move |index| {
+            let seen = seen.clone();
+            Widget::from(LayoutBuilder::new(move |_, limits| {
+                seen.borrow_mut().insert(index, limits);
+                let label =
+                    Widget::from(Text::new(index.to_string())).with_key(1000 + index as u64);
+                SizedBox::new()
+                    .height(100.)
+                    .child(ReorderableDragStartListener::new(index, label))
+                    .into()
+            }))
+            .with_key(index as u64)
+        }
+    })
+    .on_reorder_item(|_, _| {});
+    let slivers: Vec<Box<dyn Sliver>> = vec![Box::new(list)];
+    let view = CustomScrollView::new(slivers);
+    let mut tree = WidgetTree::new();
+    let size = Size::new(800., 600.);
+    tree.mount(Directionality::new(TextDirection::Ltr, view).into())
+        .unwrap();
+    tree.layout(Constraints::tight(size)).unwrap();
+    let prior = std::mem::take(&mut *seen.borrow_mut());
+    assert_eq!(prior.len(), 5);
+    let key = Key::Value(1000);
+    let element = tree.element_with_key(&key).unwrap();
+    let initial_size = tree.element_bounds(element).unwrap().size;
+    let start = row_center(&tree, &key);
+    let t0 = std::time::Instant::now();
+    dispatch(&mut tree, 1, t0, PointerPhase::Down, start);
+    let held = t0 + PointerGestureRecognizer::LONG_PRESS_TIMEOUT;
+    let _ = tree.pump_gesture_timers(held);
+    let moved = start + Offset::new(0., 20.);
+    dispatch(&mut tree, 1, held, PointerPhase::Move, moved);
+    let release = held + Duration::from_millis(1);
+    let _ = tree.tick_animations(release);
+    tree.layout(Constraints::tight(size)).unwrap();
+    assert_eq!(tree.element_with_key(&key), Some(element));
+    assert_eq!(tree.element_bounds(element).unwrap().size, initial_size);
+    assert_eq!(row_center(&tree, &key), moved);
+    assert!(
+        seen.borrow().is_empty(),
+        "moving the retained row does not rerun an unchanged LayoutBuilder"
+    );
+    dispatch(&mut tree, 1, release, PointerPhase::Up, moved);
+    settle(&mut tree, release, size);
+}
+
 fn callback_row(index: usize) -> Widget {
     Widget::from(incular_widgets::SizedBox::new().height(100.).child(
         ReorderableDragStartListener::new(index, Widget::box_(Size::new(120., 100.), Color::BLACK)),

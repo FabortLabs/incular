@@ -7075,3 +7075,6 @@ packages/flutter/test/widgets/reorderable_list_test.dart	1833	Null check error w
 packages/flutter/test/widgets/reorderable_list_test.dart	1874	When creating a new item, be in the correct position	paired-match	upstream-reorderable-drop-edges.md
 packages/flutter/test/widgets/reorderable_list_test.dart	1741	SliverReorderableList auto scrolls speed is configurable	paired-match	upstream-reorderable-edge-scroll.md
 packages/flutter/test/widgets/reorderable_list_test.dart	450	SliverReorderableList - custom proxyDecorator	paired-match	upstream-reorderable-proxy-decorator.md
+packages/flutter/test/widgets/reorderable_list_test.dart	1915	Tests the correctness of the drop animation in various scenarios	paired-match	upstream-reorderable-boundary-and-constraints.md
+packages/flutter/test/widgets/reorderable_list_test.dart	2043	The item being dragged will not be affected by layout constraints.	paired-mismatch	upstream-reorderable-boundary-and-constraints.md
+packages/flutter/test/widgets/reorderable_list_test.dart	2082	DragBoundary defines the boundary for ReorderableList.	paired-match	upstream-reorderable-boundary-and-constraints.md

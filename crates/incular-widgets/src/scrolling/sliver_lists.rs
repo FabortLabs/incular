@@ -6,6 +6,7 @@ use super::{
 use crate::advanced_slivers::{AnimatedItem, AnimatedItemBuilder, AnimatedItemPhase, AnimatedRemovedItemBuilder};
 use incular_animation::DoubleAnimation;
 use incular_config::TextDirection;
+use incular_core::Offset;
 use incular_scroll::{ActivityOrigin, FixedExtentSliverMetrics, OwnedActivity};
 use incular_semantics::CustomSemanticsAction;
 
@@ -81,6 +82,71 @@ struct ActiveReorder {
     drop: Option<f32>,
 }
 
+struct ReorderDragBoundary {
+    boundary: crate::RectDragBoundary,
+    view_to_viewport: incular_core::Transform,
+    scroll: ScrollController,
+    axis: Axis,
+    reverse: bool,
+}
+
+fn along_axis(axis: Axis, offset: Offset) -> f32 {
+    match axis {
+        Axis::Vertical => offset.y,
+        Axis::Horizontal => offset.x,
+    }
+}
+
+impl ReorderDragBoundary {
+    fn find(
+        context: &crate::BuildContext<'_>,
+        scroll: ScrollController,
+        axis: Axis,
+        reverse: bool,
+    ) -> Option<Self> {
+        let boundary = crate::DragBoundary::for_rect_maybe_of(context, true)?;
+        let viewport = context.find_ancestor_render_object(|kind| {
+            matches!(kind, crate::tree::RenderKind::SliverViewport { .. })
+        })?;
+        let view_to_viewport = context.render_world_transform(viewport)?.inverse()?;
+        Some(Self {
+            boundary,
+            view_to_viewport,
+            scroll,
+            axis,
+            reverse,
+        })
+    }
+
+    fn clamp_travel(&self, travel: f32, origin: f32, extent: f32, sliver_origin: f32) -> f32 {
+        let Some(bounds) = self.boundary.boundary() else {
+            return travel;
+        };
+        let corners = [
+            bounds.origin,
+            bounds.origin + Offset::new(bounds.size.width, 0.),
+            bounds.origin + Offset::new(0., bounds.size.height),
+            bounds.origin + Offset::new(bounds.size.width, bounds.size.height),
+        ];
+        let (mut low, mut high) = (f32::INFINITY, f32::NEG_INFINITY);
+        for corner in corners {
+            let position = along_axis(self.axis, self.view_to_viewport.transform_point(corner));
+            low = low.min(position);
+            high = high.max(position);
+        }
+        if self.reverse {
+            let viewport = self.scroll.viewport_extent();
+            (low, high) = (viewport - high, viewport - low);
+        }
+        if !low.is_finite() || !high.is_finite() || high - low < extent {
+            return travel;
+        }
+        let scroll_from_sliver = self.scroll.offset() - sliver_origin;
+        let view_origin = origin + travel - scroll_from_sliver;
+        view_origin.clamp(low, high - extent) + scroll_from_sliver - origin
+    }
+}
+
 /// The in-flight reorder: how far its proxy travelled along the list's
 /// content axis, plus the offsets (one past the end) of the items the last
 /// layout built, starting at `first`. Flutter's index rule considers only
@@ -88,6 +154,9 @@ struct ActiveReorder {
 #[derive(Default)]
 struct ReorderDrag {
     travel: f32,
+    raw_travel: f32,
+    sliver_origin: f32,
+    boundary: Option<ReorderDragBoundary>,
     first: usize,
     offsets: Vec<f32>,
     active: Option<ActiveReorder>,
@@ -141,6 +210,7 @@ impl ReorderDrag {
         let proxy = AnimationController::new(REORDER_ANIMATION);
         proxy.forward_on_next_tick();
         self.travel = 0.;
+        self.raw_travel = 0.;
         self.gaps.clear();
         self.active = Some(ActiveReorder {
             item,
@@ -162,10 +232,18 @@ impl ReorderDrag {
     /// entirely. Geometry is in content coordinates, which also covers a
     /// reversed list.
     fn update(&mut self, delta: f32) {
-        self.travel += delta;
         let Some(active) = self.active.as_ref() else {
             return;
         };
+        self.raw_travel += delta;
+        self.travel = self.boundary.as_ref().map_or(self.raw_travel, |boundary| {
+            boundary.clamp_travel(
+                self.raw_travel,
+                active.origin,
+                active.extent,
+                self.sliver_origin,
+            )
+        });
         self.dirty = true;
         if active.drop.is_some() {
             return;
@@ -275,6 +353,8 @@ impl ReorderDrag {
         self.active = None;
         self.gaps.clear();
         self.travel = 0.;
+        self.raw_travel = 0.;
+        self.boundary = None;
         self.dirty = true;
     }
 
@@ -328,17 +408,25 @@ fn track_reorder_drag(
     drag: &Rc<RefCell<ReorderDrag>>,
     axis: Axis,
     reverse: bool,
+    scroll: &ScrollController,
 ) -> Draggable<usize> {
+    let anchor = drag.clone();
+    let scroll = scroll.clone();
     let update = drag.clone();
-    draggable.on_drag_update(move |delta| {
-        let along = match axis {
-            Axis::Vertical => delta.y,
-            Axis::Horizontal => delta.x,
-        };
-        update
-            .borrow_mut()
-            .update(if reverse { -along } else { along });
-    })
+    draggable
+        .drag_anchor_with(move |context, _, local| {
+            anchor.borrow_mut().boundary =
+                ReorderDragBoundary::find(context, scroll.clone(), axis, reverse);
+            local
+        })
+        .on_drag_update(move |delta| {
+            let mut drag = update.borrow_mut();
+            let delta = drag.boundary.as_ref().map_or(delta, |boundary| {
+                boundary.view_to_viewport.transform_vector(delta)
+            });
+            let along = along_axis(axis, delta);
+            drag.update(if reverse { -along } else { along });
+        })
 }
 
 /// Starts the reorder of `item` and reports `onReorderStart(index)`.
@@ -967,7 +1055,7 @@ impl ReorderableRenderSliver {
             } else {
                 draggable
             };
-            track_reorder_drag(draggable, &drag, axis, reverse).into()
+            track_reorder_drag(draggable, &drag, axis, reverse, &self.scroll).into()
         };
         let found_listener = reorderable::install_listener(&mut child, &mut install_source);
         let source_enabled = found_listener.is_some_and(|spec| spec.enabled);
@@ -994,7 +1082,7 @@ impl ReorderableRenderSliver {
                         delayed_states.borrow_mut().remove(&item);
                     }
                 });
-            child = track_reorder_drag(draggable, &drag, axis, reverse).into();
+            child = track_reorder_drag(draggable, &drag, axis, reverse, &self.scroll).into();
         } else if found_listener.is_some() && !source_enabled {
             delayed_states.borrow_mut().remove(&item);
         }
@@ -1218,6 +1306,7 @@ impl RenderSliver for ReorderableRenderSliver {
         {
             let mut drag = self.drag.borrow_mut();
             drag.first = first;
+            drag.sliver_origin = constraints.preceding_scroll_extent;
             drag.offsets = offsets;
         }
         self.order = order;
