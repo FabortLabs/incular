@@ -147,6 +147,7 @@ impl ScrollController {
             } else {
                 let notify = !state.reports_scrolling();
                 state.activity_active = true;
+                state.activity_has_drag_contact = false;
                 next_activity_generation(&mut state);
                 (true, notify)
             }
@@ -198,6 +199,7 @@ impl ScrollController {
             let started = !state.activity_active;
             let notify = !state.reports_scrolling();
             state.activity_active = true;
+            state.activity_has_drag_contact = details.is_some();
             let generation = next_activity_generation(&mut state);
             (started, notify, generation)
         };
@@ -232,6 +234,24 @@ impl ScrollController {
     /// Ends a user-driven scroll activity and emits one `End` event.
     pub fn end_activity(&self) -> bool {
         self.end_owned_or_current_activity(None, None)
+    }
+
+    pub(crate) fn interrupt_active_drag_for_jump(&self) {
+        let generation = {
+            let mut state = self.state.borrow_mut();
+            if state.metric_attachment.is_none()
+                || !state.activity_active
+                || !state.activity_has_drag_contact
+            {
+                return;
+            }
+            let generation = state.activity_generation;
+            state.interrupted_drag_generation = Some(generation);
+            generation
+        };
+        // Flutter's jumpTo goes idle before publishing the separate
+        // programmatic bracket. The original pointer is no longer a driver.
+        self.end_owned_or_current_activity(Some(generation), None);
     }
 
     fn end_owned_or_current_activity(
@@ -484,6 +504,24 @@ impl OwnedActivity {
     pub fn is_current(&self) -> bool {
         let state = self.controller.state.borrow();
         state.activity_active && state.activity_generation == self.generation
+    }
+
+    /// Whether this drag belongs to a pointer stream invalidated by jumpTo.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn was_interrupted_by_jump(&self) -> bool {
+        self.origin == ActivityOrigin::Drag
+            && self.controller.state.borrow().interrupted_drag_generation
+                .is_some_and(|generation| self.generation <= generation)
+    }
+
+    /// The pointer has ended; the same activity may continue ballistically.
+    #[doc(hidden)]
+    pub fn release_drag_contact(&self) {
+        let mut state = self.controller.state.borrow_mut();
+        if state.activity_active && state.activity_generation == self.generation {
+            state.activity_has_drag_contact = false;
+        }
     }
 
     /// Records this activity's current velocity in logical pixels per

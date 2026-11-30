@@ -506,7 +506,7 @@ fn a_reentrant_jump_does_not_inherit_the_active_drag_sample() {
         Offset::new(-10., -10.),
     );
     assert!(jumped.get());
-    assert_eq!(controller.offset(), 40.);
+    assert_eq!(controller.offset(), 30.);
     let ledger = events.borrow();
     let update = ledger
         .iter()
@@ -634,4 +634,67 @@ fn typed_metrics_and_motion_listeners_receive_disjoint_bubbling_streams() {
     assert_eq!(geometry.borrow()[1].metrics.extent_total(), 600.);
     assert!(motion.borrow().is_empty());
     assert!(outer.borrow().is_empty());
+}
+
+#[test]
+fn jump_during_a_drag_closes_its_bracket_and_stale_moves_do_not_scroll() {
+    use incular_widgets::ListView;
+
+    let controller = ScrollController::new();
+    let seen = Events::default();
+    let log = seen.clone();
+    let list =
+        ListView::builder(50, |_| SizedBox::new().height(200.)).controller(controller.clone());
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        NotificationListener::new(list)
+            .on(move |notice: &ScrollNotification| {
+                log.borrow_mut().push(*notice);
+                false
+            })
+            .into(),
+    )
+    .unwrap();
+    let now = Instant::now();
+    frame(&mut tree, now);
+    assert!(seen.borrow().is_empty());
+
+    let send = |tree: &mut WidgetTree, phase, y, ms| {
+        tree.dispatch_pointer_gesture_in_window(
+            0,
+            1,
+            PointerDeviceKind::Touch,
+            PointerEvent {
+                pointer: 1,
+                position: Offset::new(100., y),
+                phase,
+                time: now + Duration::from_millis(ms),
+            },
+        );
+    };
+    send(&mut tree, PointerPhase::Down, 100., 10);
+    send(&mut tree, PointerPhase::Move, 0., 100);
+    assert_eq!(kinds(&seen), &LIFECYCLE[..3]);
+    seen.borrow_mut().clear();
+    frame(&mut tree, now + Duration::from_millis(100));
+
+    assert!(controller.jump_to(550.));
+    assert_eq!(controller.offset(), 550.);
+    assert_eq!(
+        kinds(&seen),
+        [
+            ScrollNotificationType::End,
+            ScrollNotificationType::UserScroll,
+            ScrollNotificationType::Start,
+            ScrollNotificationType::Update,
+            ScrollNotificationType::End,
+        ],
+    );
+    assert_eq!(seen.borrow()[1].delta, 0.);
+    seen.borrow_mut().clear();
+    frame(&mut tree, now + Duration::from_millis(200));
+    send(&mut tree, PointerPhase::Move, -100., 300);
+    send(&mut tree, PointerPhase::Up, -100., 400);
+    assert_eq!(controller.offset(), 550.);
+    assert!(seen.borrow().is_empty());
 }

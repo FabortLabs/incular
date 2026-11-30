@@ -2222,6 +2222,7 @@ impl WidgetTree {
             finish_header(&mut header);
             return;
         }
+        activity.release_drag_contact();
         // A listener that requested a driven scroll during the gesture
         // has already taken over by the time Flutter releases that drag.
         // Transfer its bracket directly instead of reporting an idle
@@ -3256,6 +3257,15 @@ impl WidgetTree {
         };
         if expired {
             self.cancel_gesture_stream(key, true);
+            return;
+        }
+        if self.input.scroll_brackets.get(&key).is_some_and(|bracket| {
+            bracket.member == member
+                && bracket.activity.as_ref().is_some_and(OwnedActivity::was_interrupted_by_jump)
+        }) {
+            // The same physical contact is still down, but jumpTo already
+            // disposed the drag. Do not arm a new activity from its moves.
+            self.cancel_gesture_stream(key, false);
             return;
         }
         self.update_drag_from_action(key, member, action);

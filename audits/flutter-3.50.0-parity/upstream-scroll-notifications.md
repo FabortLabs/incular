@@ -120,3 +120,23 @@ passed all 44 tests. Six older list controls now assert the actual
 direction/update/idle lifecycle while retaining their physics checks;
 the wider list target now has 68 passes and the same other 32 failures.
 No registration credit was added for authored controls.
+
+## Jumping while a finger is down
+
+The pinned `scroll_view_test.dart:1005` scenario first has an accepted
+touch drag. Calling jumpTo(550) closes that drag with End and idle,
+then publishes the separate Start, Update, End bracket for the jump.
+The same pointer can move again without changing pixels or emitting
+another scroll notification. Before the fix it published only Update
+inside the live drag and let the next pointer move scroll again.
+
+A public jump now invalidates the active attached touch's ownership.
+A retained pointer captured before that jump cannot resurrect its
+drag on later moves. A contact that has already been released is
+tracked separately from a pointer still down, keeping the independent
+ballistic behavior and existing driver tests intact. The reentrant
+direction-listener jump also no longer applies a stale drag sample.
+
+The original Flutter case, 88 adjacent widget checks, and 32 scroll
+core checks passed. The wider list suite retained the same 31 older
+failures and added none.

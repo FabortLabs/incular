@@ -6368,3 +6368,4 @@ packages/flutter/test/widgets/scroll_notification_test.dart	115	Scroll notificat
 packages/flutter/test/widgets/scroll_notification_test.dart	172	ScrollNotifications bubble past app widget tree	paired-match	upstream-scroll-notifications.md
 packages/flutter/test/widgets/scroll_notification_test.dart	218	ScrollNotificationObserver	paired-match	upstream-scroll-notifications.md#physical-drag-payloads
 packages/flutter/test/widgets/scroll_notification_test.dart	285	ScrollBar thumb drag triggers scroll start-update-end notifications	paired-match	upstream-scroll-notifications.md#scrollbar-thumb-drag
+packages/flutter/test/widgets/scroll_view_test.dart	1005	Can jumpTo during drag	paired-match	upstream-scroll-notifications.md#jumping-while-a-finger-is-down

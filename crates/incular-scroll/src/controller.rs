@@ -233,6 +233,8 @@ pub(crate) struct ScrollState {
     pub(crate) next_notification_listener: u64,
     pub(crate) notification_context: Option<(incular_config::Axis, bool)>,
     pub(crate) activity_active: bool,
+    pub(crate) activity_has_drag_contact: bool,
+    pub(crate) interrupted_drag_generation: Option<u64>,
     pub(crate) wheel_scrolling_depth: usize,
     pub(crate) activity_changes: Option<incular_core::ChangeNotifier>,
     /// Last offset direction emitted by accepted user input, held through a drag
@@ -809,6 +811,7 @@ impl ScrollController {
             }
             return moved;
         }
+        self.interrupt_active_drag_for_jump();
         self.jump_to_position(offset)
     }
 
