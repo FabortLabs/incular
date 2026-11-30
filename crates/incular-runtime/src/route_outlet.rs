@@ -1060,7 +1060,10 @@ impl RouteOutlet {
             .map(|saved| saved.owner);
         // Top-down visibility: everything paints until (and including) the
         // first opaque page.
-        let exiting = self.animated.borrow().exiting.clone();
+        let (exiting, deferred) = {
+            let animated = self.animated.borrow();
+            (animated.exiting.clone(), animated.deferred_batch.keys().copied().collect::<HashSet<_>>())
+        };
         // A replaced opaque route can still sit between its incoming
         // replacement and older pages. Until that outgoing route is
         // removed, it continues to cover the pages below it.
@@ -1080,6 +1083,9 @@ impl RouteOutlet {
         let mut visible = vec![false; routes.len()];
         let mut occluded = false;
         for (index, route) in routes.iter().enumerate().rev() {
+            if deferred.contains(&route.id) {
+                continue;
+            }
             occluded |= covered_by_replaced.contains(&route.id);
             visible[index] = !occluded;
             // Flutter `TransitionRoute`: a page is opaque only once its
@@ -1102,6 +1108,9 @@ impl RouteOutlet {
             self.append_exiting_widgets(&mut children, &leaving.route);
         }
         for (route, visible) in routes.iter().zip(visible) {
+            if deferred.contains(&route.id) {
+                continue;
+            }
             // Unhosted overlay entries never mount here: `present_frame`
             // rejects their stacks typed (before and after the frame), so
             // reaching that skip means setup-time composition ahead of
@@ -1342,14 +1351,26 @@ impl RouteOutlet {
         let mut state = self.animated.borrow_mut();
         let initial = !state.started;
         state.started = true;
+        // Flutter postpones non-animated adds below a new pushing top.
+        // Until it finishes, that top transitions over the old visible page,
+        // not over an intermediate page that has never been presented.
+        let batch_gate = routes.last().filter(|top| {
+            !initial
+                && decisions.entering(top.id) == Some(PageEntering::Push)
+                && top.transition.route_animation().is_some()
+                && !transition_settled(&top.transition)
+        }).map(|top| top.id);
         let mut pushed = Vec::new();
         for route in &routes {
             let entering = state.seen.insert(route.id);
+            let add = entering && decisions.entering(route.id) == Some(PageEntering::Add);
+            if add && let Some(gate) = batch_gate {
+                state.deferred_batch.insert(route.id, gate);
+            }
             if let Some(animation) = route.transition.route_animation() {
                 let controller = animation.animation();
                 set_policy(&controller);
-                if entering {
-                    let add = decisions.entering(route.id) == Some(PageEntering::Add);
+                if entering && !state.deferred_batch.contains_key(&route.id) {
                     if initial || add {
                         controller.set_value(1.0);
                     } else if controller.is_dismissed() {
@@ -1360,6 +1381,34 @@ impl RouteOutlet {
             if entering {
                 pushed.push(route.id);
             }
+        }
+        let mut batch_completed = Vec::new();
+        if !state.deferred_batch.is_empty() {
+            let indices: HashMap<_, _> = routes.iter().enumerate()
+                .map(|(index, route)| (route.id, index)).collect();
+            let mut completing_gates = HashSet::new();
+            state.deferred_batch.retain(|route, gate| {
+                let Some(&entry_index) = indices.get(route) else {
+                    return false;
+                };
+                let waiting = indices.get(gate).is_some_and(|&gate_index| {
+                    let gate_route = &routes[gate_index];
+                    gate_index > entry_index && !transition_settled(&gate_route.transition)
+                        && gate_route.transition.animation().is_some_and(|controller| {
+                            if !controller.is_done_at(now) {
+                                return true;
+                            }
+                            if completing_gates.insert(*gate) {
+                                batch_completed.push((gate_index, false, controller));
+                            }
+                            false
+                        })
+                });
+                if !waiting && let Some(controller) = routes[entry_index].transition.animation() {
+                    batch_completed.push((entry_index, true, controller));
+                }
+                waiting
+            });
         }
         let live: HashSet<RouteId> = routes.iter().map(|route| route.id).collect();
         let previous = std::mem::take(&mut state.presented);
@@ -1440,6 +1489,9 @@ impl RouteOutlet {
                 .map(|leaving| (&leaving.route, true, leaving.until.is_some())),
         );
         for route in &routes {
+            if state.deferred_batch.contains_key(&route.id) {
+                continue;
+            }
             order.push((route, false, false));
             order.extend(
                 state.exiting.iter()
@@ -1469,6 +1521,16 @@ impl RouteOutlet {
             }
         }
         drop(state);
+        // Flutter flushes the history from the top down. Listeners on
+        // completed additions must not depend on hash iteration order.
+        batch_completed.sort_unstable_by_key(|(index, _, _)| std::cmp::Reverse(*index));
+        for (_, complete, controller) in batch_completed {
+            if complete {
+                controller.set_value(1.0);
+            } else {
+                controller.tick(now);
+            }
+        }
         // A popped route that left on this frame no longer mounts, so the
         // runtime will not tick its controller again: settle it here, at the
         // frame time, so its listeners still hear the dismissal on the frame
@@ -2233,6 +2295,8 @@ struct RouteAnimations {
     started: bool,
     /// Routes whose push animation has been started.
     seen: HashSet<RouteId>,
+    /// Intermediate additions that wait for a specific top route's push.
+    deferred_batch: HashMap<RouteId, RouteId>,
     /// The routes the previous frame presented.
     presented: Vec<Route>,
     /// Routes removed from the navigator but still presented.

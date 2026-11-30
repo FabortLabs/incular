@@ -6518,3 +6518,8 @@ packages/flutter/test/widgets/navigator_test.dart	357	Can remove page before the
 packages/flutter/test/widgets/navigator_test.dart	432	Can push, pop, and replace in sequence	paired-match	upstream-navigator-interrupted-pages.md
 packages/flutter/test/widgets/navigator_test.dart	4760	can repush a page that was previously popped before it has finished popping	paired-match	upstream-navigator-interrupted-pages.md
 packages/flutter/test/widgets/navigator_test.dart	4800	can update pages before a route has finished popping	paired-match	upstream-navigator-interrupted-pages.md
+packages/flutter/test/widgets/navigator_test.dart	390	Zero transition page-based route correctly notifies observers when it is popped	paired-match	upstream-navigator-interrupted-pages.md#batch-visibility-and-zero-duration-controls
+packages/flutter/test/widgets/navigator_test.dart	3843	can handle duplicate page key if update before transition finishes	paired-match	upstream-navigator-interrupted-pages.md#batch-visibility-and-zero-duration-controls
+packages/flutter/test/widgets/navigator_test.dart	4245	Pop no animation page does not crash	paired-match	upstream-navigator-interrupted-pages.md#batch-visibility-and-zero-duration-controls
+packages/flutter/test/widgets/navigator_test.dart	4267	Adds multiple pages won't suddenly jump before top most page finishes pushing	paired-match	upstream-navigator-interrupted-pages.md#batch-visibility-and-zero-duration-controls
+packages/flutter/test/widgets/navigator_test.dart	4839	can update pages before a pageless route has finished popping	paired-match	upstream-navigator-interrupted-pages.md#batch-visibility-and-zero-duration-controls

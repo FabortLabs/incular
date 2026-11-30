@@ -17,3 +17,28 @@ only one copy is left visible. Reapplying a root-only page list
 while an exit is pending preserves the existing root and retires
 the old page. All five focused cases passed without a change to
 production navigation code.
+
+## Batch visibility and zero-duration controls
+
+Pinned :4267 shows the old home and the final new page during a
+declarative multi-page push. The intermediate page is not created
+yet and cannot cover the home or drive its secondary animation.
+The native baseline instead showed the intermediate page immediately.
+The outlet now defers the intermediate additions while their actual
+top route pushes, then installs them in stack order once it completes.
+After Back they are present and become visible in the correct order.
+
+A pinned authored control, `deferred_page_visibility_boundary_test.dart`,
+and the matching native control check the frame just before 300 ms,
+the terminal-value frame at exactly 300 ms, and the completion a
+microsecond later. At the terminal value the old page is still
+visible and the intermediate one is not mounted; actual completion
+occludes the home and admits the retained intermediate page offstage.
+
+Pinned :390 and :4245 also pass: zero-duration page pops reveal the
+old page in one frame and a pop observer sees the departing page and
+the newly current page exactly once. Pinned :3843 repeats the same
+keys while earlier exits overlap without duplicate visible routes.
+Pinned :4839 updates the page history while an independently pushed
+dialog pops and waits for its actual result to complete. All five
+originals and seventeen focused native checks passed.

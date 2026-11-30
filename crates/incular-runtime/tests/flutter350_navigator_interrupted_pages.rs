@@ -197,3 +197,170 @@ fn reapplying_pages_before_the_exit_finishes_keeps_the_root_live() {
     assert!(!host.mounted("second"));
     assert_eq!(host.nav.routes().len(), 1);
 }
+
+#[test]
+fn only_the_original_page_and_the_batch_top_are_visible_until_push_finishes() {
+    let first = page("home");
+    let mut host = Host::mount([first.clone()]);
+    assert_eq!(host.visible("home"), 1);
+    host.set([first, page("child1"), page("child2")], 1);
+    // Tick the newly reconciled route's controller without advancing time.
+    host.draw(1);
+    let top_id = host.id();
+
+    let visibility = |host: &Host| ["home", "child1", "child2"].map(|name| host.visible(name));
+    assert_eq!(visibility(&host), [1, 0, 1]);
+    assert!(!host.mounted("child1"));
+    host.draw(150_001);
+    assert_eq!(visibility(&host), [1, 0, 1]);
+    assert!(!host.mounted("child1"));
+    assert_eq!(host.id(), top_id);
+    host.draw(300_000);
+    assert_eq!(
+        visibility(&host),
+        [1, 0, 1],
+        "one microsecond before completion"
+    );
+    assert!(!host.mounted("child1"));
+    host.draw(300_001);
+    // Flutter's interpolation run reports completion strictly after its
+    // duration. The terminal value can be 1 while the route still pushes.
+    assert_eq!(
+        host.nav
+            .current()
+            .unwrap()
+            .transition
+            .animation()
+            .unwrap()
+            .value(),
+        1.
+    );
+    assert_eq!(
+        visibility(&host),
+        [1, 0, 1],
+        "the terminal-value frame still pushes"
+    );
+    assert!(!host.mounted("child1"));
+    host.draw(300_002);
+    assert_eq!(visibility(&host), [0, 0, 1], "on the completion frame");
+    assert!(
+        host.mounted("child1"),
+        "kept offstage after its deferred add"
+    );
+    assert_eq!(host.nav.pop().unwrap().name, "child2");
+    host.settle(1_200_000);
+    assert_eq!(visibility(&host), [0, 1, 0]);
+    assert_eq!(host.nav.pop().unwrap().name, "child1");
+    host.settle(2_300_000);
+    assert_eq!(visibility(&host), [1, 0, 0]);
+}
+
+#[test]
+fn repeated_same_key_replacements_do_not_duplicate_exiting_routes() {
+    let initial = page("initial");
+    let second = page("second");
+    let mut host = Host::mount([initial.clone()]);
+    host.draw(1);
+    assert_eq!(host.visible("initial"), 1);
+    let initial_id = host.id();
+    host.set([second.clone()], 2);
+    let first_second = host.id();
+    host.draw(3);
+    host.set([initial], 4);
+    assert_ne!(host.id(), initial_id);
+    host.draw(5);
+    host.set([second], 6);
+    assert_ne!(host.id(), first_second);
+    host.settle(7);
+    assert_eq!(host.visible("second"), 1);
+    assert_eq!(host.visible("initial"), 0);
+    assert!(!host.mounted("initial"));
+    assert_eq!(host.nav.routes().len(), 1);
+}
+
+fn instant_page(name: &'static str) -> Page {
+    Page::new(name, Widget::from(Text::new(name)).with_key(name))
+}
+
+#[test]
+fn declaratively_removing_a_zero_duration_page_reveals_the_original_page_in_one_frame() {
+    let first = instant_page("page1");
+    let mut host = Host::mount([first.clone(), instant_page("page2")]);
+    assert_eq!(host.visible("page2"), 1);
+    host.nav
+        .set_pop_guard(|_| incular_navigation::PopDecision::Deny);
+    host.set([first], 1);
+    assert_eq!(host.visible("page1"), 1);
+    assert!(!host.mounted("page2"));
+}
+
+#[test]
+fn popping_a_zero_duration_page_observes_the_departing_and_previous_page_once() {
+    use incular_navigation::NavigationEvent;
+
+    let mut host = Host::mount([instant_page("Page 1"), instant_page("Page 2")]);
+    let observations = Rc::new(RefCell::new(Vec::new()));
+    let nav = host.nav.clone();
+    let _subscription = host.nav.observe({
+        let observations = observations.clone();
+        move |event| {
+            if let NavigationEvent::Popped { route } = event {
+                observations
+                    .borrow_mut()
+                    .push((route.name, nav.current().map(|r| r.name)));
+            }
+        }
+    });
+    assert_eq!(host.nav.pop().unwrap().name, "Page 2");
+    host.draw(1);
+    assert_eq!(
+        *observations.borrow(),
+        [("Page 2".to_owned(), Some("Page 1".to_owned()))]
+    );
+    assert_eq!(host.visible("Page 1"), 1);
+    assert!(!host.mounted("Page 2"));
+}
+
+#[test]
+fn changing_the_pages_during_a_dialog_pop_completes_the_pageless_result() {
+    use incular_navigation::{GeneralDialog, PendingRoute, RouteSettings};
+
+    let open = Rc::new(std::cell::Cell::new(0_u64));
+    let pending = Rc::new(RefCell::new(None::<PendingRoute<()>>));
+    let mut second = page("second");
+    let content = second.child.clone();
+    second.child = Widget::stateful_builder(open.clone(), {
+        let open = open.clone();
+        let pending = pending.clone();
+        move |context| {
+            if open.get() == 1 && pending.borrow().is_none() {
+                let dialog =
+                    GeneralDialog::new(Widget::from(Text::new("dialog")).with_key("dialog"))
+                        .use_root_navigator(false)
+                        .settings(RouteSettings::new("dialog"));
+                *pending.borrow_mut() = Some(dialog.show::<()>(context).unwrap());
+                open.set(2);
+            }
+            content.clone()
+        }
+    });
+    let root = page("initial");
+    let mut host = Host::mount([root.clone(), second]);
+    host.settle(1);
+    assert_eq!(host.visible("second"), 1);
+
+    open.set(1);
+    host.settle(1_020_016);
+    let result = pending.borrow_mut().take().expect("real dialog was pushed");
+    assert_eq!(host.nav.current().unwrap().name, "dialog");
+    assert_eq!(host.visible("dialog"), 1);
+    assert!(!result.is_complete());
+
+    assert_eq!(host.nav.pop().unwrap().name, "dialog");
+    host.set([root], 2_040_000);
+    host.settle(2_040_001);
+    assert!(result.is_complete());
+    assert_eq!(host.visible("initial"), 1);
+    assert!(!host.mounted("dialog"));
+    assert!(!host.mounted("second"));
+}
