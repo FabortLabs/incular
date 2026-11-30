@@ -2389,7 +2389,19 @@ impl WidgetTree {
                         traversal_items,
                     );
                 }
-                self.sort_sibling_group(&mut edges[start..end]);
+                let group = &mut edges[start..end];
+                self.sort_sibling_group(group);
+                // A modal's labeled dismissal follows its content for
+                // accessibility traversal, but the original edge sequence
+                // still drives point dispatch and blocking below the veil.
+                let is_route_barrier = |&(_, _, element): &(u32, u32, ElementId)| {
+                    self.elements.get(element.0).is_some_and(|entry| {
+                        entry.widget.semantic_properties().navigation_barrier_after_content
+                    })
+                };
+                if group.iter().any(is_route_barrier) {
+                    group.sort_by_key(is_route_barrier);
+                }
             }
             start = end;
         }

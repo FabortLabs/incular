@@ -287,6 +287,9 @@ pub(crate) struct SemanticProperties {
     /// semantics even while the opacity is zero.
     pub(super) always_include_semantics: bool,
     pub(super) block_previous_siblings: bool,
+    /// The navigator keeps its closing barrier after its content in reading
+    /// order even though the veil paints before that content.
+    pub(super) navigation_barrier_after_content: bool,
     /// Flutter's `blockUserActions`: affects semantic action exposure only.
     pub(super) block_user_actions: bool,
     pub(super) focus_traversal_policy: Option<FocusTraversalPolicyKind>,

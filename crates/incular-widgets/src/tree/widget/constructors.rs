@@ -2284,6 +2284,15 @@ impl Widget {
         self.semantic_properties_mut().merge_descendants = true;
         self
     }
+    /// Orders a navigator's barrier after the dialog in semantic traversal,
+    /// without changing the barrier's paint order or what it blocks.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_navigation_barrier_after_content(mut self) -> Self {
+        self.semantic_properties_mut().navigation_barrier_after_content = true;
+        self
+    }
+
     pub(crate) fn blocks_preceding_semantic_siblings(&self) -> bool {
         self.semantic_properties().block_previous_siblings
     }

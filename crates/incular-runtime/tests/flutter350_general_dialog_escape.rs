@@ -717,3 +717,127 @@ fn the_default_dialog_content_fades_linearly_in_both_directions() {
         })
     );
 }
+
+/// routes_test.dart:1849 (iOS variant)
+#[test]
+fn a_popup_scope_precedes_its_labeled_barrier_in_accessibility_traversal() {
+    use incular_config::TargetPlatform;
+    use incular_semantics::{
+        SemanticActionKind, SemanticAnnotationFlag, SemanticNodeId, SemanticsTree,
+    };
+    use incular_widgets::{Semantics, Text};
+
+    let mut fixture =
+        Fixture::with_view(false, FOLDABLE_VIEW, Vec::new(), Some(TextDirection::Ltr));
+    fixture
+        .runtime
+        .set_text_target_platform(TargetPlatform::Ios);
+    fixture
+        .navigator
+        .replace(Route::new("/home", Text::new("underlying page")));
+    fixture.draw(2);
+    let child = Semantics::new(Text::new("Hello World"))
+        .container(true)
+        .explicit_child_nodes(true)
+        .scopes_route(true);
+    fixture.navigator.push(
+        PageRouteBuilder::new("/popup", child)
+            .presentation(RoutePresentation::popup(Some(ModalBarrier {
+                color: Color::BLACK,
+                dismissible: true,
+                label: Some(String::from("test label")),
+            })))
+            .transition_duration(Duration::from_millis(100))
+            .build()
+            .barrier_curve(Curves::LINEAR),
+    );
+    fixture.draw(3);
+    fixture.draw(104);
+    let tree = fixture.runtime.tree().semantics();
+    let reading = |tree: &SemanticsTree| {
+        let mut pending: Vec<_> = tree.roots().iter().rev().copied().collect();
+        let mut visited = Vec::<SemanticNodeId>::new();
+        while let Some(id) = pending.pop() {
+            let node = tree.node(id).unwrap();
+            visited.push(id);
+            pending.extend(node.children.iter().rev().copied());
+        }
+        visited
+    };
+    let visited = reading(tree);
+    let labels: Vec<_> = visited
+        .iter()
+        .filter_map(|&id| tree.node(id).unwrap().label.as_deref())
+        .collect();
+    assert_eq!(labels, ["Hello World", "test label"]);
+
+    let widgets = fixture.runtime.tree();
+    let mut pending = widgets.semantic_inverse_hit_test_roots();
+    pending.reverse();
+    let mut point_order = Vec::new();
+    while let Some(id) = pending.pop() {
+        let node = tree.node(id).unwrap();
+        point_order.extend(node.label.as_deref());
+        let children = widgets.semantic_inverse_hit_test_children(id).unwrap();
+        pending.extend(children.into_iter().rev());
+    }
+    assert_eq!(point_order, ["test label", "Hello World"]);
+
+    let scope = visited
+        .iter()
+        .filter_map(|&id| tree.node(id))
+        .find(|node| {
+            node.state
+                .annotation_flags
+                .get(SemanticAnnotationFlag::ScopesRoute)
+                == Some(true)
+        })
+        .unwrap();
+    assert!(
+        scope
+            .children
+            .iter()
+            .any(|&id| { tree.node(id).unwrap().label.as_deref() == Some("Hello World") })
+    );
+    let barrier = visited
+        .iter()
+        .filter_map(|&id| tree.node(id))
+        .find(|node| node.label.as_deref() == Some("test label"))
+        .unwrap();
+    assert_eq!(barrier.state.text_direction, Some(TextDirection::Ltr));
+    assert_eq!(
+        barrier.actions,
+        [SemanticActionKind::Activate, SemanticActionKind::Dismiss]
+    );
+    assert_eq!(
+        barrier.bounds,
+        Rect::from_origin_size(Offset::ZERO, FOLDABLE_VIEW)
+    );
+}
+
+#[test]
+fn the_public_general_dialog_creates_an_accessibility_scope_for_its_content() {
+    use incular_semantics::SemanticAnnotationFlag;
+    use incular_widgets::Text;
+
+    let mut fixture = Fixture::new(false);
+    fixture
+        .show(GeneralDialog::new(Text::new("Settings dialog")).transition_duration(Duration::ZERO))
+        .unwrap();
+    fixture.draw(2);
+    let tree = fixture.runtime.tree().semantics();
+    let (_, scope) = tree
+        .iter()
+        .find(|(_, node)| {
+            node.state
+                .annotation_flags
+                .get(SemanticAnnotationFlag::ScopesRoute)
+                == Some(true)
+        })
+        .unwrap();
+    assert!(
+        scope.children.iter().any(|&child| {
+            tree.node(child).unwrap().label.as_deref() == Some("Settings dialog")
+        })
+    );
+}

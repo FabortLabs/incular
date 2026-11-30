@@ -78,6 +78,7 @@ pub struct ModalBarrier {
     dismissible: bool,
     semantics_label: Option<String>,
     barrier_semantics_dismissible: bool,
+    after_route_content: bool,
     semantics_on_tap_hint: Option<String>,
     clip_details_notifier: Option<Rc<ValueNotifier<EdgeInsets>>>,
     on_dismiss: Option<Rc<dyn Fn()>>,
@@ -99,6 +100,7 @@ impl ModalBarrier {
             dismissible: true,
             semantics_label: None,
             barrier_semantics_dismissible: true,
+            after_route_content: false,
             semantics_on_tap_hint: None,
             clip_details_notifier: None,
             on_dismiss: None,
@@ -229,6 +231,14 @@ impl AnimatedModalBarrier {
         self
     }
 
+    /// Orders the mounted barrier after the route's content when traversing semantics.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn after_route_content(mut self, value: bool) -> Self {
+        self.barrier = self.barrier.after_route_content(value);
+        self
+    }
+
     /// Sets the accessibility label exposed for the modal barrier.
     #[must_use]
     pub fn semantics_label(mut self, label: impl Into<String>) -> Self {
@@ -309,6 +319,14 @@ impl ModalBarrier {
     #[must_use]
     pub fn barrier_semantics_dismissible(mut self, value: bool) -> Self {
         self.barrier_semantics_dismissible = value;
+        self
+    }
+
+    /// Orders the mounted barrier after the route's content when traversing semantics.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn after_route_content(mut self, value: bool) -> Self {
+        self.after_route_content = value;
         self
     }
 
@@ -434,6 +452,9 @@ impl ModalBarrier {
                 }
             } else {
                 veil = veil.semantics(explicit);
+            }
+            if semantic_dismiss && self.after_route_content {
+                veil = veil.with_navigation_barrier_after_content();
             }
         }
         // Inner block hides a child behind the veil; the outer block on

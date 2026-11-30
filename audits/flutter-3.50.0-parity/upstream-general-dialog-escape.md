@@ -101,3 +101,19 @@ actual ordered compositor opacity commands and the content's removal
 at 201 ms, separately from the barrier's eased opacity. All 19 native
 dialog tests passed. These are supplemental checks; the original
 focus case was already counted and is not credited twice.
+
+## Screen-reader order and route semantics
+
+The unchanged iOS variant of `routes_test.dart:1849` passed. The native
+baseline exposed the barrier's dismissal before the dialog's contents.
+The mounted outlet now presents the route scope and its text before
+the labeled dismissal for semantic traversal, while retaining physical
+point order and keeping the background page out of the semantic tree.
+The dialog's actual barrier exposes activation and dismissal, the
+correct text direction, and the full 800-by-600 bounds. The public
+`GeneralDialog` also supplies the explicit route scope for its content.
+
+All 21 native dialog cases and six traversal/point-order controls
+passed. Twenty additional standalone modal-barrier checks passed
+with the same traversal implementation. The iOS target is emulated
+in the native semantic tree, not tested on a physical VoiceOver device.

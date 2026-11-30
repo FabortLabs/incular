@@ -1282,7 +1282,7 @@ impl RouteOutlet {
         let mut layers = Vec::with_capacity(entries.len() * 2);
         for entry in entries {
             if let Some(barrier) = &entry.barrier {
-                layers.push(self.veil_widget(route.id, barrier, None, None, false));
+                layers.push(self.veil_widget(route.id, barrier, None, None, false, false));
             }
             layers.push(entry.child.clone());
         }
@@ -1491,7 +1491,7 @@ impl RouteOutlet {
             }
             _ => (None, None, exiting),
         };
-        self.veil_widget(route.id, barrier, animation, builder, ignoring)
+        self.veil_widget(route.id, barrier, animation, builder, ignoring, true)
     }
 
     fn veil_widget(
@@ -1501,6 +1501,7 @@ impl RouteOutlet {
         animation: Option<Animation<incular_core::Color>>,
         builder: Option<(RouteBarrierBuilder, RouteBarrierDetails)>,
         ignoring: bool,
+        route_barrier: bool,
     ) -> Widget {
         let navigator = self.navigator.clone();
         let barrier = barrier.clone();
@@ -1517,6 +1518,7 @@ impl RouteOutlet {
             let veiled: Widget = if let Some(animation) = &animation {
                 let mut veil = AnimatedModalBarrier::with_color(animation.clone())
                     .dismissible(barrier.dismissible)
+                    .after_route_content(route_barrier)
                     .dismissal_handler(dismiss);
                 if let Some(label) = &barrier.label {
                     veil = veil.semantics_label(label.clone());
@@ -1526,6 +1528,7 @@ impl RouteOutlet {
                 let mut veil = ModalBarrierWidget::new()
                     .color((barrier.color.alpha != 0).then_some(barrier.color))
                     .dismissible(barrier.dismissible)
+                    .after_route_content(route_barrier)
                     .dismissal_handler(dismiss);
                 if let Some(label) = &barrier.label {
                     veil = veil.semantics_label(label.clone());

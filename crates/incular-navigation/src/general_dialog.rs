@@ -2,7 +2,7 @@ use std::{error::Error, fmt, rc::Rc, time::Duration};
 
 use incular_core::{Color, Offset};
 use incular_widgets::{
-    BuildContext, DisplayFeatureSubScreen, DoubleAnimation, FadeTransition, Widget,
+    BuildContext, DisplayFeatureSubScreen, DoubleAnimation, FadeTransition, Semantics, Widget,
 };
 
 use crate::{
@@ -132,7 +132,10 @@ impl GeneralDialog {
             Some(anchor) => screen.anchor_point(anchor),
             None => screen,
         };
-        let mut builder = PageRouteBuilder::new("", screen)
+        let content = Semantics::new(screen)
+            .scopes_route(true)
+            .explicit_child_nodes(true);
+        let mut builder = PageRouteBuilder::new("", content)
             .presentation(RoutePresentation::modal(self.barrier))
             .transition_duration(self.duration)
             .reverse_transition_duration(self.duration)
