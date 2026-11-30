@@ -7320,3 +7320,8 @@ packages/flutter/test/widgets/scroll_behavior_test.dart	389	physics	paired-match
 packages/flutter/test/widgets/scroll_behavior_test.dart	434	platform	paired-match	upstream-scroll-behavior.md#copied-policies
 packages/flutter/test/widgets/scroll_behavior_test.dart	495	scrollbar	paired-match	upstream-scroll-behavior.md#copied-policies
 packages/flutter/test/widgets/scroll_behavior_test.dart	515	overscroll	paired-match	upstream-scroll-behavior.md#copied-policies
+packages/flutter/test/widgets/scroll_physics_test.dart	33	ScrollPhysics.allowSelectionEdgeScrolling	paired-match	upstream-scroll-physics.md#boundary-primitives
+packages/flutter/test/widgets/scroll_physics_test.dart	179	easing an overscroll still has resistance	paired-match	upstream-scroll-physics.md#boundary-primitives
+packages/flutter/test/widgets/scroll_physics_test.dart	198	no resistance when not overscrolled	paired-match	upstream-scroll-physics.md#boundary-primitives
+packages/flutter/test/widgets/scroll_physics_test.dart	287	frictionFactor	paired-match	upstream-scroll-physics.md#boundary-primitives
+packages/flutter/test/widgets/scroll_physics_test.dart	302	ClampingScrollPhysics assertion test	paired-match	upstream-scroll-physics.md#boundary-primitives

@@ -49,21 +49,12 @@ fn bouncing_finger_offset(
             0.
         }
     };
-    // `frictionFactor`: starts at 0.52 (0.26 when fast) and hardens as more
-    // of the viewport is dragged past the edge.
-    let friction_factor = |overscroll_fraction: f32| {
-        (1. - overscroll_fraction).powi(2)
-            * match rate {
-                ScrollDecelerationRate::Fast => 0.26,
-                ScrollDecelerationRate::Normal => 0.52,
-            }
-    };
     // Apply less resistance when easing the overscroll than when tensioning.
-    let friction = if easing {
-        friction_factor(fraction(past - offset.abs()))
+    let friction = rate.friction_factor(fraction(if easing {
+        past - offset.abs()
     } else {
-        friction_factor(fraction(past))
-    };
+        past
+    }));
     let direction = offset.signum();
     if easing && rate == ScrollDecelerationRate::Fast {
         return direction * offset.abs();
@@ -131,6 +122,36 @@ pub enum ScrollDecelerationRate {
     /// Faster deceleration with harder overscroll resistance.
     Fast,
 }
+
+impl ScrollDecelerationRate {
+    fn friction_factor(self, overscroll_fraction: f32) -> f32 {
+        let normal = match self {
+            Self::Fast => 0.26,
+            Self::Normal => 0.52,
+        };
+        (1. - overscroll_fraction).powi(2) * normal
+    }
+}
+
+/// Clamping boundary conditions are only evaluated for a new position.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RedundantBoundaryRequest {
+    pub physics: ScrollPhysics,
+    pub metrics: crate::ScrollMetrics,
+    pub proposed_position: f32,
+}
+
+impl std::fmt::Display for RedundantBoundaryRequest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "ClampingScrollPhysics.apply_boundary_conditions: proposed position {} equals the current position; evaluate only when pixels change",
+            self.proposed_position,
+        )
+    }
+}
+
+impl std::error::Error for RedundantBoundaryRequest {}
 
 /// Boundary behavior for the unified [`ScrollPhysics`] policy.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -418,6 +439,75 @@ impl ScrollPhysics {
     pub const fn fixed_extent_snapping(mut self, extent: f32) -> Self {
         self.snap = SnapPhysics::FixedExtent { extent };
         self
+    }
+
+    /// The configured bouncing resistance at a fractional overscroll extent.
+    /// A resting mobile scroll begins at 0.52; fast physics begin at 0.26.
+    #[must_use]
+    pub fn friction_factor(&self, overscroll_fraction: f32) -> f32 {
+        self.deceleration_rate().friction_factor(overscroll_fraction)
+    }
+
+    /// Resists a user drag delta in finger coordinates before applying it to
+    /// the position. Clamping and in-range bouncing pass the delta through.
+    #[must_use]
+    pub fn apply_physics_to_user_offset(&self, metrics: crate::ScrollMetrics, offset: f32) -> f32 {
+        match self.boundary {
+            BoundaryPhysics::Bouncing { deceleration_rate }
+                if offset != 0. && metrics.out_of_range() =>
+            {
+                bouncing_finger_offset(
+                    deceleration_rate,
+                    metrics.pixels,
+                    offset,
+                    metrics.min_scroll_extent,
+                    metrics.max_scroll_extent,
+                    metrics.viewport_dimension,
+                )
+            }
+            _ => offset,
+        }
+    }
+
+    /// Returns the signed portion of a proposed movement rejected by the
+    /// bounds. A clamping position already past an edge can move inward
+    /// gradually; only motion farther outside is blocked. Bouncing rejects
+    /// nothing.
+    ///
+    /// # Errors
+    ///
+    /// Clamping reports a redundant request when the proposed position equals
+    /// the current pixels, with the original physics and metrics preserved.
+    pub fn apply_boundary_conditions(
+        &self,
+        metrics: crate::ScrollMetrics,
+        proposed_position: f32,
+    ) -> Result<f32, RedundantBoundaryRequest> {
+        if self.boundary != BoundaryPhysics::Clamping {
+            return Ok(0.);
+        }
+        let pixels = metrics.pixels;
+        let min = metrics.min_scroll_extent;
+        let max = metrics.max_scroll_extent;
+        if proposed_position == pixels {
+            return Err(RedundantBoundaryRequest {
+                physics: *self,
+                metrics,
+                proposed_position,
+            });
+        }
+        let rejected = if (proposed_position < pixels && pixels <= min)
+            || (max <= pixels && pixels < proposed_position)
+        {
+            proposed_position - pixels
+        } else if proposed_position < min && min < pixels {
+            proposed_position - min
+        } else if pixels < max && max < proposed_position {
+            proposed_position - max
+        } else {
+            0.
+        };
+        Ok(rejected)
     }
 
     /// Applies a raw logical delta. Bounds are normalized, non-finite input is

@@ -38,7 +38,8 @@ pub use notifications::{
     ScrollNotificationType,
 };
 pub use physics::{
-    BoundaryPhysics, ClampingScrollPhysics, ScrollBallisticFactory, ScrollDecelerationRate, ScrollDelta, ScrollPhysics,
+    BoundaryPhysics, ClampingScrollPhysics, RedundantBoundaryRequest, ScrollBallisticFactory,
+    ScrollDecelerationRate, ScrollDelta, ScrollPhysics,
     ScrollSpringStep, Scrollability, SnapPhysics,
 };
 pub use scrollbar::{
