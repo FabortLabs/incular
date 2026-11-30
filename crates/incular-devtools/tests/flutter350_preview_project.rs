@@ -86,3 +86,91 @@ fn an_explicit_relative_project_does_not_follow_an_unrelated_invocation_root() {
     assert_eq!(project.scaffold_path(), app.join(".widget_preview"));
     assert!(!project.scaffold_path().exists());
 }
+
+#[test]
+fn a_fresh_project_prepares_and_reuses_its_cargo_scaffold_then_repairs_missing_output() {
+    use incular_devtools::preview_manifest::{PreviewRegeneration, PreviewScaffoldInvalidation};
+
+    const TEMPLATE: &str = "[package]\nname='preview-host'\nversion='0.1.0'\n";
+    const UPDATED: &str =
+        "[package]\nname='preview-host'\nversion='0.2.0'\n[features]\npreview=[]\n";
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("fresh project");
+    package(&root, "widget_demo");
+    let project = PreviewProject::locate(&root, &[]).unwrap();
+    let scaffold = project.scaffold_path();
+    let manifest = project.preview_manifest("sdk1");
+    assert!(!root.join("target").exists());
+    assert!(!scaffold.exists());
+    assert_eq!(
+        manifest.prepare_cargo_scaffold(TEMPLATE).unwrap(),
+        PreviewRegeneration::Scaffold(PreviewScaffoldInvalidation::MissingScaffold)
+    );
+    let host = scaffold.join("Cargo.toml");
+    let generated = fs::read_to_string(&host).unwrap();
+    let parsed: toml::Table = generated.parse().unwrap();
+    assert_eq!(parsed["package"]["name"].as_str(), Some("preview-host"));
+    let canonical = root.canonicalize().unwrap();
+    let path = canonical.to_str().unwrap();
+    let expected = if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.to_owned()
+    };
+    assert_eq!(
+        parsed["dependencies"]["widget_demo"]["path"].as_str(),
+        Some(expected.as_str())
+    );
+    let marker = fs::read(manifest.path()).unwrap();
+    assert_eq!(
+        manifest.prepare_cargo_scaffold(TEMPLATE).unwrap(),
+        PreviewRegeneration::None
+    );
+    assert_eq!(fs::read(manifest.path()).unwrap(), marker);
+    assert_eq!(fs::read_to_string(&host).unwrap(), generated);
+
+    assert!(
+        manifest
+            .prepare_cargo_scaffold("this will not parse")
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(&host).unwrap(), generated);
+    assert_eq!(fs::read(manifest.path()).unwrap(), marker);
+    assert_eq!(
+        manifest.prepare_cargo_scaffold(UPDATED).unwrap(),
+        PreviewRegeneration::Scaffold(PreviewScaffoldInvalidation::HostTemplateChanged)
+    );
+    let parsed: toml::Table = fs::read_to_string(&host).unwrap().parse().unwrap();
+    assert_eq!(parsed["package"]["version"].as_str(), Some("0.2.0"));
+    assert!(
+        parsed["features"]
+            .as_table()
+            .unwrap()
+            .contains_key("preview")
+    );
+    fs::remove_file(&host).unwrap();
+    assert_eq!(
+        manifest.prepare_cargo_scaffold(UPDATED).unwrap(),
+        PreviewRegeneration::Scaffold(PreviewScaffoldInvalidation::MissingHostManifest)
+    );
+    assert!(host.is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn scaffold_preparation_refuses_to_write_through_an_existing_symlink() {
+    let fixture = tempfile::tempdir().unwrap();
+    let project = fixture.path().join("project");
+    let unrelated = fixture.path().join("unrelated");
+    package(&project, "project");
+    package(&unrelated, "unrelated");
+    let selection = PreviewProject::locate(&project, &[]).unwrap();
+    std::os::unix::fs::symlink(&unrelated, selection.scaffold_path()).unwrap();
+    let marker = unrelated.join(incular_devtools::preview_manifest::PreviewManifest::FILE_NAME);
+    let existing = fs::read(unrelated.join("Cargo.toml")).unwrap();
+    let scaffold = selection.preview_manifest("sdk1");
+    let result = scaffold.prepare_cargo_scaffold("[package]\nname='new_host'\nversion='0.1.0'\n");
+    assert!(result.is_err());
+    assert!(!marker.exists());
+    assert_eq!(fs::read(unrelated.join("Cargo.toml")).unwrap(), existing);
+}

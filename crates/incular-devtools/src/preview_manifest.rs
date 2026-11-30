@@ -43,6 +43,12 @@ pub enum PreviewScaffoldInvalidation {
     /// The manifest is absent, incomplete, or not valid JSON.
     #[error("the widget preview manifest is missing or invalid")]
     InvalidManifest,
+    /// The generated Cargo host manifest is missing.
+    #[error("the Cargo preview host manifest is missing")]
+    MissingHostManifest,
+    /// The shipped preview host template no longer matches the generated copy.
+    #[error("the Cargo preview host template changed")]
+    HostTemplateChanged,
     /// The on-disk manifest was written by a different schema.
     #[error("the widget preview manifest format changed")]
     ManifestVersionChanged,
@@ -80,12 +86,24 @@ pub enum PreviewManifestError {
     },
 }
 
+/// Failure to prepare a reusable Cargo preview scaffold.
+#[derive(Debug, thiserror::Error)]
+pub enum PreviewScaffoldPreparationError {
+    /// Preview cache metadata could not be read or updated.
+    #[error(transparent)]
+    Metadata(#[from] PreviewManifestError),
+    /// The generated Cargo manifest or a dependency could not be prepared.
+    #[error(transparent)]
+    Dependencies(#[from] crate::preview_dependencies::PreviewDependenciesError),
+}
+
 impl PreviewManifest {
     /// Name of the generated file in the scaffold's directory.
     pub const FILE_NAME: &str = "preview_manifest.json";
     /// Incular's format. This stores Cargo files, not Flutter pubspecs.
     pub const VERSION: &str = "1";
     const PROJECT_HASHES: &str = "project-manifest-hashes";
+    const HOST_TEMPLATE_HASH: &str = "cargo-host-template-hash";
 
     /// Binds the host's scaffold to an SDK identity and root Cargo.toml.
     #[must_use]
@@ -127,6 +145,76 @@ impl PreviewManifest {
             host_template,
             projects,
         )
+    }
+
+    /// Creates or refreshes the Cargo portion of a preview scaffold.
+    /// Reopening an unchanged scaffold does not rewrite its manifest or
+    /// metadata. A lost generated Cargo.toml or changed host template is
+    /// repaired independently of the project's own dependency changes.
+    pub fn prepare_cargo_scaffold(
+        &self,
+        host_template: &str,
+    ) -> Result<PreviewRegeneration, PreviewScaffoldPreparationError> {
+        let template_hash = fingerprint(host_template.bytes());
+        let host = self.scaffold.join("Cargo.toml");
+        for (path, directory) in [
+            (self.scaffold.clone(), true),
+            (host.clone(), false),
+            (self.path(), false),
+        ] {
+            match fs::symlink_metadata(&path) {
+                Ok(metadata)
+                    if if directory {
+                        metadata.is_dir()
+                    } else {
+                        metadata.is_file()
+                    } => {}
+                Ok(_) => {
+                    return Err(Self::io(
+                        &path,
+                        io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            "preview cache entries must not be symlinks or unexpected file types",
+                        ),
+                    )
+                    .into());
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(Self::io(&path, error).into()),
+            }
+        }
+        let mut work = self.regeneration()?;
+        if !matches!(work, PreviewRegeneration::Scaffold(_)) {
+            if !host.try_exists().map_err(|error| Self::io(&host, error))? {
+                work =
+                    PreviewRegeneration::Scaffold(PreviewScaffoldInvalidation::MissingHostManifest);
+            }
+            if !matches!(work, PreviewRegeneration::Scaffold(_)) {
+                let cached = self.read_manifest()?;
+                if cached
+                    .as_ref()
+                    .and_then(|manifest| manifest.get(Self::HOST_TEMPLATE_HASH))
+                    .and_then(Value::as_str)
+                    != Some(template_hash.as_str())
+                {
+                    work = PreviewRegeneration::Scaffold(
+                        PreviewScaffoldInvalidation::HostTemplateChanged,
+                    );
+                }
+            }
+        }
+        if work != PreviewRegeneration::None {
+            let metadata = json!({
+                "version": Self::VERSION,
+                "sdk-version": self.sdk_version,
+                Self::PROJECT_HASHES: self.project_hashes()?,
+                Self::HOST_TEMPLATE_HASH: template_hash,
+            });
+            // Record the new inputs only after the Cargo write succeeds.
+            self.write_scaffold_dependencies(host_template)?;
+            self.write_manifest(&metadata)?;
+        }
+        Ok(work)
     }
 
     /// Replaces a generated scaffold's optional web assets with a
@@ -387,15 +475,7 @@ impl PreviewManifest {
                 )
             })?;
             // Re-serialize parsed TOML to ignore comments and formatting.
-            // FNV-1a is a stable versioned cache fingerprint, not an
-            // identity proof or a security digest.
-            let hash = manifest
-                .to_string()
-                .bytes()
-                .fold(0xCBF2_9CE4_8422_2325u64, |hash, byte| {
-                    (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01B3)
-                });
-            hashes.insert(key.to_owned(), format!("{hash:016x}"));
+            hashes.insert(key.to_owned(), fingerprint(manifest.to_string().bytes()));
         }
         Ok(hashes)
     }
@@ -406,4 +486,14 @@ impl PreviewManifest {
             source,
         }
     }
+}
+
+
+// FNV-1a is a stable cache fingerprint, not an identity proof or a
+// security digest.
+fn fingerprint(bytes: impl Iterator<Item = u8>) -> String {
+    let hash = bytes.fold(0xCBF2_9CE4_8422_2325u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01B3)
+    });
+    format!("{hash:016x}")
 }

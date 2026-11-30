@@ -7115,3 +7115,4 @@ packages/flutter/test/widgets/editable_text_test.dart	16820	material spell check
 packages/flutter/test/widgets/editable_text_test.dart	3052	can dynamically disable select all option in toolbar - cupertino	scope-excluded	upstream-editable-controls-and-routes.md
 packages/flutter/test/widgets/editable_text_test.dart	9851	Deleting text with keyboard backspace does not trigger assertion on CupertinoPageRoute	paired-match	upstream-editable-controls-and-routes.md
 packages/flutter/test/widgets/editable_text_test.dart	15789	selectionControls can be updated	paired-match	upstream-editable-controls-and-routes.md
+dev/integration_tests/widget_preview_scaffold/test/template_change_detection_smoke_test.dart	13	Widget Preview Scaffold template change detection	partial-match	upstream-preview-cargo-template-recovery.md
