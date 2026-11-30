@@ -6624,3 +6624,6 @@ packages/flutter/test/widgets/heroes_test.dart	2975	Can still trigger hero even 
 packages/flutter/test/widgets/heroes_test.dart	3142	From hero's state should be preserved, heroes work well with child widgets that has global keys	paired-match	upstream-hero-layout-lifetime.md#initial-navigation-replacements-and-global-keys
 packages/flutter/test/widgets/heroes_test.dart	1759	Hero createRectTween	paired-match	frame-hero-return-flight.md#custom-rectangle-tween-and-non-fullscreen-navigator
 packages/flutter/test/widgets/heroes_test.dart	1881	Hero createRectTween for Navigator that is not full screen	paired-match	frame-hero-return-flight.md#custom-rectangle-tween-and-non-fullscreen-navigator
+packages/flutter/test/widgets/heroes_test.dart	2483	Can push/pop on outer Navigator if nested Navigator contains Heroes	paired-match	upstream-hero-nested-selection.md
+packages/flutter/test/widgets/heroes_test.dart	2559	Can hero from route in root Navigator to route in nested Navigator	paired-match	upstream-hero-nested-selection.md
+packages/flutter/test/widgets/heroes_test.dart	2656	Can push/pop on outer Navigator if nested Navigators contains same Heroes	paired-match	upstream-hero-nested-selection.md

@@ -345,7 +345,7 @@ struct HeroEntry {
     config: RefCell<Hero>,
     geometry: HeroBoxProbe,
     media: RefCell<Option<Rc<MediaQueryData>>>,
-    route: RefCell<Weak<RouteHeroesInner>>,
+    routes: RefCell<Vec<Weak<RouteHeroesInner>>>,
     enabled: Cell<bool>,
     /// `_placeholderSize`.
     placeholder: Cell<Option<Size>>,
@@ -362,8 +362,7 @@ impl HeroEntry {
 
     /// The hero's box in its route's coordinates, once laid out:
     /// `_boundingBoxFor(hero, route.subtreeContext)`.
-    fn location(&self) -> Option<Rect> {
-        let route = self.route.borrow().upgrade()?;
+    fn location(&self, route: &RouteHeroesInner) -> Option<Rect> {
         let (hero, size) = self.geometry.measured()?;
         let content = route.content.measured()?.0.inverse()?;
         let rect = content
@@ -408,6 +407,7 @@ impl RetainedState for HeroState {
         self.0.enabled.set(false);
         self.0.geometry.geometry.0.set(None);
         self.0.media.borrow_mut().take();
+        self.0.routes.borrow_mut().clear();
     }
 
     fn rebind_revision(&self, revision: Rc<Cell<u64>>) {
@@ -431,7 +431,7 @@ impl From<Hero> for Widget {
                         config: RefCell::new(value.clone()),
                         geometry: HeroBoxProbe::new(),
                         media: RefCell::new(None),
-                        route: RefCell::new(Weak::new()),
+                        routes: RefCell::new(Vec::new()),
                         enabled: Cell::new(true),
                         placeholder: Cell::new(None),
                         include_child: Cell::new(true),
@@ -452,9 +452,18 @@ impl From<Hero> for Widget {
                 entry
                     .enabled
                     .set(context.depend_on::<HeroModeScope>().is_none_or(|mode| mode.0));
-                if let Some(route) = context.find_shared::<RouteHeroesScope>() {
-                    route.0.register(entry);
+                let mut registrations = entry.routes.borrow_mut();
+                registrations.clear();
+                let mut scope = context.depend_on_shared::<RouteHeroesScope>();
+                while let Some(route_scope) = scope {
+                    registrations.push(Rc::downgrade(&route_scope.route));
+                    route_scope.route.register(entry);
+                    scope = route_scope
+                        .contributes_to_ancestor
+                        .then(|| route_scope.ancestor.clone())
+                        .flatten();
                 }
+                drop(registrations);
                 let body = hero_body(entry, context);
                 let body = if cfg!(debug_assertions) {
                     Widget::shared_environment_scope(HERO_ANCESTOR.with(Clone::clone), body)
@@ -504,7 +513,6 @@ struct RouteHeroesInner {
 
 impl RouteHeroesInner {
     fn register(self: &Rc<Self>, entry: &Rc<HeroEntry>) {
-        *entry.route.borrow_mut() = Rc::downgrade(self);
         let mut heroes = self.heroes.borrow_mut();
         heroes.retain(|hero| hero.strong_count() > 0);
         if !heroes.iter().any(|hero| hero.as_ptr() == Rc::as_ptr(entry)) {
@@ -516,8 +524,12 @@ impl RouteHeroesInner {
     fn live_heroes(self: &Rc<Self>) -> RefMut<'_, Vec<Weak<HeroEntry>>> {
         let mut heroes = self.heroes.borrow_mut();
         heroes.retain(|hero| {
-            hero.upgrade()
-                .is_some_and(|hero| std::ptr::eq(hero.route.borrow().as_ptr(), Rc::as_ptr(self)))
+            hero.upgrade().is_some_and(|hero| {
+                hero.routes
+                    .borrow()
+                    .iter()
+                    .any(|route| std::ptr::eq(route.as_ptr(), Rc::as_ptr(self)))
+            })
         });
         heroes
     }
@@ -588,7 +600,11 @@ fn duplicated_hero_tag(tag: &HeroTag) -> FlutterError {
     .expect("one leading summary")
 }
 
-struct RouteHeroesScope(Rc<RouteHeroesInner>);
+struct RouteHeroesScope {
+    route: Rc<RouteHeroesInner>,
+    ancestor: Option<Rc<Self>>,
+    contributes_to_ancestor: bool,
+}
 
 /// The heroes of one route. A navigator wraps each route's content in
 /// [`Self::scope`], inside its transition, so hero locations are in the
@@ -624,11 +640,39 @@ impl RouteHeroes {
     /// An inactive route's content is returned as it is.
     #[must_use]
     pub fn scope(&self, child: Widget) -> Widget {
+        self.scope_nested(child, None)
+    }
+
+    /// An attached nested Navigator gives each route its own registry,
+    /// even without a controller. Only its current PageRoute contributes
+    /// Heroes to requesting ancestor routes.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn scope_nested(&self, child: Widget, ancestor_eligibility: Option<bool>) -> Widget {
+        if let Some(contributes_to_ancestor) = ancestor_eligibility {
+            let route = self.0.clone();
+            return Builder::new(move |context| {
+                let ancestor = context.depend_on_shared::<RouteHeroesScope>();
+                Widget::shared_environment_scope(
+                    Rc::new(RouteHeroesScope {
+                        route: route.clone(),
+                        ancestor,
+                        contributes_to_ancestor,
+                    }),
+                    route.content.wrap(child.clone()),
+                )
+            })
+            .into();
+        }
         if !self.0.active.get() {
             return child;
         }
         Widget::shared_environment_scope(
-            Rc::new(RouteHeroesScope(self.0.clone())),
+            Rc::new(RouteHeroesScope {
+                route: self.0.clone(),
+                ancestor: None,
+                contributes_to_ancestor: false,
+            }),
             self.0.content.wrap(child),
         )
     }
@@ -663,7 +707,7 @@ impl RouteHeroes {
     /// The location of the route's hero with `tag`, once laid out.
     #[must_use]
     pub fn location(&self, tag: &HeroTag) -> Option<Rect> {
-        self.0.heroes().get(tag)?.location()
+        self.0.heroes().get(tag)?.location(&self.0)
     }
 
     /// Whether the hero with `tag` currently shows a placeholder.
@@ -884,7 +928,7 @@ impl Flight {
         {
             None
         } else {
-            self.manifest.to_hero.location().map(|rect| rect.origin)
+            self.manifest.to_hero.location(&self.manifest.to_route.0).map(|rect| rect.origin)
         };
         match origin {
             Some(origin) => {
@@ -1175,8 +1219,8 @@ impl HeroFlights {
             // `isValid`: the destination is laid out, and so is the origin
             // unless the flight is diverted.
             let locations = manifest.as_ref().and_then(|manifest| {
-                let to = manifest.to_hero.location()?;
-                let from = manifest.from_hero.location();
+                let to = manifest.to_hero.location(&manifest.to_route.0)?;
+                let from = manifest.from_hero.location(&manifest.from_route.0);
                 (existing || from.is_some()).then_some((from, to))
             });
             match (manifest, locations) {

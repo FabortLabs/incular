@@ -1273,10 +1273,11 @@ impl RouteOutlet {
         covered_by_hero_preparation: bool,
     ) -> Widget {
         // `ModalRoute.of` for everything the route presents, when enabled.
+        let body = self.route_body(route, is_current);
         let mut content = if self.modal_route_scopes {
-            Widget::environment_scope(TapRegionRouteCurrent(is_current), self.route_body(route))
+            Widget::environment_scope(TapRegionRouteCurrent(is_current), body)
         } else {
-            self.route_body(route)
+            body
         };
         if self.modal_route_scopes
             && (route.requests_focus()
@@ -1373,9 +1374,12 @@ impl RouteOutlet {
     /// route its entries in order, each entry with a barrier preceded by
     /// that barrier's veil (Flutter's `ModalRoute` barrier and content
     /// entries), inside the route's transition and heroes.
-    fn route_body(&self, route: &Route) -> Widget {
+    fn route_body(&self, route: &Route, is_current: bool) -> Widget {
+        let ancestor_eligibility = self.live_parent().is_some().then_some(
+            is_current && matches!(route.presentation, RoutePresentation::Page { .. }),
+        );
         let RoutePresentation::Overlay { entries } = &route.presentation else {
-            return route.presented_child();
+            return route.present_with_nested_heroes(route.child.clone(), ancestor_eligibility);
         };
         let mut layers = Vec::with_capacity(entries.len() * 2);
         for entry in entries {
@@ -1384,10 +1388,11 @@ impl RouteOutlet {
             }
             layers.push(entry.child.clone());
         }
-        route.present(
+        route.present_with_nested_heroes(
             Stack::new(layers)
                 .clip_behavior(self.navigator.clip_behavior())
                 .into(),
+            ancestor_eligibility,
         )
     }
 

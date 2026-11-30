@@ -465,7 +465,19 @@ impl Route {
     /// entries.
     #[must_use]
     pub fn present(&self, content: Widget) -> Widget {
-        let content = self.heroes.scope(content);
+        self.present_with_nested_heroes(content, None)
+    }
+
+    /// Presents an attached nested route with its eligibility for Hero
+    /// selection in the enclosing Navigator.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn present_with_nested_heroes(
+        &self,
+        content: Widget,
+        ancestor_eligibility: Option<bool>,
+    ) -> Widget {
+        let content = self.heroes.scope_nested(content, ancestor_eligibility);
         if let (Some(animation), Some(key)) =
             (self.transition.route_animation(), self.transition_content_key)
         {
