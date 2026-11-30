@@ -7,6 +7,7 @@
 //! runtime install the navigation crate's `dispatch_back` call as the
 //! fallback, while retained widget scopes register ahead of it.
 
+use incular_core::reactivity::{DependencySource, Subscription};
 use serde_json::Value;
 use std::{
     any::Any,
@@ -144,6 +145,7 @@ struct PopGuardEntry {
     can_pop: PopCanPop,
     callback: PopInvoked,
     typed_callback: Option<TypedPopInvoked>,
+    _can_pop_subscription: Option<Subscription>,
 }
 
 struct DispatcherState {
@@ -153,6 +155,7 @@ struct DispatcherState {
     pop_guards: Vec<PopGuardEntry>,
     fallback: Option<Fallback>,
     is_current_route: Option<Rc<dyn Fn() -> bool>>,
+    observed_veto: Option<(bool, DependencySource)>,
     parent: Option<Weak<RefCell<DispatcherState>>>,
     parent_link: Option<BackRegistration>,
 }
@@ -166,6 +169,7 @@ impl Default for DispatcherState {
             pop_guards: Vec::new(),
             fallback: None,
             is_current_route: None,
+            observed_veto: None,
             parent: None,
             parent_link: None,
         }
@@ -205,18 +209,22 @@ impl Drop for BackRegistration {
         let Some(state) = self.state.upgrade() else {
             return;
         };
-        let mut state = state.borrow_mut();
+        let mut entries = state.borrow_mut();
         match self.kind {
             RegistrationKind::Handler => {
-                state.handlers.retain(|entry| entry.id != self.id);
+                entries.handlers.retain(|entry| entry.id != self.id);
             }
             RegistrationKind::Child => {
-                state.children.retain(|entry| entry.id != self.id);
+                entries.children.retain(|entry| entry.id != self.id);
             }
             RegistrationKind::PopGuard => {
-                state.pop_guards.retain(|entry| entry.id != self.id);
+                entries.pop_guards.retain(|entry| entry.id != self.id);
             }
             RegistrationKind::Noop => {}
+        }
+        drop(entries);
+        if matches!(self.kind, RegistrationKind::PopGuard) && !std::thread::panicking() {
+            BackButtonDispatcher { state }.publish_observed_veto();
         }
     }
 }
@@ -314,6 +322,40 @@ impl BackButtonDispatcher {
         guards.iter().any(|can_pop| !can_pop())
     }
 
+    /// Tracks the derived veto, not every guard individually.
+    #[doc(hidden)]
+    pub fn observe_blocking_pop_guard(&self) -> bool {
+        let blocked = self.has_blocking_pop_guard();
+        let mut state = self.state.borrow_mut();
+        let (last, changed) = state
+            .observed_veto
+            .get_or_insert_with(|| (blocked, DependencySource::default()));
+        *last = blocked;
+        changed.track();
+        blocked
+    }
+
+    fn publish_observed_veto(&self) {
+        if self.state.borrow().observed_veto.is_none() {
+            return;
+        }
+        let blocked = self.has_blocking_pop_guard();
+        let source = self
+            .state
+            .borrow_mut()
+            .observed_veto
+            .as_mut()
+            .and_then(|(old, source)| {
+                (*old != blocked).then(|| {
+                    *old = blocked;
+                    source.clone()
+                })
+            });
+        if let Some(source) = source {
+            source.notify();
+        }
+    }
+
     /// Installs the final navigation fallback.  The navigation crate's
     /// `BackDispatcher::dispatch_back` can be adapted here without a crate
     /// dependency cycle.
@@ -399,7 +441,7 @@ impl BackButtonDispatcher {
         can_pop: impl Fn() -> bool + 'static,
         callback: impl Fn(PopAttempt) + 'static,
     ) -> BackRegistration {
-        self.register_pop_guard(Rc::new(can_pop), Rc::new(callback), None)
+        self.register_pop_guard(Rc::new(can_pop), Rc::new(callback), None, None)
     }
 
     pub(super) fn register_typed_pop_scope(
@@ -407,11 +449,13 @@ impl BackButtonDispatcher {
         can_pop: impl Fn() -> bool + 'static,
         callback: impl Fn(PopAttempt) + 'static,
         typed_callback: impl Fn(bool, Option<&dyn Any>) + 'static,
+        can_pop_source: &DependencySource,
     ) -> BackRegistration {
         self.register_pop_guard(
             Rc::new(can_pop),
             Rc::new(callback),
             Some(Rc::new(typed_callback)),
+            Some(can_pop_source),
         )
     }
 
@@ -420,7 +464,16 @@ impl BackButtonDispatcher {
         can_pop: PopCanPop,
         callback: PopInvoked,
         typed_callback: Option<TypedPopInvoked>,
+        can_pop_source: Option<&DependencySource>,
     ) -> BackRegistration {
+        let subscription = can_pop_source.map(|source| {
+            let state = Rc::downgrade(&self.state);
+            source.subscribe((), move || {
+                if let Some(state) = state.upgrade() {
+                    Self { state }.publish_observed_veto();
+                }
+            })
+        });
         let (id, state) = {
             let mut state = self.state.borrow_mut();
             let id = next_id(&mut state);
@@ -429,9 +482,11 @@ impl BackButtonDispatcher {
                 can_pop,
                 callback,
                 typed_callback,
+                _can_pop_subscription: subscription,
             });
             (id, Rc::downgrade(&self.state))
         };
+        self.publish_observed_veto();
         BackRegistration {
             state,
             kind: RegistrationKind::PopGuard,

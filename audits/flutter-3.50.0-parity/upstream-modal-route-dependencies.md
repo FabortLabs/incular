@@ -30,3 +30,17 @@ unchanged aspect. The route's opacity aspect is the presentation
 property, not an intermediate animation sample. The lookup test
 also resolves the actual mounted unit-result animated page.
 Four direct and 13 nearby native controls passed.
+
+## Pop disposition is a derived aspect
+
+Unchanged `routes_test.dart:2532` passed. A native mounted observer
+starts at Bubble, builds once when a real PopScope changes it to
+DoNotPop, and stays idle when another route is pushed above it. A
+second native case toggles two independent vetoes: allowing one
+does not change the disposition, and allowing the last causes
+exactly one new Bubble build.
+
+The scope's mounted dispatcher observes the combined veto rather
+than each guard independently. A veto masks canPop dependencies
+until the disposition can actually change. Two direct and 18
+nearby native tests passed.

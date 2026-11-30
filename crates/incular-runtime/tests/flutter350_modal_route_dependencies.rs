@@ -408,3 +408,91 @@ fn modal_route_lookup_finds_the_actual_unit_result_page_route() {
     assert!(route.is_current());
     assert!(route.route().transition.animation().unwrap().is_completed());
 }
+
+/// routes_test.dart:2532
+#[test]
+fn pop_disposition_watcher_rebuilds_for_a_mounted_pop_entry_but_not_an_unrelated_push() {
+    use incular_navigation::RoutePopDisposition::{Bubble, DoNotPop};
+    use incular_widgets::PopScope;
+    use std::cell::Cell;
+
+    let nav = Navigator::new();
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let probe = Widget::from(Builder::new({
+        let log = log.clone();
+        move |context| {
+            log.borrow_mut()
+                .push(ModalRoute::pop_disposition_of(context).unwrap());
+            SizedBox::expand().into()
+        }
+    }));
+    let vetoed = Rc::new(Cell::new(0));
+    let home = Widget::stateful_builder(vetoed.clone(), {
+        let vetoed = vetoed.clone();
+        move |_| {
+            if vetoed.get() == 0 {
+                probe.clone()
+            } else {
+                PopScope::new(probe.clone()).can_pop(false).into()
+            }
+        }
+    });
+    nav.push(Route::new("/", home));
+    let (mut runtime, outlet) = mount_route_scene(&nav);
+    draw_route_scene(&mut runtime, &outlet);
+    assert_eq!(*log.borrow(), [Bubble]);
+
+    vetoed.set(1);
+    draw_route_scene(&mut runtime, &outlet);
+    assert_eq!(*log.borrow(), [Bubble, DoNotPop]);
+    nav.push(PageRouteBuilder::new("/detail", SizedBox::expand()).build());
+    let now = Instant::now();
+    let bounds = Constraints::tight(Size::new(320., 240.));
+    for elapsed in [0, 350] {
+        RouteOutlet::present_frame_at(
+            &outlet,
+            &mut runtime,
+            bounds,
+            now + Duration::from_millis(elapsed),
+        )
+        .unwrap();
+    }
+    assert_eq!(*log.borrow(), [Bubble, DoNotPop]);
+}
+
+#[test]
+fn a_redundant_veto_change_does_not_rebuild_a_pop_disposition_consumer() {
+    use incular_navigation::RoutePopDisposition::{Bubble, DoNotPop};
+    use incular_widgets::{PopScope, PopScopeController};
+
+    let [first, second] = std::array::from_fn(|_| PopScopeController::new());
+    first.set_can_pop(false);
+    second.set_can_pop(false);
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let inner = PopScope::with_controller(
+        second.clone(),
+        Builder::new({
+            let log = log.clone();
+            move |context| {
+                log.borrow_mut()
+                    .push(ModalRoute::pop_disposition_of(context).unwrap());
+                SizedBox::expand().into()
+            }
+        }),
+    );
+    let nav = Navigator::new();
+    nav.push(Route::new(
+        "/",
+        PopScope::with_controller(first.clone(), inner),
+    ));
+    let (mut runtime, outlet) = mount_route_scene(&nav);
+    draw_route_scene(&mut runtime, &outlet);
+    assert_eq!(*log.borrow(), [DoNotPop]);
+
+    first.set_can_pop(true);
+    draw_route_scene(&mut runtime, &outlet);
+    assert_eq!(*log.borrow(), [DoNotPop], "the second veto is still active");
+    second.set_can_pop(true);
+    draw_route_scene(&mut runtime, &outlet);
+    assert_eq!(*log.borrow(), [DoNotPop, Bubble]);
+}

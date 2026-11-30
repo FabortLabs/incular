@@ -6179,3 +6179,4 @@ packages/flutter/test/widgets/routes_test.dart	2430	ModalRoute.isFirstOf only re
 packages/flutter/test/widgets/routes_test.dart	2464	ModalRoute.isActiveOf only rebuilds when route active state changes	paired-match	upstream-modal-route-dependencies.md#first-active-and-opaque
 packages/flutter/test/widgets/routes_test.dart	2498	ModalRoute.opaqueOf only rebuilds when route opaque state changes	paired-match	upstream-modal-route-dependencies.md#first-active-and-opaque
 packages/flutter/test/widgets/routes_test.dart	2625	ModalRoute.of works for void routes	paired-match	upstream-modal-route-dependencies.md#first-active-and-opaque
+packages/flutter/test/widgets/routes_test.dart	2532	ModalRoute.popDispositionOf rebuilds when PopEntry affects pop disposition	paired-match	upstream-modal-route-dependencies.md#pop-disposition-is-a-derived-aspect

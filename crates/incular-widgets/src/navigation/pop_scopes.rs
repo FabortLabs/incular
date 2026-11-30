@@ -4,6 +4,7 @@ use super::back_dispatch::{
     BackButtonDispatcher, BackDispatchReport, BackHandlerResult, BackRegistration, PopAttempt,
 };
 use crate::Widget;
+use incular_core::reactivity::DependencySource;
 use serde_json::Value;
 use std::{
     any::Any,
@@ -82,6 +83,7 @@ struct PopScopeState {
 #[derive(Clone)]
 pub struct PopScopeController {
     state: Rc<RefCell<PopScopeState>>,
+    can_pop_changes: DependencySource,
 }
 
 impl Default for PopScopeController {
@@ -95,6 +97,7 @@ impl Default for PopScopeController {
                 callback: None,
                 any_callback: None,
             })),
+            can_pop_changes: DependencySource::default(),
         }
     }
 }
@@ -114,7 +117,10 @@ impl PopScopeController {
 
     /// Updates the pop permission without replacing the retained widget.
     pub fn set_can_pop(&self, can_pop: bool) {
-        self.state.borrow_mut().can_pop = can_pop;
+        let changed = std::mem::replace(&mut self.state.borrow_mut().can_pop, can_pop) != can_pop;
+        if changed {
+            self.can_pop_changes.notify();
+        }
     }
 
     /// Installs a callback receiving the final did-pop bit and JSON result.
@@ -171,6 +177,7 @@ impl PopScopeController {
             move || can_pop.can_pop(),
             move |attempt| portable.invoke_pop(attempt.did_pop, attempt.result),
             move |did_pop, result| typed.invoke_result(did_pop, result),
+            &self.can_pop_changes,
         )
     }
 }

@@ -156,7 +156,9 @@ impl ModalRoute {
     /// below subscribe only to the property they expose.
     #[must_use]
     pub fn of(context: &BuildContext<'_>) -> Option<Self> {
-        Self::for_aspect(context, ModalAspect::All)
+        let route = Self::for_aspect(context, ModalAspect::All)?;
+        route.observe_veto();
+        Some(route)
     }
 
     /// Looks up a modal route without creating any status dependencies.
@@ -207,6 +209,30 @@ impl ModalRoute {
     pub fn opaque_of(context: &BuildContext<'_>) -> Option<bool> {
         Self::for_aspect(context, ModalAspect::Opaque)
             .map(|route| route.route.presentation.is_opaque())
+    }
+
+    /// Flutter's `ModalRoute.popDispositionOf`. A veto masks changes to
+    /// canPop until that veto is actually removed or allowed.
+    #[must_use]
+    pub fn pop_disposition_of(context: &BuildContext<'_>) -> Option<RoutePopDisposition> {
+        let route = Self::maybe_of(context)?;
+        if route.observe_veto() {
+            return Some(RoutePopDisposition::DoNotPop);
+        }
+        route
+            .navigator
+            .track_modal_aspect(route.id(), ModalAspect::CanPop);
+        Some(if route.can_pop() {
+            RoutePopDisposition::Pop
+        } else {
+            RoutePopDisposition::Bubble
+        })
+    }
+
+    fn observe_veto(&self) -> bool {
+        self.navigator
+            .mounted_pop_scope(self.route.id)
+            .is_some_and(|scope| scope.observe_blocking_pop_guard())
     }
 
     #[must_use]
