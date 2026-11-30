@@ -37,3 +37,13 @@ the same frame as the anchor. Before the fix the row saw anchor size
 local layout boundary now waits for its popup's deferred layout, so it
 only sees 30×30. Ordinary scrollable views still use their local layout
 boundaries. This supplemental case does not add upstream ledger credit.
+
+The two unchanged GlobalKey reparenting registrations (:2022 and
+:2105) passed. In the native comparison, reversing three already
+mounted manual entries preserves the keyed anchor and runs its
+independently dirtied popup exactly once, after the anchor observes
+the new revision. Moving the portal from the 50-level branch into
+the shallow third entry records no callback in the departed branch.
+The new branch sees the anchor's current revision on its only
+callback. The mounted renders are clean and an idle frame does
+not run either callback again.

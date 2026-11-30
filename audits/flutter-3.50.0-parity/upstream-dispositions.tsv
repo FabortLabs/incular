@@ -6133,3 +6133,5 @@ packages/flutter/test/widgets/overlay_portal_test.dart	1462	Change overlay const
 packages/flutter/test/widgets/overlay_portal_test.dart	1554	Can target the root overlay	paired-match	upstream-overlay-target-clipping.md
 packages/flutter/test/widgets/overlay_portal_test.dart	1661	Listens to overlay changes	paired-match	upstream-overlay-target-clipping.md
 packages/flutter/test/widgets/overlay_portal_test.dart	1720	Listens to root overlay changes	paired-match	upstream-overlay-target-clipping.md
+packages/flutter/test/widgets/overlay_portal_test.dart	2022	child is laid out before overlay child after OverlayEntry shuffle	paired-match	upstream-overlay-deferred-layout.md
+packages/flutter/test/widgets/overlay_portal_test.dart	2105	widget is laid out before overlay child after reparenting	paired-match	upstream-overlay-deferred-layout.md
