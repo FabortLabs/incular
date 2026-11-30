@@ -3,7 +3,8 @@
 use incular_config::{Alignment, TextDirection};
 use incular_core::{Color, Transform as CoreTransform};
 use incular_text::{
-    FontWeight, IconData, RichText, TextLeadingDistribution, TextOverflow, TextScaler, TextSpan,
+    FontVariation, FontWeight, IconData, RichText, TextLeadingDistribution, TextOverflow,
+    TextScaler, TextSpan,
 };
 
 use crate::{
@@ -20,6 +21,7 @@ pub struct GlyphIcon {
     size: Option<f32>,
     color: Option<Color>,
     font_weight: Option<FontWeight>,
+    axes: GlyphIconAxes,
     apply_text_scaling: Option<bool>,
     semantic_label: Option<String>,
     text_direction: Option<TextDirection>,
@@ -33,6 +35,7 @@ impl GlyphIcon {
             size: None,
             color: None,
             font_weight: None,
+            axes: GlyphIconAxes::default(),
             apply_text_scaling: None,
             semantic_label: None,
             text_direction: None,
@@ -60,6 +63,34 @@ impl GlyphIcon {
         self
     }
 
+    /// Sets the variable glyph fill (0 through 1).
+    #[must_use]
+    pub fn fill(mut self, fill: f32) -> Self {
+        self.axes.fill = Some(validated_icon_fill(fill));
+        self
+    }
+
+    /// Sets the variable font weight axis, distinct from the requested typeface weight.
+    #[must_use]
+    pub fn weight(mut self, weight: f32) -> Self {
+        self.axes.weight = Some(validated_positive_axis(weight, "weight"));
+        self
+    }
+
+    /// Sets the OpenType grade axis.
+    #[must_use]
+    pub fn grade(mut self, grade: f32) -> Self {
+        self.axes.grade = Some(grade);
+        self
+    }
+
+    /// Sets the OpenType optical size axis.
+    #[must_use]
+    pub fn optical_size(mut self, optical_size: f32) -> Self {
+        self.axes.optical_size = Some(validated_positive_axis(optical_size, "optical size"));
+        self
+    }
+
     /// Controls whether the box and glyph use the enclosing text scale.
     #[must_use]
     pub fn apply_text_scaling(mut self, apply: bool) -> Self {
@@ -80,6 +111,52 @@ impl GlyphIcon {
     pub fn semantic_label(mut self, label: impl Into<String>) -> Self {
         self.semantic_label = Some(label.into());
         self
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct GlyphIconAxes {
+    pub(crate) fill: Option<f32>,
+    pub(crate) weight: Option<f32>,
+    pub(crate) grade: Option<f32>,
+    pub(crate) optical_size: Option<f32>,
+}
+
+pub(crate) fn validated_icon_fill(fill: f32) -> f32 {
+    debug_assert!((0. ..=1.).contains(&fill), "icon fill must be in [0, 1]");
+    fill
+}
+
+pub(crate) fn validated_positive_axis(value: f32, name: &str) -> f32 {
+    debug_assert!(value > 0., "icon {name} must be positive");
+    value
+}
+
+impl GlyphIconAxes {
+    fn resolve(self, theme: Self, supplemental: &[FontVariation]) -> [FontVariation; 4] {
+        let resolve = |tag, explicit: Option<f32>, inherited, fallback| {
+            let value = explicit
+                .or(inherited)
+                .or_else(|| {
+                    supplemental
+                        .iter()
+                        .rev()
+                        .find(|axis| axis.axis == tag)
+                        .map(|axis| axis.value)
+                })
+                .unwrap_or(fallback);
+            debug_assert!(
+                (-32768. ..32768.).contains(&value),
+                "icon variation must be representable as a signed 16.16 fixed-point value"
+            );
+            FontVariation::new(tag, value)
+        };
+        [
+            resolve(*b"FILL", self.fill, theme.fill, 0.),
+            resolve(*b"wght", self.weight, theme.weight, 400.),
+            resolve(*b"GRAD", self.grade, theme.grade, 0.),
+            resolve(*b"opsz", self.optical_size, theme.optical_size, 48.),
+        ]
     }
 }
 
@@ -121,6 +198,26 @@ impl From<GlyphIcon> for Widget {
                     .color(color)
                     .height(Some(1.))
                     .leading_distribution(TextLeadingDistribution::Even);
+                let supplemental = data.font_variations();
+                let axes = value.axes.resolve(
+                    theme
+                        .as_ref()
+                        .map_or_else(GlyphIconAxes::default, IconTheme::glyph_axes),
+                    supplemental,
+                );
+                if supplemental.is_empty() {
+                    style = style.font_variation_settings(&axes);
+                } else {
+                    // Keep additional OpenType axes from Incular's IconData,
+                    // but don't emit duplicate settings for these four axes.
+                    let combined: Vec<_> =
+                        axes.into_iter()
+                            .chain(supplemental.iter().copied().filter(|axis| {
+                                !axes.iter().any(|standard| standard.axis == axis.axis)
+                            }))
+                            .collect();
+                    style = style.font_variation_settings(&combined);
+                }
                 if let Some(weight) = value.font_weight {
                     style = style.font_weight(weight);
                 }

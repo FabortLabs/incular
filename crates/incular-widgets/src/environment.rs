@@ -926,6 +926,14 @@ pub struct IconTheme {
     apply_text_scaling: Option<bool>,
     #[builder(default, setter(transform = |opacity: f32| Some(opacity.clamp(0.0, 1.0))))]
     opacity: Option<f32>,
+    #[builder(default, setter(transform = |fill: f32| Some(crate::glyph_icon::validated_icon_fill(fill))))]
+    fill: Option<f32>,
+    #[builder(default, setter(transform = |weight: f32| Some(crate::glyph_icon::validated_positive_axis(weight, "weight"))))]
+    weight: Option<f32>,
+    #[builder(default, setter(strip_option))]
+    grade: Option<f32>,
+    #[builder(default, setter(transform = |size: f32| Some(crate::glyph_icon::validated_positive_axis(size, "optical size"))))]
+    optical_size: Option<f32>,
     #[builder(setter(into))]
     child: Widget,
 }
@@ -938,6 +946,10 @@ impl IconTheme {
             size: None,
             apply_text_scaling: None,
             opacity: None,
+            fill: None,
+            weight: None,
+            grade: None,
+            optical_size: None,
             child: child.into(),
         }
     }
@@ -961,6 +973,34 @@ impl IconTheme {
         self
     }
 
+    /// Sets the inherited variable glyph fill axis.
+    #[must_use]
+    pub fn fill(mut self, fill: f32) -> Self {
+        self.fill = Some(crate::glyph_icon::validated_icon_fill(fill));
+        self
+    }
+
+    /// Sets the inherited variable glyph weight axis.
+    #[must_use]
+    pub fn weight(mut self, weight: f32) -> Self {
+        self.weight = Some(crate::glyph_icon::validated_positive_axis(weight, "weight"));
+        self
+    }
+
+    /// Sets the inherited variable glyph grade axis.
+    #[must_use]
+    pub fn grade(mut self, grade: f32) -> Self {
+        self.grade = Some(grade);
+        self
+    }
+
+    /// Sets the inherited variable glyph optical size axis.
+    #[must_use]
+    pub fn optical_size(mut self, size: f32) -> Self {
+        self.optical_size = Some(crate::glyph_icon::validated_positive_axis(size, "optical size"));
+        self
+    }
+
     #[must_use]
     pub fn opacity(mut self, opacity: f32) -> Self {
         self.opacity = Some(opacity.clamp(0.0, 1.0));
@@ -976,6 +1016,15 @@ impl IconTheme {
 
     pub(crate) const fn icon_applies_text_scaling(&self) -> Option<bool> {
         self.apply_text_scaling
+    }
+
+    pub(crate) const fn glyph_axes(&self) -> crate::glyph_icon::GlyphIconAxes {
+        crate::glyph_icon::GlyphIconAxes {
+            fill: self.fill,
+            weight: self.weight,
+            grade: self.grade,
+            optical_size: self.optical_size,
+        }
     }
 
     pub(crate) const fn icon_color(&self) -> Option<Color> {

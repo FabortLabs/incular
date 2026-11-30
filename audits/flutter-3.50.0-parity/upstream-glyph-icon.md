@@ -23,3 +23,20 @@ Additional native checks inspect the actual `GlyphRun` display-list
 command: the inherited theme opacity multiplies the explicit glyph
 color, and text scaling resizes the box and painted glyph exactly
 once.
+
+## Variable font settings
+
+In the pinned Icon suite, the default four settings are ordered as
+`FILL=0`, `wght=400`, `GRAD=0`, and `opsz=48`. The focused native suite
+asserts exact tags and values in the actual retained paragraph. Explicit
+icon options override the corresponding theme settings. The original
+six invalid fills, weights and optical sizes trigger debug assertions.
+Incular’s supplementary `IconData` axes survive without duplicating the
+standard tags. A separate test uses Flutter’s pinned variable test font
+to verify that a weight edit preserves the glyph and font face, but
+changes the normalized font location handed to the painter.
+
+The foreground blend case at :392 is still partial. The original Flutter
+assertion passed, but the native text foreground currently carries only
+a color. Clearing a box or suppressing the glyph would not implement the
+reference glyph-covered clear blend, so this is not counted as paired.

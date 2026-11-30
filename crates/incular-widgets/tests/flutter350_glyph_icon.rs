@@ -184,3 +184,117 @@ fn inherited_scaling_changes_the_box_and_painted_font_size_exactly_once() {
     );
     assert_eq!(painted_glyph(&mut tree), (48., Color::BLACK));
 }
+
+#[test]
+fn glyph_axes_receive_flutter_defaults_and_component_overrides() {
+    let styled = |child: Widget| {
+        let (tree, root) = mount(child);
+        glyph(&tree, root)
+            .expect("glyph")
+            .1
+            .font_variations
+            .clone()
+            .unwrap()
+    };
+    let icon = GlyphIcon::new(IconData::new(0x41));
+    assert_eq!(
+        &*styled(icon.clone().into()),
+        "\"FILL\" 0.0, \"wght\" 400.0, \"GRAD\" 0.0, \"opsz\" 48.0"
+    );
+    let explicit = icon
+        .clone()
+        .fill(0.5)
+        .weight(300.)
+        .grade(200.)
+        .optical_size(48.);
+    assert_eq!(
+        &*styled(explicit.into()),
+        "\"FILL\" 0.5, \"wght\" 300.0, \"GRAD\" 200.0, \"opsz\" 48.0"
+    );
+    let themed = |icon: GlyphIcon| {
+        IconTheme::new(icon)
+            .fill(0.2)
+            .weight(3.)
+            .grade(4.)
+            .optical_size(5.)
+            .into()
+    };
+    assert_eq!(
+        &*styled(themed(icon.clone())),
+        "\"FILL\" 0.2, \"wght\" 3.0, \"GRAD\" 4.0, \"opsz\" 5.0"
+    );
+    let overrides = icon.fill(0.6).weight(7.).grade(8.).optical_size(9.);
+    assert_eq!(
+        &*styled(themed(overrides)),
+        "\"FILL\" 0.6, \"wght\" 7.0, \"GRAD\" 8.0, \"opsz\" 9.0"
+    );
+}
+
+#[test]
+fn custom_metadata_axes_are_preserved_without_duplicate_standard_axes() {
+    use incular_text::FontVariation;
+    let data =
+        IconData::new(0x41).variations([FontVariation::weight(625.), FontVariation::width(87.5)]);
+    let (tree, root) = mount(IconTheme::new(GlyphIcon::new(data)).grade(-32.));
+    assert_eq!(
+        glyph(&tree, root).unwrap().1.font_variations.as_deref(),
+        Some("\"FILL\" 0.0, \"wght\" 625.0, \"GRAD\" -32.0, \"opsz\" 48.0, \"wdth\" 87.5")
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn invalid_fill_weight_and_optical_values_trigger_debug_assertions() {
+    let icon = || GlyphIcon::new(IconData::new(0x41));
+    for bad in [-0.1, 1.1] {
+        assert!(std::panic::catch_unwind(|| icon().fill(bad)).is_err());
+    }
+    for bad in [-0.1, 0.] {
+        assert!(std::panic::catch_unwind(|| icon().weight(bad)).is_err());
+        assert!(std::panic::catch_unwind(|| icon().optical_size(bad)).is_err());
+    }
+}
+
+#[test]
+#[ignore = "requires the pinned Flutter SDK variable font fixture"]
+fn changing_icon_weight_changes_the_shaped_glyph_paint_instance() {
+    use incular_text::TextEngine;
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "../../.tmp/flutter/engine/src/flutter/testing/resources/RobotoSlab-VariableFont_wght.ttf",
+    );
+    let mut text = TextEngine::new();
+    assert!(text.register_font_bytes_as("ParityIconVariable", std::fs::read(fixture).unwrap()));
+    let mut tree = WidgetTree::with_text_engine(text);
+    let frame = |weight| {
+        scene(
+            Icon::from_data(IconData::new(u32::from('H')).font_family("ParityIconVariable"))
+                .size(56.)
+                .weight(weight),
+        )
+    };
+    let root = tree.mount(frame(100.)).unwrap();
+    let sample = |tree: &mut WidgetTree| {
+        tree.layout(Constraints::tight(WINDOW)).unwrap();
+        tree.paint()
+            .commands()
+            .iter()
+            .find_map(|op| match op {
+                PaintCommand::GlyphRun { run, .. } => Some((
+                    run.font.id(),
+                    run.font.location().clone(),
+                    run.glyphs[0].id,
+                    run.font_size,
+                )),
+                _ => None,
+            })
+            .expect("glyph")
+    };
+    let light = sample(&mut tree);
+    tree.update(root, frame(900.)).unwrap();
+    let heavy = sample(&mut tree);
+    assert_eq!(light.0, heavy.0);
+    assert_ne!(light.1, heavy.1);
+    assert_eq!(light.2, heavy.2);
+    assert_eq!(light.3, 56.);
+    assert_eq!(heavy.3, 56.);
+}
