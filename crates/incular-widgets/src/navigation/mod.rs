@@ -25,3 +25,4 @@ pub use pop_scopes::{
     PopScopeController,
 };
 pub use restoration::{RootRestorationScope, UnmanagedRestorationScope, current_restoration_scope};
+pub(crate) use restoration::render_restoration_scope;

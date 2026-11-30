@@ -501,6 +501,18 @@ impl ScrollController {
         state.restoration = None;
         state.pending_restored_offset = None;
     }
+    /// Clears a binding only if this scope and key still own it.
+    #[doc(hidden)]
+    pub fn unbind_restoration_if(&self, scope: &RestorationScope, key: &RestorationKey) {
+        let mut state = self.state.borrow_mut();
+        if state.restoration.as_ref().is_some_and(|binding| {
+            &binding.key == key && binding.scope.same_location(scope)
+        }) {
+            state.restoration = None;
+            state.pending_restored_offset = None;
+        }
+    }
+
     #[must_use]
     pub fn offset(&self) -> f32 {
         self.changes.track();

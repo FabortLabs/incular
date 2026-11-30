@@ -19,6 +19,16 @@ pub fn current_restoration_scope(context: &BuildContext<'_>) -> Option<CoreResto
     }
 }
 
+pub(crate) fn render_restoration_scope(
+    context: &incular_core::BuildContext,
+) -> Option<CoreRestorationScope> {
+    if let Some(environment) = context.depend::<RestorationEnvironment>() {
+        environment.scope
+    } else {
+        context.depend::<CoreRestorationScope>()
+    }
+}
+
 /// Establishes an explicitly owned restoration scope without asking the
 /// runtime to register or synchronize it.
 #[derive(Clone)]

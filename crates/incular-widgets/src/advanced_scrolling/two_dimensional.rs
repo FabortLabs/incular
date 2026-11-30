@@ -14,7 +14,7 @@ use std::{
 };
 
 use incular_config::{Axis, AxisDirection, Clip, Constraints};
-use incular_core::{Offset, Rect, Size};
+use incular_core::{Offset, Rect, RestorationKey, RestorationScope, Size};
 use incular_scroll::{
     MeasuredExtentIndex, MetricAttachment, MetricWriteError, ScrollController, ScrollDelta,
     ScrollPhysics, SliverConstraints, ViewportMetricsUpdate,
@@ -719,6 +719,8 @@ pub struct TwoDimensionalViewportConfig<T> {
     horizontal_axis_direction: AxisDirection,
     vertical_axis_direction: AxisDirection,
     pub(crate) diagonal_drag_behavior: DiagonalDragBehavior,
+    pub(crate) restoration_id: Option<RestorationKey>,
+    pub(crate) restoration_bucket: Option<RestorationScope>,
     main_axis: Axis,
     cache_extent: f32,
     cache_extent_style: CacheExtentStyle,
@@ -740,6 +742,7 @@ impl<T> std::fmt::Debug for TwoDimensionalViewportConfig<T> {
             .field("vertical_axis_direction", &self.vertical_axis_direction)
             .field("main_axis", &self.main_axis)
             .field("diagonal_drag_behavior", &self.diagonal_drag_behavior)
+            .field("restoration_id", &self.restoration_id)
             .field("cache_extent", &self.cache_extent)
             .field("cache_extent_style", &self.cache_extent_style)
             .field("clip_behavior", &self.clip_behavior)
@@ -764,6 +767,12 @@ impl<T> PartialEq for TwoDimensionalViewportConfig<T> {
             && self.vertical_axis_direction == other.vertical_axis_direction
             && self.main_axis == other.main_axis
             && self.diagonal_drag_behavior == other.diagonal_drag_behavior
+            && self.restoration_id == other.restoration_id
+            && match (&self.restoration_bucket, &other.restoration_bucket) {
+                (Some(left), Some(right)) => left.same_location(right),
+                (None, None) => true,
+                _ => false,
+            }
             && self.cache_extent == other.cache_extent
             && self.cache_extent_style == other.cache_extent_style
             && self.clip_behavior == other.clip_behavior
@@ -860,6 +869,8 @@ impl<T> TwoDimensionalViewport<T> {
             horizontal_axis_direction: self.horizontal_axis_direction,
             vertical_axis_direction: self.vertical_axis_direction,
             diagonal_drag_behavior: DiagonalDragBehavior::None,
+            restoration_id: None,
+            restoration_bucket: None,
             main_axis: self.main_axis,
             cache_extent: self.cache_extent,
             cache_extent_style: self.cache_extent_style,
@@ -1416,6 +1427,14 @@ impl<T: Clone> TwoDimensionalViewportConfig<T> {
 pub struct TwoDimensionalScrollView<T> {
     scrollable: TwoDimensionalScrollable,
     viewport: TwoDimensionalViewport<T>,
+    restoration_id: Option<RestorationKey>,
+}
+
+pub(crate) const fn grid_restoration_axis_id(axis: Axis) -> &'static str {
+    match axis {
+        Axis::Horizontal => "InnerHorizontalTwoDimensionalScrollable",
+        Axis::Vertical => "OuterVerticalTwoDimensionalScrollable",
+    }
 }
 
 impl<T> TwoDimensionalScrollView<T> {
@@ -1437,7 +1456,29 @@ impl<T> TwoDimensionalScrollView<T> {
         Self {
             scrollable,
             viewport,
+            restoration_id: None,
         }
+    }
+
+    /// Gives this scroll view a stable scope for its two persisted offsets.
+    /// Without a valid identifier and an enclosing restoration scope,
+    /// the scroll view does not bind its controllers to persistence.
+    #[must_use]
+    pub fn restoration_id(mut self, id: impl Into<String>) -> Self {
+        self.restoration_id = RestorationKey::new(id).ok();
+        self
+    }
+
+    /// The configured outer scope identifier, if restoration is enabled.
+    #[must_use]
+    pub fn configured_restoration_id(&self) -> Option<&str> {
+        self.restoration_id.as_ref().map(RestorationKey::as_str)
+    }
+
+    /// The stable child scope identifier for one logical scroll position.
+    #[must_use]
+    pub const fn restoration_axis_id(axis: Axis) -> &'static str {
+        grid_restoration_axis_id(axis)
     }
 
     /// Returns the scrollable model.
@@ -1465,6 +1506,7 @@ impl<T> TwoDimensionalScrollView<T> {
     pub(crate) fn into_retained_config(self) -> TwoDimensionalViewportConfig<T> {
         let mut config = self.viewport.into_retained_config();
         config.diagonal_drag_behavior = self.scrollable.diagonal_drag_behavior;
+        config.restoration_id = self.restoration_id;
         config
     }
 

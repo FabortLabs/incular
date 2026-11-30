@@ -333,9 +333,68 @@ pub(crate) struct RenderTwoDimensionalState {
     // Requests follow the mounted element rather than its current vicinity,
     // so a keyed reorder cannot give the request to another cell.
     pub(crate) keep_alive: HashMap<ElementId, u8>,
+    restoration: Option<GridRestorationBinding>,
+}
+
+struct GridRestorationBinding {
+    bucket: incular_core::RestorationScope,
+    axes: [(incular_scroll::ScrollController, incular_core::RestorationScope); 2],
+    key: incular_core::RestorationKey,
+}
+
+impl GridRestorationBinding {
+    fn new(
+        bucket: incular_core::RestorationScope,
+        horizontal: &incular_scroll::ScrollController,
+        vertical: &incular_scroll::ScrollController,
+    ) -> Self {
+        use incular_config::Axis;
+        use crate::advanced_scrolling::two_dimensional::grid_restoration_axis_id;
+        let child = |axis| {
+            bucket.child(incular_core::RestorationKey::new(grid_restoration_axis_id(axis))
+                .expect("fixed grid restoration scope"))
+        };
+        let axes = [
+            (horizontal.clone(), child(Axis::Horizontal)),
+            (vertical.clone(), child(Axis::Vertical)),
+        ];
+        let key = incular_core::RestorationKey::new("offset").expect("fixed grid offset key");
+        for (controller, scope) in &axes {
+            controller.bind_restoration(scope.clone(), key.clone());
+        }
+        Self { bucket, axes, key }
+    }
+}
+
+impl Drop for GridRestorationBinding {
+    fn drop(&mut self) {
+        for (controller, scope) in &self.axes {
+            controller.unbind_restoration_if(scope, &self.key);
+        }
+    }
 }
 
 impl RenderTwoDimensionalState {
+    pub(crate) fn sync_restoration(
+        &mut self,
+        bucket: Option<incular_core::RestorationScope>,
+        horizontal: &incular_scroll::ScrollController,
+        vertical: &incular_scroll::ScrollController,
+    ) {
+        let unchanged = match (&self.restoration, &bucket) {
+            (Some(binding), Some(bucket)) => binding.bucket.same_location(bucket)
+                && &binding.axes[0].0 == horizontal && &binding.axes[1].0 == vertical,
+            (None, None) => true,
+            _ => false,
+        };
+        if !unchanged {
+            // Release the old binding before loading the new bucket,
+            // including when a live scene is restored from a replacement.
+            drop(self.restoration.take());
+            self.restoration = bucket.map(|bucket| GridRestorationBinding::new(bucket, horizontal, vertical));
+        }
+    }
+
     pub(crate) fn update_keep_alive(
         &mut self,
         cell: ElementId,

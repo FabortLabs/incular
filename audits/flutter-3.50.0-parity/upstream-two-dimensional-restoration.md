@@ -1,0 +1,28 @@
+# Restoration of mounted two-dimensional scroll positions
+
+The unchanged originals in `widgets/two_dimensional_viewport_test.dart`
+at lines 937 and 1015 passed on all six target-platform variants.
+
+A mounted native scroll view with an explicit restoration ID now binds its
+positions under that ID with Flutter's distinct scope names:
+`InnerHorizontalTwoDimensionalScrollable` and
+`OuterVerticalTwoDimensionalScrollable`. A scroll view with no ID does not
+save offsets. Another explicitly named grid under the same root cannot
+restore the first grid's offsets.
+
+- **937, partial:** the native descriptor exposes the outer identifier and
+  both axis names, and actual saved values are stored under those paths.
+  Native descendants do not yet receive the grid-owned scope as their
+  own ambient restoration scope.
+- **1015, paired:** both axes restore through a fresh mounted view and
+  through replacement of the restoration bucket on an already-mounted
+  grid. The native fixture saves asymmetrical offsets (137,263) instead
+  of two equal values, moves the live grid back to (0,0), and applies the
+  saved checkpoint. A cell physically projects to (263,137) both after
+  relaunch and after live rollback; live rollback retains the same
+  element and controllers.
+
+The two focused native cases in
+`flutter350_two_dimensional_restoration` passed with one offline Cargo job
+and single-threaded tests. The additional asymmetry and namespace
+controls do not count as additional upstream cases.

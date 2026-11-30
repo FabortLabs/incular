@@ -62,9 +62,18 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
                 actuator: actuator.clone(),
             }
         }
-        WidgetKind::TwoDimensionalScrollView { config } => RenderKind::TwoDimensionalScrollView {
-            config: config.clone(),
-        },
+        WidgetKind::TwoDimensionalScrollView { config } => {
+            let config = if let Some(id) = &config.restoration_id
+                && let Some(ambient) = crate::navigation::render_restoration_scope(context)
+            {
+                let mut resolved = config.as_ref().clone();
+                resolved.restoration_bucket = Some(ambient.child(id.clone()));
+                Rc::new(resolved)
+            } else {
+                config.clone()
+            };
+            RenderKind::TwoDimensionalScrollView { config }
+        }
         WidgetKind::TwoDimensionalViewport { config } => RenderKind::TwoDimensionalViewport {
             config: config.clone(),
         },
