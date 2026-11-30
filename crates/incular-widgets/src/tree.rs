@@ -119,7 +119,7 @@ mod sliver_layer_scopes;
 mod rendering;
 mod retained;
 mod retained_state;
-pub(crate) use retained_state::RetainedState;
+pub(crate) use retained_state::{RetainedSlot, RetainedState};
 mod semantics;
 mod selection_order;
 mod specs;
@@ -1858,6 +1858,9 @@ pub struct WidgetTree {
     #[cfg(debug_assertions)]
     debug_oversized_images: Option<Box<DebugOversizedImages>>,
     unmounted: Vec<ElementId>,
+    /// Outgoing image observers keep a live-only source available to
+    /// replacement mounts through this layout transaction, not beyond it.
+    retiring_image_streams: Vec<incular_image::ImageStreamLiveUse>,
     preview_layout_active: bool,
     pending_preview_error_cards: Vec<ElementId>,
     preview_layout_reports: Vec<crate::widget_previews::PreviewLayoutError>,

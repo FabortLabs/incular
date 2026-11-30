@@ -81,6 +81,7 @@ impl WidgetTree {
             #[cfg(debug_assertions)]
             debug_oversized_images: None,
             unmounted: Vec::new(),
+            retiring_image_streams: Vec::new(),
             preview_layout_active: false,
             pending_preview_error_cards: Vec::new(),
             preview_layout_reports: Vec::new(),
@@ -1594,7 +1595,13 @@ impl WidgetTree {
             self.unmount(root)?;
         }
         self.finalize_parked_global_elements();
-        let root = self.mount_element(None, widget)?;
+        let root = match self.mount_element(None, widget) {
+            Ok(root) => root,
+            Err(error) => {
+                self.retiring_image_streams.clear();
+                return Err(error);
+            }
+        };
         self.root = Some(root);
         self.refresh_hosted_scope_membership();
         self.refresh_notification_listeners();

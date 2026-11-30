@@ -6924,7 +6924,7 @@ packages/flutter/test/widgets/image_test.dart	711	Removing listener removes one 
 packages/flutter/test/widgets/image_test.dart	434	Verify Image stops listening to ImageStream	paired-mismatch	upstream-mounted-image-stream.md
 packages/flutter/test/widgets/image_test.dart	883	TickerMode controls stream registration	paired-mismatch	upstream-mounted-image-stream.md
 packages/flutter/test/widgets/image_test.dart	917	MediaQuery.disableAnimations controls stream registration	paired-mismatch	upstream-mounted-image-stream.md
-packages/flutter/test/widgets/image_test.dart	2365	Same image provider in multiple parts of the tree, no cache room left	paired-mismatch	upstream-mounted-image-stream.md
+packages/flutter/test/widgets/image_test.dart	2365	Same image provider in multiple parts of the tree, no cache room left	paired-match	upstream-mounted-image-stream.md
 packages/flutter/test/widgets/image_test.dart	2756	Keeps stream alive when ticker mode is disabled	paired-match	upstream-mounted-image-stream.md
 packages/flutter/test/widgets/image_test.dart	2772	Keeps stream alive when animations are disabled	paired-match	upstream-mounted-image-stream.md
 packages/flutter/test/widgets/image_test.dart	60	Verify Image does not use disposed handles	paired-match	upstream-provider-image-render-lifetime.md

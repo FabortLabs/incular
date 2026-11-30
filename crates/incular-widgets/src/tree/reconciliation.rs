@@ -3634,6 +3634,9 @@ impl WidgetTree {
                         retained: Some(slot), ..
                     } = element.widget.kind()
                     {
+                        self.retiring_image_streams.extend(
+                            crate::provider_image::take_retiring_image_stream(slot),
+                        );
                         slot.dispose();
                     }
                     let group = element.widget.autofill_action();

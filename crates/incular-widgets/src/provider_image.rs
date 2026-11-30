@@ -862,6 +862,21 @@ impl AnimatedMemoryState {
     }
 }
 
+/// Retain only the observer from an outgoing mount until incoming image
+/// builders resolve. Chunk callbacks and deferred load contexts still
+/// detach when the old widget is destroyed.
+pub(crate) fn take_retiring_image_stream(
+    slot: &crate::tree::RetainedSlot,
+) -> Option<ImageStreamLiveUse> {
+    if let Some(state) = slot.mounted::<ProviderImageState>() {
+        state.live.borrow_mut().take()
+    } else if let Some(state) = slot.mounted::<AnimatedMemoryState>() {
+        state.fallback.live.borrow_mut().take()
+    } else {
+        None
+    }
+}
+
 impl From<ProviderImage> for Widget {
     fn from(value: ProviderImage) -> Self {
         let config = Rc::new(value);

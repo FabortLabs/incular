@@ -29,10 +29,17 @@ private state-string formatting that does not apply to Incular. These
 three cases are compared mismatches for those details, even though the
 external detach and pause behavior is covered.
 
-There is a remaining delta in **2365**. With no retained cache and
-unkeyed replacement of all old observing mounts, Incular can release
-both observers of the surviving source before the replacement binds.
-The test observes a transient empty paint and a second fetch of that
-source. With a keyed surviving mount the same two resources are used
-throughout and no request is repeated. The unkeyed case is a compared
-mismatch, not a full match.
+## Same-frame handoff without cache retention
+
+The original **2365** unkeyed replacement now reuses the surviving
+source and paints its existing resource immediately, matching the
+unchanged Flutter reference. When an old mount is removed, only its live
+stream lease survives until this tree finishes layout, while its chunk
+callback and deferred resolution context detach right away. A mounted
+replacement can acquire the same source during that transaction.
+
+An additional pinned Flutter probe and native control replace an entire
+root, then remove all observers and finish an empty frame. The same-frame
+replacement keeps the old source; mounting again after the empty frame
+starts a new decode. This scopes the handoff to a single frame and leaves
+cache admission and retention limits unchanged.

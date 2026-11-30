@@ -113,6 +113,7 @@ fn check_pause(scope: AnimationScope) {
         "resume must not resolve a different stream"
     );
     tree.mount(SizedBox::new().into()).unwrap();
+    assert!(paint(&mut tree).is_empty());
     assert_eq!(stream.live_listener_count(), 0);
 }
 
@@ -139,6 +140,7 @@ fn mounted_widget_releases_its_live_source_when_removed_even_if_descriptor_survi
     assert_eq!(paint(&mut tree), [(image.id().0, 10)]);
     assert_eq!(stream.live_listener_count(), 1);
     tree.mount(SizedBox::new().into()).unwrap();
+    assert!(paint(&mut tree).is_empty());
     assert_eq!(stream.live_listener_count(), 0);
     assert!(publisher.publish_frame(frame(30)));
     assert!(!tree.has_dirty_dependencies());
@@ -236,35 +238,19 @@ fn check_shared_sources_without_retention(keyed: bool) {
     assert_eq!(cache.live_image_count(), 2);
 
     tree.update(root, Stack::new([survivor]).into()).unwrap();
-    if keyed {
-        assert_eq!(paint(&mut tree), [decoded[1]]);
-    } else {
-        // The mount disposed both old b listeners before the new one
-        // resolved. Unlike Flutter's frame, this temporarily has no live b.
-        assert!(paint(&mut tree).is_empty());
-        let finish = bundle.completions.lock().unwrap().remove("b.png").unwrap();
-        finish(Ok(Arc::from(PNG)));
-        while has_ready_scheduled_task() {
-            let _ = run_one_scheduled_task();
-        }
-        let replacement = paint(&mut tree);
-        assert_eq!(replacement.len(), 1);
-        assert_ne!(replacement[0].0, decoded[1].0);
-        assert_eq!(replacement[0].1, decoded[1].1);
-    }
+    assert_eq!(paint(&mut tree), [decoded[1]]);
     assert_eq!(a.obtain_cache_status(&config), Default::default());
     let kept = b.obtain_cache_status(&config);
     assert!(kept.live && !kept.pending && !kept.keep_alive);
     assert_eq!(cache.live_image_count(), 1);
     tree.mount(SizedBox::new().into()).unwrap();
+    assert!(paint(&mut tree).is_empty());
     assert_eq!(cache.live_image_count(), 0);
     assert_eq!(b.obtain_cache_status(&config), Default::default());
-    let expected: &[&str] = if keyed {
-        &["a.png", "b.png"]
-    } else {
-        &["a.png", "b.png", "b.png"]
-    };
-    assert_eq!(bundle.requests.lock().unwrap().as_slice(), expected);
+    assert_eq!(
+        bundle.requests.lock().unwrap().as_slice(),
+        ["a.png", "b.png"]
+    );
 }
 
 #[test]
@@ -273,7 +259,7 @@ fn two_sources_share_five_widgets_and_a_keyed_survivor_without_cache_retention()
 }
 
 #[test]
-fn unkeyed_replacement_exposes_the_stream_ownership_gap() {
+fn unkeyed_replacement_reuses_the_outgoing_live_stream_in_the_same_frame() {
     check_shared_sources_without_retention(false);
 }
 
@@ -297,6 +283,52 @@ fn ticker_mode_and_reduced_motion_keep_an_uncached_completed_stream_on_resume() 
         }
         assert_eq!(resolutions.get(), 1);
         tree.mount(SizedBox::new().into()).unwrap();
+        assert!(paint(&mut tree).is_empty());
         assert_eq!(stream.live_listener_count(), 0);
     }
+}
+
+#[test]
+fn a_remount_after_an_empty_frame_does_not_reuse_a_retired_live_only_stream() {
+    let cache = shared_bundle_image_cache();
+    let limits_before = cache.limits();
+    cache.set_limits(ImageCacheLimits::new(0, usize::MAX));
+    let source = Arc::new(Bundle::default());
+    let provider = ExactAssetImage::new("a.png").bundle(source.clone());
+    let image = || Image::provider(provider.clone()).into();
+    let key = provider.obtain_key(&ImageConfiguration::empty());
+    let mut tree = WidgetTree::new();
+    tree.mount(Stack::new([image(), image()]).into()).unwrap();
+    assert!(paint(&mut tree).is_empty());
+    let complete = || {
+        let done = source.completions.lock().unwrap().remove("a.png").unwrap();
+        done(Ok(Arc::from(PNG)));
+        while has_ready_scheduled_task() {
+            let _ = run_one_scheduled_task();
+        }
+    };
+    complete();
+    let first_frame = paint(&mut tree);
+    assert_eq!(first_frame.len(), 2);
+    assert_eq!(first_frame[0], first_frame[1]);
+
+    // Replace the whole root, not just a keyed child of an existing parent.
+    tree.mount(image()).unwrap();
+    assert_eq!(paint(&mut tree), [first_frame[0]]);
+    assert_eq!(source.requests.lock().unwrap().len(), 1);
+    assert!(cache.status_for_key(&key).live);
+
+    tree.mount(SizedBox::new().into()).unwrap();
+    assert!(paint(&mut tree).is_empty());
+    assert_eq!(cache.status_for_key(&key), Default::default());
+
+    tree.mount(image()).unwrap();
+    assert!(paint(&mut tree).is_empty());
+    assert_eq!(source.requests.lock().unwrap().len(), 2);
+    complete();
+    let later_frame = paint(&mut tree);
+    assert_eq!(later_frame.len(), 1);
+    assert_ne!(later_frame[0].0, first_frame[0].0);
+    assert_eq!(later_frame[0].1, first_frame[0].1);
+    cache.set_limits(limits_before);
 }

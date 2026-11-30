@@ -398,6 +398,15 @@ impl WidgetTree {
         Ok(())
     }
     pub fn layout(&mut self, constraints: Constraints) -> Result<(), TreeError> {
+        let result = self.layout_transaction(constraints);
+        // New providers resolve while builders materialize in layout.
+        // Once this transaction ends, an unobserved source is no longer
+        // discoverable through a retired mount's live cache entry.
+        self.retiring_image_streams.clear();
+        result
+    }
+
+    fn layout_transaction(&mut self, constraints: Constraints) -> Result<(), TreeError> {
         let _phase_guard = self.guard_phase_root(FramePhase::Layout);
         // Exits that settled since the last frame leave the tree first.
         self.finish_departures();
