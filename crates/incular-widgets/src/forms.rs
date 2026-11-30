@@ -353,6 +353,13 @@ impl Form {
         }
     }
 
+    /// Registers a text field with an internally owned editor initialized to
+    /// the supplied text. Access the editor through FormField::controller.
+    #[must_use]
+    pub fn register_text(&self, initial_text: impl Into<String>) -> FormField {
+        self.register(TextEditingController::with_text(initial_text))
+    }
+
     /// Creates a typed field state registered with this form. The form
     /// validates, saves and resets the field alongside text-backed fields.
     ///

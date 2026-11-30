@@ -7088,3 +7088,8 @@ packages/flutter/test/widgets/form_test.dart	2122	allows collecting and updating
 packages/flutter/test/widgets/form_test.dart	538	Multiple TextFormFields communicate	paired-match	upstream-form-live-editors.md
 packages/flutter/test/widgets/form_test.dart	720	TextEditingController updates to/from form field value	paired-match	upstream-form-live-editors.md
 packages/flutter/test/widgets/form_test.dart	828	No crash when a TextFormField is removed from the tree	paired-match	upstream-form-live-editors.md
+packages/flutter/test/widgets/form_test.dart	584	Provide initial value to input when no controller is specified	paired-match	upstream-form-initial-and-reset.md
+packages/flutter/test/widgets/form_test.dart	627	Controller defines initial value	paired-match	upstream-form-initial-and-reset.md
+packages/flutter/test/widgets/form_test.dart	672	TextFormField resets to its initial value	paired-match	upstream-form-initial-and-reset.md
+packages/flutter/test/widgets/form_test.dart	890	Does not auto-validate before value changes when autovalidateMode is set to onUserInteraction	paired-match	upstream-form-initial-and-reset.md
+packages/flutter/test/widgets/form_test.dart	1022	auto-validate before value changes if autovalidateMode was set to always	paired-match	upstream-form-initial-and-reset.md

@@ -861,3 +861,135 @@ fn removing_a_focused_invalid_form_field_revokes_it_before_reset_save_and_valida
     assert!(form.validate());
     assert_eq!(*saved.borrow(), ["Test"]);
 }
+
+#[test]
+fn form_initial_text_reaches_the_focused_platform_editor_with_or_without_a_caller_controller() {
+    use incular_platform::TextInputCommand;
+
+    for external in [false, true] {
+        let form = Form::new();
+        let controller = external.then(|| TextEditingController::with_text("hello"));
+        let field = Rc::new(match &controller {
+            Some(controller) => form.register(controller.clone()),
+            None => form.register_text("hello"),
+        });
+        let editable = Widget::from(EditableText::new(field.controller()).on_changed({
+            let field = field.clone();
+            move |_| field.notify_user_interaction()
+        }))
+        .with_key("initial-field");
+        let root = Directionality::new(TextDirection::Ltr, form.clone().child(editable));
+        let mut runtime = Runtime::new(root.into()).unwrap();
+        runtime.set_text_shortcut_platform(TextShortcutPlatform::Windows);
+        form_frame(&mut runtime);
+        focus_form_input(&mut runtime, "initial-field");
+        assert!(
+            runtime
+                .take_text_input_commands()
+                .iter()
+                .any(|command| matches!(
+                    command, TextInputCommand::SetClient { state, .. } if state.text == "hello"
+                ))
+        );
+        let focus = runtime.focused_element().unwrap();
+        let registration = form.fields().pop().unwrap();
+        assert_eq!(registration.value::<String>().as_deref(), Some("hello"));
+        assert_eq!(
+            runtime.tree().text_controller(focus).unwrap().text(),
+            "hello"
+        );
+        replace_form_input(&mut runtime, "world");
+        form_frame(&mut runtime);
+        assert_eq!(registration.value::<String>().as_deref(), Some("world"));
+        assert_eq!(
+            runtime.tree().text_controller(focus).unwrap().text(),
+            "world"
+        );
+        if let Some(controller) = controller {
+            assert_eq!(controller.text(), "world");
+        }
+    }
+}
+
+#[test]
+fn live_form_reset_restores_the_registered_initial_controller_value() {
+    use incular_platform::TextInputCommand;
+
+    let form = Form::new();
+    let controller = TextEditingController::with_text("Plover");
+    let _field = form.register(controller.clone());
+    let editing = Widget::from(EditableText::new(controller.clone())).with_key("reset-field");
+    let root = Directionality::new(TextDirection::Ltr, form.clone().child(editing));
+    let mut runtime = Runtime::new(root.into()).unwrap();
+    form_frame(&mut runtime);
+    focus_form_input(&mut runtime, "reset-field");
+    let focused = runtime.focused_element().unwrap();
+    let registration = form.fields().pop().unwrap();
+    controller.set_text("Xyzzy");
+    form_frame(&mut runtime);
+    assert_eq!(registration.value::<String>().as_deref(), Some("Xyzzy"));
+    assert_eq!(
+        runtime.tree().text_controller(focused).unwrap().text(),
+        "Xyzzy"
+    );
+    let _ = runtime.take_text_input_commands();
+
+    form.reset();
+    form_frame(&mut runtime);
+    assert_eq!(registration.value::<String>().as_deref(), Some("Plover"));
+    assert_eq!(controller.text(), "Plover");
+    assert_eq!(
+        runtime.tree().text_controller(focused).unwrap().text(),
+        "Plover"
+    );
+    assert_eq!(runtime.focused_element(), Some(focused));
+    assert!(
+        runtime
+            .take_text_input_commands()
+            .iter()
+            .any(|command| matches!(
+                command, TextInputCommand::Update { state, .. } if state.text == "Plover"
+            ))
+    );
+}
+
+#[test]
+fn standalone_form_field_autovalidation_has_the_correct_initial_timing() {
+    use incular_semantics::SemanticValidationResult;
+    use std::cell::Cell;
+
+    for (mode, expected) in [
+        (
+            AutovalidateMode::OnUserInteraction,
+            SemanticValidationResult::Valid,
+        ),
+        (AutovalidateMode::Always, SemanticValidationResult::Invalid),
+    ] {
+        let observed = Rc::new(Cell::new(None));
+        let validations = Rc::new(Cell::new(0));
+        let field = GenericFormField::new(|_: Option<&String>| incular_widgets::SizedBox::shrink())
+            .initial_value("foo".to_owned())
+            .autovalidate_mode(mode)
+            .validator({
+                let validations = validations.clone();
+                move |value| {
+                    validations.set(validations.get() + 1);
+                    Some(format!("{}/error", value.unwrap()))
+                }
+            })
+            .wrap_with_semantics({
+                let observed = observed.clone();
+                move |child, state| {
+                    observed.set(Some(state));
+                    child
+                }
+            });
+        let mut runtime = Runtime::new(field.into()).unwrap();
+        form_frame(&mut runtime);
+        assert_eq!(observed.get(), Some(expected));
+        assert_eq!(
+            validations.get(),
+            usize::from(mode == AutovalidateMode::Always)
+        );
+    }
+}
