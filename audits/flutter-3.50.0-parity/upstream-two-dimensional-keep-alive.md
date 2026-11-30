@@ -15,7 +15,7 @@ viewport does not scroll again.
 | 288 | Partial. The automatic request and real geometry both work through a repaint wrapper. The Dart-specific custom render subclass and extensible parent-data fields are not represented. |
 | 390 | The builder opt-out discards the scrolled-away cell even with an active client request; returning mounts a new element. |
 | 587 | An eager-list cell with an active request is retained by default and returns as the same element. Releasing the request while parked evicts it. |
-| 655 | Partial. The eager-list reproduction parks an active request and evicts the cell when the request is released offscreen. The request is driven directly by the client, not by the original hover gesture. |
+| 655 | Real Runtime mouse input enters the eager cell, retains the same element through the scroll-away frame, and then releases the offscreen cell after the mouse exits. The unhovered cell is removed on the first scroll, as in the upstream fixture. |
 | 718 | The eager-list opt-out discards the cell despite an active request and constructs a new element when the cell returns. |
 
 The native focused editor check also verifies that parking retains the
@@ -33,3 +33,6 @@ and single-threaded test binaries.
 The grouped-sliver focus test initially failed identically with and without
 the 2D changes. Its separate correction is covered by the cross-axis editor
 retention evidence.
+
+The exact hover case is verified by the targeted Runtime
+`flutter350_two_dimensional_hover_retention` test.
