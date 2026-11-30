@@ -467,7 +467,8 @@ impl WidgetTree {
         match render.object.kind() {
             RenderKind::Scroll { behavior, .. } => *behavior,
             RenderKind::SliverViewport { config } => config.behavior,
-            RenderKind::ListWheelScrollView { .. } => element
+            RenderKind::ListWheelScrollView { .. }
+            | RenderKind::TwoDimensionalScrollView { .. } => element
                 .render_context
                 .read_shared::<crate::ScrollBehavior>()
                 .map_or_else(Default::default, |behavior| behavior.resolve()),
@@ -479,13 +480,22 @@ impl WidgetTree {
         &self,
         element: ElementId,
     ) -> Vec<(ElementId, ScrollController, Axis, bool, ScrollPhysics)> {
-        self.scrollable_viewport_chain_with_signals(element, false)
+        self.scrollable_viewport_chain_matching(element, |_| false)
     }
 
-    fn scrollable_viewport_chain_with_signals(
+    fn scrollable_drag_viewport_chain(
+        &self,
+        element: ElementId,
+    ) -> Vec<(ElementId, ScrollController, Axis, bool, ScrollPhysics)> {
+        self.scrollable_viewport_chain_matching(element, |behavior| {
+            behavior == crate::DiagonalDragBehavior::None
+        })
+    }
+
+    fn scrollable_viewport_chain_matching(
         &self,
         mut element: ElementId,
-        include_two_dimensional: bool,
+        include_two_dimensional: impl Fn(crate::DiagonalDragBehavior) -> bool,
     ) -> Vec<(ElementId, ScrollController, Axis, bool, ScrollPhysics)> {
         let mut chain = Vec::new();
         // Flutter reads the tolerance's device pixel ratio from the metrics.
@@ -534,7 +544,9 @@ impl WidgetTree {
                         ));
                     }
                 }
-                RenderKind::TwoDimensionalScrollView { config } if include_two_dimensional => {
+                RenderKind::TwoDimensionalScrollView { config }
+                    if include_two_dimensional(config.diagonal_drag_behavior) =>
+                {
                     for (controller, axis, reverse, physics) in config.scroll_interactions() {
                         if self.viewport_lease_live(element, controller) {
                             chain.push((
@@ -659,23 +671,34 @@ impl WidgetTree {
         })
     }
 
-    /// The controller currently driving `element`'s viewport, if the
-    /// element still renders a scrollable viewport. Press-time nested
-    /// links resolve through this: an unmounted element resolves to
-    /// nothing, a replaced viewport to its new controller — either way
-    /// the stale link drops instead of driving a dead handle.
-    fn viewport_controller(&self, element: ElementId) -> Option<ScrollController> {
-        let render = self.elements.get(element.0)?.render;
-        let controller = match &self.renders.get(render.0)?.object.kind() {
-            RenderKind::Scroll { controller, .. } => Some(controller.clone()),
-            RenderKind::SliverViewport { config } => Some(config.controller.clone()),
-            RenderKind::ListWheelScrollView { config } => {
-                Some(config.scroll_interaction().0.clone())
+    /// Press-time scroll links must still name a controller on the same
+    /// mounted viewport. A grid may hold two independent live leases.
+    fn viewport_scroll_attachment_is_live(
+        &self,
+        element: ElementId,
+        controller: &ScrollController,
+        attachment: u64,
+    ) -> bool {
+        if controller.attachment_id() != Some(attachment)
+            || !self.viewport_lease_live(element, controller)
+        {
+            return false;
+        }
+        let Some(render) = self.elements.get(element.0)
+            .and_then(|node| self.renders.get(node.render.0))
+        else {
+            return false;
+        };
+        match render.object.kind() {
+            RenderKind::Scroll { controller: current, .. } => current == controller,
+            RenderKind::SliverViewport { config } => &config.controller == controller,
+            RenderKind::ListWheelScrollView { config } => config.scroll_interaction().0 == controller,
+            RenderKind::TwoDimensionalScrollView { config } => {
+                config.diagonal_drag_behavior == crate::DiagonalDragBehavior::None
+                    && config.scroll_interactions().iter().any(|(current, ..)| *current == controller)
             }
-            _ => None,
-        }?;
-        self.viewport_lease_live(element, &controller)
-            .then_some(controller)
+            _ => false,
+        }
     }
 
     /// Whether the captured scroll member still names the viewport and
@@ -695,10 +718,11 @@ impl WidgetTree {
         }) else {
             return false;
         };
-        let Some(controller) = self.viewport_controller(candidate.element) else {
-            return false;
-        };
-        controller == bracket.controller && controller.attachment_id() == Some(bracket.attachment)
+        self.viewport_scroll_attachment_is_live(
+            candidate.element,
+            &bracket.controller,
+            bracket.attachment,
+        )
     }
 
     /// Opens the scroll bracket for an accepted motion action on this
@@ -1541,7 +1565,7 @@ impl WidgetTree {
                 let mut chain = self
                     .foreground_scroll_surfaces(Some(hit), coincident_gestures)
                     .find_map(|viewport| {
-                        let chain = self.scrollable_viewport_chain(viewport);
+                        let chain = self.scrollable_drag_viewport_chain(viewport);
                         let &(element, ref controller, _, _, physics) = chain.first()?;
                         (element == viewport
                             && self.viewport_scroll_behavior(viewport).accepts_drag(kind)
@@ -1552,7 +1576,7 @@ impl WidgetTree {
                             ))
                         .then_some(chain)
                     })
-                    .unwrap_or_else(|| self.scrollable_viewport_chain(hit));
+                    .unwrap_or_else(|| self.scrollable_drag_viewport_chain(hit));
                 // A viewport that rejects this drag device, or explicitly
                 // disables user scrolling, cannot compete in the gesture
                 // arena. In particular, a custom sheet position must not
@@ -2360,7 +2384,7 @@ impl WidgetTree {
             return false;
         };
         let mut handled = false;
-        for (_, controller, _, _, physics) in self.scrollable_viewport_chain(target) {
+        for (_, controller, _, _, physics) in self.scrollable_viewport_chain_matching(target, |_| true) {
             let attachment = controller.attachment_id();
             let kinetic = self.input.scroll_flings.iter().any(|driver| driver.controller == controller)
                 || controller.has_pending_ballistic();
@@ -3467,9 +3491,7 @@ impl WidgetTree {
                 break;
             }
             // A descriptor alone cannot authorize a drive after a failed claim.
-            if self.viewport_controller(job.element).as_ref() != Some(&job.controller)
-                || job.controller.attachment_id() != Some(job.attachment)
-            {
+            if !self.viewport_scroll_attachment_is_live(job.element, &job.controller, job.attachment) {
                 self.drop_nested_link(key, job.element);
                 continue;
             }
@@ -5263,7 +5285,7 @@ impl WidgetTree {
         axes: WheelAxes<'_>,
     ) -> Option<(ElementId, ScrollController, ScrollPhysics, f32, Option<Vec<ScrollController>>)> {
         let element = self.hit_test(event.position).and_then(|render| self.element_for_render(render))?;
-        let chain = self.scrollable_viewport_chain_with_signals(element, true);
+        let chain = self.scrollable_viewport_chain_matching(element, |_| true);
         let nested_path = chain
             .iter()
             .any(|(_, controller, ..)| controller.nested_outer_coordinator().is_some())

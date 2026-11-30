@@ -718,6 +718,7 @@ pub struct TwoDimensionalViewportConfig<T> {
     vertical_physics: ScrollPhysics,
     horizontal_axis_direction: AxisDirection,
     vertical_axis_direction: AxisDirection,
+    pub(crate) diagonal_drag_behavior: DiagonalDragBehavior,
     main_axis: Axis,
     cache_extent: f32,
     cache_extent_style: CacheExtentStyle,
@@ -738,6 +739,7 @@ impl<T> std::fmt::Debug for TwoDimensionalViewportConfig<T> {
             .field("horizontal_axis_direction", &self.horizontal_axis_direction)
             .field("vertical_axis_direction", &self.vertical_axis_direction)
             .field("main_axis", &self.main_axis)
+            .field("diagonal_drag_behavior", &self.diagonal_drag_behavior)
             .field("cache_extent", &self.cache_extent)
             .field("cache_extent_style", &self.cache_extent_style)
             .field("clip_behavior", &self.clip_behavior)
@@ -761,6 +763,7 @@ impl<T> PartialEq for TwoDimensionalViewportConfig<T> {
             && self.horizontal_axis_direction == other.horizontal_axis_direction
             && self.vertical_axis_direction == other.vertical_axis_direction
             && self.main_axis == other.main_axis
+            && self.diagonal_drag_behavior == other.diagonal_drag_behavior
             && self.cache_extent == other.cache_extent
             && self.cache_extent_style == other.cache_extent_style
             && self.clip_behavior == other.clip_behavior
@@ -856,6 +859,7 @@ impl<T> TwoDimensionalViewport<T> {
             vertical_physics: self.vertical_physics,
             horizontal_axis_direction: self.horizontal_axis_direction,
             vertical_axis_direction: self.vertical_axis_direction,
+            diagonal_drag_behavior: DiagonalDragBehavior::None,
             main_axis: self.main_axis,
             cache_extent: self.cache_extent,
             cache_extent_style: self.cache_extent_style,
@@ -1455,7 +1459,9 @@ impl<T> TwoDimensionalScrollView<T> {
     }
 
     pub(crate) fn into_retained_config(self) -> TwoDimensionalViewportConfig<T> {
-        self.viewport.into_retained_config()
+        let mut config = self.viewport.into_retained_config();
+        config.diagonal_drag_behavior = self.scrollable.diagonal_drag_behavior;
+        config
     }
 
     /// Applies one gesture/wheel delta.

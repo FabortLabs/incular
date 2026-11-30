@@ -6866,3 +6866,4 @@ packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1765	Children a
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1963	debugDescribeChildren	partial-match	upstream-two-dimensional-order-and-hits.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2150	hitTestChildren	paired-match	upstream-two-dimensional-order-and-hits.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2955	Child sorting and layout logic remain consistent	paired-match	upstream-two-dimensional-order-and-hits.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1185	none (default)	paired-match	upstream-two-dimensional-locked-drag.md
