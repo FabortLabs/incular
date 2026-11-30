@@ -235,3 +235,101 @@ fn icon_scope_updates_retained_geometry_and_multiplies_color_opacity() {
     assert_eq!(tree.element_bounds(id).unwrap().size, Size::new(24., 24.));
     assert_eq!(paint(&mut tree).1, Color::BLACK);
 }
+
+#[test]
+fn icon_sizes_apply_the_media_scaler_only_when_the_icon_or_theme_opts_in() {
+    use incular_config::RuntimeEnvironment;
+    use incular_widgets::{Center, IconTheme, MediaQuery};
+
+    for (icon_size, icon_scale, theme, expected) in [
+        (None, Some(true), None, 48.),
+        (Some(96.), Some(true), None, 192.),
+        (None, None, Some((Some(36.), Some(true))), 72.),
+        (Some(48.), Some(false), Some((Some(36.), Some(true))), 48.),
+        (None, None, Some((None, None)), 24.),
+    ] {
+        let mut icon = Icon::new(Path::builder().build());
+        if let Some(size) = icon_size {
+            icon = icon.size(size);
+        }
+        if let Some(apply) = icon_scale {
+            icon = icon.apply_text_scaling(apply);
+        }
+        let icon = Widget::from(icon).with_key("sized icon");
+        let icon = if let Some((size, apply)) = theme {
+            let mut theme = IconTheme::new(icon);
+            if let Some(size) = size {
+                theme = theme.size(size);
+            }
+            if let Some(apply) = apply {
+                theme = theme.apply_text_scaling(apply);
+            }
+            theme.into()
+        } else {
+            icon
+        };
+        let data = RuntimeEnvironment {
+            text_scale: 2.,
+            ..Default::default()
+        };
+        let mut tree = WidgetTree::new();
+        tree.mount(MediaQuery::new(data, Center::new(icon)).into())
+            .unwrap();
+        tree.layout(Constraints::tight(Size::new(800., 600.)))
+            .unwrap();
+        let element = tree.element_with_key(&"sized icon".into()).unwrap();
+        assert_eq!(
+            tree.element_bounds(element).unwrap().size,
+            Size::new(expected, expected),
+            "extent {icon_size:?}, icon policy {icon_scale:?}, theme {theme:?}"
+        );
+    }
+}
+
+#[test]
+fn a_media_scaler_change_resizes_only_the_opted_in_icon_without_replacing_it() {
+    use incular_config::RuntimeEnvironment;
+    use incular_widgets::{Center, Directionality, MediaQuery, Row, TextDirection};
+
+    let scaled = Widget::from(Icon::new(Path::builder().build()).apply_text_scaling(true))
+        .with_key("scaled");
+    let regular = Widget::from(Icon::new(Path::builder().build())).with_key("regular");
+    let content: Widget =
+        Directionality::new(TextDirection::Ltr, Center::new(Row::new([scaled, regular]))).into();
+    let scope = |scale| {
+        Widget::from(MediaQuery::new(
+            RuntimeEnvironment {
+                text_scale: scale,
+                ..Default::default()
+            },
+            content.clone(),
+        ))
+    };
+    let limits = Constraints::tight(Size::new(800., 600.));
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scope(2.)).unwrap();
+    tree.layout(limits).unwrap();
+    let scaled = tree.element_with_key(&"scaled".into()).unwrap();
+    let regular = tree.element_with_key(&"regular".into()).unwrap();
+    assert_eq!(
+        tree.element_bounds(scaled).unwrap().size,
+        Size::new(48., 48.)
+    );
+    assert_eq!(
+        tree.element_bounds(regular).unwrap().size,
+        Size::new(24., 24.)
+    );
+
+    tree.update(root, scope(3.)).unwrap();
+    tree.layout(limits).unwrap();
+    assert_eq!(tree.element_with_key(&"scaled".into()), Some(scaled));
+    assert_eq!(tree.element_with_key(&"regular".into()), Some(regular));
+    assert_eq!(
+        tree.element_bounds(scaled).unwrap().size,
+        Size::new(72., 72.)
+    );
+    assert_eq!(
+        tree.element_bounds(regular).unwrap().size,
+        Size::new(24., 24.)
+    );
+}

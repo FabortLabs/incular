@@ -7054,6 +7054,11 @@ packages/flutter/test/widgets/icon_test.dart	41	Icon sizing - no theme, explicit
 packages/flutter/test/widgets/icon_test.dart	53	Icon sizing - sized theme	paired-match	upstream-icon-theme-size-opacity.md
 packages/flutter/test/widgets/icon_test.dart	67	Icon sizing - sized theme, explicit size	paired-match	upstream-icon-theme-size-opacity.md
 packages/flutter/test/widgets/icon_test.dart	81	Icon sizing - sizeless theme, default size	paired-match	upstream-icon-theme-size-opacity.md
+packages/flutter/test/widgets/icon_test.dart	95	Icon sizing - no theme, default size, considering text scaler	paired-match	upstream-icon-theme-size-opacity.md
+packages/flutter/test/widgets/icon_test.dart	112	Icon sizing - no theme, explicit size, considering text scaler	paired-match	upstream-icon-theme-size-opacity.md
+packages/flutter/test/widgets/icon_test.dart	129	Icon sizing - sized theme, considering text scaler	paired-match	upstream-icon-theme-size-opacity.md
+packages/flutter/test/widgets/icon_test.dart	149	Icon sizing - sized theme, explicit size, considering text scale	paired-match	upstream-icon-theme-size-opacity.md
+packages/flutter/test/widgets/icon_test.dart	171	Icon sizing - sizeless theme, default size, default consideration for text scaler	paired-match	upstream-icon-theme-size-opacity.md
 packages/flutter/test/widgets/reorderable_list_test.dart	401	SliverReorderableList, items inherit DefaultTextStyle, IconTheme	paired-match	upstream-reorderable-proxy-inheritance.md
 packages/flutter/test/widgets/reorderable_list_test.dart	505	ReorderableList supports items with nested list views without throwing layout exception.	paired-match	upstream-reorderable-proxy-inheritance.md
 packages/flutter/test/widgets/reorderable_list_test.dart	561	ReorderableList supports items with nested list views without throwing layout exception.	paired-match	upstream-reorderable-proxy-inheritance.md

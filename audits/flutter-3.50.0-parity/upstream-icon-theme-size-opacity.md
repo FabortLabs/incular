@@ -18,3 +18,16 @@ paint commands, not declared dimensions.
 Incular uses vector paths, not Flutter icon fonts. These cases compare
 the shared geometry and paint behavior; font-specific variation cases
 are tracked separately.
+
+## Opt-in scaling
+
+The five pinned cases at :95, :112, :129, :149, and :171 pass in Flutter.
+With a text scaler of 2 the mounted native icon squares are respectively
+48, 192, 72, 48, and 24 logical pixels. These cover unthemed default and
+explicit sizes, theme opt-in, an explicit opt-out over a theme opt-in,
+and a size-only empty theme that leaves scaling disabled.
+
+A second native test changes the inherited scale from 2 to 3. The same
+mounted opted-in vector icon changes from 48 to 72 pixels, while its
+unscaled sibling retains its 24-pixel bounds and both identities remain
+stable. The focused `icon_geometry` target passed all eight tests.

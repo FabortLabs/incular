@@ -922,6 +922,8 @@ pub struct IconTheme {
     color: Option<Color>,
     #[builder(default, setter(transform = |size: f32| Some(size.max(0.0))))]
     size: Option<f32>,
+    #[builder(default, setter(strip_option))]
+    apply_text_scaling: Option<bool>,
     #[builder(default, setter(transform = |opacity: f32| Some(opacity.clamp(0.0, 1.0))))]
     opacity: Option<f32>,
     #[builder(setter(into))]
@@ -934,6 +936,7 @@ impl IconTheme {
         Self {
             color: None,
             size: None,
+            apply_text_scaling: None,
             opacity: None,
             child: child.into(),
         }
@@ -951,6 +954,13 @@ impl IconTheme {
         self
     }
 
+    /// Controls whether icons inherit the ambient text scaler by default.
+    #[must_use]
+    pub fn apply_text_scaling(mut self, apply: bool) -> Self {
+        self.apply_text_scaling = Some(apply);
+        self
+    }
+
     #[must_use]
     pub fn opacity(mut self, opacity: f32) -> Self {
         self.opacity = Some(opacity.clamp(0.0, 1.0));
@@ -962,6 +972,10 @@ impl IconTheme {
     /// The size this theme sets, if any.
     pub(crate) const fn icon_size(&self) -> Option<f32> {
         self.size
+    }
+
+    pub(crate) const fn icon_applies_text_scaling(&self) -> Option<bool> {
+        self.apply_text_scaling
     }
 
     pub(crate) const fn icon_color(&self) -> Option<Color> {

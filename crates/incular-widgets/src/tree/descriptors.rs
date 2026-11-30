@@ -317,6 +317,7 @@ impl From<PathView> for Widget {
 pub struct Icon {
     path: Arc<Path>,
     size: Option<f32>,
+    apply_text_scaling: Option<bool>,
     brush: Option<Brush>,
     view_box: Option<Rect>,
     stroke: Option<Stroke>,
@@ -328,6 +329,7 @@ impl Icon {
         Self {
             path: path.into(),
             size: None,
+            apply_text_scaling: None,
             brush: None,
             view_box: None,
             stroke: None,
@@ -339,6 +341,14 @@ impl Icon {
         self.size = Some(size.max(0.));
         self
     }
+    /// Controls scaling by the ambient MediaQuery text scaler. If not set,
+    /// the nearest IconTheme decides; the default is unscaled.
+    #[must_use]
+    pub fn apply_text_scaling(mut self, apply: bool) -> Self {
+        self.apply_text_scaling = Some(apply);
+        self
+    }
+
     #[must_use]
     pub fn brush(mut self, brush: impl Into<Brush>) -> Self {
         self.brush = Some(brush.into());
@@ -376,6 +386,14 @@ impl From<Icon> for Widget {
                 .size
                 .or_else(|| theme.as_ref().and_then(|theme| theme.icon_size()))
                 .unwrap_or(24.);
+            let apply_text_scaling = value.apply_text_scaling.or_else(|| {
+                theme.as_ref().and_then(|theme| theme.icon_applies_text_scaling())
+            }).unwrap_or(false);
+            let size = if apply_text_scaling {
+                crate::MediaQuery::text_scaler_of(context).scale(size)
+            } else {
+                size
+            };
             let mut brush = value.brush.clone().unwrap_or_else(|| {
                 theme
                     .as_ref()
