@@ -1759,6 +1759,39 @@ impl WidgetTree {
     pub fn element_exists(&self, id: ElementId) -> bool {
         self.elements.contains(id.0)
     }
+
+    /// The last materialized layout of a mounted two-dimensional viewport.
+    /// Returns no value before the first layout or for a different render kind.
+    #[must_use]
+    pub fn two_dimensional_layout(
+        &self,
+        element: ElementId,
+    ) -> Option<&crate::TwoDimensionalViewportLayout<Widget>> {
+        self.renders
+            .get(self.render_id(element)?.0)?
+            .two_dimensional_state()?
+            .layout
+            .as_ref()
+    }
+
+    /// Finds an already materialized grid cell without building it or
+    /// moving either viewport position. A parked keep-alive cell remains
+    /// materialized until its request is released.
+    #[must_use]
+    pub fn two_dimensional_child(
+        &self,
+        viewport: ElementId,
+        vicinity: ChildVicinity,
+    ) -> Option<ElementId> {
+        self.two_dimensional_layout(viewport)?;
+        let parent = self.elements.get(viewport.0)?;
+        let index = parent
+            .advanced_child_keys()
+            .iter()
+            .position(|key| *key == AdvancedChildKey::TwoDimensional(vicinity))?;
+        parent.children.get(index).copied()
+    }
+
     #[must_use]
     pub fn children(&self, id: ElementId) -> Option<&[ElementId]> {
         self.elements.get(id.0).map(|e| e.children.as_slice())

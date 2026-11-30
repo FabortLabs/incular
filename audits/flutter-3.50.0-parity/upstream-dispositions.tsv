@@ -6894,3 +6894,5 @@ packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2058	computeDry
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2387	does not support intrinsics	paired-match	upstream-two-dimensional-measurement.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2860	correctly reorders children and wont throw assertion failure	paired-match	upstream-two-dimensional-keyed-cells.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2912	state is preserved after reordering	paired-match	upstream-two-dimensional-keyed-cells.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1827	sets up parent data	paired-match	upstream-two-dimensional-parent-geometry.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2226	getChildFor	paired-match	upstream-two-dimensional-parent-geometry.md
