@@ -13,14 +13,14 @@ use incular_animation::{
     AnimationController, AnimationStatus,
     physics::{SpringDescription, SpringSimulation, Tolerance},
 };
-use incular_config::{Alignment, Axis, AxisDirection, Clip, TextDirection};
+use incular_config::{Alignment, Axis, AxisDirection, Clip};
 use incular_core::time::Instant;
 use incular_core::{Color, Offset, Rect, Size, Transform as CoreTransform};
 use incular_scroll::{ScrollDragDetails, ScrollNotification, ScrollNotificationType};
 
 use crate::scroll_behavior::OverscrollStyle;
 use crate::tree::RetainedState;
-use crate::{Builder, ClipRect, NotificationDispatcher, NotificationListener, Stack, Transform, Widget};
+use crate::{ClipRect, NotificationDispatcher, NotificationListener, Stack, Transform, Widget};
 
 /// Confirmation raised when a glow or stretch is about to start.
 #[derive(Debug)]
@@ -86,33 +86,29 @@ impl StretchEffect {
 
 impl From<StretchEffect> for Widget {
     fn from(value: StretchEffect) -> Self {
-        Builder::new(move |context| {
-            let strength = value.stretch_strength;
-            let forward = strength > 0.;
-            let scale = 1. + strength.abs();
-            // Keep one transform and the same child through rest, stretching,
-            // and return to rest. Replacing the wrapper here would remount
-            // the scroll position while the pointer or spring still owns it.
-            let (transform, pivot) = match value.axis {
-                Axis::Vertical => (
-                    CoreTransform::scale_non_uniform(1., scale),
-                    if forward { Alignment::TOP_CENTER } else { Alignment::BOTTOM_CENTER },
-                ),
-                Axis::Horizontal => {
-                    let rtl = context.text_direction() == Some(TextDirection::Rtl);
-                    (
-                        CoreTransform::scale_non_uniform(scale, 1.),
-                        if forward == rtl { Alignment::CENTER_RIGHT } else { Alignment::CENTER_LEFT },
-                    )
-                }
-            };
-            let mut effect = Transform::new(transform, value.child.clone()).alignment(pivot);
-            if strength != 0. {
-                effect = effect.filter_quality(incular_rendering::FilterQuality::Medium);
-            }
-            effect.into()
-        })
-        .into()
+        let strength = value.stretch_strength;
+        let forward = strength > 0.;
+        let scale = 1. + strength.abs();
+        // Flutter swaps centerStart/centerEnd in RTL, then resolves the
+        // directional alignment. The two reversals cancel: a positive
+        // strength always anchors at the physical top or left.
+        let (transform, pivot) = match value.axis {
+            Axis::Vertical => (
+                CoreTransform::scale_non_uniform(1., scale),
+                if forward { Alignment::TOP_CENTER } else { Alignment::BOTTOM_CENTER },
+            ),
+            Axis::Horizontal => (
+                CoreTransform::scale_non_uniform(scale, 1.),
+                if forward { Alignment::CENTER_LEFT } else { Alignment::CENTER_RIGHT },
+            ),
+        };
+        // Keep this wrapper even at identity so scroll contents, position,
+        // and gestures stay mounted during the transition.
+        let mut effect = Transform::new(transform, value.child).alignment(pivot);
+        if strength != 0. {
+            effect = effect.filter_quality(incular_rendering::FilterQuality::Medium);
+        }
+        effect.into()
     }
 }
 

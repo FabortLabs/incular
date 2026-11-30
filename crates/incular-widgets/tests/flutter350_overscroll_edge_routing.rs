@@ -620,3 +620,134 @@ fn enormous_pull_is_clamped_to_the_same_flutter_maximum_extent() {
         assert!((stretch_row_center(&scene).y - 52.631784).abs() < 0.00002);
     }
 }
+
+#[test]
+fn stretch_geometry_tracks_start_and_end_in_all_reverse_and_rtl_combinations() {
+    use incular_config::Axis;
+    use incular_widgets::SliverList;
+
+    let keys = [
+        "first stretch row",
+        "second stretch row",
+        "third stretch row",
+    ];
+    for (horizontal, reverse, rtl) in [
+        (false, false, false),
+        (false, true, false),
+        (true, false, false),
+        (true, true, false),
+        (true, true, true),
+        (true, false, true),
+    ] {
+        let axis = if horizontal {
+            Axis::Horizontal
+        } else {
+            Axis::Vertical
+        };
+        let far_start = reverse ^ (horizontal && rtl);
+        let direction = match (horizontal, far_start) {
+            (false, false) => AxisDirection::Down,
+            (false, true) => AxisDirection::Up,
+            (true, false) => AxisDirection::Right,
+            (true, true) => AxisDirection::Left,
+        };
+        let window = if horizontal { SIZE.width } else { SIZE.height };
+        let extent = if horizontal { 300. } else { 250. };
+        let controller = ScrollController::new();
+        let sliver = SliverList::builder(3, move |index| {
+            let size = if horizontal {
+                Size::new(extent, SIZE.height)
+            } else {
+                Size::new(SIZE.width, extent)
+            };
+            let color = [
+                Color::rgba(255, 0, 0, 208),
+                Color::rgba(255, 255, 0, 255),
+                Color::rgba(98, 0, 234, 255),
+            ][index];
+            Widget::box_(size, color).with_key(keys[index])
+        });
+        let slivers: [Box<dyn Sliver>; 1] = [Box::new(sliver)];
+        let view = CustomScrollView::new(slivers)
+            .scroll_direction(axis)
+            .reverse(reverse)
+            .controller(controller.clone());
+        let tree = Directionality::new(
+            if rtl {
+                TextDirection::Rtl
+            } else {
+                TextDirection::Ltr
+            },
+            ScrollConfiguration::new(StretchingOverscrollIndicator::new(direction, view))
+                .behavior(ScrollBehavior::new().overscroll(false)),
+        );
+        let mut scene = Scene::new(tree.into());
+        let read = |scene: &Scene| {
+            keys.map(|key| {
+                let id = scene
+                    .tree
+                    .element_with_key(&key.into())
+                    .expect("laid out stretch row");
+                let bounds = scene.tree.element_bounds(id).expect("visual row bounds");
+                if horizontal {
+                    bounds.origin.x
+                } else {
+                    bounds.origin.y
+                }
+            })
+        };
+        for end in [false, true] {
+            let offset = if end { 3. * extent - window } else { 0. };
+            if end {
+                assert!(controller.jump_to(offset));
+                scene.pump(0);
+            }
+            let ordinary = [0., 1., 2.].map(|index| {
+                if far_start {
+                    window - (index + 1.) * extent + offset
+                } else {
+                    index * extent - offset
+                }
+            });
+            assert_eq!(
+                read(&scene),
+                ordinary,
+                "rest ({horizontal}, {reverse}, {rtl}, {end})"
+            );
+            let far_edge = far_start ^ end;
+            let start = Offset::new(400., 300.);
+            let amount = if far_edge { -200. } else { 200. };
+            let delta = if horizontal {
+                Offset::new(amount, 0.)
+            } else {
+                Offset::new(0., amount)
+            };
+            scene.send(PointerPhase::Down, start);
+            scene.send(PointerPhase::Move, start + delta);
+            scene.pump(16);
+
+            let distance = 200. / window;
+            let factor = 1.
+                + 0.016 * distance
+                + 0.016 * (1. - (-distance * (std::f32::consts::E / 0.33)).exp());
+            let pivot = if far_edge { window } else { 0. };
+            let expected = ordinary.map(|x| pivot + (x - pivot) * factor);
+            let observed = read(&scene);
+            for (painted, wanted) in observed.into_iter().zip(expected) {
+                assert!(
+                    (painted - wanted).abs() < 0.000_2,
+                    "paint ({horizontal}, {reverse}, {rtl}, {end}): {observed:?}, wanted {expected:?}"
+                );
+            }
+            assert!(stretch_filter(&mut scene));
+            assert_eq!(controller.offset(), offset);
+
+            scene.send(PointerPhase::Up, start + delta);
+            scene.pump(16);
+            scene.pump(1000);
+            scene.pump(1000);
+            assert_eq!(read(&scene), ordinary);
+            assert!(!stretch_filter(&mut scene));
+        }
+    }
+}

@@ -7129,6 +7129,11 @@ packages/flutter/test/widgets/overscroll_indicator_test.dart	747	StretchingOvers
 packages/flutter/test/widgets/overscroll_indicator_test.dart	783	GlowingOverscrollIndicator does not crash at zero area	paired-match	upstream-overscroll-lifecycle.md
 packages/flutter/test/widgets/overscroll_indicator_test.dart	802	StretchingOverscrollIndicator does not crash at zero area	paired-match	upstream-overscroll-lifecycle.md
 packages/flutter/test/widgets/overscroll_stretch_indicator_test.dart	96	Stretch overscroll will do nothing when axes do not match	paired-match	upstream-overscroll-stretch.md
+packages/flutter/test/widgets/overscroll_stretch_indicator_test.dart	161	Stretch overscroll vertically	partial-match	upstream-overscroll-stretch.md#physical-pivots-in-both-reading-directions
+packages/flutter/test/widgets/overscroll_stretch_indicator_test.dart	245	Stretch overscroll works in reverse - vertical	partial-match	upstream-overscroll-stretch.md#physical-pivots-in-both-reading-directions
+packages/flutter/test/widgets/overscroll_stretch_indicator_test.dart	285	Stretch overscroll works in reverse - horizontal	partial-match	upstream-overscroll-stretch.md#physical-pivots-in-both-reading-directions
+packages/flutter/test/widgets/overscroll_stretch_indicator_test.dart	327	Stretch overscroll works in reverse - horizontal - RTL	partial-match	upstream-overscroll-stretch.md#physical-pivots-in-both-reading-directions
+packages/flutter/test/widgets/overscroll_stretch_indicator_test.dart	422	Stretch overscroll horizontally	partial-match	upstream-overscroll-stretch.md#physical-pivots-in-both-reading-directions
 packages/flutter/test/widgets/overscroll_stretch_indicator_test.dart	557	Disallow stretching overscroll	paired-match	upstream-overscroll-stretch.md
 packages/flutter/test/widgets/overscroll_stretch_indicator_test.dart	875	Stretch limit	paired-match	upstream-overscroll-stretch.md
 packages/flutter/test/widgets/overscroll_stretch_indicator_test.dart	1336	Stretch overscroll only uses image filter during stretch effect	paired-match	upstream-overscroll-stretch.md

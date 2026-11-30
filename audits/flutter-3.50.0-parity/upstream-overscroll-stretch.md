@@ -18,3 +18,21 @@ fallback, not a different renderer. Incular keeps wgpu.
   the stretch is nonzero. Idle and settled frames have no filter.
 
 The native tests are in `flutter350_overscroll_edge_routing`.
+
+## Physical pivots in both reading directions
+
+The pinned :161, :245, :285, :327 and :422 registrations passed their
+original runs. Native input and retained geometry now match their
+vertical and horizontal leading/trailing start positions, tile shifts
+under a 200-pixel pull, scroll positions and released geometry.
+
+Incular previously selected the right pivot for a positive RTL stretch,
+moving the first row left when Flutter leaves its edge fixed. Flutter
+reverses the *directional* anchor name before resolving it against RTL,
+so its two reversals cancel. The corrected transform picks the
+physical edge, keeps the same child, and needs no inherited direction
+lookup of its own.
+
+These five original tests also assert golden images. Their native
+geometry comparisons do not by themselves count as paired golden
+comparisons. Raster evidence is checked separately.
