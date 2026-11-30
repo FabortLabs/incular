@@ -6630,3 +6630,5 @@ packages/flutter/test/widgets/heroes_test.dart	2656	Can push/pop on outer Naviga
 packages/flutter/test/widgets/heroes_test.dart	782	'Heroes animation curve is customizable with curve=$curve'	paired-match	frame-hero-return-flight.md#full-curve-matrix
 packages/flutter/test/widgets/heroes_test.dart	3483	'popped hero curve is customizable with reverseCurve=$reverseCurve'	paired-match	frame-hero-return-flight.md#full-curve-matrix
 packages/flutter/test/widgets/heroes_test.dart	3497	'popped hero uses flipped curve=$curve when reverseCurve is not specified'	paired-match	frame-hero-return-flight.md#full-curve-matrix
+packages/flutter/test/widgets/heroes_test.dart	2433	Heroes animate should hide destination hero and display original hero in case of dismissed	paired-match	upstream-hero-back-gesture.md#dismissal-and-a-single-shuttle-through-the-snap
+packages/flutter/test/widgets/heroes_test.dart	3081	On an iOS back swipe and snap, only a single flight should take place	paired-match	upstream-hero-back-gesture.md#dismissal-and-a-single-shuttle-through-the-snap

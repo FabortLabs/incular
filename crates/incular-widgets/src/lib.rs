@@ -295,7 +295,8 @@ pub use gestures::{
     ForcePressDetails, GestureDetector, HitTestBehavior, IgnorePointer, TapUpDetails,
 };
 pub use hero::{
-    CreateRectTween, Hero, HeroFlightDirection, HeroFlightShuttleBuilder, HeroMode,
+    CreateRectTween, Hero, HeroAnimatedShuttleBuilder, HeroAnimatedShuttleContext,
+    HeroFlightDirection, HeroFlightShuttleBuilder, HeroMode,
     HeroPlaceholderBuilder, HeroRectTween, HeroShuttleContext, HeroTag,
 };
 pub use implicit_animations::{

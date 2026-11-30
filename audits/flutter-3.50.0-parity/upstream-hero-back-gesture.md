@@ -34,3 +34,30 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_hero_first_frame --test flutter350_hero_interruption \
   -- --test-threads=1
 ```
+
+## Dismissal and a single shuttle through the snap
+
+Pinned :2433 (iOS and macOS variants) and :3081 passed. The native
+dismissal test moves a real Navigator gesture twice, paints only
+the shuttle, and restores only the original endpoint when canceled.
+
+The new `flight_shuttle_builder_with_animation` takes a live curved
+animation and builds its widget once, keeping the same mounted
+shuttle through gesture updates and the committed snap. A single
+test watches the real count go from one after the original push to
+two on the drag, and keeps it at two through lift, snap, and
+settlement. It also samples the same animation handle at 0.75 and
+0.25 and checks retained element identity through commit. The
+existing scalar builder remains compatible for applications that
+intentionally rebuild a shuttle each frame.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/heroes_test.dart \
+  'Heroes animate should hide destination hero and display original hero in case of dismissed (variant: TargetPlatform.iOS)' \
+  'Heroes animate should hide destination hero and display original hero in case of dismissed (variant: TargetPlatform.macOS)' \
+  'On an iOS back swipe and snap, only a single flight should take place'
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_hero_user_gesture --test flutter350_hero_interruption \
+  --test flutter350_hero_first_frame --test flutter350_hero_regression \
+  -- --test-threads=1
+```

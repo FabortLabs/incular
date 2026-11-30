@@ -19,7 +19,7 @@ use incular_core::{
 use crate::animation_transitions::AnimationListenerState;
 use crate::tree::{FrameDelegate, FrameGeometry, FrameTick, RetainedState};
 use crate::{
-    AnimationController, AnimationStatus, BuildContext, Builder, ConstrainedBox, Curve, IgnorePointer, Offstage, Opacity,
+    AnimationController, AnimationStatus, BuildContext, Builder, ConstrainedBox, Curve, CurvedAnimation, DoubleAnimation, IgnorePointer, Offstage, Opacity,
     MediaQuery, MediaQueryData, Positioned, SizedBox, Stack, TickerMode, Widget,
 };
 
@@ -156,10 +156,32 @@ pub struct HeroShuttleContext {
     pub to_child: Widget,
 }
 
-/// Flutter's `HeroFlightShuttleBuilder`: the widget shown in flight. It is
-/// built on every frame of the flight. The default shows the destination
-/// hero's child.
+/// Compatibility builder receiving a scalar animation sample each frame.
+/// The retained [`HeroAnimatedShuttleBuilder`] corresponds to Flutter's
+/// live-animation shuttle builder.
 pub type HeroFlightShuttleBuilder = Rc<dyn Fn(&BuildContext<'_>, &HeroShuttleContext) -> Widget>;
+
+/// Inputs to a retained shuttle builder. The animation stays live after
+/// construction and can drive the returned widget without rebuilding it.
+#[derive(Clone)]
+pub struct HeroAnimatedShuttleContext {
+    /// The actual curved route animation, from 1 toward 0 on a pop.
+    pub animation: DoubleAnimation,
+    pub direction: HeroFlightDirection,
+    pub from_child: Widget,
+    pub to_child: Widget,
+}
+
+/// Builds one retained shuttle for a flight and receives live animation
+/// updates through [`HeroAnimatedShuttleContext::animation`].
+pub type HeroAnimatedShuttleBuilder =
+    Rc<dyn Fn(&BuildContext<'_>, &HeroAnimatedShuttleContext) -> Widget>;
+
+#[derive(Clone)]
+enum ShuttleBuilder {
+    Scalar(HeroFlightShuttleBuilder),
+    Animated(HeroAnimatedShuttleBuilder),
+}
 
 /// Flutter's `HeroPlaceholderBuilder`: what a hero shows in its place while
 /// it is in flight, given its size and child.
@@ -173,7 +195,7 @@ pub struct Hero {
     tag: HeroTag,
     child: Widget,
     create_rect_tween: Option<CreateRectTween>,
-    flight_shuttle_builder: Option<HeroFlightShuttleBuilder>,
+    flight_shuttle_builder: Option<ShuttleBuilder>,
     placeholder_builder: Option<HeroPlaceholderBuilder>,
     curve: Curve,
     reverse_curve: Option<Curve>,
@@ -206,14 +228,27 @@ impl Hero {
         self
     }
 
-    /// The flying widget. The destination hero's builder takes precedence
-    /// over the departing hero's.
+    /// The flying widget, rebuilt with a sampled scalar on each frame.
+    /// Prefer [`Self::flight_shuttle_builder_with_animation`] to build once
+    /// and keep a live animation. Either way, the destination's builder
+    /// takes precedence over the departing hero's.
     #[must_use]
     pub fn flight_shuttle_builder(
         mut self,
         builder: impl Fn(&BuildContext<'_>, &HeroShuttleContext) -> Widget + 'static,
     ) -> Self {
-        self.flight_shuttle_builder = Some(Rc::new(builder));
+        self.flight_shuttle_builder = Some(ShuttleBuilder::Scalar(Rc::new(builder)));
+        self
+    }
+
+    /// Builds the flying widget once, retaining it through frame updates,
+    /// gesture commits, and reversals of the same flight.
+    #[must_use]
+    pub fn flight_shuttle_builder_with_animation(
+        mut self,
+        builder: impl Fn(&BuildContext<'_>, &HeroAnimatedShuttleContext) -> Widget + 'static,
+    ) -> Self {
+        self.flight_shuttle_builder = Some(ShuttleBuilder::Animated(Rc::new(builder)));
         self
     }
 
@@ -788,7 +823,7 @@ impl Manifest {
         )
     }
 
-    fn shuttle(&self, context: &BuildContext<'_>) -> Widget {
+    fn build_shuttle(&self, context: &BuildContext<'_>) -> (Widget, bool) {
         let to = self.to_hero.config.borrow().clone();
         let from = self.from_hero.config.borrow().clone();
         let builder = to
@@ -796,21 +831,44 @@ impl Manifest {
             .clone()
             .or(from.flight_shuttle_builder.clone());
         match builder {
-            Some(builder) => builder(
-                context,
-                &HeroShuttleContext {
-                    animation: self.value(),
-                    direction: self.direction,
-                    from_child: from.child,
-                    to_child: to.child,
-                },
+            Some(ShuttleBuilder::Scalar(builder)) => (
+                builder(
+                    context,
+                    &HeroShuttleContext {
+                        animation: self.value(),
+                        direction: self.direction,
+                        from_child: from.child,
+                        to_child: to.child,
+                    },
+                ),
+                false,
             ),
-            None => match &self.default_shuttle_media {
-                Some(media) => media.wrap(self.progress(), to.child),
-                None => to.child,
-            },
+            Some(ShuttleBuilder::Animated(builder)) => {
+                let animation = DoubleAnimation::from(CurvedAnimation::new(
+                    DoubleAnimation::from(self.animation.clone()),
+                    self.curve.clone(),
+                ));
+                let widget = builder(
+                    context,
+                    &HeroAnimatedShuttleContext {
+                        animation,
+                        direction: self.direction,
+                        from_child: from.child,
+                        to_child: to.child,
+                    },
+                );
+                (widget, true)
+            }
+            None => (
+                match &self.default_shuttle_media {
+                    Some(media) => media.wrap(self.progress(), to.child),
+                    None => to.child,
+                },
+                false,
+            ),
         }
     }
+
 }
 
 /// `_HeroFlight`.
@@ -823,6 +881,7 @@ struct Flight {
     // shuttle inputs (including its animation) so both the retained child
     // key and its direction survive this change of flight manifest.
     retained_shuttle: Option<Manifest>,
+    cached_shuttle: Option<Widget>,
     /// The animation value where the destination hero went away, after
     /// which the shuttle fades out.
     fade_from: Option<f32>,
@@ -842,9 +901,25 @@ impl Flight {
             tween,
             redirected_progress: None,
             retained_shuttle: None,
+            cached_shuttle: None,
             fade_from: None,
             aborted: false,
         }
+    }
+
+    fn shuttle(&mut self, context: &BuildContext<'_>) -> Widget {
+        if let Some(widget) = &self.cached_shuttle {
+            return widget.clone();
+        }
+        let (widget, cache) = self
+            .retained_shuttle
+            .as_ref()
+            .unwrap_or(&self.manifest)
+            .build_shuttle(context);
+        if cache {
+            self.cached_shuttle = Some(widget.clone());
+        }
+        widget
     }
 
     fn progress(&self) -> f32 {
@@ -904,6 +979,7 @@ impl Flight {
             return;
         }
         self.retained_shuttle = None;
+        self.cached_shuttle = None;
         let here = self.tween.transform(self.progress());
         self.redirected_progress = None;
         self.tween = self.manifest.tween(here, to);
@@ -1268,11 +1344,7 @@ impl HeroFlights {
             shuttles.push(Widget::from(
                 Positioned::new(IgnorePointer::new(Opacity::new(
                     flight.opacity(),
-                    flight
-                        .retained_shuttle
-                        .as_ref()
-                        .unwrap_or(&flight.manifest)
-                        .shuttle(context),
+                    flight.shuttle(context),
                 )))
                 .left(rect.origin.x)
                 .top(rect.origin.y)

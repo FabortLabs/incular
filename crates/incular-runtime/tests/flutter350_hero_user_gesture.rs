@@ -55,8 +55,12 @@ struct Scene {
 
 impl Scene {
     fn new(home_opt_in: bool, top_opt_in: bool) -> Self {
+        Self::with_endpoints(endpoint(false, home_opt_in), endpoint(true, top_opt_in))
+    }
+
+    fn with_endpoints(home: Widget, top: Widget) -> Self {
         let nav = Navigator::new();
-        nav.push(Route::new("home", endpoint(false, home_opt_in)));
+        nav.push(Route::new("home", home));
         let controller = HeroController::new();
         let mut runtime = Runtime::new(Stack::new(Vec::<Widget>::new()).into()).unwrap();
         let outlet = Rc::new(RefCell::new(RouteOutlet::new(
@@ -86,9 +90,7 @@ impl Scene {
             time,
         };
         assert!(paints(&scene.frame(0), SOURCE));
-        scene
-            .nav
-            .push(PageRouteBuilder::new("top", endpoint(true, top_opt_in)).build());
+        scene.nav.push(PageRouteBuilder::new("top", top).build());
         scene.frame(1);
         assert!(
             paints(&scene.frame(17), SHUTTLE),
@@ -196,4 +198,86 @@ fn canceling_two_unmoved_gestures_cleans_up_and_leaves_the_top_hero() {
     let restored = scene.frame(1250);
     assert!(paints(&restored, TOP) && !paints(&restored, SOURCE));
     assert!(!scene.has_shuttle());
+}
+
+/// heroes_test.dart:2433
+#[test]
+fn a_dismissed_gesture_restores_the_original_hero_and_hides_the_destination() {
+    let mut scene = Scene::new(true, true);
+    assert!(scene.nav.handle_start_back_gesture(1.));
+    for (time, progress) in [(350, 0.92), (367, 0.86)] {
+        scene.nav.handle_update_back_gesture_progress(progress);
+        let during_drag = scene.frame(time);
+        assert!(paints(&during_drag, SHUTTLE));
+        assert!(!paints(&during_drag, TOP) && !paints(&during_drag, SOURCE));
+    }
+
+    scene.nav.handle_cancel_back_gesture();
+    let snap = scene.frame(382);
+    assert!(paints(&snap, SHUTTLE));
+    let settled = scene.frame(700);
+    assert!(paints(&settled, TOP) && !paints(&settled, SOURCE) && !paints(&settled, SHUTTLE));
+    assert_eq!(scene.nav.current().unwrap().name, "top");
+    assert!(!scene.has_shuttle());
+}
+
+/// heroes_test.dart:3081
+#[test]
+fn a_retained_animated_shuttle_is_built_once_for_the_drag_and_its_snap() {
+    use incular_widgets::{DoubleAnimation, HeroFlightDirection};
+
+    let builds = Rc::new(RefCell::new(
+        Vec::<(HeroFlightDirection, DoubleAnimation)>::new(),
+    ));
+    let make_page = |is_top| {
+        let (color, x, size) = if is_top {
+            (TOP, 130., 180.)
+        } else {
+            (SOURCE, 10., 100.)
+        };
+        let child = ColoredBox::new(color, SizedBox::square(size));
+        let hero = Hero::new("once", child)
+            .curve(Curve::Linear)
+            .transition_on_user_gestures(true);
+        let hero = if is_top {
+            hero
+        } else {
+            let builds = builds.clone();
+            hero.flight_shuttle_builder_with_animation(move |_, details| {
+                builds
+                    .borrow_mut()
+                    .push((details.direction, details.animation.clone()));
+                Widget::from(ColoredBox::new(SHUTTLE, SizedBox::expand()))
+                    .with_key("gesture shuttle")
+            })
+        };
+        Stack::new([Widget::from(Positioned::new(hero).left(x).top(20.))]).into()
+    };
+
+    let mut scene = Scene::with_endpoints(make_page(false), make_page(true));
+    assert_eq!(builds.borrow().len(), 1);
+    assert_eq!(builds.borrow()[0].0, HeroFlightDirection::Push);
+    assert!(scene.nav.handle_start_back_gesture(1.));
+    scene.nav.handle_update_back_gesture_progress(0.75);
+    assert!(paints(&scene.frame(350), SHUTTLE));
+    assert_eq!(builds.borrow().len(), 2);
+    let (direction, live_animation) = builds.borrow()[1].clone();
+    assert_eq!(direction, HeroFlightDirection::Pop);
+    assert!((live_animation.value() - 0.75).abs() < 0.001);
+    let key = Key::from("gesture shuttle");
+    let element = scene.runtime.tree().element_with_key(&key).unwrap();
+
+    scene.nav.handle_update_back_gesture_progress(0.25);
+    assert!((live_animation.value() - 0.25).abs() < 0.001);
+    scene.frame(367);
+    assert_eq!(builds.borrow().len(), 2);
+    scene.nav.handle_commit_back_gesture();
+    scene.frame(381);
+    scene.frame(390);
+    assert_eq!(scene.runtime.tree().element_with_key(&key), Some(element));
+    assert_eq!(builds.borrow().len(), 2);
+    let settled = scene.frame(700);
+    assert!(paints(&settled, SOURCE) && !paints(&settled, TOP));
+    assert!(!scene.has_shuttle());
+    assert_eq!(builds.borrow().len(), 2);
 }
