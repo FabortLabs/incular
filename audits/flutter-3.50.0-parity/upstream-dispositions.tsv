@@ -6589,3 +6589,7 @@ packages/flutter/test/widgets/navigator_test.dart	3727	hero controller throws ha
 packages/flutter/test/widgets/navigator_test.dart	1011	Route didAdd and dispose in same frame work	paired-match	upstream-navigator-page-lifetimes.md#nonadjacent-viewport-switch
 packages/flutter/test/widgets/navigator_test.dart	5146	class implementing NavigatorObserver can be used without problems	paired-match	upstream-navigator-declarative-observers.md#application-defined-observer-implementations
 packages/flutter/test/widgets/heroes_test.dart	505	Heroes still animate after hero controller is swapped.	paired-match	upstream-navigator-hero-scope.md#swapping-a-controller-during-a-flight
+packages/flutter/test/widgets/heroes_test.dart	2641	Hero within a Hero, throws	paired-match	upstream-hero-invalid-tree.md
+packages/flutter/test/widgets/heroes_test.dart	2738	Hero within a Hero subtree, throws	paired-match	upstream-hero-invalid-tree.md
+packages/flutter/test/widgets/heroes_test.dart	2753	Hero within a Hero subtree with Builder, throws	paired-match	upstream-hero-invalid-tree.md
+packages/flutter/test/widgets/heroes_test.dart	2772	Hero within a Hero subtree with LayoutBuilder, throws	paired-match	upstream-hero-invalid-tree.md

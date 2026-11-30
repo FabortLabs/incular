@@ -398,3 +398,44 @@ fn moving_to_a_new_controller_does_not_remove_the_already_flying_shuttle() {
     assert!(paints_shuttle(&draw(&mut runtime, 380)));
     assert!(!paints_shuttle(&draw(&mut runtime, 680)));
 }
+
+/// heroes_test.dart:2641, :2738, :2753 and :2772
+#[cfg(debug_assertions)]
+#[test]
+fn a_hero_is_not_allowed_below_another_hero_even_across_deferred_builders() {
+    use incular_runtime::Runtime;
+    use incular_widgets::{Builder, LayoutBuilder, internal::TreeError};
+
+    let inner = || Widget::from(Hero::new("inner", SizedBox::square(40.)));
+    // The third and fourth variants are built after their parent receives a
+    // context and constraints respectively, rather than being static children.
+    let descendants = [
+        inner(),
+        Widget::from(Stack::new([inner()])),
+        Widget::from(Builder::new(move |_| inner())),
+        Widget::from(LayoutBuilder::new(move |_, _| inner())),
+    ];
+    let constraints = Constraints::tight(Size::new(400., 300.));
+    for child in descendants {
+        let result = Runtime::new(Hero::new("outer", child).into())
+            .and_then(|mut runtime| runtime.run_frame(constraints).map(|_| ()));
+        match result {
+            Err(TreeError::InvalidWidgetConfiguration { widget, reason }) => {
+                assert_eq!(widget, "Hero");
+                assert_eq!(
+                    reason,
+                    "A Hero widget cannot be the descendant of another Hero widget."
+                );
+            }
+            other => panic!("nested Hero must fail at mounted layout: {other:?}"),
+        }
+    }
+
+    let root = Stack::new([
+        Widget::from(Hero::new("first", SizedBox::square(20.))),
+        Widget::from(Hero::new("second", SizedBox::square(30.))),
+    ]);
+    let mut runtime = Runtime::new(root.into()).unwrap();
+    runtime.run_frame(constraints).unwrap();
+    runtime.tree().verify_invariants().unwrap();
+}

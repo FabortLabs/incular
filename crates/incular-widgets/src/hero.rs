@@ -394,6 +394,12 @@ impl RetainedState for HeroState {
     }
 }
 
+struct HeroAncestor;
+
+thread_local! {
+    static HERO_ANCESTOR: Rc<HeroAncestor> = Rc::new(HeroAncestor);
+}
+
 impl From<Hero> for Widget {
     fn from(value: Hero) -> Self {
         Widget::retained_builder(
@@ -412,6 +418,12 @@ impl From<Hero> for Widget {
                 }
             },
             move |state, context, _| {
+                if cfg!(debug_assertions) && context.find_shared::<HeroAncestor>().is_some() {
+                    return Widget::layout_configuration_failure(
+                        "Hero",
+                        "A Hero widget cannot be the descendant of another Hero widget.",
+                    );
+                }
                 let entry = &state.0;
                 *entry.config.borrow_mut() = value.clone();
                 entry
@@ -420,7 +432,13 @@ impl From<Hero> for Widget {
                 if let Some(route) = context.find_shared::<RouteHeroesScope>() {
                     route.0.register(entry);
                 }
-                entry.geometry.wrap(hero_body(entry, context))
+                let body = hero_body(entry, context);
+                let body = if cfg!(debug_assertions) {
+                    Widget::shared_environment_scope(HERO_ANCESTOR.with(Clone::clone), body)
+                } else {
+                    body
+                };
+                entry.geometry.wrap(body)
             },
             false,
         )
