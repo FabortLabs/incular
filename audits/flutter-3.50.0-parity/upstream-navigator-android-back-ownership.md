@@ -48,3 +48,17 @@ in the compiled classes. The actual Rust Android backend passed
 cargo check for aarch64-linux-android with NDK r27c. These pair the
 framework ownership assertions, not the visual system animation on a
 physical Android device. No emulator or device test was run.
+
+## Declarative page stacks
+
+Pinned Android registrations :5833, :5946 and :6032 passed. The mounted
+native tests use a root PopScope and a nested keyed page Navigator.
+They verify ownership when adding a page by touch, popping it through
+the system, vetoing a pop, directly removing the vetoed page, and
+startup with a preexisting two-route history. An explicitly allowed
+PopScope reports exactly one successful invocation per system Back and
+per UI tap, and none while entering or mounting the page.
+
+All twelve native Back ownership fixtures passed. Neither the default
+Android scroll or system animation nor a physical device was used as
+a substitute for these framework-level assertions.

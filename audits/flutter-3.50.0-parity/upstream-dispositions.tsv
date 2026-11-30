@@ -6563,3 +6563,6 @@ packages/flutter/test/widgets/navigator_test.dart	5524	a single Navigator with a
 packages/flutter/test/widgets/navigator_test.dart	5563	a single Navigator with a PopScope that defaults to disabled	paired-match	upstream-navigator-android-back-ownership.md
 packages/flutter/test/widgets/navigator_test.dart	5604	navigating around nested Navigators	paired-match	upstream-navigator-android-back-ownership.md
 packages/flutter/test/widgets/navigator_test.dart	5705	nested Navigators with a nested PopScope	paired-match	upstream-navigator-android-back-ownership.md
+packages/flutter/test/widgets/navigator_test.dart	5833	starting with one route as usual	paired-match	upstream-navigator-android-back-ownership.md#declarative-page-stacks
+packages/flutter/test/widgets/navigator_test.dart	5946	starting with existing route history	paired-match	upstream-navigator-android-back-ownership.md#declarative-page-stacks
+packages/flutter/test/widgets/navigator_test.dart	6032	popping a page with canPop true still calls onPopInvoked	paired-match	upstream-navigator-android-back-ownership.md#declarative-page-stacks

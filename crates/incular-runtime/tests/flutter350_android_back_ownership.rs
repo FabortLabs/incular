@@ -1,6 +1,9 @@
 //! Android host Back ownership as a property of the mounted route tree.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use incular_config::{Constraints, TextDirection};
 use incular_core::{InputEvent, Offset, PointerPhase, Size};
@@ -24,11 +27,19 @@ struct Host {
 
 impl Host {
     fn mount(navigator: Navigator) -> Self {
+        Self::mount_with(navigator, |_, _, _| {})
+    }
+
+    fn mount_with(
+        navigator: Navigator,
+        configure: impl FnOnce(&Navigator, &Rc<RefCell<RouteOutlet>>, &Runtime),
+    ) -> Self {
         let mut runtime = Runtime::new(Stack::new(Vec::<Widget>::new()).into()).unwrap();
         let outlet = Rc::new(RefCell::new(RouteOutlet::new(
             &navigator,
             &runtime.spawner().scope(),
         )));
+        configure(&navigator, &outlet, &runtime);
         runtime
             .register_builder(runtime.tree().root().unwrap(), {
                 let outlet = outlet.clone();
@@ -200,7 +211,7 @@ fn a_root_pop_scope_that_starts_disabled_updates_android_back_ownership() {
 
 type RouteAction = Rc<dyn Fn(&Navigator)>;
 
-fn links(title: &'static str, actions: [RouteAction; 2]) -> Widget {
+fn links<const N: usize>(title: &'static str, actions: [RouteAction; N]) -> Widget {
     use incular_widgets::{Column, Expanded, Row};
     Builder::new(move |context| {
         let navigator = Navigator::of(context);
@@ -470,4 +481,230 @@ fn a_followed_predictive_commit_never_also_falls_back_to_back() {
             .collect::<Vec<_>>(),
         ["/", "/one"]
     );
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Declaration {
+    Home,
+    One,
+    Blocked,
+    ExplicitlyAllowed,
+}
+
+fn apply_declarations(
+    navigator: &Navigator,
+    declarations: &Rc<RefCell<Vec<Declaration>>>,
+    parental_scope: &incular_widgets::PopScopeController,
+    allowed_callbacks: Option<&Rc<Cell<usize>>>,
+) {
+    use incular_navigation::{Page, PageKey};
+
+    let list = declarations.borrow().clone();
+    let pages = list.iter().copied().map(|item| {
+        let (title, content) = match item {
+            Declaration::Home => {
+                let add = |next| -> RouteAction {
+                    let declarations = declarations.clone();
+                    let parental_scope = parental_scope.clone();
+                    let allowed_callbacks = allowed_callbacks.cloned();
+                    Rc::new(move |navigator| {
+                        declarations.borrow_mut().push(next);
+                        apply_declarations(
+                            navigator,
+                            &declarations,
+                            &parental_scope,
+                            allowed_callbacks.as_ref(),
+                        );
+                    })
+                };
+                let home = if allowed_callbacks.is_some() {
+                    links(
+                        "Home page",
+                        [
+                            add(Declaration::One),
+                            add(Declaration::Blocked),
+                            add(Declaration::ExplicitlyAllowed),
+                        ],
+                    )
+                } else {
+                    links(
+                        "Home page",
+                        [add(Declaration::One), add(Declaration::Blocked)],
+                    )
+                };
+                ("Home page", home)
+            }
+            Declaration::One => ("Page one", Text::new("Page one").into()),
+            Declaration::Blocked => (
+                "Cannot pop page",
+                PopScope::new(Text::new("Cannot pop page"))
+                    .can_pop(false)
+                    .into(),
+            ),
+            Declaration::ExplicitlyAllowed => (
+                "Can pop page",
+                PopScope::new(links(
+                    "Can pop page",
+                    [
+                        Rc::new(|nav: &Navigator| {
+                            nav.pop().unwrap();
+                        }) as RouteAction,
+                        Rc::new(|_| {}),
+                    ],
+                ))
+                .can_pop(true)
+                .on_pop_invoked({
+                    let called = allowed_callbacks.unwrap().clone();
+                    move |did_pop| {
+                        assert!(did_pop);
+                        called.set(called.get() + 1);
+                    }
+                })
+                .into(),
+            ),
+        };
+        Page::new(title, content).key(PageKey::new(title).unwrap())
+    });
+    navigator.set_pages(pages).unwrap();
+    parental_scope.set_can_pop(list.len() <= 1);
+}
+
+struct PageScene {
+    host: Host,
+    inner: Navigator,
+    declarations: Rc<RefCell<Vec<Declaration>>>,
+    parent_guard: incular_widgets::PopScopeController,
+    allowed_callbacks: Option<Rc<Cell<usize>>>,
+}
+
+impl PageScene {
+    fn new(initial: Vec<Declaration>, monitor_allowed_pop: bool) -> Self {
+        let outer = Navigator::new();
+        let inner = Navigator::new();
+        let declarations = Rc::new(RefCell::new(initial));
+        let allowed_callbacks = monitor_allowed_pop.then(|| Rc::new(Cell::new(0)));
+        let mut guard = None;
+        let host = Host::mount_with(outer, |outer, outlet, runtime| {
+            let nested = Rc::new(RefCell::new(RouteOutlet::new(
+                &inner,
+                &runtime.spawner().scope(),
+            )));
+            RouteOutlet::attach_nested(outlet, &nested).unwrap();
+            // The nesting declaration is weak, so keep the child outlet
+            // alive for the outer route's entire mounted lifetime.
+            let widget = Builder::new(move |_| RouteOutlet::nested_widget(&nested));
+            let scoped = PopScope::new(widget);
+            let parental_scope = scoped.controller();
+            inner.set_on_did_remove_page({
+                let declarations = declarations.clone();
+                let parental_scope = parental_scope.clone();
+                move |_| {
+                    let mut pages = declarations.borrow_mut();
+                    assert!(matches!(
+                        pages.pop(),
+                        Some(Declaration::One | Declaration::ExplicitlyAllowed)
+                    ));
+                    parental_scope.set_can_pop(pages.len() <= 1);
+                }
+            });
+            apply_declarations(
+                &inner,
+                &declarations,
+                &parental_scope,
+                allowed_callbacks.as_ref(),
+            );
+            guard = Some(parental_scope);
+            outer.push(Route::new("/", scoped));
+        });
+        Self {
+            host,
+            inner,
+            declarations,
+            parent_guard: guard.unwrap(),
+            allowed_callbacks,
+        }
+    }
+
+    fn expect(&self, title: &str, handles: bool) {
+        let visible: Vec<_> = self
+            .host
+            .runtime
+            .tree()
+            .semantics()
+            .iter()
+            .filter_map(|(_, node)| node.label.as_deref())
+            .filter(|name| {
+                ["Home page", "Page one", "Cannot pop page", "Can pop page"].contains(name)
+            })
+            .collect();
+        assert_eq!(visible, [title]);
+        assert_eq!(self.inner.current().unwrap().name, title);
+        assert_eq!(
+            self.host.runtime.framework_handles_back(),
+            handles,
+            "for {title}"
+        );
+    }
+
+    fn system_back(&mut self) {
+        assert!(self.host.runtime.handle_pop_route());
+        self.host.present();
+    }
+}
+
+/// navigator_test.dart:5833
+#[test]
+fn declarative_back_ownership_tracks_add_block_and_direct_page_removal() {
+    let mut scene = PageScene::new(vec![Declaration::Home], false);
+    scene.expect("Home page", false);
+    scene.host.tap(200.);
+    scene.expect("Page one", true);
+    scene.system_back();
+    scene.expect("Home page", false);
+    scene.host.tap(600.);
+    scene.expect("Cannot pop page", true);
+    scene.system_back();
+    scene.expect("Cannot pop page", true);
+    assert_eq!(
+        *scene.declarations.borrow(),
+        [Declaration::Home, Declaration::Blocked]
+    );
+
+    scene.declarations.borrow_mut().pop();
+    apply_declarations(&scene.inner, &scene.declarations, &scene.parent_guard, None);
+    scene.host.present();
+    scene.expect("Home page", false);
+}
+
+/// navigator_test.dart:5946
+#[test]
+fn initial_declarative_back_ownership_uses_the_existing_stack() {
+    let mut scene = PageScene::new(vec![Declaration::Home, Declaration::One], false);
+    scene.expect("Page one", true);
+    scene.system_back();
+    scene.expect("Home page", false);
+    assert_eq!(*scene.declarations.borrow(), [Declaration::Home]);
+}
+
+/// navigator_test.dart:6032
+#[test]
+fn an_explicitly_allowed_page_reports_one_invocation_for_each_system_and_ui_pop() {
+    let mut scene = PageScene::new(vec![Declaration::Home], true);
+    let callbacks = scene.allowed_callbacks.as_ref().unwrap().clone();
+    scene.expect("Home page", false);
+    assert_eq!(callbacks.get(), 0);
+
+    scene.host.tap(667.);
+    scene.expect("Can pop page", true);
+    assert_eq!(callbacks.get(), 0);
+    scene.system_back();
+    scene.expect("Home page", false);
+    assert_eq!(callbacks.get(), 1);
+
+    scene.host.tap(667.);
+    scene.expect("Can pop page", true);
+    assert_eq!(callbacks.get(), 1);
+    scene.host.tap(200.);
+    scene.expect("Home page", false);
+    assert_eq!(callbacks.get(), 2);
 }
