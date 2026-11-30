@@ -259,7 +259,7 @@ impl Sliver for SliverList {
 pub struct SliverGrid {
     item_count: usize,
     delegate: SliverGridDelegate,
-    builder: Rc<dyn Fn(usize) -> Widget>,
+    builder: LazyBoxBuilder,
 }
 
 impl SliverGrid {
@@ -270,12 +270,12 @@ impl SliverGrid {
         builder: impl Fn(usize) -> W + 'static,
     ) -> Self
     where
-        W: Into<Widget> + 'static,
+        W: ScrollItemBuilderResult + 'static,
     {
         Self {
             item_count,
             delegate,
-            builder: Rc::new(move |i| builder(i).into()),
+            builder: LazyBoxBuilder::from_items(builder),
         }
     }
 }
@@ -311,7 +311,7 @@ impl Sliver for SliverGrid {
         axis: Axis,
         _reverse: bool,
     ) -> Box<dyn RenderSliver> {
-        Box::new(GridRenderSliver::new(
+        Box::new(GridRenderSliver::from_builder(
             self.item_count,
             self.delegate.clone(),
             self.builder.clone(),
@@ -1761,7 +1761,7 @@ pub struct SliverFillViewport {
     }))]
     children: Rc<Vec<Widget>>,
     #[builder(default, setter(skip))]
-    builder: Option<Rc<dyn Fn(usize) -> Widget>>,
+    builder: Option<LazyBoxBuilder>,
     #[builder(default, setter(skip))]
     item_count: Option<usize>,
     #[builder(default, setter(skip))]
@@ -1804,11 +1804,15 @@ impl SliverFillViewport {
     #[must_use]
     pub fn builder<W>(item_count: usize, builder: impl Fn(usize) -> W + 'static) -> Self
     where
-        W: Into<Widget> + 'static,
+        W: ScrollItemBuilderResult + 'static,
     {
+        Self::from_builder(item_count, LazyBoxBuilder::from_items(builder))
+    }
+
+    pub(super) fn from_builder(item_count: usize, builder: LazyBoxBuilder) -> Self {
         Self {
             children: Rc::default(),
-            builder: Some(Rc::new(move |index| builder(index).into())),
+            builder: Some(builder),
             item_count: Some(item_count),
             find_child_index: None,
             viewport_fraction: 1.0,

@@ -6411,7 +6411,7 @@ packages/flutter/test/widgets/scroll_view_test.dart	1439	separatorBuilder must r
 packages/flutter/test/widgets/scroll_view_test.dart	1692	if itemExtent is non-null, children have same extent in the scroll direction	paired-match	upstream-list-builder-cache.md#mounted-listview-controls
 packages/flutter/test/widgets/scroll_view_test.dart	1768	ListView.separated findItemIndexCallback preserves state correctly	paired-match	upstream-list-builder-cache.md#mounted-listview-controls
 packages/flutter/test/widgets/scroll_view_test.dart	1813	SliverList.separated findItemIndexCallback preserves state correctly	paired-match	upstream-list-builder-cache.md#separated-slivers
-packages/flutter/test/widgets/scroll_view_test.dart	125	GridView.builder supports null items	reference-ran-incular-open	upstream-list-builder-cache.md#nullable-finite-builders
+packages/flutter/test/widgets/scroll_view_test.dart	125	GridView.builder supports null items	paired-match	upstream-list-builder-cache.md#nullable-finite-builders
 packages/flutter/test/widgets/scroll_view_test.dart	147	ListView.builder supports null items	paired-match	upstream-list-builder-cache.md#nullable-finite-builders
-packages/flutter/test/widgets/scroll_view_test.dart	168	PageView supports null items in itemBuilder	reference-ran-incular-open	upstream-list-builder-cache.md#nullable-finite-builders
+packages/flutter/test/widgets/scroll_view_test.dart	168	PageView supports null items in itemBuilder	paired-match	upstream-list-builder-cache.md#nullable-finite-builders
 packages/flutter/test/widgets/scroll_view_test.dart	193	ListView.separated supports null items in itemBuilder	paired-match	upstream-list-builder-cache.md#nullable-finite-builders

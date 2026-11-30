@@ -641,7 +641,7 @@ impl RenderSliver for LayoutExtentRenderSliver {
 pub(super) struct GridRenderSliver {
     pub(super) item_count: usize,
     pub(super) delegate: SliverGridDelegate,
-    pub(super) builder: Rc<dyn Fn(usize) -> Widget>,
+    pub(super) builder: LazyBoxBuilder,
     pub(super) axis: Axis,
     pub(super) widgets: HashMap<usize, Widget>,
 }
@@ -651,6 +651,15 @@ impl GridRenderSliver {
         item_count: usize,
         delegate: SliverGridDelegate,
         builder: Rc<dyn Fn(usize) -> Widget>,
+        axis: Axis,
+    ) -> Self {
+        Self::from_builder(item_count, delegate, LazyBoxBuilder::Required(builder), axis)
+    }
+
+    pub(super) fn from_builder(
+        item_count: usize,
+        delegate: SliverGridDelegate,
+        builder: LazyBoxBuilder,
         axis: Axis,
     ) -> Self {
         Self {
@@ -665,7 +674,7 @@ impl GridRenderSliver {
     fn child_widget(&mut self, index: usize) -> Widget {
         self.widgets
             .entry(index)
-            .or_insert_with(|| (self.builder)(index))
+            .or_insert_with(|| self.builder.required(index))
             .clone()
     }
 }
@@ -698,24 +707,31 @@ impl RenderSliver for GridRenderSliver {
         let cell = layout.geometry_for_child_index(0);
         let main_extent = cell.main_axis_extent;
         let cell_cross_extent = cell.cross_axis_extent;
-        let total = layout.compute_max_scroll_offset(self.item_count);
         let cache_start = (constraints.scroll_offset + constraints.cache_origin).max(0.);
         let cache_end = (cache_start + constraints.remaining_cache_extent).max(cache_start);
-        let first_item = layout
-            .min_child_index_for_scroll_offset(cache_start)
-            .min(self.item_count);
-        let last_item = layout
-            .max_child_index_for_scroll_offset(cache_end)
-            .saturating_add(1)
-            .min(self.item_count)
-            .max(first_item);
-        let start_row = first_item / columns;
-        let row_range = if first_item < last_item {
-            start_row..last_item.div_ceil(columns)
-        } else {
-            start_row..start_row
+        let active = loop {
+            let first = layout
+                .min_child_index_for_scroll_offset(cache_start)
+                .min(self.item_count);
+            let last = layout
+                .max_child_index_for_scroll_offset(cache_end)
+                .saturating_add(1)
+                .min(self.item_count)
+                .max(first);
+            let range = first..last;
+            if let Some(end) = self.builder.materialize_until_end(range.clone(), &mut self.widgets) {
+                self.item_count = end;
+            } else {
+                break range;
+            }
         };
-        let active = first_item..last_item;
+        let total = layout.compute_max_scroll_offset(self.item_count);
+        let start_row = active.start / columns;
+        let row_range = if active.is_empty() {
+            start_row..start_row
+        } else {
+            start_row..active.end.div_ceil(columns)
+        };
         let parked_tiles = retain_fixed_cache(&mut self.widgets, &active, self.item_count);
         let mut parked_rows: Vec<_> = parked_tiles
             .iter()
@@ -2390,7 +2406,7 @@ impl RenderSliver for FillRemainingRenderSliver {
 pub(super) struct ViewportExtentRenderSliver {
     pub(super) item_count: usize,
     pub(super) children: Option<Rc<Vec<Widget>>>,
-    pub(super) builder: Option<Rc<dyn Fn(usize) -> Widget>>,
+    pub(super) builder: Option<LazyBoxBuilder>,
     pub(super) find_child_index: Option<FindChildIndex>,
     pub(super) widgets: HashMap<usize, Widget>,
     pub(super) viewport_fraction: f32,
@@ -2401,19 +2417,18 @@ pub(super) struct ViewportExtentRenderSliver {
 }
 
 impl ViewportExtentRenderSliver {
-    fn build_child(&self, index: usize) -> Widget {
+    fn build_child(&self, index: usize) -> Option<Widget> {
         self.children
             .as_ref()
             .and_then(|children| children.get(index).cloned())
-            .or_else(|| self.builder.as_ref().map(|builder| builder(index)))
-            .unwrap_or_else(|| SizedBox::shrink().into())
+            .or_else(|| self.builder.as_ref().and_then(|builder| builder.build(index)))
     }
 
     fn child_widget(&mut self, index: usize) -> Widget {
         if let Some(widget) = self.widgets.get(&index) {
             return widget.clone();
         }
-        let widget = self.build_child(index);
+        let widget = self.build_child(index).expect("page index covered by the active range");
         self.widgets.insert(index, widget.clone());
         widget
     }
@@ -2437,7 +2452,9 @@ impl ViewportExtentRenderSliver {
                 continue;
             }
             *probes += 1;
-            let widget = self.build_child(destination);
+            let Some(widget) = self.build_child(destination) else {
+                continue;
+            };
             if widget.key() == old.key()
                 && std::mem::discriminant(widget.kind()) == std::mem::discriminant(old.kind())
             {
@@ -2490,7 +2507,6 @@ impl RenderSliver for ViewportExtentRenderSliver {
         let viewport_extent =
             fill_viewport_extent(constraints.viewport_main_axis_extent, self.fallback_extent);
         let extent = (viewport_extent * self.viewport_fraction).max(0.);
-        let metrics = FixedExtentSliverMetrics::new(self.item_count, f64::from(extent));
         // Flutter `_SliverFractionalPadding`: with `padEnds`, the first and
         // last pages are inset by half the space a page leaves unused, so
         // they can be centered.
@@ -2499,7 +2515,6 @@ impl RenderSliver for ViewportExtentRenderSliver {
         } else {
             0.
         };
-        let total = metrics.max_scroll_extent() as f32 + 2. * pad;
         let visible_start = (constraints.scroll_offset - pad).max(0.);
         let visible_end = visible_start + viewport_extent;
         let cache_start = (constraints.scroll_offset + constraints.cache_origin - pad).max(0.);
@@ -2508,7 +2523,18 @@ impl RenderSliver for ViewportExtentRenderSliver {
             + constraints.remaining_cache_extent
             - pad)
             .max(cache_start);
-        let range = metrics.cache_range_f32(cache_start, cache_end);
+        let (metrics, range) = loop {
+            let metrics = FixedExtentSliverMetrics::new(self.item_count, f64::from(extent));
+            let range = metrics.cache_range_f32(cache_start, cache_end);
+            if let Some(end) = self.builder.as_ref().and_then(|builder| {
+                builder.materialize_until_end(range.clone(), &mut self.widgets)
+            }) {
+                self.item_count = end;
+            } else {
+                break (metrics, range);
+            }
+        };
+        let total = metrics.max_scroll_extent() as f32 + 2. * pad;
         let geometry = fixed_extent_geometry(constraints, total, &metrics, &range, pad);
         let parked = retain_fixed_cache(&mut self.widgets, &range, self.item_count);
         let children = fixed_cache_slots(range, &parked)
@@ -4523,7 +4549,7 @@ fn adopt_indexed_keep_alives(
                 children
                     .and_then(|children| children.get(index))
                     .cloned()
-                    .or_else(|| builder.map(|builder| builder(index)))
+                    .or_else(|| builder.and_then(|builder| builder.build(index)))
             },
             None,
             probes,
@@ -4542,7 +4568,7 @@ fn adopt_indexed_keep_alives(
             &retained.widgets,
             &mut fresh.widgets,
             fresh.item_count,
-            |index| Some((fresh.builder)(index)),
+            |index| fresh.builder.build(index),
             None,
             probes,
         );

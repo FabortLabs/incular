@@ -95,6 +95,17 @@ record callback indices and verify the same early end for fixed, prototype,
 and layout-dependent extent strategies. All 12 narrow tests passed. The
 wider list and sliver targets retained the same 31 and 6 older failures.
 
-The bounded GridView and PageView originals also passed on Flutter, but
-their native implementations are tracked separately. This does not address
+The bounded GridView and PageView originals also match. A 42-column
+grid stops partway through its first row at index 5. A five-page view
+with a one-fifth viewport fraction stops at index 2, leaving exactly
+two reachable pages and a 160px maximum offset. Their lower-level
+SliverGrid and SliverFillViewport paths share the same early-end
+handling. Neither adds placeholders or runs later builders. All 63
+focused widget tests passed and the wider sliver target retained
+exactly six older failures.
+
+The separate opt-in fractional-page reveal control failed both at
+the preceding verified commit and with this change (0px rather than a
+100px immediate reveal). This is not a builder regression. It is
+tracked for repair independently. These registrations do not address
 unbounded builders.

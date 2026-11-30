@@ -105,3 +105,55 @@ fn early_end_caps_fixed_prototype_and_layout_callback_extents() {
         assert_eq!(controller.max_offset(), 0., "mode {mode}");
     }
 }
+
+#[test]
+fn a_nullable_grid_stops_partway_through_its_first_row() {
+    use incular_widgets::{GridView, SliverGridDelegate};
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let build_calls = calls.clone();
+    let controller = ScrollController::new();
+    let view = GridView::builder(
+        42,
+        SliverGridDelegate::fixed_cross_axis_count(42),
+        move |index| {
+            build_calls.borrow_mut().push(index);
+            (index != 5).then(|| item(index))
+        },
+    )
+    .controller(controller.clone());
+    assert!(calls.borrow().is_empty());
+    let tree = mount(view);
+    for index in 0..42 {
+        assert_eq!(
+            tree.element_with_key(&Key::Value(index)).is_some(),
+            index < 5
+        );
+    }
+    assert_eq!(*calls.borrow(), [0, 1, 2, 3, 4, 5]);
+    assert_eq!(controller.offset(), 0.);
+    assert_eq!(controller.max_offset(), 0.);
+}
+
+#[test]
+fn a_nullable_page_builder_stops_inside_a_fractional_viewport() {
+    use incular_widgets::{PageController, PageView};
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let build_calls = calls.clone();
+    let page = PageController::new().with_viewport_fraction(1. / 5.);
+    let view = PageView::builder(5, move |index| {
+        build_calls.borrow_mut().push(index);
+        (index != 2).then(|| item(index))
+    })
+    .controller(page.clone());
+    assert!(calls.borrow().is_empty());
+    let tree = mount(view);
+    for index in 0..5 {
+        assert_eq!(
+            tree.element_with_key(&Key::Value(index)).is_some(),
+            index < 2
+        );
+    }
+    assert_eq!(*calls.borrow(), [0, 1, 2]);
+    assert_eq!(page.scroll_controller().max_offset(), 160.);
+    assert_eq!(page.scroll_controller().offset(), 0.);
+}

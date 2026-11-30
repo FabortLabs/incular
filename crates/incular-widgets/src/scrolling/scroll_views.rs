@@ -1123,7 +1123,7 @@ enum GridViewStrategy {
     Builder {
         item_count: usize,
         delegate: SliverGridDelegate,
-        builder: Rc<dyn Fn(usize) -> Widget>,
+        builder: LazyBoxBuilder,
     },
 }
 
@@ -1265,7 +1265,8 @@ impl GridView {
     }
 
     /// Creates a lazily virtualized grid with a row-major builder and a
-    /// Flutter-style sliver grid delegate.
+    /// Flutter-style sliver grid delegate. Optional children end the grid
+    /// at the first missing item.
     #[must_use]
     pub fn builder<W>(
         item_count: usize,
@@ -1273,14 +1274,14 @@ impl GridView {
         builder: impl Fn(usize) -> W + 'static,
     ) -> Self
     where
-        W: Into<Widget> + 'static,
+        W: ScrollItemBuilderResult + 'static,
     {
         Self {
             children: Vec::new(),
             strategy: Some(GridViewStrategy::Builder {
                 item_count,
                 delegate: grid_delegate,
-                builder: Rc::new(move |i| builder(i).into()),
+                builder: LazyBoxBuilder::from_items(builder),
             }),
             grid_delegate: SliverGridDelegate::default(),
             scroll_direction: WidgetDefaults::DEFAULT.scroll_direction,
@@ -1471,10 +1472,10 @@ fn grid_view_widget(value: GridView) -> Widget {
                 item_count,
                 delegate,
                 builder,
-            } => Box::new(GridRenderSliver::new(
+            } => Box::new(GridRenderSliver::from_builder(
                 item_count,
                 delegate,
-                automatic_keep_alive_builder(builder, automatic),
+                builder.with_automatic_keep_alive(automatic),
                 value.scroll_direction,
             )),
         };
@@ -1803,7 +1804,7 @@ enum PageViewStrategy {
     Children(Vec<Widget>),
     Builder {
         page_count: usize,
-        builder: Rc<dyn Fn(usize) -> Widget>,
+        builder: LazyBoxBuilder,
         find_child_index: Option<FindChildIndex>,
     },
 }
@@ -1886,17 +1887,18 @@ impl PageView {
         }
     }
 
-    /// Creates a lazily virtualized PageView with a page builder closure.
+    /// Creates a lazily virtualized PageView. An optional page builder ends
+    /// the sequence at its first missing page.
     #[must_use]
     pub fn builder<W>(page_count: usize, builder: impl Fn(usize) -> W + 'static) -> Self
     where
-        W: Into<Widget> + 'static,
+        W: ScrollItemBuilderResult + 'static,
     {
         Self {
             children: Vec::new(),
             strategy: Some(PageViewStrategy::Builder {
                 page_count,
-                builder: Rc::new(move |i| builder(i).into()),
+                builder: LazyBoxBuilder::from_items(builder),
                 find_child_index: None,
             }),
             controller: None,
@@ -2287,7 +2289,7 @@ fn page_view_widget(value: PageView) -> Widget {
             builder,
             find_child_index,
         } => {
-            let sliver = SliverFillViewport::builder(page_count, move |index| builder(index))
+            let sliver = SliverFillViewport::from_builder(page_count, builder)
                 .with_child_index_lookup(find_child_index)
                 .viewport_fraction(fraction)
                 .pad_ends(value.pad_ends)
