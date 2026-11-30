@@ -7070,3 +7070,6 @@ packages/flutter/test/widgets/reorderable_list_test.dart	717	SliverReorderableLi
 packages/flutter/test/widgets/reorderable_list_test.dart	751	SliverReorderableList - properly animates the drop at starting position with reverse:true	paired-match	upstream-reorderable-drop-animation.md
 packages/flutter/test/widgets/reorderable_list_test.dart	786	SliverReorderableList - properly animates the drop at starting position (undershoot)	paired-match	upstream-reorderable-drop-animation.md
 packages/flutter/test/widgets/reorderable_list_test.dart	821	SliverReorderableList - properly animates the drop at starting position with reverse:true (undershoot)	paired-match	upstream-reorderable-drop-animation.md
+packages/flutter/test/widgets/reorderable_list_test.dart	856	ReorderableList animation jumping on interruption	paired-match	upstream-reorderable-drop-edges.md
+packages/flutter/test/widgets/reorderable_list_test.dart	1833	Null check error when dragging and dropping last element into last index with reverse:true	paired-match	upstream-reorderable-drop-edges.md
+packages/flutter/test/widgets/reorderable_list_test.dart	1874	When creating a new item, be in the correct position	paired-match	upstream-reorderable-drop-edges.md

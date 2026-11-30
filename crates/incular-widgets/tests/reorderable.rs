@@ -1617,6 +1617,161 @@ fn reorder_drop_near_starting_edge_matches_overshoot_and_undershoot() {
     }
 }
 
+#[test]
+fn interrupting_a_reorder_gap_does_not_jump_its_neighbor() {
+    use incular_widgets::internal::Key;
+
+    let size = Size::new(800., 600.);
+    let (mut tree, order) = animated_reorder_tree(3, false);
+    assert_eq!(row_y(&tree, 0), 0.);
+    assert_eq!(row_y(&tree, 1), 100.);
+    let start = row_center(&tree, &Key::Value(1000));
+    let down = std::time::Instant::now();
+    dispatch(&mut tree, 1, down, PointerPhase::Down, start);
+    let mut time = down + Duration::from_millis(100);
+    let _ = tree.pump_gesture_timers(time);
+    let mut y = 0.;
+    let mut step = |tree: &mut WidgetTree, delta| {
+        y += delta;
+        dispatch(
+            tree,
+            1,
+            time,
+            PointerPhase::Move,
+            start + Offset::new(0., y),
+        );
+        time += Duration::from_millis(50);
+        let _ = tree.tick_animations(time);
+        tree.layout(Constraints::tight(size)).unwrap();
+    };
+    for _ in 0..6 {
+        step(&mut tree, 10.);
+    }
+    let before = row_center(&tree, &Key::Value(1001)).y;
+    step(&mut tree, -10.);
+    let after = row_center(&tree, &Key::Value(1001)).y;
+    assert!(
+        (before - after).abs() <= 5.,
+        "the gap jumped from {before} to {after}"
+    );
+    for _ in 0..5 {
+        step(&mut tree, -10.);
+    }
+    dispatch(&mut tree, 1, time, PointerPhase::Up, start);
+    settle(&mut tree, time, size);
+    assert_eq!(order.order(), [0, 1, 2]);
+}
+
+#[test]
+fn reversed_box_can_drop_the_last_index_back_at_the_tail() {
+    use incular_config::EdgeInsets;
+    use incular_widgets::internal::Key;
+    use incular_widgets::{ConstrainedBox, Directionality, Padding, Text, TextDirection};
+
+    let size = Size::new(800., 600.);
+    let items = Rc::new(RefCell::new(vec![1, 2, 3, 4, 5]));
+    let list = ReorderableList::new(5, {
+        let items = items.clone();
+        move |index| {
+            let value = items.borrow()[index];
+            let text =
+                Widget::from(Text::new(format!("Item {value}"))).with_key(1000 + index as u64);
+            let tile = ConstrainedBox::new(
+                Constraints::new(0., f32::INFINITY, 56., f32::INFINITY),
+                Padding::new(EdgeInsets::symmetric(16., 4.), text),
+            );
+            Widget::from(ReorderableDragStartListener::new(index, tile))
+                .with_key(Key::String(index.to_string()))
+        }
+    })
+    .reverse(true)
+    .on_reorder_item({
+        let items = items.clone();
+        move |from, to| {
+            let mut items = items.borrow_mut();
+            let item = items.remove(from);
+            items.insert(to, item);
+        }
+    });
+    let mut tree = WidgetTree::new();
+    tree.mount(Directionality::new(TextDirection::Ltr, list).into())
+        .unwrap();
+    tree.layout(Constraints::tight(size)).unwrap();
+    let start = row_center(&tree, &Key::Value(1004));
+    let down = std::time::Instant::now();
+    dispatch(&mut tree, 1, down, PointerPhase::Down, start);
+    let held = down + PointerGestureRecognizer::LONG_PRESS_TIMEOUT;
+    let _ = tree.pump_gesture_timers(held);
+    let end = start + Offset::new(0., -50.);
+    dispatch(&mut tree, 1, held, PointerPhase::Move, end);
+    let released = held + Duration::from_millis(16);
+    let _ = tree.tick_animations(released);
+    tree.layout(Constraints::tight(size)).unwrap();
+    assert_eq!(row_center(&tree, &Key::Value(1004)), end);
+    dispatch(&mut tree, 1, released, PointerPhase::Up, end);
+    settle(&mut tree, released, size);
+    assert_eq!(*items.borrow(), [1, 2, 3, 4, 5]);
+    assert_eq!(row_center(&tree, &Key::Value(1004)), start);
+}
+
+#[test]
+fn horizontal_reorder_does_not_expose_an_offscreen_fourth_row_when_a_gap_opens() {
+    use incular_widgets::internal::Key;
+    use incular_widgets::{
+        Builder, CustomScrollView, Directionality, SizedBox, Sliver, SliverReorderableList, Text,
+        TextDirection,
+    };
+
+    let size = Size::new(800., 600.);
+    let item_width = size.width / 2. - 20.;
+    let list = SliverReorderableList::new(4, move |index| {
+        Widget::from(ReorderableDragStartListener::new(
+            index,
+            Builder::new(move |_| {
+                SizedBox::new()
+                    .width(item_width)
+                    .child(Widget::from(Text::new(index.to_string())).with_key(1000 + index as u64))
+                    .into()
+            }),
+        ))
+        .with_key(index as u64)
+    })
+    .on_reorder_item(|_, _| {});
+    let slivers: Vec<Box<dyn Sliver>> = vec![Box::new(list)];
+    let scroll = CustomScrollView::new(slivers)
+        .scroll_direction(Axis::Horizontal)
+        .cache_extent(0.);
+    let mut tree = WidgetTree::new();
+    tree.mount(Directionality::new(TextDirection::Ltr, scroll).into())
+        .unwrap();
+    tree.layout(Constraints::tight(size)).unwrap();
+    let hit = |tree: &WidgetTree, item: usize| {
+        let Some(id) = tree.element_with_key(&Key::Value(1000 + item as u64)) else {
+            return false;
+        };
+        let (transform, _) = tree.element_geometry(id).unwrap();
+        let corner = transform.transform_point(Offset::ZERO);
+        tree.hit_test(corner) == tree.render_id(id)
+    };
+    assert!(hit(&tree, 2));
+    assert!(!hit(&tree, 3));
+
+    let start = row_center(&tree, &Key::Value(1000));
+    let down = std::time::Instant::now();
+    dispatch(&mut tree, 1, down, PointerPhase::Down, start);
+    let held = down + PointerGestureRecognizer::LONG_PRESS_TIMEOUT;
+    let _ = tree.pump_gesture_timers(held);
+    let end = start + Offset::new(20., 0.);
+    dispatch(&mut tree, 1, held, PointerPhase::Move, end);
+    let released = held + Duration::from_millis(16);
+    let _ = tree.tick_animations(released);
+    tree.layout(Constraints::tight(size)).unwrap();
+    assert_eq!(row_center(&tree, &Key::Value(1000)), end);
+    assert!(!hit(&tree, 3));
+    dispatch(&mut tree, 1, released, PointerPhase::Up, end);
+    settle(&mut tree, released, size);
+}
+
 fn callback_row(index: usize) -> Widget {
     Widget::from(incular_widgets::SizedBox::new().height(100.).child(
         ReorderableDragStartListener::new(index, Widget::box_(Size::new(120., 100.), Color::BLACK)),
