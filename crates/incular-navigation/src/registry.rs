@@ -68,7 +68,7 @@ impl RouteRegistry {
         location: &str,
     ) -> Option<PendingRoute<T>> {
         self.resolve(location)
-            .map(|page| navigator.push_with_result(page.into()))
+            .map(|page| navigator.push_page_with_result(page))
     }
 
     /// Pushes a named route and retires the previous routes until the
@@ -80,8 +80,24 @@ impl RouteRegistry {
         location: &str,
         predicate: impl Fn(&Route) -> bool,
     ) -> Option<RouteId> {
-        self.resolve(location)
-            .map(|page| navigator.push_and_remove_until(page.into(), predicate))
+        self.resolve(location).map(|page| {
+            let key = page.key.clone();
+            navigator.push_and_remove_until_with_recipe(page.into(), None, key, predicate)
+        })
+    }
+
+    /// Resolves a named push before changing the history and returns the
+    /// typed result of the newly pushed route, not any retired predecessor.
+    pub fn navigate_and_remove_until_with_result<T: 'static>(
+        &self,
+        navigator: &Navigator,
+        location: &str,
+        predicate: impl Fn(&Route) -> bool,
+    ) -> Option<PendingRoute<T>> {
+        self.resolve(location).map(|page| {
+            let key = page.key.clone();
+            navigator.push_keyed_and_remove_until_with_result(page.into(), key, predicate)
+        })
     }
 
     /// Registers a route builder that may be written into a

@@ -156,3 +156,14 @@ The native runtime emits retained paint with the same rectangle,
 translation, and clip coverage at these positions. This check
 inspects the native draw commands, not a wgpu framebuffer capture.
 All 13 focused mounted tests passed.
+
+## Typed named pushes
+
+Pinned :576, :590, and :634 passed. Mounted named routes now verify an
+erased Object-like result, a bool result that remains pending until
+properly popped, and a bool result for the replacement of the entire
+old stack. The two boolean waiters complete with the actual true
+value. Ordinary push reveals the original route after pop; bulk push
+does not bring back a route it removed. The new named bulk result is
+attached to the incoming route rather than to an outgoing waiter.
+Twenty-four focused native checks passed.

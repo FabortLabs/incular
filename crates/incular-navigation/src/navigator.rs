@@ -295,10 +295,16 @@ impl RouteLifetime {
         }
     }
 
-    fn with_result<T: 'static>(completion: TypedRouteCompletion<T>) -> Self {
+    fn with_pending_result<T: 'static>(
+        default: Option<DefaultRouteResult<T>>,
+    ) -> (Self, RouteResult<Option<T>>) {
+        let result = RouteResult::new();
         let lifetime = Self::new();
-        lifetime.state.borrow_mut().result = Some(Box::new(completion));
-        lifetime
+        lifetime.state.borrow_mut().result = Some(Box::new(TypedRouteCompletion {
+            result: result.clone(),
+            default,
+        }));
+        (lifetime, result)
     }
 
     fn accepts_result(&self, value_type: TypeId) -> bool {
@@ -1093,7 +1099,7 @@ impl Navigator {
     /// Pushes a route and gives its caller a typed asynchronous result.
     /// The result is attached before observers can reenter and retire it.
     pub fn push_with_result<T: 'static>(&self, route: Route) -> PendingRoute<T> {
-        self.push_with_completion(route, None)
+        self.push_with_completion(route, None, None)
     }
 
     /// Pushes a route whose result-less retirement reads a route-owned
@@ -1106,20 +1112,17 @@ impl Navigator {
         route: Route,
         default: impl FnOnce() -> Option<T> + 'static,
     ) -> PendingRoute<T> {
-        self.push_with_completion(route, Some(Box::new(default)))
+        self.push_with_completion(route, None, Some(Box::new(default)))
     }
 
     fn push_with_completion<T: 'static>(
         &self,
         route: Route,
+        key: Option<PageKey>,
         default: Option<DefaultRouteResult<T>>,
     ) -> PendingRoute<T> {
-        let result = RouteResult::new();
-        let lifetime = RouteLifetime::with_result(TypedRouteCompletion {
-            result: result.clone(),
-            default,
-        });
-        let id = self.push_entry_with_lifetime(route, None, None, lifetime);
+        let (lifetime, result) = RouteLifetime::with_pending_result(default);
+        let id = self.push_entry_with_lifetime(route, None, key, lifetime);
         PendingRoute { id, result }
     }
 
@@ -1131,6 +1134,12 @@ impl Navigator {
     pub fn push_page(&self, page: Page) -> RouteId {
         let key = page.key.clone();
         self.push_entry(page.into(), None, key)
+    }
+
+    /// Pushes a keyed page and gives its caller a typed route result.
+    pub fn push_page_with_result<T: 'static>(&self, page: Page) -> PendingRoute<T> {
+        let key = page.key.clone();
+        self.push_with_completion(page.into(), key, None)
     }
 
     fn push_entry(
@@ -2131,11 +2140,45 @@ impl Navigator {
         self.push_and_remove_until_with_recipe(route, None, None, predicate)
     }
 
+    /// Pushes a route with a typed result, then retires the histories
+    /// above the matching predecessor.
+    pub fn push_and_remove_until_with_result<T: 'static>(
+        &self,
+        route: Route,
+        predicate: impl Fn(&Route) -> bool,
+    ) -> PendingRoute<T> {
+        self.push_keyed_and_remove_until_with_result(route, None, predicate)
+    }
+
+    pub(crate) fn push_keyed_and_remove_until_with_result<T: 'static>(
+        &self,
+        route: Route,
+        key: Option<PageKey>,
+        predicate: impl Fn(&Route) -> bool,
+    ) -> PendingRoute<T> {
+        let (lifetime, result) = RouteLifetime::with_pending_result(None);
+        let id = self.push_and_remove_until_with_lifetime(route, None, key, lifetime, predicate);
+        PendingRoute { id, result }
+    }
+
     pub(crate) fn push_and_remove_until_with_recipe(
+        &self,
+        route: Route,
+        restorable: Option<RestorableRoute>,
+        key: Option<PageKey>,
+        predicate: impl Fn(&Route) -> bool,
+    ) -> RouteId {
+        self.push_and_remove_until_with_lifetime(
+            route, restorable, key, RouteLifetime::new(), predicate,
+        )
+    }
+
+    fn push_and_remove_until_with_lifetime(
         &self,
         mut route: Route,
         restorable: Option<RestorableRoute>,
         key: Option<PageKey>,
+        lifetime: RouteLifetime,
         predicate: impl Fn(&Route) -> bool,
     ) -> RouteId {
         // Predicates run outside the borrow, so they may inspect the navigator.
@@ -2190,7 +2233,7 @@ impl Navigator {
                 restorable,
                 key,
                 page_based: false,
-                lifetime: RouteLifetime::new(),
+                lifetime,
             });
             state.revision = state.revision.checked_add(1).expect("revision exhausted");
             let current_top = state.routes.last().map(|entry| entry.route.clone());

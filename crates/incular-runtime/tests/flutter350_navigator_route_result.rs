@@ -1054,3 +1054,74 @@ fn removing_routes_reports_their_live_predecessors_and_reveals_the_right_page() 
     assert_eq!(navigator.current().unwrap().id, root);
     let _ = navigator.remove_route(root);
 }
+
+fn named_result_routes() -> (Navigator, incular_navigation::RouteRegistry, Host) {
+    use incular_config::TextDirection;
+    use incular_navigation::{Page, RouteRegistry};
+    use incular_widgets::Text;
+
+    let nav = Navigator::new();
+    let routes = RouteRegistry::new();
+    nav.push(Route::new(
+        "/",
+        Text::new("/").text_direction(TextDirection::Ltr),
+    ));
+    routes.register("/second", || {
+        Page::new(
+            "/second",
+            Text::new("/second").text_direction(TextDirection::Ltr),
+        )
+    });
+    let mut host = Host::new(&nav);
+    host.frame();
+    (nav, routes, host)
+}
+
+fn shows(host: &Host, text: &str) -> bool {
+    host.runtime
+        .tree()
+        .semantics()
+        .iter()
+        .any(|(_, node)| node.label.as_deref() == Some(text))
+}
+
+#[test]
+fn a_named_push_can_carry_an_erased_object_result_type() {
+    let (nav, routes, mut host) = named_result_routes();
+    assert!(shows(&host, "/"));
+    let pending = routes
+        .navigate_with_result::<Box<dyn std::any::Any>>(&nav, "/second")
+        .unwrap();
+    host.frame();
+    assert_eq!(nav.current().unwrap().id, pending.id());
+    assert!(shows(&host, "/second") && !shows(&host, "/"));
+}
+
+#[test]
+fn named_push_and_named_bulk_push_return_the_new_routes_typed_bool_result() {
+    for remove_previous in [false, true] {
+        let (nav, routes, mut host) = named_result_routes();
+        assert!(shows(&host, "/"));
+        let pending = if remove_previous {
+            routes
+                .navigate_and_remove_until_with_result::<bool>(&nav, "/second", |_| false)
+                .unwrap()
+        } else {
+            routes
+                .navigate_with_result::<bool>(&nav, "/second")
+                .unwrap()
+        };
+        host.frame();
+        assert_eq!(nav.current().unwrap().id, pending.id());
+        assert!(shows(&host, "/second") && !shows(&host, "/"));
+        let mut result = Box::pin(pending.wait());
+        let mut context = Context::from_waker(Waker::noop());
+        assert_eq!(result.as_mut().poll(&mut context), Poll::Pending);
+        assert_eq!(nav.pop_with_result(true).unwrap().name, "/second");
+        host.frame();
+        assert_eq!(result.as_mut().poll(&mut context), Poll::Ready(Some(true)));
+        assert!(!shows(&host, "/second"));
+        assert_eq!(shows(&host, "/"), !remove_previous);
+        assert_eq!(nav.routes().len(), usize::from(!remove_previous));
+    }
+}

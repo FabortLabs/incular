@@ -6534,3 +6534,6 @@ packages/flutter/test/widgets/navigator_test.dart	2093	restorable push named and
 packages/flutter/test/widgets/navigator_test.dart	2144	restorable push and remove until where routes values are awaited	paired-match	upstream-navigator-bulk-replacement.md#registered-restorable-replacements
 packages/flutter/test/widgets/navigator_test.dart	5322	when name is not null, should have double quote	paired-match	upstream-route-settings-diagnostics.md
 packages/flutter/test/widgets/navigator_test.dart	5326	when name is null, should not have double quote	paired-match	upstream-route-settings-diagnostics.md
+packages/flutter/test/widgets/navigator_test.dart	576	pushnamed can handle Object as type	paired-match	upstream-navigator-route-results.md#typed-named-pushes
+packages/flutter/test/widgets/navigator_test.dart	590	pushNamed can handle subtype of Object as type argument	paired-match	upstream-navigator-route-results.md#typed-named-pushes
+packages/flutter/test/widgets/navigator_test.dart	634	pushNamedAndRemoveUntil can handle subtype of Object as type argument	paired-match	upstream-navigator-route-results.md#typed-named-pushes
