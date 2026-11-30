@@ -2879,7 +2879,14 @@ impl RenderSliver for ResizingHeaderRenderSliver {
             ),
             SliverHeaderScrollBehavior::Scroll => (
                 SliverGeometry {
-                    // Flutter's resizing header always reports visual overflow.
+                    // The Flutter persistent delegate cancels leading
+                    // overscroll in paint, but the Incular resizing
+                    // header retains its explicit translate/stretch policy.
+                    paint_origin: if self.delegate.is_some() {
+                        constraints.overlap.min(0.)
+                    } else {
+                        0.
+                    },
                     has_visual_overflow: true,
                     ..SliverGeometry::from_scroll_extent(constraints, self.max_extent)
                 },
@@ -2901,6 +2908,15 @@ impl RenderSliver for ResizingHeaderRenderSliver {
             geometry.visible = geometry.paint_extent > 0.;
             // This placement cancels the viewport's overscroll translation.
             // Automatic pinning would move it back down and leave a gap.
+            placement = SliverChildPlacement::Floating;
+        }
+        if self.delegate.is_some()
+            && placement == SliverChildPlacement::Pinned
+            && geometry.paint_origin < 0.
+        {
+            // The sliver has already pinned against the viewport's actual
+            // paint edge. The generic pinned stack would remove the
+            // negative origin and translate it into the overscroll gap.
             placement = SliverChildPlacement::Floating;
         }
         self.snap_frame.set(HeaderSnapFrame {

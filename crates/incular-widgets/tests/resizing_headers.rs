@@ -1652,7 +1652,9 @@ fn shrink_wrap_fallback_keeps_reverse_offset_coherent() {
         .find_map(|(id, node)| (node.label.as_deref() == Some("row")).then_some((id, node.bounds)))
         .expect("row semantics");
     assert_eq!(bounds.origin, Offset::ZERO);
-    assert_eq!(bounds.size, Size::new(200., 400.));
+    // The retained row still paints as a 400px box above, but its public
+    // accessibility bounds expose only the visible 200px viewport portion.
+    assert_eq!(bounds.size, Size::new(200., 200.));
 }
 
 #[test]

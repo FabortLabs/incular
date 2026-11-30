@@ -7470,3 +7470,12 @@ packages/flutter/test/widgets/slivers_test.dart	1292	SliverFixedExtentList.build
 packages/flutter/test/widgets/slivers_test.dart	1327	SliverList.list can build children	paired-match	upstream-sliver-child-builders.md#static-fixed-and-separated-constructors
 packages/flutter/test/widgets/slivers_test.dart	1366	SliverGrid.builder can build children	paired-match	upstream-sliver-child-builders.md#static-fixed-and-separated-constructors
 packages/flutter/test/widgets/slivers_test.dart	496	SliverList can handle inaccurate scroll offset due to changes in children list	paired-match	upstream-sliver-child-builders.md#variable-rows-expanding-behind-the-viewport
+packages/flutter/test/widgets/sliver_persistent_header_test.dart	400	SliverPersistentHeader - floating - overscroll gap is below header	paired-match	upstream-persistent-header-placement.md
+packages/flutter/test/widgets/sliver_persistent_header_test.dart	720	SliverPersistentHeader - overscroll gap is below header	paired-match	upstream-persistent-header-placement.md
+packages/flutter/test/widgets/sliver_persistent_header_test.dart	851	SliverPersistentHeader - scrolling off screen	paired-match	upstream-persistent-header-placement.md
+packages/flutter/test/widgets/sliver_persistent_header_test.dart	883	SliverPersistentHeader - scrolling - overscroll gap is below header	paired-match	upstream-persistent-header-placement.md
+packages/flutter/test/widgets/sliver_persistent_header_test.dart	910	Sliver SliverPersistentHeader const child delegate - scrolling - overscroll gap is below header	paired-match	upstream-persistent-header-placement.md
+packages/flutter/test/widgets/sliver_persistent_header_test.dart	945	within viewport	paired-match	upstream-persistent-header-placement.md
+packages/flutter/test/widgets/sliver_persistent_header_test.dart	974	partially scrolling off screen	paired-match	upstream-persistent-header-placement.md
+packages/flutter/test/widgets/sliver_persistent_header_test.dart	1015	completely scrolling off screen but within cache extent	paired-match	upstream-persistent-header-placement.md
+packages/flutter/test/widgets/sliver_persistent_header_test.dart	1052	completely scrolling off screen and not within cache extent	paired-match	upstream-persistent-header-placement.md
