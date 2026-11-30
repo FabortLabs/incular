@@ -1,8 +1,8 @@
 //! Diagnostics, debugging, keep-alive, and framework utility widgets.
 
-use crate::{BoxShadow, Center, ColoredBox, Column, SizedBox, Text, Widget};
+use crate::{BoxShadow, Column, SizedBox, Widget};
 use incular_animation::Curve;
-use incular_config::{Alignment, Clip};
+use incular_config::{Alignment, Clip, EdgeInsets};
 use incular_config::{MainAxisSize, TextDirection};
 use incular_core::finite_non_negative;
 use incular_core::{Color, Offset, Rect, Size};
@@ -86,6 +86,12 @@ impl From<Expansible> for Widget {
 pub struct ErrorWidget {
     #[builder(default = String::new(), setter(into))]
     message: String,
+    #[builder(default = EdgeInsets::only(64., 96., 64., 12.))]
+    padding: EdgeInsets,
+    #[builder(default = 200.)]
+    minimum_width: f32,
+    #[builder(default = error_background_color())]
+    background_color: Color,
 }
 
 impl Default for ErrorWidget {
@@ -104,17 +110,96 @@ impl ErrorWidget {
     pub fn with_message(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            ..Self::default()
         }
+    }
+
+    /// Overrides the minimum text width required to use horizontal padding.
+    #[must_use]
+    pub fn minimum_width(mut self, width: f32) -> Self {
+        self.minimum_width = finite_non_negative(width);
+        self
+    }
+
+    /// Sets the background without changing any other error box.
+    #[must_use]
+    pub fn background_color(mut self, color: Color) -> Self {
+        self.background_color = color;
+        self
+    }
+
+    /// Overrides the conditional diagnostic text inset.
+    #[must_use]
+    pub fn padding(mut self, padding: EdgeInsets) -> Self {
+        self.padding = padding.normalized();
+        self
     }
 }
 
 impl From<ErrorWidget> for Widget {
     fn from(value: ErrorWidget) -> Self {
-        ColoredBox::new(
-            error_background_color(),
-            Center::new(Text::new(format!("Error: {}", value.message)).style(error_text_style())),
-        )
-        .into()
+        // A fallback must not depend on an ambient Directionality or theme:
+        // those may be missing precisely because an ancestor failed to build.
+        crate::CustomPaint::from_painter(Size::new(100_000., 100_000.), ErrorBoxPainter(value)).into()
+    }
+}
+
+struct ErrorBoxPainter(ErrorWidget);
+
+impl crate::CustomPainter for ErrorBoxPainter {
+    fn paint(&self, size: Size) -> incular_rendering::DisplayList {
+        use incular_core::Transform;
+        use incular_rendering::{DisplayList, PaintCommand};
+        use incular_text::{TextAlign, TextEngine, TextLayoutOptions};
+
+        let mut output = DisplayList::new();
+        let widget = &self.0;
+        output.push(PaintCommand::Rect {
+            rect: Rect::from_origin_size(Offset::ZERO, size),
+            color: widget.background_color,
+        });
+        if widget.message.is_empty() {
+            return output;
+        }
+        let padding = widget.padding.normalized();
+        let horizontal = padding.left + padding.right;
+        let inset_width = size.width > horizontal + finite_non_negative(widget.minimum_width);
+        let (width, left) = if inset_width {
+            (size.width - horizontal, padding.left)
+        } else {
+            (size.width, 0.)
+        };
+        let style = error_text_style();
+        let paragraph = TextEngine::with_shared(|engine| {
+            engine.layout_with_options(
+                &widget.message,
+                &style,
+                TextLayoutOptions::new(Some(width), TextAlign::Left)
+                    .text_direction(TextDirection::Ltr),
+            )
+        });
+        let top = if size.height > padding.top + paragraph.metrics.size.height + padding.bottom {
+            padding.top
+        } else {
+            0.
+        };
+        output.push(PaintCommand::PushTransform {
+            transform: Transform::translation(Offset::new(left, top)),
+        });
+        for line in paragraph.lines.iter() {
+            for run in line.runs.iter() {
+                output.push(PaintCommand::GlyphRun {
+                    run: run.clone(),
+                    color: style.effective_foreground_color(),
+                });
+            }
+        }
+        output.push(PaintCommand::PopTransform);
+        output
+    }
+
+    fn should_repaint(&self, old: &Self) -> bool {
+        self.0 != old.0
     }
 }
 
