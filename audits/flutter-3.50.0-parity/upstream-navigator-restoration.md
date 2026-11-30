@@ -49,3 +49,16 @@ that invalid arguments and a veto do not change saved history. The pinned
 Linux reference and native comparison do not imply that browser or other
 platform binaries were exercised by the three platform-independent registration
 variants.
+
+## Immediate replacement and positioning below an anchor
+
+| Original line and registration | Native test | Comparison |
+| --- | --- | --- |
+| 310 `restorablePushAndRemoveUntil adds route on all platforms` | `restorable_factory_bulk_push_mounts_the_new_root` | A tapped old root disappears; the new factory route is visible with count 0. |
+| 324 `restorableReplace` | `a_factory_route_replaced_in_place_is_restorable` | Replacing the identified root in place creates an anonymous restorable route. On restart and checkpoint recovery, the old root remains absent and the new counter is restored. |
+| 362 `restorableReplace adds route on all platforms` | `a_factory_route_replaced_in_place_mounts_without_a_push` | The named root's live identity is the explicit replacement target; the replacement is immediately visible. |
+| 376 `restorableReplaceRouteBelow` | `replacing_below_an_anchor_keeps_its_live_element_and_restores_both_counters` | The anonymous predecessor replaces the root without moving/recreating the mounted Anchor. Anchor's counter restores to 2 instead of the later 3, the temporary Bar disappears, and popping Anchor reveals the new predecessor at 0. |
+| 428 `restorableReplaceRouteBelow adds route on all platforms` | `replacing_below_an_anchor_also_mounts_the_new_predecessor` | The new predecessor remains mounted offstage at replacement, then becomes visible when the unchanged Anchor pops. |
+
+All five original registrations passed in a focused Linux run. Browser/device
+execution remains separate from this neutral native comparison.

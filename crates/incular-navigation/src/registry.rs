@@ -652,6 +652,29 @@ impl RouteRegistry {
         ))
     }
 
+    /// Replaces the route immediately below a live anchor and persists the
+    /// incoming recipe in that position, without moving the active route.
+    /// A missing anchor or predecessor returns None without running the
+    /// registered builder.
+    pub fn replace_restorable_route_below(
+        &self,
+        navigator: &Navigator,
+        anchor: RouteId,
+        route: RestorableRoute,
+    ) -> Result<Option<RouteId>, RestorableNavigationError> {
+        let Some(old) = navigator.route_below(anchor) else {
+            return Ok(None);
+        };
+        let (presentation, recipe) = self.build_restorable(route)?;
+        Ok(navigator.replace_registered_restorable_below(
+            anchor,
+            old,
+            presentation.route,
+            recipe,
+            presentation.key,
+        ))
+    }
+
     fn build_restorable(
         &self,
         route: RestorableRoute,

@@ -1555,6 +1555,32 @@ impl Navigator {
         .map(|(_, id)| id)
     }
 
+    pub(crate) fn route_below(&self, anchor: RouteId) -> Option<RouteId> {
+        let state = self.state.borrow();
+        let below = route_index(&state, anchor)?.checked_sub(1)?;
+        Some(state.routes[below].route.id)
+    }
+
+    pub(crate) fn replace_registered_restorable_below(
+        &self,
+        anchor: RouteId,
+        old: RouteId,
+        route: Route,
+        recipe: RestorableRoute,
+        key: Option<PageKey>,
+    ) -> Option<RouteId> {
+        self.replace_at(
+            route,
+            |state| {
+                let below = route_index(state, anchor)?.checked_sub(1)?;
+                (state.routes[below].route.id == old).then_some(below)
+            },
+            true,
+            (key, Some(recipe)),
+        )
+        .map(|(_, id)| id)
+    }
+
     pub(crate) fn replace_with_restored_routes(&self, routes: Vec<(Route, RestorableRoute)>) {
         debug_assert!(!routes.is_empty());
         // Retired entries drop after the borrow ends: route children may

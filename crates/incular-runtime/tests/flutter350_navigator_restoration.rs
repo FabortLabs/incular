@@ -105,7 +105,7 @@ impl App {
         .unwrap();
         let scope = captured.borrow_mut().take().unwrap();
         let registry = RouteRegistry::default();
-        for name in ["home", "Foo", "Bar"] {
+        for name in ["home", "Foo", "Bar", "Anchor"] {
             let state = scope.clone();
             registry
                 .register_restorable_route(name, move |args| {
@@ -474,4 +474,119 @@ fn failed_restorable_replacement_and_pop_and_push_leave_the_saved_history_unchan
     assert_eq!(app.nav.current().unwrap().id, current);
     assert_eq!(app.nav.restoration_snapshot(), initial);
     app.expect_counter("home", None, 1);
+}
+
+#[test]
+fn restorable_factory_bulk_push_mounts_the_new_root() {
+    let mut app = App::start(Arc::new(InMemoryRestorationStore::new()));
+    app.tap();
+    app.expect_counter("home", None, 1);
+    app.registry
+        .navigate_restorable_and_remove_until(&app.nav, factory_recipe(), |_| false)
+        .unwrap();
+    app.frame();
+    expect_foo(&app, false, 0);
+    app.expect_home_under_foo(false);
+}
+
+fn replace_current_with_factory(app: &mut App) {
+    let current = app.nav.current().unwrap();
+    assert_eq!(current.settings.name(), "home");
+    app.registry
+        .replace_restorable(&app.nav, current.id, factory_recipe())
+        .unwrap()
+        .unwrap();
+}
+
+#[test]
+fn a_factory_route_replaced_in_place_is_restorable() {
+    route_change_round_trip(false, false, replace_current_with_factory);
+}
+
+#[test]
+fn a_factory_route_replaced_in_place_mounts_without_a_push() {
+    let mut app = App::start(Arc::new(InMemoryRestorationStore::new()));
+    app.expect_counter("home", None, 0);
+    replace_current_with_factory(&mut app);
+    app.frame();
+    expect_foo(&app, false, 0);
+    app.expect_home_under_foo(false);
+}
+
+fn replace_beneath_anchor(app: &mut App) {
+    let home = app.nav.current().unwrap().id;
+    assert_eq!(
+        app.registry
+            .replace_restorable_route_below(&app.nav, home, factory_recipe())
+            .unwrap(),
+        None
+    );
+    app.registry
+        .navigate_restorable(&app.nav, recipe("Anchor", Value::Null))
+        .unwrap();
+    app.frame();
+    app.tap();
+    app.expect_counter("Anchor", None, 1);
+    assert!(app.mounted("home"));
+    assert!(!app.counter_is_visible("home", None, 0));
+    let anchor = app.nav.current().unwrap();
+    assert_eq!(anchor.settings.name(), "Anchor");
+    let anchor_key = Key::from("Anchor");
+    let retained = app.rt.tree().element_with_key(&anchor_key).unwrap();
+    app.registry
+        .replace_restorable_route_below(&app.nav, anchor.id, factory_recipe())
+        .unwrap()
+        .unwrap();
+    app.frame();
+    assert_eq!(app.nav.current().unwrap().id, anchor.id);
+    assert_eq!(app.rt.tree().element_with_key(&anchor_key), Some(retained));
+    assert_replaced_beneath_anchor(app, 1);
+}
+
+fn assert_replaced_beneath_anchor(app: &App, anchor_count: u32) {
+    assert!(!app.mounted("home"));
+    assert!(app.mounted("Foo"));
+    assert!(!app.counter_is_visible("Foo", None, 0));
+    app.expect_counter("Anchor", None, anchor_count);
+}
+
+#[test]
+fn replacing_below_an_anchor_keeps_its_live_element_and_restores_both_counters() {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let mut app = App::start(store.clone());
+    app.expect_counter("home", None, 0);
+    replace_beneath_anchor(&mut app);
+    app.tap();
+    app.expect_counter("Anchor", None, 2);
+    app.save();
+    let checkpoint = store.bytes().unwrap();
+
+    let mut app = App::start(store.clone());
+    assert_replaced_beneath_anchor(&app, 2);
+    app.tap();
+    app.expect_counter("Anchor", None, 3);
+    app.registry
+        .navigate_restorable(&app.nav, recipe("Bar", Value::Null))
+        .unwrap();
+    app.frame();
+    app.expect_counter("Bar", None, 0);
+    app.save();
+
+    store.set_bytes(Some(checkpoint));
+    let mut app = App::start(store);
+    assert!(!app.mounted("Bar"));
+    assert_replaced_beneath_anchor(&app, 2);
+    assert_eq!(app.nav.pop().unwrap().settings.name(), "Anchor");
+    app.frame();
+    expect_foo(&app, false, 0);
+}
+
+#[test]
+fn replacing_below_an_anchor_also_mounts_the_new_predecessor() {
+    let mut app = App::start(Arc::new(InMemoryRestorationStore::new()));
+    app.expect_counter("home", None, 0);
+    replace_beneath_anchor(&mut app);
+    app.nav.pop().unwrap();
+    app.frame();
+    expect_foo(&app, false, 0);
 }

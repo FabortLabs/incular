@@ -6651,3 +6651,8 @@ packages/flutter/test/widgets/navigator_restoration_test.dart	216	restorablePush
 packages/flutter/test/widgets/navigator_restoration_test.dart	228	restorablePushReplacement	paired-match	upstream-navigator-restoration.md
 packages/flutter/test/widgets/navigator_restoration_test.dart	263	restorablePushReplacement adds route on all platforms	paired-match	upstream-navigator-restoration.md
 packages/flutter/test/widgets/navigator_restoration_test.dart	275	restorablePushAndRemoveUntil	paired-match	upstream-navigator-restoration.md
+packages/flutter/test/widgets/navigator_restoration_test.dart	310	restorablePushAndRemoveUntil adds route on all platforms	paired-match	upstream-navigator-restoration.md
+packages/flutter/test/widgets/navigator_restoration_test.dart	324	restorableReplace	paired-match	upstream-navigator-restoration.md
+packages/flutter/test/widgets/navigator_restoration_test.dart	362	restorableReplace adds route on all platforms	paired-match	upstream-navigator-restoration.md
+packages/flutter/test/widgets/navigator_restoration_test.dart	376	restorableReplaceRouteBelow	paired-match	upstream-navigator-restoration.md
+packages/flutter/test/widgets/navigator_restoration_test.dart	428	restorableReplaceRouteBelow adds route on all platforms	paired-match	upstream-navigator-restoration.md
