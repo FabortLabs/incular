@@ -271,6 +271,17 @@ impl Application {
     /// replacing its task scheduler. The action callback observes legacy action
     /// IDs on the UI thread; native event handling uses the application host.
     /// Existing reactive builders, focus and queued task completions are retained.
+    ///
+    /// Adoption transfers ownership; it cannot attach the same runtime twice.
+    ///
+    /// ```compile_fail,E0382
+    /// use incular_runtime::{Application, Runtime};
+    /// use incular_widgets::SizedBox;
+    ///
+    /// let root = Runtime::new(SizedBox::expand().into()).unwrap();
+    /// let _first = Application::from_runtime(root, |_| {});
+    /// let _second = Application::from_runtime(root, |_| {});
+    /// ```
     pub fn from_runtime(
         mut runtime: Runtime,
         on_action: impl FnMut(incular_widgets::internal::ActionId) + 'static,
