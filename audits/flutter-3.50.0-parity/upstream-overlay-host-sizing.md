@@ -24,7 +24,14 @@ translated and nonuniformly scaled host. The builder sees the exact
 anchor matrix (45,45,123) relative to a 100×100 overlay. Paint and
 bounds reach the same view rectangle (160,118,24,15); pointer events at
 (164,121) arrive near the local position (2,2). The transformed host
-case is supplemental, not an extra upstream registration. An outer
-untransformed ancestor that constrains hits before a descendant
-transform is a separate follow-up; this comparison places the size
-constraint inside that transform.
+case is supplemental, not an extra upstream registration.
+
+The same transformed reference was expanded with two adversarial
+hit-test controls. The painted rectangle does not change in either.
+When a tight ancestor wraps the transform, it blocks the pointer at
+(164,121) despite the visible popup. When transformHitTests is false,
+the popup accepts the layout position (72,74) and declines its painted
+position. The old native path missed the valid layout hit and accepted
+the blocked painted hit. It now follows the measured overlay's actual
+hit ancestors for both routing and local event coordinates. All three
+authored Flutter cases and 71 focused native controls passed.

@@ -1575,6 +1575,12 @@ impl DeepTraceCapture {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct RenderedOverlaySpace {
+    host: RenderObjectId,
+    paint_to_view: CoreTransform,
+}
+
 #[derive(Clone)]
 enum PointerLocalTransform {
     Affine(CoreTransform),
@@ -1948,7 +1954,7 @@ pub struct WidgetTree {
     view_space_overlay_roots: FastHashSet<RenderObjectId>,
     /// Local-to-view transforms for measured Overlay roots; other detached
     /// roots already use view coordinates.
-    rendered_overlay_spaces: FastHashMap<RenderObjectId, CoreTransform>,
+    rendered_overlay_spaces: FastHashMap<RenderObjectId, RenderedOverlaySpace>,
     detached_overlay_compositor: Option<Box<retained::DetachedOverlayCompositor>>,
     recursion_diagnostics: RecursionDiagnostics,
     tracked: TrackedElements,

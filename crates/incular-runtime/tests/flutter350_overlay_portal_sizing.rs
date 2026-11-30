@@ -167,6 +167,20 @@ fn open_portals_follow_their_shrink_wrapped_overlay_on_resize_and_reopen() {
 
 #[test]
 fn a_transformed_manual_overlay_shares_paint_hit_and_anchor_coordinates() {
+    verify_transformed_overlay_input(false, true);
+}
+
+#[test]
+fn a_tight_ancestor_above_the_transform_blocks_overlay_hits_outside_it() {
+    verify_transformed_overlay_input(true, true);
+}
+
+#[test]
+fn a_manual_overlay_respects_its_hosts_untransformed_hit_path() {
+    verify_transformed_overlay_input(false, false);
+}
+
+fn verify_transformed_overlay_input(tight_before_transform: bool, transform_hit_tests: bool) {
     use incular_core::{Color, InputEvent, Matrix4, PointerPhase, Transform as Affine};
     use incular_rendering::PaintCommand;
     use incular_widgets::{
@@ -197,13 +211,23 @@ fn a_transformed_manual_overlay_shares_paint_hit_and_anchor_coordinates() {
         });
     let anchor = Transform::from_matrix4(Matrix4::translation(0., 0., 123.), portal).unwrap();
     let overlay = Overlay::wrap(SizedBox::square(100.).child(Center::new(anchor)));
-    let scene = Align::new(
-        Alignment::TOP_LEFT,
-        Transform::new(
-            Affine::from_coefficients([2., 0., 0., 1.5, 20., 10.]),
-            SizedBox::square(100.).child(overlay),
-        ),
-    );
+    let child: Widget = if tight_before_transform {
+        overlay
+    } else {
+        SizedBox::square(100.).child(overlay).into()
+    };
+    let transform = Transform::new(
+        Affine::from_coefficients([2., 0., 0., 1.5, 20., 10.]),
+        child,
+    )
+    .transform_hit_tests(transform_hit_tests);
+    let child: Widget = if tight_before_transform {
+        SizedBox::square(100.).child(transform).into()
+    } else {
+        transform.into()
+    };
+    let scene = Align::new(Alignment::TOP_LEFT, child);
+
     let mut runtime = Runtime::new(scene.into()).unwrap();
     let (list, _) = runtime
         .run_frame(Constraints::tight(Size::new(800., 600.)))
@@ -245,10 +269,14 @@ fn a_transformed_manual_overlay_shares_paint_hit_and_anchor_coordinates() {
     };
     pointer(&mut runtime, Offset::new(72., 74.));
     assert_eq!(
-        last_tap.get(),
-        None,
-        "the local coordinate is not a world hit"
+        last_tap.replace(None),
+        (!transform_hit_tests).then_some(Offset::new(2., 2.)),
+        "hit at the untransformed position",
     );
     pointer(&mut runtime, Offset::new(164., 121.));
-    assert_eq!(last_tap.get(), Some(Offset::new(2., 2.)));
+    assert_eq!(
+        last_tap.get(),
+        (transform_hit_tests && !tight_before_transform).then_some(Offset::new(2., 2.)),
+        "hit at the painted position",
+    );
 }

@@ -820,15 +820,14 @@ impl WidgetTree {
         for (_, _, _, stack, _, popup) in
             self.ordered_transient_portal_entries().into_iter().rev()
         {
-            let Some(bounds) = self.element_bounds(popup) else {
-                continue;
-            };
-            if !bounds.contains(point) {
-                continue;
-            }
             let Some(render) = self.render_id(popup) else {
                 continue;
             };
+            if !self.rendered_overlay_spaces.contains_key(&render)
+                && !self.element_bounds(popup).is_some_and(|bounds| bounds.contains(point))
+            {
+                continue;
+            }
             let Some((point, origin)) = self.transient_hit_geometry(stack, render, point) else {
                 continue;
             };
@@ -881,15 +880,14 @@ impl WidgetTree {
             if raw.is_some() && target.is_some() {
                 break;
             }
-            let Some(bounds) = self.element_bounds(popup) else {
-                continue;
-            };
-            if !bounds.contains(point) {
-                continue;
-            }
             let Some(render) = self.render_id(popup) else {
                 continue;
             };
+            if !self.rendered_overlay_spaces.contains_key(&render)
+                && !self.element_bounds(popup).is_some_and(|bounds| bounds.contains(point))
+            {
+                continue;
+            }
             let Some((point, origin)) = self.transient_hit_geometry(stack, render, point) else {
                 continue;
             };
@@ -1026,15 +1024,14 @@ impl WidgetTree {
         for (_, _, _, stack, _, popup) in
             self.ordered_transient_portal_entries().into_iter().rev()
         {
-            let Some(bounds) = self.element_bounds(popup) else {
-                continue;
-            };
-            if !bounds.contains(point) {
-                continue;
-            }
             let Some(render) = self.render_id(popup) else {
                 continue;
             };
+            if !self.rendered_overlay_spaces.contains_key(&render)
+                && !self.element_bounds(popup).is_some_and(|bounds| bounds.contains(point))
+            {
+                continue;
+            }
             let Some((point, origin)) = self.transient_hit_geometry(stack, render, point) else {
                 continue;
             };
@@ -2393,6 +2390,70 @@ impl WidgetTree {
             .then_some((local, true))
     }
 
+    /// Reaches the target Overlay through its real hit-test ancestors,
+    /// not through its popup's declaration or its painted rectangle.
+    pub(super) fn hit_point_in_measured_overlay(
+        &self,
+        host: RenderObjectId,
+        mut point: Offset,
+    ) -> Option<Offset> {
+        let mut path = vec![host];
+        let mut current = host;
+        while !self.view_space_overlay_roots.contains(&current) {
+            let Some(parent) = self.renders.get(current.0)?.parent else {
+                break;
+            };
+            path.push(parent);
+            current = parent;
+        }
+        if let Some(space) = self.rendered_overlay_spaces.get(&current) {
+            point = self.hit_point_in_measured_overlay(space.host, point)?;
+        }
+        let mut origin = Offset::ZERO;
+        while let Some(id) = path.pop() {
+            let node = self.renders.get(id.0)?;
+            let kind = node.object.kind();
+            if self.misses_outside_bounds(id, node, point, origin)
+                || flow_child_hidden(kind)
+                || matches!(kind, RenderKind::Follower { .. }) && !self.follower_content_visible(id)
+                || matches!(kind, RenderKind::Visibility { visible: false, interactive: false, .. })
+            {
+                return None;
+            }
+            let widget = self.element_for_render(id)
+                .and_then(|element| self.elements.get(element.0))
+                .map(|element| element.widget.kind());
+            if matches!(widget, Some(
+                WidgetKind::IgnorePointer { ignoring: true, .. }
+                | WidgetKind::AbsorbPointer { absorbing: true, .. }
+            )) {
+                return None;
+            }
+            let Some(&next) = path.last() else {
+                return Some(point - self.hit_origin(id, node, origin));
+            };
+            if !self.hit_children(id, node).contains(&next) {
+                return None;
+            }
+            if delegates_transformed_hits(kind) {
+                (point, _) = self.transformed_hit_position(id, node, point, origin)?;
+                origin = Offset::ZERO;
+            } else if matches!(kind, RenderKind::Positioned { .. }) {
+                origin = origin + node.offset;
+            } else {
+                let current = self.hit_origin(id, node, origin);
+                origin = match kind {
+                    RenderKind::TextField(field) => {
+                        current + super::text::editable_inline_origin(node, field).unwrap_or(Offset::ZERO)
+                    }
+                    _ => hit_child_origin(kind, current),
+                };
+                point = wheel_child_hit_point(node.wheel_state(), next, point, origin)?;
+            }
+        }
+        None
+    }
+
     /// The same coordinate path used by hit testing, not by paint.
     /// Accumulating upwards avoids allocating a path for each listener.
     pub(super) fn pointer_world_to_local(&self, id: RenderObjectId) -> Option<CoreTransform> {
@@ -2450,9 +2511,10 @@ impl WidgetTree {
                 affine = to_parent.then(affine);
             }
         }
-        if let Some(world) = self.rendered_overlay_spaces.get(&current) {
+        if let Some(space) = self.rendered_overlay_spaces.get(&current) {
+            let world = self.pointer_world_to_local(space.host)?.inverse()?;
             if let Some(projected) = &mut projective {
-                *projected = Matrix4::from_affine(*world).multiply(*projected);
+                *projected = Matrix4::from_affine(world).multiply(*projected);
             } else {
                 affine = world.then(affine);
             }

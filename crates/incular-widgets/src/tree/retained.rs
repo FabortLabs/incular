@@ -614,9 +614,11 @@ impl WidgetTree {
                 self.render_world_transform(render).then(self.child_content_transform(render))
             });
             let previous_space = self.rendered_overlay_spaces.remove(&popup_render);
-            let (local_offset, layer_transform) = if measured_host.is_some() {
+            let (local_offset, layer_transform) = if let Some((host, _, paint_to_view)) = measured_host {
                 self.view_space_overlay_roots.insert(popup_render);
-                self.rendered_overlay_spaces.insert(popup_render, overlay_world);
+                self.rendered_overlay_spaces.insert(
+                    popup_render, RenderedOverlaySpace { host, paint_to_view },
+                );
                 let layer = stack_world.and_then(CoreTransform::inverse)
                     .map_or(overlay_world, |inverse| inverse.then(overlay_world));
                 (Offset::ZERO, layer)
@@ -754,7 +756,7 @@ impl WidgetTree {
     ) -> Option<(Offset, Offset)> {
         if self.view_space_overlay_roots.contains(&popup) {
             let local = self.rendered_overlay_spaces.get(&popup).map_or(Some(point), |space| {
-                space.inverse_transform_point(point)
+                self.hit_point_in_measured_overlay(space.host, point)
             })?;
             Some((local, Offset::ZERO))
         } else {

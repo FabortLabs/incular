@@ -1451,8 +1451,7 @@ impl WidgetTree {
         path.reverse();
         let mut world = path.first()
             .and_then(|root| self.rendered_overlay_spaces.get(root))
-            .copied()
-            .unwrap_or(CoreTransform::IDENTITY);
+            .map_or(CoreTransform::IDENTITY, |space| space.paint_to_view);
         for (index, current) in path.iter().enumerate() {
             let node = self.render_live(*current, "world-transform path render must remain live");
             world = world.then(CoreTransform::translation(node.offset));
@@ -1473,8 +1472,8 @@ impl WidgetTree {
             matrix = Matrix4::translation(f64::from(node.offset.x), f64::from(node.offset.y), 0.)
                 .multiply(matrix);
             if self.view_space_overlay_roots.contains(&current) {
-                return self.rendered_overlay_spaces.get(&current).map_or(matrix, |world| {
-                    Matrix4::from_affine(*world).multiply(matrix)
+                return self.rendered_overlay_spaces.get(&current).map_or(matrix, |space| {
+                    Matrix4::from_affine(space.paint_to_view).multiply(matrix)
                 });
             }
             let Some(parent) = node.parent else {
