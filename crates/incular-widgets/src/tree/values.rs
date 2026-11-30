@@ -166,6 +166,8 @@ pub enum Key {
     #[doc(hidden)]
     SwitcherEntry(u64),
     #[doc(hidden)]
+    WidgetsAppEntry(u64),
+    #[doc(hidden)]
     VisibilityRetention(u8),
     String(String),
     PageStorage(crate::PageStorageKey),
@@ -228,6 +230,10 @@ impl std::hash::Hash for Key {
             Key::SwitcherEntry(index) => {
                 state.write_u64(*index);
                 state.write_u8(0x53);
+            }
+            Key::WidgetsAppEntry(index) => {
+                state.write_u64(*index);
+                state.write_u8(0x57);
             }
             Key::VisibilityRetention(topology) => {
                 state.write_u8(0x56);

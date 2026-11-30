@@ -958,6 +958,7 @@ fn key_display(key: &Key) -> String {
         Key::GridCell(index) => format!("<grid cell {index}>"),
         Key::TableDecoration(index) => format!("<table decoration {index}>"),
         Key::SwitcherEntry(index) => format!("<switcher entry {index}>"),
+        Key::WidgetsAppEntry(index) => format!("<WidgetsApp route {index}>"),
         Key::VisibilityRetention(topology) => format!("<visibility retention {topology}>"),
         Key::String(text) => text.clone(),
         Key::PageStorage(key) => format!("{key:?}"),

@@ -16,11 +16,13 @@ use super::{
 };
 use incular_config::{
     ApplicationDefaults, Locale, LocaleResolver, LocalizationCatalog, RuntimeEnvironment,
-    TransparencyMode, WindowSizePolicy,
+    StackFit, TransparencyMode, WindowSizePolicy,
 };
-use incular_core::{Color, KeyboardKey, Modifiers, NamedKey, RestorationKey, RestorationScope, Size};
+use incular_core::{
+    Color, KeyboardKey, Modifiers, NamedKey, RestorationKey, RestorationScope, Size, UniqueKey,
+};
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::BTreeMap,
     fmt,
     rc::{Rc, Weak},
@@ -110,16 +112,33 @@ impl fmt::Debug for WidgetsAppController {
 
 #[derive(Clone)]
 struct AppRouteEntry {
+    key: UniqueKey,
     information: RouteInformation,
     generated: Option<Widget>,
+    named_widget: Rc<OnceCell<Widget>>,
 }
 
 impl AppRouteEntry {
-    fn named(information: RouteInformation) -> Self {
+    fn new(information: RouteInformation, generated: Option<Widget>) -> Self {
         Self {
+            key: UniqueKey::new(),
             information,
-            generated: None,
+            generated,
+            named_widget: Rc::default(),
         }
+    }
+
+    fn named(information: RouteInformation) -> Self {
+        Self::new(information, None)
+    }
+
+    fn mounted_widget(&self, controller: &WidgetsAppController) -> Widget {
+        if let Some(widget) = &self.generated {
+            return widget.clone();
+        }
+        self.named_widget
+            .get_or_init(|| controller.build_route(&self.information))
+            .clone()
     }
 }
 
@@ -214,7 +233,7 @@ impl WidgetsAppController {
     /// Installs a home builder for the `/` route.
     pub fn set_home(&self, builder: impl Fn() -> Widget + 'static) {
         self.inner.borrow_mut().home = Some(Rc::new(builder));
-        self.invalidate();
+        self.invalidate_named_widgets(Some("/"));
     }
 
     /// Installs a fixed home widget while retaining its route state.
@@ -225,7 +244,7 @@ impl WidgetsAppController {
     /// Removes the explicit home so the route table or generator handles `/`.
     pub fn clear_home(&self) {
         self.inner.borrow_mut().home = None;
-        self.invalidate();
+        self.invalidate_named_widgets(Some("/"));
     }
 
     /// Registers or replaces one named route.
@@ -234,11 +253,12 @@ impl WidgetsAppController {
         location: impl AsRef<str>,
         builder: impl Fn() -> Widget + 'static,
     ) {
+        let path = route_path(location.as_ref());
         self.inner
             .borrow_mut()
             .routes
-            .insert(route_path(location.as_ref()), Rc::new(builder));
-        self.invalidate();
+            .insert(path.clone(), Rc::new(builder));
+        self.invalidate_named_widgets(Some(&path));
     }
 
     /// Alias matching Flutter's `routes` vocabulary.
@@ -252,7 +272,7 @@ impl WidgetsAppController {
         builder: impl Fn(&RouteInformation) -> Option<Widget> + 'static,
     ) {
         self.inner.borrow_mut().generate_route = Some(Rc::new(builder));
-        self.invalidate();
+        self.invalidate_named_widgets(None);
     }
 
     /// Replaces the named-route startup expansion with an ordered stack of
@@ -265,10 +285,7 @@ impl WidgetsAppController {
         self.inner.borrow_mut().generate_initial_routes = Some(Rc::new(move |location| {
             builder(location)
                 .into_iter()
-                .map(|(information, widget)| AppRouteEntry {
-                    information,
-                    generated: Some(widget),
-                })
+                .map(|(information, widget)| AppRouteEntry::new(information, Some(widget)))
                 .collect()
         }));
         self.reset_initialization();
@@ -277,7 +294,7 @@ impl WidgetsAppController {
     /// Installs the final unknown-route fallback.
     pub fn on_unknown_route(&self, builder: impl Fn(&RouteInformation) -> Widget + 'static) {
         self.inner.borrow_mut().unknown_route = Some(Rc::new(builder));
-        self.invalidate();
+        self.invalidate_named_widgets(None);
     }
 
     /// Sets Flutter's platform/deep-link initial route override.
@@ -399,15 +416,27 @@ impl WidgetsAppController {
             };
             let mounted_revision = data.revision;
             let current_revision = retained.inner.borrow().revision.clone();
-            let child = retained.build_current_widget();
+            let entries = retained.inner.borrow().stack.clone();
+            let active = entries.len().checked_sub(1);
+            let stack = crate::Stack::new(entries.iter().enumerate().map(|(index, entry)| {
+                let current = Some(index) == active;
+                let child = Widget::environment_scope(
+                    crate::internal::TapRegionRouteCurrent(current),
+                    entry.mounted_widget(&retained),
+                );
+                Widget::from(
+                    crate::Semantics::new(child)
+                        .explicit_child_nodes(true)
+                        .scopes_route(true),
+                )
+                .overlay_entry_visibility(current, false)
+                .with_key(crate::tree::Key::WidgetsAppEntry(entry.key.id()))
+            }))
+            .fit(StackFit::Passthrough);
             crate::internal::RouteInputFence::new(move || {
                 current_revision.get() == mounted_revision
             })
-            .wrap(
-                crate::Semantics::new(Widget::environment_scope(data, child))
-                    .explicit_child_nodes(true)
-                    .scopes_route(true),
-            )
+            .wrap(Widget::environment_scope(data, stack.into()))
         })
     }
 
@@ -469,10 +498,7 @@ impl WidgetsAppController {
         let widget = generator
             .and_then(|generator| generator(&information))
             .or_else(|| unknown.map(|unknown| unknown(&information)))?;
-        Some(AppRouteEntry {
-            information,
-            generated: Some(widget),
-        })
+        Some(AppRouteEntry::new(information, Some(widget)))
     }
 
     fn ensure_initialized(inner: &Rc<RefCell<WidgetsAppState>>) {
@@ -751,6 +777,18 @@ impl WidgetsAppController {
         for listener in listeners {
             listener(notification.clone());
         }
+    }
+
+    fn invalidate_named_widgets(&self, path: Option<&str>) {
+        let mut state = self.inner.borrow_mut();
+        for entry in &mut state.stack {
+            if entry.generated.is_none()
+                && path.is_none_or(|path| route_path(entry.information.location()) == path)
+            {
+                entry.named_widget = Rc::default();
+            }
+        }
+        state.bump_revision();
     }
 
     fn invalidate(&self) {

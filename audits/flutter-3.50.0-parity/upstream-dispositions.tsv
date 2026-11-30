@@ -6148,3 +6148,5 @@ packages/flutter/test/widgets/overlay_portal_test.dart	1096	throws when no Overl
 packages/flutter/test/widgets/overlay_portal_test.dart	3060	ordering and transform	paired-match	upstream-overlay-semantics.md
 packages/flutter/test/widgets/navigator_test.dart	544	Gestures between push and build are ignored	paired-match	upstream-navigator-push-input.md
 packages/flutter/test/widgets/navigator_test.dart	659	Pending gestures are rejected	paired-match	upstream-navigator-push-input.md
+packages/flutter/test/widgets/navigator_test.dart	3007	Pushing opaque Route does not rebuild routes below	paired-match	upstream-navigator-named-retention.md
+packages/flutter/test/widgets/navigator_test.dart	3037	initial routes below opaque route are offstage	paired-match	upstream-navigator-named-retention.md
