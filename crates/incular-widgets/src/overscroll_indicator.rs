@@ -13,7 +13,7 @@ use incular_animation::{
     AnimationController, AnimationStatus,
     physics::{SpringDescription, SpringSimulation, Tolerance},
 };
-use incular_config::{Axis, AxisDirection, Clip, TextDirection};
+use incular_config::{Alignment, Axis, AxisDirection, Clip, TextDirection};
 use incular_core::time::Instant;
 use incular_core::{Color, Offset, Rect, Size, Transform as CoreTransform};
 use incular_scroll::{ScrollNotification, ScrollNotificationType};
@@ -50,43 +50,31 @@ impl StretchEffect {
 
 impl From<StretchEffect> for Widget {
     fn from(value: StretchEffect) -> Self {
-        if value.stretch_strength == 0. {
-            return value.child;
-        }
         Builder::new(move |context| {
             let strength = value.stretch_strength;
             let forward = strength > 0.;
             let scale = 1. + strength.abs();
-            // `_getAlignment`: the pull edge stays put. Vertically that is
-            // the top for a forward stretch; horizontally the start, which
-            // is the right edge in right-to-left text.
-            let (transform, far_edge) = match value.axis {
-                Axis::Vertical => (CoreTransform::scale_non_uniform(1., scale), !forward),
+            // Keep one transform and the same child through rest, stretching,
+            // and return to rest. Replacing the wrapper here would remount
+            // the scroll position while the pointer or spring still owns it.
+            let (transform, pivot) = match value.axis {
+                Axis::Vertical => (
+                    CoreTransform::scale_non_uniform(1., scale),
+                    if forward { Alignment::TOP_CENTER } else { Alignment::BOTTOM_CENTER },
+                ),
                 Axis::Horizontal => {
                     let rtl = context.text_direction() == Some(TextDirection::Rtl);
-                    (CoreTransform::scale_non_uniform(scale, 1.), forward == rtl)
+                    (
+                        CoreTransform::scale_non_uniform(scale, 1.),
+                        if forward == rtl { Alignment::CENTER_RIGHT } else { Alignment::CENTER_LEFT },
+                    )
                 }
             };
-            let scaled = Transform::new(transform, value.child.clone()).origin(Offset::ZERO);
-            if !far_edge {
-                return scaled.into();
+            let mut effect = Transform::new(transform, value.child.clone()).alignment(pivot);
+            if strength != 0. {
+                effect = effect.filter_quality(incular_rendering::FilterQuality::Medium);
             }
-            // Anchoring at the far (bottom or right) edge: move that edge to
-            // the origin, scale, and move it back.
-            let fraction = match value.axis {
-                Axis::Vertical => Offset::new(0., 1.),
-                Axis::Horizontal => Offset::new(1., 0.),
-            };
-            let inner = Widget::fractional_translation(
-                Offset::new(-fraction.x, -fraction.y),
-                true,
-                value.child.clone(),
-            );
-            Widget::fractional_translation(
-                fraction,
-                true,
-                Transform::new(transform, inner).origin(Offset::ZERO).into(),
-            )
+            effect.into()
         })
         .into()
     }
@@ -112,6 +100,12 @@ impl StretchingOverscrollIndicator {
             notification_predicate: Rc::new(|notification| notification.depth == 0),
             child: child.into(),
         }
+    }
+
+    /// Builds an indicator with Flutter's absent-child layout.
+    #[must_use]
+    pub fn empty(axis_direction: AxisDirection) -> Self {
+        Self::new(axis_direction, crate::SizedBox::shrink())
     }
 
     /// Defaults to [`Clip::HardEdge`].
@@ -668,6 +662,12 @@ impl GlowingOverscrollIndicator {
             notification_predicate: Rc::new(|notification| notification.depth == 0),
             child: child.into(),
         }
+    }
+
+    /// Builds an indicator without scroll content.
+    #[must_use]
+    pub fn empty(axis_direction: AxisDirection, color: Color) -> Self {
+        Self::new(axis_direction, color, crate::SizedBox::shrink())
     }
 
     /// Whether the leading edge glows. Defaults to true.
