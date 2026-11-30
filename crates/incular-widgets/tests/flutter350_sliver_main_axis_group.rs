@@ -265,3 +265,257 @@ fn sliver_group_offsets_children_in_window_coordinates() {
     assert_eq!(painted_bounds(&display, Color::WHITE), Some(first));
     assert_eq!(painted_bounds(&display, Color::BLACK), Some(second));
 }
+
+#[test]
+fn nested_groups_only_build_the_cache_window_and_one_extent_sample_offscreen() {
+    let counts = Rc::new([Cell::new(0), Cell::new(0), Cell::new(0)]);
+    let mut traces = Vec::new();
+    let groups = (0..3)
+        .map(|group| {
+            let counts = counts.clone();
+            let list = SliverList::builder(100, move |_| {
+                counts[group].set(counts[group].get() + 1);
+                incular_widgets::SizedBox::square(50.)
+            });
+            let (group, observed) =
+                measure(SliverMainAxisGroup::new(
+                    [Box::new(list) as Box<dyn Sliver>],
+                ));
+            traces.push(observed);
+            group
+        })
+        .collect::<Vec<_>>();
+    let mut tree = WidgetTree::new();
+    tree.mount(CustomScrollView::new(groups).into()).unwrap();
+    tree.layout(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    let _ = tree.paint();
+    assert_eq!(counts.each_ref().map(Cell::get), [17, 1, 1]);
+    assert_eq!(traces[0].get().unwrap().geometry.cache_extent, 850.);
+}
+
+struct PaintTrace(usize, Rc<std::cell::RefCell<Vec<usize>>>);
+
+impl incular_widgets::CustomPainter for PaintTrace {
+    fn paint(&self, size: Size) -> DisplayList {
+        self.1.borrow_mut().push(self.0);
+        let mut canvas = incular_rendering::Canvas::default();
+        canvas.rect(Rect::from_origin_size(Offset::ZERO, size), Color::WHITE);
+        canvas.finish()
+    }
+
+    fn should_repaint(&self, _: &Self) -> bool {
+        false
+    }
+}
+
+#[test]
+fn grouped_adapter_painters_skip_children_outside_the_visible_window() {
+    let trace = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let adapters = [1000., 400., 500., 300.]
+        .into_iter()
+        .enumerate()
+        .map(|(i, height)| {
+            Box::new(SliverToBoxAdapter::new(
+                incular_widgets::CustomPaint::from_painter(
+                    Size::new(300., height),
+                    PaintTrace(i, trace.clone()),
+                ),
+            )) as Box<dyn Sliver>
+        });
+    let group = SliverMainAxisGroup::new(adapters);
+    let controller = ScrollController::new();
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        CustomScrollView::new([Box::new(group) as Box<dyn Sliver>])
+            .controller(controller.clone())
+            .into(),
+    )
+    .unwrap();
+    let now = incular_core::time::Instant::now();
+    let frame = |tree: &mut WidgetTree, ms| {
+        tree.update_compositor(now + std::time::Duration::from_millis(ms))
+            .unwrap();
+        tree.layout(Constraints::tight(Size::new(300., 600.)))
+            .unwrap();
+        let _ = tree.paint();
+    };
+    frame(&mut tree, 0);
+    assert_eq!(*trace.borrow(), [0]);
+    trace.borrow_mut().clear();
+    assert!(controller.jump_to(1000.));
+    frame(&mut tree, 16);
+    assert_eq!(controller.offset(), 1000.);
+    assert_eq!(*trace.borrow(), [1, 2]);
+}
+
+#[test]
+fn taps_reach_the_correct_lazy_child_before_and_after_crossing_groups() {
+    use incular_core::PointerPhase;
+    use incular_gestures::PointerEvent;
+    use incular_widgets::{GestureDetector, PointerDeviceKind};
+    let clicked = Rc::new(Cell::new(None));
+    let scroll = ScrollController::new();
+    let build = |selected: (u64, u64)| -> Widget {
+        let lists = [(0, 300.), (1, 100.)].map(|(group, height)| {
+            let clicked = clicked.clone();
+            Box::new(SliverList::builder(20, move |index| {
+                let index = index as u64;
+                let tile = Widget::box_(Size::new(300., height), Color::WHITE);
+                let tile = if (group, index) == selected {
+                    let clicked = clicked.clone();
+                    GestureDetector::new(tile)
+                        .on_tap(move || clicked.set(Some((group, index))))
+                        .into()
+                } else {
+                    tile
+                };
+                tile.with_key(group * 100 + index)
+            })) as Box<dyn Sliver>
+        });
+        let group = Box::new(SliverMainAxisGroup::new(lists)) as Box<dyn Sliver>;
+        Directionality::new(
+            TextDirection::Ltr,
+            CustomScrollView::new([group]).controller(scroll.clone()),
+        )
+        .into()
+    };
+
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(build((0, 0))).unwrap();
+    let size = Constraints::tight(Size::new(300., 600.));
+    let start = incular_core::time::Instant::now();
+    let tap = |tree: &mut WidgetTree, group, index, millis: u64| {
+        let rect = bounds(tree, group, index).unwrap_or_else(|| {
+            panic!(
+                "group {group}, tile {index} missing at {}: {:?}",
+                scroll.offset(),
+                tree.sliver_viewport_diagnostics()
+            )
+        });
+        let position = rect.origin + Offset::new(rect.size.width / 2., rect.size.height / 2.);
+        for (step, phase) in [(0, PointerPhase::Down), (1, PointerPhase::Up)] {
+            tree.dispatch_pointer_gesture_in_window(
+                0,
+                1,
+                PointerDeviceKind::Touch,
+                PointerEvent {
+                    pointer: 1,
+                    position,
+                    phase,
+                    time: start + std::time::Duration::from_millis(millis + step),
+                },
+            );
+        }
+    };
+    let frame = |tree: &mut WidgetTree, time| {
+        tree.update_compositor(start + std::time::Duration::from_millis(time))
+            .unwrap();
+        tree.layout(size).unwrap();
+        let _ = tree.paint();
+    };
+    frame(&mut tree, 0);
+    tap(&mut tree, 0, 0, 1);
+    assert_eq!(clicked.take(), Some((0, 0)));
+    tree.update(root, build((1, 2))).unwrap();
+    assert!(scroll.jump_to(6000.));
+    frame(&mut tree, 16);
+    frame(&mut tree, 17);
+    assert_eq!(scroll.offset(), 6000.);
+    tap(&mut tree, 1, 2, 20);
+    assert_eq!(clicked.get(), Some((1, 2)));
+}
+
+#[test]
+fn grouped_semantics_visit_cached_children_in_logical_sliver_order() {
+    use incular_semantics::SemanticNodeId;
+    use incular_widgets::{Semantics, SizedBox};
+
+    let scroll = ScrollController::new();
+    let adapters = [200, 300, 500, 400].into_iter().map(|height| {
+        Box::new(SliverToBoxAdapter::new(
+            Semantics::new(SizedBox::new().height(height as f32))
+                .container(true)
+                .label(format!("sliver-{height}")),
+        )) as Box<dyn Sliver>
+    });
+    let group = Box::new(SliverMainAxisGroup::new(adapters)) as Box<dyn Sliver>;
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        CustomScrollView::new([group])
+            .controller(scroll.clone())
+            .into(),
+    )
+    .unwrap();
+    let size = Constraints::tight(Size::new(300., 600.));
+    let start = incular_core::time::Instant::now();
+    let frame = |tree: &mut WidgetTree, time| {
+        tree.update_compositor(start + std::time::Duration::from_millis(time))
+            .unwrap();
+        tree.layout(size).unwrap();
+        let _ = tree.paint();
+        tree.update_semantics();
+    };
+    frame(&mut tree, 0);
+    assert!(scroll.jump_to(450.));
+    frame(&mut tree, 16);
+    assert_eq!(scroll.offset(), 450.);
+    fn visit(
+        tree: &incular_semantics::SemanticsTree,
+        nodes: &[SemanticNodeId],
+        names: &mut Vec<String>,
+    ) {
+        for id in nodes {
+            let node = tree.node(*id).unwrap();
+            if let Some(name) = node
+                .label
+                .as_ref()
+                .filter(|label| label.starts_with("sliver-"))
+            {
+                names.push(name.clone());
+            }
+            visit(tree, &node.children, names);
+        }
+    }
+    let mut names = Vec::new();
+    let semantics = tree.semantics();
+    visit(semantics, semantics.roots(), &mut names);
+    assert_eq!(names, ["sliver-300", "sliver-500", "sliver-400"]);
+}
+
+#[test]
+fn returning_the_tail_adapter_to_view_keeps_cache_origin_through_a_pinned_header() {
+    use incular_widgets::{PinnedHeaderSliver, SizedBox};
+    let scroll = ScrollController::new();
+    let (list, last_layout) = measure(SliverList::builder(100, |_| SizedBox::square(50.)));
+    let group = Box::new(SliverMainAxisGroup::new([
+        Box::new(PinnedHeaderSliver::new(SizedBox::new().height(500.))) as Box<dyn Sliver>,
+        list,
+        Box::new(SliverToBoxAdapter::new(
+            Widget::from(SizedBox::square(50.)).with_key(900_u64),
+        )),
+    ])) as Box<dyn Sliver>;
+    let size = Size::new(800., 600.);
+    let view = Rect::from_origin_size(Offset::ZERO, size);
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        CustomScrollView::new([group])
+            .controller(scroll.clone())
+            .into(),
+    )
+    .unwrap();
+    tree.layout(Constraints::tight(size)).unwrap();
+    let visible =
+        |tree: &WidgetTree| bounds(tree, 9, 0).is_some_and(|bounds| bounds.intersects(view));
+    for step in 1..=12 {
+        if visible(&tree) {
+            break;
+        }
+        scroll.jump_to((step as f32 * 500.).min(scroll.max_offset()));
+        tree.layout(Constraints::tight(size)).unwrap();
+    }
+    assert!(visible(&tree), "tail sliver remains outside the viewport");
+    let children = last_layout.get().unwrap();
+    assert_eq!(children.constraints.cache_origin, -250.);
+    assert_eq!(children.constraints.remaining_cache_extent, 1100.);
+}

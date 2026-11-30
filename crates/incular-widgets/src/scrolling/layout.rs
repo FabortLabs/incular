@@ -926,6 +926,19 @@ impl RenderSliver for VariableExtentRenderSliver {
                 .flutter_child_range(seek_start, seek_end - seek_start, 0.)
         };
         let mut range = materialized_range();
+        let leading_probe = self.group_placement_estimate
+            && self.sample_scroll_extent
+            && !self.index.is_empty()
+            && range.start == 0
+            && constraints.scroll_offset <= f32::EPSILON
+            && self.index.measured_extent(0).is_none();
+        let probe_offscreen = leading_probe && range.is_empty();
+        if leading_probe {
+            // Resolve the first item's extent before building the window
+            // against the fallback estimate. Also take this one sample
+            // for an offscreen list, so later siblings see its real extent.
+            range = 0..1;
+        }
         if self.group_placement_estimate
             && self.sample_scroll_extent
             && constraints.scroll_offset <= f32::EPSILON
@@ -1046,12 +1059,16 @@ impl RenderSliver for VariableExtentRenderSliver {
             (self.index.total_extent() + bias).max(0.)
         };
         for (index, edges) in range.zip(offsets.windows(2)) {
-            children.push(self.variable_child_layout(
+            let mut child = self.variable_child_layout(
                 index,
                 edges[0] + bias,
                 edges[1] + bias,
                 constraints,
-            ));
+            );
+            if probe_offscreen {
+                child.placement = SliverChildPlacement::MeasureOnly;
+            }
+            children.push(child);
         }
         for &index in &kept[split..] {
             let edges = self.index.offsets_for_range(index..index + 1);
@@ -3660,6 +3677,7 @@ impl RenderSliver for WidgetWrapRenderSliver {
 pub(super) struct SequenceRenderSliver {
     pub(super) children: Vec<RefCell<Box<dyn RenderSliver>>>,
     reveal_geometry: RefCell<Vec<SliverRevealGeometry>>,
+    main_axis_group: bool,
 }
 
 impl SequenceRenderSliver {
@@ -3668,6 +3686,17 @@ impl SequenceRenderSliver {
         Self {
             children: children.into_iter().map(RefCell::new).collect(),
             reveal_geometry,
+            main_axis_group: false,
+        }
+    }
+
+    pub(super) fn main_axis_group(mut children: Vec<Box<dyn RenderSliver>>) -> Self {
+        for child in &mut children {
+            child.use_group_placement_estimate();
+        }
+        Self {
+            main_axis_group: true,
+            ..Self::new(children)
         }
     }
 
@@ -3780,6 +3809,13 @@ impl SequenceRenderSliver {
             children.reserve(layout.children.len());
             for mut child in layout.children {
                 child.id = SliverChildId::scoped(sliver_index, child.id);
+                if self.main_axis_group && !geometry.visible
+                    && child.placement == SliverChildPlacement::Flow
+                {
+                    // The Flutter group skips the paint call on an
+                    // invisible sliver; keep its layout and cache intact.
+                    child.placement = SliverChildPlacement::CacheOnly;
+                }
                 // The retained tree applies one viewport-level transform.
                 // Convert Flutter's paint-space child position back into the
                 // sequence's content space so that transform produces the
@@ -4260,6 +4296,14 @@ fn adopt_variable_extent_measurements(
     let fresh_len = fresh.index.len();
     if preserve_anchor && fresh.sample_scroll_extent && retained.sample_scroll_extent {
         fresh.last_sampled_extent = retained.last_sampled_extent;
+        if fresh.group_placement_estimate && retained.group_placement_estimate {
+            // Reported and physical group extents share this provisional
+            // scale. Dropping it between a descriptor update and a jump
+            // can clamp the jump to an artificial end before remeasurement.
+            fresh
+                .index
+                .set_unmeasured_estimate(retained.index.estimated_extent());
+        }
     }
     if preserve_anchor && !fresh.tight_main_extent && !retained.tight_main_extent {
         fresh.leading_anchor = retained
@@ -4340,6 +4384,13 @@ fn variable_slot_for_child(
                 local: usize::try_from(child.0.checked_sub(1)?).ok()?,
                 transferred: variable.transferred.clone(),
             });
+        }
+        if let Some(sequence) = sliver
+            .as_any_mut()
+            .and_then(|any| any.downcast_mut::<SequenceRenderSliver>())
+        {
+            let child_sliver = sequence.children.get(child.scope())?;
+            return slot_in_sliver(&mut **child_sliver.borrow_mut(), child.local());
         }
         if let Some(wrapper) = sliver.as_any_mut()
             .and_then(|any| any.downcast_mut::<ConstrainedCrossAxisRenderSliver>())

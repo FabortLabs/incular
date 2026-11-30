@@ -1959,14 +1959,10 @@ impl Sliver for SliverMainAxisGroup {
         axis: Axis,
         reverse: bool,
     ) -> Box<dyn RenderSliver> {
-        Box::new(SequenceRenderSliver::new(
+        Box::new(SequenceRenderSliver::main_axis_group(
             self.slivers
                 .iter()
-                .map(|sliver| {
-                    let mut render = sliver.create_render_sliver(controller, axis, reverse);
-                    render.use_group_placement_estimate();
-                    render
-                })
+                .map(|sliver| sliver.create_render_sliver(controller, axis, reverse))
                 .collect(),
         ))
     }

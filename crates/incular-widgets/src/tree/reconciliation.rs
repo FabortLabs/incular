@@ -2622,6 +2622,16 @@ impl WidgetTree {
                 return false;
             }
             let child_end = child_start + child_extent;
+            if child_render.sliver_cache_only
+                && child_extent > 0.
+                && child_end > physical
+                && child_start < physical + viewport
+            {
+                // Keeping a child measured does not make it paintable.
+                // Re-entering the visible window needs a layout pass to
+                // refresh its sliver placement even if the cache covers it.
+                return false;
+            }
             // Coverage alone overlooks a page that was mounted during a
             // partial transition and has now moved completely out of cache.
             // Keep the compositor-only path while every page still overlaps.

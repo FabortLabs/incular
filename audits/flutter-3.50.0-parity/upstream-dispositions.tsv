@@ -6332,3 +6332,8 @@ packages/flutter/test/widgets/sliver_main_axis_group_test.dart	96	SliverMainAxis
 packages/flutter/test/widgets/sliver_main_axis_group_test.dart	177	SliverMainAxisGroup is laid out properly when horizontal	paired-match	upstream-sliver-main-axis-group.md
 packages/flutter/test/widgets/sliver_main_axis_group_test.dart	261	SliverMainAxisGroup is laid out properly when horizontal, reversed	paired-match	upstream-sliver-main-axis-group.md
 packages/flutter/test/widgets/sliver_main_axis_group_test.dart	425	applyPaintTransform is implemented properly	paired-match	upstream-sliver-main-axis-group.md
+packages/flutter/test/widgets/sliver_main_axis_group_test.dart	346	Hit test works properly on various parts of SliverMainAxisGroup	paired-match	upstream-sliver-main-axis-group.md#lazy-builds-visibility-and-hit-testing
+packages/flutter/test/widgets/sliver_main_axis_group_test.dart	443	visitChildrenForSemantics visits children in the correct order	paired-match	upstream-sliver-main-axis-group.md#lazy-builds-visibility-and-hit-testing
+packages/flutter/test/widgets/sliver_main_axis_group_test.dart	774	SliverMainAxisGroup skips painting invisible children	paired-match	upstream-sliver-main-axis-group.md#lazy-builds-visibility-and-hit-testing
+packages/flutter/test/widgets/sliver_main_axis_group_test.dart	820	SliverMainAxisGroup does not cause extra builds for lazy sliver children	paired-match	upstream-sliver-main-axis-group.md#lazy-builds-visibility-and-hit-testing
+packages/flutter/test/widgets/sliver_main_axis_group_test.dart	855	SliverMainAxisGroup has consistent cacheOrigin	paired-match	upstream-sliver-main-axis-group.md#lazy-builds-visibility-and-hit-testing
