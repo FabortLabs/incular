@@ -28,3 +28,18 @@ details on Start, Update and End. Native updates expose a local
 pointer position, but the other lifecycle details and full positions
 are missing. The observer descriptor currently does not install a
 retained subscription scope. These two cases remain reference-only.
+
+## Observer lookup and listener lifecycle
+
+A mounted ScrollNotificationObserver now publishes its nearest retained
+state to descendants. It delivers the same Start, UserScroll, Update,
+End, and idle sequence without blocking the next ancestor. Layout
+metrics become a zero-delta Update for observer subscribers only, while
+outer listeners still see Metrics. The first layout of a viewport
+created by a Builder now refreshes its routed subscriptions before
+publishing metrics, instead of missing that initial event.
+
+An observer keeps listeners across a compatible child rebuild, and
+dropping a registration before its turn removes it from that dispatch.
+The 38 focused native tests passed. The original observer registration
+is partial until its drag-details assertions can also be paired.

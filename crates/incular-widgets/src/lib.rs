@@ -459,6 +459,7 @@ pub use scrolling::{
     ListView, NestedScrollView, NotificationListener, PageController, PageView,
     PersistentHeaderBuilder, PinnedHeaderSliver, ReorderableDelayedDragStartListener,
     ReorderableDragStartListener, ReorderableList, ScrollCacheExtent, ScrollNotificationObserver,
+    ScrollNotificationObserverState,
     RevealedOffset, ScrollIncrementCalculator, ScrollIncrementDetails, ScrollIncrementType,
     ScrollIntent, ScrollPositionAlignmentPolicy, Scrollable, SemanticIndexCallback,
     ShowOnScreen, ShrinkWrappingViewport,

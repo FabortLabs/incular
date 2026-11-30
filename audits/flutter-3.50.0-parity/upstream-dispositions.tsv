@@ -6366,4 +6366,4 @@ packages/flutter/test/widgets/scroll_notification_test.dart	10	ScrollMetricsNoti
 packages/flutter/test/widgets/scroll_notification_test.dart	72	Scroll notification basics	reference-ran-incular-open	upstream-scroll-notifications.md#remaining-payload-and-observer
 packages/flutter/test/widgets/scroll_notification_test.dart	115	Scroll notification depth	paired-match	upstream-scroll-notifications.md
 packages/flutter/test/widgets/scroll_notification_test.dart	172	ScrollNotifications bubble past app widget tree	paired-match	upstream-scroll-notifications.md
-packages/flutter/test/widgets/scroll_notification_test.dart	218	ScrollNotificationObserver	reference-ran-incular-open	upstream-scroll-notifications.md#remaining-payload-and-observer
+packages/flutter/test/widgets/scroll_notification_test.dart	218	ScrollNotificationObserver	partial-match	upstream-scroll-notifications.md#observer-lookup-and-listener-lifecycle

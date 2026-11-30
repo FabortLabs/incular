@@ -3358,11 +3358,15 @@ impl WidgetTree {
     /// tree releases its handles, and no releasing code runs between
     /// claim and publication.
     pub(super) fn publish_scroll_extents(
-        &self,
+        &mut self,
         element: Option<ElementId>,
         controller: &ScrollController,
         update: ViewportMetricsUpdate,
     ) {
+        // A Builder or a lazy child may have mounted this viewport inside
+        // the current layout. Register its ancestor routes before its first
+        // extents are published, rather than losing that metrics event.
+        self.refresh_notification_listeners();
         let update = ViewportMetricsUpdate {
             physics: update.physics.with_device_pixel_ratio(self.environment.scale_factor as f32),
             ..update

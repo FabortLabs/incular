@@ -177,3 +177,123 @@ fn scroll_notifications_reach_the_home_listener_in_a_widgets_app() {
     );
     assert_eq!(kinds(&events), LIFECYCLE);
 }
+
+#[test]
+fn observer_forwards_metrics_and_scrolls_without_stopping_bubbling() {
+    use incular_widgets::{Builder, ScrollNotificationObserver, ScrollNotificationObserverState};
+
+    let captured = Rc::new(RefCell::new(None::<Rc<ScrollNotificationObserverState>>));
+    let subscription = Rc::new(RefCell::new(None));
+    let observer_events = Events::default();
+    let outer_events = Events::default();
+    let controller = ScrollController::new();
+    let scene = |height| {
+        let controller = controller.clone();
+        let captured = captured.clone();
+        let subscription = subscription.clone();
+        let events = observer_events.clone();
+        let body = Builder::new(move |context| {
+            let visible = ScrollNotificationObserver::of(context);
+            if let Some(previous) = captured.borrow().as_ref() {
+                assert!(Rc::ptr_eq(previous, &visible));
+            }
+            if subscription.borrow().is_none() && captured.borrow().is_none() {
+                let events = events.clone();
+                *subscription.borrow_mut() = Some(visible.add_listener(move |notice| {
+                    events.borrow_mut().push(notice);
+                }));
+            }
+            *captured.borrow_mut() = Some(visible);
+            SingleChildScrollView::new(SizedBox::new().height(height))
+                .controller(controller.clone())
+                .into()
+        });
+        observe(ScrollNotificationObserver::new(body), &outer_events).into()
+    };
+    let now = Instant::now();
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(1200.)).unwrap();
+    frame(&mut tree, now);
+    assert_eq!(kinds(&observer_events), [ScrollNotificationType::Update]);
+    assert_eq!(kinds(&outer_events), [ScrollNotificationType::Metrics]);
+    assert_eq!(observer_events.borrow()[0].metrics.extent_total(), 1200.);
+    assert_eq!(observer_events.borrow()[0].delta, 0.);
+    observer_events.borrow_mut().clear();
+    outer_events.borrow_mut().clear();
+
+    tree.update(root, scene(1400.)).unwrap();
+    frame(&mut tree, now + Duration::from_secs(1));
+    assert_eq!(observer_events.borrow().len(), 1);
+    assert_eq!(observer_events.borrow()[0].metrics.extent_total(), 1400.);
+    observer_events.borrow_mut().clear();
+    outer_events.borrow_mut().clear();
+
+    touch(
+        &mut tree,
+        now + Duration::from_secs(2),
+        Offset::new(100., 100.),
+        Offset::new(-10., -10.),
+    );
+    assert_eq!(kinds(&observer_events), LIFECYCLE);
+    assert_eq!(*observer_events.borrow(), *outer_events.borrow());
+
+    drop(subscription.borrow_mut().take());
+    observer_events.borrow_mut().clear();
+    outer_events.borrow_mut().clear();
+    touch(
+        &mut tree,
+        now + Duration::from_secs(5),
+        Offset::new(100., 100.),
+        Offset::new(-10., -10.),
+    );
+    assert!(observer_events.borrow().is_empty());
+    assert_eq!(kinds(&outer_events), LIFECYCLE);
+}
+
+#[test]
+fn removing_a_later_observer_registration_takes_effect_during_delivery() {
+    use incular_widgets::{Builder, ScrollNotificationObserver, ScrollNotificationObserverState};
+
+    let captured = Rc::new(RefCell::new(None::<Rc<ScrollNotificationObserverState>>));
+    let scope = captured.clone();
+    let controller = ScrollController::new();
+    let child_controller = controller.clone();
+    let child = Builder::new(move |context| {
+        *scope.borrow_mut() = Some(ScrollNotificationObserver::of(context));
+        SingleChildScrollView::new(SizedBox::new().height(1200.))
+            .controller(child_controller.clone())
+            .into()
+    });
+    let now = Instant::now();
+    let mut tree = WidgetTree::new();
+    tree.mount(ScrollNotificationObserver::new(child).into())
+        .unwrap();
+    frame(&mut tree, now);
+
+    let observer = captured.borrow().clone().unwrap();
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let second = Rc::new(RefCell::new(None));
+    let _first = observer.add_listener({
+        let log = log.clone();
+        let second = second.clone();
+        move |notice| {
+            log.borrow_mut().push((1, notice.kind));
+            if notice.kind == ScrollNotificationType::Start {
+                drop(second.borrow_mut().take());
+            }
+        }
+    });
+    *second.borrow_mut() = Some(observer.add_listener({
+        let log = log.clone();
+        move |notice| log.borrow_mut().push((2, notice.kind))
+    }));
+    assert!(controller.jump_to(10.));
+    assert_eq!(
+        *log.borrow(),
+        [
+            (1, ScrollNotificationType::Start),
+            (1, ScrollNotificationType::Update),
+            (1, ScrollNotificationType::End),
+        ]
+    );
+}

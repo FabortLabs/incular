@@ -47,7 +47,7 @@ impl WidgetTree {
     /// below routes through the same lease-checked helper as the other
     /// viewport families.
     fn publish_sliver_attempt(
-        &self,
+        &mut self,
         viewport_element: Option<ElementId>,
         config: &crate::scrolling::SliverViewportConfig,
         last_published: &mut Option<PublishedViewportAttempt>,
