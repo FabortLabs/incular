@@ -2,7 +2,9 @@ use std::{cell::RefCell, rc::Rc};
 
 use incular_config::Constraints;
 use incular_core::Size;
-use incular_navigation::{NavigationEvent, Navigator, NavigatorObserver, Route};
+use incular_navigation::{
+    NavigationEvent, Navigator, NavigatorObserver, NavigatorObserverCallbacks, Route,
+};
 use incular_runtime::{RouteOutlet, Runtime};
 use incular_widgets::{Align, Alignment, GlobalKey, SizedBox, Stack, Widget, internal::Key};
 
@@ -19,8 +21,13 @@ struct MountedOutlet {
 
 impl MountedOutlet {
     fn new(runtime: &Runtime, observer: &NavigatorObserver, root: &str) -> Self {
+        let mounted = Self::empty(runtime, observer);
+        mounted.navigator.push(Route::new(root, SizedBox::expand()));
+        mounted
+    }
+
+    fn empty(runtime: &Runtime, observer: &NavigatorObserver) -> Self {
         let navigator = Navigator::new();
-        navigator.push(Route::new(root, SizedBox::expand()));
         let outlet = Rc::new(RefCell::new(
             RouteOutlet::new(&navigator, &runtime.spawner().scope())
                 .with_observers([observer.clone()]),
@@ -178,4 +185,128 @@ fn an_obsolete_observer_mount_cannot_detach_a_new_owner() {
     assert!(!observer.is_active());
     new.push(Route::new("detached", SizedBox::shrink()));
     assert!(events.borrow().is_empty());
+}
+
+type CallbackLog = Rc<RefCell<Vec<(Kind, String, Option<String>)>>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Push,
+    Top,
+    GestureStart,
+    GestureStop,
+}
+
+struct CustomObserver(CallbackLog);
+
+impl CustomObserver {
+    fn record(&self, kind: Kind, route: &Route, previous: Option<&Route>) {
+        self.0.borrow_mut().push((
+            kind,
+            route.name.clone(),
+            previous.map(|route| route.name.clone()),
+        ));
+    }
+}
+
+impl NavigatorObserverCallbacks for CustomObserver {
+    fn did_push(&self, route: &Route, previous: Option<&Route>) {
+        self.record(Kind::Push, route, previous);
+    }
+
+    fn did_change_top(&self, top: &Route, previous: Option<&Route>) {
+        self.record(Kind::Top, top, previous);
+    }
+
+    fn did_start_user_gesture(&self, route: &Route, previous: Option<&Route>) {
+        self.record(Kind::GestureStart, route, previous);
+    }
+
+    fn did_stop_user_gesture(&self) {
+        self.0
+            .borrow_mut()
+            .push((Kind::GestureStop, String::new(), None));
+    }
+}
+
+fn callback(kind: Kind, route: &str, previous: Option<&str>) -> (Kind, String, Option<String>) {
+    (kind, route.to_owned(), previous.map(str::to_owned))
+}
+
+/// navigator_test.dart:5146
+#[test]
+fn a_custom_observer_survives_remount_and_keyed_reparenting() {
+    let records = CallbackLog::default();
+    let observer = NavigatorObserver::from_callbacks(CustomObserver(records.clone()));
+    let mut runtime = Runtime::new(Stack::new(Vec::<Widget>::new()).into()).unwrap();
+    let initial = MountedOutlet::empty(&runtime, &observer);
+    let replacement = MountedOutlet::empty(&runtime, &observer);
+    let keyed = MountedOutlet::empty(&runtime, &observer);
+    let mount = |outlet: &MountedOutlet, global, nested_under_align| SelectedOutlet {
+        outlet: outlet.clone(),
+        global,
+        nested_under_align,
+    };
+    let initialize = |outlet: &MountedOutlet, name| {
+        assert!(observer.is_active());
+        assert!(current(&observer).is_none());
+        outlet.navigator.push(Route::new(name, SizedBox::expand()));
+        assert_eq!(
+            records.take(),
+            [
+                callback(Kind::Push, name, None),
+                callback(Kind::Top, name, None)
+            ]
+        );
+        assert_eq!(current(&observer).as_deref(), Some(name));
+    };
+
+    render(&mut runtime, Some(mount(&initial, None, false)));
+    initialize(&initial, "initial");
+    render(&mut runtime, Some(mount(&replacement, None, true)));
+    initialize(&replacement, "replacement");
+    initial
+        .navigator
+        .push(Route::new("obsolete", SizedBox::shrink()));
+    assert!(records.borrow().is_empty());
+
+    render(&mut runtime, None);
+    assert!(!observer.is_active());
+    replacement
+        .navigator
+        .push(Route::new("unmounted", SizedBox::shrink()));
+    assert!(records.borrow().is_empty());
+
+    let global = GlobalKey::new();
+    let tree_key = Key::from(global.clone());
+    render(
+        &mut runtime,
+        Some(mount(&keyed, Some(global.clone()), false)),
+    );
+    initialize(&keyed, "keyed");
+    let element = runtime.tree().element_with_key(&tree_key).unwrap();
+    let parent = runtime.tree().parent(element);
+    render(&mut runtime, Some(mount(&keyed, Some(global), true)));
+    assert_eq!(runtime.tree().element_with_key(&tree_key), Some(element));
+    assert_ne!(runtime.tree().parent(element), parent);
+    assert_eq!(current(&observer).as_deref(), Some("keyed"));
+    assert!(
+        records.borrow().is_empty(),
+        "must not replay the initial push"
+    );
+
+    keyed.navigator.push(Route::new("new", SizedBox::shrink()));
+    keyed.navigator.did_start_user_gesture();
+    keyed.navigator.did_start_user_gesture();
+    keyed.navigator.did_stop_user_gesture();
+    keyed.navigator.did_stop_user_gesture();
+    assert_eq!(
+        records.take(),
+        [
+            callback(Kind::Push, "new", Some("keyed")),
+            callback(Kind::Top, "new", Some("keyed")),
+            callback(Kind::GestureStart, "new", Some("keyed")),
+            callback(Kind::GestureStop, "", None),
+        ]
+    );
 }

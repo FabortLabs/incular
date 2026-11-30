@@ -26,7 +26,7 @@ pub use local_history::LocalHistoryEntry;
 pub use navigator::{
     BackAttachError, BackDispatchReport, BackDispatcher, DeclarativePagesError, DuplicatePageKey,
     NavigationEvent,
-    Navigator, NavigatorObserver, PendingRoute, PopDecision, PopResult, RouteAnnouncement, RouteLifetime,
+    Navigator, NavigatorObserver, NavigatorObserverCallbacks, PendingRoute, PopDecision, PopResult, RouteAnnouncement, RouteLifetime,
     RouteLifetimeSubscription, UserGestureEvent, UserGestureObserver,
 };
 #[doc(hidden)]

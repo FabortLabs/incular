@@ -121,8 +121,51 @@ pub enum PopResult {
     Empty,
 }
 
+enum ObserverDispatch {
+    Event(Box<dyn Fn(NavigationEvent)>),
+    Methods(Box<dyn NavigatorObserverCallbacks>),
+}
+
+impl ObserverDispatch {
+    fn navigation(&self, event: NavigationEvent) {
+        match self {
+            Self::Event(callback) => callback(event),
+            Self::Methods(observer) => match event {
+                NavigationEvent::Pushed { route, previous } => {
+                    observer.did_push(&route, previous.as_ref());
+                }
+                NavigationEvent::Popped { route, previous } => {
+                    observer.did_pop(&route, previous.as_ref());
+                }
+                NavigationEvent::Removed { route, previous } => {
+                    observer.did_remove(&route, previous.as_ref());
+                }
+                NavigationEvent::Replaced { previous, route } => {
+                    observer.did_replace(&route, &previous);
+                }
+                NavigationEvent::ActiveRouteChanged { current: Some(route), previous } => {
+                    observer.did_change_top(&route, previous.as_ref());
+                }
+                NavigationEvent::ActiveRouteChanged { current: None, .. } => {}
+            },
+        }
+    }
+
+    fn user_gesture(&self, event: &UserGestureEvent) {
+        let Self::Methods(observer) = self else {
+            return;
+        };
+        match event {
+            UserGestureEvent::Started { route, previous } => {
+                observer.did_start_user_gesture(route, previous.as_ref());
+            }
+            UserGestureEvent::Stopped => observer.did_stop_user_gesture(),
+        }
+    }
+}
+
 struct NavigatorObserverEntry {
-    callback: Box<dyn Fn(NavigationEvent)>,
+    dispatch: ObserverDispatch,
     attachment: RefCell<Option<ObserverAttachment>>,
     generation: std::cell::Cell<u64>,
 }
@@ -454,6 +497,19 @@ impl fmt::Debug for RouteLifetimeSubscription {
     }
 }
 
+/// Implements selected Flutter-style Navigator observer methods. Other
+/// methods are no-ops by default. Use [`NavigatorObserver::from_callbacks`]
+/// to mount an implementation on a Navigator.
+pub trait NavigatorObserverCallbacks {
+    fn did_push(&self, _route: &Route, _previous: Option<&Route>) {}
+    fn did_pop(&self, _route: &Route, _previous: Option<&Route>) {}
+    fn did_remove(&self, _route: &Route, _previous: Option<&Route>) {}
+    fn did_replace(&self, _new: &Route, _old: &Route) {}
+    fn did_change_top(&self, _top: &Route, _previous_top: Option<&Route>) {}
+    fn did_start_user_gesture(&self, _route: &Route, _previous: Option<&Route>) {}
+    fn did_stop_user_gesture(&self) {}
+}
+
 /// Lifetime token returned by [`Navigator::observe`].
 ///
 /// Keep the token for as long as events are wanted. Dropping the final token
@@ -469,9 +525,19 @@ impl NavigatorObserver {
     /// Creates an observer that can be reused across mounted navigators.
     #[must_use]
     pub fn new(callback: impl Fn(NavigationEvent) + 'static) -> Self {
+        Self::with_dispatch(ObserverDispatch::Event(Box::new(callback)))
+    }
+
+    /// Creates a reusable observer from independently implemented methods.
+    #[must_use]
+    pub fn from_callbacks(callbacks: impl NavigatorObserverCallbacks + 'static) -> Self {
+        Self::with_dispatch(ObserverDispatch::Methods(Box::new(callbacks)))
+    }
+
+    fn with_dispatch(dispatch: ObserverDispatch) -> Self {
         Self {
             entry: Rc::new(NavigatorObserverEntry {
-                callback: Box::new(callback),
+                dispatch,
                 attachment: RefCell::new(None),
                 generation: std::cell::Cell::new(0),
             }),
@@ -956,7 +1022,7 @@ impl Navigator {
                 .is_some_and(|attachment| attachment.owner.points_to(self));
             if attached_here {
                 let event = event.clone();
-                deliver_isolated(pending, move || (observer.callback)(event));
+                deliver_isolated(pending, move || observer.dispatch.navigation(event));
             }
         }
     }
@@ -2792,12 +2858,34 @@ impl Navigator {
     }
 
     fn notify_user_gesture(&self, event: UserGestureEvent) {
-        let observers: Vec<_> = {
+        let (mounted, observers) = {
             let mut state = self.state.borrow_mut();
+            state.observers.retain(|observer| observer.strong_count() != 0);
             state.gesture_observers.retain(|observer| observer.strong_count() != 0);
-            state.gesture_observers.iter().filter_map(std::rc::Weak::upgrade).collect()
+            let mounted = state
+                .observers
+                .iter()
+                .filter_map(std::rc::Weak::upgrade)
+                .filter(|observer| matches!(&observer.dispatch, ObserverDispatch::Methods(_)))
+                .collect::<Vec<_>>();
+            let observers = state
+                .gesture_observers
+                .iter()
+                .filter_map(std::rc::Weak::upgrade)
+                .collect::<Vec<_>>();
+            (mounted, observers)
         };
         let mut pending = None;
+        for observer in mounted {
+            let attached_here = observer
+                .attachment
+                .borrow()
+                .as_ref()
+                .is_some_and(|attachment| attachment.owner.points_to(self));
+            if attached_here {
+                deliver_isolated(&mut pending, || observer.dispatch.user_gesture(&event));
+            }
+        }
         for observer in observers {
             let event = event.clone();
             deliver_isolated(&mut pending, move || observer(event));

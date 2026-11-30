@@ -54,3 +54,25 @@ direct stack calls for Flutter's named UI:
 
 All sixteen mounted named-settings, startup and observer tests and
 the two reusable-observer ownership checks passed.
+
+## Application-defined observer implementations
+
+Pinned `navigator_test.dart:5146` passed. Native now accepts an
+application-defined implementation of `NavigatorObserverCallbacks`
+through the same reusable mount token as closure observers. In the
+mounted test, fresh Navigators notify the first push and top change
+in order, an unmounted Navigator can no longer deliver anything,
+and a globally keyed Navigator survives reparenting without replay
+or duplicate observers. After that move, the original observer still
+receives the next actual push and the first-start/final-stop gesture
+with the expected preceding route. Incular checks the actual mounted
+owner via `navigator()` rather than counting the Dart mock's private
+getter lookups. Closure and gesture-only observers remain compatible.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream \
+  widgets/navigator_test.dart 'class implementing NavigatorObserver can be used without problems'
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_navigator_observer_mount --test flutter350_navigator_user_gesture \
+  -- --test-threads=1
+```
