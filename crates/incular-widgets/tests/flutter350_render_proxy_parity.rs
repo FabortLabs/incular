@@ -685,3 +685,21 @@ fn fitted_box_zeros_the_entire_child_paint_matrix_and_culls_hits_when_empty() {
         assert_eq!(paint.get(), usize::from(visible));
     }
 }
+
+#[test]
+fn a_matrix_transform_retains_z_in_the_child_paint_transform() {
+    use incular_core::Matrix4;
+    use incular_widgets::{SizedBox, Transform, internal::WidgetTree};
+
+    let source = Matrix4::translation(0., 0., 123.);
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(Transform::from_matrix4(source, SizedBox::square(50.)).unwrap().into())
+        .unwrap();
+    tree.layout(Constraints::tight(Size::new(50., 50.))).unwrap();
+    let parent = tree.render_id(root).unwrap();
+    let child = tree.render_id(tree.children(root).unwrap()[0]).unwrap();
+    let mut transform = Matrix4::IDENTITY;
+    assert!(tree.apply_child_paint_transform(parent, child, &mut transform));
+    assert_eq!(transform, source);
+}

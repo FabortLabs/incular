@@ -479,6 +479,7 @@ impl From<ImageFiltered> for Widget {
                         let (transform, quality) = matrix.matrix_parts().expect("matrix filter");
                         Widget::from_kind(crate::tree::WidgetKind::Transform {
                             transform,
+                            source_matrix: None,
                             origin: Some(incular_core::Offset::ZERO),
                             alignment: None,
                             fraction: None,

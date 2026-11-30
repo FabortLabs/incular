@@ -2930,6 +2930,7 @@ impl From<SlideTransition> for Widget {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Transform {
     transform: CoreTransform,
+    source_matrix: Option<Rc<incular_core::Matrix4>>,
     origin: Option<Offset>,
     /// `Transform.scale`/`Transform.rotate` default to `Alignment.center`;
     /// the plain `Transform` constructor has no alignment and pivots about the
@@ -2947,6 +2948,7 @@ impl Transform {
     pub fn new(transform: CoreTransform, child: impl Into<Widget>) -> Self {
         Self {
             transform,
+            source_matrix: None,
             origin: None,
             centered: false,
             alignment: None,
@@ -2956,11 +2958,17 @@ impl Transform {
         }
     }
     /// Applies a matrix whose projection of the local XY plane is
-    /// affine. Depth is not retained by this wgpu widget path. A
-    /// variable perspective denominator is refused rather than flattened.
+    /// affine. WGPU still draws the affine projection, while paint
+    /// transform queries retain the supplied matrix, including depth.
+    /// A variable perspective denominator is refused rather than flattened.
     #[must_use]
     pub fn from_matrix4(matrix: incular_core::Matrix4, child: impl Into<Widget>) -> Option<Self> {
-        Some(Self::new(matrix.affine_xy_plane()?, child))
+        let projected = matrix.affine_xy_plane()?;
+        let mut value = Self::new(projected, child);
+        if incular_core::Matrix4::from_affine(projected) != matrix {
+            value.source_matrix = Some(Rc::new(matrix));
+        }
+        Some(value)
     }
 
     #[must_use]
@@ -3073,6 +3081,7 @@ impl From<Transform> for Widget {
             None => Widget::transform_around(value.transform, Offset::ZERO, value.child),
         }
         .with_transform_filter_quality(value.filter_quality)
+        .with_transform_source_matrix(value.source_matrix)
         .with_transform_hit_geometry(alignment, value.transform_hit_tests)
     }
 }

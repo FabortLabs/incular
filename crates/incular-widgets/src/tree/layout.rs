@@ -1420,10 +1420,30 @@ impl WidgetTree {
         }
         world
     }
+    fn child_content_paint_matrix(&self, id: RenderObjectId) -> incular_core::Matrix4 {
+        use incular_core::Matrix4;
+        let node = self.render_live(id, "paint matrix parent must remain live");
+        if let RenderKind::Transform { origin, alignment, fraction: None, slot: None, .. } = node.object.kind()
+            && let Some(element) = self.element_for_render(id)
+            && let Some(entry) = self.elements.get(element.0)
+            && let WidgetKind::Transform { source_matrix: Some(matrix), .. } = entry.widget.kind()
+        {
+            let pivot = alignment
+                .map(|align| origin.unwrap_or(Offset::ZERO) + align.along_size(node.size))
+                .or(*origin)
+                .unwrap_or(Offset::new(node.size.width * 0.5, node.size.height * 0.5));
+            let (x, y) = (f64::from(pivot.x), f64::from(pivot.y));
+            return Matrix4::translation(x, y, 0.)
+                .multiply(**matrix)
+                .multiply(Matrix4::translation(-x, -y, 0.));
+        }
+        Matrix4::from_affine(self.child_content_transform(id))
+    }
+
     /// Appends the painted placement of a direct render child to a matrix
     /// (Flutter `RenderObject.applyPaintTransform`). The ordinary retained
-    /// scene projects onto XY, so its affine edge leaves the Z axis intact.
-    /// When a FittedBox suppresses an empty child, the entire matrix is
+    /// scene projects onto XY, but the query preserves a source Matrix4's
+    /// depth. When a FittedBox suppresses an empty child, the entire matrix is
     /// zeroed, including its Z and homogeneous coordinates.
     ///
     /// Returns false and leaves the matrix unchanged if the render IDs
@@ -1452,13 +1472,10 @@ impl WidgetTree {
         {
             *matrix = incular_core::Matrix4::ZERO;
         } else {
-            let [a, b, c, d, x, y] = self
-                .child_content_transform(parent)
-                .then(CoreTransform::translation(child_node.offset))
-                .coefficients();
-            *matrix = matrix.multiply(incular_core::Matrix4::from_columns([
-                a, b, 0., 0., c, d, 0., 0., 0., 0., 1., 0., x, y, 0., 1.,
-            ]));
+            let placement = incular_core::Matrix4::from_affine(
+                CoreTransform::translation(child_node.offset),
+            );
+            *matrix = matrix.multiply(self.child_content_paint_matrix(parent).multiply(placement));
         }
         true
     }

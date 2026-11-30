@@ -714,6 +714,7 @@ impl FlowSlot {
     fn wrap(&self, child: Widget) -> Widget {
         Widget::from_kind(WidgetKind::Transform {
             transform: CoreTransform::IDENTITY,
+            source_matrix: None,
             origin: Some(Offset::ZERO),
             alignment: None,
             fraction: None,

@@ -1621,6 +1621,7 @@ impl PartialEq for WidgetKind {
             (
                 Self::Transform {
                     transform: a,
+                    source_matrix: source_a,
                     origin: b,
                     alignment: aa,
                     fraction: c,
@@ -1631,6 +1632,7 @@ impl PartialEq for WidgetKind {
                 },
                 Self::Transform {
                     transform: f,
+                    source_matrix: source_b,
                     origin: g,
                     alignment: af,
                     fraction: h,
@@ -1639,7 +1641,7 @@ impl PartialEq for WidgetKind {
                     filter_quality: r,
                     child: j,
                 },
-            ) => a == f && b == g && aa == af && c == h && d == i && k == l && q == r && e == j,
+            ) => a == f && source_a == source_b && b == g && aa == af && c == h && d == i && k == l && q == r && e == j,
             (
                 Self::CustomLayout {
                     delegate: a,

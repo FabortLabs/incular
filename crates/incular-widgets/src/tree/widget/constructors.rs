@@ -162,6 +162,18 @@ impl Widget {
         &mut self.node_mut().kind
     }
 
+    pub(crate) fn with_transform_source_matrix(
+        mut self,
+        matrix: Option<Rc<incular_core::Matrix4>>,
+    ) -> Self {
+        if matrix.is_some()
+            && let WidgetKind::Transform { source_matrix, .. } = self.kind_mut()
+        {
+            *source_matrix = matrix;
+        }
+        self
+    }
+
     /// Sets Flutter's `filterQuality` on a transform, scale or rotation
     /// descriptor; other descriptors are returned unchanged.
     #[must_use]
@@ -1844,6 +1856,7 @@ impl Widget {
             key: None,
             kind: WidgetKind::Transform {
                 transform,
+                source_matrix: None,
                 origin: None,
                 alignment: None,
                 fraction: None,
@@ -1863,6 +1876,7 @@ impl Widget {
             key: None,
             kind: WidgetKind::Transform {
                 transform,
+                source_matrix: None,
                 origin: Some(Offset::finite_or_zero(origin)),
                 alignment: None,
                 fraction: None,
@@ -1887,6 +1901,7 @@ impl Widget {
             key: None,
             kind: WidgetKind::Transform {
                 transform: CoreTransform::IDENTITY,
+                source_matrix: None,
                 origin: None,
                 alignment: None,
                 fraction: Some(fraction),

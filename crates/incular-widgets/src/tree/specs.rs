@@ -1215,6 +1215,7 @@ pub(crate) enum WidgetKind {
     },
     Transform {
         transform: CoreTransform,
+        source_matrix: Option<Rc<incular_core::Matrix4>>,
         origin: Option<Offset>,
         alignment: Option<Alignment>,
         /// Fractional child-size translation resolved at use time against
