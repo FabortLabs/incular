@@ -71,6 +71,18 @@ impl RenderSliver for MeasuredRender {
         self.inner.revision()
     }
 
+    fn tick(&mut self, now: incular_core::time::Instant) -> bool {
+        self.inner.tick(now)
+    }
+
+    fn is_animating(&self) -> bool {
+        self.inner.is_animating()
+    }
+
+    fn set_reduced_motion(&mut self, reduced: bool) {
+        self.inner.set_reduced_motion(reduced);
+    }
+
     fn scroll_layout_dependency(&self) -> incular_widgets::internal::SliverScrollDependency {
         self.inner.scroll_layout_dependency()
     }
@@ -1207,5 +1219,127 @@ fn grouped_pin_geometry_remains_finite_at_a_fractional_scroll_boundary() {
         assert!(frame.geometry.layout_extent >= 0.);
         assert!(frame.geometry.layout_extent <= frame.geometry.paint_extent);
         assert!(frame.geometry.paint_extent <= frame.constraints.remaining_paint_extent + 0.000_01);
+    }
+}
+
+#[test]
+fn a_non_floating_grouped_header_stays_offscreen_when_scrolling_back_partway() {
+    use incular_widgets::{SizedBox, SliverPersistentHeader};
+    let ink = Color::rgba(30, 70, 125, 255);
+    let scroll = ScrollController::new();
+    let (header, trace) = measure(SliverPersistentHeader::with_delegate(
+        30.,
+        60.,
+        move |_, _| Widget::box_(Size::new(300., 60.), ink),
+    ));
+    let (group, group_trace) = measure(SliverMainAxisGroup::new([
+        header,
+        Box::new(SliverToBoxAdapter::new(SizedBox::new().height(600.))),
+    ]));
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        CustomScrollView::new([
+            group,
+            Box::new(SliverToBoxAdapter::new(SizedBox::new().height(2400.))),
+        ])
+        .controller(scroll.clone())
+        .into(),
+    )
+    .unwrap();
+    let now = incular_core::time::Instant::now();
+    let size = Size::new(300., 600.);
+    let _ = advance_frame(&mut tree, size, now, 0);
+    assert_eq!(group_trace.get().unwrap().geometry.scroll_extent, 660.);
+    assert!(scroll.jump_to(660.));
+    let _ = advance_frame(&mut tree, size, now, 16);
+    assert!(scroll.jump_to(630.));
+    let display = advance_frame(&mut tree, size, now, 32);
+    let header = trace.get().unwrap();
+    assert_eq!(header.constraints.scroll_offset, 630.);
+    assert_eq!(header.geometry.layout_extent, 0.);
+    assert_eq!(painted_bounds(&display, ink), None);
+}
+
+#[test]
+fn grouped_snap_paints_only_the_remaining_group_after_touch_release() {
+    use incular_core::{PointerDeviceKind, PointerPhase};
+    use incular_gestures::PointerEvent;
+    use incular_widgets::{
+        SizedBox, SliverHeaderScrollBehavior as Behavior, SliverPersistentHeader,
+    };
+    let size = Size::new(300., 600.);
+    let viewport = Rect::from_origin_size(Offset::ZERO, size);
+    let ink = Color::rgba(30, 70, 125, 255);
+
+    for (behavior, extent_before) in [(Behavior::Floating, 10.), (Behavior::FloatingPinned, 30.)] {
+        let scroll = ScrollController::new();
+        let (header, trace) = measure(
+            SliverPersistentHeader::with_delegate(30., 60., move |_, _| {
+                Widget::box_(Size::new(300., 60.), ink).with_key(95_u64)
+            })
+            .scroll_behavior(behavior)
+            .snap(true),
+        );
+        let (group, group_trace) = measure(SliverMainAxisGroup::new([
+            header,
+            Box::new(SliverToBoxAdapter::new(SizedBox::new().height(600.))),
+        ]));
+        let mut tree = WidgetTree::new();
+        tree.mount(
+            CustomScrollView::new([
+                group,
+                Box::new(SliverToBoxAdapter::new(SizedBox::new().height(2400.))),
+            ])
+            .controller(scroll.clone())
+            .into(),
+        )
+        .unwrap();
+        let now = incular_core::time::Instant::now();
+        let _ = advance_frame(&mut tree, size, now, 0);
+        assert_eq!(group_trace.get().unwrap().geometry.scroll_extent, 660.);
+        assert!(scroll.jump_to(660.));
+        let _ = advance_frame(&mut tree, size, now, 16);
+        let send = |tree: &mut WidgetTree, phase, y, ms| {
+            tree.dispatch_pointer_gesture_in_window(
+                0,
+                1,
+                PointerDeviceKind::Touch,
+                PointerEvent {
+                    pointer: 1,
+                    position: Offset::new(150., y),
+                    phase,
+                    time: now + std::time::Duration::from_millis(ms),
+                },
+            );
+        };
+        send(&mut tree, PointerPhase::Down, 300., 20);
+        send(&mut tree, PointerPhase::Move, 310., 32);
+        let dragging = advance_frame(&mut tree, size, now, 32);
+        assert_eq!(scroll.offset(), 650.);
+        assert_eq!(
+            trace.get().unwrap().geometry.paint_extent,
+            extent_before,
+            "{behavior:?}"
+        );
+        let before = Rect::from_origin_size(Offset::new(0., -20.), Size::new(300., 30.));
+        assert_eq!(painted_bounds(&dragging, ink), Some(before), "{behavior:?}");
+        let held = advance_frame(&mut tree, size, now, 100);
+        assert_eq!(painted_bounds(&held, ink), Some(before), "{behavior:?}");
+
+        send(&mut tree, PointerPhase::Up, 310., 200);
+        let _ = advance_frame(&mut tree, size, now, 200);
+        for ms in [216, 248, 320, 400] {
+            let _ = advance_frame(&mut tree, size, now, ms);
+        }
+        let settled = advance_frame(&mut tree, size, now, 533);
+        let after = Rect::from_origin_size(Offset::new(0., -50.), Size::new(300., 60.));
+        assert_eq!(scroll.offset(), 650., "{behavior:?}");
+        assert_eq!(
+            trace.get().unwrap().geometry.paint_extent,
+            60.,
+            "{behavior:?}"
+        );
+        assert_eq!(painted_bounds(&settled, ink), Some(after), "{behavior:?}");
+        assert_eq!(after.intersection(viewport).unwrap().size.height, 10.);
     }
 }

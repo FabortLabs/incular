@@ -161,3 +161,24 @@ and each finite paint extent fits the remaining space.
 Four original Flutter registrations and all 25 native group tests
 passed. The variable-height list rebuild registration also passed
 on Flutter; it is not credited here without a native counterpart.
+
+## Snapping after touch release
+
+A non-floating header remains unpainted at offset 630 in the
+660px group and correctly reports zero layout extent.
+
+A 10px reverse touch drag produces 10px paint extent for a
+floating header and 30px for a floating-pinned header without
+starting the animation while held. On release, both animate to
+a 60px extent at y=-50, leaving only the last 10px of their
+group painted without changing the 650px scroll offset. Before
+the fix the floating delegate animated to zero rather than 60px.
+
+The persistent delegate now observes the last real user direction
+at the end of scrolling, as in Flutter's
+`RenderSliverFloatingPersistentHeader.maybeStartSnapAnimation`.
+The existing midpoint policy remains for the non-delegate
+headers outside the nested-scroll path.
+
+The three original Flutter registrations and all 61 focused native
+tests passed, including the snap, cross-axis, and sliver-fix controls.

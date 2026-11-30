@@ -3390,6 +3390,7 @@ impl Sliver for SliverResizingHeader {
         let (snap_activity, snap_subscription) = snap_activity_subscription(
             controller,
             floating && (self.snap || reveal_configuration.is_some()),
+            self.delegate.is_some(),
         );
         Box::new(ResizingHeaderRenderSliver {
             child: self.child.clone(),
@@ -3526,7 +3527,7 @@ impl Sliver for SliverNaturalHeader {
             SliverHeaderScrollBehavior::Floating | SliverHeaderScrollBehavior::FloatingPinned
         );
         let (snap_activity, snap_subscription) =
-            snap_activity_subscription(controller, self.snap && floating);
+            snap_activity_subscription(controller, self.snap && floating, false);
         Box::new(NaturalHeaderRenderSliver {
             child: self.child.clone(),
             scroll_behavior: self.scroll_behavior,

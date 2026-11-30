@@ -1710,7 +1710,7 @@ pub(super) enum HeaderSnapActivity {
     Started,
     /// A scroll activity ended: a partially revealed header may snap.
     Ended,
-    /// Nested persistent headers choose the last user direction, not the
+    /// Persistent headers choose the last user direction, not the
     /// midpoint of the visible range. Negative is toward the leading edge.
     EndedDirected(i8),
 }
@@ -1790,6 +1790,7 @@ pub(super) struct HeaderSnapFrame {
 pub(super) fn snap_activity_subscription(
     controller: &ScrollController,
     enabled: bool,
+    use_user_direction: bool,
 ) -> (
     Rc<Cell<HeaderSnapActivity>>,
     Option<ScrollNotificationSubscription>,
@@ -1797,7 +1798,7 @@ pub(super) fn snap_activity_subscription(
     let activity = Rc::new(Cell::new(HeaderSnapActivity::None));
     let subscription = enabled.then(|| {
         let activity = activity.clone();
-        let directed = controller.nested_outer_coordinator().is_some();
+        let directed = use_user_direction || controller.nested_outer_coordinator().is_some();
         let direction = Cell::new(0);
         controller.add_notification_listener(move |notification| {
             match notification.kind {
