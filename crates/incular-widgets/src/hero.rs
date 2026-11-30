@@ -476,6 +476,8 @@ struct RouteHeroesInner {
     heroes: RefCell<Vec<Weak<HeroEntry>>>,
     content: HeroBoxProbe,
     active: Cell<bool>,
+    preparation: Cell<Option<u64>>,
+    preparation_id: Cell<u64>,
 }
 
 impl RouteHeroesInner {
@@ -578,6 +580,8 @@ impl RouteHeroes {
             heroes: RefCell::new(Vec::new()),
             content: HeroBoxProbe::new(),
             active: Cell::new(false),
+            preparation: Cell::new(None),
+            preparation_id: Cell::new(0),
         }))
     }
 
@@ -598,6 +602,27 @@ impl RouteHeroes {
             Rc::new(RouteHeroesScope(self.0.clone())),
             self.0.content.wrap(child),
         )
+    }
+
+    /// The first entrance layout measures the destination offstage.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn preparing_flight(&self) -> bool {
+        self.0.preparation.get().is_some()
+    }
+
+    fn prepare_flight(&self) -> u64 {
+        let id = self.0.preparation_id.get().wrapping_add(1);
+        self.0.preparation_id.set(id);
+        self.0.preparation.set(Some(id));
+        id
+    }
+
+    fn finish_preparing(&self, id: u64) {
+        if self.0.preparation.get() == Some(id) {
+            self.0.preparation.set(None);
+            schedule_frame();
+        }
     }
 
     /// The tags of the route's enabled heroes.
@@ -892,13 +917,18 @@ impl HeroFlights {
             self.start(&pending);
             self.invalidate_overlay();
         } else {
-            self.set_driver(animation);
+            self.set_driver(animation.clone());
             self.invalidate_overlay();
+            let preparation = (direction == Some(HeroFlightDirection::Push) && animation.value() == 0.)
+                .then(|| pending.to.prepare_flight());
             let flights = Rc::downgrade(&self.0);
             // A controller may call its listeners several times in a
             // frame, before either route's new geometry is available.
             // Flutter measures the two heroes after that frame's paint.
             add_post_frame_callback(move |_| {
+                if let Some(id) = preparation {
+                    pending.to.finish_preparing(id);
+                }
                 if let Some(inner) = flights.upgrade()
                     && pending.animation.is_animating()
                 {

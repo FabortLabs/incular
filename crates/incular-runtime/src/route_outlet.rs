@@ -1314,12 +1314,20 @@ impl RouteOutlet {
         // of its animation. Toggle policies on the persistent wrappers
         // rather than replacing the route's scope and rebuilding its body.
         let content = IgnorePointer::new(content).ignoring(exiting);
-        let mut wrapped: Widget = Visibility::new(content)
+        let preparing = route.heroes().preparing_flight();
+        let visible = visible && !preparing;
+        let visibility = Visibility::new(content)
             .visible(visible)
             .maintain_state(true)
-            .defer_layout_while_hidden()
-            .maintain_focusability(retained_focus)
-            .into();
+            .maintain_focusability(retained_focus);
+        // An incoming Hero route needs one complete layout without any
+        // paint, input or semantics. A normally occluded route can instead
+        // skip layout and keep its last geometry.
+        let mut wrapped = if preparing {
+            Widget::from(visibility)
+        } else {
+            Widget::from(visibility.defer_layout_while_hidden())
+        };
         if exiting {
             wrapped = ExcludeFocus::new(ExcludeFocusTraversal::new(wrapped)).into();
         } else if !visible {

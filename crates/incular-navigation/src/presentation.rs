@@ -12,7 +12,7 @@ use incular_widgets::internal::{OpacityController, RouteHeroes, TranslationContr
 use incular_widgets::{
     AnimationController, BuildContext, Builder, Curve, CurvedAnimation, Curves, DoubleAnimation,
     FadeTransition, GlobalKey, ProxyAnimation, Simulation, SlideTransition, TraversalEdgeBehavior,
-    Widget, always_dismissed,
+    Widget, always_complete, always_dismissed,
 };
 use typed_builder::TypedBuilder;
 
@@ -473,7 +473,7 @@ impl Route {
             // route's retained subtree or overriding a caller's child key.
             let stable = Widget::from(Builder::new(move |_| content.clone()))
                 .with_key(key);
-            animation.apply(stable)
+            animation.apply(stable, self.heroes.preparing_flight())
         } else {
             self.transition.apply(content)
         }
@@ -906,7 +906,10 @@ impl RouteAnimation {
         drop(retired);
     }
 
-    fn apply(&self, child: Widget) -> Widget {
+    fn apply(&self, child: Widget, prepare_hero: bool) -> Widget {
+        if prepare_hero {
+            return (self.builder)(&always_complete(), &always_dismissed(), child);
+        }
         let secondary = DoubleAnimation::from(self.secondary.proxy());
         let Some(delegate) = self.received_transition().filter(|_| !secondary.is_dismissed()) else {
             return (self.builder)(&self.primary, &secondary, child);
@@ -989,7 +992,7 @@ impl RouteTransition {
                 SlideTransition::new(translation.clone(), child),
             )
             .into(),
-            Self::Animated(route) => route.apply(child),
+            Self::Animated(route) => route.apply(child, false),
         }
     }
 
