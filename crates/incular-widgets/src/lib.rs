@@ -293,6 +293,7 @@ pub use forms::{
     FilteringTextInputFormatter, Form, FormController, FormField, FormFieldState, FormState,
     GenericFormField, LengthLimitingTextInputFormatter, MaxLengthEnforcement, OptionsViewOpenDirection,
     AutocompleteSubmitController, RawAutocomplete, TextInputFormatter,
+    RegisteredFormField,
 };
 pub use gestures::{
     AbsorbPointer, DragDownDetails, DragEndDetails, DragStartDetails, DragUpdateDetails,

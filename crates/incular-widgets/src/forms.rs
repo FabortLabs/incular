@@ -6,6 +6,7 @@
 //! state independent of a particular retained render node.
 
 use std::{
+    any::Any,
     cell::{Cell, OnceCell, RefCell},
     collections::{BTreeMap, BTreeSet, HashMap},
     rc::{Rc, Weak},
@@ -60,6 +61,9 @@ type SubmitCallback = Rc<dyn Fn(String)>;
 trait FormEntry {
     /// Runs the field's validator and records the resulting error.
     fn validate_entry(&self) -> bool;
+    fn is_valid_entry(&self) -> bool;
+    fn value_entry(&self) -> Option<Box<dyn Any>>;
+    fn change_entry(&self, value: Box<dyn Any>, form: Rc<RefCell<FormRegistry>>) -> bool;
     /// Invokes the field's save callback with its current value. Never
     /// validates and never checks the recorded error.
     fn save_entry(&self);
@@ -88,6 +92,23 @@ impl FormEntry for FieldState {
         validate_field(self)
     }
 
+    fn is_valid_entry(&self) -> bool {
+        query_field(self, false)
+    }
+
+    fn value_entry(&self) -> Option<Box<dyn Any>> {
+        Some(Box::new(self.controller.text()))
+    }
+
+    fn change_entry(&self, value: Box<dyn Any>, form: Rc<RefCell<FormRegistry>>) -> bool {
+        let Ok(value) = value.downcast::<String>() else {
+            return false;
+        };
+        self.controller.set_text(*value);
+        self.record_user_interaction(Some(form));
+        true
+    }
+
     fn save_entry(&self) {
         let callback = self.on_submit.borrow().clone();
         if let Some(callback) = callback {
@@ -111,6 +132,76 @@ impl FormEntry for FieldState {
 
     fn has_error_entry(&self) -> bool {
         self.error.borrow().is_some()
+    }
+}
+
+impl FieldState {
+    fn record_user_interaction(&self, form: Option<Rc<RefCell<FormRegistry>>>) {
+        let first = !self.interacted.replace(true);
+        let form_validated = form.as_ref().is_some_and(|form| auto_validate_form_after_edit(form));
+        let local_validation = !form_validated
+            && self.autovalidate.get().validates_on_edit(self.has_error_entry());
+        if local_validation {
+            let _ = validate_field(self);
+        }
+        if let Some(form) = form
+            && (local_validation || first || form_validated)
+        {
+            notify_form_listeners(&form);
+        }
+    }
+}
+
+/// A live, type-erased view of a field in a form's registry. It does not hold
+/// the field mounted. Read or update its value using the field's Rust type.
+#[derive(Clone)]
+pub struct RegisteredFormField {
+    id: FormFieldId,
+    form: Weak<RefCell<FormRegistry>>,
+}
+
+impl RegisteredFormField {
+    #[must_use]
+    pub const fn id(&self) -> FormFieldId {
+        self.id
+    }
+
+    fn live_entry(&self) -> Option<(Rc<RefCell<FormRegistry>>, Rc<dyn FormEntry>)> {
+        let form = self.form.upgrade()?;
+        let field = {
+            let registry = form.borrow();
+            registry.changes.track();
+            registry.fields.get(&self.id)?.upgrade()?
+        };
+        Some((form, field))
+    }
+
+    /// Returns the current value when it is present and of type `T`.
+    #[must_use]
+    pub fn value<T: 'static>(&self) -> Option<T> {
+        let (_, field) = self.live_entry()?;
+        field.value_entry()?.downcast::<T>().ok().map(|value| *value)
+    }
+
+    /// Updates a matching field as an edit, applying its validation policy.
+    /// Returns false if its value has a different type or it is detached.
+    pub fn did_change<T: 'static>(&self, value: T) -> bool {
+        let Some((form, field)) = self.live_entry() else {
+            return false;
+        };
+        field.change_entry(Box::new(value), form)
+    }
+
+    /// Runs the validator without updating error presentation, or returns
+    /// `None` when the field is no longer registered.
+    #[must_use]
+    pub fn is_valid(&self) -> Option<bool> {
+        self.live_entry().map(|(_, field)| field.is_valid_entry())
+    }
+
+    #[must_use]
+    pub fn error_text(&self) -> Option<String> {
+        self.live_entry()?.1.error_entry()
     }
 }
 
@@ -245,16 +336,8 @@ impl Form {
     /// is dropped the form prunes the field on its next pass.
     #[must_use]
     pub fn register_value<T: Clone + 'static>(&self, initial: Option<T>) -> FormFieldState<T> {
-        let id = next_field_id(&self.state);
         let state = FormFieldState::new(initial);
-        state.inner.registration.set(Some(id));
-        state.inner.form.replace(Some(Rc::downgrade(&self.state)));
-        let entry: Rc<dyn FormEntry> = state.inner.clone();
-        self.state
-            .borrow_mut()
-            .fields
-            .insert(id, Rc::downgrade(&entry));
-        notify_form_listeners(&self.state);
+        state.attach(Some(self));
         state
     }
 
@@ -364,6 +447,17 @@ impl Form {
         self.live_fields()
             .into_iter()
             .filter_map(|(id, field)| field.error_entry().map(|error| (id, error)))
+            .collect()
+    }
+
+    /// Returns handles to the currently registered fields in registration
+    /// order. A handle stops resolving as soon as its field detaches.
+    #[must_use]
+    pub fn fields(&self) -> Vec<RegisteredFormField> {
+        self.state.borrow().changes.track();
+        self.live_fields()
+            .into_iter()
+            .map(|(id, _)| RegisteredFormField { id, form: Rc::downgrade(&self.state) })
             .collect()
     }
 
@@ -518,23 +612,7 @@ impl FormField {
 
     /// Records an edit made through an externally-owned editor.
     pub fn notify_user_interaction(&self) {
-        let first = !self.field.interacted.replace(true);
-        let form = self.form.upgrade();
-        let form_validated = form.as_ref().is_some_and(|form| auto_validate_form_after_edit(form));
-        let local_validation = !form_validated
-            && self
-                .field
-                .autovalidate
-                .get()
-                .validates_on_edit(self.field.has_error_entry());
-        if local_validation {
-            let _ = validate_field(&self.field);
-        }
-        if let Some(form) = form
-            && (local_validation || first || form_validated)
-        {
-            notify_form_listeners(&form);
-        }
+        self.field.record_user_interaction(self.form.upgrade());
     }
 
     #[must_use]
@@ -724,8 +802,8 @@ fn wrap_form_field_semantics(
 /// [`Form::register_value`] through [`Self::state`]. When a state is attached,
 /// `initial_value` is ignored (the state owns its initial value) and the
 /// configured validator, save callback and autovalidate mode are installed on
-/// it. Without a state the field is value-only: those settings have no
-/// retained identity to run from.
+/// it. Without an explicit state, each mounted field retains its own
+/// state and registers with its nearest form.
 #[derive(Clone)]
 #[allow(clippy::type_complexity)]
 pub struct GenericFormField<T: Clone + 'static> {
@@ -858,14 +936,29 @@ impl<T: Clone + 'static> GenericFormField<T> {
     }
 }
 
+struct MountedFormField<T: Clone + 'static>(FormFieldState<T>);
+
+impl<T: Clone + 'static> crate::tree::RetainedState for MountedFormField<T> {
+    const DISPOSE_ON_UNMOUNT: bool = true;
+
+    fn dispose(&self) {
+        self.0.attach(None);
+    }
+
+    fn rebind_revision(&self, _revision: Rc<Cell<u64>>) {}
+}
+
 impl<T: Clone + 'static> From<GenericFormField<T>> for Widget {
     fn from(value: GenericFormField<T>) -> Self {
-        let Some(state) = value.state else {
-            let child = (value.builder)(value.initial_value.as_ref());
-            return wrap_form_field_semantics(
-                value.semantics_wrapper.as_ref(),
-                child,
-                value.force_error_text.is_some(),
+        let Some(state) = value.state.clone() else {
+            let initial = value.initial_value.clone();
+            return Widget::mount_scoped_builder(
+                move |_| MountedFormField(FormFieldState::new(initial.clone())),
+                move |mounted, context| {
+                    let scope = context.depend_on::<FormValidationScope>();
+                    mounted.0.attach(scope.as_ref().map(|scope| &scope.0));
+                    value.clone().state(mounted.0.clone()).into()
+                },
             );
         };
         if let Some(validator) = value.validator {
@@ -1798,6 +1891,23 @@ impl<T: Clone + 'static> GenericFieldState<T> {
         }
     }
 
+    fn change_value(&self, value: T) {
+        self.value.replace(Some(value));
+        self.interacted.set(true);
+        let form = self.form.borrow().as_ref().and_then(Weak::upgrade);
+        let form_validated = form.as_ref().is_some_and(|form| auto_validate_form_after_edit(form));
+        if !form_validated {
+            if self.autovalidate_mode().validates_on_edit(self.has_error_entry()) {
+                let _ = self.validate_value();
+            } else {
+                self.invalidate_view();
+            }
+        }
+        if let Some(form) = form {
+            notify_form_listeners(&form);
+        }
+    }
+
     fn notify_form(&self) {
         let form = self.form.borrow().clone();
         if let Some(form) = form {
@@ -1809,6 +1919,22 @@ impl<T: Clone + 'static> GenericFieldState<T> {
 impl<T: Clone + 'static> FormEntry for GenericFieldState<T> {
     fn validate_entry(&self) -> bool {
         self.validate_value()
+    }
+
+    fn is_valid_entry(&self) -> bool {
+        self.query_validity(false)
+    }
+
+    fn value_entry(&self) -> Option<Box<dyn Any>> {
+        self.value.borrow().clone().map(|value| Box::new(value) as Box<dyn Any>)
+    }
+
+    fn change_entry(&self, value: Box<dyn Any>, _form: Rc<RefCell<FormRegistry>>) -> bool {
+        let Ok(value) = value.downcast::<T>() else {
+            return false;
+        };
+        self.change_value(*value);
+        true
     }
 
     fn save_entry(&self) {
@@ -1857,6 +1983,29 @@ impl<T: Clone + 'static> FormFieldState<T> {
                 view_revision: Rc::new(Cell::new(0)),
                 form: RefCell::new(None),
             }),
+        }
+    }
+
+    fn attach(&self, form: Option<&Form>) {
+        let prior = self.inner.form.borrow().as_ref().and_then(Weak::upgrade);
+        if prior.as_ref().zip(form).is_some_and(|(prior, form)| Rc::ptr_eq(prior, &form.state)) {
+            return;
+        }
+        let prior_id = self.inner.registration.take();
+        self.inner.form.replace(None);
+        if let Some(prior) = prior
+            && let Some(id) = prior_id
+        {
+            prior.borrow_mut().fields.remove(&id);
+            notify_form_listeners(&prior);
+        }
+        if let Some(form) = form {
+            let id = next_field_id(&form.state);
+            self.inner.registration.set(Some(id));
+            self.inner.form.replace(Some(Rc::downgrade(&form.state)));
+            let entry: Rc<dyn FormEntry> = self.inner.clone();
+            form.state.borrow_mut().fields.insert(id, Rc::downgrade(&entry));
+            notify_form_listeners(&form.state);
         }
     }
 
@@ -1923,20 +2072,7 @@ impl<T: Clone + 'static> FormFieldState<T> {
     /// Records a new value (Flutter `FormFieldState.didChange`) and revalidates
     /// when autovalidation is enabled.
     pub fn did_change(&self, value: T) {
-        self.inner.value.replace(Some(value));
-        self.inner.interacted.set(true);
-        let form = self.inner.form.borrow().as_ref().and_then(Weak::upgrade);
-        let form_validated = form.as_ref().is_some_and(|form| auto_validate_form_after_edit(form));
-        if !form_validated {
-            if self.inner.autovalidate_mode().validates_on_edit(self.has_error()) {
-                let _ = self.inner.validate_value();
-            } else {
-                self.inner.invalidate_view();
-            }
-        }
-        if let Some(form) = form {
-            notify_form_listeners(&form);
-        }
+        self.inner.change_value(value);
     }
 
     /// Validates the current value, records any error and returns validity.

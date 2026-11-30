@@ -7078,3 +7078,6 @@ packages/flutter/test/widgets/reorderable_list_test.dart	450	SliverReorderableLi
 packages/flutter/test/widgets/reorderable_list_test.dart	1915	Tests the correctness of the drop animation in various scenarios	paired-match	upstream-reorderable-boundary-and-constraints.md
 packages/flutter/test/widgets/reorderable_list_test.dart	2043	The item being dragged will not be affected by layout constraints.	paired-mismatch	upstream-reorderable-boundary-and-constraints.md
 packages/flutter/test/widgets/reorderable_list_test.dart	2082	DragBoundary defines the boundary for ReorderableList.	paired-match	upstream-reorderable-boundary-and-constraints.md
+packages/flutter/test/widgets/form_test.dart	2039	exposes all registered FormFieldStates with their values	paired-match	upstream-form-mounted-registry.md
+packages/flutter/test/widgets/form_test.dart	2066	reports all fields as invalid after validation errors	paired-match	upstream-form-mounted-registry.md
+packages/flutter/test/widgets/form_test.dart	2098	isValid evaluates validity without updating error UI	paired-match	upstream-form-mounted-registry.md
