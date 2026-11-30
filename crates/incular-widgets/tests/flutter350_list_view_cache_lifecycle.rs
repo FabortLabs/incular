@@ -514,3 +514,59 @@ fn explicitly_zero_list_padding_leaves_all_nearest_media_padding_visible() {
     let top = tree.element_with_key(&row_key(0)).unwrap();
     assert_eq!(tree.element_bounds(top).unwrap().origin.y, 0.);
 }
+
+#[test]
+fn custom_delegate_observes_only_the_final_inclusive_cache_range() {
+    use incular_widgets::{SliverChildDelegate, SliverChildListDelegate};
+
+    struct Observer {
+        children: SliverChildListDelegate,
+        layouts: Rc<RefCell<Vec<(usize, usize)>>>,
+    }
+
+    impl SliverChildDelegate for Observer {
+        fn build(&self, index: usize) -> Option<Widget> {
+            self.children.build(index)
+        }
+
+        fn estimated_child_count(&self) -> usize {
+            self.children.estimated_child_count()
+        }
+
+        fn did_finish_layout(&self, first: usize, last: usize) {
+            self.layouts.borrow_mut().push((first, last));
+        }
+    }
+
+    let controller = ScrollController::new();
+    let layouts = Rc::new(RefCell::new(Vec::new()));
+    let scene = |height, count| {
+        direction(
+            ListView::custom(Observer {
+                children: SliverChildListDelegate::new(rows(count)),
+                layouts: layouts.clone(),
+            })
+            .item_extent(height)
+            .controller(controller.clone()),
+        )
+    };
+
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(110., 20)).unwrap();
+    let at = Instant::now();
+    frame(&mut tree, at);
+    assert_eq!(std::mem::take(&mut *layouts.borrow_mut()), [(0, 7)]);
+    tree.update(root, scene(210., 20)).unwrap();
+    frame(&mut tree, at + Duration::from_millis(16));
+    assert_eq!(std::mem::take(&mut *layouts.borrow_mut()), [(0, 4)]);
+    drag(&mut tree, at + Duration::from_millis(20), -600.);
+    assert!(layouts.borrow().is_empty());
+    frame(&mut tree, at + Duration::from_millis(420));
+    assert_eq!(std::mem::take(&mut *layouts.borrow_mut()), [(1, 6)]);
+
+    tree.update(root, scene(210., 0)).unwrap();
+    frame(&mut tree, at + Duration::from_millis(436));
+    assert_eq!(std::mem::take(&mut *layouts.borrow_mut()), [(0, 0)]);
+    frame(&mut tree, at + Duration::from_millis(452));
+    assert!(layouts.borrow().is_empty());
+}

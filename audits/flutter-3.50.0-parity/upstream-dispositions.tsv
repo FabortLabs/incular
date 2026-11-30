@@ -7404,3 +7404,4 @@ packages/flutter/test/widgets/list_view_test.dart	640	ListView absorbs touch to 
 packages/flutter/test/widgets/list_view_test.dart	706	Horizontal ListView, when over-scrolled at the end allows touches on children	paired-match	upstream-list-view-input-and-extents.md
 packages/flutter/test/widgets/list_view_test.dart	1000	itemExtentBuilder test	paired-match	upstream-list-view-input-and-extents.md
 packages/flutter/test/widgets/list_view_test.dart	1131	itemExtent, prototypeItem and itemExtentBuilder conflicts test	paired-match	upstream-list-view-input-and-extents.md
+packages/flutter/test/widgets/list_view_test.dart	455	didFinishLayout has correct indices	paired-match	upstream-list-view-cache-lifecycle.md#custom-delegate-layout-completion

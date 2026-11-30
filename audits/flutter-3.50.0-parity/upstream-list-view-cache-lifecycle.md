@@ -57,3 +57,12 @@ The five further pinned cases passed on Flutter.
   horizontal list even with no scroll extent. Flutter matches a
   nested three-node semantics shape. Incular presents the scroll
   pane directly at the root, so this is a paired topology mismatch.
+
+## Custom delegate layout completion
+
+The pinned :455 original passed. A custom ListView child delegate now
+receives the inclusive range once the viewport finishes layout.
+Changing the item extent from 110 to 210 and then dragging 600 px
+produces (0, 7), (0, 4), (1, 6), with no callback before the drag's
+layout. Native controls also check that an empty committed layout
+reports (0, 0) and an idle frame does not send a duplicate.

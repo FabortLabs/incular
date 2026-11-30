@@ -995,6 +995,10 @@ fn list_view_widget(value: ListView) -> Widget {
     let strategy = value
         .strategy
         .unwrap_or_else(|| ListViewStrategy::Children(value.children));
+    let layout_observer = match &strategy {
+        ListViewStrategy::Custom(delegate) => Some(delegate.clone()),
+        _ => None,
+    };
     let separated = matches!(&strategy, ListViewStrategy::Builder { separated: true, .. });
     let mut sliver: Box<dyn RenderSliver> = match strategy {
         ListViewStrategy::Children(children) => {
@@ -1152,6 +1156,7 @@ fn list_view_widget(value: ListView) -> Widget {
     )
     .with_sliver_keyboard_dismissal(value.keyboard_dismiss_behavior)
     .with_ambient_sliver_axis()
+    .with_sliver_child_layout_observer(layout_observer)
     .with_ambient_sliver_media_padding(implicit_media_padding)
     .with_sliver_semantic_child_count(semantic_child_count)
     .with_sliver_separated_semantics(separated)

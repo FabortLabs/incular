@@ -559,10 +559,9 @@ impl WidgetTree {
                 // and one positioning sweep. A fixed-size viewport can add
                 // bounded growing-cache sweeps above; its fallback also
                 // applies the final published child list without feedback.
-                let mut overflow = sliver_layout.geometry.has_visual_overflow;
-                if config.shrink_wrap
+                let final_layout = if config.shrink_wrap
                     && !converged
-                    && let Some(snapshot) = last_published
+                    && let Some(snapshot) = last_published.as_ref()
                 {
                     self.publish_scroll_extents(
                         viewport_element,
@@ -578,15 +577,19 @@ impl WidgetTree {
                     );
                     let _ = self.measure_sliver_children(id, config, &snapshot.layout, false)?;
                     size = snapshot.size;
-                    overflow = snapshot.layout.geometry.has_visual_overflow;
-                } else if !config.shrink_wrap && !converged {
-                    let _ = self.measure_sliver_children(id, config, &sliver_layout, false)?;
-                }
+                    &snapshot.layout
+                } else {
+                    if !config.shrink_wrap && !converged {
+                        let _ = self.measure_sliver_children(id, config, &sliver_layout, false)?;
+                    }
+                    &sliver_layout
+                };
                 self.render_live(id, "sliver viewport render must remain live")
                     .object
                     .layers
                     .set_layout_overflow(
-                        overflow || (config.shrink_wrap && config.controller.offset() < 0.),
+                        final_layout.geometry.has_visual_overflow
+                            || (config.shrink_wrap && config.controller.offset() < 0.),
                     );
                 if uses_page_geometry
                     && let Some(lease) = viewport_element
@@ -606,6 +609,18 @@ impl WidgetTree {
                     .and_then(|element| self.elements.get_mut(element.0)?.scrolling_state.as_mut())
                 {
                     state.sliver_layout_offset = Some(config.controller.offset());
+                }
+                if let Some(observer) = &config.child_layout_observer {
+                    let mut indices = final_layout.children.iter().filter_map(|child| {
+                        (child.placement != crate::scrolling::SliverChildPlacement::MeasureOnly)
+                            .then(|| child.id.item_index())
+                            .flatten()
+                    });
+                    let first = indices.next().unwrap_or_default();
+                    let (first, last) = indices.fold((first, first), |(first, last), index| {
+                        (first.min(index), last.max(index))
+                    });
+                    observer.did_finish_layout(first, last);
                 }
                 self.diagnostics.lazy_layouts += 1;
                 (size, ChildOffsets::default())

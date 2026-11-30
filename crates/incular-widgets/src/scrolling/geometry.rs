@@ -609,6 +609,7 @@ pub struct SliverViewportConfig {
     /// Flutter `Viewport.paintOrder`; [`SliverPaintOrder::FirstIsTop`] by default.
     pub(crate) paint_order: SliverPaintOrder,
     pub(crate) delegate: Rc<dyn SliverViewportDelegate>,
+    pub(crate) child_layout_observer: Option<Rc<dyn super::SliverChildDelegate>>,
     pub(crate) semantic_child_count: Option<usize>,
     /// Every other physical slot is a separator, not an indexed list item.
     pub(crate) semantic_indices_skip_separators: bool,
@@ -798,6 +799,11 @@ impl PartialEq for SliverViewportConfig {
             && self.default_always_scrollable == other.default_always_scrollable
             && self.keyboard_dismissal == other.keyboard_dismissal
             && self.behavior == other.behavior
+            && match (&self.child_layout_observer, &other.child_layout_observer) {
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
             && Rc::ptr_eq(&self.delegate, &other.delegate)
     }
 }
