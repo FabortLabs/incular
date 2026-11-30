@@ -69,3 +69,15 @@ covers the nearest MediaQuery reporting a screen exactly as high as
 the 300-pixel viewport, in which case no clipping is needed even when
 the host window is 600 pixels high. Without a MediaQuery, Incular
 retains its host-viewport fallback.
+
+### Fling veto
+
+Both exact upstream cases passed. The native boundary case (:603)
+vetoes one real drag overscroll notification at the trailing end and
+processes an outward ballistic request without starting a stretch.
+For :650 the native test first vetoes a leading pull, then flings
+50 pixels from mid-scroll with timestamped pointer samples. The
+gesture releases before reaching the trailing edge; only the
+ballistic frames reach that edge and deliver its accepted
+confirmation. The viewport's stretched geometry proves a veto is
+not carried into the next activity.

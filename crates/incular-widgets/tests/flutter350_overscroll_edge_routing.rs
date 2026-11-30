@@ -77,6 +77,12 @@ impl Scene {
         self.tree.layout(Constraints::tight(SIZE)).unwrap();
     }
 
+    fn pump_fling(&mut self, elapsed: u64) {
+        self.tree
+            .pump_scroll_flings(self.base + Duration::from_millis(self.now + elapsed), false);
+        self.pump(elapsed);
+    }
+
     fn slow_drag(&mut self, mut position: Offset, delta: Offset) {
         self.send(PointerPhase::Down, position);
         for _ in 0..10 {
@@ -805,4 +811,80 @@ fn stretch_clip_is_active_only_when_shorter_than_the_nearest_media_query() {
         scene.pump(1000);
         assert_eq!(first_clip(&scene.tree, root), Some(Clip::None));
     }
+}
+
+#[test]
+fn veto_at_a_boundary_prevents_any_asynchronous_stretch_from_the_fling() {
+    use std::cell::Cell;
+    let controller = ScrollController::new();
+    let calls = Rc::new(Cell::new(0));
+    let stretch =
+        StretchingOverscrollIndicator::new(AxisDirection::Down, scroll(controller.clone(), 750.));
+    let listen = NotificationListener::new(stretch).on::<OverscrollIndicatorNotification>({
+        let calls = calls.clone();
+        move |note| {
+            assert!(!note.leading);
+            calls.set(calls.get() + 1);
+            note.disallow_indicator();
+            false
+        }
+    });
+    let mut scene = Scene::new(habitat(listen, false));
+    assert!(controller.jump_to(150.));
+    scene.pump(0);
+    scene.move_once(Offset::new(400., 300.), Offset::new(0., -5000.));
+    controller.request_ballistic(5000., ScrollPhysics::CLAMPING);
+    scene.pump_fling(0);
+    scene.pump_fling(16);
+    assert!(!controller.has_pending_ballistic());
+    assert_eq!(calls.get(), 1);
+    let port = viewport(&scene.tree, scene.tree.root().unwrap()).unwrap();
+    assert_eq!(scene.tree.element_bounds(port).unwrap().size, SIZE);
+}
+
+#[test]
+fn vetoing_one_sequence_does_not_veto_a_later_ballistic_sequence() {
+    use std::cell::Cell;
+    let controller = ScrollController::new();
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let disallow = Rc::new(Cell::new(true));
+    let stretch =
+        StretchingOverscrollIndicator::new(AxisDirection::Down, scroll(controller.clone(), 750.));
+    let listen = NotificationListener::new(stretch).on::<OverscrollIndicatorNotification>({
+        let calls = calls.clone();
+        let disallow = disallow.clone();
+        move |note| {
+            calls.borrow_mut().push(note.leading);
+            if disallow.get() {
+                note.disallow_indicator();
+            }
+            false
+        }
+    });
+    let mut scene = Scene::new(habitat(listen, false));
+    scene.move_once(Offset::new(400., 300.), Offset::new(0., 200.));
+    let port = viewport(&scene.tree, scene.tree.root().unwrap()).unwrap();
+    assert_eq!(scene.tree.element_bounds(port).unwrap().size, SIZE);
+    assert_eq!(*calls.borrow(), [true]);
+    disallow.set(false);
+    assert!(controller.jump_to(75.));
+    scene.pump(0);
+    // Release a real 50 px fling before touching the lower edge. A
+    // delegate's request_ballistic deliberately pre-clamps its handoff
+    // simulation and is not the gesture path used by this reference.
+    scene.send(PointerPhase::Down, Offset::new(400., 300.));
+    for i in 1..=5 {
+        scene.now += 1;
+        scene.send(PointerPhase::Move, Offset::new(400., 300. - 10. * i as f32));
+    }
+    scene.now += 1;
+    scene.send(PointerPhase::Up, Offset::new(400., 250.));
+    assert!(controller.offset() < controller.max_offset());
+    assert_eq!(*calls.borrow(), [true]);
+    for _ in 0..3 {
+        scene.pump_fling(100);
+    }
+    assert_eq!(controller.offset(), controller.max_offset());
+    assert_eq!(*calls.borrow(), [true, false]);
+    assert!(scene.tree.element_bounds(port).unwrap().size.height > SIZE.height);
 }
