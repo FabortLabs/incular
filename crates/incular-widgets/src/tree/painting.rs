@@ -432,14 +432,19 @@ fn paragraph_pointer_annotation(
 pub(super) fn is_repaint_boundary(kind: &RenderKind) -> bool {
     matches!(
         kind,
-        RenderKind::RepaintBoundary | RenderKind::ConditionalRepaintBoundary { enabled: true }
+        RenderKind::RepaintBoundary
+            | RenderKind::ConditionalRepaintBoundary { enabled: true }
+            | RenderKind::TwoDimensionalScrollView { .. }
+            | RenderKind::TwoDimensionalViewport { .. }
     )
 }
 
 pub(super) fn repaint_boundary_layer(node: &RenderNode) -> Option<incular_rendering::LayerId> {
     let layers = &node.object.layers;
     match node.object.kind() {
-        RenderKind::RepaintBoundary => Some(layers.root),
+        RenderKind::RepaintBoundary
+        | RenderKind::TwoDimensionalScrollView { .. }
+        | RenderKind::TwoDimensionalViewport { .. } => Some(layers.root),
         RenderKind::ConditionalRepaintBoundary { enabled: true } => {
             layers.attachment.primary_layer()
         }

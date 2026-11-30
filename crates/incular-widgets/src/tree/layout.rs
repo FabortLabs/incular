@@ -1227,7 +1227,6 @@ impl WidgetTree {
                 )
             })
             .collect();
-        let active_count = desired.len();
         for vicinity in keep_alive {
             // Cached cells outside the materialized rectangle retain their
             // elements but don't participate in this layout or paint pass.
@@ -1238,7 +1237,7 @@ impl WidgetTree {
                 desired.push((AdvancedChildKey::TwoDimensional(vicinity), child.clone()));
             }
         }
-        self.reconcile_advanced_children_with_parked(element_id, desired, Some(active_count))?;
+        self.reconcile_advanced_children_with_parked(element_id, desired, Some(&layout.children))?;
         self.two_dimensional_state_live_mut(id).layout = Some(layout);
         Ok(())
     }
@@ -2485,6 +2484,17 @@ impl WidgetTree {
                 size,
                 config.clip_behavior(),
                 overflow,
+            );
+        }
+        if let RenderKind::TwoDimensionalScrollView { config } | RenderKind::TwoDimensionalViewport { config } =
+            kind.as_ref()
+            && let Some(node) = self.renders.get(id.0)
+        {
+            let overflow = node.two_dimensional_state().and_then(|state| state.layout.as_ref())
+                .is_some_and(|layout| layout.has_visual_overflow && !layout.children.is_empty());
+            node.object.layers.set_layout_overflow(overflow);
+            node.object.layers.apply_overflow_clip_with_coverage(
+                &mut self.compositor, size, config.clip_behavior(), overflow,
             );
         }
         // EditableText includes Flutter's SizeChangedLayoutNotifier around

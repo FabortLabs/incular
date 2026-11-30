@@ -92,7 +92,8 @@ fn main_axis_changes_the_live_child_order_in_partial_and_complete_grids() {
                     Offset::new(200.0 * cell.x_index as f32, 200.0 * cell.y_index as f32)
                 );
                 assert_eq!(actual.size, Size::new(200.0, 200.0));
-                assert!(tree.render_compositing_layer(child).is_some());
+                let visible = actual.origin.x < size.width && actual.origin.y < size.height;
+                assert_eq!(tree.render_compositing_layer(child).is_some(), visible);
             }
             if rows == shown_rows && cols == shown_cols {
                 let painted: Vec<_> = display

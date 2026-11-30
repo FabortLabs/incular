@@ -2188,7 +2188,7 @@ impl WidgetTree {
         &mut self,
         element_id: ElementId,
         desired: Vec<(AdvancedChildKey, Widget)>,
-        active_count: Option<usize>,
+        active_grid: Option<&[crate::advanced_scrolling::two_dimensional::TwoDimensionalChildLayout<Widget>]>,
     ) -> Result<(), TreeError> {
         let old_keys = {
             let element =
@@ -2204,14 +2204,16 @@ impl WidgetTree {
                 GeneratedChildIdentity::Advanced(format!("{key:?}"))
             })?;
 
-        if let Some(active_count) = active_count {
+        if let Some(active_grid) = active_grid {
             let render = self.element_live(element_id, "2D viewport cell owner").render;
             for (index, &child) in reconciled.children.iter().enumerate() {
                 let child_render = self.element_live(child, "mounted 2D cell").render;
                 let node = self.render_live_mut(child_render, "mounted 2D cell render");
-                let parked = index >= active_count;
-                if node.parked != parked {
+                let parked = index >= active_grid.len();
+                let cache_only = active_grid.get(index).is_some_and(|geometry| !geometry.visible);
+                if node.parked != parked || node.sliver_cache_only != cache_only {
                     node.parked = parked;
+                    node.sliver_cache_only = cache_only;
                     self.input.hover_hit_revision = self.input.hover_hit_revision.wrapping_add(1);
                     self.mark_render_semantics(child_render, SemanticsDirty::Subtree);
                 }

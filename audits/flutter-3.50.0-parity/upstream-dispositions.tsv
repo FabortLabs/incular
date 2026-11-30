@@ -6896,3 +6896,4 @@ packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2860	correctly 
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2912	state is preserved after reordering	paired-match	upstream-two-dimensional-keyed-cells.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1827	sets up parent data	paired-match	upstream-two-dimensional-parent-geometry.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2226	getChildFor	paired-match	upstream-two-dimensional-parent-geometry.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1708	getters	partial-match	upstream-two-dimensional-paint-clip.md

@@ -57,6 +57,8 @@ fn widget_clips(widget: &WidgetKind) -> bool {
         | WidgetKind::IndexedStack { clip_behavior, .. }
         | WidgetKind::Scroll { clip_behavior, .. } => *clip_behavior != Clip::None,
         WidgetKind::SliverViewport { config } => config.clip_behavior != Clip::None,
+        WidgetKind::TwoDimensionalScrollView { config } | WidgetKind::TwoDimensionalViewport { config } =>
+            config.clip_behavior() != Clip::None,
         WidgetKind::ListWheelScrollView { config } | WidgetKind::ListWheelViewport { config } =>
             config.clip_behavior() != Clip::None,
         WidgetKind::CustomLayout { delegate, .. } => delegate
@@ -110,6 +112,7 @@ impl LayerSpec {
                 }
             }
             WidgetKind::ListWheelScrollView { .. } | WidgetKind::ListWheelViewport { .. }
+            | WidgetKind::TwoDimensionalScrollView { .. } | WidgetKind::TwoDimensionalViewport { .. }
                 if widget_clips(widget) => AttachmentSpec::Clip,
             WidgetKind::ClipRect { .. }
             | WidgetKind::ClipRRect { .. }
@@ -423,6 +426,15 @@ impl RenderLayers {
                 LayerAttachment::Transform { layer }
             }
             WidgetKind::ListWheelScrollView { config } | WidgetKind::ListWheelViewport { config }
+                if widget_clips(widget) =>
+            {
+                let clip = compositor.create_clip_rect_with_coverage(
+                    Rect::from_origin_size(Offset::ZERO, Size::ZERO),
+                    shape_clip_coverage(config.clip_behavior()),
+                );
+                Self::create_clip_stage(compositor, root, picture, clip)
+            }
+            WidgetKind::TwoDimensionalScrollView { config } | WidgetKind::TwoDimensionalViewport { config }
                 if widget_clips(widget) =>
             {
                 let clip = compositor.create_clip_rect_with_coverage(
@@ -1883,6 +1895,11 @@ impl RenderLayers {
                     .as_ref()
                     .map_or(BoxPaintClip::LayoutBounds, BoxPaintClip::Custom),
             ),
+            RenderKind::TwoDimensionalScrollView { config } | RenderKind::TwoDimensionalViewport { config }
+                if config.clip_behavior() != Clip::None && self.layout_overflow.get() =>
+            {
+                Some(BoxPaintClip::LayoutBounds)
+            }
             RenderKind::Stack { stack }
                 if stack.clip_behavior != Clip::None && self.layout_overflow.get() =>
             {

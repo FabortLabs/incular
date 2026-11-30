@@ -1297,12 +1297,9 @@ impl<T> TwoDimensionalViewport<T> {
                 let paint_extent = paint_rect
                     .intersection(viewport_rect)
                     .unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, Size::ZERO));
-                let visible = match self.clip_behavior {
-                    Clip::None => paint_rect.intersects(cache_rect),
-                    Clip::HardEdge | Clip::AntiAlias | Clip::AntiAliasWithSaveLayer => {
-                        paint_rect.intersects(viewport_rect)
-                    }
-                };
+                // Turning off clipping lets partially visible children
+                // paint past the edge, not fully cached children paint.
+                let visible = paint_rect.intersects(viewport_rect);
                 TwoDimensionalChildLayout {
                     vicinity,
                     child,
@@ -1406,8 +1403,28 @@ impl<T> TwoDimensionalViewport<T> {
 }
 
 impl<T> TwoDimensionalViewportConfig<T> {
-    pub(crate) fn main_axis(&self) -> Axis {
+    /// The axis used for child paint order and default reveal queries.
+    #[must_use]
+    pub fn main_axis(&self) -> Axis {
         self.main_axis
+    }
+
+    /// The configured physical horizontal and vertical directions.
+    #[must_use]
+    pub fn axis_directions(&self) -> (AxisDirection, AxisDirection) {
+        (self.horizontal_axis_direction, self.vertical_axis_direction)
+    }
+
+    /// The caller's cache extent, before converting viewport-relative units.
+    #[must_use]
+    pub fn cache_extent(&self) -> f32 {
+        self.cache_extent
+    }
+
+    /// The clip policy for the grid's painting bounds.
+    #[must_use]
+    pub fn clip_behavior(&self) -> Clip {
+        self.clip_behavior
     }
 
     /// Inner horizontal position first, then its outer vertical position.
