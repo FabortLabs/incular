@@ -1912,8 +1912,19 @@ impl WidgetTree {
             if needs_layout {
                 self.render_measurements.get_mut().remove(&render);
             }
+            let deferred_popup = propagate_layout
+                && needs_layout
+                && self.renders.get(render.0).is_some_and(|node| {
+                    matches!(node.object.kind(), RenderKind::Positioned { .. })
+                })
+                && self.transient_popup_marker(render).is_some_and(|marker| marker.layout_slot.is_some());
             let node = self.render_live_mut(render, "dirty propagation render must remain live");
             node.dirty.insert(flags);
+            // Overlay placement lays this child out independently. Its
+            // content cannot change the anchor stack's layout geometry.
+            if deferred_popup {
+                break;
+            }
             if propagate_layout
                 && needs_layout
                 && node.parent.is_some()

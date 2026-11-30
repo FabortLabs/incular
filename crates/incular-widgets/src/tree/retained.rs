@@ -9,6 +9,15 @@ use crate::transient::{
     TransientSurfaceSnapshot, place_transient,
 };
 
+pub(super) type TransientPortalEntry = (
+    TransientSurfaceId,
+    TransientPortalMarker,
+    Option<TransientSurfaceId>,
+    ElementId,
+    ElementId,
+    ElementId,
+);
+
 impl Default for WidgetTree {
     fn default() -> Self {
         Self::new()
@@ -422,19 +431,8 @@ impl WidgetTree {
         constraints: Constraints,
     ) -> Result<(), TreeError> {
         self.attach_overlay_portal_controllers()?;
-        let entries = self.transient_portal_entries();
-        let active = entries.iter().map(|entry| entry.0).collect::<HashSet<_>>();
-        self.transient_placements
-            .retain(|id, _| active.contains(id));
-        self.native_transient_presentations
-            .retain(|id| active.contains(id));
         self.view_space_overlay_roots.clear();
-        self.layout_overlay_popups = entries
-            .iter()
-            .filter(|entry| entry.1.layout_slot.is_some())
-            .filter_map(|entry| self.render_id(entry.5))
-            .collect();
-
+        self.layout_overlay_popups.clear();
         let viewport_size =
             if self.environment.viewport.width > 0.0 && self.environment.viewport.height > 0.0 {
                 self.environment.viewport
@@ -444,183 +442,159 @@ impl WidgetTree {
                 self.root_layout_size().unwrap_or(Size::ZERO)
             };
         let viewport = Rect::from_origin_size(Offset::ZERO, viewport_size);
-        let text_direction = self.environment.text_direction;
-
-        for (id, marker, _parent, stack, anchor, popup) in entries {
-            let Some(popup_render) = self.render_id(popup) else {
-                continue;
-            };
-            if let Some(slot) = &marker.layout_slot {
-                let local_center = |size: Size| Offset::new(size.width / 2.0, size.height / 2.0);
-                let (
-                    anchor_rect,
-                    anchor_center,
-                    anchor_size,
-                    anchor_transform,
-                    anchor_paint_matrix,
-                    anchor_projectable,
-                    anchor_in_paint_viewport,
-                ) =
-                    if let Some(rect) = marker.anchor_override {
-                        (
-                            rect,
-                            rect.origin + local_center(rect.size),
-                            rect.size,
-                            CoreTransform::translation(rect.origin),
-                            slot.track_paint_matrix.then(|| {
-                                incular_core::Matrix4::translation(
-                                    f64::from(rect.origin.x),
-                                    f64::from(rect.origin.y),
-                                    0.,
-                                )
-                            }),
-                            true,
-                            !slot.suspend_outside_viewport
-                                || (rect.size.width > 0.
-                                    && rect.size.height > 0.
-                                    && rect.intersects(viewport)),
-                        )
-                    } else {
-                        let Some(render) = self.render_id(anchor) else {
-                            continue;
-                        };
-                        let Some(node) = self.renders.get(render.0) else {
-                            continue;
-                        };
-                        let size = node.size;
-                        let world = self.render_world_transform(render);
-                        let determinant = world.to_kurbo().determinant();
-                        let bounds = world.transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, size));
-                        (
-                            bounds,
-                            world.transform_point(local_center(size)),
-                            size,
-                            world,
-                            slot.track_paint_matrix.then(|| self.render_world_paint_matrix(render)),
-                            determinant.is_finite() && determinant != 0.0,
-                            !slot.suspend_outside_viewport
-                                || self.transient_anchor_in_paint_viewport(render, bounds, viewport),
-                        )
-                    };
-                if slot.publish(crate::transient::OverlayLayoutGeometry {
-                    info: crate::OverlayChildLayoutInfo {
-                        anchor_rect,
-                        overlay_size: viewport_size,
-                    },
-                    anchor_center,
-                    anchor_size,
-                    anchor_transform,
-                    anchor_paint_matrix,
-                    anchor_projectable,
-                    anchor_in_paint_viewport,
-                }) {
-                    self.refresh_stateful_layout_builders();
-                }
-                self.layout_render(popup_render, Constraints::tight(viewport_size))?;
-                let stack_world = self.render_id(stack).map(|render| {
-                    self.render_world_transform(render).then(self.child_content_transform(render))
+        let mut pending: Vec<_> = self.tracked.transient_portals.iter().copied().collect();
+        let mut queued: HashSet<_> = pending.iter().copied().collect();
+        // Physical parents precede their overlay descendants, including a
+        // root-targeted child declared inside another popup.
+        let sort = |tree: &Self, pending: &mut Vec<ElementId>| {
+            if pending.len() > 1 {
+                pending.sort_by_cached_key(|id| {
+                    (std::cmp::Reverse(tree.element_depth(*id)), std::cmp::Reverse(*id))
                 });
-                let (local_offset, layer_transform) = if let Some(inverse) = stack_world
-                    .filter(|world| !world.is_translation())
-                    .and_then(CoreTransform::inverse)
-                {
-                    // The builder positions controls in overlay coordinates.
-                    // Paint keeps the retained ancestor transforms while
-                    // lifting partitions, so neutralize them at this boundary.
-                    self.view_space_overlay_roots.insert(popup_render);
-                    (Offset::ZERO, inverse)
-                } else {
-                    let stack_origin = self
-                        .element_bounds(stack)
-                        .map_or(Offset::ZERO, |bounds| bounds.origin);
-                    let offset = viewport.origin - stack_origin;
-                    (offset, CoreTransform::translation(offset))
-                };
-                let (layer, moved) = {
-                    let node = self.render_live_mut(
-                        popup_render,
-                        "transient popup render must remain live during placement",
-                    );
-                    let moved = node.offset != local_offset;
-                    node.offset = local_offset;
-                    (node.object.layers.root, moved)
-                };
-                if moved {
-                    self.mark_render_semantics(popup_render, SemanticsDirty::Bounds);
-                }
-                self.compositor.update_transform(layer, layer_transform);
-                self.transient_placements.insert(
-                    id,
-                    RetainedTransientPlacement {
-                        desired_size: viewport_size,
-                        result: crate::TransientPlacementResult {
-                            rect: viewport,
-                            side: crate::TransientSide::Bottom,
-                            alignment: crate::TransientAlignment::Start,
-                            flipped: false,
-                            shifted: false,
-                            constrained: false,
-                        },
-                    },
-                );
-                continue;
             }
-            // A positioned transient does not size its owning Stack. Measure it
-            // independently first so a compact toolbar can host a much larger
-            // native popup without growing the top-level window.
-            self.layout_render(
-                popup_render,
-                Constraints::new(0.0, f32::INFINITY, 0.0, f32::INFINITY),
-            )?;
-            let desired_size = self
-                .renders
-                .get(popup_render.0)
-                .map_or(Size::ZERO, |node| node.size);
-            let Some(anchor_rect) = marker
-                .anchor_override
-                .or_else(|| self.element_bounds(anchor))
+        };
+        sort(self, &mut pending);
+        let mut active = HashSet::new();
+        let mut changed = false;
+        while let Some(element) = pending.pop() {
+            let Some((id, marker, _parent, stack, anchor, popup)) =
+                self.transient_portal_entry(element)
             else {
                 continue;
             };
-            let available_rect = if marker.presentation
-                == incular_config::TransientPresentation::Auto
-                && self.native_transient_presentations.contains(&id)
-            {
-                self.native_transient_bounds.unwrap_or(viewport)
-            } else {
-                viewport
-            };
-            let input = TransientPlacementInput {
-                anchor_rect,
-                desired_size,
-                available_rect,
-                role: marker.role,
-                text_direction,
-                placement: marker.placement,
-            };
-            let first = place_transient(input);
-            self.layout_render(
-                popup_render,
-                Constraints::new(0.0, first.rect.size.width, 0.0, first.rect.size.height),
-            )?;
-            let actual_size = self
-                .renders
-                .get(popup_render.0)
-                .map_or(Size::ZERO, |node| node.size);
-            let mut result = if actual_size == first.rect.size {
-                first
-            } else {
-                place_transient(TransientPlacementInput {
-                    desired_size: actual_size,
-                    ..input
-                })
-            };
-            result.constrained |= first.constrained;
+            let shape_before = self.transient_layout_tree_revision();
+            self.resolve_one_transient(id, marker, stack, anchor, popup, viewport)?;
+            active.insert(id);
+            if shape_before != self.transient_layout_tree_revision() {
+                changed = true;
+                let count = pending.len();
+                // A popup's LayoutBuilder can mount another portal in this
+                // very pass. Do not measure its ancestor again.
+                pending.extend(
+                    self.tracked.transient_portals.iter().copied().filter(|id| queued.insert(*id)),
+                );
+                if pending.len() != count {
+                    sort(self, &mut pending);
+                }
+            }
+        }
+        if changed {
+            self.attach_overlay_portal_controllers()?;
+            active.retain(|surface| {
+                let id = ElementId(ArenaId::from_parts(surface.index(), surface.generation()));
+                self.transient_portal_entry(id).is_some()
+            });
+        }
+        self.transient_placements.retain(|id, _| active.contains(id));
+        self.native_transient_presentations.retain(|id| active.contains(id));
+        Ok(())
+    }
 
-            let stack_origin = self
-                .element_bounds(stack)
-                .map_or(Offset::ZERO, |bounds| bounds.origin);
-            let local_offset = result.rect.origin - stack_origin;
+    fn transient_layout_tree_revision(&self) -> (u64, u64, u64) {
+        (self.diagnostics.mounts, self.diagnostics.unmounts, self.diagnostics.rebuilds)
+    }
+
+    fn resolve_one_transient(
+        &mut self,
+        id: TransientSurfaceId,
+        marker: TransientPortalMarker,
+        stack: ElementId,
+        anchor: ElementId,
+        popup: ElementId,
+        viewport: Rect,
+    ) -> Result<(), TreeError> {
+        let viewport_size = viewport.size;
+        let text_direction = self.environment.text_direction;
+        let Some(popup_render) = self.render_id(popup) else {
+            return Ok(());
+        };
+        if let Some(slot) = &marker.layout_slot {
+            let local_center = |size: Size| Offset::new(size.width / 2.0, size.height / 2.0);
+            let (
+                anchor_rect,
+                anchor_center,
+                anchor_size,
+                anchor_transform,
+                anchor_paint_matrix,
+                anchor_projectable,
+                anchor_in_paint_viewport,
+            ) =
+                if let Some(rect) = marker.anchor_override {
+                    (
+                        rect,
+                        rect.origin + local_center(rect.size),
+                        rect.size,
+                        CoreTransform::translation(rect.origin),
+                        slot.track_paint_matrix.then(|| {
+                            incular_core::Matrix4::translation(
+                                f64::from(rect.origin.x),
+                                f64::from(rect.origin.y),
+                                0.,
+                            )
+                        }),
+                        true,
+                        !slot.suspend_outside_viewport
+                            || (rect.size.width > 0.
+                                && rect.size.height > 0.
+                                && rect.intersects(viewport)),
+                    )
+                } else {
+                    let Some(render) = self.render_id(anchor) else {
+                        return Ok(());
+                    };
+                    let Some(node) = self.renders.get(render.0) else {
+                        return Ok(());
+                    };
+                    let size = node.size;
+                    let world = self.render_world_transform(render);
+                    let determinant = world.to_kurbo().determinant();
+                    let bounds = world.transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, size));
+                    (
+                        bounds,
+                        world.transform_point(local_center(size)),
+                        size,
+                        world,
+                        slot.track_paint_matrix.then(|| self.render_world_paint_matrix(render)),
+                        determinant.is_finite() && determinant != 0.0,
+                        !slot.suspend_outside_viewport
+                            || self.transient_anchor_in_paint_viewport(render, bounds, viewport),
+                    )
+                };
+            if slot.publish(crate::transient::OverlayLayoutGeometry {
+                info: crate::OverlayChildLayoutInfo {
+                    anchor_rect,
+                    overlay_size: viewport_size,
+                },
+                anchor_center,
+                anchor_size,
+                anchor_transform,
+                anchor_paint_matrix,
+                anchor_projectable,
+                anchor_in_paint_viewport,
+            }) {
+                self.refresh_stateful_layout_builders();
+            }
+            self.layout_render(popup_render, Constraints::tight(viewport_size))?;
+            self.layout_overlay_popups.insert(popup_render);
+            let stack_world = self.render_id(stack).map(|render| {
+                self.render_world_transform(render).then(self.child_content_transform(render))
+            });
+            let (local_offset, layer_transform) = if let Some(inverse) = stack_world
+                .filter(|world| !world.is_translation())
+                .and_then(CoreTransform::inverse)
+            {
+                // The builder positions controls in overlay coordinates.
+                // Paint keeps the retained ancestor transforms while
+                // lifting partitions, so neutralize them at this boundary.
+                self.view_space_overlay_roots.insert(popup_render);
+                (Offset::ZERO, inverse)
+            } else {
+                let stack_origin = self
+                    .element_bounds(stack)
+                    .map_or(Offset::ZERO, |bounds| bounds.origin);
+                let offset = viewport.origin - stack_origin;
+                (offset, CoreTransform::translation(offset))
+            };
             let (layer, moved) = {
                 let node = self.render_live_mut(
                     popup_render,
@@ -633,16 +607,100 @@ impl WidgetTree {
             if moved {
                 self.mark_render_semantics(popup_render, SemanticsDirty::Bounds);
             }
-            self.compositor
-                .update_transform(layer, CoreTransform::translation(local_offset));
+            self.compositor.update_transform(layer, layer_transform);
             self.transient_placements.insert(
                 id,
                 RetainedTransientPlacement {
-                    desired_size,
-                    result,
+                    desired_size: viewport_size,
+                    result: crate::TransientPlacementResult {
+                        rect: viewport,
+                        side: crate::TransientSide::Bottom,
+                        alignment: crate::TransientAlignment::Start,
+                        flipped: false,
+                        shifted: false,
+                        constrained: false,
+                    },
                 },
             );
+            return Ok(());
         }
+        // A positioned transient does not size its owning Stack. Measure it
+        // independently first so a compact toolbar can host a much larger
+        // native popup without growing the top-level window.
+        self.layout_render(
+            popup_render,
+            Constraints::new(0.0, f32::INFINITY, 0.0, f32::INFINITY),
+        )?;
+        let desired_size = self
+            .renders
+            .get(popup_render.0)
+            .map_or(Size::ZERO, |node| node.size);
+        let Some(anchor_rect) = marker
+            .anchor_override
+            .or_else(|| self.element_bounds(anchor))
+        else {
+            return Ok(());
+        };
+        let available_rect = if marker.presentation
+            == incular_config::TransientPresentation::Auto
+            && self.native_transient_presentations.contains(&id)
+        {
+            self.native_transient_bounds.unwrap_or(viewport)
+        } else {
+            viewport
+        };
+        let input = TransientPlacementInput {
+            anchor_rect,
+            desired_size,
+            available_rect,
+            role: marker.role,
+            text_direction,
+            placement: marker.placement,
+        };
+        let first = place_transient(input);
+        self.layout_render(
+            popup_render,
+            Constraints::new(0.0, first.rect.size.width, 0.0, first.rect.size.height),
+        )?;
+        let actual_size = self
+            .renders
+            .get(popup_render.0)
+            .map_or(Size::ZERO, |node| node.size);
+        let mut result = if actual_size == first.rect.size {
+            first
+        } else {
+            place_transient(TransientPlacementInput {
+                desired_size: actual_size,
+                ..input
+            })
+        };
+        result.constrained |= first.constrained;
+
+        let stack_origin = self
+            .element_bounds(stack)
+            .map_or(Offset::ZERO, |bounds| bounds.origin);
+        let local_offset = result.rect.origin - stack_origin;
+        let (layer, moved) = {
+            let node = self.render_live_mut(
+                popup_render,
+                "transient popup render must remain live during placement",
+            );
+            let moved = node.offset != local_offset;
+            node.offset = local_offset;
+            (node.object.layers.root, moved)
+        };
+        if moved {
+            self.mark_render_semantics(popup_render, SemanticsDirty::Bounds);
+        }
+        self.compositor
+            .update_transform(layer, CoreTransform::translation(local_offset));
+        self.transient_placements.insert(
+            id,
+            RetainedTransientPlacement {
+                desired_size,
+                result,
+            },
+        );
         Ok(())
     }
 
@@ -1084,100 +1142,84 @@ impl WidgetTree {
             .collect()
     }
 
-    /// Whether `render` is the popup of an open `OverlayPortal`: the
-    /// positioned child its portal stack carries, which the placement pass
-    /// lays out against the overlay rather than the stack.
-    pub(super) fn is_transient_popup(&self, render: RenderObjectId) -> bool {
-        let Some(element) = self.element_for_render(render) else {
-            return false;
-        };
-        let Some(stack) = self.elements.get(element.0).and_then(|node| node.parent) else {
-            return false;
-        };
-        let Some(stack_element) = self.elements.get(stack.0) else {
-            return false;
-        };
-        let Some(scope) = stack_element
-            .parent
-            .and_then(|scope| self.elements.get(scope.0))
-        else {
-            return false;
-        };
-        scope
+    /// Returns the portal's layout mode for a positioned popup.
+    /// Layout-built popups run exclusively in the overlay placement pass;
+    /// anchored popups can still be measured against their stack first.
+    pub(super) fn transient_popup_marker(
+        &self,
+        render: RenderObjectId,
+    ) -> Option<&TransientPortalMarker> {
+        let element = self.element_for_render(render)?;
+        let stack = self.elements.get(element.0)?.parent?;
+        let stack_element = self.elements.get(stack.0)?;
+        let scope = self.elements.get(stack_element.parent?.0)?;
+        let marker = scope
             .environment_override
-            .as_ref()
-            .and_then(|value| value.value.downcast_ref::<TransientPortalMarker>())
-            .is_some_and(|marker| {
-                marker.show
-                    && stack_element.children.get(marker.popup_child_index) == Some(&element)
-            })
+            .as_ref()?
+            .value
+            .downcast_ref::<TransientPortalMarker>()?;
+        (marker.show && stack_element.children.get(marker.popup_child_index) == Some(&element))
+            .then_some(marker)
     }
 
-    pub(super) fn transient_portal_entries(
-        &self,
-    ) -> Vec<(
-        TransientSurfaceId,
-        TransientPortalMarker,
-        Option<TransientSurfaceId>,
-        ElementId,
-        ElementId,
-        ElementId,
-    )> {
+    pub(super) fn transient_portal_entries(&self) -> Vec<TransientPortalEntry> {
         self.tracked
             .transient_portals
             .iter()
-            .filter_map(|&id| {
-                let element = self.elements.get(id.0)?;
-                let marker = element
-                    .environment_override
-                    .as_ref()?
-                    .value
-                    .downcast_ref::<TransientPortalMarker>()?
-                    .clone();
-                if !marker.show {
-                    return None;
-                }
-                let mut parent = element.parent;
-                let mut transient_parent = None;
-                while let Some(ancestor) = parent {
-                    let ancestor_element = self.elements.get(ancestor.0)?;
-                    if matches!(
-                        ancestor_element.widget.kind(),
-                        WidgetKind::Visibility { visible: false, .. }
-                    ) {
-                        return None;
-                    }
-                    if !marker.root_overlay
-                        && transient_parent.is_none()
-                        && ancestor_element
-                            .environment_override
-                            .as_ref()
-                            .and_then(|scope| scope.value.downcast_ref::<TransientPortalMarker>())
-                            .is_some_and(|ancestor_marker| ancestor_marker.show)
-                    {
-                        transient_parent = Some(TransientSurfaceId::from_parts(
-                            ancestor.0.index(),
-                            ancestor.0.generation(),
-                        ));
-                    }
-                    parent = ancestor_element.parent;
-                }
-                // Environment scopes materialize one transparent child. The
-                // open OverlayPortal materializes a Stack beneath that scope.
-                let stack = *element.children.first()?;
-                let stack_element = self.elements.get(stack.0)?;
-                let anchor = *stack_element.children.get(marker.anchor_child_index)?;
-                let popup = *stack_element.children.get(marker.popup_child_index)?;
-                Some((
-                    TransientSurfaceId::from_parts(id.0.index(), id.0.generation()),
-                    marker,
-                    transient_parent,
-                    stack,
-                    anchor,
-                    popup,
-                ))
-            })
+            .filter_map(|&id| self.transient_portal_entry(id))
             .collect()
+    }
+
+    fn transient_portal_entry(&self, id: ElementId) -> Option<TransientPortalEntry> {
+        let element = self.elements.get(id.0)?;
+        let marker = element
+            .environment_override
+            .as_ref()?
+            .value
+            .downcast_ref::<TransientPortalMarker>()?
+            .clone();
+        if !marker.show {
+            return None;
+        }
+        let mut parent = element.parent;
+        let mut transient_parent = None;
+        while let Some(ancestor) = parent {
+            let ancestor_element = self.elements.get(ancestor.0)?;
+            if matches!(
+                ancestor_element.widget.kind(),
+                WidgetKind::Visibility { visible: false, .. }
+            ) {
+                return None;
+            }
+            if !marker.root_overlay
+                && transient_parent.is_none()
+                && ancestor_element
+                    .environment_override
+                    .as_ref()
+                    .and_then(|scope| scope.value.downcast_ref::<TransientPortalMarker>())
+                    .is_some_and(|ancestor_marker| ancestor_marker.show)
+            {
+                transient_parent = Some(TransientSurfaceId::from_parts(
+                    ancestor.0.index(),
+                    ancestor.0.generation(),
+                ));
+            }
+            parent = ancestor_element.parent;
+        }
+        // Environment scopes materialize one transparent child. The
+        // open OverlayPortal materializes a Stack beneath that scope.
+        let stack = *element.children.first()?;
+        let stack_element = self.elements.get(stack.0)?;
+        let anchor = *stack_element.children.get(marker.anchor_child_index)?;
+        let popup = *stack_element.children.get(marker.popup_child_index)?;
+        Some((
+            TransientSurfaceId::from_parts(id.0.index(), id.0.generation()),
+            marker,
+            transient_parent,
+            stack,
+            anchor,
+            popup,
+        ))
     }
 
     pub(super) fn ordered_transient_portal_entries(

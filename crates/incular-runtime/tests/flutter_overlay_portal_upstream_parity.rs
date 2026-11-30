@@ -1070,3 +1070,182 @@ fn overlay_layout_builder_observes_the_full_anchor_paint_matrix() {
     host.frame();
     assert_eq!(observed.borrow().len(), builds);
 }
+
+/// overlay_portal_test.dart:1124. Dirty both branches independently
+/// behind 50 fixed-size ancestors, without rebuilding the root.
+#[test]
+fn view_overlay_lays_out_once_after_a_dirty_deep_anchor() {
+    use incular_widgets::{Align, Alignment, OverlayHost, OverlayPortalController};
+
+    let controller = OverlayPortalController::new();
+    controller.show();
+    let anchor_revision = Rc::new(Cell::new(0));
+    let overlay_revision = Rc::new(Cell::new(0));
+    let extent = Rc::new(Cell::new(12.));
+    let measured = Rc::new(Cell::new(None));
+    let layouts = Rc::new(RefCell::new(Vec::new()));
+    let anchor = Widget::stateful_layout_builder(anchor_revision.clone(), {
+        let (extent, measured) = (extent.clone(), measured.clone());
+        move |_, _| {
+            let length = extent.get();
+            measured.set(Some(length));
+            SizedBox::square(length).into()
+        }
+    });
+    let overlay = portal(anchor.with_key("dirty anchor"))
+        .controller(controller)
+        .overlay_child_layout_builder({
+            let (measured, layouts, revision) =
+                (measured.clone(), layouts.clone(), overlay_revision.clone());
+            move |_, info| {
+                let (measured, layouts) = (measured.clone(), layouts.clone());
+                Widget::stateful_layout_builder(revision.clone(), move |_, constraints| {
+                    let size = Size::new(constraints.max_width(), constraints.max_height());
+                    layouts.borrow_mut().push((measured.get(), info.anchor_rect.size, size));
+                    SizedBox::shrink().into()
+                })
+            }
+        });
+    let mut deep: Widget = Align::new(Alignment::TOP_LEFT, overlay).into();
+    for _ in 0..50 {
+        deep = SizedBox::square(50.).child(deep).into();
+    }
+    let mut host = Host::mount(OverlayHost::new(deep).into());
+    let check_root = |host: &Host| {
+        let tree = host.runtime.tree();
+        assert_eq!(
+            tree.render_needs_layout(tree.render_id(tree.root().unwrap()).unwrap()),
+            Some(false),
+        );
+    };
+    check_root(&host);
+    let viewport = Size::new(800., 600.);
+    let initial = (Some(12.), Size::new(12., 12.), viewport);
+    assert_eq!(*layouts.borrow(), [initial]);
+
+    extent.set(30.);
+    anchor_revision.set(1);
+    overlay_revision.set(1);
+    host.frame();
+    let updated = (Some(30.), Size::new(30., 30.), viewport);
+    assert_eq!(*layouts.borrow(), [initial, updated]);
+    check_root(&host);
+    assert!(!host.runtime.frame_requested());
+    host.frame();
+    assert_eq!(*layouts.borrow(), [initial, updated]);
+}
+
+/// overlay_portal_test.dart:1245. Toggling the overlay is not a second
+/// layout for a clean, independently retained sibling in the view.
+#[test]
+fn showing_and_hiding_a_view_overlay_does_not_relayout_a_clean_sibling() {
+    use incular_widgets::{Align, Alignment, LayoutBuilder, OverlayHost, OverlayPortalController, Stack};
+
+    let controller = OverlayPortalController::new();
+    let sibling_layouts = Rc::new(Cell::new(0));
+    let sibling = LayoutBuilder::new({
+        let layouts = sibling_layouts.clone();
+        move |_, _| {
+            layouts.set(layouts.get() + 1);
+            SizedBox::shrink().into()
+        }
+    });
+    let overlay_layouts = Rc::new(Cell::new(0));
+    let content = portal(SizedBox::square(12.))
+        .controller(controller.clone())
+        .overlay_child_layout_builder({
+            let (layouts, sibling) = (overlay_layouts.clone(), sibling_layouts.clone());
+            move |_, info| {
+                let (layouts, sibling) = (layouts.clone(), sibling.clone());
+                Widget::from(LayoutBuilder::new(move |_, constraints| {
+                    assert_eq!(info.overlay_size, Size::new(800., 600.));
+                    assert_eq!(constraints, Constraints::tight(info.overlay_size));
+                    assert_eq!(sibling.get(), 1);
+                    layouts.set(layouts.get() + 1);
+                    SizedBox::shrink().into()
+                }))
+                .with_key("view overlay")
+            }
+        });
+    let mut deep: Widget = Align::new(Alignment::TOP_LEFT, content).into();
+    for _ in 0..50 {
+        deep = SizedBox::square(50.).child(deep).into();
+    }
+    let mut host = Host::mount(OverlayHost::new(Stack::new([Widget::from(sibling), deep])).into());
+    let assert_state = |host: &Host, visible, expected_layouts| {
+        let tree = host.runtime.tree();
+        assert_eq!(
+            tree.render_needs_layout(tree.render_id(tree.root().unwrap()).unwrap()),
+            Some(false),
+        );
+        assert_eq!(sibling_layouts.get(), 1);
+        assert_eq!(overlay_layouts.get(), expected_layouts);
+        assert_eq!(
+            host.runtime.tree().element_with_key(&"view overlay".into()).is_some(),
+            visible,
+        );
+        assert!(!host.runtime.frame_requested());
+    };
+    assert_state(&host, false, 0);
+    controller.show();
+    host.frame();
+    assert_state(&host, true, 1);
+    controller.hide();
+    host.frame();
+    assert_state(&host, false, 1);
+}
+
+#[test]
+fn a_portal_discovered_by_deferred_layout_places_and_hits_in_the_same_frame() {
+    use incular_widgets::{Align, Alignment, LayoutBuilder, OverlayPortalController, Positioned, Stack};
+
+    let nested = OverlayPortalController::new();
+    nested.show();
+    let taps = Rc::new(Cell::new(0));
+    let root = Align::new(
+        Alignment::TOP_LEFT,
+        portal(SizedBox::square(10.))
+            .show(true)
+            .overlay_child_layout_builder({
+                let (nested, taps) = (nested.clone(), taps.clone());
+                move |_, _| {
+                    let (nested, taps) = (nested.clone(), taps.clone());
+                    LayoutBuilder::new(move |_, _| {
+                        let taps = taps.clone();
+                        portal(SizedBox::square(10.))
+                            .controller(nested.clone())
+                            .overlay_child_layout_builder(move |_, info| {
+                                assert_eq!(info.overlay_size, Size::new(800., 600.));
+                                let taps = taps.clone();
+                                let button = Widget::from(
+                                    GestureDetector::new(Widget::box_(Size::new(20., 20.), Color::WHITE))
+                                        .behavior(incular_widgets::HitTestBehavior::Opaque)
+                                        .on_tap(move || taps.set(taps.get() + 1)),
+                                ).with_key("deferred layout button");
+                                Stack::new([Widget::from(
+                                    Positioned::new(button).left(90.).top(70.),
+                                )])
+                                .into()
+                            })
+                            .into()
+                    })
+                    .into()
+                }
+            }),
+    );
+    let mut host = Host::mount(root.into());
+    assert_eq!(host.runtime.transient_surfaces().len(), 2);
+    let tree = host.runtime.tree();
+    let button = tree.element_with_key(&"deferred layout button".into()).unwrap();
+    assert_eq!(
+        tree.element_bounds(button),
+        Some(Rect::from_origin_size(Offset::new(90., 70.), Size::new(20., 20.))),
+    );
+    host.tap(Offset::new(100., 80.));
+    assert_eq!(taps.get(), 1);
+    nested.hide();
+    host.frame();
+    assert_eq!(host.runtime.transient_surfaces().len(), 1);
+    host.tap(Offset::new(100., 80.));
+    assert_eq!(taps.get(), 1);
+}

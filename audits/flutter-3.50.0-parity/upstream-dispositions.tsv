@@ -5676,7 +5676,7 @@ packages/flutter/test/widgets/overlay_portal_test.dart	3269	OverlayPortal's sema
 packages/flutter/test/widgets/overlay_portal_test.dart	958	works in a LayoutBuilder	paired-match	upstream-overlay-deferred-layout.md
 packages/flutter/test/widgets/overlay_portal_test.dart	992	works in a LayoutBuilder 2	paired-match	upstream-overlay-deferred-layout.md
 packages/flutter/test/widgets/overlay_portal_test.dart	1039	works in a LayoutBuilder 3	paired-match	upstream-overlay-deferred-layout.md
-packages/flutter/test/widgets/overlay_portal_test.dart	1124	widget is laid out before overlay child	partial-match	upstream-overlay-deferred-layout.md
+packages/flutter/test/widgets/overlay_portal_test.dart	1124	widget is laid out before overlay child	paired-match	upstream-overlay-deferred-layout.md
 packages/flutter/test/widgets/overlay_portal_test.dart	1391	Adding/Removing OverlayPortal in LayoutBuilder during layout	paired-match	upstream-overlay-deferred-layout.md
 packages/flutter/test/widgets/ticker_mode_test.dart	11	Nested TickerMode cannot turn tickers back on	paired-match	upstream-ticker-mode-force-frames.md
 packages/flutter/test/widgets/ticker_mode_test.dart	221	TickerMode.forceFrames propagates to SingleTickerProviderStateMixin	paired-match	upstream-ticker-mode-force-frames.md
@@ -6124,3 +6124,4 @@ packages/flutter/test/widgets/overlay_portal_test.dart	2205	Swap child and overl
 packages/flutter/test/widgets/overlay_portal_test.dart	2262	forgetChild	paired-match	upstream-overlay-reactivation.md#moving-the-child-between-the-anchor-and-the-overlay
 packages/flutter/test/widgets/overlay_portal_test.dart	2837	Safe to move the overlay child to a different Overlay and remove the old Overlay	paired-match	upstream-overlay-reactivation.md#moving-the-child-between-the-anchor-and-the-overlay
 packages/flutter/test/widgets/overlay_portal_test.dart	3401	overlay child can compute the paint transform of the regular child relative to the Overlay	paired-match	upstream-overlay-paint-transform.md
+packages/flutter/test/widgets/overlay_portal_test.dart	1245	adding/removing overlay child does not redirty overlay more than once	paired-match	upstream-overlay-deferred-layout.md

@@ -624,9 +624,17 @@ impl WidgetTree {
                     let position = self.stack_positioned(*child, constraints)?;
                     if let Some(pos) = position {
                         let mut child_constraints = pos.positioned_child_constraints(final_size);
-                        // A portal stays within the stack on its unspecified
-                        // axes until its actual overlay placement pass.
-                        if self.is_transient_popup(*child) {
+                        if let Some(marker) = self.transient_popup_marker(*child) {
+                            if marker.layout_slot.is_some() {
+                                // The overlay supplies these constraints only
+                                // after the anchor's final offset is known.
+                                offsets.push(
+                                    self.render_live(child, "portal popup must remain live").offset,
+                                );
+                                continue;
+                            }
+                            // An anchored popup stays within the stack on
+                            // unspecified axes until transient placement.
                             child_constraints = Constraints::new(
                                 child_constraints.min_width(),
                                 if child_constraints.is_width_bounded() {

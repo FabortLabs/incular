@@ -9,11 +9,24 @@ a layout constraint can mount and remove a portal in that frame.
 The native probes check real popup sizes, attachment and cleanup
 rather than just verifying that no exception was thrown.
 
-The deep layout case (:1124) remains partial. Across 50 boundaries,
-the native popup's layout callbacks all see their anchor already
-laid out, including when both branches change. The Rust anchored
-popup performs extra measurements to place and constrain itself;
-the pinned plain Overlay calls its callback only once per pump.
-The fixture preserves that observed distinction instead of
-counting callback frequency as a match. Twenty-six focused native
-portal tests passed.
+## Deferred full-view layout
+
+The :1124 and :1245 originals also passed. The former now
+pairs with a full-view overlay rather than an anchored popup that
+may intentionally take more than one measurement. With 50 fixed
+ancestors, independent invalidations of both branches call the
+overlay's LayoutBuilder exactly once per dirty frame, at 800×600,
+and only after the anchor has finished measuring. The clean next
+frame does not run it again. Showing and dismissing a full-view
+overlay calls its LayoutBuilder once total, leaves an unrelated
+sibling's layout count at one, and leaves the mounted root clean.
+
+Before the fix, the declaring stack measured the popup at 12×12
+with missing anchor geometry and then measured it again at
+800×600. The full-view popup now participates only in deferred
+overlay layout; its local invalidation stops at the popup itself.
+A portal first discovered in that pass is laid out and clickable in
+the very same frame, and dismissing its controller removes that
+hit target. The retained native accessibility suite also checks the
+nested overlay's world bounds, order and actions. Regular anchored
+popups keep their existing measurements.
