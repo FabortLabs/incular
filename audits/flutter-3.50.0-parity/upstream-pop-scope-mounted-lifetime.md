@@ -55,3 +55,20 @@ a weak reference to each mounted guard dispatcher so a queried route
 cannot keep a detached widget or its registration alive. Six focused
 native cases and 20 nearby controls passed. The original registrations
 stay partial because the Android host message is still open.
+
+## Results from programmatic pop attempts
+
+Unchanged Flutter :79 and :107 each passed on all six TargetPlatform
+variants. In native, a genuinely opaque Rc object supplied to a vetoed
+root pop reaches the mounted PopScope by identity and is returned
+unchanged to its caller. A mounted scope can also observe a narrower
+integer-typed page: a rejected 13 is reported once, and the eventual
+accepted 13 is both reported once and delivered to the original pending
+route result. The narrower route remains mounted after the denial.
+
+Incular adds a borrowed Any callback for this path; JSON callbacks
+remain available for portable dispatch. The accepted route's lifetime
+is marked ended before notification, and a panicking observer cannot
+lose the owned result or leave the caller pending. Ordinary system Back
+uses the scoped dispatcher's existing notification instead of delivering
+the same result twice. Three direct and 30 nearby native tests passed.

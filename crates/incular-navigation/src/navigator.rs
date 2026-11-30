@@ -87,7 +87,7 @@ pub enum PopResult {
     HandledLocally,
     /// A guard declined the mutation or changed the stack during its callback.
     Blocked,
-    /// The navigator was empty.
+    /// No route handled the request: the stack was empty or a mounted root bubbled.
     Empty,
 }
 
@@ -110,6 +110,7 @@ struct CommitEffects {
     cleanups: Vec<(RouteScopeKey, RouteScopeCleanup)>,
     lifetimes: Vec<RouteRetirement>,
     page_removal: Option<(Page, PageRemovalCallback)>,
+    reported_pop_scope: Option<Rc<incular_widgets::NavigationBackButtonDispatcher>>,
     events: Vec<NavigationEvent>,
 }
 
@@ -298,6 +299,15 @@ impl RouteLifetime {
     }
 
     fn end_with_result(&self, result: Option<Box<dyn Any>>, pop_local_history: bool) {
+        self.end_reporting_pop(result, pop_local_history, None);
+    }
+
+    fn end_reporting_pop(
+        &self,
+        result: Option<Box<dyn Any>>,
+        pop_local_history: bool,
+        reported_scope: Option<Rc<incular_widgets::NavigationBackButtonDispatcher>>,
+    ) {
         let (callbacks, completion, history) = {
             let mut state = self.state.borrow_mut();
             if state.ended {
@@ -324,6 +334,11 @@ impl RouteLifetime {
                 } else {
                     entry.detach();
                 }
+            });
+        }
+        if let Some(scope) = reported_scope {
+            deliver_isolated(&mut pending, || {
+                scope.notify_programmatic_pop(true, false, result.as_deref());
             });
         }
         if let Some(completion) = completion {
@@ -690,13 +705,18 @@ impl Navigator {
         for (scope_key, cleanup) in effects.cleanups {
             deliver_isolated(&mut pending, move || cleanup(&scope_key));
         }
+        let mut reported_scope = effects.reported_pop_scope;
         for retired in effects.lifetimes {
-            // The route is marked ended before waking waiters and invoking
-            // callbacks. The outer commit continues after any callback panic.
+            // The ended mark is visible before both result observers and
+            // other application callbacks. The waiter still receives its
+            // original owned value even if an observer panics.
+            let reported_scope = reported_scope.take();
             deliver_isolated(&mut pending, move || {
-                retired
-                    .lifetime
-                    .end_with_result(retired.result, retired.pop_local_history)
+                retired.lifetime.end_reporting_pop(
+                    retired.result,
+                    retired.pop_local_history,
+                    reported_scope,
+                );
             });
         }
         if let Some((page, callback)) = effects.page_removal {
@@ -1378,18 +1398,32 @@ impl Navigator {
         self.state.borrow().mounted_pop_scopes.get(&route)?.upgrade()
     }
 
-    /// Attempts a guarded pop. Unlike [`Self::pop`], this distinguishes an
-    /// empty navigator from a blocked operation. If a guard mutates the stack,
-    /// its changes remain and this outer operation returns `Blocked`.
+    /// Attempts a guarded pop. A mounted PopScope may reject it even
+    /// when routes remain. A sole mounted route without a veto or local
+    /// history bubbles rather than consuming Back.
     pub fn maybe_pop(&self) -> PopResult {
-        self.pop_current(None, &mut None)
+        self.pop_reporting_mounted_scope(true, &mut None)
     }
 
-    /// Pops the current route with a result. A guard, an empty stack or a
-    /// type mismatch leaves the result with the caller.
+    /// Attempts a guarded pop with a typed result. A veto, type mismatch
+    /// or bubbling root returns the unchanged object to its caller.
+    pub fn maybe_pop_with_result<T: 'static>(&self, value: T) -> Result<Route, T> {
+        self.pop_reporting_typed_result(true, value)
+    }
+
+    /// Pops the current route with a result. A registered navigator guard,
+    /// an empty stack or a type mismatch leaves the result with the caller.
     pub fn pop_with_result<T: 'static>(&self, value: T) -> Result<Route, T> {
+        self.pop_reporting_typed_result(false, value)
+    }
+
+    fn pop_reporting_typed_result<T: 'static>(
+        &self,
+        respect_widget_veto: bool,
+        value: T,
+    ) -> Result<Route, T> {
         let mut result: Option<Box<dyn Any>> = Some(Box::new(value));
-        match self.pop_current(None, &mut result) {
+        match self.pop_reporting_mounted_scope(respect_widget_veto, &mut result) {
             PopResult::Popped(route) => Ok(*route),
             PopResult::HandledLocally | PopResult::Blocked | PopResult::Empty => {
                 Err(uncommitted_result(&mut result))
@@ -1397,10 +1431,58 @@ impl Navigator {
         }
     }
 
+    fn pop_reporting_mounted_scope(
+        &self,
+        respect_widget_veto: bool,
+        result: &mut Option<Box<dyn Any>>,
+    ) -> PopResult {
+        let observed = {
+            let state = self.state.borrow();
+            state.routes.last().and_then(|top| {
+                let scope = state.mounted_pop_scopes.get(&top.route.id)?.upgrade()?;
+                Some(((top.route.id, state.revision), scope))
+            })
+        };
+        let Some((expected, scope)) = observed else {
+            return self.pop_current(None, result);
+        };
+        if respect_widget_veto {
+            if scope.has_blocking_pop_guard() {
+                scope.notify_programmatic_pop(false, true, result.as_deref());
+                return PopResult::Blocked;
+            }
+            if !self.can_pop() {
+                return PopResult::Empty;
+            }
+        }
+        let attempt = self.pop_current_with_scope(Some(expected), result, Some(scope.clone()));
+        if matches!(attempt, PopResult::Blocked | PopResult::HandledLocally) {
+            scope.notify_programmatic_pop(
+                false,
+                matches!(attempt, PopResult::Blocked),
+                result.as_deref(),
+            );
+        }
+        attempt
+    }
+
+    pub(crate) fn pop_without_mounted_observers(&self) -> PopResult {
+        self.pop_current(None, &mut None)
+    }
+
     fn pop_current(
         &self,
         expected: Option<(RouteId, u64)>,
         result: &mut Option<Box<dyn Any>>,
+    ) -> PopResult {
+        self.pop_current_with_scope(expected, result, None)
+    }
+
+    fn pop_current_with_scope(
+        &self,
+        expected: Option<(RouteId, u64)>,
+        result: &mut Option<Box<dyn Any>>,
+        pop_scope: Option<Rc<incular_widgets::NavigationBackButtonDispatcher>>,
     ) -> PopResult {
         let (candidate, guard, revision) = {
             let state = self.state.borrow();
@@ -1454,6 +1536,7 @@ impl Navigator {
         let current = self.current();
         let mut effects = CommitEffects::default();
         effects.page_removal = page_removal;
+        effects.reported_pop_scope = pop_scope;
         effects.cleanups.extend(cleanup);
         effects.lifetimes.push(RouteRetirement {
             lifetime,
@@ -1470,7 +1553,7 @@ impl Navigator {
         PopResult::Popped(Box::new(route))
     }
     pub fn pop(&self) -> Option<Route> {
-        match self.maybe_pop() {
+        match self.pop_reporting_mounted_scope(false, &mut None) {
             PopResult::Popped(route) => Some(*route),
             PopResult::HandledLocally | PopResult::Blocked | PopResult::Empty => None,
         }

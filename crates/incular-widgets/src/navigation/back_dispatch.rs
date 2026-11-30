@@ -9,6 +9,7 @@
 
 use serde_json::Value;
 use std::{
+    any::Any,
     cell::RefCell,
     collections::HashSet,
     fmt,
@@ -18,6 +19,7 @@ use std::{
 type BackHandler = Rc<dyn Fn() -> BackHandlerResult>;
 type PopCanPop = Rc<dyn Fn() -> bool>;
 type PopInvoked = Rc<dyn Fn(PopAttempt)>;
+type TypedPopInvoked = Rc<dyn Fn(bool, Option<&dyn Any>)>;
 type Fallback = Rc<dyn Fn() -> PopAttempt>;
 
 /// The result of one platform back/pop attempt.
@@ -141,6 +143,7 @@ struct PopGuardEntry {
     id: u64,
     can_pop: PopCanPop,
     callback: PopInvoked,
+    typed_callback: Option<TypedPopInvoked>,
 }
 
 struct DispatcherState {
@@ -335,7 +338,6 @@ impl BackButtonDispatcher {
         Rc::ptr_eq(&self.state, &other.state)
     }
 
-
     /// Returns the number of local back handlers.
     #[must_use]
     pub fn handler_count(&self) -> usize {
@@ -397,8 +399,28 @@ impl BackButtonDispatcher {
         can_pop: impl Fn() -> bool + 'static,
         callback: impl Fn(PopAttempt) + 'static,
     ) -> BackRegistration {
-        let can_pop = Rc::new(can_pop);
-        let callback = Rc::new(callback);
+        self.register_pop_guard(Rc::new(can_pop), Rc::new(callback), None)
+    }
+
+    pub(super) fn register_typed_pop_scope(
+        &self,
+        can_pop: impl Fn() -> bool + 'static,
+        callback: impl Fn(PopAttempt) + 'static,
+        typed_callback: impl Fn(bool, Option<&dyn Any>) + 'static,
+    ) -> BackRegistration {
+        self.register_pop_guard(
+            Rc::new(can_pop),
+            Rc::new(callback),
+            Some(Rc::new(typed_callback)),
+        )
+    }
+
+    fn register_pop_guard(
+        &self,
+        can_pop: PopCanPop,
+        callback: PopInvoked,
+        typed_callback: Option<TypedPopInvoked>,
+    ) -> BackRegistration {
         let (id, state) = {
             let mut state = self.state.borrow_mut();
             let id = next_id(&mut state);
@@ -406,6 +428,7 @@ impl BackButtonDispatcher {
                 id,
                 can_pop,
                 callback,
+                typed_callback,
             });
             (id, Rc::downgrade(&self.state))
         };
@@ -413,6 +436,44 @@ impl BackButtonDispatcher {
             state,
             kind: RegistrationKind::PopGuard,
             id,
+        }
+    }
+
+    /// Reports a committed or rejected programmatic pop to the route's
+    /// mounted guards without serializing an opaque result or rerunning
+    /// the guards. A result is borrowed only during the notification.
+    #[doc(hidden)]
+    pub fn notify_programmatic_pop(&self, did_pop: bool, blocked: bool, result: Option<&dyn Any>) {
+        use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+        let callbacks: Vec<_> = self
+            .state
+            .borrow()
+            .pop_guards
+            .iter()
+            .map(|entry| (entry.callback.clone(), entry.typed_callback.clone()))
+            .collect();
+        let mut failure = None;
+        for (legacy, typed) in callbacks {
+            if let Err(payload) = catch_unwind(AssertUnwindSafe(|| {
+                if let Some(typed) = typed {
+                    typed(did_pop, result);
+                } else {
+                    legacy(PopAttempt {
+                        did_pop,
+                        handled: true,
+                        blocked,
+                        result: result
+                            .and_then(|value| value.downcast_ref::<Value>())
+                            .cloned(),
+                    });
+                }
+            })) && failure.is_none()
+            {
+                failure = Some(payload);
+            }
+        }
+        if let Some(payload) = failure {
+            resume_unwind(payload);
         }
     }
 

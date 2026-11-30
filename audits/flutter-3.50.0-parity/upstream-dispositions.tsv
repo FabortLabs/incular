@@ -6167,3 +6167,5 @@ packages/flutter/test/widgets/pop_scope_test.dart	366	identical PopScopes	partia
 packages/flutter/test/widgets/pop_scope_test.dart	415	nested navigators with PopScope(canPop: false) in between keeps setFrameworkHandlesBack true	partial-match	upstream-pop-scope-mounted-lifetime.md
 packages/flutter/test/widgets/pop_scope_test.dart	40	toggling canPop on root route allows/prevents backs	partial-match	upstream-pop-scope-mounted-lifetime.md#mounted-route-disposition
 packages/flutter/test/widgets/pop_scope_test.dart	321	removing PopScope from the tree removes its effect on navigation	partial-match	upstream-pop-scope-mounted-lifetime.md#mounted-route-disposition
+packages/flutter/test/widgets/pop_scope_test.dart	79	pop scope can receive result	paired-match	upstream-pop-scope-mounted-lifetime.md#results-from-programmatic-pop-attempts
+packages/flutter/test/widgets/pop_scope_test.dart	107	pop scope can have Object? generic type while route has stricter generic type	paired-match	upstream-pop-scope-mounted-lifetime.md#results-from-programmatic-pop-attempts

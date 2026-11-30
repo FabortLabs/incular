@@ -36,7 +36,7 @@ impl Navigator {
         if !self.can_pop() {
             return PopAttempt::unhandled();
         }
-        match self.maybe_pop() {
+        match self.pop_without_mounted_observers() {
             crate::PopResult::Popped(_) => PopAttempt::popped(None),
             crate::PopResult::HandledLocally => PopAttempt::rejected(),
             crate::PopResult::Blocked => PopAttempt::blocked(),

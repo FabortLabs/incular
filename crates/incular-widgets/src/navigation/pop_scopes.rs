@@ -6,11 +6,13 @@ use super::back_dispatch::{
 use crate::Widget;
 use serde_json::Value;
 use std::{
+    any::Any,
     cell::{Cell, RefCell},
     rc::Rc,
 };
 
 type PopCallback = Rc<dyn Fn(bool, Option<Value>)>;
+type AnyPopCallback = Rc<dyn Fn(bool, Option<&dyn Any>)>;
 type ResultCallback = Rc<dyn Fn(Option<Value>)>;
 type PopHandler = Rc<dyn Fn() -> PopAttempt>;
 
@@ -73,6 +75,7 @@ fn mount_back_registration(
 struct PopScopeState {
     can_pop: bool,
     callback: Option<PopCallback>,
+    any_callback: Option<AnyPopCallback>,
 }
 
 /// Retained state owner for [`PopScope`].
@@ -90,6 +93,7 @@ impl Default for PopScopeController {
             state: Rc::new(RefCell::new(PopScopeState {
                 can_pop: true,
                 callback: None,
+                any_callback: None,
             })),
         }
     }
@@ -115,7 +119,20 @@ impl PopScopeController {
 
     /// Installs a callback receiving the final did-pop bit and JSON result.
     pub fn set_on_pop_invoked_with_result(&self, callback: impl Fn(bool, Option<Value>) + 'static) {
-        self.state.borrow_mut().callback = Some(Rc::new(callback));
+        let mut state = self.state.borrow_mut();
+        state.callback = Some(Rc::new(callback));
+        state.any_callback = None;
+    }
+
+    /// Installs an observer of the original programmatic result. The result
+    /// can be downcast without cloning or JSON encoding it.
+    pub fn set_on_pop_invoked_with_any_result(
+        &self,
+        callback: impl Fn(bool, Option<&dyn Any>) + 'static,
+    ) {
+        let mut state = self.state.borrow_mut();
+        state.any_callback = Some(Rc::new(callback));
+        state.callback = None;
     }
 
     /// Installs the compatibility callback that ignores the route result.
@@ -123,21 +140,37 @@ impl PopScopeController {
         self.set_on_pop_invoked_with_result(move |did_pop, _| callback(did_pop));
     }
 
-    /// Invokes the registered callback after a pop attempt.
+    /// Invokes the registered callback after a portable pop attempt.
     pub fn invoke_pop(&self, did_pop: bool, result: Option<Value>) {
-        let callback = self.state.borrow().callback.clone();
-        if let Some(callback) = callback {
-            callback(did_pop, result);
+        self.invoke_result(did_pop, result.as_ref().map(|value| value as &dyn Any));
+    }
+
+    fn invoke_result(&self, did_pop: bool, result: Option<&dyn Any>) {
+        let (legacy, typed) = {
+            let state = self.state.borrow();
+            (state.callback.clone(), state.any_callback.clone())
+        };
+        if let Some(typed) = typed {
+            typed(did_pop, result);
+        } else if let Some(legacy) = legacy {
+            legacy(
+                did_pop,
+                result
+                    .and_then(|value| value.downcast_ref::<Value>())
+                    .cloned(),
+            );
         }
     }
 
     /// Registers the controller as a pop guard in the supplied dispatcher.
     pub fn register(&self, dispatcher: &BackButtonDispatcher) -> BackRegistration {
         let can_pop = self.clone();
-        let callback = self.clone();
-        dispatcher.register_pop_scope(
+        let portable = self.clone();
+        let typed = self.clone();
+        dispatcher.register_typed_pop_scope(
             move || can_pop.can_pop(),
-            move |attempt| callback.invoke_pop(attempt.did_pop, attempt.result),
+            move |attempt| portable.invoke_pop(attempt.did_pop, attempt.result),
+            move |did_pop, result| typed.invoke_result(did_pop, result),
         )
     }
 }
@@ -193,6 +226,17 @@ impl PopScope {
         callback: impl Fn(bool, Option<Value>) + 'static,
     ) -> Self {
         self.controller.set_on_pop_invoked_with_result(callback);
+        self
+    }
+
+    /// Receives the original type-erased result of a programmatic attempt,
+    /// including an opaque result supplied to a rejected pop.
+    #[must_use]
+    pub fn on_pop_invoked_with_any_result(
+        self,
+        callback: impl Fn(bool, Option<&dyn Any>) + 'static,
+    ) -> Self {
+        self.controller.set_on_pop_invoked_with_any_result(callback);
         self
     }
 
