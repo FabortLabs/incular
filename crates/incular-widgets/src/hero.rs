@@ -771,6 +771,7 @@ struct PendingTransition {
     to: RouteHeroes,
     direction: Option<HeroFlightDirection>,
     animation: AnimationController,
+    create_rect_tween: Option<CreateRectTween>,
 }
 
 struct FlightDriver {
@@ -785,7 +786,6 @@ impl Drop for FlightDriver {
 }
 
 struct FlightsInner {
-    create_rect_tween: Option<CreateRectTween>,
     flights: RefCell<HashMap<HeroTag, Flight>>,
     driver: RefCell<Option<FlightDriver>>,
     revision: RefCell<Rc<Cell<u64>>>,
@@ -797,19 +797,18 @@ struct FlightsInner {
 #[derive(Clone)]
 pub struct HeroFlights(Rc<FlightsInner>);
 
-impl HeroFlights {
-    /// Flights use `create_rect_tween` unless the destination hero has its
-    /// own.
-    #[must_use]
-    pub fn new(create_rect_tween: Option<CreateRectTween>) -> Self {
+impl Default for HeroFlights {
+    fn default() -> Self {
         Self(Rc::new(FlightsInner {
-            create_rect_tween,
             flights: RefCell::new(HashMap::new()),
             driver: RefCell::new(None),
             revision: RefCell::new(Rc::new(Cell::new(0))),
         }))
     }
 
+}
+
+impl HeroFlights {
     /// `_maybeStartHeroTransition` once the flight type is known: the
     /// transition from `from` to `to` starts when both are laid out, driven
     /// by `animation`. Without a direction, existing flights of the tags
@@ -820,12 +819,14 @@ impl HeroFlights {
         to: &RouteHeroes,
         direction: Option<HeroFlightDirection>,
         animation: AnimationController,
+        create_rect_tween: Option<CreateRectTween>,
     ) {
         let pending = PendingTransition {
             from: from.clone(),
             to: to.clone(),
             direction,
             animation: animation.clone(),
+            create_rect_tween,
         };
         if direction.is_none() {
             // Nothing flies, so nothing waits for geometry: the revealed
@@ -837,7 +838,7 @@ impl HeroFlights {
             self.invalidate_overlay();
             let flights = Rc::downgrade(&self.0);
             // A controller may call its listeners several times in a
-            // frame, before either route's new links have published.
+            // frame, before either route's new geometry is available.
             // Flutter measures the two heroes after that frame's paint.
             add_post_frame_callback(move |_| {
                 if let Some(inner) = flights.upgrade()
@@ -916,7 +917,7 @@ impl HeroFlights {
                         to_hero: to_hero.clone(),
                         from_route: pending.from.clone(),
                         to_route: pending.to.clone(),
-                        create_rect_tween: self.0.create_rect_tween.clone(),
+                        create_rect_tween: pending.create_rect_tween.clone(),
                         curve,
                     })
                 }

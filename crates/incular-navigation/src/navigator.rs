@@ -28,7 +28,7 @@ pub(super) fn resume_isolated(pending: Option<Box<dyn Any + Send>>) {
     }
 }
 
-use incular_widgets::internal::RouteHeroes;
+use incular_widgets::internal::{HeroFlights, RouteHeroes};
 use serde_json::Value;
 
 use incular_widgets::{Clip, GlobalKey, TraversalEdgeBehavior, Widget};
@@ -788,6 +788,7 @@ struct NavigatorState {
     clip_behavior: Option<Clip>,
     route_directional_traversal_edge_behavior: Option<TraversalEdgeBehavior>,
     observers: Vec<std::rc::Weak<NavigatorObserverEntry>>,
+    scoped_hero_flights: Option<HeroFlights>,
     route_pair_observers: Vec<std::rc::Weak<RoutePairCallback>>,
     on_did_remove_page: Option<PageRemovalCallback>,
     legacy_on_pop_page: Option<LegacyPagePopCallback>,
@@ -915,6 +916,27 @@ impl Navigator {
     pub fn new() -> Self {
         Self::default()
     }
+    pub(crate) fn scoped_hero_flights(&self) -> HeroFlights {
+        self.state
+            .borrow_mut()
+            .scoped_hero_flights
+            .get_or_insert_with(HeroFlights::default)
+            .clone()
+    }
+
+    /// The Navigator owns its overlay entries even when a new controller
+    /// takes over observation of the stack.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn scoped_hero_overlay(&self, enabled: bool) -> Option<Widget> {
+        let flights = if enabled {
+            Some(self.scoped_hero_flights())
+        } else {
+            self.state.borrow().scoped_hero_flights.clone()
+        };
+        flights.map(|flights| flights.overlay())
+    }
+
     pub(crate) fn diagnostic_short_id(&self) -> u32 {
         let mut hash = DefaultHasher::new();
         Rc::as_ptr(&self.state).hash(&mut hash);

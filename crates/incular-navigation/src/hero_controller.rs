@@ -34,6 +34,8 @@ thread_local! {
 #[derive(Clone)]
 pub struct HeroController {
     flights: HeroFlights,
+    create_rect_tween: Option<CreateRectTween>,
+    scoped: Rc<Cell<bool>>,
     observer: Rc<RefCell<Option<NavigatorObserver>>>,
     observe_navigation: Rc<RefCell<Option<NavigationObserver>>>,
     scopes: Rc<RefCell<ScopeClaims>>,
@@ -143,7 +145,9 @@ impl HeroController {
 
     fn with_flights(create_rect_tween: Option<CreateRectTween>) -> Self {
         Self {
-            flights: HeroFlights::new(create_rect_tween),
+            flights: HeroFlights::default(),
+            create_rect_tween,
+            scoped: Rc::new(Cell::new(false)),
             observer: Rc::new(RefCell::new(None)),
             observe_navigation: Rc::new(RefCell::new(None)),
             scopes: Rc::new(RefCell::new(ScopeClaims::default())),
@@ -179,19 +183,29 @@ impl HeroController {
     /// From then on its routes register their heroes; a route already
     /// mounted rebuilds its content once to do so.
     pub fn attach(&self, navigator: &Navigator) {
-        if self
-            .observer
-            .borrow()
-            .as_ref()
-            .and_then(NavigatorObserver::navigator)
-            .is_some_and(|current| current.downgrade().points_to(navigator))
+        self.attach_mode(navigator, false);
+    }
+
+    fn attach_mode(&self, navigator: &Navigator, scoped: bool) {
+        if self.scoped.get() == scoped
+            && self
+                .observer
+                .borrow()
+                .as_ref()
+                .and_then(NavigatorObserver::navigator)
+                .is_some_and(|current| current.downgrade().points_to(navigator))
         {
             return;
         }
         for route in navigator.routes() {
             route.heroes().activate();
         }
-        let flights = self.flights.clone();
+        let flights = if scoped {
+            navigator.scoped_hero_flights()
+        } else {
+            self.flights.clone()
+        };
+        let create_rect_tween = self.create_rect_tween.clone();
         let routes = navigator.downgrade();
         let observe = Rc::downgrade(&self.observe_navigation);
         // A pop commits `Popped` immediately before its `ActiveRouteChanged`,
@@ -225,6 +239,7 @@ impl HeroController {
                             previous,
                             current,
                             popped == Some(previous.id),
+                            create_rect_tween.clone(),
                         );
                     }
                 }
@@ -237,6 +252,7 @@ impl HeroController {
                 callback(&event);
             }
         });
+        self.scoped.set(scoped);
         *self.observer.borrow_mut() = Some(observer);
     }
 
@@ -288,7 +304,7 @@ impl HeroController {
             scopes.validation_queued |= validate;
             (claim, validate)
         };
-        self.attach(navigator);
+        self.attach_mode(navigator, true);
         if validate {
             let controller = self.clone();
             incular_animation::scheduler::add_post_frame_callback(move |_| {
@@ -322,7 +338,7 @@ impl HeroController {
                 .is_some_and(|released| owner.downgrade().points_to(released))
         }) {
             if let Some(fallback) = fallback {
-                self.attach(&fallback);
+                self.attach_mode(&fallback, true);
             } else {
                 self.detach();
             }
@@ -373,7 +389,13 @@ impl HeroController {
 
     /// Computes the flight for `didChangeTop`; popped selects the old
     /// route's reverse animation rather than the new route's push.
-    fn maybe_start_hero_transition(flights: &HeroFlights, from: &Route, to: &Route, popped: bool) {
+    fn maybe_start_hero_transition(
+        flights: &HeroFlights,
+        from: &Route,
+        to: &Route,
+        popped: bool,
+        create_rect_tween: Option<CreateRectTween>,
+    ) {
         let is_page = |route: &Route| matches!(route.presentation, RoutePresentation::Page { .. });
         if from.id == to.id || !is_page(from) || !is_page(to) {
             return;
@@ -408,7 +430,13 @@ impl HeroController {
         } else {
             new_animation
         };
-        flights.transition(from.heroes(), to.heroes(), direction, animation);
+        flights.transition(
+            from.heroes(),
+            to.heroes(),
+            direction,
+            animation,
+            create_rect_tween,
+        );
     }
 }
 

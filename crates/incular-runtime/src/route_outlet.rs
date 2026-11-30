@@ -1177,11 +1177,14 @@ impl RouteOutlet {
         let clip = navigator.clip_behavior();
         let stack = FocusTraversalGroup::with_inherited_policy_builder(move |context| {
             let mut scoped_children = children.clone();
-            if let Some(controller) = HeroControllerScope::maybe_of(context) {
-                let controller_id = controller.scope_id();
-                scoped_children.push(controller.overlay().with_key(Key::String(format!(
-                    "route-hero-overlay-{namespace}-{controller_id}",
+            let controller = HeroControllerScope::maybe_of(context);
+            if let Some(overlay) = navigator.scoped_hero_overlay(controller.is_some()) {
+                scoped_children.push(overlay.with_key(Key::String(format!(
+                    "route-hero-overlay-{namespace}",
                 ))));
+            }
+            if let Some(controller) = controller {
+                let controller_id = controller.scope_id();
                 let attachment = Widget::from(SizedBox::shrink())
                     .observe_retained_mount({
                         let navigator = navigator.clone();

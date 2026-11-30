@@ -335,3 +335,66 @@ fn an_inherited_controller_automatically_paints_its_shuttle_in_the_navigator_ove
     assert!(runtime.tree().element_with_key(&shuttle_key()).is_none());
     assert!(!paints_shuttle(&present(&mut runtime, 25)));
 }
+
+/// heroes_test.dart:505
+#[test]
+fn moving_to_a_new_controller_does_not_remove_the_already_flying_shuttle() {
+    use incular_navigation::HeroControllerScope;
+
+    let nav = Navigator::new();
+    let original = HeroController::new();
+    let replacement = HeroController::new();
+    nav.push(Route::new("/home", hero_page(10., 20., 40., 40., BLUE)));
+    let mut runtime = Runtime::new(Stack::new(Vec::<Widget>::new()).into()).unwrap();
+    let outlet = Rc::new(RefCell::new(RouteOutlet::new(
+        &nav,
+        &runtime.spawner().scope(),
+    )));
+    let root = runtime.tree().root().unwrap();
+    let scoped = |controller: &HeroController| {
+        Stack::new([Widget::from(HeroControllerScope::new(
+            controller.clone(),
+            outlet.borrow().widget(),
+        ))])
+        .into()
+    };
+    let constraints = Constraints::tight(Size::new(800., 600.));
+    let clock = Instant::now();
+    let at = |ms| clock + Duration::from_millis(ms);
+    runtime.schedule_update(root, scoped(&original)).unwrap();
+    runtime.run_frame_at(constraints, at(0)).unwrap();
+    RouteOutlet::attach(&outlet, &mut runtime).unwrap();
+    let draw = |runtime: &mut Runtime, ms| {
+        let list = RouteOutlet::present_frame_at(&outlet, runtime, constraints, at(ms))
+            .unwrap()
+            .0;
+        runtime.tree().verify_invariants().unwrap();
+        list
+    };
+    draw(&mut runtime, 0);
+
+    nav.push(PageRouteBuilder::new("/details", hero_page(100., 150., 80., 60., ORANGE)).build());
+    assert!(runtime.tree().element_with_key(&shuttle_key()).is_none());
+    draw(&mut runtime, 1);
+    assert!(paints_shuttle(&draw(&mut runtime, 31)));
+    let flying = runtime.tree().element_with_key(&shuttle_key()).unwrap();
+
+    runtime.schedule_update(root, scoped(&replacement)).unwrap();
+    let swapped = draw(&mut runtime, 32);
+    assert!(original.navigator().is_none());
+    assert!(replacement.navigator().is_some());
+    assert_eq!(
+        runtime.tree().element_with_key(&shuttle_key()),
+        Some(flying),
+        "replacing a controller must not recreate an existing flight"
+    );
+    assert!(paints_shuttle(&swapped));
+    assert!(paints_shuttle(&draw(&mut runtime, 110)));
+    assert!(!paints_shuttle(&draw(&mut runtime, 330)));
+    assert!(runtime.tree().element_with_key(&shuttle_key()).is_none());
+
+    assert!(nav.pop().is_some());
+    draw(&mut runtime, 350);
+    assert!(paints_shuttle(&draw(&mut runtime, 380)));
+    assert!(!paints_shuttle(&draw(&mut runtime, 680)));
+}

@@ -38,3 +38,26 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_navigation_initial_focus --test flutter350_navigator_interrupted_pages \
   -- --test-threads=1
 ```
+
+## Swapping a controller during a flight
+
+Pinned `heroes_test.dart:505` passed. On the previous public native
+code, replacing the inherited controller at 32 ms removed a shuttle
+that was already painting: its live element went from present to
+`None`. The mounted Navigator now owns the scoped overlay rather
+than either controller, so a swap changes the observer but preserves
+the same shuttle element and its paint until the route settles. A
+subsequent pop verifies that the replacement actually drives a new
+flight; no old controller retains the Navigator's subscription.
+The explicit manually mounted controller API is unaffected. All
+17 focused tests across Hero paint, interruption, scope, and bulk
+replacement passed.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream \
+  widgets/heroes_test.dart 'Heroes still animate after hero controller is swapped.'
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_hero_regression --test flutter350_hero_interruption \
+  --test flutter350_navigator_hero_scope --test flutter350_navigator_bulk_replace \
+  -- --test-threads=1
+```
