@@ -43,3 +43,21 @@ tooltip beneath a vertical drag recognizer. Its real down and up
 events allow the tap to win, do not dispatch a vertical drag, and
 start a three-second touch deadline. The tooltip stays present just
 before that deadline and is gone after it.
+
+## Removal, rebuild boundaries, and diagnostics
+
+The five exact pinned registrations at 731, 1704, 1728, 2267,
+and 2537 passed. On the native runtime a stationary mouse continues
+hovering while the owning widget is removed. The next frame frees
+both the keyed overlay and the tooltip annotation; the disposed
+controller cannot reopen it. Connecting and disconnecting a mouse
+does not rebuild the anchor. Explicit show and global dismissal
+also leave the counted anchor untouched, and intermediate opacity
+frames do not invoke the popup builder again.
+
+Rust's Debug output uses Rust's formatting rather than Dart's
+DiagnosticsNode strings. The matching fields expose the semantic
+tooltip, trigger mode, enableFeedback, and the three configured
+timers. Default hover and touch delays are 0 and 1.5 seconds, and a
+configured 1/2 second pair does not change the 100 ms exit delay.
+All five focused native lifecycle and diagnostics tests passed.

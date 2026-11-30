@@ -7166,3 +7166,8 @@ packages/flutter/test/widgets/raw_tooltip_test.dart	2443	Mouse tap and hover ove
 packages/flutter/test/widgets/raw_tooltip_test.dart	683	Tooltip is dismissed after a tap and touchDelay expired when competing with a GestureDetector	paired-match	upstream-raw-tooltip-trigger-extra.md#tap-arbitration-with-an-ancestor-drag
 packages/flutter/test/widgets/raw_tooltip_test.dart	1355	Does tooltip contribute semantics	paired-match	upstream-raw-tooltip-overlay-semantics.md
 packages/flutter/test/widgets/raw_tooltip_test.dart	1422	Tooltip semantics does not merge into child	paired-match	upstream-raw-tooltip-overlay-semantics.md
+packages/flutter/test/widgets/raw_tooltip_test.dart	731	Dispatch the mouse events before tip overlay detached	paired-match	upstream-raw-tooltip-trigger-extra.md#removal-rebuild-boundaries-and-diagnostics
+packages/flutter/test/widgets/raw_tooltip_test.dart	1704	default RawTooltip debugFillProperties	paired-match	upstream-raw-tooltip-trigger-extra.md#removal-rebuild-boundaries-and-diagnostics
+packages/flutter/test/widgets/raw_tooltip_test.dart	1728	RawTooltip implements debugFillProperties	paired-match	upstream-raw-tooltip-trigger-extra.md#removal-rebuild-boundaries-and-diagnostics
+packages/flutter/test/widgets/raw_tooltip_test.dart	2267	Does not rebuild on mouse connect/disconnect	paired-match	upstream-raw-tooltip-trigger-extra.md#removal-rebuild-boundaries-and-diagnostics
+packages/flutter/test/widgets/raw_tooltip_test.dart	2537	Tooltip does not rebuild for show/hide animation	paired-match	upstream-raw-tooltip-trigger-extra.md#removal-rebuild-boundaries-and-diagnostics
