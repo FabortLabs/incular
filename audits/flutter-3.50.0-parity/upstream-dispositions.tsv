@@ -6951,3 +6951,5 @@ packages/flutter/test/widgets/image_test.dart	2270	Verify Image resets its Image
 packages/flutter/test/widgets/image_test.dart	2296	Verify Image resets its ErrorListeners	paired-mismatch	upstream-image-grid-and-source-handoff.md
 packages/flutter/test/widgets/image_test.dart	2322	Image defers loading while fast scrolling	paired-match	upstream-image-grid-and-source-handoff.md
 packages/flutter/test/widgets/image_test.dart	2657	Image opacity	paired-match	upstream-provider-image-opacity-raster.md
+packages/flutter/test/widgets/image_test.dart	2652	Rotated images	paired-mismatch	upstream-provider-image-edge-and-debug-raster.md#rotated-image-edges
+packages/flutter/test/widgets/image_test.dart	2859	Failed image loads in debug mode	paired-match	upstream-provider-image-edge-and-debug-raster.md#missing-asset-while-debugging

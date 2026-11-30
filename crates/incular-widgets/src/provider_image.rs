@@ -354,6 +354,10 @@ struct ProviderImageState {
     chunk_binding: RefCell<Option<ChunkBinding>>,
     live: RefCell<Option<ImageStreamLiveUse>>,
     error: RefCell<Option<ImageError>>,
+    #[cfg(debug_assertions)]
+    debug_reported: Rc<RefCell<Option<ImageError>>>,
+    #[cfg(debug_assertions)]
+    debug_error_observer: RefCell<Option<incular_image::ImageFrameSubscription>>,
     /// `_imageInfo`: the image last shown, kept across providers when the
     /// playback is gapless.
     image: RefCell<Option<DisplayedProviderFrame>>,
@@ -390,6 +394,8 @@ impl RetainedState for ProviderImageState {
 impl ProviderImageState {
     fn dispose_mount(&self) {
         self.live.borrow_mut().take();
+        #[cfg(debug_assertions)]
+        self.debug_error_observer.borrow_mut().take();
         self.stop_observing_chunks();
         self.stream.borrow_mut().take();
         self.image.borrow_mut().take();
@@ -432,6 +438,11 @@ impl ProviderImageState {
         self.frame.set(None);
         self.synchronous.set(false);
         self.error.borrow_mut().take();
+        #[cfg(debug_assertions)]
+        {
+            self.debug_reported.borrow_mut().take();
+            self.debug_error_observer.borrow_mut().take();
+        }
         self.live.borrow_mut().take();
         self.stop_observing_chunks();
         // `_resolveImage` wraps the provider in a `ScrollAwareImageProvider`.
@@ -506,6 +517,22 @@ impl ProviderImageState {
         let resuming = !paused && !active && has_frame;
         let frozen = paused && has_frame;
         let mut progress = None;
+        #[cfg(debug_assertions)]
+        if frozen || config.error_builder.is_some() {
+            self.debug_error_observer.borrow_mut().take();
+        } else if self.debug_error_observer.borrow().is_none() {
+            // Asset errors in debug are reported as soon as the stream
+            // delivers them, before the layout which paints the fallback.
+            let reported = self.debug_reported.clone();
+            let observer = stream.listen_frame_with_error_handler(true, move |result, _| {
+                if let Err(error) = result
+                    && note_debug_report(&reported, &error)
+                {
+                    report_debug_image_failure(&error.to_string());
+                }
+            });
+            self.debug_error_observer.replace(Some(observer));
+        }
         if frozen {
             // Retain the stream and displayed pixels, but stop listening.
             self.live.borrow_mut().take();
@@ -532,6 +559,8 @@ impl ProviderImageState {
                 ImageLoadState::Ready(image) => {
                     self.stop_observing_chunks();
                     self.error.borrow_mut().take();
+                    #[cfg(debug_assertions)]
+                    self.debug_reported.borrow_mut().take();
                     if paused {
                         self.live.borrow_mut().take();
                     }
@@ -567,8 +596,12 @@ impl ProviderImageState {
             }
         }
         let error = self.error.borrow().clone();
-        if let (Some(error), Some(builder)) = (&error, &config.error_builder) {
-            return builder(context, error);
+        if let Some(error) = &error {
+            if let Some(builder) = &config.error_builder {
+                return builder(context, error);
+            }
+            #[cfg(debug_assertions)]
+            return debug_image_failure(error, note_debug_report(&self.debug_reported, error));
         }
         let raw = {
             let displayed = self.image.borrow();
@@ -589,12 +622,62 @@ fn playback_paused(context: &BuildContext<'_>) -> bool {
             .unwrap_or_else(|| context.disable_animations())
 }
 
+#[cfg(debug_assertions)]
+fn note_debug_report(reported: &RefCell<Option<ImageError>>, error: &ImageError) -> bool {
+    let mut reported = reported.borrow_mut();
+    if reported.as_ref() == Some(error) {
+        false
+    } else {
+        reported.replace(error.clone());
+        true
+    }
+}
+
+#[cfg(debug_assertions)]
+fn report_debug_image_failure(message: &str) {
+    use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails};
+
+    FlutterError::report_error(
+        &FlutterErrorDetails::new(message)
+            .library("image resource service")
+            .context(ErrorDescription::new("resolving an image stream")),
+    );
+}
+
+#[cfg(debug_assertions)]
+fn debug_image_failure(error: &ImageError, report: bool) -> Widget {
+    use incular_core::{Color, Offset};
+    use incular_rendering::Shadow;
+    use incular_text::{TextAlign, TextStyle};
+
+    use crate::{Alignment, FittedBox, Padding, Placeholder, Positioned, Stack, Text, TextDirection};
+
+    let message = error.to_string();
+    if report {
+        report_debug_image_failure(&message);
+    }
+    let watermark = Text::new(message)
+        .text_direction(TextDirection::Ltr)
+        .align(TextAlign::Center)
+        .style(TextStyle::default().shadow(Shadow::new(Color::BLACK, Offset::ZERO, 1.)));
+    Stack::new([
+        Widget::from(Positioned::fill(
+            Placeholder::new().color(Color::rgba(141, 2, 31, 207)),
+        )),
+        Widget::from(Padding::all(4., FittedBox::new(watermark))),
+    ])
+    .alignment(Alignment::CENTER)
+    .into()
+}
+
 #[derive(Default)]
 struct PlaybackFrame {
     image: Option<ImageInfo>,
     frame: Option<u32>,
     synchronous: bool,
     error: Option<ImageError>,
+    #[cfg(debug_assertions)]
+    debug_reported: bool,
 }
 
 struct PlaybackImageState {
@@ -638,6 +721,10 @@ impl PlaybackImageState {
     fn on_frame(&self, result: Result<ImageInfo, ImageError>, synchronous: bool) {
         let displayed_frame = {
             let mut displayed = self.displayed.borrow_mut();
+            #[cfg(debug_assertions)]
+            {
+                displayed.debug_reported = false;
+            }
             match result {
                 Ok(image) => {
                     displayed.image = Some(image);
@@ -716,8 +803,18 @@ impl PlaybackImageState {
                 displayed.error.clone(),
             )
         };
-        if let (Some(error), Some(builder)) = (&error, &config.error_builder) {
-            return builder(context, error);
+        if let Some(error) = &error {
+            if let Some(builder) = &config.error_builder {
+                return builder(context, error);
+            }
+            #[cfg(debug_assertions)]
+            {
+                let report = !std::mem::replace(
+                    &mut self.displayed.borrow_mut().debug_reported,
+                    true,
+                );
+                return debug_image_failure(error, report);
+            }
         }
         let scale = image.as_ref().map(|info| info.scale() * provider_density);
         let debug_label = image.as_ref().and_then(ImageInfo::shared_debug_label);

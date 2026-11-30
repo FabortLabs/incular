@@ -2262,6 +2262,8 @@ dependencies = [
  "getrandom 0.3.4",
  "global-hotkey",
  "incular-accessibility",
+ "incular-animation",
+ "incular-assets",
  "incular-config",
  "incular-core",
  "incular-devtools",

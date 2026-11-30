@@ -481,7 +481,10 @@ impl ImageStream {
         self.listen_frame_with_error_handler(false, listener)
     }
 
-    pub(crate) fn listen_frame_with_error_handler(
+    /// Registers a one-shot framework callback that can handle the stream
+    /// error itself, rather than invoking the stream's fallback reporter.
+    #[doc(hidden)]
+    pub fn listen_frame_with_error_handler(
         &self,
         handles_error: bool,
         listener: impl FnOnce(Result<ImageHandle, ImageError>, bool) + 'static,

@@ -180,12 +180,32 @@ fn a_failure_shows_the_error_builder() {
 }
 
 #[test]
-fn a_failure_without_an_error_builder_is_the_empty_box() {
+fn a_failure_without_an_error_builder_uses_the_debug_placeholder_or_empty_release_box() {
+    use incular_rendering::PaintCommand;
     let (provider, completer) = deferred(1);
     let mut harness = Harness::new(Image::provider(provider).width(10.).height(6.));
-    completer.fail(ImageError::InvalidDimensions);
-    harness.layout();
-    assert_eq!(harness.size(), Size::new(10., 6.));
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    incular_core::FlutterError::with_error_handler(
+        {
+            let reports = reports.clone();
+            move |details| reports.borrow_mut().push(details.to_string())
+        },
+        || {
+            completer.fail(ImageError::InvalidDimensions);
+            harness.layout();
+        },
+    );
+    if cfg!(debug_assertions) {
+        assert_eq!(reports.borrow().len(), 1);
+        assert!(reports.borrow()[0].contains("invalid image dimensions"));
+        assert!(harness.tree.paint().commands().iter().any(|command| {
+            matches!(command, PaintCommand::StrokePath { brush: incular_rendering::Brush::Solid(color), .. }
+                if *color == Color::rgba(141, 2, 31, 207))
+        }));
+    } else {
+        assert!(reports.borrow().is_empty());
+        assert_eq!(harness.size(), Size::new(10., 6.));
+    }
 }
 
 #[test]
