@@ -6,7 +6,9 @@ use incular_core::{
     DragStartBehavior, Offset, PointerDeviceKind, PointerPhase, Size, time::Instant,
 };
 use incular_gestures::PointerEvent;
-use incular_scroll::{ScrollController, ScrollNotification, ScrollNotificationType};
+use incular_scroll::{
+    ScrollController, ScrollDragDetails, ScrollNotification, ScrollNotificationType,
+};
 use incular_widgets::{
     NotificationListener, Padding, SingleChildScrollView, SizedBox, Widget, WidgetsApp,
     internal::WidgetTree,
@@ -178,6 +180,85 @@ fn scroll_notifications_reach_the_home_listener_in_a_widgets_app() {
     assert_eq!(kinds(&events), LIFECYCLE);
 }
 
+fn assert_physical_drag_details(events: &[ScrollNotification], now: Instant) {
+    assert_eq!(events.len(), 5);
+    assert_eq!(events[0].depth, 0);
+    assert_eq!(
+        events[0].drag_details,
+        Some(ScrollDragDetails::Start {
+            source_time: Some(now),
+            global_position: Offset::new(100., 100.),
+            local_position: Offset::new(100., 100.),
+            kind: Some(PointerDeviceKind::Touch),
+        })
+    );
+    assert_eq!(events[1].drag_details, None);
+    assert_eq!(events[2].depth, 0);
+    assert_eq!(events[2].delta, 10.);
+    assert_eq!(
+        events[2].drag_details,
+        Some(ScrollDragDetails::Update {
+            source_time: Some(now + Duration::from_secs(1)),
+            global_position: Offset::new(90., 90.),
+            local_position: Offset::new(90., 90.),
+            delta: Offset::new(0., -10.),
+            primary_delta: Some(-10.),
+            kind: PointerDeviceKind::Touch,
+        })
+    );
+    assert_eq!(events[3].depth, 0);
+    let Some(ScrollDragDetails::End { velocity, .. }) = events[3].drag_details else {
+        panic!("a slow release keeps its physical details: {:?}", events[3]);
+    };
+    assert_eq!(velocity, Offset::ZERO);
+    assert_eq!(events[4].drag_details, None);
+}
+
+#[test]
+fn slow_drag_notifications_carry_the_physical_samples_but_jumps_do_not() {
+    let events = Events::default();
+    let controller = ScrollController::new();
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        observe(
+            SingleChildScrollView::new(SizedBox::new().height(1200.))
+                .controller(controller.clone()),
+            &events,
+        )
+        .into(),
+    )
+    .unwrap();
+    let now = Instant::now();
+    frame(&mut tree, now);
+    events.borrow_mut().clear();
+    let start = now + Duration::from_secs(1);
+    touch(
+        &mut tree,
+        start,
+        Offset::new(100., 100.),
+        Offset::new(-10., -10.),
+    );
+    assert_eq!(kinds(&events), LIFECYCLE);
+    assert_physical_drag_details(&events.borrow(), start);
+
+    events.borrow_mut().clear();
+    assert!(controller.jump_to(30.));
+    assert_eq!(
+        kinds(&events),
+        [
+            ScrollNotificationType::Start,
+            ScrollNotificationType::Update,
+            ScrollNotificationType::End,
+        ]
+    );
+    assert!(
+        events
+            .borrow()
+            .iter()
+            .all(|event| event.drag_details.is_none())
+    );
+}
+
 #[test]
 fn observer_forwards_metrics_and_scrolls_without_stopping_bubbling() {
     use incular_widgets::{Builder, ScrollNotificationObserver, ScrollNotificationObserverState};
@@ -236,6 +317,7 @@ fn observer_forwards_metrics_and_scrolls_without_stopping_bubbling() {
     );
     assert_eq!(kinds(&observer_events), LIFECYCLE);
     assert_eq!(*observer_events.borrow(), *outer_events.borrow());
+    assert_physical_drag_details(&observer_events.borrow(), now + Duration::from_secs(2));
 
     drop(subscription.borrow_mut().take());
     observer_events.borrow_mut().clear();
@@ -296,4 +378,119 @@ fn removing_a_later_observer_registration_takes_effect_during_delivery() {
             (1, ScrollNotificationType::End),
         ]
     );
+}
+
+#[test]
+fn a_ballistic_end_does_not_replay_the_original_release_details() {
+    use incular_scroll::ScrollPhysics;
+
+    let events = Events::default();
+    let controller = ScrollController::new();
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        observe(
+            SingleChildScrollView::new(SizedBox::new().height(2400.))
+                .controller(controller.clone())
+                .physics(ScrollPhysics::clamping()),
+            &events,
+        )
+        .into(),
+    )
+    .unwrap();
+    let start = Instant::now();
+    frame(&mut tree, start);
+    events.borrow_mut().clear();
+
+    let send = |tree: &mut WidgetTree, phase, y, millis| {
+        tree.dispatch_pointer_gesture_in_window(
+            0,
+            1,
+            PointerDeviceKind::Touch,
+            PointerEvent {
+                pointer: 1,
+                position: Offset::new(100., y),
+                phase,
+                time: start + Duration::from_millis(millis),
+            },
+        );
+    };
+    send(&mut tree, PointerPhase::Down, 350., 0);
+    for i in 1..=8 {
+        send(&mut tree, PointerPhase::Move, 350. - 20. * i as f32, 10 * i);
+        frame(&mut tree, start + Duration::from_millis(10 * i));
+    }
+    send(&mut tree, PointerPhase::Up, 190., 90);
+    assert_eq!(controller.offset(), 160.);
+    assert!(!kinds(&events).contains(&ScrollNotificationType::End));
+    assert!(matches!(
+        events.borrow()[0].drag_details,
+        Some(ScrollDragDetails::Start { .. })
+    ));
+    assert!(matches!(
+        events.borrow().last().unwrap().drag_details,
+        Some(ScrollDragDetails::Update { .. })
+    ));
+
+    for tick in 0..300 {
+        if !tree.pump_scroll_flings(start + Duration::from_millis(90 + tick * 16), false) {
+            break;
+        }
+        assert_ne!(tick, 299, "fling did not settle");
+    }
+    assert!(controller.offset() > 160.);
+    let records = events.borrow();
+    let ends: Vec<_> = records
+        .iter()
+        .filter(|n| n.kind == ScrollNotificationType::End)
+        .collect();
+    assert_eq!(ends.len(), 1);
+    assert_eq!(ends[0].drag_details, None);
+}
+
+#[test]
+fn a_reentrant_jump_does_not_inherit_the_active_drag_sample() {
+    use std::cell::Cell;
+
+    let events = Events::default();
+    let controller = ScrollController::new();
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        observe(
+            SingleChildScrollView::new(SizedBox::new().height(1200.))
+                .controller(controller.clone()),
+            &events,
+        )
+        .into(),
+    )
+    .unwrap();
+    let now = Instant::now();
+    frame(&mut tree, now);
+    events.borrow_mut().clear();
+
+    let viewport = controller.clone();
+    let jumped = Rc::new(Cell::new(false));
+    let seen = jumped.clone();
+    let _listener = controller.add_listener(move |notice| {
+        if notice.kind == ScrollNotificationType::UserScroll
+            && notice.delta != 0.
+            && !seen.replace(true)
+        {
+            assert!(viewport.jump_to(30.));
+        }
+        false
+    });
+    touch(
+        &mut tree,
+        now + Duration::from_secs(1),
+        Offset::new(100., 100.),
+        Offset::new(-10., -10.),
+    );
+    assert!(jumped.get());
+    assert_eq!(controller.offset(), 40.);
+    let ledger = events.borrow();
+    let update = ledger
+        .iter()
+        .find(|event| event.kind == ScrollNotificationType::Update && event.metrics.pixels == 30.)
+        .expect("reentrant jump update");
+    assert_eq!(update.drag_details, None);
 }

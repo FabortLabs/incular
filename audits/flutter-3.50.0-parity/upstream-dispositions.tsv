@@ -6363,7 +6363,7 @@ packages/flutter/test/widgets/sliver_main_axis_group_test.dart	1359	With SliverL
 packages/flutter/test/widgets/list_view_builder_test.dart	286	ListView.builder 30 items with big jump, using prototypeItem	paired-match	upstream-live-prototype-extent.md#listview-prototype-laziness-and-visible-rows
 packages/flutter/test/widgets/scroll_view_test.dart	1730	if prototypeItem is non-null, children have same extent in the scroll direction	paired-match	upstream-live-prototype-extent.md#listview-prototype-laziness-and-visible-rows
 packages/flutter/test/widgets/scroll_notification_test.dart	10	ScrollMetricsNotification test	paired-match	upstream-scroll-notifications.md
-packages/flutter/test/widgets/scroll_notification_test.dart	72	Scroll notification basics	reference-ran-incular-open	upstream-scroll-notifications.md#remaining-payload-and-observer
+packages/flutter/test/widgets/scroll_notification_test.dart	72	Scroll notification basics	paired-match	upstream-scroll-notifications.md#physical-drag-payloads
 packages/flutter/test/widgets/scroll_notification_test.dart	115	Scroll notification depth	paired-match	upstream-scroll-notifications.md
 packages/flutter/test/widgets/scroll_notification_test.dart	172	ScrollNotifications bubble past app widget tree	paired-match	upstream-scroll-notifications.md
-packages/flutter/test/widgets/scroll_notification_test.dart	218	ScrollNotificationObserver	partial-match	upstream-scroll-notifications.md#observer-lookup-and-listener-lifecycle
+packages/flutter/test/widgets/scroll_notification_test.dart	218	ScrollNotificationObserver	paired-match	upstream-scroll-notifications.md#physical-drag-payloads

@@ -316,7 +316,7 @@ impl WidgetTree {
         physics: ScrollPhysics,
         remainder: Rc<std::cell::Cell<f32>>,
         carried_velocity: Rc<std::cell::Cell<Option<f32>>>,
-    ) -> (GestureCallbacks, Rc<std::cell::Cell<Option<f32>>>) {
+    ) -> (GestureCallbacks, Rc<Cell<Option<ScrollDragRelease>>>) {
         let controller = controller.clone();
         // The recognizer reports each update as the movement since the
         // previous event (Flutter `DragUpdateDetails.primaryDelta`), which
@@ -376,11 +376,19 @@ impl WidgetTree {
             }
             // Content follows the finger.
             let logical = if reverse { step } else { -step };
-            controller.set_drag_position(Some(details.local_position));
+            let sample = ScrollDragDetails::Update {
+                source_time: details.source_time,
+                global_position: details.global_position,
+                local_position: details.local_position,
+                delta: details.delta,
+                primary_delta: details.primary_delta,
+                kind: details.kind,
+            };
             // A drive delegate (NestedScrollView, DraggableScrollableSheet)
             // may take the update over, as Flutter custom positions do.
-            let result = controller.apply_user_drag(physics, logical);
-            controller.set_drag_position(None);
+            let result = controller.with_drag_update_details(sample, || {
+                controller.apply_user_drag(physics, logical)
+            });
             // Back to finger units: the reversal sign is its own
             // inverse, so this is exactly input minus consumed.
             remainder.set(if reverse {
@@ -391,8 +399,8 @@ impl WidgetTree {
         });
         // Release velocity in offset space, recorded for a fling handoff.
         // Same sign convention as the drive above.
-        let end_velocity = Rc::new(std::cell::Cell::new(None));
-        let end_velocity_for_callback = end_velocity.clone();
+        let release = Rc::new(std::cell::Cell::new(None));
+        let release_for_callback = release.clone();
         let record = Rc::new(move |details: DragEndDetails| {
             let main = details.primary_velocity.unwrap_or(0.);
             let mut velocity = if reverse { main } else { -main };
@@ -407,7 +415,15 @@ impl WidgetTree {
                     velocity += carried;
                 }
             }
-            end_velocity_for_callback.set(Some(velocity));
+            release_for_callback.set(Some(ScrollDragRelease {
+                velocity,
+                details: ScrollDragDetails::End {
+                    global_position: details.global_position,
+                    local_position: details.local_position,
+                    velocity: details.velocity.pixels_per_second,
+                    primary_velocity: details.primary_velocity,
+                },
+            }));
         });
         let callbacks = match axis {
             Axis::Horizontal => GestureCallbacks {
@@ -423,7 +439,7 @@ impl WidgetTree {
                 ..GestureCallbacks::default()
             },
         };
-        (callbacks, end_velocity)
+        (callbacks, release)
     }
 
     /// Scrollable viewports from `element` outward holding the live
@@ -670,7 +686,12 @@ impl WidgetTree {
     /// its finish stays silent while the newer activity survives. Only
     /// a closed bracket re-opens here: when someone else owns an open
     /// bracket, moves drive under it and this stream takes nothing.
-    fn open_scroll_bracket(&mut self, key: GestureArenaKey, member: GestureArenaMember) {
+    fn open_scroll_bracket(
+        &mut self,
+        key: GestureArenaKey,
+        member: GestureArenaMember,
+        details: Option<ScrollDragDetails>,
+    ) {
         let Some(attachment) = self
             .input
             .scroll_brackets
@@ -714,9 +735,10 @@ impl WidgetTree {
             });
         if bracket.controller.current_activity_id().is_none() {
             bracket.activity = Some(
-                bracket
-                    .controller
-                    .start_owned_activity(ActivityOrigin::Drag),
+                details.map_or_else(
+                    || bracket.controller.start_owned_activity(ActivityOrigin::Drag),
+                    |details| bracket.controller.start_owned_drag_activity(details),
+                ),
             );
         }
     }
@@ -742,7 +764,7 @@ impl WidgetTree {
         bracket.controller = cross.controller;
         bracket.attachment = cross.attachment;
         bracket.physics = cross.physics;
-        bracket.end_velocity = cross.end_velocity;
+        bracket.release = cross.release;
         bracket.axis = cross.axis;
         bracket.remainder = cross.remainder;
         bracket.outer = cross.outer;
@@ -1576,7 +1598,7 @@ impl WidgetTree {
                     };
                     let carried_velocity =
                         Rc::new(std::cell::Cell::new((carried != 0.).then_some(carried)));
-                    let (callbacks, end_velocity) = Self::scroll_drag_callbacks(
+                    let (callbacks, release) = Self::scroll_drag_callbacks(
                         &controller,
                         axis,
                         reverse,
@@ -1612,7 +1634,7 @@ impl WidgetTree {
                         let (element, controller, cross_axis, reverse, physics) =
                             chain[index].clone();
                         let remainder = Rc::new(std::cell::Cell::new(0.0f32));
-                        let (cross_callbacks, end_velocity) = Self::scroll_drag_callbacks(
+                        let (cross_callbacks, release) = Self::scroll_drag_callbacks(
                             &controller,
                             cross_axis,
                             reverse,
@@ -1645,7 +1667,7 @@ impl WidgetTree {
                                 .expect("chain holds live leases"),
                             controller,
                             physics,
-                            end_velocity,
+                            release,
                             axis: cross_axis,
                             remainder,
                             outer: nested(&chain[index + 1..]),
@@ -1706,7 +1728,7 @@ impl WidgetTree {
                                 .expect("chain holds live leases"),
                             controller,
                             physics,
-                            end_velocity,
+                            release,
                             activity: None,
                             nested_header_activity: None,
                             axis,
@@ -2212,14 +2234,22 @@ impl WidgetTree {
             self.start_driven_scroll(bracket.controller, request, completion);
             return;
         }
-        let velocity = if cancelled {
-            0.
-        } else if let Some(velocity) = bracket.end_velocity.get() {
-            velocity
+        let release = if cancelled {
+            None
+        } else if let Some(release) = bracket.release.get() {
+            Some(release)
         } else {
             finish_header(&mut header);
             activity.finish();
             return;
+        };
+        let velocity = release.map_or(0., |release| release.velocity);
+        let finish_release = |activity: OwnedActivity| {
+            if let Some(release) = release {
+                activity.finish_with_drag_details(release.details);
+            } else {
+                activity.finish();
+            }
         };
         // A drive delegate replaces the ballistic with its own runs (Flutter
         // `_NestedScrollCoordinator.goBallistic`, the draggable sheet's extent
@@ -2260,7 +2290,7 @@ impl WidgetTree {
             }
             finish_header(&mut header);
             if let Some(activity) = own {
-                activity.finish();
+                finish_release(activity);
             }
             return;
         }
@@ -2273,7 +2303,7 @@ impl WidgetTree {
         // extent springs back even at zero velocity; a clamping one rests
         // when nothing is left to do.
         let Some(simulation) = bracket.physics.release_for_metrics(bracket.controller.metrics(), velocity) else {
-            activity.finish();
+            finish_release(activity);
             return;
         };
         self.input.scroll_flings.push(ScrollFlingDriver {
@@ -3247,7 +3277,18 @@ impl WidgetTree {
                 | GestureAction::HorizontalDrag(_)
                 | GestureAction::VerticalDrag(_)
         ) {
-            self.open_scroll_bracket(key, member);
+            let details = match action {
+                GestureAction::PanStart(details)
+                | GestureAction::HorizontalDragStart(details)
+                | GestureAction::VerticalDragStart(details) => Some(ScrollDragDetails::Start {
+                    source_time: details.source_time,
+                    global_position: details.global_position,
+                    local_position: details.local_position,
+                    kind: details.kind,
+                }),
+                _ => None,
+            };
+            self.open_scroll_bracket(key, member, details);
         }
         let Some(action) = self.resolve_scroll_contact_motion(key, member, action) else {
             return;

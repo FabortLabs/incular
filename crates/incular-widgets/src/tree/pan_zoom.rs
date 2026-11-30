@@ -27,19 +27,19 @@ struct ViewportPanDrag {
     attachment: u64,
     physics: ScrollPhysics,
     activity: Rc<RefCell<Option<OwnedActivity>>>,
-    release_velocity: Rc<std::cell::Cell<Option<f32>>>,
+    release_sample: Rc<Cell<Option<ScrollDragRelease>>>,
 }
 
 impl ViewportPanDrag {
     fn finish(&self, release: bool) {
         let activity = self.activity.borrow_mut().take();
-        let recorded = self.release_velocity.take();
+        let recorded = self.release_sample.take();
         if activity.is_some_and(OwnedActivity::finish)
             && self.controller.attachment_id() == Some(self.attachment)
             && self.controller.current_activity_id().is_none()
         {
             let velocity = if release {
-                recorded.unwrap_or_default()
+                recorded.map_or(0., |sample| sample.velocity)
             } else {
                 0.
             };
@@ -525,7 +525,7 @@ impl WidgetTree {
         physics: ScrollPhysics,
     ) -> ViewportPanDrag {
         let held = self.hold_scroll_flings(&controller);
-        let (mut callbacks, release_velocity) = Self::scroll_drag_callbacks(
+        let (mut callbacks, release_sample) = Self::scroll_drag_callbacks(
             &controller,
             axis,
             reverse,
@@ -603,7 +603,7 @@ impl WidgetTree {
             attachment,
             physics,
             activity,
-            release_velocity,
+            release_sample,
         }
     }
 

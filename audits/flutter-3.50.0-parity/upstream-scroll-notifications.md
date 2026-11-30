@@ -21,13 +21,13 @@ All 34 adjacent focused widget tests and 35 scroll core tests passed.
 The wider list target still has 38 older failed assertions, with no
 new failures; the former prototype test is green.
 
-## Remaining payload and observer
+## Initial payload and observer gaps
 
 The basic lifecycle and observer registrations also require drag
 details on Start, Update and End. Native updates expose a local
 pointer position, but the other lifecycle details and full positions
-are missing. The observer descriptor currently does not install a
-retained subscription scope. These two cases remain reference-only.
+were missing. The observer descriptor also did not install a retained
+subscription scope. The following batches address both gaps.
 
 ## Observer lookup and listener lifecycle
 
@@ -41,5 +41,26 @@ publishing metrics, instead of missing that initial event.
 
 An observer keeps listeners across a compatible child rebuild, and
 dropping a registration before its turn removes it from that dispatch.
-The 38 focused native tests passed. The original observer registration
-is partial until its drag-details assertions can also be paired.
+The 38 focused native tests passed. The next slice checks the observer's
+original drag-details assertions as well.
+
+## Physical drag payloads
+
+Both the direct listener and mounted observer now receive the actual
+accepted touch: Start at (100, 100), Update at (90, 90) with gesture
+delta (0, -10) and scroll delta +10, and a depth-zero End with zero
+velocity. After removing the observer subscriber the second gesture
+reaches only the parent listener. The two pinned original cases are
+now paired.
+
+Starting a ballistic run does not close the live bracket on pointer
+release. The separate pinned probe `scroll_ballistic_drag_details_test.dart`
+and its native equivalent both reach 160px at release, move farther
+under physics, then see one End with no drag details. An ordinary
+programmatic jump has no drag payload, even when triggered from a
+direction listener inside an active drag.
+
+The metadata is attached only to the activity or gesture update that
+owns it. Trackpad physics keeps the same recorded release velocity.
+The focused widget controls include the trackpad, sliver group,
+layout notification, and new payload targets.

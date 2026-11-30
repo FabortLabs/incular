@@ -1,6 +1,6 @@
 use crate::{
     controller::{ScrollController, ScrollState},
-    notifications::ScrollNotificationType,
+    notifications::{ScrollDragDetails, ScrollNotificationType},
     physics::{BoundaryPhysics, ScrollDelta, ScrollPhysics},
     restoration::persist_scroll_offset,
 };
@@ -172,6 +172,21 @@ impl ScrollController {
     /// whether `Start` was emitted cannot express this — the token's
     /// generation distinguishes a later activity on the same controller.
     pub fn start_owned_activity(&self, origin: ActivityOrigin) -> OwnedActivity {
+        self.start_owned_activity_with_details(origin, None)
+    }
+
+    /// Opens a bracket on acceptance of a physical drag.
+    #[doc(hidden)]
+    pub fn start_owned_drag_activity(&self, details: ScrollDragDetails) -> OwnedActivity {
+        let details = matches!(details, ScrollDragDetails::Start { .. }).then_some(details);
+        self.start_owned_activity_with_details(ActivityOrigin::Drag, details)
+    }
+
+    fn start_owned_activity_with_details(
+        &self,
+        origin: ActivityOrigin,
+        details: Option<ScrollDragDetails>,
+    ) -> OwnedActivity {
         // Commit the identity first, then notify: the token below owns
         // the open bracket before any listener runs, so a panic
         // unwinding through `Start` releases its claim instead of
@@ -196,7 +211,8 @@ impl ScrollController {
                 self.notify_scrolling_changed(true);
             }
             if self.current_activity_id().is_some() {
-                self.dispatch_notification(ScrollNotificationType::Start, 0., 0.);
+                let details = details.filter(|_| token.is_current());
+                self.dispatch_with_drag_details(ScrollNotificationType::Start, 0., 0., 0., details);
             }
         }
         token
@@ -215,10 +231,14 @@ impl ScrollController {
 
     /// Ends a user-driven scroll activity and emits one `End` event.
     pub fn end_activity(&self) -> bool {
-        self.end_owned_or_current_activity(None)
+        self.end_owned_or_current_activity(None, None)
     }
 
-    fn end_owned_or_current_activity(&self, generation: Option<u64>) -> bool {
+    fn end_owned_or_current_activity(
+        &self,
+        generation: Option<u64>,
+        details: Option<ScrollDragDetails>,
+    ) -> bool {
         let (closed, had_direction) = {
             let mut state = self.state.borrow_mut();
             if !state.activity_active
@@ -230,7 +250,7 @@ impl ScrollController {
             let had_direction = std::mem::take(&mut state.activity_user_direction) != 0;
             (state.activity_generation, had_direction)
         };
-        self.dispatch_notification(ScrollNotificationType::End, 0., 0.);
+        self.dispatch_with_drag_details(ScrollNotificationType::End, 0., 0., 0., details);
         self.notify_scrolling_changed(false);
         if had_direction {
             // An End listener may open a replacement activity. Never inject
@@ -617,7 +637,15 @@ impl OwnedActivity {
     /// once by construction.
     pub fn finish(self) -> bool {
         self.controller
-            .end_owned_or_current_activity(Some(self.generation))
+            .end_owned_or_current_activity(Some(self.generation), None)
+    }
+
+    /// Closes the owning drag with its physical release data, without a fling.
+    #[doc(hidden)]
+    pub fn finish_with_drag_details(self, details: ScrollDragDetails) -> bool {
+        let details = matches!(details, ScrollDragDetails::End { .. }).then_some(details);
+        self.controller
+            .end_owned_or_current_activity(Some(self.generation), details)
     }
 }
 

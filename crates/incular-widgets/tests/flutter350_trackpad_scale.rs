@@ -317,7 +317,10 @@ fn mounted_trackpad_pan_crosses_slop_before_emitting_updates() {
             move |d| {
                 trace
                     .borrow_mut()
-                    .push(Pan::Start(d.global_position, d.kind))
+                    .push(Pan::Start(
+                        d.global_position,
+                        d.kind.expect("real trackpad contact supplies a kind"),
+                    ))
             }
         })
         .on_pan_update({

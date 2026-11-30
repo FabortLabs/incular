@@ -229,6 +229,7 @@ pub(crate) struct ScrollState {
     pub(crate) position_changes: Option<incular_core::ChangeNotifier>,
     /// The drag driving the current update, for notifications.
     pub(crate) drag_position: Option<incular_core::Offset>,
+    pub(crate) drag_update_details: Option<(u64, crate::ScrollDragDetails)>,
     pub(crate) next_notification_listener: u64,
     pub(crate) notification_context: Option<(incular_config::Axis, bool)>,
     pub(crate) activity_active: bool,
@@ -866,18 +867,17 @@ impl ScrollController {
             persist_scroll_offset(persistence, value);
             self.notify_position_changed();
             if !bracket_open {
-                self.dispatch_notification(ScrollNotificationType::Start, 0., 0.);
+                self.dispatch_programmatic_notification(ScrollNotificationType::Start, 0.);
             }
             // The position and Start callbacks can synchronously move us
             // again. Report the current position relative to the original
             // offset, not to the aborted intermediate target.
-            self.dispatch_scroll_notification(
+            self.dispatch_programmatic_notification(
                 ScrollNotificationType::Update,
                 self.offset() - previous,
-                0.,
             );
             if !bracket_open {
-                self.dispatch_notification(ScrollNotificationType::End, 0., 0.);
+                self.dispatch_programmatic_notification(ScrollNotificationType::End, 0.);
             }
         }
         if spring_back {

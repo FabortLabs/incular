@@ -39,7 +39,7 @@ use incular_rendering::{
 };
 use incular_scroll::{
     ActivityOrigin, AttachmentConflict, FlingSimulation, MetricAttachment, MetricOwner,
-    OwnedActivity, ScrollController, ScrollNotification, ScrollNotificationSubscription,
+    OwnedActivity, ScrollController, ScrollDragDetails, ScrollNotification, ScrollNotificationSubscription,
     ScrollPhysics, ScrollbarGeometry, SliverConstraints, ViewportMetricsUpdate,
     scrollbar_geometry_for_axis,
 };
@@ -1164,6 +1164,12 @@ pub struct SliverViewportDiagnostics {
     pub render_object_count: usize,
     pub picture_layer_count: usize,
 }
+#[derive(Clone, Copy)]
+struct ScrollDragRelease {
+    velocity: f32,
+    details: ScrollDragDetails,
+}
+
 /// Retained touch-drag scroll state for one gesture stream: the arena
 /// member carrying its slop mechanics, the controller captured at press
 /// time, the physics captured with it, the release velocity observed by
@@ -1177,7 +1183,7 @@ struct ScrollBracket {
     controller: ScrollController,
     attachment: u64,
     physics: ScrollPhysics,
-    end_velocity: Rc<Cell<Option<f32>>>,
+    release: Rc<Cell<Option<ScrollDragRelease>>>,
     activity: Option<OwnedActivity>,
     /// When the body owns a coordinated drag, its header still observes
     /// the same activity without participating in remainder routing.
@@ -1207,7 +1213,7 @@ struct CrossScroll {
     controller: ScrollController,
     attachment: u64,
     physics: ScrollPhysics,
-    end_velocity: Rc<Cell<Option<f32>>>,
+    release: Rc<Cell<Option<ScrollDragRelease>>>,
     axis: Axis,
     remainder: Rc<Cell<f32>>,
     outer: Vec<NestedDrive>,
