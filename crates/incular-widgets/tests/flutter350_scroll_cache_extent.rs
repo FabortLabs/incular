@@ -147,3 +147,104 @@ fn all_grid_constructors_push_the_typed_extent_to_layout() {
         );
     }
 }
+
+#[test]
+fn viewport_relative_cache_in_an_unbounded_shrink_wrap_keeps_both_text_endpoints() {
+    use incular_widgets::{SingleChildScrollView, Text};
+    let short = ListView::builder(20, |index| {
+        Widget::from(Text::new(index.to_string())).with_key(key(index))
+    })
+    .shrink_wrap(true)
+    .scroll_cache_extent(ScrollCacheExtent::viewport(0.5));
+    let (tree, _) = mount(SingleChildScrollView::new(short));
+    let bounds = |index| {
+        let element = tree.element_with_key(&key(index)).unwrap();
+        tree.element_bounds(element).unwrap()
+    };
+    assert!(bounds(0).origin.y.is_finite());
+    assert!(bounds(19).origin.y > bounds(0).origin.y);
+    assert!(bounds(19).origin.y + bounds(19).size.height <= WINDOW.height);
+}
+
+#[test]
+fn retained_numeric_cache_getters_keep_the_original_units() {
+    use incular_widgets::CacheExtentStyle;
+    for (setting, value, style) in [
+        (
+            ScrollCacheExtent::pixels(100.),
+            100.,
+            CacheExtentStyle::Pixels,
+        ),
+        (
+            ScrollCacheExtent::viewport(2.),
+            2.,
+            CacheExtentStyle::Viewport,
+        ),
+    ] {
+        let (tree, root) = mount(
+            CustomScrollView::new(std::iter::empty::<Box<dyn Sliver>>())
+                .scroll_cache_extent(setting),
+        );
+        let port = viewport(&tree, root).unwrap();
+        let Some(RenderKind::SliverViewport { config }) =
+            tree.render_object_kind(tree.render_id(port).unwrap())
+        else {
+            unreachable!();
+        };
+        assert_eq!(config.scroll_cache_extent(), setting);
+        assert_eq!(config.cache_extent(), value);
+        assert_eq!(config.cache_extent_style(), style);
+    }
+
+    let old = ListView::typed_builder()
+        .children(rows(20))
+        .cache_extent(100.)
+        .build();
+    assert_eq!(
+        old.effective_scroll_cache_extent(),
+        ScrollCacheExtent::pixels(100.)
+    );
+    check_cache(
+        "legacy numeric typed builder",
+        old,
+        ScrollCacheExtent::pixels(100.),
+        6,
+    );
+}
+
+#[test]
+fn cached_list_rows_have_hidden_semantics_and_stop_at_the_exact_boundary() {
+    use incular_widgets::Text;
+
+    for (cache, last) in [
+        (ScrollCacheExtent::pixels(100.), 6),
+        (ScrollCacheExtent::viewport(2.), 17),
+    ] {
+        let list = ListView::builder(20, |index| {
+            Widget::from(
+                SizedBox::new()
+                    .height(100.)
+                    .child(Text::new(format!("Item {index}"))),
+            )
+            .with_key(key(index))
+        })
+        .scroll_cache_extent(cache);
+        let (mut tree, _) = mount(list);
+        let _ = tree.update_semantics();
+        let nodes = tree.semantics();
+        let hidden = |i| {
+            let label = format!("Item {i}");
+            nodes.iter().find_map(|(_, node)| {
+                (node.label.as_deref() == Some(label.as_str())).then_some(node.state.hidden)
+            })
+        };
+        assert!(tree.element_with_key(&key(0)).is_some());
+        assert_eq!(hidden(0), Some(false));
+        assert_eq!(hidden(5), Some(false));
+        assert_eq!(hidden(6), Some(true));
+        assert_eq!(hidden(last), Some(true));
+        assert!(tree.element_with_key(&key(last)).is_some());
+        assert!(tree.element_with_key(&key(last + 1)).is_none());
+        assert_eq!(hidden(last + 1), None);
+    }
+}

@@ -7346,3 +7346,8 @@ packages/flutter/test/widgets/scroll_cache_extent_test.dart	91	GridView.builder 
 packages/flutter/test/widgets/scroll_cache_extent_test.dart	107	GridView.custom respects scrollCacheExtent	paired-match	upstream-scroll-cache-extent.md#constructor-forwarding-and-materialization
 packages/flutter/test/widgets/scroll_cache_extent_test.dart	122	GridView.count respects scrollCacheExtent	paired-match	upstream-scroll-cache-extent.md#constructor-forwarding-and-materialization
 packages/flutter/test/widgets/scroll_cache_extent_test.dart	136	GridView.extent respects scrollCacheExtent	paired-match	upstream-scroll-cache-extent.md#constructor-forwarding-and-materialization
+packages/flutter/test/widgets/scroll_cache_extent_test.dart	150	shrinkWrap in unbounded context with scrollCacheExtent style viewport	paired-match	upstream-scroll-cache-extent.md#shrink-wrap-compatibility-and-accessibility
+packages/flutter/test/widgets/scroll_cache_extent_test.dart	174	ScrollView respects scrollCacheExtent (pixels)	paired-match	upstream-scroll-cache-extent.md#shrink-wrap-compatibility-and-accessibility
+packages/flutter/test/widgets/scroll_cache_extent_test.dart	188	ScrollView respects scrollCacheExtent (viewport)	paired-match	upstream-scroll-cache-extent.md#shrink-wrap-compatibility-and-accessibility
+packages/flutter/test/widgets/scroll_cache_extent_test.dart	202	Semantics nodes in cache extent are marked as hidden	paired-match	upstream-scroll-cache-extent.md#shrink-wrap-compatibility-and-accessibility
+packages/flutter/test/widgets/scroll_cache_extent_test.dart	238	Semantics nodes in cache extent (viewport) are marked as hidden	paired-match	upstream-scroll-cache-extent.md#shrink-wrap-compatibility-and-accessibility
