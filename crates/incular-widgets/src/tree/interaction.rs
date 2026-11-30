@@ -442,6 +442,95 @@ impl WidgetTree {
         (callbacks, release)
     }
 
+    fn grid_pan_callbacks(
+        mode: crate::DiagonalDragBehavior,
+        horizontal: GestureCallbacks,
+        vertical: GestureCallbacks,
+    ) -> GestureCallbacks {
+        use crate::DiagonalDragBehavior::{Weighted, WeightedContinuous, WeightedEvent};
+        let origin = Rc::new(Cell::new(None));
+        let locked = Rc::new(Cell::new(None));
+        let start = {
+            let origin = origin.clone();
+            let locked = locked.clone();
+            Rc::new(move |details: DragStartDetails| {
+                origin.set(Some(details.global_position));
+                locked.set(None);
+                if let Some(start) = &horizontal.on_horizontal_drag_start {
+                    start(details);
+                }
+                if let Some(start) = &vertical.on_vertical_drag_start {
+                    start(details);
+                }
+            })
+        };
+        let update = {
+            let horizontal_update = horizontal.on_horizontal_drag_update.clone();
+            let vertical_update = vertical.on_vertical_drag_update.clone();
+            Rc::new(move |details: DragUpdateDetails| {
+                if mode == WeightedContinuous || (mode == WeightedEvent && locked.get().is_none()) {
+                    locked.set(crate::TwoDimensionalScrollable::evaluate_locked_axis(
+                        origin.get(), details.global_position,
+                    ));
+                }
+                if mode == WeightedContinuous {
+                    origin.set(Some(details.global_position));
+                }
+                let mut step = details.delta;
+                if mode == Weighted {
+                    let total = step.x.abs() + step.y.abs();
+                    if total > f32::EPSILON {
+                        step = Offset::new(
+                            step.x * (0.5 + 0.5 * step.x.abs() / total),
+                            step.y * (0.5 + 0.5 * step.y.abs() / total),
+                        );
+                    }
+                }
+                if locked.get() != Some(Axis::Vertical)
+                    && let Some(update) = &horizontal_update
+                {
+                    update(DragUpdateDetails {
+                        delta: Offset::new(step.x, 0.0),
+                        primary_delta: Some(step.x),
+                        ..details
+                    });
+                }
+                if locked.get() != Some(Axis::Horizontal)
+                    && let Some(update) = &vertical_update
+                {
+                    update(DragUpdateDetails {
+                        delta: Offset::new(0.0, step.y),
+                        primary_delta: Some(step.y),
+                        ..details
+                    });
+                }
+            })
+        };
+        let end = Rc::new(move |details: DragEndDetails| {
+            let velocity = details.velocity.pixels_per_second;
+            if let Some(end) = &horizontal.on_horizontal_drag_end {
+                end(DragEndDetails {
+                    velocity: incular_gestures::Velocity { pixels_per_second: Offset::new(velocity.x, 0.0) },
+                    primary_velocity: Some(velocity.x),
+                    ..details
+                });
+            }
+            if let Some(end) = &vertical.on_vertical_drag_end {
+                end(DragEndDetails {
+                    velocity: incular_gestures::Velocity { pixels_per_second: Offset::new(0.0, velocity.y) },
+                    primary_velocity: Some(velocity.y),
+                    ..details
+                });
+            }
+        });
+        GestureCallbacks {
+            on_pan_start: Some(start),
+            on_pan_update: Some(update),
+            on_pan_end: Some(end),
+            ..GestureCallbacks::default()
+        }
+    }
+
     /// Scrollable viewports from `element` outward holding the live
     /// lease for the controller they render, innermost first; entry
     /// zero owns the gesture. A render merely referencing a
@@ -480,22 +569,22 @@ impl WidgetTree {
         &self,
         element: ElementId,
     ) -> Vec<(ElementId, ScrollController, Axis, bool, ScrollPhysics)> {
-        self.scrollable_viewport_chain_matching(element, |_| false)
+        self.scrollable_viewport_chain_matching(element, |_, _| false)
     }
 
     fn scrollable_drag_viewport_chain(
         &self,
         element: ElementId,
     ) -> Vec<(ElementId, ScrollController, Axis, bool, ScrollPhysics)> {
-        self.scrollable_viewport_chain_matching(element, |behavior| {
-            behavior == crate::DiagonalDragBehavior::None
+        self.scrollable_viewport_chain_matching(element, |behavior, innermost| {
+            behavior == crate::DiagonalDragBehavior::None || innermost
         })
     }
 
     fn scrollable_viewport_chain_matching(
         &self,
         mut element: ElementId,
-        include_two_dimensional: impl Fn(crate::DiagonalDragBehavior) -> bool,
+        include_two_dimensional: impl Fn(crate::DiagonalDragBehavior, bool) -> bool,
     ) -> Vec<(ElementId, ScrollController, Axis, bool, ScrollPhysics)> {
         let mut chain = Vec::new();
         // Flutter reads the tolerance's device pixel ratio from the metrics.
@@ -545,7 +634,7 @@ impl WidgetTree {
                     }
                 }
                 RenderKind::TwoDimensionalScrollView { config }
-                    if include_two_dimensional(config.diagonal_drag_behavior) =>
+                    if include_two_dimensional(config.diagonal_drag_behavior, chain.is_empty()) =>
                 {
                     for (controller, axis, reverse, physics) in config.scroll_interactions() {
                         if self.viewport_lease_live(element, controller) {
@@ -671,6 +760,14 @@ impl WidgetTree {
         })
     }
 
+    fn grid_drag_mode(&self, element: ElementId) -> Option<crate::DiagonalDragBehavior> {
+        let render = self.renders.get(self.elements.get(element.0)?.render.0)?;
+        match render.object.kind() {
+            RenderKind::TwoDimensionalScrollView { config } => Some(config.diagonal_drag_behavior),
+            _ => None,
+        }
+    }
+
     /// Press-time scroll links must still name a controller on the same
     /// mounted viewport. A grid may hold two independent live leases.
     fn viewport_scroll_attachment_is_live(
@@ -694,8 +791,7 @@ impl WidgetTree {
             RenderKind::SliverViewport { config } => &config.controller == controller,
             RenderKind::ListWheelScrollView { config } => config.scroll_interaction().0 == controller,
             RenderKind::TwoDimensionalScrollView { config } => {
-                config.diagonal_drag_behavior == crate::DiagonalDragBehavior::None
-                    && config.scroll_interactions().iter().any(|(current, ..)| *current == controller)
+                config.scroll_interactions().iter().any(|(current, ..)| *current == controller)
             }
             _ => false,
         }
@@ -722,7 +818,13 @@ impl WidgetTree {
             candidate.element,
             &bracket.controller,
             bracket.attachment,
-        )
+        ) && bracket.parallel_grid.as_ref().is_none_or(|parallel| {
+            self.grid_drag_mode(candidate.element) == Some(parallel.mode)
+                && bracket.outer.iter().any(|link| {
+                    link.attachment == parallel.attachment
+                        && self.viewport_scroll_attachment_is_live(link.element, &link.controller, link.attachment)
+                })
+        })
     }
 
     /// Opens the scroll bracket for an accepted motion action on this
@@ -762,6 +864,15 @@ impl WidgetTree {
             .scroll_brackets
             .get_mut(&key)
             .expect("live scroll contact");
+        if let Some(parallel) = &bracket.parallel_grid
+            && let Some(link) = bracket.outer.iter_mut().find(|link| link.attachment == parallel.attachment)
+            && link.controller.current_activity_id().is_none()
+        {
+            link.activity = Some(details.map_or_else(
+                || link.controller.start_owned_activity(ActivityOrigin::Drag),
+                |details| link.controller.start_owned_drag_activity(details),
+            ));
+        }
         let live = bracket
             .activity
             .as_ref()
@@ -1585,6 +1696,16 @@ impl WidgetTree {
                     physics.scrollability != incular_scroll::Scrollability::Never
                         && self.viewport_scroll_behavior(*viewport).accepts_drag(kind)
                 });
+                let pan_mode = chain.first().and_then(|first| {
+                    self.grid_drag_mode(first.0).filter(|&mode| {
+                        mode != crate::DiagonalDragBehavior::None
+                            && chain.get(1).is_some_and(|second| second.0 == first.0 && second.2 != first.2)
+                    })
+                });
+                if pan_mode.is_some() && chain[0].2 == Axis::Horizontal {
+                    // Flutter's outer vertical dimension owns the pan.
+                    chain.swap(0, 1);
+                }
                 // A NestedScrollView body joins its coordinator (Flutter inner
                 // `PrimaryScrollController`).
                 let coordinated = ScrollController::bind_drag_chain(
@@ -1678,7 +1799,26 @@ impl WidgetTree {
                     // recognizer: the innermost viewport on the other axis
                     // competes through the same member, and wins when the
                     // drag crosses slop along its axis first.
-                    let cross = chain.iter().position(|link| link.2 != axis).map(|index| {
+                    let mut parallel_grid = None;
+                    if let Some(mode) = pan_mode
+                        && let Some((_, horizontal, Axis::Horizontal, reverse, physics)) = chain.get(1)
+                    {
+                        let (horizontal_callbacks, horizontal_release) = Self::scroll_drag_callbacks(
+                            horizontal,
+                            Axis::Horizontal,
+                            *reverse,
+                            *physics,
+                            Rc::new(Cell::new(0.0)),
+                            Rc::new(Cell::new(None)),
+                        );
+                        callbacks = Self::grid_pan_callbacks(mode, horizontal_callbacks, callbacks);
+                        parallel_grid = Some(ParallelGridDrive {
+                            attachment: horizontal.attachment_id().expect("grid holds a live horizontal lease"),
+                            mode,
+                            release: horizontal_release,
+                        });
+                    }
+                    let cross = parallel_grid.is_none().then(|| chain.iter().position(|link| link.2 != axis)).flatten().map(|index| {
                         let (element, controller, cross_axis, reverse, physics) =
                             chain[index].clone();
                         let remainder = Rc::new(std::cell::Cell::new(0.0f32));
@@ -1783,6 +1923,7 @@ impl WidgetTree {
                             remainder,
                             outer: nested(&chain[1..]),
                             cross,
+                            parallel_grid,
                         },
                     );
                 }
@@ -1803,7 +1944,9 @@ impl WidgetTree {
                 .input
                 .scroll_brackets
                 .get(&key)
-                .is_some_and(|bracket| !bracket.outer.is_empty());
+                .is_some_and(|bracket| bracket.outer.iter().any(|link| {
+                    bracket.parallel_grid.as_ref().is_none_or(|parallel| link.attachment != parallel.attachment)
+                }));
             // Flutter's primary tap tracks later contacts without delivering
             // tap callbacks for them. Their presence still prevents a drag
             // from winning an uncontested press before it crosses slop.
@@ -2219,7 +2362,21 @@ impl WidgetTree {
         };
         for link in bracket.outer {
             if let Some(activity) = link.activity {
-                activity.finish();
+                if !others_remain
+                    && let Some(parallel) = &bracket.parallel_grid
+                    && parallel.attachment == link.attachment
+                {
+                    self.release_parallel_grid_axis(
+                        link.controller,
+                        link.physics,
+                        activity,
+                        parallel.release.get(),
+                        cancelled,
+                        ignores_child_pointers,
+                    );
+                } else {
+                    activity.finish();
+                }
             }
         }
         let Some(activity) = bracket.activity else {
@@ -2379,12 +2536,62 @@ impl WidgetTree {
     /// applying a scroll delta. Every ancestor on that path is eligible;
     /// there is no single-winner pointer-signal resolution for cancellation.
     #[doc(hidden)]
+    fn release_parallel_grid_axis(
+        &mut self,
+        controller: ScrollController,
+        physics: ScrollPhysics,
+        activity: OwnedActivity,
+        release: Option<ScrollDragRelease>,
+        cancelled: bool,
+        ignores_child_pointers: bool,
+    ) {
+        if !activity.is_current() {
+            return;
+        }
+        activity.release_drag_contact();
+        if !cancelled && !self.environment.reduced_motion
+            && let Some((request, completion)) = controller.take_tracked_animation()
+        {
+            self.start_driven_scroll(controller, request, completion);
+            return;
+        }
+        if release.is_none() && !cancelled {
+            activity.finish();
+            return;
+        }
+        let velocity = release.map_or(0.0, |release| release.velocity);
+        let Some(simulation) = physics.release_for_metrics(controller.metrics(), velocity) else {
+            if let Some(release) = release {
+                activity.finish_with_drag_details(release.details);
+            } else {
+                activity.finish();
+            }
+            return;
+        };
+        let from = controller.offset();
+        self.input.scroll_flings.push(ScrollFlingDriver {
+            _completion: None,
+            nested_geometry: None,
+            sample_initial_origin: physics.has_ballistic_factory(),
+            overscroll: simulation.may_overscroll(),
+            ignores_child_pointers: ignores_child_pointers && !controller.metrics().out_of_range(),
+            simulation,
+            started: None,
+            simulated: from,
+            expected_offset: from,
+            expected_revision: controller.revision(),
+            elapsed: 0.0,
+            controller,
+            activity,
+        });
+    }
+
     pub fn cancel_pointer_scroll_inertia_at(&mut self, point: Offset) -> bool {
         let Some(target) = self.hit_test(point).and_then(|render| self.element_for_render(render)) else {
             return false;
         };
         let mut handled = false;
-        for (_, controller, _, _, physics) in self.scrollable_viewport_chain_matching(target, |_| true) {
+        for (_, controller, _, _, physics) in self.scrollable_viewport_chain_matching(target, |_, _| true) {
             let attachment = controller.attachment_id();
             let kinetic = self.input.scroll_flings.iter().any(|driver| driver.controller == controller)
                 || controller.has_pending_ballistic();
@@ -3309,7 +3516,13 @@ impl WidgetTree {
         }
         if self.input.scroll_brackets.get(&key).is_some_and(|bracket| {
             bracket.member == member
-                && bracket.activity.as_ref().is_some_and(OwnedActivity::was_interrupted_by_jump)
+                && (bracket.activity.as_ref().is_some_and(OwnedActivity::was_interrupted_by_jump)
+                    || bracket.parallel_grid.as_ref().is_some_and(|parallel| {
+                        bracket.outer.iter().any(|link| {
+                            link.attachment == parallel.attachment
+                                && link.activity.as_ref().is_some_and(OwnedActivity::was_interrupted_by_jump)
+                        })
+                    }))
         }) {
             // The same physical contact is still down, but jumpTo already
             // disposed the drag. Do not arm a new activity from its moves.
@@ -5285,7 +5498,7 @@ impl WidgetTree {
         axes: WheelAxes<'_>,
     ) -> Option<(ElementId, ScrollController, ScrollPhysics, f32, Option<Vec<ScrollController>>)> {
         let element = self.hit_test(event.position).and_then(|render| self.element_for_render(render))?;
-        let chain = self.scrollable_viewport_chain_matching(element, |_| true);
+        let chain = self.scrollable_viewport_chain_matching(element, |_, _| true);
         let nested_path = chain
             .iter()
             .any(|(_, controller, ..)| controller.nested_outer_coordinator().is_some())

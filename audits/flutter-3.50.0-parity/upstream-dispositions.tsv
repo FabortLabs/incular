@@ -6867,3 +6867,6 @@ packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1963	debugDescr
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2150	hitTestChildren	paired-match	upstream-two-dimensional-order-and-hits.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2955	Child sorting and layout logic remain consistent	paired-match	upstream-two-dimensional-order-and-hits.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1185	none (default)	paired-match	upstream-two-dimensional-locked-drag.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1241	weightedEvent	paired-match	upstream-two-dimensional-diagonal-pan.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1369	weightedContinuous	paired-match	upstream-two-dimensional-diagonal-pan.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1432	free	paired-match	upstream-two-dimensional-diagonal-pan.md

@@ -1207,6 +1207,15 @@ struct ScrollBracket {
     /// so a vertical drag over a horizontal list scrolls the page). When the
     /// drag starts on that axis it replaces the fields above.
     cross: Option<Box<CrossScroll>>,
+    /// A weighted or free grid pan drives its horizontal position in
+    /// parallel with the main (vertical) bracket.
+    parallel_grid: Option<ParallelGridDrive>,
+}
+
+struct ParallelGridDrive {
+    attachment: u64,
+    mode: crate::DiagonalDragBehavior,
+    release: Rc<Cell<Option<ScrollDragRelease>>>,
 }
 
 /// The cross-axis drive of a [`ScrollBracket`], adopted when the drag starts

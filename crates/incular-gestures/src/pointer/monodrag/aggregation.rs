@@ -101,6 +101,11 @@ impl<K: Copy + Eq> DragBoundaryFrame<K> {
             .x
     }
 
+    /// Computes a pan update for a group with two scroll axes.
+    pub fn update_scroll_pan(&mut self, stream: K, delta: Offset, contacts: usize) -> Offset {
+        self.update(PanAction::Pan, stream, delta, contacts.max(1))
+    }
+
     fn axis_delta(&self, stream: K, step: f32, component: impl Fn(Offset) -> f32) -> f32 {
         if self.samples.is_empty() || step == 0. {
             return step;

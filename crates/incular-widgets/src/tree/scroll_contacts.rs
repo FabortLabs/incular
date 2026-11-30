@@ -129,9 +129,10 @@ impl WidgetTree {
         member: GestureArenaMember,
         action: GestureAction,
     ) -> Option<GestureAction> {
-        let (mut details, horizontal) = match action {
-            GestureAction::HorizontalDrag(details) => (details, true),
-            GestureAction::VerticalDrag(details) => (details, false),
+        let (mut details, axis) = match action {
+            GestureAction::HorizontalDrag(details) => (details, Some(Axis::Horizontal)),
+            GestureAction::VerticalDrag(details) => (details, Some(Axis::Vertical)),
+            GestureAction::Pan(details) => (details, None),
             _ => return Some(action),
         };
         let Some(bracket) = self
@@ -149,19 +150,32 @@ impl WidgetTree {
         else {
             return Some(action);
         };
-        let physical = if horizontal {
-            details.delta.x
-        } else {
-            details.delta.y
-        };
-        let resolved = group.update(key, self.input.scroll_drag_frame_time, physical)?;
-        details.primary_delta = Some(resolved);
-        if horizontal {
-            details.delta.x = resolved;
-            Some(GestureAction::HorizontalDrag(details))
-        } else {
-            details.delta.y = resolved;
-            Some(GestureAction::VerticalDrag(details))
+        match axis {
+            Some(Axis::Horizontal) => {
+                let resolved = group.update(key, self.input.scroll_drag_frame_time, details.delta.x)?;
+                details.primary_delta = Some(resolved);
+                details.delta.x = resolved;
+                Some(GestureAction::HorizontalDrag(details))
+            }
+            Some(Axis::Vertical) => {
+                let resolved = group.update(key, self.input.scroll_drag_frame_time, details.delta.y)?;
+                details.primary_delta = Some(resolved);
+                details.delta.y = resolved;
+                Some(GestureAction::VerticalDrag(details))
+            }
+            None if bracket.parallel_grid.is_some() => {
+                if group.strategy == MultitouchDragStrategy::LatestPointer && group.active != Some(key) {
+                    return None;
+                }
+                if let Some(frame) = &mut group.boundary {
+                    if let Some(stamp) = self.input.scroll_drag_frame_time {
+                        frame.begin(stamp);
+                    }
+                    details.delta = frame.update_scroll_pan(key, details.delta, group.members.len());
+                }
+                Some(GestureAction::Pan(details))
+            }
+            None => Some(action),
         }
     }
 

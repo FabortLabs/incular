@@ -490,7 +490,7 @@ impl TwoDimensionalScrollable {
 
     /// Flutter `_evaluateLockedAxis`: an axis wins when its distance from
     /// `last` exceeds the other's by at least `kTouchSlop`.
-    fn evaluate_locked_axis(last: Option<Offset>, offset: Offset) -> Option<Axis> {
+    pub(crate) fn evaluate_locked_axis(last: Option<Offset>, offset: Offset) -> Option<Axis> {
         let last = last?;
         let differential = (last.x - offset.x).abs() - (last.y - offset.y).abs();
         if differential.abs() >= incular_gestures::constants::TOUCH_SLOP {
