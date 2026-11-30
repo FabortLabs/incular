@@ -153,11 +153,29 @@ struct AncestorViewport {
     cross: Option<RevealAxis>,
 }
 
+impl AncestorViewport {
+    /// The grid's horizontal position is nested inside its vertical one
+    /// and receives reveal requests first, independently of paint order.
+    fn positions(&self) -> impl Iterator<Item = (&ScrollController, Axis, bool, ScrollPhysics)> {
+        let primary = (&self.controller, self.axis, self.reverse, self.physics);
+        let cross = self.cross.as_ref().map(|(controller, axis, reverse, physics)| {
+            (controller, *axis, *reverse, *physics)
+        });
+        if cross.is_some() && self.axis == Axis::Vertical {
+            [cross, Some(primary)]
+        } else {
+            [Some(primary), cross]
+        }
+        .into_iter()
+        .flatten()
+    }
+}
+
 impl WidgetTree {
     fn enclosing_viewport(
         &self,
         element: ElementId,
-        include_grid: bool,
+        allow_bare_grid: bool,
     ) -> Option<AncestorViewport> {
         let mut cursor = self.parent(element);
         while let Some(candidate) = cursor {
@@ -189,7 +207,9 @@ impl WidgetTree {
                 Some(
                     RenderKind::TwoDimensionalScrollView { config }
                     | RenderKind::TwoDimensionalViewport { config },
-                ) if include_grid => {
+                ) if allow_bare_grid
+                    || matches!(kind, Some(RenderKind::TwoDimensionalScrollView { .. })) =>
+                {
                     let [horizontal, vertical] = config.scroll_interactions();
                     let ((controller, axis, reverse, physics), (other, cross_axis, cross_reverse, cross_physics)) =
                         if config.main_axis() == Axis::Horizontal {
@@ -250,17 +270,9 @@ impl WidgetTree {
         moves: &mut Vec<(ScrollController, f32)>,
     ) -> Option<Rect> {
         let (_, size) = self.element_geometry(viewport.element)?;
-        let (other, other_axis, other_reverse, other_physics) = viewport.cross.as_ref()?;
-        let main = (&viewport.controller, viewport.axis, viewport.reverse, viewport.physics);
-        let cross = (other, *other_axis, *other_reverse, *other_physics);
-        let [horizontal, vertical] = if viewport.axis == Axis::Horizontal {
-            [main, cross]
-        } else {
-            [cross, main]
-        };
         let mut handed_rect = rect;
         let mut projected = self.rect_in_viewport(target, rect, viewport.element)?;
-        for (controller, axis, reverse, physics) in [horizontal, vertical] {
+        for (controller, axis, reverse, physics) in viewport.positions() {
             if !physics.allows_implicit_scrolling() {
                 continue;
             }
@@ -622,12 +634,14 @@ impl Scrollable {
     ///
     /// Call it after layout. A sequential sliver viewport accounts for
     /// its preceding pinned slivers and a wheel centers the target row.
-    /// Two-dimensional viewports are not walked.
+    /// A two-dimensional scroll view aligns both positions independently
+    /// against the same target and counts as one affected viewport.
     pub fn ensure_visible(tree: &WidgetTree, element: ElementId, options: EnsureVisible) -> usize {
         let Some((_, target_size)) = tree.element_geometry(element) else {
             return 0;
         };
         let mut moves = Vec::new();
+        let mut extra_grid_positions = 0;
         let mut object = element;
         let mut first_target: Option<(ElementId, Size)> = None;
         while let Some(viewport) = tree.enclosing_viewport(object, false) {
@@ -682,45 +696,40 @@ impl Scrollable {
             let Some(rect) = rect else {
                 break;
             };
-            let pixels = viewport.controller.offset();
+            let before = moves.len();
             let sliver = tree.reveal_sliver_for_rect(&viewport, object, rect);
-            let min = viewport.controller.min_offset().min(0.0);
-            let max = viewport.controller.max_offset().max(0.0);
-            let reveal = |alignment| {
-                offset_to_reveal(
-                    rect,
-                    viewport_size,
-                    viewport.axis,
-                    viewport.reverse,
-                    pixels,
-                    alignment,
-                    sliver,
-                )
-                .clamp(min, max)
-            };
-            // `_applyAxisDirectionToAlignmentPolicy`: reversed axes swap the
-            // keep-visible policies.
-            let policy = match (viewport.reverse, options.alignment_policy) {
-                (true, ScrollPositionAlignmentPolicy::KeepVisibleAtEnd) => {
-                    ScrollPositionAlignmentPolicy::KeepVisibleAtStart
+            for (controller, axis, reverse, _) in viewport.positions() {
+                let pixels = controller.offset();
+                let min = controller.min_offset().min(0.0);
+                let max = controller.max_offset().max(0.0);
+                let reveal = |alignment| {
+                    offset_to_reveal(rect, viewport_size, axis, reverse, pixels, alignment, sliver)
+                        .clamp(min, max)
+                };
+                // Flutter swaps the keep-visible policies for a reversed position.
+                let policy = match (reverse, options.alignment_policy) {
+                    (true, ScrollPositionAlignmentPolicy::KeepVisibleAtEnd) => {
+                        ScrollPositionAlignmentPolicy::KeepVisibleAtStart
+                    }
+                    (true, ScrollPositionAlignmentPolicy::KeepVisibleAtStart) => {
+                        ScrollPositionAlignmentPolicy::KeepVisibleAtEnd
+                    }
+                    (_, policy) => policy,
+                };
+                let target = match policy {
+                    ScrollPositionAlignmentPolicy::Explicit => reveal(options.alignment),
+                    ScrollPositionAlignmentPolicy::KeepVisibleAtEnd => reveal(1.0).max(pixels),
+                    ScrollPositionAlignmentPolicy::KeepVisibleAtStart => reveal(0.0).min(pixels),
+                };
+                if target != pixels {
+                    moves.push((controller.clone(), target));
                 }
-                (true, ScrollPositionAlignmentPolicy::KeepVisibleAtStart) => {
-                    ScrollPositionAlignmentPolicy::KeepVisibleAtEnd
-                }
-                (_, policy) => policy,
-            };
-            let target = match policy {
-                ScrollPositionAlignmentPolicy::Explicit => reveal(options.alignment),
-                ScrollPositionAlignmentPolicy::KeepVisibleAtEnd => reveal(1.0).max(pixels),
-                ScrollPositionAlignmentPolicy::KeepVisibleAtStart => reveal(0.0).min(pixels),
-            };
-            if target != pixels {
-                moves.push((viewport.controller.clone(), target));
             }
+            extra_grid_positions += (moves.len() - before).saturating_sub(1);
             first_target.get_or_insert((element, target_size));
             object = viewport.element;
         }
-        let count = moves.len();
+        let count = moves.len() - extra_grid_positions;
         for (controller, target) in moves {
             if options.duration.is_zero() {
                 controller.jump_to(target);

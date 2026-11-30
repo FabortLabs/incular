@@ -6877,3 +6877,9 @@ packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2607	both axes	
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2659	Axis.vertical reverse	paired-match	upstream-two-dimensional-show-on-screen.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2721	Axis.horizontal reverse	paired-match	upstream-two-dimensional-show-on-screen.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2782	both axes reverse	paired-match	upstream-two-dimensional-show-on-screen.md
+packages/flutter/test/widgets/ensure_visible_test.dart	1094	Axis.vertical	paired-match	upstream-two-dimensional-ensure-visible.md
+packages/flutter/test/widgets/ensure_visible_test.dart	1116	Axis.horizontal	paired-match	upstream-two-dimensional-ensure-visible.md
+packages/flutter/test/widgets/ensure_visible_test.dart	1150	both axes	paired-match	upstream-two-dimensional-ensure-visible.md
+packages/flutter/test/widgets/ensure_visible_test.dart	1187	Axis.vertical reverse	paired-match	upstream-two-dimensional-ensure-visible.md
+packages/flutter/test/widgets/ensure_visible_test.dart	1228	Axis.horizontal reverse	paired-match	upstream-two-dimensional-ensure-visible.md
+packages/flutter/test/widgets/ensure_visible_test.dart	1268	both axes reverse	paired-match	upstream-two-dimensional-ensure-visible.md
