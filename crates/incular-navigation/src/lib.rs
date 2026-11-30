@@ -29,6 +29,9 @@ pub use navigator::{
 };
 #[doc(hidden)]
 pub use navigator::NavigatorObserverMount;
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub use navigator::RouteAllocation;
 pub use presentation::{
     BottomSheet, BottomSheetBuilder, DelegatedTransition, Dialog, DialogBuilder, ModalBarrier,
     ModalBarrierBuilder,

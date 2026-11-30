@@ -43,6 +43,11 @@ use crate::route_observer::{ModalAspect, ModalAspectValues, ModalAspects};
 use crate::transition_delegate::{PageTransition, PageTransitionDecisions, TransitionDelegate};
 
 mod observations;
+#[cfg(debug_assertions)]
+mod route_allocations;
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub use route_allocations::RouteAllocation;
 mod route_announcements;
 pub use route_announcements::RouteAnnouncement;
 pub(crate) use route_announcements::RouteAnnouncementCallback;
@@ -694,6 +699,8 @@ struct NavigatorState {
     revision: u64,
     input_epoch: u64,
     routes: Vec<RouteEntry>,
+    #[cfg(debug_assertions)]
+    route_allocations: route_allocations::RouteAllocations,
     modal_aspects: HashMap<RouteId, ModalAspects>,
     announced_routes: HashMap<RouteId, route_announcements::AnnouncedRoute>,
     mounted_pop_scopes: std::collections::HashMap<
@@ -1040,6 +1047,8 @@ impl Navigator {
                 .checked_add(1)
                 .expect("navigation input epoch exhausted");
         }
+        #[cfg(debug_assertions)]
+        self.report_route_allocation_changes();
         let mut pending = None;
         // Capture neighbor identities before any observer can reenter.
         let mut announcements = self.collect_route_announcements(&effects.events);

@@ -374,6 +374,8 @@ struct NotifiedNavigator {
 pub struct RouteOutlet {
     navigator: Navigator,
     navigator_context: Rc<Navigator>,
+    #[cfg(debug_assertions)]
+    route_allocation_claims: HashMap<RouteId, Rc<incular_navigation::RouteAllocation>>,
     mounted_observers: Option<RouteOutletObservers>,
     barrier_dismiss_scope: Rc<ModalBarrierDismissScope>,
     focus: RouteFocusState,
@@ -520,6 +522,8 @@ impl RouteOutlet {
         Self {
             navigator: navigator.clone(),
             navigator_context: Rc::new(navigator.clone()),
+            #[cfg(debug_assertions)]
+            route_allocation_claims: HashMap::new(),
             mounted_observers: None,
             barrier_dismiss_scope: ModalBarrierDismissScope::new({
                 let navigator = navigator.clone();
@@ -1824,8 +1828,12 @@ impl RouteOutlet {
         outlet.borrow().preflight_tree()?;
         let mut focus_deliveries = Vec::new();
         let mut navigation_notices = Vec::new();
+        #[cfg(debug_assertions)]
+        let mut disposed_routes = Vec::new();
         outlet.borrow_mut().reconcile_tree(
             runtime, &mut focus_deliveries, &mut navigation_notices,
+            #[cfg(debug_assertions)]
+            &mut disposed_routes,
         );
         attempt.disarm();
         // Successful-but-stale output schedules its own follow-up: paint
@@ -1833,6 +1841,13 @@ impl RouteOutlet {
         // wipes anything flagged mid-frame. Quiet frames schedule
         // nothing; errors never reach here.
         outlet.borrow().flag_stale_frames(runtime);
+        // Debug listeners may navigate. Deliver only after releasing
+        // the outlet and the retained tree's mutable borrows.
+        #[cfg(debug_assertions)]
+        if !disposed_routes.is_empty() {
+            drop(disposed_routes);
+            outlet.borrow().flag_stale_frames(runtime);
+        }
         for delivery in focus_deliveries {
             delivery.deliver(runtime);
         }
@@ -2243,6 +2258,10 @@ impl RouteOutlet {
     /// runtime once per outlet. The topology guarantees (acyclic,
     /// single-parent) make every participant reachable exactly once.
     fn begin_frame(&mut self, runtime: &Runtime, now: incular_core::time::Instant) {
+        #[cfg(debug_assertions)]
+        self.route_allocation_claims
+            .extend(self.navigator.route_allocation_claims());
+
         self.epoch.set(self.epoch.get().wrapping_add(1));
         let ticker = self.mount.get()
             .filter(|&element| runtime.tree().element_exists(element))
@@ -2282,9 +2301,36 @@ impl RouteOutlet {
         runtime: &mut Runtime,
         deliveries: &mut Vec<FocusDelivery>,
         notices: &mut Vec<NavigationNotice>,
+        #[cfg(debug_assertions)]
+        disposed_routes: &mut Vec<Rc<incular_navigation::RouteAllocation>>,
     ) {
         for nested in self.live_nested() {
-            nested.borrow_mut().reconcile_tree(runtime, deliveries, notices);
+            nested.borrow_mut().reconcile_tree(
+                runtime, deliveries, notices,
+                #[cfg(debug_assertions)]
+                disposed_routes,
+            );
+        }
+        #[cfg(debug_assertions)]
+        {
+            let active = self.navigator.route_allocation_claims();
+            if !active.is_empty() || !self.route_allocation_claims.is_empty() {
+                let animated = self.animated.borrow();
+                let tags = self.tags.borrow();
+                let live: HashSet<_> = active.iter().map(|(route, _)| *route).collect();
+                self.route_allocation_claims.retain(|id, claim| {
+                    if live.contains(id)
+                        || animated.exiting.iter().any(|entry| entry.route.id == *id)
+                        || tags.get(id).is_some_and(|key| runtime.tree().element_with_key(key).is_some())
+                    {
+                        true
+                    } else {
+                        disposed_routes.push(claim.clone());
+                        false
+                    }
+                });
+                self.route_allocation_claims.extend(active);
+            }
         }
         self.reconcile_presented(runtime);
         if let Some(notice) = self.navigation_notice(runtime) {

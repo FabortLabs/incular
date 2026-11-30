@@ -1409,3 +1409,80 @@ fn removing_a_different_page_leaves_the_second_pages_pageless_route_undisturbed(
     assert_eq!(*removed.borrow(), 0);
     assert_eq!(host.nav.routes().len(), 1);
 }
+
+/// navigator_test.dart:943
+#[cfg(debug_assertions)]
+#[test]
+fn route_memory_reports_creation_and_disposal_at_the_retained_lifecycle_boundaries() {
+    use incular_core::memory::allocations::{MemoryAllocations, ObjectEventKind};
+
+    let mut host = Host::mount([page("home")]);
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let _listen = MemoryAllocations::current().add_listener({
+        let events = events.clone();
+        move |event| {
+            if event.library == "widgets" && event.class_name == "Route<T>" {
+                events.borrow_mut().push(event);
+            }
+        }
+    });
+    let result = host
+        .nav
+        .push_with_result::<()>(Route::from(page("observed route")));
+    assert_eq!(events.borrow().len(), 1);
+    let created = events.borrow()[0];
+    assert_eq!(created.kind, ObjectEventKind::Created);
+    host.settle(1);
+
+    let retained_snapshot = host.nav.pop().unwrap();
+    assert!(
+        result.is_complete(),
+        "logical result completes before visual disposal"
+    );
+    host.draw(1_100_000);
+    host.draw(1_100_000);
+    host.draw(1_250_000);
+    assert!(host.mounted("observed route"));
+    assert_eq!(*events.borrow(), [created]);
+
+    host.settle(1_250_001);
+    let seen = events.take();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[1].id, created.id);
+    assert_eq!(seen[1].kind, ObjectEventKind::Disposed);
+    assert!(!host.mounted("observed route"));
+    assert_eq!(
+        retained_snapshot.name, "observed route",
+        "the caller can retain a snapshot"
+    );
+    drop(retained_snapshot);
+    assert!(
+        events.borrow().is_empty(),
+        "dropping a snapshot must not report a second disposal"
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_headless_route_reports_disposal_without_waiting_for_a_presenter_or_snapshot() {
+    use incular_core::memory::allocations::{MemoryAllocations, ObjectEventKind};
+
+    let nav = Navigator::new();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let _listen = MemoryAllocations::current().add_listener({
+        let events = events.clone();
+        move |event| {
+            if event.class_name == "Route<T>" {
+                events.borrow_mut().push(event);
+            }
+        }
+    });
+    nav.push(Route::from(page("headless")));
+    let popped = nav.pop().unwrap();
+    assert_eq!(popped.name, "headless");
+    let events = events.borrow();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].id, events[1].id);
+    assert_eq!(events[0].kind, ObjectEventKind::Created);
+    assert_eq!(events[1].kind, ObjectEventKind::Disposed);
+}

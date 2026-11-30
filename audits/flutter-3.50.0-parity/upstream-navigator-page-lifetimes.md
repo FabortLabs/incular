@@ -69,3 +69,18 @@ pending until their owning page retires, under both the standard and
 always-complete delegates. Removing another page preserves both the
 pageless result and its element identity. No production change was
 needed for these five cases.
+
+## Debug route memory events
+
+Pinned :943 passed (the reporter expands the type in its title to
+`Route<dynamic>`). The native fixture observes the actual debug
+allocation stream for a pushed route instance, not ordinary descriptor
+copies. It captures one create event from the accepted push, then the
+same ID's disposal after the exit overlay is gone. At 150 ms the result
+has already completed, the route's widget is still mounted, and no
+disposal has been reported. Holding or dropping a client Route snapshot
+does not delay or duplicate disposal. A headless control disposes at pop
+without waiting for a presenter.
+
+The 33 page fixtures and eight mounted observer/accessibility regressions
+passed. Allocation tracking is compiled out of release builds.
