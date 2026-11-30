@@ -21,6 +21,7 @@ use incular_config::{
 use incular_core::{
     Color, KeyboardKey, Modifiers, NamedKey, RestorationKey, RestorationScope, Size, UniqueKey,
 };
+use incular_scroll::ScrollController;
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::BTreeMap,
@@ -116,6 +117,7 @@ struct AppRouteEntry {
     information: RouteInformation,
     generated: Option<Widget>,
     named_widget: Rc<OnceCell<Widget>>,
+    primary_scroll_controller: ScrollController,
     back_scope: Rc<OnceCell<Rc<crate::NavigationBackButtonDispatcher>>>,
 }
 
@@ -126,6 +128,7 @@ impl AppRouteEntry {
             information,
             generated,
             named_widget: Rc::default(),
+            primary_scroll_controller: ScrollController::new(),
             back_scope: Rc::default(),
         }
     }
@@ -435,7 +438,11 @@ impl WidgetsAppController {
                     crate::internal::TapRegionRouteCurrent(current),
                     Widget::shared_environment_scope(
                         entry.mounted_back_scope(&retained),
-                        entry.mounted_widget(&retained),
+                        crate::PrimaryScrollController::new(
+                            entry.primary_scroll_controller.clone(),
+                            entry.mounted_widget(&retained),
+                        )
+                        .into(),
                     ),
                 );
                 Widget::from(

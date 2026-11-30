@@ -91,3 +91,28 @@ A native control without explicit controllers independently checks that
 a horizontal view does not inherit a scope configured for the vertical
 axis. The primary-controller and directional-focus targets passed
 all 25 tests.
+
+
+## Route keyboard actions
+
+Flutter supplies an independent, retained primary controller for each
+modal route. A navigator-shaped Incular WidgetsApp now supplies one per
+mounted route entry instead of leaving the controller absent. Before
+the change, both native keyboard cases failed on that missing scope.
+
+The original one-position registration passed on both implementations:
+in the 800 × 600 scene, Page Down changes the position from 0 to 400
+and moves the first 800 × 50 box to y = -400. Page Up restores the
+position and the same box's bounds. A separate authored probe passed
+on both when keyboard focus was on a sibling outside the scroll view,
+which exercises lookup through the route scope rather than an ancestor
+scrollable. Native named-route coverage confirms that a pushed route
+gets a different position and popping it returns to the old offset.
+
+The pinned two-position diagnostic also ran successfully, but remains
+open in Incular. The current ScrollController permits one live metric
+writer, whereas Flutter permits multiple independent positions per
+controller and rejects a fallback ScrollAction when it is ambiguous.
+The single-position fix does not simulate or claim that diagnostic.
+
+All 31 focused native cases passed across six runtime targets.

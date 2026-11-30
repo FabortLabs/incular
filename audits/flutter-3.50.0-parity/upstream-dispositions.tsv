@@ -6404,3 +6404,5 @@ packages/flutter/test/widgets/scroll_view_test.dart	1198	Horizontal GridViews ar
 packages/flutter/test/widgets/scroll_view_test.dart	1216	CustomScrollViews with controllers are non-primary by default	paired-match	upstream-primary-scroll-controller.md#explicit-position-precedence
 packages/flutter/test/widgets/scroll_view_test.dart	1232	ListViews with controllers are non-primary by default	paired-match	upstream-primary-scroll-controller.md#explicit-position-precedence
 packages/flutter/test/widgets/scroll_view_test.dart	1246	GridViews with controllers are non-primary by default	paired-match	upstream-primary-scroll-controller.md#explicit-position-precedence
+packages/flutter/test/widgets/scroll_view_test.dart	1612	PrimaryScrollController provides fallback ScrollActions	paired-match	upstream-primary-scroll-controller.md#route-keyboard-actions
+packages/flutter/test/widgets/scroll_view_test.dart	1655	Fallback ScrollActions handle too many positions with error message	reference-ran-incular-open	upstream-primary-scroll-controller.md#route-keyboard-actions
