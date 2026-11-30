@@ -7105,3 +7105,6 @@ packages/flutter/test/widgets/editable_text_test.dart	11088	TextEditingControlle
 packages/flutter/test/widgets/editable_text_test.dart	11471	Can access characters on editing string	paired-match	upstream-editable-customization-and-ranges.md
 packages/flutter/test/widgets/editable_text_test.dart	11607	Asserts if composing text is not valid	paired-match	upstream-editable-customization-and-ranges.md
 packages/flutter/test/widgets/editable_text_test.dart	18492	Can implement TextEditingController	reference-ran-incular-open	upstream-editable-customization-and-ranges.md
+packages/flutter/test/widgets/editable_text_test.dart	17937	when inserting a malformed string	paired-mismatch	upstream-editable-malformed-unicode.md
+packages/flutter/test/widgets/editable_text_test.dart	17989	when inserting a malformed string that is a sequence of dangling high surrogates	paired-mismatch	upstream-editable-malformed-unicode.md
+packages/flutter/test/widgets/editable_text_test.dart	18039	when inserting a malformed string that is a sequence of dangling low surrogates	paired-mismatch	upstream-editable-malformed-unicode.md

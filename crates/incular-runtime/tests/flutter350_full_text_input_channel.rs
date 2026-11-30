@@ -1698,3 +1698,55 @@ fn copying_utf16_subranges_does_not_include_unselected_surrogate_halves() {
         }
     }
 }
+
+#[test]
+fn malformed_utf16_packets_leave_an_obscured_and_focused_editor_usable() {
+    let node = FocusNode::new();
+    let controller = TextEditingController::new();
+    let mut runtime =
+        Runtime::new(field(&controller, &node, true).obscure_text(true).into()).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Android);
+    frame(&mut runtime);
+    let client = attached(&mut runtime);
+    let before = controller.value();
+
+    for (escaped, selection) in [
+        (r"👨‍👩‍\uD83D", 7),
+        (r"\uD83D\uD83D\uD83D\uD83D\uD83D\uD83D", 6),
+        (r"\uDC66\uDC66\uDC66\uDC66\uDC66\uDC66", 6),
+    ] {
+        let payload = format!(
+            r#"{{"method":"TextInputClient.updateEditingState","args":[{},{{"text":"{escaped}","selectionBase":{selection},"selectionExtent":{selection}}}]}}"#,
+            client.get()
+        );
+        assert!(
+            matches!(
+                runtime.handle_flutter_text_input_editing_call(payload.as_bytes()),
+                Err(FlutterTextInputEditingError::Codec(_))
+            ),
+            "the invalid UTF-16 JSON string must not enter a Rust String"
+        );
+        assert!(node.has_primary_focus());
+        assert_eq!(controller.value(), before);
+        frame(&mut runtime);
+        assert!(
+            !runtime
+                .take_text_input_commands()
+                .iter()
+                .any(|command| matches!(
+                    command,
+                    TextInputCommand::Update { .. } | TextInputCommand::Clear { .. }
+                ))
+        );
+    }
+
+    let recovered = json!({"text":"👨‍👩‍👦", "selectionBase":8, "selectionExtent":8});
+    assert_eq!(
+        runtime
+            .handle_flutter_text_input_editing_call(&update(json!(client.get()), recovered))
+            .unwrap(),
+        Some(true)
+    );
+    assert!(node.has_primary_focus());
+    assert_eq!(controller.text(), "👨‍👩‍👦");
+}
