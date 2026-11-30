@@ -148,3 +148,24 @@ All four pinned originals and both authored reference cases were rerun.
 Twenty focused native tests passed across app focus, stock and scoped
 shortcut activation, and route autofocus/restoration. This restores
 previously paired cases rather than incrementing coverage.
+
+## Focus on retained named pages
+
+The authored Flutter probe `widgets_app_named_editor_focus_test.dart`
+passes with an ordinary named page and with an editor in a nested home
+navigator. Tapping home focuses its editor, pushing the next named
+page autofocuses its editor, and Back restores the original editor's
+focus without another tap. Text input is delivered only to the
+currently focused editor, and the home editor stays mounted.
+
+The native baseline failed before Back: the next editor never got
+autofocus because the retained outgoing field still owned an element.
+The app now resolves focus when the mounted named route becomes active,
+after layout and explicit focus requests. It remembers a departing
+branch's actual focused element and node, restores it only if still
+mounted and eligible, and considers autofocus on first activation.
+An editor nested inside a still-active child navigator is remembered
+by the outer route that actually became hidden. The existing WidgetsApp
+scope and accessibility structure are unchanged. Both native cases
+and 43 nearby controls passed; these authored cases add no original
+registration credits.

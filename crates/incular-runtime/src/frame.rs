@@ -6807,6 +6807,9 @@ impl Runtime {
             self.set_focus_with_external_selection(Some(next), false);
         }
         self.settle_scope_autofocus(false);
+        if let Some(next) = self.tree.finish_named_route_focus(focused_at_start, self.focused) {
+            self.set_focus_with_external_selection(Some(next), false);
+        }
         self.settle_view_focus_entry();
         let _composite_guard = tracing::info_span!("incular.composite").entered();
         let composite_span = profiling::PhaseSpan::start();

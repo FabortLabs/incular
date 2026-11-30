@@ -167,6 +167,7 @@ impl WidgetTree {
             focus_semantic_actions_enabled: !cfg!(target_os = "ios"),
             mounted_autofocus: Vec::new(),
             updated_autofocus: Vec::new(),
+            named_route_focus: focus::NamedRouteFocus::default(),
             hosted_focus_chain: HostedFocusChain::default(),
             focus_debug: focus::FocusDebug::default(),
             #[cfg(feature = "devtools")]
@@ -1710,7 +1711,9 @@ impl WidgetTree {
         self.semantics.note_action();
     }
     pub fn take_unmounted(&mut self) -> Vec<ElementId> {
-        std::mem::take(&mut self.unmounted)
+        let removed = std::mem::take(&mut self.unmounted);
+        self.named_route_focus.prune_unmounted(&removed, |id| self.elements.contains(id.0));
+        removed
     }
     #[must_use]
     pub fn element_exists(&self, id: ElementId) -> bool {

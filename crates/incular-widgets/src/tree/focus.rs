@@ -33,6 +33,46 @@ struct TraversalScan {
     excluded_traversal: bool,
 }
 
+/// Only named-route entries participate in this history. Its keys are the
+/// actual keyed wrappers in this host, not shared controller route names.
+#[derive(Default)]
+pub(super) struct NamedRouteFocus {
+    activations: Vec<ElementId>,
+    activated: BTreeSet<ElementId>,
+    last_focused: std::collections::BTreeMap<ElementId, SavedNamedRouteFocus>,
+}
+
+struct SavedNamedRouteFocus {
+    target: ElementId,
+    node: Option<incular_gestures::FocusNode>,
+}
+
+impl NamedRouteFocus {
+    pub(super) fn prune_unmounted(
+        &mut self,
+        removed: &[ElementId],
+        is_mounted: impl Fn(ElementId) -> bool,
+    ) {
+        if removed.is_empty() || (self.activated.is_empty() && self.last_focused.is_empty()) {
+            return;
+        }
+        for id in removed {
+            if !is_mounted(*id) {
+                self.activated.remove(id);
+                self.last_focused.remove(id);
+            }
+        }
+        self.last_focused.retain(|_, saved| is_mounted(saved.target));
+    }
+}
+
+fn named_route_visibility(widget: &Widget) -> Option<bool> {
+    match (widget.key(), widget.kind()) {
+        (Some(Key::WidgetsAppEntry(_)), WidgetKind::Visibility { visible, .. }) => Some(*visible),
+        _ => None,
+    }
+}
+
 pub(super) struct FocusChangeBinding {
     node: incular_gestures::FocusNode,
     callback: Rc<dyn Fn(bool)>,
@@ -2652,10 +2692,18 @@ impl WidgetTree {
     /// and candidates outside it even when they remain mounted and focusable.
     #[doc(hidden)]
     #[must_use]
-    pub fn autofocus_element_where(&self, mut includes: impl FnMut(ElementId) -> bool) -> Option<ElementId> {
+    pub fn autofocus_element_where(&self, includes: impl FnMut(ElementId) -> bool) -> Option<ElementId> {
+        self.autofocus_in_subtree(self.root?, includes)
+    }
+
+    fn autofocus_in_subtree(
+        &self,
+        root: ElementId,
+        mut includes: impl FnMut(ElementId) -> bool,
+    ) -> Option<ElementId> {
         // Autofocus is a direct request, not a Tab traversal. Walk declarations
         // in mounting order, including nodes excluded from traversal.
-        let mut pending: Vec<_> = self.root.into_iter().collect();
+        let mut pending = vec![root];
         let mut scope_anchor = None;
         let mut navigation_anchor = None;
         while let Some(id) = pending.pop() {
@@ -2691,7 +2739,95 @@ impl WidgetTree {
         scope_anchor.or(navigation_anchor)
     }
 
+    /// Resolves named-route focus after the new route has mounted and
+    /// laid out. Existing focus on the incoming route or an explicit
+    /// request there wins, then remembered focus, then first autofocus.
+    #[doc(hidden)]
+    pub fn finish_named_route_focus(
+        &mut self,
+        outgoing_focus: Option<ElementId>,
+        current_focus: Option<ElementId>,
+    ) -> Option<ElementId> {
+        if self.named_route_focus.activations.is_empty() {
+            return None;
+        }
+        let mut activations = std::mem::take(&mut self.named_route_focus.activations);
+        if let Some(target) = outgoing_focus {
+            self.remember_departing_named_route_focus(target);
+        }
+        activations.retain(|&root| self.active_named_route(root));
+
+        // A newly shown outer page can mount an inner navigator in the
+        // same frame. Record activation for all entries, then let the
+        // innermost activated entry choose first.
+        let activations: Vec<_> = activations
+            .into_iter()
+            .map(|root| (root, self.named_route_focus.activated.insert(root)))
+            .collect();
+        for (root, first) in activations.into_iter().rev() {
+            if current_focus.is_some_and(|target| {
+                self.is_descendant_or_self(target, root) && self.can_request_focus(target)
+            }) {
+                return None;
+            }
+            if let Some(saved) = self.named_route_focus.last_focused.get(&root)
+                && self.focus_boundary_at(saved.target) == saved.node.as_ref()
+                && self.is_descendant_or_self(saved.target, root)
+                && self.can_request_focus(saved.target)
+            {
+                return Some(saved.target);
+            }
+            if first && let Some(autofocus) = self.autofocus_in_subtree(root, |_| true) {
+                return Some(autofocus);
+            }
+        }
+        None
+    }
+
+    fn remember_departing_named_route_focus(&mut self, target: ElementId) {
+        let node = self.focus_boundary_at(target).cloned();
+        let mut ancestor = Some(target);
+        while let Some(id) = ancestor {
+            let Some(element) = self.elements.get(id.0) else {
+                return;
+            };
+            if named_route_visibility(&element.widget) == Some(false) {
+                self.named_route_focus.last_focused.insert(
+                    id,
+                    SavedNamedRouteFocus {
+                        target,
+                        node: node.clone(),
+                    },
+                );
+            }
+            ancestor = element.parent;
+        }
+    }
+
+    fn active_named_route(&self, id: ElementId) -> bool {
+        let Some(element) = self.elements.get(id.0) else {
+            return false;
+        };
+        if named_route_visibility(&element.widget) != Some(true) {
+            return false;
+        }
+        let mut parent = element.parent;
+        while let Some(id) = parent {
+            let Some(element) = self.elements.get(id.0) else {
+                return false;
+            };
+            if element.widget.semantic_properties().exclude_focus {
+                return false;
+            }
+            parent = element.parent;
+        }
+        true
+    }
+
     pub(super) fn note_mounted_autofocus(&mut self, id: ElementId, widget: &Widget) {
+        if self.hosted_focus_nodes.is_some() && named_route_visibility(widget) == Some(true) {
+            self.named_route_focus.activations.push(id);
+        }
         if self.hosted_focus_nodes.is_some()
             && (widget.semantic_properties().focus_scope_autofocus != ScopeAutofocus::Off
                 || widget.semantic_properties().navigation_scope_autofocus
@@ -2727,6 +2863,12 @@ impl WidgetTree {
     }
 
     pub(super) fn note_updated_autofocus(&mut self, id: ElementId, old: &Widget, widget: &Widget) {
+        if self.hosted_focus_nodes.is_some()
+            && named_route_visibility(old) != Some(true)
+            && named_route_visibility(widget) == Some(true)
+        {
+            self.named_route_focus.activations.push(id);
+        }
         if self.hosted_focus_nodes.is_none()
             || widget_autofocus_node(old).is_some()
             || old.semantic_properties().focus_scope_autofocus != ScopeAutofocus::Off

@@ -1985,6 +1985,7 @@ pub struct WidgetTree {
     /// after reconciliation and layout.
     mounted_autofocus: Vec<ElementId>,
     updated_autofocus: Vec<focus::UpdatedAutofocus>,
+    named_route_focus: focus::NamedRouteFocus,
     hosted_focus_chain: HostedFocusChain,
     focus_debug: focus::FocusDebug,
     #[cfg(feature = "devtools")]
