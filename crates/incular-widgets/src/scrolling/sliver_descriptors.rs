@@ -1622,7 +1622,8 @@ impl From<ListBody> for Widget {
 pub struct SliverFixedExtentList {
     item_count: usize,
     item_extent: f32,
-    builder: Rc<dyn Fn(usize) -> Widget>,
+    builder: LazyBoxBuilder,
+    unbounded: bool,
     find_child_index: Option<ListIndexLookup>,
     estimate_scroll_extent: Option<FixedSliverExtentEstimate>,
 }
@@ -1655,6 +1656,32 @@ impl SliverFixedExtentList {
         }
     }
 
+    /// A lazy fixed list with a declared or initially unknown child count.
+    /// A nullable builder ends the contiguous list at its first `None`;
+    /// the viewport discovers that bound on demand, not by visiting every child.
+    #[must_use]
+    pub fn builder<W>(
+        item_extent: f32,
+        child_count: Option<usize>,
+        build: impl Fn(usize) -> W + 'static,
+    ) -> Self
+    where
+        W: ScrollItemBuilderResult + 'static,
+    {
+        // The leaf IDs reserve the highest 65,536 slots for semantics.
+        const MAX_LAZY_SLOTS: usize = (u32::MAX - 65_536) as usize;
+        Self {
+            item_count: child_count.unwrap_or(MAX_LAZY_SLOTS),
+            item_extent: finite_non_negative(item_extent),
+            builder: LazyBoxBuilder::from_items(build)
+                .recover_child_errors(false)
+                .with_automatic_keep_alive(true),
+            unbounded: child_count.is_none(),
+            find_child_index: None,
+            estimate_scroll_extent: None,
+        }
+    }
+
     /// Resolves keyed rows to their new indices when the delegate changes.
     #[must_use]
     pub fn find_child_index_callback(
@@ -1680,7 +1707,8 @@ impl SliverFixedExtentList {
         Self {
             item_count,
             item_extent: finite_non_negative(item_extent),
-            builder: Rc::new(move |i| builder(i).into()),
+            builder: LazyBoxBuilder::Required(Rc::new(move |i| builder(i).into())),
+            unbounded: false,
             find_child_index: None,
             estimate_scroll_extent: None,
         }
@@ -1725,11 +1753,12 @@ impl Sliver for SliverFixedExtentList {
         _axis: Axis,
         _reverse: bool,
     ) -> Box<dyn RenderSliver> {
-        let mut sliver = FixedExtentRenderSliver::new(
+        let mut sliver = FixedExtentRenderSliver::from_builder(
             self.item_count,
             self.item_extent,
             self.builder.clone(),
         );
+        sliver.open_end_lower_bound = self.unbounded.then_some(0);
         sliver.find_child_index = self.find_child_index.clone();
         sliver.estimate_scroll_extent = self.estimate_scroll_extent.clone();
         Box::new(sliver)

@@ -7450,3 +7450,5 @@ packages/flutter/test/widgets/slivers_test.dart	1402	SliverGrid.list can display
 packages/flutter/test/widgets/slivers_test.dart	333	SliverFixedExtentList correctly clears garbage	paired-match	upstream-slivers-fixed-retention.md
 packages/flutter/test/widgets/slivers_test.dart	374	SliverFixedExtentList handles underflow when its children changes	paired-match	upstream-slivers-fixed-retention.md
 packages/flutter/test/widgets/slivers_test.dart	580	SliverFixedExtentList Correctly layout children after rearranging	paired-match	upstream-slivers-fixed-retention.md
+packages/flutter/test/widgets/slivers_test.dart	645	SliverFixedExtentList with SliverChildBuilderDelegate auto-correct scroll offset - super fast	paired-match	upstream-slivers-fixed-open-end.md
+packages/flutter/test/widgets/slivers_test.dart	695	SliverFixedExtentList with SliverChildBuilderDelegate auto-correct scroll offset - reasonable	paired-match	upstream-slivers-fixed-open-end.md

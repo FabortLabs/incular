@@ -284,6 +284,8 @@ pub(super) struct FixedExtentRenderSliver {
     pub(super) item_count: usize,
     pub(super) item_extent: f32,
     pub(super) estimate_scroll_extent: Option<FixedSliverExtentEstimate>,
+    /// Any successful index proves the contiguous list extends through it.
+    pub(super) open_end_lower_bound: Option<usize>,
     dimensions: Option<incular_scroll::SliverLayoutDimensions>,
     prototype: Option<PrototypeExtent>,
     pub(super) builder: LazyBoxBuilder,
@@ -292,14 +294,6 @@ pub(super) struct FixedExtentRenderSliver {
 }
 
 impl FixedExtentRenderSliver {
-    pub(super) fn new(
-        item_count: usize,
-        item_extent: f32,
-        builder: Rc<dyn Fn(usize) -> Widget>,
-    ) -> Self {
-        Self::from_builder(item_count, item_extent, LazyBoxBuilder::Required(builder))
-    }
-
     pub(super) fn from_builder(
         item_count: usize,
         item_extent: f32,
@@ -309,6 +303,7 @@ impl FixedExtentRenderSliver {
             item_count,
             item_extent: finite_non_negative(item_extent),
             estimate_scroll_extent: None,
+            open_end_lower_bound: None,
             dimensions: None,
             prototype: None,
             builder,
@@ -340,6 +335,24 @@ impl FixedExtentRenderSliver {
             .entry(index)
             .or_insert_with(|| self.builder.required(index))
             .clone()
+    }
+
+    fn resolve_open_end(&mut self, mut lower: usize, mut upper: usize) -> usize {
+        // A distant jump may land beyond the final row. Search between
+        // the highest known child and the missing sample without building
+        // the skipped prefix or treating that distant index as the end.
+        while lower < upper {
+            let mid = lower + (upper - lower) / 2;
+            if self.widgets.contains_key(&mid) {
+                lower = mid + 1;
+            } else if let Some(widget) = self.builder.build(mid) {
+                self.widgets.insert(mid, widget);
+                lower = mid + 1;
+            } else {
+                upper = mid;
+            }
+        }
+        lower
     }
 }
 
@@ -393,8 +406,14 @@ impl RenderSliver for FixedExtentRenderSliver {
                 metrics.cache_range_f32(cache_start, cache_end)
             };
             if let Some(end) = self.builder.materialize_until_end(range.clone(), &mut self.widgets) {
-                self.item_count = end;
+                self.item_count = match self.open_end_lower_bound.take() {
+                    Some(known) if end == range.start => self.resolve_open_end(known.min(end), end),
+                    _ => end,
+                };
             } else {
+                if let Some(known) = self.open_end_lower_bound.as_mut() && !range.is_empty() {
+                    *known = (*known).max(range.end);
+                }
                 break (metrics, range);
             }
         };
