@@ -963,8 +963,35 @@ fn custom_scroll_view_widget(
 #[derive(Clone)]
 pub struct Scrollable {
     controller: Option<ScrollController>,
+    scroll_behavior: Option<Rc<crate::ScrollBehavior>>,
+    hit_test_behavior: crate::HitTestBehavior,
     increment_calculator: Option<ScrollIncrementCalculator>,
     viewport_builder: Rc<dyn Fn(&ScrollController) -> Widget>,
+}
+
+/// A local override belongs to the builder's own viewport, not every
+/// scrolling descendant of the returned widget.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ScopedScrollableBehavior {
+    pub(crate) controller: ScrollController,
+    pub(crate) behavior: Option<Rc<crate::ScrollBehavior>>,
+}
+
+impl ScopedScrollableBehavior {
+    pub(crate) fn for_controller(
+        &self,
+        controller: &ScrollController,
+    ) -> Option<Rc<crate::ScrollBehavior>> {
+        (self.controller == *controller)
+            .then(|| self.behavior.clone())
+            .flatten()
+    }
+}
+
+struct RetainedScrollableController(ScrollController);
+
+impl crate::tree::RetainedState for RetainedScrollableController {
+    fn rebind_revision(&self, _revision: Rc<Cell<u64>>) {}
 }
 
 impl Scrollable {
@@ -975,6 +1002,8 @@ impl Scrollable {
     {
         Self {
             controller: None,
+            scroll_behavior: None,
+            hit_test_behavior: crate::HitTestBehavior::Opaque,
             increment_calculator: None,
             viewport_builder: Rc::new(move |c| viewport_builder(c).into()),
         }
@@ -983,6 +1012,20 @@ impl Scrollable {
     #[must_use]
     pub fn controller(mut self, controller: ScrollController) -> Self {
         self.controller = Some(controller);
+        self
+    }
+
+    /// Overrides the inherited scroll behavior for this viewport only.
+    #[must_use]
+    pub fn scroll_behavior(mut self, behavior: crate::ScrollBehavior) -> Self {
+        self.scroll_behavior = Some(Rc::new(behavior));
+        self
+    }
+
+    /// Controls hit testing on the builder's direct scroll viewport.
+    #[must_use]
+    pub fn hit_test_behavior(mut self, behavior: crate::HitTestBehavior) -> Self {
+        self.hit_test_behavior = behavior;
         self
     }
 
@@ -1000,15 +1043,54 @@ impl Scrollable {
 
 impl From<Scrollable> for Widget {
     fn from(value: Scrollable) -> Self {
-        let controller = value.controller.unwrap_or_default();
-        let viewport = (value.viewport_builder)(&controller);
-        let Some(calculator) = value.increment_calculator else {
-            return viewport;
+        let Scrollable {
+            controller,
+            scroll_behavior,
+            hit_test_behavior,
+            increment_calculator,
+            viewport_builder,
+        } = value;
+        let build = move |controller: &ScrollController| {
+            let mut viewport = (viewport_builder)(controller);
+            // A raw viewport defers to children. Scrollable supplies the
+            // gesture surface over its owned viewport, including empty space.
+            match viewport.kind_mut() {
+                WidgetKind::SliverViewport { config } if config.controller == *controller => {
+                    Rc::make_mut(config).hit_test_behavior = hit_test_behavior;
+                }
+                WidgetKind::Scroll {
+                    controller: owner,
+                    hit_test_behavior: behavior,
+                    ..
+                } if *owner == *controller => *behavior = hit_test_behavior,
+                _ => {}
+            }
+            let viewport = match increment_calculator.clone() {
+                Some(calculator) if matches!(
+                    viewport.kind(),
+                    WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. }
+                ) => viewport.with_scroll_increment_calculator(Some(calculator)),
+                Some(calculator) => Widget::environment_scope(
+                    ScopedScrollIncrement { controller: controller.clone(), calculator },
+                    viewport,
+                ),
+                None => viewport,
+            };
+            Widget::environment_scope(
+                ScopedScrollableBehavior {
+                    controller: controller.clone(),
+                    behavior: scroll_behavior.clone(),
+                },
+                viewport,
+            )
         };
-        if matches!(viewport.kind(), WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. }) {
-            viewport.with_scroll_increment_calculator(Some(calculator))
-        } else {
-            Widget::environment_scope(ScopedScrollIncrement { controller, calculator }, viewport)
+        match controller {
+            Some(controller) => build(&controller),
+            None => Widget::retained_builder(
+                |_| RetainedScrollableController(ScrollController::new()),
+                move |state, _, _| build(&state.0),
+                false,
+            ),
         }
     }
 }

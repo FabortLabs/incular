@@ -29,7 +29,7 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
             drag_start_behavior,
             ..
         } => {
-            let behavior = ambient_scroll_behavior(context);
+            let behavior = ambient_scroll_behavior(context, controller);
             // Flutter resolves the ambient horizontal direction first,
             // then applies the caller's reverse flag.
             let rtl = *axis == Axis::Horizontal
@@ -109,7 +109,7 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
         },
         WidgetKind::NotificationListener { .. } => RenderKind::Gesture,
         WidgetKind::SliverViewport { config } => {
-            let behavior = ambient_scroll_behavior(context);
+            let behavior = ambient_scroll_behavior(context, &config.controller);
             let inherited = resolve_primary_controller(context, config.primary_selection, &behavior, config.axis);
             let uses_primary_scope = inherited.is_some();
             let controller = inherited.unwrap_or_else(|| config.controller.clone());
@@ -182,9 +182,14 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
 
 /// The nearest `ScrollConfiguration`'s behavior, else Flutter's default
 /// `ScrollBehavior`.
-fn ambient_scroll_behavior(context: &DependencyContext) -> Rc<crate::ScrollBehavior> {
+fn ambient_scroll_behavior(
+    context: &DependencyContext,
+    controller: &ScrollController,
+) -> Rc<crate::ScrollBehavior> {
     context
-        .depend_shared::<crate::ScrollBehavior>()
+        .depend_shared::<crate::scrolling::ScopedScrollableBehavior>()
+        .and_then(|scope| scope.for_controller(controller))
+        .or_else(|| context.depend_shared::<crate::ScrollBehavior>())
         .unwrap_or_default()
 }
 

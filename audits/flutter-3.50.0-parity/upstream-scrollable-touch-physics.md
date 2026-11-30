@@ -74,3 +74,22 @@ scrolled lazy list keeps the same attachment and its 100 px offset.
 A subsequent mouse drag leaves it at 100, and a stylus drag advances
 to 200 (:1261). The test dispatches each physical device kind rather
 than asserting only that the configuration contains the right enum.
+
+## Local Scrollable behavior
+
+Both pinned originals passed. A low-level Scrollable can now provide a
+local behavior to the viewport using its controller without replacing
+the inherited policy of differently owned nested scroll views. Starting
+with an empty device set or with no override rejects the initial mouse
+gesture. Enabling mouse input allows a subsequent physical drag to move
+by exactly 200 px. The native test also verifies that the same implicit
+controller and attachment survive the update and a second rebuild at
+the new offset (:1578 and :1650).
+
+A raw Viewport itself defers to its children. When returned directly to
+Scrollable, it now receives Scrollable's hit policy, opaque by default,
+so an empty-content region still accepts a valid drag. That policy does
+not change standalone Viewport. Native scroll-intent, wheel, and touch
+targets pass. A separate comparison confirmed the existing semantic
+reveal suite has the same four failures at the prior published commit
+and with this change; those are tracked in the follow-up reveal audit.

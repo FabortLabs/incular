@@ -5506,7 +5506,11 @@ impl WidgetTree {
                     && match axes {
                         WheelAxes::Precomputed(flip) => flip,
                         WheelAxes::Keyboard { state, shift_hint } => self.elements.get(element.0)
-                            .and_then(|node| node.render_context.read_shared::<crate::ScrollBehavior>())
+                            .and_then(|node| {
+                                node.render_context.read_shared::<crate::scrolling::ScopedScrollableBehavior>()
+                                    .and_then(|scope| scope.for_controller(&controller))
+                                    .or_else(|| node.render_context.read_shared::<crate::ScrollBehavior>())
+                            })
                             .map_or_else(
                                 || crate::ScrollBehavior::default().flip_wheel_axes(state, shift_hint),
                                 |behavior| behavior.flip_wheel_axes(state, shift_hint),

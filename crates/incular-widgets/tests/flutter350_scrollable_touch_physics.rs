@@ -537,3 +537,76 @@ fn replacing_inherited_device_policy_switches_from_mouse_to_stylus_without_reset
         assert_eq!(rig.controller.offset(), expected, "{kind:?} at #{index}");
     }
 }
+
+#[test]
+fn updating_scrollable_local_devices_keeps_its_implicit_position_and_changes_new_pointer_acceptance()
+ {
+    use incular_widgets::{Scrollable, Viewport, Widget};
+    use std::{cell::RefCell, rc::Rc};
+
+    for initially_set in [false, true] {
+        let observed = Rc::new(RefCell::new(None::<ScrollController>));
+        let scene = |behavior: Option<ScrollBehavior>| -> Widget {
+            let observed = observed.clone();
+            let mut scroll = Scrollable::new(move |controller| {
+                *observed.borrow_mut() = Some(controller.clone());
+                let contents = Box::new(SliverToBoxAdapter::new(SizedBox::new().height(2000.)))
+                    as Box<dyn Sliver>;
+                Viewport::new([contents]).controller(controller.clone())
+            });
+            if let Some(behavior) = behavior {
+                scroll = scroll.scroll_behavior(behavior);
+            }
+            Directionality::new(TextDirection::Ltr, scroll).into()
+        };
+        let override_behavior = |allowed| {
+            ScrollBehavior::new()
+                .platform(TargetPlatform::Android)
+                .scrollbars(false)
+                .drag_devices(allowed)
+        };
+        let mut rig = ScrollRig::new(TargetPlatform::Android);
+        let root = rig.tree.root().unwrap();
+        rig.tree
+            .update(
+                root,
+                scene(initially_set.then(|| override_behavior(Vec::new()))),
+            )
+            .unwrap();
+        rig.pump(0);
+        let owned = observed.borrow().clone().unwrap();
+        let attachment = owned.attachment_id().unwrap();
+        let kind = PointerDeviceKind::Mouse;
+
+        rig.pointer_event(kind, PointerPhase::Down, 300., 0);
+        rig.pointer_event(kind, PointerPhase::Move, 100., 100);
+        assert_eq!(owned.offset(), 0.);
+        if !initially_set {
+            rig.pointer_event(kind, PointerPhase::Up, 100., 500);
+        }
+        rig.tree
+            .update(root, scene(Some(override_behavior(vec![kind]))))
+            .unwrap();
+        rig.pump(0);
+        assert_eq!(observed.borrow().as_ref(), Some(&owned));
+        assert_eq!(owned.attachment_id(), Some(attachment));
+        if initially_set {
+            rig.pointer_event(kind, PointerPhase::Up, 100., 500);
+        }
+        rig.pointer_event(kind, PointerPhase::Down, 300., 600);
+        rig.pointer_event(kind, PointerPhase::Move, 100., 700);
+        assert_eq!(owned.offset(), 200.);
+        rig.pointer_event(kind, PointerPhase::Up, 100., 1200);
+        rig.pump(0);
+
+        // An equivalent local rebuild while already scrolled does not reset
+        // the retained implicit controller or its position.
+        rig.tree
+            .update(root, scene(Some(override_behavior(vec![kind]))))
+            .unwrap();
+        rig.pump(0);
+        assert_eq!(observed.borrow().as_ref(), Some(&owned));
+        assert_eq!(owned.attachment_id(), Some(attachment));
+        assert_eq!(owned.offset(), 200.);
+    }
+}
