@@ -46,26 +46,36 @@ impl Host {
             outlet,
             clock,
         };
-        host.settle(0);
+        host.frame(0);
         host
+    }
+
+    fn frame(&mut self, millis: u64) {
+        RouteOutlet::present_frame_at(
+            &self.outlet,
+            &mut self.runtime,
+            Constraints::tight(VIEW),
+            self.clock + Duration::from_millis(millis),
+        )
+        .unwrap();
+        self.runtime.tree().verify_invariants().unwrap();
     }
 
     fn settle(&mut self, millis: u64) {
         for time in [millis, millis, millis + 500, millis + 516] {
-            RouteOutlet::present_frame_at(
-                &self.outlet,
-                &mut self.runtime,
-                Constraints::tight(VIEW),
-                self.clock + Duration::from_millis(time),
-            )
-            .unwrap();
-            self.runtime.tree().verify_invariants().unwrap();
+            self.frame(time);
         }
+    }
+
+    fn effective_opacity(&self, name: &str) -> bool {
+        self.in_page(name, |context| {
+            ModalRoute::maybe_of(context).unwrap().is_overlay_opaque()
+        })
     }
 
     fn visible(&self, expected: &str) {
         let tree = self.runtime.tree();
-        for name in ["/", "/A", "/B", "/C", "/D", "/A/B/C"] {
+        for name in ["/", "/A", "/B", "/C", "/D", "/A/B", "/A/B/C"] {
             let count = tree
                 .semantics()
                 .iter()
@@ -479,4 +489,105 @@ fn a_successful_unknown_route_supplies_only_the_required_startup_root() {
     );
     assert_eq!(calls.borrow().len(), 5);
     assert_eq!(nav.routes()[0].id, initial.routes[0]);
+}
+
+fn named_route_with_duration(name: &str, duration: Duration) -> PageRouteBuilder {
+    PageRouteBuilder::new(name, Widget::from(Text::new(name)).with_key(name))
+        .transition_duration(duration)
+        .reverse_transition_duration(duration)
+}
+
+fn animated_named_routes(duration: Duration) -> RouteRegistry {
+    let registry = RouteRegistry::new();
+    registry.set_on_generate_route(move |settings| {
+        let name = settings.name_option()?;
+        Some(
+            named_route_with_duration(name, duration)
+                .settings(settings.clone())
+                .build(),
+        )
+    });
+    registry
+}
+
+/// navigator_test.dart:2905
+#[test]
+fn the_top_initial_route_is_opaque_on_the_first_mounted_frame() {
+    let nav = Navigator::new();
+    let registry = animated_named_routes(Duration::from_millis(300));
+    registry.initialize_named_routes(&nav, "/A/B").unwrap();
+
+    let host = Host::mount(&nav);
+    assert!(host.effective_opacity("/A/B"));
+    host.visible("/A/B");
+    assert!(mounted(&host, "/") && mounted(&host, "/A"));
+}
+
+/// navigator_test.dart:2931
+#[test]
+fn a_zero_duration_named_push_is_opaque_after_one_frame() {
+    let nav = Navigator::new();
+    let registry = animated_named_routes(Duration::ZERO);
+    registry.initialize_named_routes(&nav, "/").unwrap();
+    let mut host = Host::mount(&nav);
+    host.visible("/");
+
+    registry.navigate(&nav, "/A").unwrap();
+    host.frame(16);
+    assert!(host.effective_opacity("/A"));
+    host.visible("/A");
+    assert!(mounted(&host, "/"));
+}
+
+/// navigator_test.dart:2960
+#[test]
+fn an_immediate_replacement_below_the_top_is_ready_to_occlude_its_predecessor() {
+    let nav = Navigator::new();
+    let registry = animated_named_routes(Duration::ZERO);
+    registry.initialize_named_routes(&nav, "/A/B").unwrap();
+    let mut host = Host::mount(&nav);
+    host.visible("/A/B");
+
+    let old = host.in_page("/A", |context| ModalRoute::maybe_of(context).unwrap().id());
+    nav.replace_route(old, named_route_with_duration("/C", Duration::ZERO).build())
+        .unwrap();
+    host.frame(16);
+    assert!(host.effective_opacity("/C"));
+    host.visible("/A/B");
+    assert!(!mounted(&host, "/A"));
+    assert!(mounted(&host, "/") && mounted(&host, "/C"));
+
+    assert_eq!(nav.pop().unwrap().name, "/A/B");
+    host.settle(32);
+    host.visible("/C");
+    assert!(mounted(&host, "/") && !mounted(&host, "/A") && !mounted(&host, "/A/B"));
+}
+
+#[test]
+fn opaque_page_configuration_does_not_hide_the_previous_page_during_push() {
+    let nav = Navigator::new();
+    let registry = animated_named_routes(Duration::from_millis(300));
+    registry.initialize_named_routes(&nav, "/").unwrap();
+    let mut host = Host::mount(&nav);
+    registry.navigate(&nav, "/A").unwrap();
+
+    host.frame(16);
+    host.frame(16);
+    host.frame(166);
+    assert!(host.in_page("/A", |ctx| ModalRoute::opaque_of(ctx).unwrap()));
+    assert!(!host.effective_opacity("/A"));
+    let lower_visible = host
+        .runtime
+        .tree()
+        .semantics()
+        .iter()
+        .any(|(_, node)| node.label.as_deref() == Some("/"));
+    assert!(
+        lower_visible,
+        "the page behind an in-flight opaque push remains visible"
+    );
+    host.frame(333);
+    host.frame(349);
+    assert!(host.effective_opacity("/A"));
+    host.visible("/A");
 }

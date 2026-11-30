@@ -267,6 +267,14 @@ impl ModalRoute {
         &self.navigator
     }
 
+    /// Effective opacity of the route's viewport entry. This is the value
+    /// the route outlet uses to hide older pages, distinct from the
+    /// configured page opacity read by [Self::opaque_of].
+    #[must_use]
+    pub fn is_overlay_opaque(&self) -> bool {
+        self.route.obscures_routes_below()
+    }
+
     /// The most recent transition received from the route above this scope.
     #[must_use]
     pub fn received_transition(&self) -> Option<crate::DelegatedTransition> {

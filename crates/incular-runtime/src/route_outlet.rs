@@ -113,21 +113,6 @@ impl OutletPlacement {
     }
 }
 
-/// Whether a route with `transition` is opaque on screen, so the route below
-/// it can be hidden. A page-route animation is settled once it completes.
-/// A fade is settled once it is idle at full opacity, so a fade that has not
-/// started (or that is still in flight) lets the route below show, while an
-/// idle fade at full opacity occludes it as an opaque page does.
-fn transition_settled(transition: &RouteTransition) -> bool {
-    match transition {
-        RouteTransition::None | RouteTransition::Slide(_) => true,
-        RouteTransition::Fade(opacity) | RouteTransition::FadeSlide { opacity, .. } => {
-            !opacity.animation().is_animating() && opacity.opacity() >= 1.
-        }
-        RouteTransition::Animated(route) => route.animation().is_completed(),
-    }
-}
-
 /// The navigation state one frame attempt builds content from: the
 /// authoritative stack revision plus the ordered route identities the
 /// frame composes. Immutable once captured; refreshed (never re-read for
@@ -1073,8 +1058,7 @@ impl RouteOutlet {
                 ExitPlacement::Above(under)
                     if leaving.visible
                         && leaving.until.is_some()
-                        && leaving.route.presentation.is_opaque()
-                        && transition_settled(&leaving.route.transition) =>
+                        && leaving.route.obscures_routes_below() =>
                 {
                     Some(under)
                 }
@@ -1092,7 +1076,7 @@ impl RouteOutlet {
             // Flutter `TransitionRoute`: a page is opaque only once its
             // animation completes, so the route below shows while it
             // animates in.
-            if route.presentation.is_opaque() && transition_settled(&route.transition) {
+            if route.obscures_routes_below() {
                 occluded = true;
             }
         }
@@ -1366,7 +1350,7 @@ impl RouteOutlet {
             !initial
                 && decisions.entering(top.id) == Some(PageEntering::Push)
                 && top.transition.route_animation().is_some()
-                && !transition_settled(&top.transition)
+                && !top.transition.is_settled()
         }).map(|top| top.id);
         let mut pushed = Vec::new();
         for route in &routes {
@@ -1401,7 +1385,7 @@ impl RouteOutlet {
                 };
                 let waiting = indices.get(gate).is_some_and(|&gate_index| {
                     let gate_route = &routes[gate_index];
-                    gate_index > entry_index && !transition_settled(&gate_route.transition)
+                    gate_index > entry_index && !gate_route.transition.is_settled()
                         && gate_route.transition.animation().is_some_and(|controller| {
                             if !controller.is_done_at(now) {
                                 return true;

@@ -28,3 +28,24 @@ and their native fixture in
 All four listed pinned cases and all eight focused native fixtures
 passed. The reference run also passed :2905; its overlay-entry
 opacity comparison is tracked separately.
+
+## Route entry opacity
+
+The unchanged opacity cases :2905, :2931 and :2960 passed. The native
+fixture reads the exact value the outlet uses to occlude older pages,
+through the page's mounted ModalRoute, and verifies separately which
+labels are onscreen and which elements remain mounted. The route-level
+API does not expose a synthetic or mutable overlay entry.
+
+- Initial /A/B is opaque on its first mounted frame, with root and A
+  retained but hidden.
+- A zero-duration named push is opaque after one frame.
+- A zero-duration replacement below the top is already opaque while
+  hidden, retires the old route, and hides the original root when the
+  top is subsequently popped.
+- The animated control distinguishes configured opacity from effective
+  opacity: older content stays visible while the opaque page is still
+  animating, and is hidden after it settles.
+
+Twelve native settings, initial-history and opacity tests and nineteen
+neighboring transition and bulk-paint regressions passed.

@@ -346,6 +346,14 @@ impl Route {
         self.transition_content_key = Some(GlobalKey::new());
     }
 
+    /// Whether this route's presentation currently covers everything below
+    /// it. Unlike a page's configured opacity, an opaque page is not
+    /// occluding while its Flutter-style transition is in flight.
+    #[must_use]
+    pub fn obscures_routes_below(&self) -> bool {
+        self.presentation.is_opaque() && self.transition.is_settled()
+    }
+
     /// Observes changes to this route's predecessor or successor and a
     /// pop of its next route (`didChangePrevious`, `didChangeNext` and
     /// `didPopNext`). Watching an initial edge reports `None`.
@@ -930,6 +938,20 @@ impl RouteTransition {
         opacity.set_opacity(0.);
         opacity.animate_to(1., duration, now);
         Self::Fade(opacity)
+    }
+
+    /// Whether the transition permits an opaque page to cover lower
+    /// routes. An animated page must complete, and compositor fades must
+    /// be idle at full opacity. Compositor-only translation has no fade.
+    #[must_use]
+    pub fn is_settled(&self) -> bool {
+        match self {
+            Self::None | Self::Slide(_) => true,
+            Self::Fade(opacity) | Self::FadeSlide { opacity, .. } => {
+                !opacity.animation().is_animating() && opacity.opacity() >= 1.
+            }
+            Self::Animated(route) => route.animation().is_completed(),
+        }
     }
 
     /// Flutter's `TransitionRoute.animation`: the animation of the
