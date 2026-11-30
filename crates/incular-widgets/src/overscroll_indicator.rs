@@ -365,10 +365,13 @@ impl From<StretchingOverscrollIndicator> for Widget {
                 }
                 let stretch = state.overscroll.get();
                 let axis = config.axis();
-                let screen = context.viewport();
+                // Flutter compares the scroll viewport with the enclosing
+                // MediaQuery's axis size, which may override the host view.
                 let main_axis = match axis {
-                    Axis::Horizontal => screen.width,
-                    Axis::Vertical => screen.height,
+                    Axis::Horizontal => crate::MediaQuery::maybe_width_of(context)
+                        .unwrap_or_else(|| context.viewport().width),
+                    Axis::Vertical => crate::MediaQuery::maybe_height_of(context)
+                        .unwrap_or_else(|| context.viewport().height),
                 };
                 let viewport = state.viewport_dimension.get().unwrap_or(main_axis);
                 let mut strength = -stretch;

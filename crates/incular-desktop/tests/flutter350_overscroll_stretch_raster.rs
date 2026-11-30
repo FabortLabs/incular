@@ -203,3 +203,81 @@ fn overscroll_stretch_paints_the_pinned_flutter_bands_in_all_physical_directions
         differences.join("\n")
     );
 }
+
+#[test]
+fn stretching_partial_viewport_with_a_sibling_clips_only_when_requested() {
+    use incular_config::{Clip, RuntimeEnvironment};
+    use incular_widgets::{Column, ListView, MediaQuery, Opacity, SizedBox};
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No wgpu renderer for stretch clip: {error}");
+            return;
+        }
+        Err(error) => panic!("required wgpu renderer unavailable: {error}"),
+    };
+    for clip in [Clip::HardEdge, Clip::None] {
+        let green = Color::rgba(0, 255, 0, 255);
+        let rows = (0..20).map(|_| Widget::box_(Size::new(800., 34.), green));
+        let list = SizedBox::new()
+            .height(300.)
+            .child(ListView::new(rows.collect::<Vec<_>>()));
+        let stretch =
+            StretchingOverscrollIndicator::new(AxisDirection::Down, list).clip_behavior(clip);
+        let marker = Opacity::new(
+            0.5,
+            Widget::box_(Size::new(800., 100.), Color::rgba(255, 0, 0, 208)),
+        );
+        let columns = Column::new([Widget::from(stretch), Widget::from(marker)]);
+        let media = MediaQuery::new(
+            RuntimeEnvironment {
+                viewport: WINDOW,
+                ..Default::default()
+            },
+            columns,
+        );
+        let scene =
+            ScrollConfiguration::new(media).behavior(ScrollBehavior::new().overscroll(false));
+        let mut tree = WidgetTree::new();
+        let boundary = tree
+            .mount(RepaintBoundary::new(Directionality::new(TextDirection::Ltr, scene)).into())
+            .unwrap();
+        let limits = Constraints::tight(WINDOW);
+        tree.layout(limits).unwrap();
+        let time = Instant::now();
+        for (phase, y) in [(PointerPhase::Down, 51.), (PointerPhase::Move, 251.)] {
+            tree.dispatch_gesture(incular_widgets::internal::PointerEvent {
+                pointer: 1,
+                position: Offset::new(400., y),
+                phase,
+                time,
+            });
+        }
+        tree.update_compositor(time + Duration::from_millis(16))
+            .unwrap();
+        tree.layout(limits).unwrap();
+        assert!(
+            tree.paint()
+                .commands()
+                .iter()
+                .any(|op| matches!(op, incular_rendering::PaintCommand::PushMatrixFilter { .. }))
+        );
+        let record = tree
+            .record_repaint_boundary_for_image(boundary, 1.)
+            .unwrap();
+        let image = renderer.capture_layer_image(&record).unwrap();
+        let pixel = |x: usize, y: usize| &image.rgba8[4 * (800 * y + x)..4 * (800 * y + x) + 4];
+        assert_eq!(pixel(400, 280), [0, 255, 0, 255]);
+        if clip == Clip::HardEdge {
+            for y in 302..398 {
+                assert_eq!(pixel(400, y), [255, 0, 0, 104], "y={y}");
+            }
+        } else {
+            assert!(
+                pixel(400, 302)[1] > 0,
+                "the intentional no-clip variant overlaps the marker"
+            );
+        }
+        assert_eq!(pixel(400, 410), [0, 0, 0, 0]);
+    }
+}

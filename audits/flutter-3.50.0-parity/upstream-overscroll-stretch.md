@@ -53,6 +53,19 @@ RGBA pixel of each wgpu readback at 800 × 600. A channel may differ by
 one byte; the active stretch's outermost anchored line permits three
 bytes to account for backend filter rounding. The tolerance does not
 allow a missing row, shifted edge, extra border, or interior mismatch.
-The :161, :245, :285, :327 and :422 cases now pair the original reference
-geometry and native pixel evidence. The :508 RTL case also has native
-coverage but its exact upstream registration is tracked separately.
+The :161, :245, :285, :327, :422, and :508 cases pair the original
+reference runs with native geometry and pixel evidence.
+
+### Clipping
+
+The original short-list regression (:702) passed its pinned Flutter
+golden. The native wgpu case substitutes solid green rows so that
+even a single pixel of overflow into the translucent red sibling is
+detectable. Hard-edge clipping preserves the sibling's exact RGBA
+value; the explicit no-clip negative control visibly overlaps it.
+The native widget test checks the real render clip before a pull,
+during the stretch, and after settling (:755 and :812). It also
+covers the nearest MediaQuery reporting a screen exactly as high as
+the 300-pixel viewport, in which case no clipping is needed even when
+the host window is 600 pixels high. Without a MediaQuery, Incular
+retains its host-viewport fallback.

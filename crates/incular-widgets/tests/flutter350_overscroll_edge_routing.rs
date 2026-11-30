@@ -751,3 +751,58 @@ fn stretch_geometry_tracks_start_and_end_in_all_reverse_and_rtl_combinations() {
         }
     }
 }
+
+#[test]
+fn stretch_clip_is_active_only_when_shorter_than_the_nearest_media_query() {
+    use incular_config::{Clip, RuntimeEnvironment};
+    use incular_widgets::{Column, ListView, MediaQuery, Opacity};
+    fn first_clip(tree: &WidgetTree, root: ElementId) -> Option<Clip> {
+        if let Some(RenderKind::ClipRect { clip_behavior, .. }) = tree
+            .render_id(root)
+            .and_then(|id| tree.render_object_kind(id))
+        {
+            return Some(*clip_behavior);
+        }
+        tree.children(root)?
+            .iter()
+            .find_map(|&child| first_clip(tree, child))
+    }
+    for (media_height, requested, active_clip) in [
+        (600., Clip::HardEdge, Clip::HardEdge),
+        (600., Clip::None, Clip::None),
+        (300., Clip::HardEdge, Clip::None),
+    ] {
+        let rows = (0..20).map(|_| Widget::box_(Size::new(800., 34.), Color::BLACK));
+        let stretch = StretchingOverscrollIndicator::new(
+            AxisDirection::Down,
+            SizedBox::new()
+                .height(300.)
+                .child(ListView::new(rows.collect::<Vec<_>>())),
+        )
+        .clip_behavior(requested);
+        let marker = Opacity::new(
+            0.5,
+            Widget::box_(Size::new(800., 100.), Color::rgba(255, 0, 0, 208)),
+        );
+        let child = Column::new([Widget::from(stretch), Widget::from(marker)]);
+        let media = MediaQuery::new(
+            RuntimeEnvironment {
+                viewport: Size::new(800., media_height),
+                ..Default::default()
+            },
+            child,
+        );
+        let mut scene = Scene::new(habitat(media, false));
+        let root = scene.tree.root().unwrap();
+        assert_eq!(first_clip(&scene.tree, root), Some(Clip::None));
+        scene.send(PointerPhase::Down, Offset::new(400., 51.));
+        scene.send(PointerPhase::Move, Offset::new(400., 251.));
+        scene.pump(16);
+        assert!(stretch_filter(&mut scene));
+        assert_eq!(first_clip(&scene.tree, root), Some(active_clip));
+        scene.send(PointerPhase::Up, Offset::new(400., 251.));
+        scene.pump(1000);
+        scene.pump(1000);
+        assert_eq!(first_clip(&scene.tree, root), Some(Clip::None));
+    }
+}
