@@ -63,6 +63,9 @@ trait FormEntry {
     fn validate_entry(&self) -> bool;
     fn is_valid_entry(&self) -> bool;
     fn value_entry(&self) -> Option<Box<dyn Any>>;
+    fn key_entry(&self) -> Option<crate::tree::Key> {
+        None
+    }
     fn change_entry(&self, value: Box<dyn Any>, form: Rc<RefCell<FormRegistry>>) -> bool;
     /// Invokes the field's save callback with its current value. Never
     /// validates and never checks the recorded error.
@@ -174,6 +177,12 @@ impl RegisteredFormField {
             registry.fields.get(&self.id)?.upgrade()?
         };
         Some((form, field))
+    }
+
+    /// The mounted field widget's key, if it was given one.
+    #[must_use]
+    pub fn key(&self) -> Option<crate::tree::Key> {
+        self.live_entry()?.1.key_entry()
     }
 
     /// Returns the current value when it is present and of type `T`.
@@ -950,23 +959,34 @@ impl<T: Clone + 'static> crate::tree::RetainedState for MountedFormField<T> {
 
 impl<T: Clone + 'static> From<GenericFormField<T>> for Widget {
     fn from(value: GenericFormField<T>) -> Self {
-        let Some(state) = value.state.clone() else {
-            let initial = value.initial_value.clone();
-            return Widget::mount_scoped_builder(
-                move |_| MountedFormField(FormFieldState::new(initial.clone())),
-                move |mounted, context| {
-                    let scope = context.depend_on::<FormValidationScope>();
-                    mounted.0.attach(scope.as_ref().map(|scope| &scope.0));
-                    value.clone().state(mounted.0.clone()).into()
-                },
-            );
-        };
-        if let Some(validator) = value.validator {
-            state.inner.validator.replace(Some(validator));
+        if let Some(state) = value.state.clone() {
+            return value.widget_with_state(state, true);
+        }
+        let initial = value.initial_value.clone();
+        Widget::mount_scoped_builder(
+            move |_| MountedFormField(FormFieldState::new(initial.clone())),
+            move |mounted, context| {
+                let scope = context.depend_on::<FormValidationScope>();
+                mounted.0.read_mounted_key(context);
+                mounted.0.attach(scope.as_ref().map(|scope| &scope.0));
+                value.clone().widget_with_state(mounted.0.clone(), false)
+            },
+        )
+    }
+}
+
+impl<T: Clone + 'static> GenericFormField<T> {
+    fn widget_with_state(self, state: FormFieldState<T>, externally_owned: bool) -> Widget {
+        let value = self;
+        // Mounted fields accept the full new configuration, including the
+        // removal of a validator. An explicitly shared state preserves its
+        // caller-owned callbacks unless the widget replaces them.
+        if value.validator.is_some() || !externally_owned {
+            state.inner.validator.replace(value.validator);
         }
         state.inner.update_forced_error(value.force_error_text);
-        if let Some(on_saved) = value.on_saved {
-            state.inner.on_saved.replace(Some(on_saved));
+        if value.on_saved.is_some() || !externally_owned {
+            state.inner.on_saved.replace(value.on_saved);
         }
         state.inner.on_reset.replace(value.on_reset);
         state.inner.widget_autovalidate.set(value.autovalidate_mode);
@@ -977,6 +997,9 @@ impl<T: Clone + 'static> From<GenericFormField<T>> for Widget {
         let mounted = Rc::new(());
         let last_inherited_mode = Cell::new(None);
         Widget::stateful_builder(state.inner.view_revision.clone(), move |context| {
+            if externally_owned {
+                state.read_mounted_key(context);
+            }
             let current = state.value();
             let child = wrap_form_field_semantics(
                 value.semantics_wrapper.as_ref(),
@@ -1818,6 +1841,7 @@ pub struct FormFieldState<T> {
 }
 
 struct GenericFieldState<T> {
+    widget_key: RefCell<Option<crate::tree::Key>>,
     initial: Option<T>,
     value: RefCell<Option<T>>,
     error: RefCell<Option<String>>,
@@ -1929,6 +1953,10 @@ impl<T: Clone + 'static> FormEntry for GenericFieldState<T> {
         self.value.borrow().clone().map(|value| Box::new(value) as Box<dyn Any>)
     }
 
+    fn key_entry(&self) -> Option<crate::tree::Key> {
+        self.widget_key.borrow().clone()
+    }
+
     fn change_entry(&self, value: Box<dyn Any>, _form: Rc<RefCell<FormRegistry>>) -> bool {
         let Ok(value) = value.downcast::<T>() else {
             return false;
@@ -1967,6 +1995,7 @@ impl<T: Clone + 'static> FormFieldState<T> {
     pub fn new(initial: Option<T>) -> Self {
         Self {
             inner: Rc::new(GenericFieldState {
+                widget_key: RefCell::new(None),
                 value: RefCell::new(initial.clone()),
                 initial,
                 error: RefCell::new(None),
@@ -1983,6 +2012,14 @@ impl<T: Clone + 'static> FormFieldState<T> {
                 view_revision: Rc::new(Cell::new(0)),
                 form: RefCell::new(None),
             }),
+        }
+    }
+
+    fn read_mounted_key(&self, context: &crate::BuildContext<'_>) {
+        let key = context.current_widget().and_then(Widget::key).cloned();
+        if *self.inner.widget_key.borrow() != key {
+            self.inner.widget_key.replace(key);
+            self.inner.notify_form();
         }
     }
 

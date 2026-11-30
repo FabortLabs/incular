@@ -7083,3 +7083,5 @@ packages/flutter/test/widgets/form_test.dart	2066	reports all fields as invalid 
 packages/flutter/test/widgets/form_test.dart	2098	isValid evaluates validity without updating error UI	paired-match	upstream-form-mounted-registry.md
 packages/flutter/test/widgets/form_test.dart	56	onChanged callback is called	paired-match	upstream-form-edit-validate.md
 packages/flutter/test/widgets/form_test.dart	121	Validator sets the error text only when validate is called	paired-match	upstream-form-edit-validate.md
+packages/flutter/test/widgets/form_test.dart	1531	Validator is nullified and error text behaves accordingly	paired-match	upstream-form-keyed-fields.md
+packages/flutter/test/widgets/form_test.dart	2122	allows collecting and updating values from all field types	paired-match	upstream-form-keyed-fields.md
