@@ -52,3 +52,19 @@ A separate pinned Flutter probe and native painted-alpha control
 both passed. The focused native run passed 54 transition, removal,
 dialog and barrier tests. No original credit is added for the
 authored barrier probe.
+
+## Simulation-driven routes
+
+Pinned originals `routes_test.dart:1495,1572` passed. A page route can
+now supply a fresh simulation for forward and reverse, receiving the
+current raw controller value and direction. Returning no simulation
+preserves the normal route durations. A simulation controls the
+sampled value and completion, even when both configured durations
+are a full day.
+
+The mounted native gravity case checks real paint and visibility in
+both directions and verifies the factory receives 0/forward and
+1/reverse. The constant-velocity case checks actual transformed
+content at y=600,300,0 on entry and y=0,300,594 while reversing,
+then verifies removal at the terminal sample. Twelve transition,
+23 dialog, and one immediate-removal native cases passed.

@@ -6213,3 +6213,5 @@ packages/flutter/test/widgets/routes_test.dart	447	does not call listeners for n
 packages/flutter/test/widgets/routes_test.dart	462	does not call listeners when already subscribed	paired-match	upstream-page-route-observers.md
 packages/flutter/test/widgets/routes_test.dart	471	does not call listeners when unsubscribed	paired-match	upstream-page-route-observers.md
 packages/flutter/test/widgets/routes_test.dart	489	releases reference to route when unsubscribed	paired-match	upstream-page-route-observers.md
+packages/flutter/test/widgets/routes_test.dart	1495	Routes can use simulation and ignore durations	paired-match	upstream-route-transition-endpoints.md#simulation-driven-routes
+packages/flutter/test/widgets/routes_test.dart	1572	Routes can use simulation value	paired-match	upstream-route-transition-endpoints.md#simulation-driven-routes

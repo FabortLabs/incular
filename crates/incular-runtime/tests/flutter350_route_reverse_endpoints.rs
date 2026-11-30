@@ -386,3 +386,114 @@ fn replacing_a_route_in_flight_hops_only_when_the_two_animations_cross() {
 fn popping_the_replacement_mid_handoff_disposes_both_temporary_connections() {
     verify_replacement_handoff(true);
 }
+
+/// routes_test.dart:1495
+#[test]
+fn gravity_can_finish_both_route_directions_despite_one_day_durations() {
+    use incular_animation::GravitySimulation;
+
+    let mut view = Mounted::new();
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let child = Widget::box_(Size::new(80., 80.), box_color()).with_key("simulated");
+    let one_day = Duration::from_secs(86_400);
+    let route = PageRouteBuilder::new("/gravity", child)
+        .transition_duration(one_day)
+        .reverse_transition_duration(one_day)
+        .simulation_builder({
+            let calls = calls.clone();
+            move |current, forward| {
+                calls.borrow_mut().push((current, forward));
+                Some(Rc::new(GravitySimulation::new(0., 0., 1., 1.)))
+            }
+        })
+        .build();
+    let controller = route.transition.animation().unwrap();
+    view.navigator.push(route);
+    view.draw(2);
+    assert!(box_paints(&view.draw(502)));
+    assert!(box_paints(&view.draw(1003)));
+    assert!(controller.is_completed());
+    assert!(!view.reading("Open page"));
+
+    view.navigator.pop().unwrap();
+    for ms in [1004, 1504, 1994] {
+        assert!(box_paints(&view.draw(ms)));
+    }
+    assert!(!box_paints(&view.draw(2194)));
+    assert!(
+        view.runtime
+            .tree()
+            .element_with_key(&"simulated".into())
+            .is_none()
+    );
+    assert!(controller.is_dismissed());
+    assert!(view.reading("Open page"));
+    assert_eq!(*calls.borrow(), [(0., true), (1., false)]);
+}
+
+struct ConstantVelocity {
+    forward: bool,
+}
+
+impl incular_animation::Simulation for ConstantVelocity {
+    fn position(&self, elapsed: Duration) -> f32 {
+        let t = elapsed.as_secs_f32();
+        if self.forward { t } else { 1. - t }
+    }
+
+    fn velocity(&self, _: Duration) -> f32 {
+        if self.forward { 1. } else { -1. }
+    }
+
+    fn is_done(&self, elapsed: Duration) -> bool {
+        !((0. ..=1.).contains(&self.position(elapsed)))
+    }
+}
+
+/// routes_test.dart:1572
+#[test]
+fn the_simulation_value_drives_actual_fractional_translation_in_both_directions() {
+    use incular_animation::LinearTween;
+    use incular_core::Offset;
+    use incular_widgets::SlideTransition;
+
+    let mut view = Mounted::new();
+    let child = Widget::box_(Size::new(800., 600.), box_color()).with_key("simulated");
+    let route = PageRouteBuilder::new("/simulated", child)
+        .transition_duration(Duration::from_secs(86_400))
+        .reverse_transition_duration(Duration::from_secs(86_400))
+        .simulation_builder(|_, forward| Some(Rc::new(ConstantVelocity { forward })))
+        .transitions_builder(|animation, _, child| {
+            SlideTransition::from_animation(
+                animation.clone().drive(LinearTween {
+                    begin: Offset::new(0., 1.),
+                    end: Offset::ZERO,
+                }),
+                child,
+            )
+        })
+        .build();
+    view.navigator.push(route);
+    let check = |view: &mut Mounted, time, y: f32| {
+        view.draw(time);
+        let tree = view.runtime.tree();
+        let element = tree.element_with_key(&"simulated".into()).unwrap();
+        let origin = tree.element_bounds(element).unwrap().origin;
+        assert_eq!(origin.x, 0.);
+        assert!((origin.y - y).abs() < 0.001, "at {time} ms: {origin:?}");
+    };
+    for (ms, y) in [(2, 600.), (502, 300.), (1002, 0.), (1003, 0.)] {
+        check(&mut view, ms, y);
+    }
+    view.navigator.pop().unwrap();
+    for (ms, y) in [(1004, 0.), (1504, 300.), (1994, 594.)] {
+        check(&mut view, ms, y);
+    }
+    view.draw(2194);
+    assert!(
+        view.runtime
+            .tree()
+            .element_with_key(&"simulated".into())
+            .is_none()
+    );
+}

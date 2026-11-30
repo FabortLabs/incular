@@ -850,13 +850,24 @@ impl AnimationController {
     /// follows `simulation` (clamped to the bounds) until it is done, which
     /// completes the animation.
     pub fn animate_with(&self, simulation: impl Simulation + 'static) -> TickerFuture {
-        self.start_run(None, Run::Simulation(Rc::new(simulation)), true)
+        self.animate_with_shared(Rc::new(simulation), true)
     }
 
     /// Flutter's `animateBackWith`: [`Self::animate_with`] in the reverse
     /// direction, so the animation is dismissed when the simulation is done.
     pub fn animate_back_with(&self, simulation: impl Simulation + 'static) -> TickerFuture {
-        self.start_run(None, Run::Simulation(Rc::new(simulation)), false)
+        self.animate_with_shared(Rc::new(simulation), false)
+    }
+
+    /// Starts a type-erased simulation that owns its own timing.
+    /// `forward` selects whether its terminal status is Completed or Dismissed.
+    #[doc(hidden)]
+    pub fn animate_with_shared(
+        &self,
+        simulation: Rc<dyn Simulation>,
+        forward: bool,
+    ) -> TickerFuture {
+        self.start_run(None, Run::Simulation(simulation), forward)
     }
 
     /// Sets how the controller reacts to [`disable_animations`] (Flutter

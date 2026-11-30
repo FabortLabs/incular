@@ -10,7 +10,7 @@ use incular_core::{ChangeNotifier, ChangeNotifierSubscription, Color};
 use incular_widgets::internal::{OpacityController, RouteHeroes, TranslationController};
 use incular_widgets::{
     AnimationController, Curve, CurvedAnimation, Curves, DoubleAnimation, FadeTransition, ProxyAnimation,
-    SlideTransition, TraversalEdgeBehavior, Widget,
+    Simulation, SlideTransition, TraversalEdgeBehavior, Widget,
 };
 use typed_builder::TypedBuilder;
 
@@ -414,6 +414,8 @@ pub struct PageRouteBuilder {
     #[builder(default, setter(skip))]
     primary_curve: Option<Curve>,
     #[builder(default, setter(skip))]
+    simulation: Option<RouteSimulationBuilder>,
+    #[builder(default, setter(skip))]
     transitions_builder: Option<PageTransitionBuilder>,
 }
 
@@ -436,6 +438,7 @@ impl PageRouteBuilder {
             transition_duration: DEFAULT_PAGE_TRANSITION_DURATION,
             reverse_transition_duration: DEFAULT_PAGE_TRANSITION_DURATION,
             primary_curve: None,
+            simulation: None,
             transitions_builder: None,
         }
     }
@@ -462,6 +465,21 @@ impl PageRouteBuilder {
     #[must_use]
     pub fn primary_animation_curve(mut self, curve: Curve) -> Self {
         self.primary_curve = Some(curve);
+        self
+    }
+
+    /// Optionally drives each push or pop with its own simulation.
+    ///
+    /// The callback receives the current uncurved controller value and
+    /// whether the route is entering. A returned simulation determines
+    /// both the sampled values and the finish time; `None` uses the
+    /// configured forward or reverse duration.
+    #[must_use]
+    pub fn simulation_builder(
+        mut self,
+        builder: impl Fn(f64, bool) -> Option<Rc<dyn Simulation>> + 'static,
+    ) -> Self {
+        self.simulation = Some(Rc::new(builder));
         self
     }
 
@@ -554,10 +572,11 @@ impl PageRouteBuilder {
             Some(transition) => transition,
             None => {
                 let builder = self.transitions_builder;
-                RouteTransition::Animated(RouteAnimation::new_with_curve(
+                RouteTransition::Animated(RouteAnimation::new_configured(
                     self.transition_duration,
                     self.reverse_transition_duration,
                     self.primary_curve,
+                    self.simulation,
                     move |animation, secondary, child| match &builder {
                         Some(builder) => builder(animation, secondary, child),
                         None => child,
@@ -590,6 +609,8 @@ impl From<Page> for Route {
 /// route pushed above it).
 pub type PageTransitionBuilder = Rc<dyn Fn(&DoubleAnimation, &DoubleAnimation, Widget) -> Widget>;
 
+type RouteSimulationBuilder = Rc<dyn Fn(f64, bool) -> Option<Rc<dyn Simulation>>>;
+
 /// Flutter `TransitionRoute`'s animations. The outlet drives them: the
 /// animation runs forward when the route is pushed (an initial route starts
 /// complete), backward when it is popped, while the route stays presented
@@ -600,6 +621,7 @@ pub struct RouteAnimation {
     controller: AnimationController,
     primary: DoubleAnimation,
     secondary: RouteSecondary,
+    simulation: Option<RouteSimulationBuilder>,
     builder: PageTransitionBuilder,
 }
 
@@ -612,13 +634,14 @@ impl RouteAnimation {
         reverse_duration: Duration,
         builder: impl Fn(&DoubleAnimation, &DoubleAnimation, Widget) -> Widget + 'static,
     ) -> Self {
-        Self::new_with_curve(duration, reverse_duration, None, builder)
+        Self::new_configured(duration, reverse_duration, None, None, builder)
     }
 
-    fn new_with_curve(
+    fn new_configured(
         duration: Duration,
         reverse_duration: Duration,
         curve: Option<Curve>,
+        simulation: Option<RouteSimulationBuilder>,
         builder: impl Fn(&DoubleAnimation, &DoubleAnimation, Widget) -> Widget + 'static,
     ) -> Self {
         let controller = AnimationController::new(duration)
@@ -633,12 +656,26 @@ impl RouteAnimation {
             controller,
             primary,
             secondary: RouteSecondary::new(),
+            simulation,
             builder: Rc::new(builder),
         }
     }
 
-    /// The underlying animation controller, whose timing stays linear
-    /// independently of any curve exposed by the route.
+    #[doc(hidden)]
+    pub fn start_transition(&self, forward: bool) {
+        if let Some(simulation) = self.simulation.as_ref()
+            .and_then(|create| create(self.controller.value_f64(), forward))
+        {
+            self.controller.animate_with_shared(simulation, forward);
+        } else if forward {
+            self.controller.forward_on_next_tick();
+        } else {
+            self.controller.reverse_on_next_tick();
+        }
+    }
+
+    /// The underlying timing controller, independent of the route's
+    /// optional curve on the exposed animation.
     #[must_use]
     pub fn animation(&self) -> AnimationController {
         self.controller.clone()

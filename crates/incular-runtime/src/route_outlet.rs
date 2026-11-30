@@ -1332,7 +1332,7 @@ impl RouteOutlet {
                     if initial || add {
                         controller.set_value(1.0);
                     } else if controller.is_dismissed() {
-                        controller.forward_on_next_tick();
+                        animation.start_transition(true);
                     }
                 }
                 pushed.push(route.id);
@@ -2170,8 +2170,8 @@ fn overlay_has_barrier(presentation: &RoutePresentation) -> bool {
 /// reverse on the next tick; a bare transition controller is timed from
 /// this frame, since its element ticks only while the controller runs.
 fn reverse_exit(route: &Route, controller: &AnimationController, now: incular_core::time::Instant) {
-    if route.transition.route_animation().is_some() {
-        controller.reverse_on_next_tick();
+    if let Some(animation) = route.transition.route_animation() {
+        animation.start_transition(false);
     } else {
         controller.reverse(now);
     }
