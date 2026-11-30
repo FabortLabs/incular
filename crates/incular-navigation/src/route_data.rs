@@ -356,9 +356,10 @@ pub struct NavigationRestoreReport {
 /// Flutter exposes route arguments as an untyped `Object?`. Incular keeps the
 /// persisted representation explicit JSON and lets applications recover a
 /// concrete Rust type at the boundary with [`RouteSettings::arguments`].
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct RouteSettings {
-    name: String,
+    #[serde(default)]
+    name: Option<String>,
     #[serde(default, skip_serializing_if = "Value::is_null")]
     arguments: Value,
     #[serde(skip)]
@@ -421,14 +422,14 @@ impl Serialize for RouteSettings {
         #[derive(Serialize)]
         #[serde(rename = "RouteSettings")]
         struct PersistentSettings<'a> {
-            name: &'a str,
+            name: Option<&'a str>,
             #[serde(skip_serializing_if = "Value::is_null")]
             arguments: &'a Value,
             #[serde(skip_serializing_if = "Option::is_none")]
             restoration_scope: Option<&'a RouteScopeKey>,
         }
         PersistentSettings {
-            name: &self.name,
+            name: self.name.as_deref(),
             arguments: &self.arguments,
             restoration_scope: self.restoration_scope.as_ref(),
         }
@@ -439,7 +440,7 @@ impl Serialize for RouteSettings {
 /// Settings comparison for mounted dependency tracking. The observer
 /// must not keep an opaque application object alive after its route ends.
 pub(crate) struct ObservedRouteSettings {
-    name: String,
+    name: Option<String>,
     arguments: Value,
     shared_arguments: Option<Weak<ErasedRouteObject>>,
     restoration_scope: Option<RouteScopeKey>,
@@ -491,7 +492,7 @@ impl RouteSettings {
     #[must_use]
     pub fn new(name: impl Into<String>) -> Self {
         Self {
-            name: name.into(),
+            name: Some(name.into()),
             arguments: Value::Null,
             shared_arguments: None,
             restoration_scope: None,
@@ -537,12 +538,19 @@ impl RouteSettings {
     /// scope. Keyed reconciliation uses this so a renamed page keeps the
     /// entry's unrelated metadata instead of dropping it.
     pub(crate) fn rename(&mut self, name: impl Into<String>) {
-        self.name = name.into();
+        self.name = Some(name.into());
     }
 
+    /// Returns the route's name, or an empty string for an anonymous route.
     #[must_use]
     pub fn name(&self) -> &str {
-        &self.name
+        self.name.as_deref().unwrap_or_default()
+    }
+
+    /// Distinguishes an anonymous route from an explicitly empty route name.
+    #[must_use]
+    pub fn name_option(&self) -> Option<&str> {
+        self.name.as_deref()
     }
 
     /// Serialized arguments only. Use [`Self::shared_arguments`] for
@@ -560,6 +568,26 @@ impl RouteSettings {
     #[must_use]
     pub fn restoration_scope_key(&self) -> Option<&RouteScopeKey> {
         self.restoration_scope.as_ref()
+    }
+}
+
+impl fmt::Display for RouteSettings {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("RouteSettings(")?;
+        if let Some(name) = self.name_option() {
+            write!(formatter, "\"{name}\"")?;
+        } else {
+            formatter.write_str("none")?;
+        }
+        formatter.write_str(", ")?;
+        if self.shared_arguments.is_some() {
+            formatter.write_str("<in-memory argument>")?;
+        } else if let Value::String(argument) = &self.arguments {
+            formatter.write_str(argument)?;
+        } else {
+            write!(formatter, "{}", self.arguments)?;
+        }
+        formatter.write_str(")")
     }
 }
 

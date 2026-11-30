@@ -140,6 +140,7 @@ impl GeneralDialog {
             .scopes_route(true)
             .explicit_child_nodes(true);
         let mut builder = PageRouteBuilder::new("", content)
+            .settings(self.settings.unwrap_or_default())
             .presentation(RoutePresentation::modal(self.barrier))
             .transition_duration(self.duration)
             .reverse_transition_duration(self.duration)
@@ -147,9 +148,6 @@ impl GeneralDialog {
                 Some(builder) => builder(animation, secondary, child),
                 None => FadeTransition::from_animation(animation.clone(), child),
             });
-        if let Some(settings) = self.settings {
-            builder = builder.settings(settings);
-        }
         if let Some(request) = self.request_focus {
             builder = builder.request_focus(request);
         }
