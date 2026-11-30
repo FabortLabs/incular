@@ -1353,6 +1353,130 @@ fn reorder_drag_keeps_a_safe_area_nested_shrinkwrapped_list_laid_out() {
     assert!(row_y(&tree, 2) > row_y(&tree, 1));
 }
 
+#[test]
+fn reorder_builders_support_controller_only_and_select_the_last_callback() {
+    use incular_widgets::{
+        CustomScrollView, Directionality, Sliver, SliverReorderableList, TextDirection,
+    };
+
+    let size = Size::new(800., 600.);
+    for boxed in [false, true] {
+        // A configured callback explicitly replaces the older convention.
+        for legacy_last in [None, Some(false), Some(true)] {
+            let trace = Rc::new(RefCell::new(Vec::new()));
+            let legacy_trace = trace.clone();
+            let adjusted_trace = trace.clone();
+            let legacy = move |from, to| legacy_trace.borrow_mut().push(("legacy", from, to));
+            let adjusted = move |from, to| adjusted_trace.borrow_mut().push(("adjusted", from, to));
+            let (widget, order) = if boxed {
+                let list = ReorderableList::new(3, callback_row);
+                let list = match legacy_last {
+                    None => list,
+                    Some(false) => list.on_reorder(legacy).on_reorder_item(adjusted),
+                    Some(true) => list.on_reorder_item(adjusted).on_reorder(legacy),
+                };
+                let order = list.reorder_controller();
+                (Widget::from(list), order)
+            } else {
+                let list = SliverReorderableList::new(3, callback_row);
+                let list = match legacy_last {
+                    None => list,
+                    Some(false) => list.on_reorder(legacy).on_reorder_item(adjusted),
+                    Some(true) => list.on_reorder_item(adjusted).on_reorder(legacy),
+                };
+                let order = list.reorder_controller();
+                let slivers: Vec<Box<dyn Sliver>> = vec![Box::new(list)];
+                (Widget::from(CustomScrollView::new(slivers)), order)
+            };
+            let mut tree = WidgetTree::new();
+            tree.mount(Directionality::new(TextDirection::Ltr, widget).into())
+                .unwrap();
+            tree.layout(Constraints::tight(size)).unwrap();
+            let now = std::time::Instant::now();
+            let held = now + Duration::from_millis(100);
+            let released = held + Duration::from_millis(16);
+            dispatch(&mut tree, 1, now, PointerPhase::Down, Offset::new(10., 50.));
+            let _ = tree.pump_gesture_timers(held);
+            dispatch(
+                &mut tree,
+                1,
+                held,
+                PointerPhase::Move,
+                Offset::new(10., 100.),
+            );
+            tree.layout(Constraints::tight(size)).unwrap();
+            dispatch(
+                &mut tree,
+                1,
+                released,
+                PointerPhase::Up,
+                Offset::new(10., 100.),
+            );
+            settle(&mut tree, released, size);
+            assert_eq!(order.order(), [1, 0, 2]);
+            let expected: &[_] = match legacy_last {
+                None => &[],
+                Some(false) => &[("adjusted", 0, 1)],
+                Some(true) => &[("legacy", 0, 2)],
+            };
+            assert_eq!(&*trace.borrow(), expected);
+        }
+    }
+}
+
+#[test]
+fn reorder_builders_select_one_extent_mode_instead_of_combining_them() {
+    use incular_widgets::{
+        CustomScrollView, Directionality, SizedBox, Sliver, SliverReorderableList, Text,
+        TextDirection,
+    };
+
+    let size = Size::new(800., 600.);
+    for boxed in [false, true] {
+        for prototype_last in [false, true] {
+            let rows = |index: usize| {
+                let label =
+                    Widget::from(Text::new(format!("item {index}"))).with_key(1000 + index as u64);
+                Widget::from(
+                    SizedBox::new()
+                        .height(20. + 10. * index as f32)
+                        .child(label),
+                )
+                .with_key(index as u64)
+            };
+            let prototype = || SizedBox::new().height(42.);
+            let widget = if boxed {
+                let list = ReorderableList::new(3, rows);
+                if prototype_last {
+                    Widget::from(list.item_extent(30.).prototype_item(prototype()))
+                } else {
+                    Widget::from(list.prototype_item(prototype()).item_extent(30.))
+                }
+            } else {
+                let list = SliverReorderableList::new(3, rows);
+                let list = if prototype_last {
+                    list.item_extent(30.).prototype_item(prototype())
+                } else {
+                    list.prototype_item(prototype()).item_extent(30.)
+                };
+                let slivers: Vec<Box<dyn Sliver>> = vec![Box::new(list)];
+                Widget::from(CustomScrollView::new(slivers))
+            };
+            let mut tree = WidgetTree::new();
+            tree.mount(Directionality::new(TextDirection::Ltr, widget).into())
+                .unwrap();
+            tree.layout(Constraints::tight(size)).unwrap();
+            let expected = if prototype_last { 42. } else { 30. };
+            for index in 0..3 {
+                assert_eq!(row_y(&tree, index), expected * index as f32);
+                let key = incular_widgets::internal::Key::Value(1000 + index as u64);
+                let item = tree.element_with_key(&key).unwrap();
+                assert_eq!(tree.element_bounds(item).unwrap().size.height, expected);
+            }
+        }
+    }
+}
+
 fn callback_row(index: usize) -> Widget {
     Widget::from(incular_widgets::SizedBox::new().height(100.).child(
         ReorderableDragStartListener::new(index, Widget::box_(Size::new(120., 100.), Color::BLACK)),
