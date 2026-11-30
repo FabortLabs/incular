@@ -32,3 +32,26 @@ The original mount/dismount smoke test at :11 passed in Flutter.
 It deliberately omits the item count and allows an unbounded
 builder. A fixed substitute count in native code would not pair
 that contract; the registration remains open.
+
+
+## Mounted ListView controls
+
+Flutter's explicit ListView drag control reaches 4,000 px and puts
+Massachusetts at (400, 100), where a second tap reaches that row.
+Incular already matched the CustomScrollView version but its ListView
+went to 4,760 px: the gesture wrappers hid the rows' exact declared
+heights from the static prefix. A gesture wrapper passes its constraints
+and size through unchanged, so trailing geometry can use the declared
+extent without speculative builds. The native ListView now matches the
+drag, visible row location and both tap targets.
+
+Three additional mounted ListView controls pass on both sides: each
+non-null divider occupies an actual between-item slot with no trailing
+divider, itemExtent = 30 gives each 20/30/40-declared row a 30px text
+bounds height, and rebuilding a separated list preserves each keyed
+item's independently allocated mounted value. The analogous original
+SliverList.separated case passed only on Flutter; that constructor and
+its indexed separator behavior remain open.
+
+The three focused suites passed all 59 tests. The wider list target
+retained exactly the same 31 older failures.

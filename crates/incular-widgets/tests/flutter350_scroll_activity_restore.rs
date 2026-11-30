@@ -112,6 +112,15 @@ fn a_shrunk_list_settles_a_fling_against_the_revised_boundary() {
 
 #[test]
 fn a_large_custom_scroll_drag_moves_paint_and_taps_to_the_new_row() {
+    verify_large_drag_and_tap(true);
+}
+
+#[test]
+fn a_large_list_view_drag_moves_paint_and_taps_to_the_new_row() {
+    verify_large_drag_and_tap(false);
+}
+
+fn verify_large_drag_and_tap(custom: bool) {
     let controller = ScrollController::new();
     let tapped = Rc::new(RefCell::new(Vec::new()));
     let children = (0..50)
@@ -131,10 +140,20 @@ fn a_large_custom_scroll_drag_moves_paint_and_taps_to_the_new_row() {
             .with_key(i as u64)
         })
         .collect::<Vec<_>>();
-    let list = SliverList::delegate(SliverChildListDelegate::new(children));
-    let view = CustomScrollView::new([Box::new(list) as Box<dyn Sliver>])
-        .controller(controller.clone())
-        .drag_start_behavior(DragStartBehavior::Down);
+    let view = if custom {
+        let list = SliverList::delegate(SliverChildListDelegate::new(children));
+        Widget::from(
+            CustomScrollView::new([Box::new(list) as Box<dyn Sliver>])
+                .controller(controller.clone())
+                .drag_start_behavior(DragStartBehavior::Down),
+        )
+    } else {
+        Widget::from(
+            ListView::new(children)
+                .controller(controller.clone())
+                .drag_start_behavior(DragStartBehavior::Down),
+        )
+    };
 
     let mut tree = WidgetTree::new();
     tree.mount(Directionality::new(TextDirection::Ltr, view).into())

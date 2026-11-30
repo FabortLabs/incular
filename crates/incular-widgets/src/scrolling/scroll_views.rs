@@ -1058,7 +1058,11 @@ pub(super) fn exact_explicit_extent(item: &Widget, axis: Axis) -> Option<f32> {
             if min != max { return None; }
             min
         }
-        WidgetKind::Colored { child: Some(child), .. } => exact_explicit_extent(child, axis)?,
+        // Both render objects pass the incoming size constraints through
+        // to their child. Gesture wrapping must not hide a declared extent.
+        WidgetKind::Colored { child: Some(child), .. } | WidgetKind::Gesture { child, .. } => {
+            exact_explicit_extent(child, axis)?
+        }
         _ => return None,
     };
     (value.is_finite() && value > 0.).then_some(value)

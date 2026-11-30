@@ -169,3 +169,110 @@ fn nested_shrink_wrapping_list_relayouts_when_an_item_is_added() {
     );
     assert_eq!(visible_keys(&tree, 0..2), [0, 1]);
 }
+
+#[test]
+fn fixed_item_extent_overrides_each_rows_declared_height() {
+    use incular_widgets::{ReorderableDragStartListener, WidgetsApp};
+    let list = ListView::builder(3, |index| {
+        let text = Widget::from(Text::new(index.to_string())).with_key(100 + index as u64);
+        SizedBox::new()
+            .height(20. + 10. * index as f32)
+            .child(ReorderableDragStartListener::new(index, text))
+    })
+    .item_extent(30.);
+    let mut tree = WidgetTree::new();
+    tree.mount(WidgetsApp::new(list).into()).unwrap();
+    frame(&mut tree);
+    for index in 0..3 {
+        let text = tree.element_with_key(&Key::Value(100 + index)).unwrap();
+        let bounds = tree.element_bounds(text).unwrap();
+        assert_eq!(bounds.size.height, 30.);
+        assert_eq!(bounds.origin.y, 30. * index as f32);
+    }
+}
+
+#[test]
+fn separated_list_builds_a_divider_in_every_inter_item_slot() {
+    use incular_config::EdgeInsets;
+    use incular_core::Color;
+    use incular_widgets::{ColoredBox, Padding, WidgetsApp};
+    let values = ["ALPHA", "BETA", "GAMMA", "DELTA"];
+    let list = ListView::separated(
+        values.len(),
+        move |i| Text::new(values[i]),
+        |i| {
+            Widget::from(Padding::new(
+                EdgeInsets::all(4.),
+                ColoredBox::new(Color::BLACK, SizedBox::new().height(4.)),
+            ))
+            .with_key(100 + i as u64)
+        },
+    );
+    let mut tree = WidgetTree::new();
+    tree.mount(WidgetsApp::new(list).into()).unwrap();
+    frame(&mut tree);
+    for slot in 0..3 {
+        let divider = tree.element_with_key(&Key::Value(100 + slot)).unwrap();
+        assert_eq!(tree.element_bounds(divider).unwrap().size.height, 12.);
+    }
+    assert!(tree.element_with_key(&Key::Value(103)).is_none());
+}
+
+#[test]
+fn separated_list_rebuild_keeps_the_same_mounted_value_for_each_key() {
+    use incular_widgets::WidgetsApp;
+    use std::cell::Cell;
+
+    let allocated = Rc::new(Cell::new(0));
+    let visible_values = Rc::new(RefCell::new([None; 3]));
+    let revision = Rc::new(Cell::new(0));
+    let rebuilt = Rc::new(Cell::new(0));
+    let keys = ["A", "B", "C"];
+    let scene = Widget::stateful_builder(revision.clone(), {
+        let allocated = allocated.clone();
+        let visible_values = visible_values.clone();
+        let rebuilt = rebuilt.clone();
+        move |_| {
+            rebuilt.set(rebuilt.get() + 1);
+            let allocated = allocated.clone();
+            let visible_values = visible_values.clone();
+            let items = keys;
+            ListView::separated(
+                items.len(),
+                move |index| {
+                    let key = items[index];
+                    let allocate = allocated.clone();
+                    let visible = visible_values.clone();
+                    Widget::with_mounted_value(
+                        move || {
+                            let id = allocate.get() + 1;
+                            allocate.set(id);
+                            id
+                        },
+                        move |id, _| {
+                            visible.borrow_mut()[index] = Some((key, *id));
+                            Text::new(format!("{key}: {id}")).into()
+                        },
+                    )
+                    .with_key(key)
+                },
+                |_| SizedBox::new().height(0.),
+            )
+            .find_item_index_callback(move |key| items.iter().position(|id| *key == Key::from(*id)))
+            .into()
+        }
+    });
+
+    let mut tree = WidgetTree::new();
+    tree.mount(WidgetsApp::new(scene).into()).unwrap();
+    frame(&mut tree);
+    let initial = *visible_values.borrow();
+    assert_eq!(initial.map(|item| item.unwrap().0), keys);
+    assert_eq!(allocated.get(), 3);
+    assert_eq!(rebuilt.get(), 1);
+    revision.set(1);
+    frame(&mut tree);
+    assert_eq!(rebuilt.get(), 2);
+    assert_eq!(*visible_values.borrow(), initial);
+    assert_eq!(allocated.get(), 3);
+}
