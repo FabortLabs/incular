@@ -11,7 +11,8 @@ use std::{
 };
 
 use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails};
-use incular_platform::message_codecs::{JsonMethodCodec, JsonMethodCodecError};
+use incular_platform::message_codecs::{JsonMethodCodec, JsonMethodCodecError, MethodCall};
+use incular_platform::{FlutterPlatformMessenger, SystemNavigator, WindowId};
 use incular_widgets::{RouteInformation, RouteInformationProvider};
 use serde_json::Value;
 
@@ -19,6 +20,10 @@ use crate::Application;
 
 type RouteFuture = Pin<Box<dyn Future<Output = bool>>>;
 type RouteObserver = dyn Fn(RouteInformation) -> RouteFuture;
+
+/// A local host task that completes `SystemNavigator.pop` independently of
+/// the incoming navigation message's reply.
+pub type FlutterNavigationTask = Pin<Box<dyn Future<Output = ()> + 'static>>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum FlutterRouteMessageError {
@@ -146,6 +151,74 @@ impl Application {
             return Ok(None);
         }
         let call = JsonMethodCodec::decode_method_call(payload)?;
+        self.dispatch_flutter_route_push(&call)
+            .await?
+            .map(encode_navigation_reply)
+            .transpose()
+    }
+
+    /// Routes all Flutter navigation method calls. An unclaimed pop
+    /// starts the host fallback and returns false without waiting for its
+    /// platform reply. The supplied host runs the pending task on its UI
+    /// executor. A stale window cannot initiate a native pop.
+    pub async fn handle_flutter_navigation_message<M>(
+        &mut self,
+        window: WindowId,
+        channel: &str,
+        payload: &[u8],
+        messenger: M,
+        spawn_host_fallback: impl FnOnce(FlutterNavigationTask),
+    ) -> Result<Option<Vec<u8>>, FlutterRouteMessageError>
+    where
+        M: FlutterPlatformMessenger + 'static,
+        M::Error: std::fmt::Display,
+    {
+        if channel != "flutter/navigation" {
+            return Ok(None);
+        }
+        let call = JsonMethodCodec::decode_method_call(payload)?;
+        let handled = if call.method == "popRoute" {
+            match self.with_window_mut(window, |record| record.runtime.handle_pop_route()) {
+                Some(true) => true,
+                Some(false) => {
+                    let mut request = Box::pin(async move {
+                        SystemNavigator::new(messenger)
+                            .pop(None)
+                            .await
+                            .map_err(|error| error.to_string())
+                    });
+                    // Enter the outgoing method before replying, but do
+                    // not await the platform's acknowledgment. The native
+                    // executor polls pending work with its own waker.
+                    match poll_fn(|cx| Poll::Ready(request.as_mut().poll(cx))).await {
+                        Poll::Ready(Ok(())) => {}
+                        Poll::Ready(Err(message)) => {
+                            spawn_host_fallback(Box::pin(
+                                async move { report_host_pop_error(message) },
+                            ));
+                        }
+                        Poll::Pending => spawn_host_fallback(Box::pin(async move {
+                            if let Err(message) = request.await {
+                                report_host_pop_error(message);
+                            }
+                        })),
+                    }
+                    false
+                }
+                None => false,
+            }
+        } else {
+            self.dispatch_flutter_route_push(&call)
+                .await?
+                .unwrap_or(false)
+        };
+        Ok(Some(encode_navigation_reply(handled)?))
+    }
+
+    async fn dispatch_flutter_route_push(
+        &self,
+        call: &MethodCall<Value>,
+    ) -> Result<Option<bool>, FlutterRouteMessageError> {
         let (uri, state) = match call.method.as_str() {
             "pushRoute" => (
                 call.arguments
@@ -171,10 +244,22 @@ impl Application {
             .flutter_route_observers
             .dispatch(route_information(uri, state))
             .await;
-        Ok(Some(JsonMethodCodec::encode_success_envelope(
-            &Value::Bool(accepted),
-        )?))
+        Ok(Some(accepted))
     }
+}
+
+fn report_host_pop_error(message: String) {
+    FlutterError::report_error(
+        &FlutterErrorDetails::new(message)
+            .library("widgets library")
+            .context(ErrorDescription::new("while popping route")),
+    );
+}
+
+fn encode_navigation_reply(accepted: bool) -> Result<Vec<u8>, FlutterRouteMessageError> {
+    Ok(JsonMethodCodec::encode_success_envelope(&Value::Bool(
+        accepted,
+    ))?)
 }
 
 fn route_information(input: &str, state: Option<Value>) -> RouteInformation {

@@ -9,10 +9,12 @@ packages/flutter/test/widgets/binding_test.dart	598	didPushRouteInformation call
 packages/flutter/test/widgets/binding_test.dart	623	didPushRouteInformation callback with null state	paired-match	upstream-platform-route-push.md
 packages/flutter/test/widgets/binding_test.dart	642	pushRouteInformation not handled by observer returns false	paired-match	upstream-platform-route-push.md
 packages/flutter/test/widgets/binding_test.dart	660	pushRoute not handled by observer returns false	paired-match	upstream-platform-route-push.md
+packages/flutter/test/widgets/binding_test.dart	676	popRoute not handled by observer returns false	paired-match	upstream-platform-route-pop.md
 packages/flutter/test/widgets/binding_test.dart	705	Application lifecycle affects frame scheduling	paired-match	upstream-app-lifecycle-binding.md
 packages/flutter/test/widgets/binding_test.dart	759	resetInternalState resets lifecycleState and framesEnabled to initial state	paired-match	upstream-app-lifecycle-binding.md
 packages/flutter/test/widgets/binding_test.dart	776	scheduleFrameCallback error control test	paired-match	upstream-frame-callback-rescheduling.md
 packages/flutter/test/widgets/binding_test.dart	843	didChangeAppLifecycleState	paired-match	upstream-app-lifecycle-binding.md
+packages/flutter/test/widgets/binding_test.dart	889	handlePopRoute reports error when SystemNavigator.pop fails	paired-match	upstream-platform-route-pop.md
 packages/flutter/test/widgets/binding_test.dart	1092	didPushRouteInformation	paired-match	upstream-platform-route-push.md
 packages/flutter/test/widgets/binding_test.dart	1152	didHaveMemoryPressure	paired-match	upstream-memory-pressure-observers.md
 packages/flutter/test/widgets/semantics_9_test.dart	13	hides semantic nodes of siblings	paired-match	block-semantics-comparisons.md#current-retained-blocker-behavior

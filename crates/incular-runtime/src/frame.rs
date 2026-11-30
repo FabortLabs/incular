@@ -5852,8 +5852,18 @@ impl Runtime {
         let _ = self
             .tree
             .dispatch_keyboard(self.focused, key(incular_core::KeyState::Up));
-        let handled = handled
-            || self.dismiss_transients(incular_widgets::TransientDismissReason::Escape)
+        if handled {
+            self.frame_requested = true;
+            true
+        } else {
+            self.handle_pop_route()
+        }
+    }
+
+    /// Handles the framework's pop-route request without a hardware key
+    /// event. The host provides its own fallback when no route uses it.
+    pub fn handle_pop_route(&mut self) -> bool {
+        let handled = self.dismiss_transients(incular_widgets::TransientDismissReason::Escape)
             || self.dispatch_mounted_back_button();
         if handled {
             self.frame_requested = true;

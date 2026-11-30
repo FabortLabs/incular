@@ -1,0 +1,240 @@
+//! Flutter-compatible pop messages and unawaited native host fallback.
+use std::{
+    cell::{Cell, RefCell},
+    future::poll_fn,
+    rc::Rc,
+    task::{Context, Poll, Waker},
+};
+
+use incular_config::Constraints;
+use incular_core::{Color, FlutterError, Size, time::Instant};
+use incular_platform::{
+    FlutterPlatformMessenger, WindowOptions,
+    message_codecs::{JsonMethodCodec, MethodCall, PlatformException},
+};
+use incular_runtime::{Application, FlutterNavigationTask};
+use incular_widgets::{BasicRouterDelegate, Router, Text, Widget, WidgetsApp};
+use serde_json::{Value, json};
+
+type Calls = Rc<RefCell<Vec<(&'static str, MethodCall<Value>)>>>;
+
+struct Messenger {
+    calls: Calls,
+    reply_ready: Rc<Cell<bool>>,
+    fails: bool,
+}
+
+impl FlutterPlatformMessenger for Messenger {
+    type Error = &'static str;
+
+    async fn send_platform_message(
+        &mut self,
+        channel: &'static str,
+        payload: Option<Vec<u8>>,
+    ) -> Result<Option<Vec<u8>>, Self::Error> {
+        let call = JsonMethodCodec::decode_method_call(&payload.unwrap()).unwrap();
+        self.calls.borrow_mut().push((channel, call));
+        poll_fn(|_| {
+            if self.reply_ready.get() {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        })
+        .await;
+        let reply = if self.fails {
+            JsonMethodCodec::encode_error_envelope(&PlatformException {
+                code: "error".into(),
+                message: Some("Platform error".into()),
+                details: Value::Null,
+                stacktrace: None,
+            })
+            .unwrap()
+        } else {
+            JsonMethodCodec::encode_success_envelope(&Value::Null).unwrap()
+        };
+        Ok(Some(reply))
+    }
+}
+
+fn fixture() -> Application {
+    Application::new(|_| Widget::box_(Size::new(1., 1.), Color::WHITE)).unwrap()
+}
+
+fn pop_packet() -> Vec<u8> {
+    JsonMethodCodec::encode_method_call(&MethodCall {
+        method: "popRoute".into(),
+        arguments: Value::Null,
+    })
+    .unwrap()
+}
+
+fn assert_host_pop(calls: &Calls) {
+    assert_eq!(
+        calls.borrow().as_slice(),
+        [(
+            "flutter/platform",
+            MethodCall {
+                method: "SystemNavigator.pop".into(),
+                arguments: Value::Null,
+            }
+        )]
+    );
+}
+
+#[test]
+fn an_unclaimed_pop_replies_false_without_waiting_for_the_host() {
+    let mut app = fixture();
+    let window = app.primary_window();
+    let calls = Calls::default();
+    let reply_ready = Rc::new(Cell::new(false));
+    let mut deferred: Option<FlutterNavigationTask> = None;
+    let reply = pollster::block_on(app.handle_flutter_navigation_message(
+        window,
+        "flutter/navigation",
+        &pop_packet(),
+        Messenger {
+            calls: calls.clone(),
+            reply_ready: reply_ready.clone(),
+            fails: false,
+        },
+        |task| deferred = Some(task),
+    ))
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        JsonMethodCodec::decode_envelope(&reply).unwrap(),
+        json!(false)
+    );
+
+    assert_host_pop(&calls);
+    let mut task = deferred.unwrap();
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(task.as_mut().poll(&mut cx).is_pending());
+    assert_host_pop(&calls);
+    reply_ready.set(true);
+    assert!(task.as_mut().poll(&mut cx).is_ready());
+    assert_host_pop(&calls);
+}
+
+#[test]
+fn a_platform_pop_failure_is_reported_after_the_false_reply() {
+    let mut app = fixture();
+    let window = app.primary_window();
+    let calls = Calls::default();
+    let mut deferred: Option<FlutterNavigationTask> = None;
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    FlutterError::with_error_handler(
+        {
+            let reports = reports.clone();
+            move |details| reports.borrow_mut().push(details.to_string())
+        },
+        || {
+            let reply = pollster::block_on(app.handle_flutter_navigation_message(
+                window,
+                "flutter/navigation",
+                &pop_packet(),
+                Messenger {
+                    calls: calls.clone(),
+                    reply_ready: Rc::new(Cell::new(true)),
+                    fails: true,
+                },
+                |task| deferred = Some(task),
+            ))
+            .unwrap()
+            .unwrap();
+            assert_eq!(
+                JsonMethodCodec::decode_envelope(&reply).unwrap(),
+                json!(false)
+            );
+            assert!(reports.borrow().is_empty());
+            pollster::block_on(deferred.take().unwrap());
+        },
+    );
+    assert_host_pop(&calls);
+    let messages = reports.take();
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].contains("Platform error"), "{}", messages[0]);
+    assert!(
+        messages[0].contains("while popping route"),
+        "{}",
+        messages[0]
+    );
+}
+
+#[test]
+fn a_mounted_router_claims_the_pop_and_never_queues_host_fallback() {
+    let pops = Rc::new(Cell::new(0));
+    let delegate = BasicRouterDelegate::<String>::new(|| Text::new("route").into());
+    delegate.set_configuration("route".into());
+    delegate.on_pop_route({
+        let pops = pops.clone();
+        move || {
+            pops.set(pops.get() + 1);
+            true
+        }
+    });
+    let mut app =
+        Application::new(move |_| WidgetsApp::router(Router::new(delegate.clone())).into())
+            .unwrap();
+    let window = app.primary_window();
+    app.run_window_frame_at(
+        window,
+        Constraints::tight(Size::new(300., 100.)),
+        Instant::now(),
+    )
+    .unwrap()
+    .unwrap();
+    let calls = Calls::default();
+    let reply = pollster::block_on(app.handle_flutter_navigation_message(
+        window,
+        "flutter/navigation",
+        &pop_packet(),
+        Messenger {
+            calls: calls.clone(),
+            reply_ready: Rc::new(Cell::new(true)),
+            fails: false,
+        },
+        |_| panic!("host fallback was not expected"),
+    ))
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        JsonMethodCodec::decode_envelope(&reply).unwrap(),
+        json!(true)
+    );
+    assert_eq!(pops.get(), 1);
+    assert!(calls.borrow().is_empty());
+}
+
+#[test]
+fn a_stale_window_does_not_close_a_live_application() {
+    let mut app = fixture();
+    let retired = app
+        .open_window(
+            WindowOptions::default(),
+            Widget::box_(Size::new(1., 1.), Color::WHITE),
+        )
+        .unwrap()
+        .id();
+    assert!(app.close_window(retired));
+    let calls = Calls::default();
+    let reply = pollster::block_on(app.handle_flutter_navigation_message(
+        retired,
+        "flutter/navigation",
+        &pop_packet(),
+        Messenger {
+            calls: calls.clone(),
+            reply_ready: Rc::new(Cell::new(true)),
+            fails: false,
+        },
+        |_| panic!("a stale window cannot pop the application"),
+    ))
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        JsonMethodCodec::decode_envelope(&reply).unwrap(),
+        json!(false)
+    );
+    assert!(calls.borrow().is_empty());
+}

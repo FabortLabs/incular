@@ -16,7 +16,9 @@ pub use executor::sleep;
 mod file_dialogs;
 mod flutter_key_transit;
 mod flutter_navigation;
-pub use flutter_navigation::{FlutterRouteMessageError, FlutterRouteSubscription};
+pub use flutter_navigation::{
+    FlutterNavigationTask, FlutterRouteMessageError, FlutterRouteSubscription,
+};
 mod flutter_restoration_binding;
 mod flutter_text_input;
 mod focus_keys;
