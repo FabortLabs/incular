@@ -268,3 +268,61 @@ fn swapping_a_scrollables_viewport_clears_and_recreates_its_two_pane_semantics()
         );
     }
 }
+
+#[test]
+fn unchanged_scrollable_physics_keeps_the_position_and_in_flight_scroll() {
+    use std::{cell::RefCell, rc::Rc};
+
+    use incular_animation::Curve;
+    use incular_scroll::ScrollPhysics;
+    use incular_widgets::{ScrollBehavior, SizedBox, Viewport};
+
+    const SHARED: ScrollPhysics = ScrollPhysics::BOUNCING;
+    let received = Rc::new(RefCell::new(None::<ScrollController>));
+    let make = |with_viewport| {
+        let received = received.clone();
+        let scrollable = Scrollable::new(move |controller| {
+            *received.borrow_mut() = Some(controller.clone());
+            if with_viewport {
+                let body = SliverToBoxAdapter::new(SizedBox::new().height(1800.));
+                let children = [Box::new(body) as Box<dyn Sliver>];
+                Widget::from(Viewport::new(children).controller(controller.clone()))
+            } else {
+                Widget::from(SizedBox::new())
+            }
+        })
+        .scroll_behavior(ScrollBehavior::new().physics(SHARED));
+        Directionality::new(TextDirection::Ltr, scrollable).into()
+    };
+
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(make(false)).unwrap();
+    let at = Instant::now();
+    frame(&mut tree, at);
+    let retained = received.borrow().clone().unwrap();
+    // Unlike Flutter, an Incular Scrollable whose builder returns no
+    // viewport retains a controller but does not attach a scroll position.
+    assert!(!retained.has_clients());
+    tree.update(root, make(false)).unwrap();
+    frame(&mut tree, at);
+    assert_eq!(received.borrow().as_ref(), Some(&retained));
+    assert!(!retained.has_clients());
+
+    tree.update(root, make(true)).unwrap();
+    frame(&mut tree, at);
+    assert!(retained.has_clients());
+    assert_eq!(retained.attached_physics(), SHARED);
+    assert!(retained.animate_to(600., Duration::from_secs(1), Curve::Linear));
+    tree.pump_scroll_flings(at, false);
+    frame(&mut tree, at + Duration::from_millis(250));
+    assert_eq!(retained.offset(), 150.);
+    let revision = retained.revision();
+
+    tree.update(root, make(true)).unwrap();
+    frame(&mut tree, at + Duration::from_millis(250));
+    assert_eq!(received.borrow().as_ref(), Some(&retained));
+    assert_eq!(retained.attached_physics(), SHARED);
+    assert_eq!(retained.revision(), revision);
+    frame(&mut tree, at + Duration::from_millis(750));
+    assert_eq!(retained.offset(), 450.);
+}
