@@ -62,3 +62,17 @@ variants.
 
 All five original registrations passed in a focused Linux run. Browser/device
 execution remains separate from this neutral native comparison.
+
+## Restoring retired routes and stack order
+
+| Original line and registration | Native test | Comparison |
+| --- | --- | --- |
+| 456 `restoring a popped route` | `a_snapshot_from_before_the_pop_can_restore_the_route_and_its_old_counter` | Saving with Foo at 2 before popping it at 3 allows the older checkpoint to reopen Foo at 2; the covered Home stays at 1. |
+| 484 `popped routes are not restored` | `restarting_after_a_pop_does_not_restore_the_retired_top_route` | A checkpoint taken after Bar is popped restores Foo above the still-mounted Home, without Bar. |
+| 577 `routes are restored in the right order` | `a_restored_stack_reveals_each_mounted_predecessor_in_order` | Four restored routes and Home mount in the original order, and sequential pops reveal each predecessor in reverse order. |
+
+The pinned reference run also passed the in-progress push/pop scenarios.
+An Incular test verifies an in-progress push opens with its animation
+completed instead of replaying. The upstream mid-transition entries are
+not yet credited here: their route restoration ID listener contract is being
+checked separately.

@@ -5,8 +5,8 @@ use incular_core::{
     InputEvent, Offset, PointerPhase, RestorationKey, RestorationScope, Size, time::Instant,
 };
 use incular_navigation::{
-    Navigator, NavigatorRestoration, RestorableRoute, RestorableRouteBuildError, RestorableRouteId,
-    Route, RouteRegistry, RouteScopeKey, RouteSettings,
+    Navigator, NavigatorRestoration, PageRouteBuilder, RestorableRoute, RestorableRouteBuildError,
+    RestorableRouteId, Route, RouteRegistry, RouteScopeKey, RouteSettings,
 };
 use incular_platform::WindowOptions;
 use incular_runtime::{
@@ -52,6 +52,7 @@ fn counter_route(
     scope: &RestorationScope,
     arguments: &Value,
     named: bool,
+    animated: bool,
 ) -> Result<Route, RestorableRouteBuildError> {
     let arg =
         match arguments {
@@ -73,7 +74,16 @@ fn counter_route(
     } else {
         RouteSettings::default()
     };
-    Ok(Route::new(name, Widget::from(control).with_key(name)).settings(settings))
+    let child = Widget::from(control).with_key(name);
+    let route = if animated {
+        PageRouteBuilder::new(name, child)
+            .transition_duration(Duration::from_millis(300))
+            .reverse_transition_duration(Duration::from_millis(300))
+            .build()
+    } else {
+        Route::new(name, child)
+    };
+    Ok(route.settings(settings))
 }
 
 struct App {
@@ -89,6 +99,10 @@ struct App {
 
 impl App {
     fn start(store: Arc<InMemoryRestorationStore>) -> Self {
+        Self::start_with_transitions(store, false)
+    }
+
+    fn start_with_transitions(store: Arc<InMemoryRestorationStore>, animated: bool) -> Self {
         let captured = Rc::new(RefCell::new(None));
         let backing = Application::new_with_restoration(
             WindowOptions::default(),
@@ -105,11 +119,13 @@ impl App {
         .unwrap();
         let scope = captured.borrow_mut().take().unwrap();
         let registry = RouteRegistry::default();
-        for name in ["home", "Foo", "Bar", "Anchor"] {
+        for name in [
+            "home", "Foo", "Bar", "Anchor", "route1", "route2", "route3", "route4",
+        ] {
             let state = scope.clone();
             registry
                 .register_restorable_route(name, move |args| {
-                    counter_route(name, &state, args, true)
+                    counter_route(name, &state, args, true, animated && name != "home")
                 })
                 .unwrap();
         }
@@ -125,7 +141,7 @@ impl App {
                         ));
                     }
                 };
-                counter_route(name, &factory_scope, &Value::Null, false)
+                counter_route(name, &factory_scope, &Value::Null, false, false)
             })
             .unwrap();
         let nav = Navigator::new();
@@ -171,7 +187,11 @@ impl App {
     }
 
     fn frame(&mut self) {
-        self.clock += Duration::from_millis(16);
+        self.advance(16);
+    }
+
+    fn advance(&mut self, millis: u64) {
+        self.clock += Duration::from_millis(millis);
         RouteOutlet::present_frame_at(
             &self.outlet,
             &mut self.rt,
@@ -589,4 +609,110 @@ fn replacing_below_an_anchor_also_mounts_the_new_predecessor() {
     app.nav.pop().unwrap();
     app.frame();
     expect_foo(&app, false, 0);
+}
+
+fn push_named_without_arguments(app: &mut App, name: &str) {
+    app.registry
+        .navigate_restorable(&app.nav, recipe(name, Value::Null))
+        .unwrap();
+    app.frame();
+}
+
+#[test]
+fn a_snapshot_from_before_the_pop_can_restore_the_route_and_its_old_counter() {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let mut app = App::start(store.clone());
+    app.tap();
+    app.expect_counter("home", None, 1);
+    push_named_without_arguments(&mut app, "Foo");
+    app.tap();
+    app.tap();
+    app.expect_home_under_foo(true);
+    app.expect_counter("Foo", None, 2);
+    app.save();
+    let checkpoint = store.bytes().unwrap();
+
+    let mut app = App::start(store.clone());
+    app.tap();
+    app.expect_counter("Foo", None, 3);
+    assert_eq!(app.nav.pop().unwrap().settings.name(), "Foo");
+    app.frame();
+    assert!(!app.mounted("Foo"));
+    app.expect_counter("home", None, 1);
+    app.save();
+
+    store.set_bytes(Some(checkpoint));
+    let app = App::start(store);
+    app.expect_home_under_foo(true);
+    app.expect_counter("Foo", None, 2);
+}
+
+#[test]
+fn restarting_after_a_pop_does_not_restore_the_retired_top_route() {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let mut app = App::start(store.clone());
+    app.expect_counter("home", None, 0);
+    push_named_without_arguments(&mut app, "Foo");
+    app.expect_counter("Foo", None, 0);
+    push_named_without_arguments(&mut app, "Bar");
+    app.expect_counter("Bar", None, 0);
+    assert_eq!(app.nav.pop().unwrap().settings.name(), "Bar");
+    app.frame();
+    assert!(!app.mounted("Bar"));
+    assert!(app.mounted("home"));
+    app.expect_counter("Foo", None, 0);
+    app.save();
+
+    let app = App::start(store);
+    assert!(!app.mounted("Bar"));
+    assert!(app.mounted("home"));
+    app.expect_counter("Foo", None, 0);
+}
+
+#[test]
+fn a_restored_stack_reveals_each_mounted_predecessor_in_order() {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let mut app = App::start(store.clone());
+    app.expect_counter("home", None, 0);
+    for route in ["route1", "route2", "route3", "route4"] {
+        push_named_without_arguments(&mut app, route);
+        app.expect_counter(route, None, 0);
+    }
+    app.save();
+    let mut app = App::start(store);
+    app.expect_counter("route4", None, 0);
+    for route in ["home", "route1", "route2", "route3"] {
+        assert!(app.mounted(route));
+        assert!(!app.counter_is_visible(route, None, 0));
+    }
+    for route in ["route3", "route2", "route1", "home"] {
+        app.nav.pop().unwrap();
+        app.frame();
+        app.expect_counter(route, None, 0);
+    }
+}
+
+#[test]
+fn a_restored_push_is_presented_settled_not_replayed() {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let mut app = App::start_with_transitions(store.clone(), true);
+    app.expect_counter("home", None, 0);
+    push_named_without_arguments(&mut app, "Foo");
+    app.advance(75);
+    app.expect_counter("Foo", None, 0);
+    let original = app.nav.current().unwrap().transition.animation().unwrap();
+    assert!(original.value() > 0. && original.value() < 1.);
+    let original_id = app.nav.current_restorable_route().unwrap().scope_key;
+    assert!(original_id.is_some());
+    app.save();
+
+    let app = App::start_with_transitions(store, true);
+    assert!(app.mounted("home"));
+    app.expect_counter("Foo", None, 0);
+    let restored = app.nav.current().unwrap().transition.animation().unwrap();
+    assert!(restored.is_completed());
+    assert_eq!(
+        app.nav.current_restorable_route().unwrap().scope_key,
+        original_id
+    );
 }

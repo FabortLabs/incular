@@ -6656,3 +6656,6 @@ packages/flutter/test/widgets/navigator_restoration_test.dart	324	restorableRepl
 packages/flutter/test/widgets/navigator_restoration_test.dart	362	restorableReplace adds route on all platforms	paired-match	upstream-navigator-restoration.md
 packages/flutter/test/widgets/navigator_restoration_test.dart	376	restorableReplaceRouteBelow	paired-match	upstream-navigator-restoration.md
 packages/flutter/test/widgets/navigator_restoration_test.dart	428	restorableReplaceRouteBelow adds route on all platforms	paired-match	upstream-navigator-restoration.md
+packages/flutter/test/widgets/navigator_restoration_test.dart	456	restoring a popped route	paired-match	upstream-navigator-restoration.md
+packages/flutter/test/widgets/navigator_restoration_test.dart	484	popped routes are not restored	paired-match	upstream-navigator-restoration.md
+packages/flutter/test/widgets/navigator_restoration_test.dart	577	routes are restored in the right order	paired-match	upstream-navigator-restoration.md
