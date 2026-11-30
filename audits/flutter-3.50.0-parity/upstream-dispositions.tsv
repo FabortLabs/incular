@@ -6754,3 +6754,4 @@ packages/flutter/test/rendering/object_test.dart	367	PaintingContext.pushOpacity
 packages/flutter/test/rendering/object_test.dart	77	onSemanticsUpdate is called during flushSemantics.	partial-match	upstream-render-semantics-invalidation.md
 packages/flutter/test/rendering/object_test.dart	96	Enabling semantics without configuring onSemanticsUpdate is invalid.	partial-mismatch	upstream-render-semantics-invalidation.md
 packages/flutter/test/rendering/object_test.dart	101	onSemanticsUpdate during sendSemanticsUpdate.	partial-match	upstream-render-semantics-invalidation.md
+packages/flutter/test/rendering/object_test.dart	480	Add composition callback works	paired-match	upstream-render-object-layer-reuse.md#composition-callback-timing

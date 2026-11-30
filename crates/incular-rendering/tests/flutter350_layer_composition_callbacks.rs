@@ -85,6 +85,40 @@ fn fresh_composition_observers_receive_the_published_layer_once() {
 }
 
 #[test]
+fn a_callback_registered_during_recording_only_observes_the_composed_root() {
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    tree.set_root(root);
+    let delivered = Rc::new(RefCell::new(Vec::new()));
+    let _remove = tree
+        .add_flutter_composition_callback(root, {
+            let delivered = delivered.clone();
+            move |layer| delivered.borrow_mut().push(layer)
+        })
+        .unwrap();
+    assert!(delivered.borrow().is_empty());
+
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(4., 3.));
+    let mut picture = DisplayList::new();
+    picture.push(PaintCommand::Rect {
+        rect: bounds,
+        color: Color::WHITE,
+    });
+    let layer = tree.create_picture(picture, bounds);
+    tree.set_children(root, vec![layer]);
+    assert!(
+        delivered.borrow().is_empty(),
+        "recording does not publish a scene"
+    );
+
+    let scene = tree.flatten();
+    assert_eq!(&*delivered.borrow(), &[root]);
+    assert!(scene.commands().iter().any(|command| {
+        matches!(command, PaintCommand::Rect { rect, color: Color::WHITE } if *rect == bounds)
+    }));
+}
+
+#[test]
 fn reused_scene_buffers_still_notify_composition_observers() {
     let (mut tree, [_, _, _, descendant]) = layer_tree();
     let first = tree.flatten();

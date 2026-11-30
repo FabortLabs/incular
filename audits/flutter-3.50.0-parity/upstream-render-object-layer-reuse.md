@@ -37,3 +37,20 @@ bash "$r" upstream rendering/object_test.dart \
 cargo test --locked --offline -j1 -p incular-widgets \
   --test flutter350_painting_context_layers -- --test-threads=1
 ```
+
+## Composition callback timing
+
+`rendering/object_test.dart:480` passed unchanged. The original
+registers from a paint callback and observes the exact owning layer on
+scene composition, never at registration. The native test registers on
+the root while the scene is being assembled, records and attaches a
+real picture without invoking the callback, then publishes the scene.
+The callback receives exactly that root once; the flattened scene
+contains the correct painted rectangle. This is a paired match.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream rendering/object_test.dart \
+  'Add composition callback works'
+cargo test --locked --offline -j1 -p incular-rendering \
+  --test flutter350_layer_composition_callbacks -- --test-threads=1
+```
