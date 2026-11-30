@@ -242,6 +242,24 @@ impl RegisteredFormField {
     }
 }
 
+type FormAnnouncementTarget = (
+    crate::semantics_announcement_host::AnnouncementTarget,
+    incular_config::TextDirection,
+);
+
+#[derive(Default)]
+struct MountedFormAnnouncements(Rc<RefCell<Option<FormAnnouncementTarget>>>);
+
+impl crate::tree::RetainedState for MountedFormAnnouncements {
+    const DISPOSE_ON_UNMOUNT: bool = true;
+
+    fn dispose(&self) {
+        self.0.replace(None);
+    }
+
+    fn rebind_revision(&self, _revision: Rc<Cell<u64>>) {}
+}
+
 #[derive(Default)]
 struct FormRegistry {
     changes: incular_core::reactivity::DependencySource,
@@ -249,6 +267,7 @@ struct FormRegistry {
     fields: HashMap<FormFieldId, Weak<dyn FormEntry>>,
     autovalidate_mode: AutovalidateMode,
     auto_validating: bool,
+    announcement: Weak<RefCell<Option<FormAnnouncementTarget>>>,
     /// Ordered by token, so listeners run in registration order.
     listeners: BTreeMap<usize, Rc<dyn Fn()>>,
     /// Rebuilt when listeners change, so notifications do not copy the set.
@@ -403,22 +422,41 @@ impl Form {
     /// additional notifications through their own mutations.
     #[must_use]
     pub fn validate(&self) -> bool {
-        let valid = validate_fields(&self.live_fields());
-        notify_form_listeners(&self.state);
-        valid
+        self.validate_registered_fields(|_| {})
     }
 
     /// Validates the whole form and returns the stable IDs of exactly the
     /// invalid fields. All attached fields have their error state updated.
     #[must_use]
     pub fn validate_granularly(&self) -> BTreeSet<FormFieldId> {
-        let invalid = self
-            .live_fields()
-            .into_iter()
-            .filter_map(|(id, field)| (!field.validate_entry()).then_some(id))
-            .collect();
-        notify_form_listeners(&self.state);
+        let mut invalid = BTreeSet::new();
+        self.validate_registered_fields(|id| {
+            invalid.insert(id);
+        });
         invalid
+    }
+
+    fn validate_registered_fields(&self, mut invalid: impl FnMut(FormFieldId)) -> bool {
+        let target = self.state.borrow().announcement.upgrade();
+        let mut valid = true;
+        let mut message = None;
+        for (id, field) in self.live_fields() {
+            if !field.validate_entry() {
+                valid = false;
+                invalid(id);
+            }
+            if target.is_some() && message.is_none() {
+                message = field.error_entry().filter(|error| !error.is_empty());
+            }
+        }
+        if let (Some(target), Some(message)) = (target, message) {
+            let pair = target.borrow().clone();
+            if let Some((target, direction)) = pair {
+                target.announce(message, direction, incular_platform::Assertiveness::Assertive);
+            }
+        }
+        notify_form_listeners(&self.state);
+        valid
     }
 
     /// Restores every live field to the value it had when registered.
@@ -813,7 +851,27 @@ impl From<Form> for Widget {
             .take()
             .unwrap_or_else(|| crate::SizedBox::shrink().into());
         // The mounted widget owns the registry even when the application
-        // has discarded its last controller handle.
+        // has discarded its last controller handle. Only that mount can
+        // route validation feedback to the owning view's accessibility host.
+        let registry = Rc::downgrade(&value.state);
+        let child = Widget::mount_scoped_builder(
+            |_| MountedFormAnnouncements::default(),
+            move |mounted, context| {
+                let target = crate::semantics_announcement_host::AnnouncementTarget::for_context(context);
+                let can_announce = target.is_some();
+                mounted.0.replace(target.map(|target| {
+                    (target, context.text_direction().unwrap_or(incular_config::TextDirection::Ltr))
+                }));
+                if let Some(registry) = registry.upgrade() {
+                    registry.borrow_mut().announcement = if can_announce {
+                        Rc::downgrade(&mounted.0)
+                    } else {
+                        Weak::new()
+                    };
+                }
+                child.clone()
+            },
+        );
         crate::Semantics::new(Widget::environment_scope(FormValidationScope(value), child))
         .role(SemanticRole::Form)
         .container(true)

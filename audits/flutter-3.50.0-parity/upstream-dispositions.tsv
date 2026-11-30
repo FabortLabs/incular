@@ -7097,3 +7097,6 @@ packages/flutter/test/widgets/form_test.dart	1057	Form auto-validates form field
 packages/flutter/test/widgets/form_test.dart	1105	Form auto-validates form fields even before any have changed if autovalidateMode is set to always	paired-match	upstream-form-interaction-and-composition.md
 packages/flutter/test/widgets/form_test.dart	1136	Form.reset() resets form fields, and auto validation will only happen on the next user interaction if autovalidateMode is onUserInteraction	paired-match	upstream-form-interaction-and-composition.md
 packages/flutter/test/widgets/form_test.dart	1249	Validate form should return correct validation if the value is composing	paired-match	upstream-form-interaction-and-composition.md
+packages/flutter/test/widgets/form_test.dart	186	test.testName	paired-match	upstream-form-screen-reader-errors.md
+packages/flutter/test/widgets/form_test.dart	401	Should announce error text when validateGranularly is called	paired-match	upstream-form-screen-reader-errors.md
+packages/flutter/test/widgets/form_test.dart	457	Form reports error when SemanticsService.sendAnnouncement fails during validation	paired-match	upstream-form-screen-reader-errors.md

@@ -82,11 +82,61 @@ impl From<SemanticsAnnouncementHost> for Widget {
     }
 }
 
-pub(crate) fn announce_autocomplete_results(context: &BuildContext<'_>, available: bool) {
-    if !context.supports_announce() {
-        return;
+#[derive(Clone)]
+pub(crate) struct AnnouncementTarget {
+    bindings: AnnouncementBindings,
+    view_id: i64,
+}
+
+impl AnnouncementTarget {
+    pub(crate) fn for_context(context: &BuildContext<'_>) -> Option<Self> {
+        if !context.supports_announce() {
+            return None;
+        }
+        let bindings = context.depend_on::<AnnouncementBindings>()?;
+        let view = View::maybe_of(context)
+            .map(|data| data.id)
+            .or(bindings.fallback_view)
+            .unwrap_or(ViewId::PRIMARY);
+        let view_id = i64::try_from(view.get()).ok()?;
+        Some(Self { bindings, view_id })
     }
-    let Some(bindings) = context.depend_on::<AnnouncementBindings>() else {
+
+    pub(crate) fn announce(
+        &self,
+        message: String,
+        direction: TextDirection,
+        assertiveness: incular_platform::Assertiveness,
+    ) {
+        let announcement = SemanticsAnnouncement::new(self.view_id, message, direction)
+            .assertiveness(assertiveness);
+        let bindings = self.bindings.clone();
+        // Dispatch after the build/validation so a host may schedule more
+        // work without reentering the scoped widget or registry.
+        use incular_animation::scheduler::{Priority, schedule_async_task};
+        drop(schedule_async_task(
+            move || async move {
+                if let Err(detail) = (bindings.send)(announcement.clone()).await {
+                    let report = SemanticsAnnouncementError {
+                        announcement,
+                        detail,
+                        library: "widgets library",
+                        context: "while sending semantics announcement",
+                    };
+                    if let Some(callback) = bindings.report {
+                        callback(report);
+                    } else {
+                        tracing::warn!(detail = %report.detail, "{}", report.context);
+                    }
+                }
+            },
+            Priority::ANIMATION,
+        ));
+    }
+}
+
+pub(crate) fn announce_autocomplete_results(context: &BuildContext<'_>, available: bool) {
+    let Some(target) = AnnouncementTarget::for_context(context) else {
         return;
     };
     let (key, fallback) = if available {
@@ -109,33 +159,5 @@ pub(crate) fn announce_autocomplete_results(context: &BuildContext<'_>, availabl
                 })
         })
         .unwrap_or_else(|| (fallback.to_owned(), TextDirection::Ltr));
-    let view = View::maybe_of(context)
-        .map(|data| data.id)
-        .or(bindings.fallback_view)
-        .unwrap_or(ViewId::PRIMARY);
-    let Ok(view_id) = i64::try_from(view.get()) else {
-        return;
-    };
-    let announcement = SemanticsAnnouncement::new(view_id, message, direction);
-    // Run the transport after the retained build. In particular a host
-    // callback may schedule more UI work without reentering this build.
-    use incular_animation::scheduler::{Priority, schedule_async_task};
-    drop(schedule_async_task(
-        move || async move {
-            if let Err(detail) = (bindings.send)(announcement.clone()).await {
-                let report = SemanticsAnnouncementError {
-                    announcement,
-                    detail,
-                    library: "widgets library",
-                    context: "while sending semantics announcement",
-                };
-                if let Some(callback) = bindings.report {
-                    callback(report);
-                } else {
-                    tracing::warn!(detail = %report.detail, "{}", report.context);
-                }
-            }
-        },
-        Priority::ANIMATION,
-    ));
+    target.announce(message, direction, incular_platform::Assertiveness::Polite);
 }
