@@ -6870,3 +6870,4 @@ packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1185	none (defa
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1241	weightedEvent	paired-match	upstream-two-dimensional-diagonal-pan.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1369	weightedContinuous	paired-match	upstream-two-dimensional-diagonal-pan.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1432	free	paired-match	upstream-two-dimensional-diagonal-pan.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2458	getOffsetToReveal	paired-match	upstream-two-dimensional-reveal-query.md

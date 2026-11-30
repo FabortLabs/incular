@@ -1332,6 +1332,10 @@ impl<T> TwoDimensionalViewport<T> {
 }
 
 impl<T> TwoDimensionalViewportConfig<T> {
+    pub(crate) fn main_axis(&self) -> Axis {
+        self.main_axis
+    }
+
     /// Inner horizontal position first, then its outer vertical position.
     pub(crate) fn scroll_interactions(&self) -> [(&ScrollController, Axis, bool, ScrollPhysics); 2] {
         [

@@ -140,6 +140,8 @@ impl ShowOnScreen {
     }
 }
 
+type RevealAxis = (ScrollController, Axis, bool, ScrollPhysics);
+
 /// One enclosing viewport found by the ancestor walk.
 struct AncestorViewport {
     element: ElementId,
@@ -148,10 +150,15 @@ struct AncestorViewport {
     reverse: bool,
     physics: ScrollPhysics,
     centered_wheel: bool,
+    cross: Option<RevealAxis>,
 }
 
 impl WidgetTree {
-    fn enclosing_viewport(&self, element: ElementId) -> Option<AncestorViewport> {
+    fn enclosing_viewport(
+        &self,
+        element: ElementId,
+        include_grid: bool,
+    ) -> Option<AncestorViewport> {
         let mut cursor = self.parent(element);
         while let Some(candidate) = cursor {
             let kind = self
@@ -179,6 +186,27 @@ impl WidgetTree {
                     let (controller, physics) = config.scroll_interaction();
                     Some((controller.clone(), Axis::Vertical, false, physics, true))
                 }
+                Some(
+                    RenderKind::TwoDimensionalScrollView { config }
+                    | RenderKind::TwoDimensionalViewport { config },
+                ) if include_grid => {
+                    let [horizontal, vertical] = config.scroll_interactions();
+                    let ((controller, axis, reverse, physics), (other, cross_axis, cross_reverse, cross_physics)) =
+                        if config.main_axis() == Axis::Horizontal {
+                            (horizontal, vertical)
+                        } else {
+                            (vertical, horizontal)
+                        };
+                    return Some(AncestorViewport {
+                        element: candidate,
+                        controller: controller.clone(),
+                        axis,
+                        reverse,
+                        physics,
+                        centered_wheel: false,
+                        cross: Some((other.clone(), cross_axis, cross_reverse, cross_physics)),
+                    });
+                }
                 _ => None,
             };
             if let Some((controller, axis, reverse, physics, centered_wheel)) = found {
@@ -189,6 +217,7 @@ impl WidgetTree {
                     reverse,
                     physics,
                     centered_wheel,
+                    cross: None,
                 });
             }
             cursor = self.parent(candidate);
@@ -350,8 +379,8 @@ impl Scrollable {
     /// `None` uses the target's layout bounds.
     ///
     /// Use after layout. The offset is not clamped to the scroll range.
-    /// A wheel centers the entire row regardless of alignment. Two-dimensional
-    /// viewports are outside this query.
+    /// A wheel centers the entire row regardless of alignment. A grid
+    /// defaults to its configured main axis.
     #[must_use]
     pub fn get_offset_to_reveal(
         tree: &WidgetTree,
@@ -359,7 +388,17 @@ impl Scrollable {
         alignment: f32,
         rect: Option<Rect>,
     ) -> Option<RevealedOffset> {
-        let viewport = tree.enclosing_viewport(target)?;
+        Self::query_reveal(tree, target, alignment, rect, None)
+    }
+
+    fn query_reveal(
+        tree: &WidgetTree,
+        target: ElementId,
+        alignment: f32,
+        rect: Option<Rect>,
+        requested_axis: Option<Axis>,
+    ) -> Option<RevealedOffset> {
+        let viewport = tree.enclosing_viewport(target, true)?;
         let (_, target_size) = tree.element_geometry(target)?;
         let rect = rect.unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, target_size));
         if viewport.centered_wheel {
@@ -370,12 +409,20 @@ impl Scrollable {
         }
         let (_, viewport_size) = tree.element_geometry(viewport.element)?;
         let rect = tree.rect_in_viewport(target, rect, viewport.element)?;
-        let pixels = viewport.controller.offset();
+        let (controller, axis, reverse) = viewport
+            .cross
+            .as_ref()
+            .filter(|(_, axis, ..)| Some(*axis) == requested_axis)
+            .map_or(
+                (&viewport.controller, viewport.axis, viewport.reverse),
+                |(controller, axis, reverse, _)| (controller, *axis, *reverse),
+            );
+        let pixels = controller.offset();
         let offset = offset_to_reveal(
             rect,
             viewport_size,
-            viewport.axis,
-            viewport.reverse,
+            axis,
+            reverse,
             pixels,
             alignment,
             tree.reveal_sliver_for_rect(&viewport, target, rect),
@@ -385,7 +432,7 @@ impl Scrollable {
         }
         Some(RevealedOffset {
             offset,
-            rect: project_revealed_rect(rect, viewport.axis, viewport.reverse, pixels, offset),
+            rect: project_revealed_rect(rect, axis, reverse, pixels, offset),
         })
     }
 
@@ -398,9 +445,9 @@ impl Scrollable {
         target: ElementId,
         alignment: f32,
         rect: Option<Rect>,
-        _axis: Axis,
+        axis: Axis,
     ) -> Option<RevealedOffset> {
-        Self::get_offset_to_reveal(tree, target, alignment, rect)
+        Self::query_reveal(tree, target, alignment, rect, Some(axis))
     }
 
     /// Reveals the target with the least scroll movement in each enclosing
@@ -425,7 +472,7 @@ impl Scrollable {
         let mut ancestor_cursor = target;
         let mut moves = Vec::new();
 
-        while let Some(viewport) = tree.enclosing_viewport(ancestor_cursor) {
+        while let Some(viewport) = tree.enclosing_viewport(ancestor_cursor, false) {
             ancestor_cursor = viewport.element;
             if viewport.centered_wheel {
                 let Some(revealed) = tree.reveal_in_wheel(viewport.element, object, request) else {
@@ -519,7 +566,7 @@ impl Scrollable {
         let mut moves = Vec::new();
         let mut object = element;
         let mut first_target: Option<(ElementId, Size)> = None;
-        while let Some(viewport) = tree.enclosing_viewport(object) {
+        while let Some(viewport) = tree.enclosing_viewport(object, false) {
             let Some((_, viewport_size)) = tree.element_geometry(viewport.element) else {
                 break;
             };
