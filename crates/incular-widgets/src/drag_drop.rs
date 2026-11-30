@@ -44,7 +44,7 @@ impl DragSessionId {
 struct DragState<T> {
     id: DragSessionId,
     source: Rc<Cell<u64>>,
-    payload: T,
+    payload: Option<T>,
     anchor: Offset,
     position: Offset,
     pointer: Offset,
@@ -183,6 +183,8 @@ pub struct DraggableDetails {
     pub offset: Offset,
 }
 
+type DragFeedbackBuilder<T> = Rc<dyn Fn(Option<T>) -> Option<Widget>>;
+
 /// Typed retained drag source. Its payload stays within its supplied
 /// `DragDropContext`, and may be previewed by an application overlay through
 /// `DragDropContext::feedback`.
@@ -193,11 +195,11 @@ pub struct DraggableDetails {
 #[derive(Clone)]
 pub struct Draggable<T: Clone + 'static> {
     context: DragDropContext<T>,
-    payload: T,
+    payload: Option<T>,
     child: Widget,
     hit_test_behavior: HitTestBehavior,
     child_when_dragging: Option<Widget>,
-    feedback: Option<Rc<dyn Fn(T) -> Widget>>,
+    feedback: Option<DragFeedbackBuilder<T>>,
     ignoring_feedback_pointer: bool,
     ignoring_feedback_semantics: bool,
     axis: Option<Axis>,
@@ -219,10 +221,21 @@ pub struct Draggable<T: Clone + 'static> {
 impl<T: Clone + 'static> Draggable<T> {
     #[must_use]
     pub fn new(context: DragDropContext<T>, payload: T, child: impl Into<Widget>) -> Self {
+        Self::with_data(context, Some(payload), child.into())
+    }
+
+    /// Creates a drag source with no payload. A target can still accept the
+    /// drag, but its typed move and drop handlers are not called.
+    #[must_use]
+    pub fn without_data(context: DragDropContext<T>, child: impl Into<Widget>) -> Self {
+        Self::with_data(context, None, child.into())
+    }
+
+    fn with_data(context: DragDropContext<T>, payload: Option<T>, child: Widget) -> Self {
         Self {
             context,
             payload,
-            child: child.into(),
+            child,
             hit_test_behavior: HitTestBehavior::DeferToChild,
             child_when_dragging: None,
             feedback: None,
@@ -247,7 +260,14 @@ impl<T: Clone + 'static> Draggable<T> {
     }
     #[must_use]
     pub fn feedback(mut self, builder: impl Fn(T) -> Widget + 'static) -> Self {
-        self.feedback = Some(Rc::new(builder));
+        self.feedback = Some(Rc::new(move |data| data.map(&builder)));
+        self
+    }
+    /// Shows the same feedback regardless of whether this source carries data.
+    #[must_use]
+    pub fn feedback_widget(mut self, widget: impl Into<Widget>) -> Self {
+        let widget = widget.into();
+        self.feedback = Some(Rc::new(move |_| Some(widget.clone())));
         self
     }
     /// Whether empty parts of the source opt into pointer hit testing.
@@ -371,8 +391,8 @@ impl<T: Clone + 'static> Draggable<T> {
 }
 struct DragSourceBinding<T: Clone + 'static> {
     context: DragDropContext<T>,
-    payload: T,
-    feedback: Option<Rc<dyn Fn(T) -> Widget>>,
+    payload: Option<T>,
+    feedback: Option<DragFeedbackBuilder<T>>,
     axis: Option<Axis>,
     affinity: Option<Axis>,
     allowed_buttons_filter: Option<Rc<dyn Fn(u32) -> bool>>,
@@ -466,7 +486,7 @@ impl<T: Clone + 'static> RetainedDragSource for DragSourceBinding<T> {
         let feedback = self
             .feedback
             .as_ref()
-            .map(|builder| builder(self.payload.clone()));
+            .and_then(|builder| builder(self.payload.clone()));
         self.context.state.borrow_mut().push(DragState {
             id: session,
             source: self.revision.clone(),
@@ -476,8 +496,8 @@ impl<T: Clone + 'static> RetainedDragSource for DragSourceBinding<T> {
             pointer: position,
             feedback,
         });
-        if let Some(callback) = &self.on_start {
-            callback(self.payload.clone());
+        if let (Some(callback), Some(payload)) = (&self.on_start, &self.payload) {
+            callback(payload.clone());
         }
     }
     fn update(&self, session: DragSessionId, pointer: Offset) -> Option<DragPosition> {
@@ -510,16 +530,16 @@ impl<T: Clone + 'static> RetainedDragSource for DragSourceBinding<T> {
     fn finish(&self, session: DragSessionId, accepted: bool, velocity: Velocity) {
         let velocity = Velocity::new(self.restrict(velocity.pixels_per_second));
         if self.end(session, accepted, velocity)
-            && let Some(callback) = &self.on_end
+            && let (Some(callback), Some(payload)) = (&self.on_end, &self.payload)
         {
-            callback(self.payload.clone());
+            callback(payload.clone());
         }
     }
     fn cancel(&self, session: DragSessionId) {
         if self.end(session, false, Velocity::ZERO)
-            && let Some(callback) = &self.on_cancel
+            && let (Some(callback), Some(payload)) = (&self.on_cancel, &self.payload)
         {
-            callback(self.payload.clone());
+            callback(payload.clone());
         }
     }
 }
@@ -602,8 +622,8 @@ impl<T: Clone + 'static> From<Draggable<T>> for Widget {
 /// `_rejectedAvatars`), with the revision that rebuilds the child when either
 /// list changes.
 struct DragTargetHover<T> {
-    candidates: RefCell<Vec<(DragSessionId, T)>>,
-    rejected: RefCell<Vec<(DragSessionId, T)>>,
+    candidates: RefCell<Vec<(DragSessionId, Option<T>)>>,
+    rejected: RefCell<Vec<(DragSessionId, Option<T>)>>,
     revision: Rc<Cell<u64>>,
 }
 impl<T> DragTargetHover<T> {
@@ -612,7 +632,13 @@ impl<T> DragTargetHover<T> {
     }
 }
 
-type DragTargetBuilder<T> = Rc<dyn Fn(Vec<T>, Vec<T>) -> Widget>;
+type NullableDragTargetBuilder<T> = Rc<dyn Fn(Vec<Option<T>>, Vec<Option<T>>) -> Widget>;
+
+#[derive(Clone)]
+enum DragTargetBuilder<T> {
+    Typed(Rc<dyn Fn(Vec<T>, Vec<T>) -> Widget>),
+    Nullable(NullableDragTargetBuilder<T>),
+}
 
 /// Typed drop target for the same local `DragDropContext` as its sources.
 ///
@@ -626,9 +652,9 @@ pub struct DragTarget<T: Clone + 'static> {
     child: Widget,
     hit_test_behavior: HitTestBehavior,
     builder: Option<DragTargetBuilder<T>>,
-    on_will_accept: Option<Rc<dyn Fn(T) -> bool>>,
+    on_will_accept: Option<Rc<dyn Fn(Option<T>) -> bool>>,
     on_enter: Option<Rc<dyn Fn(T)>>,
-    on_leave: Option<Rc<dyn Fn(T)>>,
+    on_leave: Option<Rc<dyn Fn(Option<T>)>>,
     on_update: Option<Rc<dyn Fn(T, Offset)>>,
     on_drop: Option<Rc<dyn Fn(T)>>,
     on_accept_with_details: Option<Rc<dyn Fn(T, Offset)>>,
@@ -651,19 +677,41 @@ impl<T: Clone + 'static> DragTarget<T> {
     }
     /// Flutter `DragTarget.builder`: builds the child from the candidate
     /// payloads (accepted by `on_will_accept`) and the rejected payloads, and
-    /// rebuilds whenever either list changes.
+    /// rebuilds whenever either list changes. Only present payloads are
+    /// included. To observe payload-less drags, use [Self::nullable_builder].
     #[must_use]
     pub fn builder(
         context: DragDropContext<T>,
         builder: impl Fn(Vec<T>, Vec<T>) -> Widget + 'static,
     ) -> Self {
         Self {
-            builder: Some(Rc::new(builder)),
+            builder: Some(DragTargetBuilder::Typed(Rc::new(builder))),
             ..Self::new(context, crate::SizedBox::shrink())
         }
     }
+    /// Builds from both hover lists, preserving entries for drags without data.
     #[must_use]
-    pub fn on_will_accept(mut self, callback: impl Fn(T) -> bool + 'static) -> Self {
+    pub fn nullable_builder(
+        context: DragDropContext<T>,
+        builder: impl Fn(Vec<Option<T>>, Vec<Option<T>>) -> Widget + 'static,
+    ) -> Self {
+        Self {
+            builder: Some(DragTargetBuilder::Nullable(Rc::new(builder))),
+            ..Self::new(context, crate::SizedBox::shrink())
+        }
+    }
+    /// Tests a present payload. A drag without data is rejected if this
+    /// predicate is installed; use [Self::on_will_accept_optional] to decide
+    /// whether to accept it.
+    #[must_use]
+    pub fn on_will_accept(self, callback: impl Fn(T) -> bool + 'static) -> Self {
+        self.on_will_accept_optional(move |data| data.is_some_and(&callback))
+    }
+    #[must_use]
+    pub fn on_will_accept_optional(
+        mut self,
+        callback: impl Fn(Option<T>) -> bool + 'static,
+    ) -> Self {
         self.on_will_accept = Some(Rc::new(callback));
         self
     }
@@ -685,7 +733,16 @@ impl<T: Clone + 'static> DragTarget<T> {
         self
     }
     #[must_use]
-    pub fn on_leave(mut self, callback: impl Fn(T) + 'static) -> Self {
+    pub fn on_leave(self, callback: impl Fn(T) + 'static) -> Self {
+        self.on_leave_optional(move |data| {
+            if let Some(data) = data {
+                callback(data);
+            }
+        })
+    }
+    /// Reports departures even when the drag carries no data.
+    #[must_use]
+    pub fn on_leave_optional(mut self, callback: impl Fn(Option<T>) + 'static) -> Self {
         self.on_leave = Some(Rc::new(callback));
         self
     }
@@ -710,16 +767,16 @@ impl<T: Clone + 'static> DragTarget<T> {
 }
 struct DragTargetBinding<T: Clone + 'static> {
     context: DragDropContext<T>,
-    on_will_accept: Option<Rc<dyn Fn(T) -> bool>>,
+    on_will_accept: Option<Rc<dyn Fn(Option<T>) -> bool>>,
     on_enter: Option<Rc<dyn Fn(T)>>,
-    on_leave: Option<Rc<dyn Fn(T)>>,
+    on_leave: Option<Rc<dyn Fn(Option<T>)>>,
     on_update: Option<Rc<dyn Fn(T, Offset)>>,
     on_drop: Option<Rc<dyn Fn(T)>>,
     on_accept_with_details: Option<Rc<dyn Fn(T, Offset)>>,
     hover: Rc<DragTargetHover<T>>,
 }
 impl<T: Clone + 'static> DragTargetBinding<T> {
-    fn payload(&self, session: DragSessionId) -> Option<T> {
+    fn payload(&self, session: DragSessionId) -> Option<Option<T>> {
         self.context
             .state
             .borrow()
@@ -758,7 +815,7 @@ impl<T: Clone + 'static> RetainedDragTarget for DragTargetBinding<T> {
                 .candidates
                 .borrow_mut()
                 .push((session, payload.clone()));
-            if let Some(callback) = &self.on_enter {
+            if let (Some(callback), Some(payload)) = (&self.on_enter, payload) {
                 callback(payload);
             }
         } else {
@@ -772,7 +829,7 @@ impl<T: Clone + 'static> RetainedDragTarget for DragTargetBinding<T> {
         let Some(callback) = &self.on_update else {
             return;
         };
-        if let Some(payload) = self.payload(session) {
+        if let Some(Some(payload)) = self.payload(session) {
             callback(payload, offset);
         }
     }
@@ -793,7 +850,7 @@ impl<T: Clone + 'static> RetainedDragTarget for DragTargetBinding<T> {
         if !self.remove_hover(session) {
             return;
         }
-        let Some(payload) = self.payload(session) else {
+        let Some(Some(payload)) = self.payload(session) else {
             return;
         };
         if let Some(callback) = &self.on_drop {
@@ -817,20 +874,27 @@ impl<T: Clone + 'static> From<DragTarget<T>> for Widget {
             Some(builder) => {
                 let hover = hover.clone();
                 Widget::stateful_builder(revision, move |_| {
-                    builder(
-                        hover
-                            .candidates
-                            .borrow()
-                            .iter()
-                            .map(|(_, payload)| payload.clone())
-                            .collect(),
-                        hover
-                            .rejected
-                            .borrow()
-                            .iter()
-                            .map(|(_, payload)| payload.clone())
-                            .collect(),
-                    )
+                    let candidates = hover.candidates.borrow();
+                    let rejected = hover.rejected.borrow();
+                    match &builder {
+                        DragTargetBuilder::Typed(builder) => {
+                            let candidates = candidates
+                                .iter()
+                                .filter_map(|(_, data)| data.clone())
+                                .collect();
+                            let rejected = rejected
+                                .iter()
+                                .filter_map(|(_, data)| data.clone())
+                                .collect();
+                            builder(candidates, rejected)
+                        }
+                        DragTargetBuilder::Nullable(builder) => {
+                            let candidates =
+                                candidates.iter().map(|(_, data)| data.clone()).collect();
+                            let rejected = rejected.iter().map(|(_, data)| data.clone()).collect();
+                            builder(candidates, rejected)
+                        }
+                    }
                 })
             }
         };
@@ -863,8 +927,16 @@ pub struct LongPressDraggable<T: Clone + 'static> {
 impl<T: Clone + 'static> LongPressDraggable<T> {
     #[must_use]
     pub fn new(context: DragDropContext<T>, payload: T, child: impl Into<Widget>) -> Self {
-        let mut draggable = Draggable::new(context, payload, child)
-            .start_delay(incular_gestures::PointerGestureRecognizer::LONG_PRESS_TIMEOUT);
+        Self::delayed(Draggable::new(context, payload, child))
+    }
+    /// See [Draggable::without_data].
+    #[must_use]
+    pub fn without_data(context: DragDropContext<T>, child: impl Into<Widget>) -> Self {
+        Self::delayed(Draggable::without_data(context, child))
+    }
+    fn delayed(draggable: Draggable<T>) -> Self {
+        let mut draggable =
+            draggable.start_delay(incular_gestures::PointerGestureRecognizer::LONG_PRESS_TIMEOUT);
         draggable.haptic_feedback_on_start = true;
         Self { draggable }
     }
@@ -885,6 +957,12 @@ impl<T: Clone + 'static> LongPressDraggable<T> {
     #[must_use]
     pub fn feedback(mut self, builder: impl Fn(T) -> Widget + 'static) -> Self {
         self.draggable = self.draggable.feedback(builder);
+        self
+    }
+    /// See [Draggable::feedback_widget].
+    #[must_use]
+    pub fn feedback_widget(mut self, widget: impl Into<Widget>) -> Self {
+        self.draggable = self.draggable.feedback_widget(widget);
         self
     }
     /// See [`Draggable::allowed_buttons_filter`].

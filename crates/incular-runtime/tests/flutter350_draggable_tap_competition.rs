@@ -77,8 +77,12 @@ impl Host {
             target.into()
         };
         let root = Column::new([source.into(), target]).text_direction(TextDirection::Ltr);
+        Self::from_root(root.into(), events)
+    }
+
+    fn from_root(root: Widget, events: Events) -> Self {
         let mut host = Self {
-            runtime: Runtime::new(root.into()).unwrap(),
+            runtime: Runtime::new(root).unwrap(),
             events,
             clock: Instant::now(),
         };
@@ -191,4 +195,85 @@ fn a_regular_draggable_still_drops_after_a_twenty_second_hold() {
     assert!(host.take().is_empty());
     host.pointer(2, PointerPhase::Up, target);
     assert_eq!(host.take(), ["drop", "details"]);
+}
+
+#[test]
+fn a_drag_without_data_can_enter_and_drop_without_emitting_typed_target_callbacks() {
+    for accepted in [true, false] {
+        let context = DragDropContext::<i32>::new();
+        let events = Events::default();
+        let end = Rc::new(RefCell::new(Vec::new()));
+        let history = Rc::new(RefCell::new(Vec::new()));
+        let departures = Rc::new(RefCell::new(Vec::new()));
+        let shape = |key, height| Widget::box_(Size::new(80., height), Color::BLACK).with_key(key);
+        let source = Draggable::without_data(context.clone(), shape("source", 20.))
+            .feedback_widget(shape("feedback", 20.))
+            .on_drag_end({
+                let end = end.clone();
+                move |details| end.borrow_mut().push(details.was_accepted)
+            });
+        let mut target = DragTarget::nullable_builder(context.clone(), {
+            let history = history.clone();
+            move |candidates, rejected| {
+                history.borrow_mut().push((candidates, rejected));
+                shape("target", 100.)
+            }
+        })
+        .on_leave_optional({
+            let departures = departures.clone();
+            move |data| departures.borrow_mut().push(data)
+        })
+        .on_update({
+            let events = events.clone();
+            move |_, _| events.borrow_mut().push("move")
+        })
+        .on_drop({
+            let events = events.clone();
+            move |_| events.borrow_mut().push("drop")
+        })
+        .on_accept_with_details({
+            let events = events.clone();
+            move |_, _| events.borrow_mut().push("details")
+        });
+        if !accepted {
+            target = target.on_will_accept_optional(|data| {
+                assert_eq!(data, None);
+                false
+            });
+        }
+        let root = Column::new([Widget::from(source), Widget::from(target)])
+            .text_direction(TextDirection::Ltr);
+        let mut host = Host::from_root(root.into(), events);
+        let source = host.point("source").unwrap();
+        let target = host.point("target").unwrap();
+        let empty = (Vec::new(), Vec::new());
+        let hovering = if accepted {
+            (vec![None], Vec::new())
+        } else {
+            (Vec::new(), vec![None])
+        };
+        assert_eq!(history.borrow().last(), Some(&empty));
+        assert!(host.point("feedback").is_none());
+        assert!(host.take().is_empty());
+
+        host.pointer(1, PointerPhase::Down, source);
+        assert!(host.point("feedback").is_some());
+        assert!(context.is_dragging());
+        assert!(host.take().is_empty());
+        host.pointer(1, PointerPhase::Move, target);
+        assert_eq!(history.borrow().last(), Some(&hovering));
+        assert!(host.take().is_empty());
+
+        host.pointer(1, PointerPhase::Move, Offset::new(10., 200.));
+        assert_eq!(history.borrow().last(), Some(&empty));
+        assert_eq!(*departures.borrow(), [None]);
+        host.pointer(1, PointerPhase::Move, target);
+        assert_eq!(history.borrow().last(), Some(&hovering));
+        host.pointer(1, PointerPhase::Up, target);
+        assert_eq!(history.borrow().last(), Some(&empty));
+        assert_eq!(*end.borrow(), [accepted]);
+        assert!(host.take().is_empty());
+        assert!(host.point("feedback").is_none());
+        assert!(!context.is_dragging());
+    }
 }

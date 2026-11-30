@@ -197,3 +197,21 @@ a regular Draggable; after a 20-second stationary hold it still drops,
 and a stationary tap alone does not invoke either drop callback. Nine
 focused native checks passed across these cases and adjacent multi-touch
 and hit-policy targets.
+
+## Dragging without data
+
+Flutter still creates and moves a drag avatar without data. A target's
+default admission accepts the null entry, but the typed move and both
+drop callbacks remain silent. The original :539 and :2641 cases verify
+that silence and the end of feedback; the additional pinned probe
+`nullable_drag_data_test.dart` verifies a live null candidate, the source's
+successful termination, and removal of the candidate and feedback.
+
+Incular now represents a missing payload independently of the type
+parameter, using the same local drag context as its typed sources.
+`Draggable::without_data` can still show feedback. Nullable target
+builders and predicates can inspect the missing entry, while typed
+targets never receive synthetic data in a move or drop callback. The
+native port also verifies explicit rejection, departure, re-entry,
+cleanup, and rejection reported to the source. Seventeen focused native
+checks passed. This does not claim dynamic cross-type context matching.
