@@ -7085,3 +7085,6 @@ packages/flutter/test/widgets/form_test.dart	56	onChanged callback is called	pai
 packages/flutter/test/widgets/form_test.dart	121	Validator sets the error text only when validate is called	paired-match	upstream-form-edit-validate.md
 packages/flutter/test/widgets/form_test.dart	1531	Validator is nullified and error text behaves accordingly	paired-match	upstream-form-keyed-fields.md
 packages/flutter/test/widgets/form_test.dart	2122	allows collecting and updating values from all field types	paired-match	upstream-form-keyed-fields.md
+packages/flutter/test/widgets/form_test.dart	538	Multiple TextFormFields communicate	paired-match	upstream-form-live-editors.md
+packages/flutter/test/widgets/form_test.dart	720	TextEditingController updates to/from form field value	paired-match	upstream-form-live-editors.md
+packages/flutter/test/widgets/form_test.dart	828	No crash when a TextFormField is removed from the tree	paired-match	upstream-form-live-editors.md

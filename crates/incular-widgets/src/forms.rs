@@ -79,7 +79,8 @@ trait FormEntry {
 }
 
 struct FieldState {
-    controller: TextEditingController,
+    controller: RefCell<TextEditingController>,
+    controller_generation: Cell<u64>,
     initial_text: String,
     validator: RefCell<Option<Validator>>,
     on_submit: RefCell<Option<SubmitCallback>>,
@@ -100,14 +101,14 @@ impl FormEntry for FieldState {
     }
 
     fn value_entry(&self) -> Option<Box<dyn Any>> {
-        Some(Box::new(self.controller.text()))
+        Some(Box::new(self.controller().text()))
     }
 
     fn change_entry(&self, value: Box<dyn Any>, form: Rc<RefCell<FormRegistry>>) -> bool {
         let Ok(value) = value.downcast::<String>() else {
             return false;
         };
-        self.controller.set_text(*value);
+        self.controller().set_text(*value);
         self.record_user_interaction(Some(form));
         true
     }
@@ -115,12 +116,12 @@ impl FormEntry for FieldState {
     fn save_entry(&self) {
         let callback = self.on_submit.borrow().clone();
         if let Some(callback) = callback {
-            callback(self.controller.text());
+            callback(self.controller().text());
         }
     }
 
     fn reset_entry(&self) {
-        self.controller.set_text(self.initial_text.clone());
+        self.controller().set_text(self.initial_text.clone());
         self.clear_error_entry();
     }
 
@@ -139,6 +140,33 @@ impl FormEntry for FieldState {
 }
 
 impl FieldState {
+    fn controller(&self) -> TextEditingController {
+        self.controller.borrow().clone()
+    }
+
+    fn observe_controller(self: &Rc<Self>, form: Weak<RefCell<FormRegistry>>) {
+        let controller = self.controller();
+        let generation = self.controller_generation.get().checked_add(1)
+            .expect("form controller generation exhausted");
+        self.controller_generation.set(generation);
+        let field = Rc::downgrade(self);
+        let listener = controller.observe(move |_| {
+            let Some(field) = field.upgrade() else {
+                return;
+            };
+            if field.controller_generation.get() != generation {
+                return;
+            }
+            if field.autovalidate.get().validates_on_edit(false) {
+                let _ = validate_field(&field);
+            }
+            if let Some(form) = form.upgrade() {
+                notify_form_listeners(&form);
+            }
+        });
+        self.controller_listener.replace(Some(listener));
+    }
+
     fn record_user_interaction(&self, form: Option<Rc<RefCell<FormRegistry>>>) {
         let first = !self.interacted.replace(true);
         let form_validated = form.as_ref().is_some_and(|form| auto_validate_form_after_edit(form));
@@ -301,7 +329,8 @@ impl Form {
         let id = next_field_id(&self.state);
         let field = Rc::new(FieldState {
             initial_text: controller.text(),
-            controller: controller.clone(),
+            controller: RefCell::new(controller),
+            controller_generation: Cell::new(0),
             validator: RefCell::new(None),
             on_submit: RefCell::new(None),
             autovalidate: Cell::new(AutovalidateMode::Disabled),
@@ -310,21 +339,7 @@ impl Form {
             controller_listener: RefCell::new(None),
             validating: Cell::new(false),
         });
-        let field_weak = Rc::downgrade(&field);
-        let form_weak = Rc::downgrade(&self.state);
-        let listener = controller.observe(move |_| {
-            if let Some(field) = field_weak.upgrade()
-                // Conditional auto-validation is for user edits, not
-                // arbitrary programmatic changes to the text controller.
-                && field.autovalidate.get().validates_on_edit(false)
-            {
-                let _ = validate_field(&field);
-            }
-            if let Some(form) = form_weak.upgrade() {
-                notify_form_listeners(&form);
-            }
-        });
-        *field.controller_listener.borrow_mut() = Some(listener);
+        field.observe_controller(Rc::downgrade(&self.state));
         let entry: Rc<dyn FormEntry> = field.clone();
         self.state
             .borrow_mut()
@@ -611,11 +626,34 @@ impl FormField {
         self.on_submit(callback)
     }
 
+    /// The editor currently supplying this field's value.
+    #[must_use]
+    pub fn controller(&self) -> TextEditingController {
+        self.field.controller()
+    }
+
+    /// Rebinds this registered field without changing its identity. An
+    /// explicit controller supplies the new value. Passing `None` takes
+    /// an independent snapshot of the current editing value, including
+    /// selection and composing range, and stops observing the old editor.
+    /// The supplied editor should use the returned controller on its next
+    /// build. The field's registered reset default is unchanged.
+    pub fn replace_controller(&self, controller: Option<TextEditingController>) -> TextEditingController {
+        let previous = self.controller();
+        let next = controller.unwrap_or_else(|| TextEditingController::from_value(previous.value()));
+        if previous != next {
+            self.field.controller.replace(next.clone());
+            self.field.observe_controller(self.form.clone());
+            self.notify_form();
+        }
+        next
+    }
+
     /// Updates the backing editor and records user interaction for
     /// autovalidation.  Direct controller mutation remains supported for
     /// programmatic changes and does not imply user interaction.
     pub fn set_text(&self, text: impl Into<String>) {
-        self.field.controller.set_text(text);
+        self.field.controller().set_text(text);
         self.notify_user_interaction();
     }
 
@@ -657,13 +695,13 @@ impl FormField {
     /// stable key. Validation errors are derived from the current validator
     /// and are intentionally not persisted.
     pub fn bind_restoration(&self, scope: RestorationScope, key: RestorationKey) {
-        self.field.controller.bind_restoration(scope, key);
+        self.field.controller().bind_restoration(scope, key);
     }
 
     /// Stops persisting subsequent editor changes without removing the saved
     /// value from the restoration manager.
     pub fn unbind_restoration(&self) {
-        self.field.controller.unbind_restoration();
+        self.field.controller().unbind_restoration();
     }
 
     pub fn reset(&self) {
@@ -737,7 +775,7 @@ fn validate_field(field: &FieldState) -> bool {
 fn query_field(field: &FieldState, commit_error: bool) -> bool {
     run_validation(&field.validating, &field.error, commit_error, || {
         let validator = field.validator.borrow().clone();
-        validator.and_then(|validator| validator(&field.controller.text()))
+        validator.and_then(|validator| validator(&field.controller().text()))
     })
 }
 
