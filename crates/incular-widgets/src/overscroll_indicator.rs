@@ -472,16 +472,23 @@ impl GlowController {
         // Flutter's magic factor matching Android.
         self.pull_distance
             .set(self.pull_distance.get() + overscroll / 200.0);
+        // Flutter mutates Tween.begin before reading the tween to choose
+        // Tween.end. During a pull the controller may already be partway
+        // through the tween, so the second read sees the new beginning
+        // and the old end. Reusing the first value makes repeated pulls
+        // too dim and too small.
         let opacity = self.glow_opacity();
+        let rebound_opacity = self.tweened((opacity, self.opacity.get().1));
         self.opacity.set((
             opacity,
-            (opacity + overscroll / extent * PULL_OPACITY_GLOW_FACTOR).min(MAX_OPACITY),
+            (rebound_opacity + overscroll / extent * PULL_OPACITY_GLOW_FACTOR).min(MAX_OPACITY),
         ));
         let height = extent.min(cross_extent * WIDTH_TO_HEIGHT_FACTOR);
         let size = self.glow_size();
+        let rebound_size = self.tweened((size, self.size.get().1));
         self.size.set((
             size,
-            (1.0 - 1.0 / (0.7 * (self.pull_distance.get() * height).sqrt())).max(size),
+            (1.0 - 1.0 / (0.7 * (self.pull_distance.get() * height).sqrt())).max(rebound_size),
         ));
         self.displacement_target
             .set(cross_axis_offset / cross_extent);

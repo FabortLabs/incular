@@ -18,3 +18,18 @@ On disposal the old viewport is removed during reconciliation, with no
 stale callback after dozens of compositor frames. The focused native
 glow, stretch, and platform overscroll renderer tests remain green. This
 lifecycle case does not certify the entire fling trajectory.
+
+## Repeated pull glow timing
+
+The pinned :22 registration passes. The added pinned
+`overscroll_glow_timing_test.dart` and the native counterpart both
+observe ten accepted -5-pixel pulls in a 600-pixel viewport, and alpha
+bytes `[0, 0, 1, 3, 4, 6, 8, 10, 11, 13]` across their 20 ms frames.
+A zero-time drag and stationary touch remain invisible; the white glow
+is alpha 13 on release and recedes to nothing.
+
+The earlier native output was `[0, 0, 1, 2, 3, 5, 6, 8, 10, 11]`. Flutter
+updates the beginning of its opacity and size tweens before evaluating
+the end using the same in-flight controller. Reusing the first sample
+for both endpoints understated the glow. The native fix preserves the
+evaluation order without changing scheduler time.
