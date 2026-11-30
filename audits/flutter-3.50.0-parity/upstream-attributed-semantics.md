@@ -70,3 +70,16 @@ claimed. The 8 runtime and 3 attributed-string checks passed.
 The grouped `semantics_test.dart:70` was rerun as well. Its collection and
 plain/attributed replacement are covered, but Dart's detached-node debug
 string and counter remain distinct, so this scenario stays partial.
+
+## All nine detached configuration snapshots
+
+The unchanged pinned `:70` case passed, and native
+`SemanticsConfiguration` plus `DetachedSemantics` now match its nine
+complete ownerless diagnostic lines. For label, value, and hint
+independently, a plain value has no spans, the attributed replacement
+retains the original spell-out range 0..1, and the final plain replacement
+clears that range without altering the two other strings. Older detached
+nodes keep their original configuration. The same configuration can
+populate an actual generational portable node; updating its label clears
+only its label range, preserving the increment-value range. The three
+focused semantic targets passed 29 native tests.

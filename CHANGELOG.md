@@ -7,6 +7,9 @@ a version and date when publishing.
 
 ### Added
 
+- `DetachedSemantics` can inspect an ownerless accessibility tree, and
+  `SemanticsConfiguration` shares plain and attributed text setters.
+
 - Widget preview entries retain their declaration's editor location.
   Generated registries expose `gallery_entry()` and embedded inspectors
   can pass a host-owned navigator to `PreviewInspectorSelection`.

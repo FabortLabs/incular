@@ -84,3 +84,14 @@ the native tests exercise descriptor values and real action dispatch,
 not the full Dart configuration object's callback getter identities.
 Three focused configuration and 15 adjacent action dispatch tests
 passed.
+
+## Ownerless trees with no transform
+
+The unchanged pinned :492 registration and the native detached
+accessibility draft now match the entire three-node dump. All three
+transforms are genuinely absent; each local rectangle remains readable.
+The exact text includes the stale/owner markers, creation IDs,
+indentation and child order. This draft uses a separate identity domain
+and does not reserve native accessibility handles or add transform
+storage to mounted nodes. Foreign children, repeated siblings, and
+multiple parents are rejected before changing the draft.

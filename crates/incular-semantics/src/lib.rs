@@ -15,6 +15,7 @@ use std::{
 
 mod attributed_string;
 mod custom_action;
+mod detached;
 mod label_builder;
 mod role_checks;
 mod sort_key;
@@ -23,6 +24,9 @@ pub use attributed_string::{
     AttributedString, InvalidStringAttribute, SemanticTextAttributes, StringAttribute,
 };
 pub use custom_action::{CustomSemanticsAction, CustomSemanticsActionId};
+pub use detached::{
+    DetachedSemanticId, DetachedSemanticNode, DetachedSemantics, SemanticsConfiguration,
+};
 pub use incular_core::TextDirection;
 pub use label_builder::SemanticsLabelBuilder;
 pub use role_checks::{SemanticRoleIssue, SemanticRoleIssueKind};
