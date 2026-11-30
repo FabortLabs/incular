@@ -6233,3 +6233,10 @@ packages/flutter/test/painting/flutter_logo_test.dart	51	FlutterLogoDecoration l
 packages/flutter/test/painting/flutter_logo_test.dart	57	FlutterLogoDecoration.lerpFrom and FlutterLogoDecoration.lerpTo	paired-match	upstream-flutter-logo-decoration.md
 packages/flutter/test/painting/flutter_logo_test.dart	64	FlutterLogoDecoration lerp changes styles at 0.5	paired-match	upstream-flutter-logo-decoration.md
 packages/flutter/test/painting/flutter_logo_test.dart	72	FlutterLogoDecoration toString	paired-match	upstream-flutter-logo-decoration.md
+packages/flutter/test/painting/colors_test.dart	745	MaterialColor swatch comparison	scope-excluded	upstream-painting-design-system-exclusions.md
+packages/flutter/test/painting/system_fonts_test.dart	92	CupertinoDatePicker reset cache upon system fonts change - date time mode	scope-excluded	upstream-painting-design-system-exclusions.md
+packages/flutter/test/painting/system_fonts_test.dart	114	CupertinoDatePicker reset cache upon system fonts change - date mode	scope-excluded	upstream-painting-design-system-exclusions.md
+packages/flutter/test/painting/system_fonts_test.dart	142	CupertinoDatePicker reset cache upon system fonts change - time mode	scope-excluded	upstream-painting-design-system-exclusions.md
+packages/flutter/test/painting/system_fonts_test.dart	173	RangeSlider relayout upon system fonts changes more than once	scope-excluded	upstream-painting-design-system-exclusions.md
+packages/flutter/test/painting/system_fonts_test.dart	200	Slider relayout upon system fonts changes	scope-excluded	upstream-painting-design-system-exclusions.md
+packages/flutter/test/painting/system_fonts_test.dart	245	TimePicker relayout upon system fonts changes	scope-excluded	upstream-painting-design-system-exclusions.md
