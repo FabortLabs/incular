@@ -6146,3 +6146,5 @@ packages/flutter/test/widgets/overlay_portal_test.dart	2781	between child & over
 packages/flutter/test/widgets/overlay_portal_test.dart	280	The overlay portal update semantics does not dirty overlay	paired-match	upstream-overlay-semantics.md
 packages/flutter/test/widgets/overlay_portal_test.dart	1096	throws when no Overlay	partial-mismatch	upstream-overlay-semantics.md
 packages/flutter/test/widgets/overlay_portal_test.dart	3060	ordering and transform	paired-match	upstream-overlay-semantics.md
+packages/flutter/test/widgets/navigator_test.dart	544	Gestures between push and build are ignored	partial-mismatch	upstream-navigator-push-input.md
+packages/flutter/test/widgets/navigator_test.dart	659	Pending gestures are rejected	partial-mismatch	upstream-navigator-push-input.md
