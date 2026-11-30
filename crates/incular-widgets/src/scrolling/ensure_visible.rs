@@ -499,6 +499,31 @@ impl Scrollable {
         })
     }
 
+    /// Returns the full semantics clip of the target's nearest single-child
+    /// viewport, in viewport-local coordinates after layout. Unlike the
+    /// published accessibility bounds, this includes the offscreen child.
+    /// Sliver and two-dimensional viewports use different clip policies.
+    #[must_use]
+    pub fn describe_semantics_clip(tree: &WidgetTree, target: ElementId) -> Option<Rect> {
+        let viewport = tree.enclosing_viewport(target, true)?;
+        let render = tree.render_id(viewport.element)?;
+        let RenderKind::Scroll { controller, axis, reverse, .. } = tree.render_object_kind(render)?
+        else {
+            return None;
+        };
+        let (_, size) = tree.element_geometry(viewport.element)?;
+        let minimum = controller.min_offset();
+        let maximum = controller.max_offset();
+        let pixels = controller.offset();
+        let leading = if *reverse { maximum - pixels } else { pixels - minimum };
+        let travel = maximum - minimum;
+        let (origin, extent) = match axis {
+            Axis::Horizontal => (Offset::new(-leading, 0.), Size::maybe_new(size.width + travel, size.height)?),
+            Axis::Vertical => (Offset::new(0., -leading), Size::maybe_new(size.width, size.height + travel)?),
+        };
+        Some(Rect::from_origin_size(origin, extent))
+    }
+
     /// Calculates a reveal with an explicit requested axis. The nearest
     /// one-dimensional viewport always uses its own axis, even when the
     /// caller requests the cross axis, as in Flutter.

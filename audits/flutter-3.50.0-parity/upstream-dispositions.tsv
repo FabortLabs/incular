@@ -7185,3 +7185,12 @@ packages/flutter/test/widgets/single_child_scroll_view_test.dart	539	SingleChild
 packages/flutter/test/widgets/single_child_scroll_view_test.dart	593	SingleChildScrollView getOffsetToReveal - up	paired-match	upstream-single-child-scroll-reveal.md
 packages/flutter/test/widgets/single_child_scroll_view_test.dart	646	SingleChildScrollView getOffsetToReveal - right	paired-match	upstream-single-child-scroll-reveal.md
 packages/flutter/test/widgets/single_child_scroll_view_test.dart	702	SingleChildScrollView getOffsetToReveal - left	paired-match	upstream-single-child-scroll-reveal.md
+packages/flutter/test/widgets/single_child_scroll_view_test.dart	314	SingleChildScrollView semantics	paired-match	upstream-single-child-scroll-reveal.md#scroll-semantics-and-whole-child-clipping
+packages/flutter/test/widgets/single_child_scroll_view_test.dart	418	SingleChildScrollView semantics clips cover entire child vertical	paired-match	upstream-single-child-scroll-reveal.md#scroll-semantics-and-whole-child-clipping
+packages/flutter/test/widgets/single_child_scroll_view_test.dart	461	SingleChildScrollView semantics clips cover entire child	paired-match	upstream-single-child-scroll-reveal.md#scroll-semantics-and-whole-child-clipping
+packages/flutter/test/widgets/single_child_scroll_view_test.dart	757	Nested SingleChildScrollView showOnScreen	paired-match	upstream-single-child-scroll-reveal.md#nested-show-on-screen
+packages/flutter/test/widgets/single_child_scroll_view_test.dart	960	in view in inner, but not in outer	paired-match	upstream-single-child-scroll-reveal.md#nested-show-on-screen
+packages/flutter/test/widgets/single_child_scroll_view_test.dart	975	not in view of neither inner nor outer	paired-match	upstream-single-child-scroll-reveal.md#nested-show-on-screen
+packages/flutter/test/widgets/single_child_scroll_view_test.dart	990	in view in inner and outer	paired-match	upstream-single-child-scroll-reveal.md#nested-show-on-screen
+packages/flutter/test/widgets/single_child_scroll_view_test.dart	1005	inner shown in outer, but item not visible	paired-match	upstream-single-child-scroll-reveal.md#nested-show-on-screen
+packages/flutter/test/widgets/single_child_scroll_view_test.dart	1020	inner half shown in outer, item only visible in inner	paired-match	upstream-single-child-scroll-reveal.md#nested-show-on-screen
