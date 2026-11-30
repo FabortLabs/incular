@@ -87,6 +87,85 @@ impl WidgetTree {
         self.dry_intrinsic_extent(id, Axis::Vertical, IntrinsicKind::Max, width)
     }
 
+    /// Like [Self::min_intrinsic_width], with a diagnostic for invalid
+    /// arguments rather than conflating bad input with an unavailable extent.
+    pub fn try_min_intrinsic_width(
+        &self,
+        id: RenderObjectId,
+        height: f32,
+    ) -> Result<Option<f32>, incular_core::FlutterError> {
+        self.checked_intrinsic_extent(id, Axis::Horizontal, IntrinsicKind::Min, height)
+    }
+
+    /// Checked form of [Self::max_intrinsic_width].
+    pub fn try_max_intrinsic_width(
+        &self,
+        id: RenderObjectId,
+        height: f32,
+    ) -> Result<Option<f32>, incular_core::FlutterError> {
+        self.checked_intrinsic_extent(id, Axis::Horizontal, IntrinsicKind::Max, height)
+    }
+
+    /// Checked form of [Self::min_intrinsic_height].
+    pub fn try_min_intrinsic_height(
+        &self,
+        id: RenderObjectId,
+        width: f32,
+    ) -> Result<Option<f32>, incular_core::FlutterError> {
+        self.checked_intrinsic_extent(id, Axis::Vertical, IntrinsicKind::Min, width)
+    }
+
+    /// Checked form of [Self::max_intrinsic_height].
+    pub fn try_max_intrinsic_height(
+        &self,
+        id: RenderObjectId,
+        width: f32,
+    ) -> Result<Option<f32>, incular_core::FlutterError> {
+        self.checked_intrinsic_extent(id, Axis::Vertical, IntrinsicKind::Max, width)
+    }
+
+    fn checked_intrinsic_extent(
+        &self,
+        id: RenderObjectId,
+        axis: Axis,
+        kind: IntrinsicKind,
+        cross: f32,
+    ) -> Result<Option<f32>, incular_core::FlutterError> {
+        use incular_core::{DiagnosticLevel, ErrorDiagnostic, FlutterError};
+
+        if !cross.is_nan() && cross >= 0. {
+            return Ok(self.dry_intrinsic_extent(id, axis, kind, cross));
+        }
+        let (name, argument) = match (axis, kind) {
+            (Axis::Horizontal, IntrinsicKind::Min) => ("getMinIntrinsicWidth", "height"),
+            (Axis::Horizontal, IntrinsicKind::Max) => ("getMaxIntrinsicWidth", "height"),
+            (Axis::Vertical, IntrinsicKind::Min) => ("getMinIntrinsicHeight", "width"),
+            (Axis::Vertical, IntrinsicKind::Max) => ("getMaxIntrinsicHeight", "width"),
+        };
+        let (cause, rejected) = if cross.is_nan() {
+            ("NaN", "NaN")
+        } else {
+            ("negative", "negative or null")
+        };
+        Err(FlutterError::try_from_parts([
+            ErrorDiagnostic::new(
+                format!("The {argument} argument to {name} was {cause}."),
+                DiagnosticLevel::Summary,
+            ),
+            ErrorDiagnostic::new(
+                format!("The argument to {name} must not be {rejected}."),
+                DiagnosticLevel::Info,
+            ),
+            ErrorDiagnostic::new(
+                format!(
+                    "If you perform computations on another {argument} before passing it to {name}, consider using math.max() or double.clamp() to force the value into the valid range."
+                ),
+                DiagnosticLevel::Hint,
+            ),
+        ])
+        .expect("intrinsic diagnostics have one leading summary"))
+    }
+
     pub(super) fn dry_intrinsic_extent(
         &self,
         id: RenderObjectId,

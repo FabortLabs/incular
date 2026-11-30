@@ -6794,3 +6794,4 @@ packages/flutter/test/rendering/pipeline_owner_tree_test.dart	705	can adopt/drop
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	734	cannot adopt/drop children during child layout	reference-ran-incular-open	upstream-pipeline-owner-attachment.md
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	790	visitChildren visits all children	partial-match	upstream-pipeline-owner-attachment.md
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	815	printing pipeline owner tree smoke test	reference-ran-incular-open	upstream-pipeline-owner-attachment.md
+packages/flutter/test/rendering/box_test.dart	600	getMinIntrinsicWidth error handling	paired-match	upstream-render-checked-intrinsics.md
