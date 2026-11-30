@@ -7180,3 +7180,8 @@ packages/flutter/test/widgets/single_child_scroll_view_test.dart	247	SingleChild
 packages/flutter/test/widgets/single_child_scroll_view_test.dart	256	Vertical SingleChildScrollViews use PrimaryScrollController by default on mobile	paired-match	upstream-single-child-scroll-primary.md
 packages/flutter/test/widgets/single_child_scroll_view_test.dart	270	Vertical SingleChildScrollViews don't use PrimaryScrollController by default on desktop	paired-match	upstream-single-child-scroll-primary.md
 packages/flutter/test/widgets/single_child_scroll_view_test.dart	286	Nested scrollables have a null PrimaryScrollController	paired-match	upstream-single-child-scroll-primary.md
+packages/flutter/test/widgets/single_child_scroll_view_test.dart	505	SingleChildScrollView getOffsetToReveal - will not assert on axis mismatch	paired-match	upstream-single-child-scroll-reveal.md
+packages/flutter/test/widgets/single_child_scroll_view_test.dart	539	SingleChildScrollView getOffsetToReveal - down	paired-match	upstream-single-child-scroll-reveal.md
+packages/flutter/test/widgets/single_child_scroll_view_test.dart	593	SingleChildScrollView getOffsetToReveal - up	paired-match	upstream-single-child-scroll-reveal.md
+packages/flutter/test/widgets/single_child_scroll_view_test.dart	646	SingleChildScrollView getOffsetToReveal - right	paired-match	upstream-single-child-scroll-reveal.md
+packages/flutter/test/widgets/single_child_scroll_view_test.dart	702	SingleChildScrollView getOffsetToReveal - left	paired-match	upstream-single-child-scroll-reveal.md

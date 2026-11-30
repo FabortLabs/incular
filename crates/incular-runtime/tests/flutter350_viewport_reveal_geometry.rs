@@ -4,33 +4,65 @@ use incular_config::{Axis, Constraints};
 use incular_core::{Offset, Rect, Size};
 use incular_runtime::Runtime;
 use incular_widgets::{
-    Directionality, ListView, RevealedOffset, ScrollController, Scrollable, SizedBox,
-    TextDirection, Widget,
+    Center, Column, Directionality, ListView, RevealedOffset, Row, ScrollController, Scrollable,
+    SingleChildScrollView, SizedBox, TextDirection, Widget,
 };
 
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect::from_origin_size(Offset::new(x, y), Size::new(w, h))
 }
 
-fn check_reveal(axis: Axis, reverse: bool) {
+#[derive(Clone, Copy)]
+enum ViewportKind {
+    SliverList,
+    SingleChild,
+}
+
+fn check_reveal(axis: Axis, reverse: bool, kind: ViewportKind) {
     let ctl = ScrollController::new().with_initial_scroll_offset(300.);
     let (w, h, tile_w, tile_h) = match axis {
         Axis::Vertical => (300., 200., 300., 100.),
         Axis::Horizontal => (200., 300., 100., 300.),
     };
-    let children = (0u64..20).map(|index| {
-        let row: Widget = SizedBox::new().width(tile_w).height(tile_h).into();
-        row.with_key(index)
-    });
-    let list = ListView::new(children)
-        .controller(ctl.clone())
-        .scroll_direction(axis)
-        .reverse(reverse);
-    let scene = Directionality::new(TextDirection::Ltr, list);
+    let mut children = (0u64..20)
+        .map(|index| {
+            let row: Widget = SizedBox::new().width(tile_w).height(tile_h).into();
+            row.with_key(index)
+        })
+        .collect::<Vec<_>>();
+    let (viewport, view) = match kind {
+        ViewportKind::SliverList => (
+            Widget::from(
+                ListView::new(children)
+                    .controller(ctl.clone())
+                    .scroll_direction(axis)
+                    .reverse(reverse),
+            ),
+            Size::new(w, h),
+        ),
+        ViewportKind::SingleChild => {
+            // A box child owns the logical row/column order; the reversed
+            // Flutter fixtures explicitly reverse that list of children.
+            if reverse {
+                children.reverse();
+            }
+            let body: Widget = match axis {
+                Axis::Vertical => Column::new(children).into(),
+                Axis::Horizontal => Row::new(children).into(),
+            };
+            let scroll = SingleChildScrollView::new(body)
+                .controller(ctl.clone())
+                .scroll_direction(axis)
+                .reverse(reverse);
+            (
+                Center::new(SizedBox::new().width(w).height(h).child(scroll)).into(),
+                Size::new(800., 600.),
+            )
+        }
+    };
+    let scene = Directionality::new(TextDirection::Ltr, viewport);
     let mut runtime = Runtime::new(scene.into()).unwrap();
-    runtime
-        .run_frame(Constraints::tight(Size::new(w, h)))
-        .unwrap();
+    runtime.run_frame(Constraints::tight(view)).unwrap();
     assert_eq!(ctl.offset(), 300.);
     let tree = runtime.tree();
     let target = tree
@@ -80,19 +112,38 @@ fn check_reveal(axis: Axis, reverse: bool) {
         Scrollable::get_offset_to_reveal(tree, target, f32::NAN, None).is_none(),
         "invalid alignment cannot produce non-finite geometry"
     );
+    if matches!(kind, ViewportKind::SingleChild) && axis == Axis::Vertical && !reverse {
+        assert_eq!(
+            Scrollable::get_offset_to_reveal_with_axis(tree, target, 0., None, Axis::Horizontal),
+            Some(RevealedOffset {
+                offset: 500.,
+                rect: rect(0., 0., 300., 100.)
+            }),
+            "a perpendicular request falls back to the box viewport's own axis",
+        );
+    }
     assert_eq!(ctl.offset(), 300., "a reveal query does not scroll");
 }
 
 #[test]
 fn viewport_reveal_down_and_up() {
-    check_reveal(Axis::Vertical, false);
-    check_reveal(Axis::Vertical, true);
+    check_reveal(Axis::Vertical, false, ViewportKind::SliverList);
+    check_reveal(Axis::Vertical, true, ViewportKind::SliverList);
 }
 
 #[test]
 fn viewport_reveal_right_and_left() {
-    check_reveal(Axis::Horizontal, false);
-    check_reveal(Axis::Horizontal, true);
+    check_reveal(Axis::Horizontal, false, ViewportKind::SliverList);
+    check_reveal(Axis::Horizontal, true, ViewportKind::SliverList);
+}
+
+#[test]
+fn single_child_viewport_returns_reveal_geometry_in_all_four_directions() {
+    for axis in [Axis::Vertical, Axis::Horizontal] {
+        for reverse in [false, true] {
+            check_reveal(axis, reverse, ViewportKind::SingleChild);
+        }
+    }
 }
 
 #[test]
