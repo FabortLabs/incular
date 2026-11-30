@@ -41,3 +41,16 @@ behavior. Equal touch slop values compare and hash alike, including
 both signed encodings of zero; different fixture values give
 different hashes. All fifteen focused native metadata, view and
 lookup tests passed.
+
+## Legacy window projection and dimension isolation
+
+Exact pinned cases 1480 and 2018 passed. The Rust legacy window
+scope takes an explicit view for multi-window safety and otherwise
+matches the legacy data source: its direct snapshot and its mounted
+scope agree, enclosing platform overrides do not affect it, and
+a change to the selected window still triggers an update.
+
+Mounted width and height subscribers observe the exact 800/600,
+900/600, and 900/700 sequence. The height reader does not rebuild
+for the first change, and the width reader does not rebuild for
+the second. All thirteen focused native view and lookup cases passed.

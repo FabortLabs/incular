@@ -127,3 +127,51 @@ fn size_width_height_and_orientation_notify_separately() {
         }
     }
 }
+
+#[test]
+fn width_and_height_follow_the_reference_rebuild_sequence() {
+    let widths = Rc::new(RefCell::new(Vec::new()));
+    let heights = Rc::new(RefCell::new(Vec::new()));
+    let width: Widget = Builder::new({
+        let values = widths.clone();
+        move |context| {
+            values.borrow_mut().push(MediaQuery::width_of(context));
+            SizedBox::shrink().into()
+        }
+    })
+    .into();
+    let height: Widget = Builder::new({
+        let values = heights.clone();
+        move |context| {
+            values.borrow_mut().push(MediaQuery::height_of(context));
+            SizedBox::shrink().into()
+        }
+    })
+    .into();
+    let child: Widget = Column::new([width, height]).into();
+    let scope = |width, height| {
+        Widget::from(MediaQuery::new(
+            RuntimeEnvironment {
+                viewport: Size::new(width, height),
+                ..Default::default()
+            },
+            child.clone(),
+        ))
+    };
+    let mut tree = WidgetTree::new();
+    let limits = Constraints::tight(Size::new(800., 600.));
+    let root = tree.mount(scope(800., 600.)).unwrap();
+    tree.layout(limits).unwrap();
+    assert_eq!(widths.borrow().as_slice(), [800.]);
+    assert_eq!(heights.borrow().as_slice(), [600.]);
+
+    tree.update(root, scope(900., 600.)).unwrap();
+    tree.layout(limits).unwrap();
+    assert_eq!(widths.borrow().as_slice(), [800., 900.]);
+    assert_eq!(heights.borrow().as_slice(), [600.]);
+
+    tree.update(root, scope(900., 700.)).unwrap();
+    tree.layout(limits).unwrap();
+    assert_eq!(widths.borrow().as_slice(), [800., 900.]);
+    assert_eq!(heights.borrow().as_slice(), [600., 700.]);
+}

@@ -7207,3 +7207,5 @@ packages/flutter/test/widgets/media_query_test.dart	1446	MediaQuery.fromView cre
 packages/flutter/test/widgets/media_query_test.dart	1471	MediaQuery.fromView creates a SystemTextScaler	paired-match	upstream-media-query-display-metadata.md#platform-preferences-text-scalers-and-gesture-settings
 packages/flutter/test/widgets/media_query_test.dart	1500	DeviceGestureSettings has reasonable hashCode	paired-match	upstream-media-query-display-metadata.md#platform-preferences-text-scalers-and-gesture-settings
 packages/flutter/test/widgets/media_query_test.dart	1509	DeviceGestureSettings has reasonable equality	paired-match	upstream-media-query-display-metadata.md#platform-preferences-text-scalers-and-gesture-settings
+packages/flutter/test/widgets/media_query_test.dart	1480	MediaQueryData.fromWindow is created using window values	paired-match	upstream-media-query-display-metadata.md#legacy-window-projection-and-dimension-isolation
+packages/flutter/test/widgets/media_query_test.dart	2018	MediaQuery width and height can be listened to independently	paired-match	upstream-media-query-display-metadata.md#legacy-window-projection-and-dimension-isolation

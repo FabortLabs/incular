@@ -410,3 +410,37 @@ fn the_device_gesture_snapshot_compares_and_hashes_the_touch_slop_value() {
     assert_eq!(positive, negative);
     assert_eq!(hash(positive), hash(negative));
 }
+
+#[test]
+fn legacy_from_window_uses_the_window_values_and_ignores_parent_overrides() {
+    let window = view();
+    let snapshot = MediaQuery::data_from_window(&window);
+    let (reads, builder) = observe();
+    let scoped = MediaQuery::from_window(window.clone(), builder);
+    let scene = |text_scale| {
+        Widget::from(MediaQuery::new(
+            RuntimeEnvironment {
+                text_scale,
+                brightness: Brightness::Light,
+                viewport: Size::new(900., 1000.),
+                disable_animations: Some(true),
+                ..Default::default()
+            },
+            scoped.clone(),
+        ))
+    };
+    let mut runtime = Runtime::new(scene(55.)).unwrap();
+    frame(&mut runtime);
+    assert_eq!(reads.borrow().as_slice(), [snapshot.clone()]);
+
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene(66.)).unwrap();
+    frame(&mut runtime);
+    assert_eq!(reads.borrow().as_slice(), [snapshot]);
+
+    update_view(&window, |data| data.text_scale = 312.);
+    frame(&mut runtime);
+    assert_eq!(reads.borrow().len(), 2);
+    assert_eq!(reads.borrow()[1], MediaQuery::data_from_window(&window));
+    assert_eq!(reads.borrow()[1].text_scale, 312.);
+}

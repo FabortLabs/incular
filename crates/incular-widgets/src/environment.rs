@@ -52,11 +52,35 @@ impl MediaQuery {
     /// the selected view's dimensions, insets or gesture geometry.
     #[must_use]
     pub fn from_view(view: crate::ViewController, child: impl Into<Widget>) -> Widget {
-        let child = child.into();
+        Self::from_view_source(view, child.into(), true)
+    }
+
+    /// Legacy window projection: use the chosen window's own platform
+    /// values instead of inheriting an enclosing MediaQuery's overrides.
+    /// The caller supplies the window's view explicitly so other mounted
+    /// windows cannot accidentally become the source.
+    #[must_use]
+    pub fn from_window(view: crate::ViewController, child: impl Into<Widget>) -> Widget {
+        Self::from_view_source(view, child.into(), false)
+    }
+
+    /// Takes the matching direct snapshot for [Self::from_window].
+    #[must_use]
+    pub fn data_from_window(view: &crate::ViewController) -> MediaQueryData {
+        Self::data_from_view(view, None)
+    }
+
+    fn from_view_source(
+        view: crate::ViewController,
+        child: Widget,
+        inherit_platform_data: bool,
+    ) -> Widget {
         Widget::stateful_builder(view.revision_cell(), move |context| {
-            // An absent MediaQuery is distinct from the root's retained
-            // runtime snapshot: use this view's own platform values then.
-            let parent = context.depend_on_shared::<RuntimeEnvironment>();
+            // Absent parent data differs from the root runtime snapshot.
+            // Legacy window scopes deliberately never subscribe to it.
+            let parent = inherit_platform_data
+                .then(|| context.depend_on_shared::<RuntimeEnvironment>())
+                .flatten();
             let data = Self::data_from_view(&view, parent.as_deref());
             let scaler = if parent.is_some() {
                 Self::text_scaler_of(context)
