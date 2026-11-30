@@ -6842,3 +6842,6 @@ packages/flutter/test/rendering/proxy_box_test.dart	1027	computeDryLayout constr
 packages/flutter/test/rendering/painting_context_test.dart	13	PaintingContext.setIsComplexHint	reference-ran-incular-open	upstream-render-final-diagnostics.md
 packages/flutter/test/rendering/painting_context_test.dart	23	PaintingContext.setWillChangeHint	reference-ran-incular-open	upstream-render-final-diagnostics.md
 packages/flutter/test/rendering/painting_mocks_test.dart	20	createSceneBuilder et al	reference-ran-incular-open	upstream-render-final-diagnostics.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	81	will return null from build for exceeding maxXIndex and maxYIndex	paired-match	upstream-two-dimensional-delegate-bounds.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	112	maxXIndex and maxYIndex assertions	paired-match	upstream-two-dimensional-delegate-bounds.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	536	will return null for a ChildVicinity outside of list bounds	paired-match	upstream-two-dimensional-delegate-bounds.md

@@ -32,6 +32,10 @@ pub enum TwoDimensionalConfigError {
     InvalidEstimate,
     /// A cache extent was not finite and non-negative.
     InvalidCacheExtent,
+    /// The inclusive horizontal maximum was below -1.
+    InvalidMaxXIndex,
+    /// The inclusive vertical maximum was below -1.
+    InvalidMaxYIndex,
 }
 
 impl std::fmt::Display for TwoDimensionalConfigError {
@@ -41,7 +45,20 @@ impl std::fmt::Display for TwoDimensionalConfigError {
             Self::VerticalNotVertical => "vertical axis direction must be up or down",
             Self::InvalidEstimate => "row and column estimates must be finite and positive",
             Self::InvalidCacheExtent => "cache extent must be finite and non-negative",
+            Self::InvalidMaxXIndex => "max x index must be at least -1",
+            Self::InvalidMaxYIndex => "max y index must be at least -1",
         })
+    }
+}
+
+fn count_from_max_index(
+    index: isize,
+    error: TwoDimensionalConfigError,
+) -> Result<usize, TwoDimensionalConfigError> {
+    match index {
+        -1 => Ok(0),
+        0.. => Ok(index as usize + 1),
+        _ => Err(error),
     }
 }
 
@@ -109,6 +126,35 @@ impl<T> TwoDimensionalChildDelegate<T> {
         }
     }
 
+    /// Creates a finite delegate from inclusive horizontal and vertical
+    /// maxima. An axis with maximum -1 contains no children.
+    pub fn try_from_max_indices(
+        max_x_index: isize,
+        max_y_index: isize,
+        builder: impl Fn(ChildVicinity) -> Option<T> + 'static,
+    ) -> Result<Self, TwoDimensionalConfigError> {
+        let column_count =
+            count_from_max_index(max_x_index, TwoDimensionalConfigError::InvalidMaxXIndex)?;
+        let row_count =
+            count_from_max_index(max_y_index, TwoDimensionalConfigError::InvalidMaxYIndex)?;
+        Ok(Self::new(row_count, column_count, builder))
+    }
+
+    /// Changes this descriptor's finite horizontal bound. A rejected maximum
+    /// leaves the descriptor unchanged. Republish it to update a mounted view.
+    pub fn set_max_x_index(&mut self, index: isize) -> Result<(), TwoDimensionalConfigError> {
+        self.column_count =
+            count_from_max_index(index, TwoDimensionalConfigError::InvalidMaxXIndex)?;
+        Ok(())
+    }
+
+    /// Changes this descriptor's finite vertical bound.
+    pub fn set_max_y_index(&mut self, index: isize) -> Result<(), TwoDimensionalConfigError> {
+        self.row_count =
+            count_from_max_index(index, TwoDimensionalConfigError::InvalidMaxYIndex)?;
+        Ok(())
+    }
+
     /// Creates a delegate from a rectangular eager matrix.
     #[must_use]
     pub fn from_rows(rows: Vec<Vec<T>>) -> Self
@@ -135,10 +181,10 @@ impl<T> TwoDimensionalChildDelegate<T> {
     pub fn column_count(&self) -> usize {
         self.column_count
     }
-}
 
-impl<T: Clone> TwoDimensionalChildDelegate<T> {
-    fn child_at(&self, vicinity: ChildVicinity) -> Option<T> {
+    /// Requests a child without running the builder outside either bound.
+    #[must_use]
+    pub fn build(&self, vicinity: ChildVicinity) -> Option<T> {
         if vicinity.y_index >= self.row_count || vicinity.x_index >= self.column_count {
             return None;
         }
@@ -1027,7 +1073,7 @@ impl<T> TwoDimensionalViewport<T> {
                 let vicinity = ChildVicinity::new(x_index, y_index);
                 let child = match self.cache.entry(vicinity) {
                     Entry::Occupied(entry) => entry.into_mut(),
-                    Entry::Vacant(entry) => match self.delegate.child_at(vicinity) {
+                    Entry::Vacant(entry) => match self.delegate.build(vicinity) {
                         Some(child) => entry.insert(child),
                         None => continue,
                     },
