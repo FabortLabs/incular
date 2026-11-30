@@ -2041,7 +2041,7 @@ impl Navigator {
                 return true;
             }
             if !matches!(
-                self.maybe_pop(),
+                self.pop_reporting_mounted_scope(false, &mut None),
                 PopResult::Popped(_) | PopResult::HandledLocally
             ) {
                 return false;

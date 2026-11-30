@@ -33,3 +33,26 @@ bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream \
 cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_navigator_bulk_replace -- --test-threads=1
 ```
+
+## Predicate boundaries, secondary motion, and mounted results
+
+The five pinned :1360, :1520, :1576, :2543, and :3204 registrations
+passed in Flutter. A mounted native tap on the top route now pops
+the entire stack if the predicate never matches, without crashing.
+This uses the imperative pop path rather than the guarded maybe-pop
+path, which normally lets a root bubble instead of disappearing.
+The matching-predicate case retains both its matching route and every
+route beneath it, and Back reveals their original route identities.
+
+The native secondary-animation port checks real translated geometry:
+the initial page moves left when A pushes, and A still slides left
+over its replacement even when the lower stack is removed.
+The named-route semantics test checks the live scope, header and
+route-name flags for Pages 1, 2, and 3 after actual pointer taps.
+No departed route leaks a second heading.
+
+Pinned :3204 has a verified mismatch. The 300 ms push starts at 0,
+and its 0.4 and 0.8 samples preserve the correct outgoing top and
+incoming page, but the lower removed pages unmount early. Flutter
+retains them offstage until the new route settles. The native
+reproduction is opt-in while this behavior is fixed.
