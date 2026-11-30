@@ -18,6 +18,10 @@ impl Mounted {
     fn new() -> Self {
         let navigator = Navigator::new();
         navigator.push(Route::new("/", Text::new("Open page")));
+        Self::for_navigator(navigator)
+    }
+
+    fn for_navigator(navigator: Navigator) -> Self {
         let mut runtime = Runtime::new(Stack::new(Vec::<Widget>::new()).into()).unwrap();
         let outlet = Rc::new(RefCell::new(RouteOutlet::new(
             &navigator,
@@ -204,4 +208,100 @@ fn an_interrupted_transition_reverses_from_its_current_opacity_without_a_jump() 
     view.draw(303);
     assert!(view.runtime.tree().element_with_key(&key).is_none());
     assert!(animation.is_dismissed());
+}
+
+fn animated_page(name: &'static str) -> Route {
+    PageRouteBuilder::new(name, Widget::from(Text::new(name)).with_key(name)).build()
+}
+
+fn verify_detached_secondary(secondary: &incular_animation::ProxyAnimation) {
+    let parent = secondary
+        .parent()
+        .expect("always-dismissed animation stays connected");
+    assert!(parent.controllers().is_empty());
+    assert_eq!(parent.value(), 0.);
+    assert_eq!(
+        parent.status(),
+        incular_animation::AnimationStatus::Dismissed
+    );
+}
+
+fn verify_secondary_following_pop_or_remove(remove: bool) {
+    let mut view = Mounted::new();
+    let first = animated_page("Page One");
+    let first_animation = first.transition.route_animation().unwrap().clone();
+    view.navigator.push(first);
+    view.draw(2);
+    view.draw(303);
+    assert_eq!(first_animation.animation().value(), 1.);
+    verify_detached_secondary(&first_animation.secondary_animation());
+
+    let second = animated_page("Page Two");
+    let second_animation = second.transition.route_animation().unwrap().clone();
+    let id = view.navigator.push(second);
+    view.draw(304);
+    view.draw(605);
+    assert_eq!(second_animation.animation().value(), 1.);
+    verify_detached_secondary(&second_animation.secondary_animation());
+    let predecessor = first_animation.secondary_animation();
+    let verify_link = || {
+        let parent = predecessor.parent().unwrap();
+        assert!(parent.controllers() == [second_animation.animation()]);
+        assert_eq!(parent.value(), second_animation.animation().value());
+    };
+    verify_link();
+
+    if remove {
+        view.navigator.remove_route(id).unwrap();
+        view.draw(606);
+        assert!(!view.reading("Page Two"));
+        assert!(view.reading("Page One"));
+    } else {
+        view.navigator.pop().unwrap();
+        view.draw(606);
+        view.draw(706);
+        verify_link();
+        assert!((predecessor.parent().unwrap().value() - 2. / 3.).abs() < 1e-6);
+        view.draw(907);
+        assert_eq!(second_animation.animation().value(), 0.);
+    }
+    verify_detached_secondary(&predecessor);
+}
+
+/// routes_test.dart:655
+#[test]
+fn a_predecessor_follows_the_popping_route_and_detaches_when_it_finishes() {
+    verify_secondary_following_pop_or_remove(false);
+}
+
+/// routes_test.dart:710
+#[test]
+fn immediate_remove_detaches_the_predecessors_secondary_on_the_first_frame() {
+    verify_secondary_following_pop_or_remove(true);
+}
+
+/// routes_test.dart:934
+#[test]
+fn two_initial_routes_are_linked_before_their_first_pop_and_through_its_reverse() {
+    let navigator = Navigator::new();
+    let first = animated_page("/");
+    let first_animation = first.transition.route_animation().unwrap().clone();
+    navigator.push(first);
+    let second = animated_page("/a");
+    let controller = second.transition.animation().unwrap();
+    navigator.push(second);
+    let mut view = Mounted::for_navigator(navigator);
+    let secondary = first_animation.secondary_animation();
+    let sample = || secondary.parent().unwrap().value();
+    assert_eq!(sample(), 1.);
+    assert_eq!(sample(), controller.value());
+    view.navigator.pop().unwrap();
+    view.draw(2);
+    view.draw(32);
+    assert!((sample() - 0.9).abs() < 1e-6);
+    assert_eq!(sample(), controller.value());
+    view.draw(303);
+    assert_eq!(sample(), 0.);
+    assert_eq!(sample(), controller.value());
+    verify_detached_secondary(&secondary);
 }

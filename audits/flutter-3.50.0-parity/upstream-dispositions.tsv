@@ -6203,3 +6203,6 @@ packages/flutter/test/widgets/routes_test.dart	599	reverseTransitionDuration can
 packages/flutter/test/widgets/routes_test.dart	1321	reverseTransitionDuration defaults to transitionDuration	paired-match	upstream-route-transition-endpoints.md
 packages/flutter/test/widgets/routes_test.dart	1378	reverseTransitionDuration can be customized	paired-match	upstream-route-transition-endpoints.md
 packages/flutter/test/widgets/routes_test.dart	1431	custom reverseTransitionDuration does not result in interrupted animations	paired-match	upstream-route-transition-endpoints.md
+packages/flutter/test/widgets/routes_test.dart	655	secondary animation is kDismissed when next route finishes pop	paired-match	upstream-route-transition-endpoints.md#secondary-animation-before-and-after-removal
+packages/flutter/test/widgets/routes_test.dart	710	secondary animation is kDismissed when next route is removed	paired-match	upstream-route-transition-endpoints.md#secondary-animation-before-and-after-removal
+packages/flutter/test/widgets/routes_test.dart	934	secondary animation is triggered when pop initial route	paired-match	upstream-route-transition-endpoints.md#secondary-animation-before-and-after-removal
