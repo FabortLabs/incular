@@ -6847,3 +6847,8 @@ packages/flutter/test/widgets/two_dimensional_viewport_test.dart	112	maxXIndex a
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	536	will return null for a ChildVicinity outside of list bounds	paired-match	upstream-two-dimensional-delegate-bounds.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	16	repaintBoundaries	paired-match	upstream-two-dimensional-repaint-boundaries.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	467	repaintBoundaries	paired-match	upstream-two-dimensional-repaint-boundaries.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1482	TwoDimensionalScrollable does not crash at zero area	paired-match	upstream-two-dimensional-viewport-guards.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1503	TwoDimensionalViewport asserts against axes mismatch	paired-match	upstream-two-dimensional-viewport-guards.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1600	ChildVicinity comparable	paired-match	upstream-two-dimensional-viewport-guards.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1625	asserts against axes mismatch	partial-match	upstream-two-dimensional-viewport-guards.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2841	Does not throw when no child is laid out	paired-match	upstream-two-dimensional-viewport-guards.md

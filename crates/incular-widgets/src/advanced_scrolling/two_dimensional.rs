@@ -92,6 +92,23 @@ impl ChildVicinity {
     pub const fn new(x_index: usize, y_index: usize) -> Self {
         Self { x_index, y_index }
     }
+
+    /// Returns the signed difference on the first unequal axis, comparing
+    /// columns before rows. Equal vicinities return zero.
+    #[must_use]
+    pub const fn compare_to(self, other: Self) -> i128 {
+        if self.x_index == other.x_index {
+            self.y_index as i128 - other.y_index as i128
+        } else {
+            self.x_index as i128 - other.x_index as i128
+        }
+    }
+}
+
+impl std::fmt::Display for ChildVicinity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "(xIndex: {}, yIndex: {})", self.x_index, self.y_index)
+    }
 }
 
 /// A lazy two-dimensional child source.
