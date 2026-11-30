@@ -17,14 +17,14 @@ use incular_widgets::{
 use typed_builder::TypedBuilder;
 
 use super::{PageKey, RouteBarrierBuilder, RouteId, RouteSettings};
-use crate::route_secondary::RouteSecondary;
+use crate::{pop_error::RouteResultType, route_secondary::RouteSecondary};
 
 type PageResultCallback = Rc<dyn Fn(bool, Option<&dyn Any>)>;
 
 #[derive(Clone, Default)]
 pub(crate) struct PagePopPolicy {
     can_pop: Option<Rc<dyn Fn() -> bool>>,
-    observer: Option<(TypeId, PageResultCallback)>,
+    observer: Option<(RouteResultType, PageResultCallback)>,
 }
 
 impl PagePopPolicy {
@@ -33,12 +33,16 @@ impl PagePopPolicy {
     }
 
     pub(crate) fn result_type(&self) -> Option<TypeId> {
+        self.result_type_info().map(|kind| kind.id)
+    }
+
+    pub(crate) fn result_type_info(&self) -> Option<RouteResultType> {
         self.observer.as_ref().map(|(kind, _)| *kind)
     }
 
     pub(crate) fn report(&self, did_pop: bool, result: Option<&dyn Any>) {
         if let Some((kind, callback)) = &self.observer
-            && result.is_none_or(|value| value.type_id() == *kind)
+            && result.is_none_or(|value| value.type_id() == kind.id)
         {
             callback(did_pop, result);
         }
@@ -231,7 +235,7 @@ impl Page {
         callback: impl Fn(bool, Option<&T>) + 'static,
     ) -> Self {
         self.pop_policy.observer = Some((
-            TypeId::of::<T>(),
+            RouteResultType::of::<T>(),
             Rc::new(move |did_pop, value| {
                 callback(did_pop, value.and_then(|value| value.downcast_ref::<T>()));
             }),
@@ -309,6 +313,8 @@ pub struct Route {
     pub(crate) announcements: Option<crate::navigator::RouteAnnouncementCallback>,
     #[builder(default, setter(skip))]
     pub(crate) general_dialog: bool,
+    #[builder(default = "Route", setter(skip))]
+    pub(crate) diagnostic_kind: &'static str,
     #[builder(default, setter(skip))]
     pub(crate) transition_content_key: Option<GlobalKey>,
     #[builder(default, setter(skip))]
@@ -335,6 +341,7 @@ impl Route {
             heroes: RouteHeroes::new(),
             announcements: None,
             general_dialog: false,
+            diagnostic_kind: "Route",
             transition_content_key: None,
             barrier_curve: None,
             barrier_builder: None,
@@ -705,6 +712,7 @@ impl PageRouteBuilder {
             .settings(self.settings)
             .transition(transition)
             .presentation(self.presentation);
+        route.diagnostic_kind = "PageRouteBuilder";
         route.request_focus = self.request_focus;
         route.directional_traversal_edge_behavior = self.directional_traversal_edge_behavior;
         route

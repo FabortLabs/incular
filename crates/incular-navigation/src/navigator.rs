@@ -34,10 +34,11 @@ use serde_json::Value;
 use incular_widgets::{Clip, GlobalKey, TraversalEdgeBehavior, Widget};
 
 use super::{
-    LocalHistoryEntry, NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigatorSnapshot, Page, PageKey,
+    LocalHistoryEntry, NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigatorPopResultError, NavigatorSnapshot, Page, PageKey,
     RestorableRoute, Route, RouteId, RoutePresentation, RouteResult, RouteScopeKey, RouteSettings,
     RouteTransition,
 };
+use crate::pop_error::{RouteResultType, diagnose_type_mismatch};
 use crate::presentation::PagePopPolicy;
 use crate::route_observer::{ModalAspect, ModalAspectValues, ModalAspects};
 use crate::transition_delegate::{PageTransition, PageTransitionDecisions, TransitionDelegate};
@@ -266,7 +267,7 @@ struct RouteLifetimeState {
 }
 
 trait RouteCompletion {
-    fn value_type(&self) -> TypeId;
+    fn result_type(&self) -> RouteResultType;
     fn finish(self: Box<Self>, value: Option<Box<dyn Any>>);
 }
 
@@ -278,8 +279,8 @@ struct TypedRouteCompletion<T> {
 }
 
 impl<T: 'static> RouteCompletion for TypedRouteCompletion<T> {
-    fn value_type(&self) -> TypeId {
-        TypeId::of::<T>()
+    fn result_type(&self) -> RouteResultType {
+        RouteResultType::of::<T>()
     }
 
     fn finish(self: Box<Self>, value: Option<Box<dyn Any>>) {
@@ -370,13 +371,21 @@ impl RouteLifetime {
             && state
                 .result
                 .as_ref()
-                .is_some_and(|result| result.value_type() == value_type)
+                .is_some_and(|result| result.result_type().id == value_type)
     }
 
     fn accepts_pop_result(&self, value_type: TypeId, page_type: Option<TypeId>) -> bool {
         let state = self.state.borrow();
         !state.ended
-            && state.result.as_ref().map(|result| result.value_type()).or(page_type) == Some(value_type)
+            && state.result.as_ref().map(|result| result.result_type().id).or(page_type) == Some(value_type)
+    }
+
+    fn expected_pop_type(&self) -> Option<RouteResultType> {
+        self.state
+            .borrow()
+            .result
+            .as_ref()
+            .map(|result| result.result_type())
     }
 
     fn handles_pop_internally(&self) -> bool {
@@ -1548,6 +1557,7 @@ impl Navigator {
                         heroes: RouteHeroes::new(),
                         announcements: None,
                         general_dialog: false,
+                        diagnostic_kind: "Page",
                         transition_content_key: Some(GlobalKey::new()),
                         barrier_curve: None,
                         barrier_builder: None,
@@ -1805,6 +1815,7 @@ impl Navigator {
                             heroes: RouteHeroes::new(),
                             announcements: None,
                             general_dialog: false,
+                            diagnostic_kind: "Page",
                             transition_content_key: Some(GlobalKey::new()),
                             barrier_curve: None,
                             barrier_builder: None,
@@ -1986,6 +1997,49 @@ impl Navigator {
     /// an empty stack or a type mismatch leaves the result with the caller.
     pub fn pop_with_result<T: 'static>(&self, value: T) -> Result<Route, T> {
         self.pop_reporting_typed_result(false, value)
+    }
+
+    /// Attempts a guarded typed pop and diagnoses a type mismatch before
+    /// evaluating guards, notifying a mounted PopScope, or touching history.
+    pub fn try_maybe_pop_with_result<T: fmt::Debug + 'static>(
+        &self,
+        value: T,
+    ) -> Result<Route, NavigatorPopResultError<T>> {
+        self.try_pop_reporting_typed_result(true, value)
+    }
+
+    /// Attempts a direct typed pop with a structured framework diagnostic
+    /// on mismatch. The error still owns the original result.
+    pub fn try_pop_with_result<T: fmt::Debug + 'static>(
+        &self,
+        value: T,
+    ) -> Result<Route, NavigatorPopResultError<T>> {
+        self.try_pop_reporting_typed_result(false, value)
+    }
+
+    fn try_pop_reporting_typed_result<T: fmt::Debug + 'static>(
+        &self,
+        respect_widget_veto: bool,
+        value: T,
+    ) -> Result<Route, NavigatorPopResultError<T>> {
+        let mismatch = {
+            let state = self.state.borrow();
+            state.routes.last().and_then(|top| {
+                let expected = top.lifetime.expected_pop_type().or_else(|| {
+                    top.page_based
+                        .then(|| top.route.page_pop_policy.result_type_info())
+                        .flatten()
+                })?;
+                (expected.id != TypeId::of::<T>()).then(|| (top.route.clone(), expected))
+            })
+        };
+        if let Some((route, expected)) = mismatch {
+            let method = if respect_widget_veto { "maybePop" } else { "pop" };
+            let diagnostic = diagnose_type_mismatch(method, &route, expected, &value);
+            return Err(NavigatorPopResultError::TypeMismatch { value, diagnostic });
+        }
+        self.pop_reporting_typed_result(respect_widget_veto, value)
+            .map_err(NavigatorPopResultError::NotPopped)
     }
 
     fn pop_reporting_typed_result<T: 'static>(

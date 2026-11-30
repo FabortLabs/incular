@@ -153,6 +153,7 @@ impl GeneralDialog {
         }
         let mut route = builder.build();
         route.general_dialog = true;
+        route.diagnostic_kind = "RawDialogRoute";
         route.barrier_builder = self.barrier_builder;
         route
     }

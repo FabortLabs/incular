@@ -8,6 +8,7 @@ mod hero_controller;
 mod local_history;
 mod navigator;
 mod predictive_back;
+mod pop_error;
 mod presentation;
 mod registry;
 mod route_data;
@@ -23,6 +24,7 @@ pub use general_dialog::{
 pub use hero_controller::HeroControllerAttachment;
 pub use hero_controller::{HeroController, HeroControllerScope};
 pub use local_history::LocalHistoryEntry;
+pub use pop_error::NavigatorPopResultError;
 pub use navigator::{
     BackAttachError, BackDispatchReport, BackDispatcher, DeclarativePagesError, DuplicatePageKey,
     NavigationEvent,
