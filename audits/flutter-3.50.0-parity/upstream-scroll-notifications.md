@@ -154,3 +154,10 @@ positive or negative direction followed by zero. Offset, geometry, no-
 movement and end-of-animation assertions are unchanged. The larger list
 target moves from 69 to 81 passing tests; 19 expectations remain open.
 This backfill adds no original-suite credit.
+
+Eight activity-ownership checks now also include direction and idle:
+a captured replacement or unmount closes its own bracket, while a
+stale drag or fling driver cannot close the new one. The update-listener
+checks still independently verify that later ticks cannot overwrite
+the replacement offset. The complete focused viewport target is now
+89 passing and 11 remaining nested-drag expectations.

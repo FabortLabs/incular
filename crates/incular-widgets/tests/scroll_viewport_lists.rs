@@ -1733,7 +1733,7 @@ fn touch_drag_cancel_closes_bracket() {
 #[test]
 fn touch_drag_replacement_cancels_captured_tenure() {
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start};
+    use incular_scroll::ScrollNotificationType::{End, Start, UserScroll};
     let controller = ScrollController::new();
     let replacement = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -1776,8 +1776,10 @@ fn touch_drag_replacement_cancels_captured_tenure() {
         events.borrow().as_slice(),
         &[
             Start,
+            UserScroll,
             incular_scroll::ScrollNotificationType::Update,
             End,
+            UserScroll,
             Start
         ]
     );
@@ -1795,7 +1797,7 @@ fn touch_drag_unmount_ends_bracket() {
     // Unmounting mid-drag ends the open bracket; the dead stream's
     // release afterwards is silent and panic-free.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start};
+    use incular_scroll::ScrollNotificationType::{End, Start, UserScroll};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
     let root = mount_tight(
@@ -1824,13 +1826,13 @@ fn touch_drag_unmount_ends_bracket() {
     // y=52 updates, and unmount ends the bracket.
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, incular_scroll::ScrollNotificationType::Update, End]
+        &[Start, UserScroll, incular_scroll::ScrollNotificationType::Update, End, UserScroll]
     );
     assert_eq!(controller.metric_owner(), None);
     touch(&mut tree, 1, Offset::new(50., 74.), Up, 20);
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, incular_scroll::ScrollNotificationType::Update, End],
+        &[Start, UserScroll, incular_scroll::ScrollNotificationType::Update, End, UserScroll],
         "dead-stream release stays silent"
     );
 }
@@ -1872,7 +1874,7 @@ fn touch_drag_takeover_survives_release() {
     // keep driving, release stays silent, and the newer bracket stays
     // open.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
     mount_tight(
@@ -1909,7 +1911,7 @@ fn touch_drag_takeover_survives_release() {
     touch(&mut tree, 1, Offset::new(50., 96.), Up, 30);
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, Update, Update, Update],
+        &[Start, UserScroll, Update, Update, Update],
         "stale release adds no End"
     );
     let taken = taken_handle
@@ -1920,7 +1922,7 @@ fn touch_drag_takeover_survives_release() {
     assert!(taken.finish());
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, Update, Update, Update, End]
+        &[Start, UserScroll, Update, Update, Update, End, UserScroll]
     );
 }
 
@@ -2046,7 +2048,7 @@ fn fling_interrupted_by_new_drag_continues() {
     // new bracket: the stale driver drops silently at the next pump, and
     // release closes only the new tenure.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     use std::time::{Duration, Instant};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -2099,7 +2101,8 @@ fn fling_interrupted_by_new_drag_continues() {
     assert_eq!(
         events.borrow().as_slice(),
         &[
-            Start, Update, Update, Update, End, Start, Update, Update, End
+            Start, UserScroll, Update, Update, Update, End, UserScroll,
+            Start, UserScroll, Update, Update, End, UserScroll
         ]
     );
     assert_eq!(
@@ -2353,7 +2356,7 @@ fn fling_interrupted_by_jump_between_ticks() {
     // next pump sees the offset/revision mismatch, closes the tenure
     // it still owns with End, and never writes over the jump.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start};
+    use incular_scroll::ScrollNotificationType::{End, Start, UserScroll};
     use std::time::{Duration, Instant};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -2386,7 +2389,7 @@ fn fling_interrupted_by_jump_between_ticks() {
     let kinds = events.borrow();
     assert_eq!(kinds.iter().filter(|kind| **kind == Start).count(), 1);
     assert_eq!(kinds.iter().filter(|kind| **kind == End).count(), 1);
-    assert_eq!(kinds[kinds.len() - 1], End);
+    assert!(kinds.ends_with(&[End, UserScroll]));
 }
 
 #[test]
@@ -2500,7 +2503,7 @@ fn fling_takeover_between_ticks_drops_silently() {
     use incular_core::PointerPhase::{Down, Move, Up};
     use incular_scroll::{
         ActivityOrigin,
-        ScrollNotificationType::{End, Start, Update},
+        ScrollNotificationType::{End, Start, Update, UserScroll},
     };
     use std::time::{Duration, Instant};
     let controller = ScrollController::new();
@@ -2539,14 +2542,14 @@ fn fling_takeover_between_ticks_drops_silently() {
     // 46 ms.
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, Update, Update, Update],
+        &[Start, UserScroll, Update, Update, Update],
         "no End from the stale driver"
     );
     assert!(!controller.begin_activity(), "newer bracket still open");
     assert!(taken.finish());
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, Update, Update, Update, End]
+        &[Start, UserScroll, Update, Update, Update, End, UserScroll]
     );
 }
 
@@ -4179,7 +4182,7 @@ fn fling_update_listener_jump_away_never_resumes() {
     // baseline: the driver committed past 20, the listener jumped to 150,
     // and the tenure closes without writing over 150 or resuming.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     use std::time::{Duration, Instant};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -4225,7 +4228,7 @@ fn fling_update_listener_jump_away_never_resumes() {
     // Start, the two moves' Updates, the fling step's Update, the listener's jump Update, End.
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, Update, Update, Update, Update, End],
+        &[Start, UserScroll, Update, Update, Update, Update, End, UserScroll],
         "driver step, listener jump, then close — no resume"
     );
     assert!(!tree.pump_scroll_flings(base + Duration::from_millis(62), false));
@@ -4309,7 +4312,7 @@ fn fling_update_listener_takeover_leaves_new_activity_intact() {
     use incular_core::PointerPhase::{Down, Move, Up};
     use incular_scroll::{
         ActivityOrigin,
-        ScrollNotificationType::{End, Start, Update},
+        ScrollNotificationType::{End, Start, Update, UserScroll},
     };
     use std::time::{Duration, Instant};
     let controller = ScrollController::new();
@@ -4356,7 +4359,7 @@ fn fling_update_listener_takeover_leaves_new_activity_intact() {
     // (Update).
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, Update, Update, Update],
+        &[Start, UserScroll, Update, Update, Update],
         "no End from the stale driver"
     );
     assert!(!controller.begin_activity(), "newer bracket still open");
@@ -4365,7 +4368,7 @@ fn fling_update_listener_takeover_leaves_new_activity_intact() {
     assert!(owned.finish());
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, Update, Update, Update, End]
+        &[Start, UserScroll, Update, Update, Update, End, UserScroll]
     );
 }
 
