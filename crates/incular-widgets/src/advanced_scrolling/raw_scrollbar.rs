@@ -346,6 +346,14 @@ impl RawScrollbarGeometry {
         self.min_scroll_extent + self.scroll_range() * fraction
     }
 
+    fn offset_at_track_distance(&self, distance: f32) -> f32 {
+        let min = f64::from(self.min_scroll_extent);
+        let range = f64::from(self.max_scroll_extent) - min;
+        // Match ScrollbarPainter.getTrackToScroll: multiply before dividing
+        // and narrow once, so an exact 10px move at a 2:1 ratio stays 20px.
+        (min + range * f64::from(distance) / f64::from(self.thumb_travel)) as f32
+    }
+
     /// Returns whether a point is inside the painted thumb.
     #[must_use]
     pub fn thumb_contains(self, point: Offset) -> bool {
@@ -1045,16 +1053,15 @@ impl RawScrollbar {
         let physics = self.controller.attached_physics();
         let allows_overscroll = matches!(self.target_platform, TargetPlatform::Android | TargetPlatform::Ios)
             && matches!(physics.boundary, BoundaryPhysics::Bouncing { .. });
-        let desired_thumb = point_main - drag.grab_offset - track_start;
-        let mut fraction = desired_thumb / geometry.thumb_travel;
+        let mut distance = point_main - drag.grab_offset - track_start;
         if !allows_overscroll {
-            fraction = fraction.clamp(0., 1.);
+            distance = distance.clamp(0., geometry.thumb_travel);
         }
         if self.controller.metrics().axis_direction.is_reversed() {
-            fraction = 1.0 - fraction;
+            distance = geometry.thumb_travel - distance;
         }
         let previous = self.controller.offset();
-        let target = geometry.offset_at(fraction);
+        let target = geometry.offset_at_track_distance(distance);
         // Keep the press-time activity in control. A jump to an out-of-range
         // value would start the spring before the user's thumb was released.
         self.controller.apply_physics(physics, target - previous).position != previous
@@ -1094,14 +1101,13 @@ impl RawScrollbar {
         }
         let axis = self.resolved_axis();
         let track_start = axis.main_extent_of(geometry.track.origin) + self.style.main_axis_margin;
-        let mut fraction =
+        let mut distance =
             (main_position - track_start - axis.main_extent_of(geometry.thumb.size) / 2.0)
-                .clamp(0.0, geometry.thumb_travel)
-                / geometry.thumb_travel;
+                .clamp(0.0, geometry.thumb_travel);
         if self.controller.metrics().axis_direction.is_reversed() {
-            fraction = 1.0 - fraction;
+            distance = geometry.thumb_travel - distance;
         }
-        self.controller.jump_to(geometry.offset_at(fraction))
+        self.controller.jump_to(geometry.offset_at_track_distance(distance))
     }
 
     /// Returns whether the given pointer is over the interactive thumb.

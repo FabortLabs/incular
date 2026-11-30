@@ -494,3 +494,60 @@ fn a_reentrant_jump_does_not_inherit_the_active_drag_sample() {
         .expect("reentrant jump update");
     assert_eq!(update.drag_details, None);
 }
+
+#[test]
+fn raw_scrollbar_thumb_drags_send_start_two_updates_and_end() {
+    use incular_widgets::{RawScrollbar, RawScrollbarStyle};
+
+    let events = Events::default();
+    let controller = ScrollController::new();
+    let mut bar = RawScrollbar::new(controller.clone());
+    bar.set_style(RawScrollbarStyle {
+        thumb_visibility: Some(true),
+        ..RawScrollbarStyle::default()
+    });
+    let child = observe(
+        SingleChildScrollView::new(SizedBox::new().height(1200.)).controller(controller.clone()),
+        &events,
+    );
+    let mut tree = WidgetTree::new();
+    tree.mount(WidgetsApp::new(SizedBox::expand().child(bar.with_child(child))).into())
+        .unwrap();
+    let now = Instant::now();
+    frame(&mut tree, now);
+    tree.pump_scrollbar_fades(now);
+    tree.pump_scrollbar_fades(now + Duration::from_millis(300));
+    let _ = tree.paint();
+    assert_eq!(controller.offset(), 0.);
+    assert!(
+        events
+            .borrow()
+            .iter()
+            .all(|n| n.kind == ScrollNotificationType::Metrics)
+    );
+    events.borrow_mut().clear();
+
+    for (index, (phase, y, offset, kind)) in [
+        (PointerPhase::Down, 45., 0., ScrollNotificationType::Start),
+        (PointerPhase::Move, 55., 20., ScrollNotificationType::Update),
+        (PointerPhase::Move, 65., 40., ScrollNotificationType::Update),
+        (PointerPhase::Up, 65., 40., ScrollNotificationType::End),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(tree.scrollbar_pointer_with_kind(
+            phase,
+            Offset::new(797., y),
+            PointerDeviceKind::Touch
+        ));
+        frame(
+            &mut tree,
+            now + Duration::from_millis(400 + index as u64 * 100),
+        );
+        assert_eq!(controller.offset(), offset, "phase {phase:?}");
+        let seen = events.borrow();
+        assert_eq!(seen.len(), index + 1, "{seen:?}");
+        assert_eq!(seen.last().unwrap().kind, kind);
+    }
+}

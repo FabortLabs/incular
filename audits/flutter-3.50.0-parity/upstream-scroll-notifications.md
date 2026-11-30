@@ -64,3 +64,17 @@ The metadata is attached only to the activity or gesture update that
 owns it. Trackpad physics keeps the same recorded release velocity.
 The focused widget controls include the trackpad, sliver group,
 layout notification, and new payload targets.
+
+## Scrollbar thumb drag
+
+The last original case uses a neutral RawScrollbar on an 800×600
+viewport with 1,200px of content. Touch down at (797, 45) sends Start;
+two 10px moves send Updates at exactly 20px and 40px; release sends
+one End at 40px. Before the fix the first update was 20.000002px,
+even though the conversion was an exact 2:1 ratio.
+
+Raw and implicit scrollbar conversion now multiplies the track
+distance by the scroll range before division, narrowing only the
+final value to f32. The pinned original and all 58 targeted native
+notification and scrollbar tests passed. All six registrations in
+the original notification file now have paired native evidence.
