@@ -6005,7 +6005,7 @@ impl WidgetTree {
             }
         }
         for render in self.scroll_view_renders() {
-            let Some((controller, _)) = self.scrollbar_local_geometry(render) else {
+            let Some((controller, geometry)) = self.scrollbar_local_geometry(render) else {
                 continue;
             };
             let offset = controller.offset();
@@ -6016,6 +6016,16 @@ impl WidgetTree {
             let Some(scroll) = node.scroll_state_mut() else {
                 continue;
             };
+            if !geometry.visible {
+                // An opted-out or unusable automatic scrollbar must not
+                // keep the window animating after scrolling has settled.
+                scroll.last_offset = Some(offset);
+                scroll.was_active = false;
+                if scroll.fade.reset_hidden() {
+                    self.mark_render_paint(render);
+                }
+                continue;
+            }
             let scrolled = scroll.last_offset.is_some_and(|last| last != offset);
             scroll.last_offset = Some(offset);
             if scrolled {

@@ -144,6 +144,18 @@ impl ScrollbarFade {
         }
     }
 
+    /// Drops pending animation work for a scrollbar that cannot paint.
+    /// The returned flag indicates existing thumb pixels need repaint.
+    pub(crate) fn reset_hidden(&mut self) -> bool {
+        let had_pixels = self.value != 0.;
+        self.value = 0.;
+        self.animation = None;
+        self.timer_deadline = None;
+        self.commands.fill(None);
+        self.showing = false;
+        had_pixels
+    }
+
     /// Applies recorded requests and the scrollbar's visibility policy at
     /// `now`, then steps the animation and timer. Returns whether the fade
     /// still needs frames (it is animating or a timer is pending).

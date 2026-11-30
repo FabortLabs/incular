@@ -838,7 +838,13 @@ impl ScrollPhysics {
         if let Some(factory) = self.ballistic_factory {
             return (factory.0)(metrics, velocity);
         }
-        self.ballistic_simulation(metrics.pixels, velocity, metrics.min_scroll_extent, metrics.max_scroll_extent)
+        self.with_device_pixel_ratio(metrics.device_pixel_ratio)
+            .ballistic_simulation(
+                metrics.pixels,
+                velocity,
+                metrics.min_scroll_extent,
+                metrics.max_scroll_extent,
+            )
     }
 
     /// Resolves the release using real viewport dimensions and axis. When
@@ -848,7 +854,14 @@ impl ScrollPhysics {
         if let Some(factory) = self.ballistic_factory {
             return (factory.0)(metrics, velocity);
         }
-        self.release_simulation(metrics.pixels, velocity, metrics.min_scroll_extent, metrics.max_scroll_extent, metrics.viewport_dimension)
+        self.with_device_pixel_ratio(metrics.device_pixel_ratio)
+            .release_simulation(
+                metrics.pixels,
+                velocity,
+                metrics.min_scroll_extent,
+                metrics.max_scroll_extent,
+                metrics.viewport_dimension,
+            )
     }
 
     /// Flutter `ScrollPhysics.createBallisticSimulation` for a scroll at

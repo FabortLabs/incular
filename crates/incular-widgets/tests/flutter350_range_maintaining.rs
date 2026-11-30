@@ -339,3 +339,152 @@ fn shrinking_during_a_bouncing_ballistic_still_settles_at_the_new_leading_edge()
     );
     assert!(controller.current_activity_id().is_none());
 }
+
+#[test]
+fn inserting_and_removing_content_during_trailing_overscroll_keeps_relative_geometry() {
+    let controller = ScrollController::new();
+    let policy = ScrollPhysics::BOUNCING
+        .always_scrollable()
+        .range_maintaining();
+    let make = |two: bool| {
+        let items = (0..if two { 2 } else { 1 }).map(|index| {
+            Widget::box_(Size::new(100., 100.), Color::WHITE).with_key(if index == 0 {
+                "range row zero"
+            } else {
+                "range row one"
+            })
+        });
+        let list = ListView::new(items)
+            .controller(controller.clone())
+            .physics(policy);
+        let square = SizedBox::new().width(100.).height(100.).child(list);
+        Widget::from(Directionality::new(
+            TextDirection::Rtl,
+            ScrollConfiguration::new(Align::new(Alignment::CENTER, square))
+                .behavior(ScrollBehavior::new().overscroll(false).scrollbars(false)),
+        ))
+    };
+    let mut tree = WidgetTree::new();
+    tree.set_environment(incular_config::RuntimeEnvironment {
+        viewport: SCREEN,
+        scale_factor: 3.,
+        ..Default::default()
+    });
+    let root = tree.mount(make(false)).unwrap();
+    let start = Instant::now();
+    frame(&mut tree, start);
+    let first_row = "range row zero";
+    let point = center(bounds(&tree, first_row));
+    let mut millis = 0;
+    let mut input = |tree: &mut WidgetTree, pointer, phase, position: Offset, step: u64| {
+        millis += step;
+        tree.dispatch_pointer_gesture_in_window(
+            0,
+            1,
+            PointerDeviceKind::Touch,
+            PointerEvent {
+                pointer,
+                phase,
+                position,
+                time: start + Duration::from_millis(millis),
+            },
+        );
+        start + Duration::from_millis(millis)
+    };
+
+    input(&mut tree, 1, PointerPhase::Down, point, 0);
+    let time = input(
+        &mut tree,
+        1,
+        PointerPhase::Move,
+        point + Offset::new(0., -50.),
+        100,
+    );
+    frame(&mut tree, time);
+    let first_hold = bounds(&tree, first_row);
+    let initial_overscroll = controller.offset() - controller.max_offset();
+    assert!(initial_overscroll > 0.);
+    tree.update(root, make(true)).unwrap();
+    frame(&mut tree, time);
+    assert_eq!(bounds(&tree, first_row), first_hold);
+    assert_eq!(
+        controller.offset() - controller.max_offset(),
+        initial_overscroll - 100.
+    );
+
+    let time = input(
+        &mut tree,
+        1,
+        PointerPhase::Up,
+        point + Offset::new(0., -50.),
+        100,
+    );
+    assert!(
+        !frame(&mut tree, time),
+        "the first release is no longer overscrolled"
+    );
+    let point = center(bounds(&tree, first_row));
+    input(&mut tree, 2, PointerPhase::Down, point, 100);
+    let time = input(
+        &mut tree,
+        2,
+        PointerPhase::Move,
+        point + Offset::new(0., -100.),
+        100,
+    );
+    frame(&mut tree, time);
+    let second_overscroll = controller.offset() - controller.max_offset();
+    assert!(second_overscroll > 0.);
+    if let Some(element) = tree.element_with_key(&first_row.into()) {
+        let row = tree.element_bounds(element).unwrap();
+        assert!(
+            row.origin.y + row.size.height <= 250.,
+            "the first row has left the viewport"
+        );
+    }
+    tree.update(root, make(false)).unwrap();
+    frame(&mut tree, time);
+    assert_eq!(bounds(&tree, first_row), first_hold);
+    assert_eq!(
+        controller.offset() - controller.max_offset(),
+        second_overscroll
+    );
+
+    let release = input(
+        &mut tree,
+        2,
+        PointerPhase::Up,
+        point + Offset::new(0., -100.),
+        100,
+    );
+    let mut offsets = Vec::new();
+    for i in 1..=30 {
+        let active = frame(&mut tree, release + Duration::from_millis(100 * i));
+        offsets.push(controller.offset());
+        if !active {
+            break;
+        }
+    }
+    assert_eq!(controller.metrics().device_pixel_ratio, 3.);
+    assert_eq!(controller.offset(), 0.);
+    // Flutter has seven physical samples, plus one scheduled frame
+    // at rest. Compare all coordinates, not just the final position.
+    let reference = [
+        50.,
+        18.575_115,
+        6.900_628_6,
+        2.563_573_6,
+        0.952_363_97,
+        0.353_801_85,
+        0.,
+    ];
+    assert_eq!(offsets.len(), reference.len());
+    for (actual, expected) in offsets.into_iter().zip(reference) {
+        assert!(
+            (actual - expected).abs() < 0.00005,
+            "{actual} != {expected}"
+        );
+    }
+    assert!(!frame(&mut tree, release + Duration::from_millis(800)));
+    assert_eq!(controller.offset(), 0.);
+}

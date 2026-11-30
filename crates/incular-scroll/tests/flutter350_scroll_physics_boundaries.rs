@@ -101,3 +101,20 @@ fn same_resolved_physics_does_not_request_a_position_update() {
     assert!(physics.should_update(&ScrollPhysics::BOUNCING.always_scrollable()));
     assert!(physics.should_update(&ScrollPhysics::BOUNCING.range_maintaining()));
 }
+
+#[test]
+fn metric_aware_ballistics_use_the_view_density_for_stopping_tolerance() {
+    let physics = ScrollPhysics::BOUNCING;
+    let mut position = metrics(50., 0., 100.);
+    position.device_pixel_ratio = 1.;
+    let coarse = physics.release_for_metrics(position, 0.).unwrap();
+    assert!(coarse.is_done(0.4));
+
+    position.device_pixel_ratio = 3.;
+    let fine = physics.release_for_metrics(position, 0.).unwrap();
+    let ballistic = physics.ballistic_for_metrics(position, 0.).unwrap();
+    assert_eq!(fine, ballistic);
+    assert!(!fine.is_done(0.4));
+    assert!(!fine.is_done(0.5));
+    assert!(fine.is_done(0.6));
+}

@@ -43,3 +43,28 @@ The scroll policy now preserves an intentional out-of-range offset
 even if only the viewport dimension changes and both extents stay
 equal. If the range shrinks instead, the distance outside either
 edge is preserved using that edge's old and new bounds.
+
+## Inserting and removing content during overscroll
+
+The original :291 case passed in pinned Flutter. Native input reproduces
+both held gestures. Inserting a 100 px row keeps the first row's precise
+geometry and changes relative overscroll by -100, without starting a
+rebound at release. Removing the row during the next overscroll keeps
+the 50 px excess and restores the first row to its earlier rectangle.
+
+The pinned `range_maintaining_rebound_test.dart` probe records the actual
+test-view DPR of 3 and the offset after each 100 ms pump. Both engines
+sample 50, 18.575114, 6.900628, 2.563574, 0.952364, 0.353802, and 0 px
+before stopping. Native built-in release and ballistic policies now
+take the tolerance from the supplied position metrics rather than
+reusing the widget descriptor's default DPR of 1. The old version
+stopped after five pumps rather than seven physical samples.
+
+At rest one scheduling difference remains: Flutter requests one more
+non-scrolling frame and Incular requests none. The native Runtime test
+enables semantics and checks frame demand, not just the spring's
+completion. Before the fix, an opted-out automatic scrollbar could
+keep requesting frames after motion had stopped. Disabled or unusable
+overlays now clear their fade/timer work, and the visible scrollbar
+tests still pass. The :291 registration is paired-mismatch for the
+one rest-frame difference, with matching geometry and motion.
