@@ -4,10 +4,17 @@
 //!
 //! [`ScrollConfiguration`]: crate::ScrollConfiguration
 
-use incular_config::TargetPlatform;
-use incular_core::{Color, HardwareKeyboardState, PointerDeviceKind, input::{Code, Key}};
+use incular_config::{AxisDirection, Clip, TargetPlatform};
+use incular_core::{
+    Color, HardwareKeyboardState, PointerDeviceKind,
+    input::{Code, Key},
+};
 use incular_gestures::VelocityTrackerKind;
-use incular_scroll::{ScrollDecelerationRate, ScrollPhysics, ScrollViewKeyboardDismissBehavior};
+use incular_scroll::{
+    ScrollController, ScrollDecelerationRate, ScrollPhysics, ScrollViewKeyboardDismissBehavior,
+};
+
+use crate::{GlowingOverscrollIndicator, RawScrollbar, StretchingOverscrollIndicator, Widget};
 
 /// Flutter's `_kTouchLikeDeviceTypes`: the devices that drag-scroll by
 /// default. The mouse is not one of them.
@@ -56,6 +63,46 @@ pub enum AndroidOverscrollIndicator {
     Glow,
 }
 
+/// The scroll position and axis available to viewport decorators.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScrollableDetails {
+    pub direction: AxisDirection,
+    pub controller: Option<ScrollController>,
+    pub physics: Option<ScrollPhysics>,
+    /// Clips the decoration, not the underlying viewport.
+    pub decoration_clip_behavior: Option<Clip>,
+}
+
+impl ScrollableDetails {
+    #[must_use]
+    pub const fn new(direction: AxisDirection) -> Self {
+        Self {
+            direction,
+            controller: None,
+            physics: None,
+            decoration_clip_behavior: None,
+        }
+    }
+
+    #[must_use]
+    pub const fn vertical(reverse: bool) -> Self {
+        Self::new(if reverse {
+            AxisDirection::Up
+        } else {
+            AxisDirection::Down
+        })
+    }
+
+    #[must_use]
+    pub const fn horizontal(reverse: bool) -> Self {
+        Self::new(if reverse {
+            AxisDirection::Left
+        } else {
+            AxisDirection::Right
+        })
+    }
+}
+
 /// Flutter's `ScrollBehavior`, with its `copyWith` overrides as optional
 /// fields: unset values follow the target platform.
 #[derive(Clone, Debug, PartialEq)]
@@ -66,6 +113,7 @@ pub struct ScrollBehavior {
     drag_devices: Option<Vec<PointerDeviceKind>>,
     pointer_axis_modifiers: Option<Vec<ScrollAxisModifier>>,
     multitouch_drag_strategy: Option<MultitouchDragStrategy>,
+    velocity_tracker: Option<VelocityTrackerKind>,
     physics: Option<ScrollPhysics>,
     platform: Option<TargetPlatform>,
     keyboard_dismiss_behavior: Option<ScrollViewKeyboardDismissBehavior>,
@@ -89,6 +137,7 @@ impl ScrollBehavior {
             drag_devices: None,
             pointer_axis_modifiers: None,
             multitouch_drag_strategy: None,
+            velocity_tracker: None,
             physics: None,
             platform: None,
             keyboard_dismiss_behavior: None,
@@ -262,6 +311,58 @@ impl ScrollBehavior {
         })
     }
 
+    /// Whether an inherited scroll configuration should invalidate its readers.
+    #[must_use]
+    pub fn should_notify(&self, previous: &Self) -> bool {
+        self != previous
+    }
+
+    /// Applies a raw scrollbar when this behavior enables the current axis.
+    ///
+    /// # Panics
+    ///
+    /// An enabled scrollbar requires a controller, as in Flutter. A
+    /// disabled or unsupported scrollbar returns the original child.
+    #[must_use]
+    pub fn build_scrollbar(&self, child: impl Into<Widget>, details: &ScrollableDetails) -> Widget {
+        let child = child.into();
+        let horizontal = matches!(
+            details.direction,
+            AxisDirection::Left | AxisDirection::Right
+        );
+        if !self.shows_scrollbar() || (horizontal && !self.horizontal_scrollbars) {
+            return child;
+        }
+        let controller = details
+            .controller
+            .clone()
+            .expect("details.controller != null");
+        RawScrollbar::new(controller).into_widget(child)
+    }
+
+    /// Applies this behavior's overscroll decorator when one is enabled.
+    #[must_use]
+    pub fn build_overscroll_indicator(
+        &self,
+        child: impl Into<Widget>,
+        details: &ScrollableDetails,
+    ) -> Widget {
+        let child = child.into();
+        match self.overscroll_indicator() {
+            None => child,
+            Some(AndroidOverscrollIndicator::Glow) => {
+                GlowingOverscrollIndicator::new(details.direction, self.glow_color, child).into()
+            }
+            Some(AndroidOverscrollIndicator::Stretch) => {
+                let indicator = StretchingOverscrollIndicator::new(details.direction, child);
+                match details.decoration_clip_behavior {
+                    Some(clip) => indicator.clip_behavior(clip).into(),
+                    None => indicator.into(),
+                }
+            }
+        }
+    }
+
     /// Flutter's `buildScrollbar`: desktop platforms show a scrollbar.
     #[must_use]
     pub fn shows_scrollbar(&self) -> bool {
@@ -283,17 +384,25 @@ impl ScrollBehavior {
         })
     }
 
-    /// Flutter's `velocityTrackerBuilder`.
+    /// Overrides the platform's velocity tracking policy independently of physics.
+    #[must_use]
+    pub fn velocity_tracker_kind(mut self, tracker: VelocityTrackerKind) -> Self {
+        self.velocity_tracker = Some(tracker);
+        self
+    }
+
+    /// The policy used to create each gesture's velocity tracker.
     #[must_use]
     pub fn velocity_tracker(&self) -> VelocityTrackerKind {
-        match self.get_platform() {
-            TargetPlatform::Ios => VelocityTrackerKind::IosScrollViewFling,
-            TargetPlatform::MacOs => VelocityTrackerKind::MacOsScrollViewFling,
-            TargetPlatform::Android
-            | TargetPlatform::Fuchsia
-            | TargetPlatform::Linux
-            | TargetPlatform::Windows => VelocityTrackerKind::LeastSquares,
-        }
+        self.velocity_tracker
+            .unwrap_or_else(|| match self.get_platform() {
+                TargetPlatform::Ios => VelocityTrackerKind::IosScrollViewFling,
+                TargetPlatform::MacOs => VelocityTrackerKind::MacOsScrollViewFling,
+                TargetPlatform::Android
+                | TargetPlatform::Fuchsia
+                | TargetPlatform::Linux
+                | TargetPlatform::Windows => VelocityTrackerKind::LeastSquares,
+            })
     }
 
     /// Flutter's `getKeyboardDismissBehavior`. Defaults to manual.

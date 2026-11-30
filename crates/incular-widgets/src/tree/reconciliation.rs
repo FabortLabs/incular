@@ -108,6 +108,14 @@ fn element_environment(
                                     .downcast_ref::<incular_text::TextHeightBehavior>()
                                     == Some(height)
                             })
+                        || previous
+                            .value
+                            .downcast_ref::<crate::ScrollBehavior>()
+                            .is_some_and(|behavior| {
+                                next.value
+                                    .downcast_ref::<crate::ScrollBehavior>()
+                                    .is_some_and(|next| !next.should_notify(behavior))
+                            })
                         || previous.value.downcast_ref::<crate::IconTheme>().is_some_and(
                             |theme| {
                                 next.value

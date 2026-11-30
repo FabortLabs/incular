@@ -316,3 +316,168 @@ fn a_drag_across_a_nested_list_scrolls_the_list_on_that_axis() {
     assert!(row.offset() > 0., "horizontal drag scrolls the row");
     assert_eq!(page.offset(), 0.);
 }
+
+#[test]
+fn explicit_scrollbar_requires_a_controller_only_on_platforms_where_it_is_enabled() {
+    use incular_config::AxisDirection;
+    use incular_widgets::{ScrollableDetails, internal::RenderKind};
+
+    let child = Widget::box_(Size::new(100., 100.), Color::WHITE);
+    let details = ScrollableDetails::new(AxisDirection::Down);
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Ios,
+    ] {
+        assert_eq!(on(platform).build_scrollbar(child.clone(), &details), child);
+    }
+    let with_controller = ScrollableDetails {
+        controller: Some(ScrollController::new()),
+        ..details.clone()
+    };
+    for platform in [
+        TargetPlatform::Linux,
+        TargetPlatform::MacOs,
+        TargetPlatform::Windows,
+    ] {
+        let behavior = on(platform);
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            behavior.build_scrollbar(child.clone(), &details)
+        }))
+        .expect_err("the enabled desktop scrollbar requires a controller");
+        let diagnostic = panic
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| panic.downcast_ref::<&str>().copied());
+        assert_eq!(diagnostic, Some("details.controller != null"));
+
+        let tree = mount(behavior.build_scrollbar(child.clone(), &with_controller));
+        let root = tree.root().unwrap();
+        let render = tree.render_id(root).unwrap();
+        assert!(matches!(
+            tree.render_object_kind(render),
+            Some(RenderKind::RawScrollbar { .. })
+        ));
+        assert_eq!(
+            behavior
+                .scrollbars(false)
+                .build_scrollbar(child.clone(), &details),
+            child
+        );
+    }
+}
+
+#[test]
+fn changing_the_inherited_policy_updates_the_existing_scroll_position_and_its_readers() {
+    use incular_widgets::{Builder, SingleChildScrollView};
+    use std::{cell::RefCell, rc::Rc};
+
+    let captured = Rc::new(RefCell::new(Vec::new()));
+    let reader = Builder::new({
+        let captured = captured.clone();
+        move |context| {
+            captured.borrow_mut().push(ScrollConfiguration::of(context));
+            Widget::from(SizedBox::new().height(1000.))
+        }
+    });
+    let controller = ScrollController::new();
+    let scroll = Widget::from(SingleChildScrollView::new(reader).controller(controller.clone()));
+    let make = |behavior| Widget::from(ScrollConfiguration::new(scroll.clone()).behavior(behavior));
+    let mut tree = WidgetTree::new();
+    let initial = on(TargetPlatform::Android).physics(ScrollPhysics::CLAMPING);
+    let root = tree.mount(make(initial.clone())).unwrap();
+    let limits = Constraints::tight(Size::new(800., 600.));
+    tree.layout(limits).unwrap();
+    let position = controller
+        .attachment_id()
+        .expect("scroll view owns the position");
+    assert_eq!(controller.metrics().viewport_dimension, 600.);
+    assert_eq!(controller.metrics().extent_after(), 400.);
+    assert_eq!(controller.attached_physics(), ScrollPhysics::CLAMPING);
+    let initial_builds = captured.borrow().len();
+    assert!(initial_builds > 0);
+    assert_eq!(
+        captured.borrow().last().unwrap().velocity_tracker(),
+        VelocityTrackerKind::LeastSquares
+    );
+
+    let equivalent = on(TargetPlatform::Android).physics(ScrollPhysics::CLAMPING);
+    assert!(!equivalent.should_notify(&initial));
+    tree.update(root, make(equivalent)).unwrap();
+    tree.layout(limits).unwrap();
+    assert_eq!(
+        captured.borrow().len(),
+        initial_builds,
+        "an equivalent copy does not rebuild the reader"
+    );
+
+    let bouncing = ScrollPhysics::clamping().bouncing();
+    let updated = initial
+        .clone()
+        .physics(bouncing)
+        .velocity_tracker_kind(VelocityTrackerKind::IosScrollViewFling);
+    assert!(updated.should_notify(&initial));
+    tree.update(root, make(updated)).unwrap();
+    tree.layout(limits).unwrap();
+    assert!(captured.borrow().len() > initial_builds);
+    assert_eq!(
+        captured.borrow().last().unwrap().velocity_tracker(),
+        VelocityTrackerKind::IosScrollViewFling
+    );
+    assert_eq!(controller.attached_physics(), bouncing);
+    assert_eq!(controller.attachment_id(), Some(position));
+    assert_eq!(controller.metrics().viewport_dimension, 600.);
+    assert_eq!(controller.metrics().extent_after(), 400.);
+}
+
+#[test]
+fn the_android_widget_default_paints_a_glow_not_a_stretch() {
+    use incular_rendering::PaintCommand;
+    use incular_widgets::ScrollableDetails;
+
+    for explicit in [false, true] {
+        let android = on(TargetPlatform::Android);
+        let controller = ScrollController::new();
+        let view = list(&controller);
+        let child = if explicit {
+            android.build_overscroll_indicator(
+                ScrollConfiguration::new(view).behavior(android.clone().overscroll(false)),
+                &ScrollableDetails::vertical(false),
+            )
+        } else {
+            ScrollConfiguration::new(view).behavior(android).into()
+        };
+        let mut tree = mount(child);
+        let start = Instant::now();
+        for step in 0..=10 {
+            let time = start + Duration::from_millis(step * 20);
+            tree.dispatch_gesture(incular_gestures::PointerEvent {
+                pointer: 1,
+                position: Offset::new(50., 20. + step as f32 * 6.),
+                phase: if step == 0 {
+                    PointerPhase::Down
+                } else {
+                    PointerPhase::Move
+                },
+                time,
+            });
+            tree.update_compositor(time).unwrap();
+            tree.layout(Constraints::tight(Size::new(100., 100.)))
+                .unwrap();
+        }
+        let paint = tree.paint();
+        let glow_count = paint
+            .commands()
+            .iter()
+            .filter(|command| matches!(command, PaintCommand::FillPath { .. }))
+            .count();
+        assert_eq!(glow_count, 1, "explicit decorator: {explicit}");
+        assert!(
+            !paint
+                .commands()
+                .iter()
+                .any(|command| matches!(command, PaintCommand::PushMatrixFilter { .. }))
+        );
+        assert_eq!(controller.offset(), 0.);
+    }
+}
