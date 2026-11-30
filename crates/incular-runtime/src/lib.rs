@@ -48,6 +48,10 @@ mod timing_callbacks;
 mod transient_presentation;
 mod undo;
 mod window_commands;
+mod window_environment_observers;
+pub use window_environment_observers::{
+    WindowEnvironmentChange, WindowEnvironmentChangeKind, WindowEnvironmentSubscription,
+};
 mod window_state;
 
 pub use app_log::{

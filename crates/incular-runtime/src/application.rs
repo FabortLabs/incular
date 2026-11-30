@@ -164,6 +164,8 @@ pub struct Application {
     pub(crate) should_exit: bool,
     pub(crate) close_request: Option<Box<dyn FnMut(WindowId) -> bool>>,
     window_focus_observers: Vec<Weak<WindowFocusHandler>>,
+    pub(crate) window_environment_observers:
+        crate::window_environment_observers::WindowEnvironmentObservers,
     pub(crate) flutter_route_observers: crate::flutter_navigation::FlutterRouteObservers,
     pub(crate) memory_pressure_observers: crate::system_assets::MemoryPressureObservers,
     pub(crate) restoration: Option<restoration::RestorationManager>,
@@ -346,6 +348,7 @@ impl Application {
             should_exit: false,
             close_request: None,
             window_focus_observers: Vec::new(),
+            window_environment_observers: Default::default(),
             flutter_route_observers: Default::default(),
             memory_pressure_observers: Default::default(),
             restoration,
@@ -1472,23 +1475,31 @@ impl Application {
                 self.request_close(window_id);
             }
             WindowEventKind::Platform(PlatformEvent::Metrics(metrics)) => {
-                let _ = self.with_window_mut(window_id, |record| {
-                    if record.metrics != metrics {
-                        record.metrics = metrics;
-                        record.surface_generation = record
-                            .surface_generation
-                            .checked_add(1)
-                            .expect("runtime surface generation exhausted");
-                        record.runtime.update_window_metrics(metrics);
+                let observe = self.window_environment_observers.has_live_observers();
+                let publication = self.with_window_mut(window_id, |record| {
+                    if record.metrics == metrics {
+                        return None;
                     }
-                });
+                    record.metrics = metrics;
+                    record.surface_generation = record
+                        .surface_generation
+                        .checked_add(1)
+                        .expect("runtime surface generation exhausted");
+                    record.runtime.update_window_metrics(metrics);
+                    observe.then(|| record.runtime.environment())
+                }).flatten();
+                if let Some(environment) = publication {
+                    self.window_environment_observers.notify(
+                        window_id,
+                        &environment,
+                        crate::environment::EnvironmentFields::VIEWPORT,
+                    );
+                }
                 self.manager.sync_restorable_windows(true);
                 self.settle_restoration_frames(None);
             }
             WindowEventKind::Platform(PlatformEvent::Environment(environment)) => {
-                let _ = self.with_window_mut(window_id, |record| {
-                    record.runtime.set_environment(environment);
-                });
+                self.set_window_environment(window_id, environment);
             }
             WindowEventKind::Platform(
                 event @ (PlatformEvent::Input(_)
@@ -1638,10 +1649,22 @@ impl Application {
         window_id: WindowId,
         environment: RuntimeEnvironment,
     ) -> bool {
-        self.with_window_mut(window_id, |record| {
-            record.runtime.set_environment(environment)
-        })
-        .unwrap_or(false)
+        use crate::window_environment_observers::WindowEnvironmentObservers;
+
+        let observe = self.window_environment_observers.has_live_observers();
+        let publication = self.with_window_mut(window_id, |record| {
+            let fields = record.runtime.set_environment_with_changes(environment)?;
+            let snapshot = (observe && WindowEnvironmentObservers::observes(fields))
+                .then(|| record.runtime.environment());
+            Some((fields, snapshot))
+        });
+        let Some(Some((fields, snapshot))) = publication else {
+            return false;
+        };
+        if let Some(snapshot) = snapshot {
+            self.window_environment_observers.notify(window_id, &snapshot, fields);
+        }
+        true
     }
 
     /// Delivers the system back button to one window; see

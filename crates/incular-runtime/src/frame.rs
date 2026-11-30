@@ -1403,10 +1403,17 @@ impl Runtime {
     /// Replaces normalized runtime values from a platform event. Rebuild is
     /// requested only when the declarative root read a changed value.
     pub fn set_environment(&mut self, environment: RuntimeEnvironment) -> bool {
+        self.set_environment_with_changes(environment).is_some()
+    }
+
+    pub(crate) fn set_environment_with_changes(
+        &mut self,
+        environment: RuntimeEnvironment,
+    ) -> Option<EnvironmentFields> {
         let environment = environment.normalized();
         let previous = self.environment.borrow().clone();
         if previous == environment {
-            return false;
+            return None;
         }
         let changed = environment_change_mask(&previous, &environment);
         let landscape = |size: Size| {
@@ -1466,7 +1473,7 @@ impl Runtime {
             let _ = self.rebuild_from_builder(root);
             self.frame_requested = true;
         }
-        true
+        Some(changed)
     }
     /// Applies one literal lifecycle transition. Host events go through
     /// the ordered platform projection in [`Self::handle_platform_event`].
