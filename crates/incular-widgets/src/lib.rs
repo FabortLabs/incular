@@ -233,7 +233,7 @@ pub use drag_drop::{
     DraggableDetails, LongPressDraggable,
 };
 pub use environment::{
-    ContentSensitivity, DefaultSelectionStyle, DefaultTextHeightBehavior, DefaultTextStyle,
+    ContentSensitivity, DisplayCornerRadii, DefaultSelectionStyle, DefaultTextHeightBehavior, DefaultTextStyle,
     Directionality, IconTheme, InheritedProvider, Localizations, LookupBoundary, MediaQuery,
     MediaQueryData, MediaQueryEdges, Orientation, OrientationBuilder, PrimaryScrollController,
     ScrollConfiguration, SensitiveContent, SensitiveContentHost, TickerMode, TickerModeData,

@@ -24,7 +24,7 @@ pub use alignment_geometry::{AlignmentGeometry, AlignmentResolutionError};
 pub use constraints::{ConstraintError, Constraints, ViewConstraints};
 pub use defaults::{ApplicationDefaults, TransparencyMode, WidgetDefaults, WindowSizePolicy};
 pub use environment::{
-    Brightness, ContentSensitivity, DeviceGestureSettings, DisplayFeature, DisplayFeatureState,
+    Brightness, ContentSensitivity, DeviceGestureSettings, DisplayCornerRadii, DisplayFeature, DisplayFeatureState,
     DisplayFeatureType, InputCapabilities, MediaQueryEdges, NavigationMode, RuntimeEnvironment,
     TargetPlatform,
 };

@@ -18,7 +18,7 @@ use typed_builder::TypedBuilder;
 
 use crate::{BuildContext, Builder, LayoutBuilder, Widget};
 
-pub use incular_config::{ContentSensitivity, MediaQueryEdges};
+pub use incular_config::{ContentSensitivity, DisplayCornerRadii, MediaQueryEdges};
 
 /// A typed, window-local environment snapshot for descendants that need
 /// viewport, scale, safe-area, brightness, or accessibility information.
@@ -78,6 +78,19 @@ impl MediaQuery {
             )
         })
         .into()
+    }
+
+    /// Subscribes only to the nearest MediaQuery's hardware corner radii.
+    /// Panics if no MediaQuery is present; an unreported value returns None.
+    #[must_use]
+    pub fn display_corner_radii_of(context: &BuildContext<'_>) -> Option<DisplayCornerRadii> {
+        context.media_query_display_corner_radii().expect("No MediaQuery widget ancestor found")
+    }
+
+    /// The nearest MediaQuery's corner radii, or None without a value or scope.
+    #[must_use]
+    pub fn maybe_display_corner_radii_of(context: &BuildContext<'_>) -> Option<DisplayCornerRadii> {
+        context.media_query_display_corner_radii().flatten()
     }
 
     /// Reads the nearest scoped text scaler, or the host view's system scaler.

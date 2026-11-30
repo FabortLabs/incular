@@ -53,6 +53,8 @@ struct RuntimeWindowFocused(bool);
 struct RuntimeWindowOccluded(bool);
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct RuntimeSystemGestureInsets(EdgeInsets);
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MediaQueryDisplayCornerRadii(Option<incular_config::DisplayCornerRadii>);
 #[derive(Clone, Debug, PartialEq)]
 struct RuntimeDisplayFeatures(Vec<DisplayFeature>);
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -195,6 +197,7 @@ media_query_aspects! {
     RuntimeHighContrast from high_contrast,
     RuntimeSystemGestureInsets from system_gesture_insets,
     RuntimeDisplayFeatures from display_features,
+    MediaQueryDisplayCornerRadii from display_corner_radii,
     RuntimeAlwaysUse24HourFormat from always_use_24_hour_format,
     RuntimeAccessibleNavigation from accessible_navigation,
     RuntimeInvertColors from invert_colors,
@@ -1027,6 +1030,12 @@ impl<'a> BuildContext<'a> {
     #[must_use]
     pub fn media_query_disable_animations(&self) -> Option<bool> {
         self.inner.depend::<MediaQueryDisableAnimations>().map(|value| value.0)
+    }
+
+    pub(crate) fn media_query_display_corner_radii(
+        &self,
+    ) -> Option<Option<incular_config::DisplayCornerRadii>> {
+        self.inner.depend::<MediaQueryDisplayCornerRadii>().map(|radii| radii.0)
     }
 
     /// Scoped navigation behavior, independent of other media fields.

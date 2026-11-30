@@ -238,6 +238,30 @@ pub struct DisplayFeature {
     pub state: DisplayFeatureState,
 }
 
+/// Optional hardware display corner radii in logical pixels. Each size
+/// describes the horizontal and vertical radius of a corner ellipse;
+/// this is view metadata and does not itself clip or paint the UI.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DisplayCornerRadii {
+    pub top_left: Size,
+    pub top_right: Size,
+    pub bottom_left: Size,
+    pub bottom_right: Size,
+}
+
+impl DisplayCornerRadii {
+    /// Uses the same radius on every corner.
+    #[must_use]
+    pub const fn all(radius: Size) -> Self {
+        Self {
+            top_left: radius,
+            top_right: radius,
+            bottom_left: radius,
+            bottom_right: radius,
+        }
+    }
+}
+
 /// A normalized, logical window/application environment snapshot.
 ///
 /// Insets and viewport dimensions are logical pixels. Physical dimensions are
@@ -284,6 +308,8 @@ pub struct RuntimeEnvironment {
     /// folds (Flutter's `displayFeatures`). Native adapters that cannot
     /// observe them leave this empty.
     pub display_features: Vec<DisplayFeature>,
+    /// Hardware corner radii. None indicates they are not reported.
+    pub display_corner_radii: Option<DisplayCornerRadii>,
     /// Whether times use the 24-hour clock regardless of locale.
     pub always_use_24_hour_format: bool,
     /// Whether a screen reader or similar service is driving the interface.
@@ -341,6 +367,7 @@ impl Default for RuntimeEnvironment {
             high_contrast: false,
             system_gesture_insets: EdgeInsets::ZERO,
             display_features: Vec::new(),
+            display_corner_radii: None,
             always_use_24_hour_format: false,
             accessible_navigation: false,
             invert_colors: false,
@@ -411,6 +438,16 @@ impl MediaQueryEdges {
 }
 
 impl RuntimeEnvironment {
+    /// Replaces or clears this view's corner metadata, leaving every other
+    /// media field unchanged (Flutter's applyDisplayCornerRadii).
+    #[must_use]
+    pub fn apply_display_corner_radii(&self, radii: Option<DisplayCornerRadii>) -> Self {
+        Self {
+            display_corner_radii: radii,
+            ..self.clone()
+        }
+    }
+
     /// Removes padding on the selected sides and subtracts the removed
     /// values from the corresponding persistent view padding.
     #[must_use]
