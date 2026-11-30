@@ -778,3 +778,188 @@ fn a_deep_dirty_anchor_is_already_laid_out_when_the_popup_layout_runs() {
     assert!(seen[first_layouts..].iter().all(|extent| *extent == 30.));
     assert!(!host.runtime.frame_requested());
 }
+
+#[test]
+fn root_portals_only_use_overlay_hosts_in_the_same_view_or_lookup_boundary() {
+    use incular_config::RuntimeEnvironment;
+    use incular_widgets::{
+        LookupBoundary, MediaQuery, OverlayHost, OverlayPortalController, View, ViewId,
+    };
+
+    #[derive(Clone, Copy)]
+    enum Boundary {
+        None,
+        Lookup,
+        View,
+    }
+    fn env(safe: f32, bottom: f32, padding: f32, width: f32) -> RuntimeEnvironment {
+        RuntimeEnvironment {
+            viewport: Size::new(width, 200.),
+            safe_insets: EdgeInsets::all(safe),
+            view_insets: EdgeInsets {
+                bottom,
+                ..EdgeInsets::default()
+            },
+            view_padding: EdgeInsets::all(padding),
+            ..RuntimeEnvironment::default()
+        }
+    }
+
+    for (boundary, expected) in [
+        (Boundary::None, (10., 30., 50.)),
+        (Boundary::Lookup, (20., 45., 70.)),
+        (Boundary::View, (20., 45., 70.)),
+    ] {
+        let controller = OverlayPortalController::new();
+        let observed = Rc::new(RefCell::new(None));
+        let overlay = portal(SizedBox::shrink())
+            .controller(controller.clone())
+            .root_overlay(true)
+            .overlay_child_builder({
+                let observed = observed.clone();
+                move |ctx| {
+                    *observed.borrow_mut() = Some((
+                        ctx.media_query_padding(),
+                        ctx.media_query_view_insets(),
+                        ctx.media_query_view_padding(),
+                        ctx.media_query_size(),
+                        ctx.text_direction(),
+                    ));
+                    SizedBox::square(40.).into()
+                }
+            });
+        let body: Widget = MediaQuery::new(
+            env(3., 7., 8., 100.),
+            Directionality::new(TextDirection::Rtl, overlay),
+        )
+        .into();
+        let inside: Widget =
+            MediaQuery::new(env(20., 45., 70., 400.), OverlayHost::new(body)).into();
+        let boundary_child: Widget = match boundary {
+            Boundary::None => inside,
+            Boundary::Lookup => LookupBoundary::new(inside).into(),
+            Boundary::View => View::new(ViewId::new(42), inside).into(),
+        };
+        let root = MediaQuery::new(env(10., 30., 50., 800.), OverlayHost::new(boundary_child));
+        let mut host = Host::mount(root.into());
+        assert!(observed.borrow().is_none());
+        controller.show();
+        host.frame();
+        let (p, i, v) = expected;
+        assert_eq!(
+            *observed.borrow(),
+            Some((
+                Some(EdgeInsets::all(p)),
+                Some(EdgeInsets {
+                    bottom: i,
+                    ..EdgeInsets::default()
+                }),
+                Some(EdgeInsets::all(v)),
+                Some(Size::new(100., 200.)),
+                Some(TextDirection::Rtl),
+            )),
+            "selected host padding={p}",
+        );
+    }
+}
+
+#[test]
+fn a_side_views_root_portal_is_owned_and_painted_only_by_its_auxiliary_host() {
+    use incular_config::RuntimeEnvironment;
+    use incular_widgets::{
+        AuxiliaryViewError, AuxiliaryViewHandle, AuxiliaryViewHost, AuxiliaryViewRequest,
+        MediaQuery, OverlayHost, OverlayPortalController, View, ViewAnchor, ViewController, ViewId,
+        ViewMetrics, internal::Key,
+    };
+
+    #[derive(Default)]
+    struct PendingHost(RefCell<Option<AuxiliaryViewRequest>>);
+
+    impl AuxiliaryViewHost for PendingHost {
+        fn create(
+            &self,
+            request: AuxiliaryViewRequest,
+        ) -> Result<AuxiliaryViewHandle, AuxiliaryViewError> {
+            let view_id = request.view_id;
+            assert!(self.0.replace(Some(request)).is_none());
+            Ok(AuxiliaryViewHandle { view_id, token: 1 })
+        }
+
+        fn update(
+            &self,
+            handle: AuxiliaryViewHandle,
+            request: AuxiliaryViewRequest,
+        ) -> Result<(), AuxiliaryViewError> {
+            assert_eq!(handle.view_id, request.view_id);
+            self.0.replace(Some(request));
+            Ok(())
+        }
+
+        fn dispose(&self, handle: AuxiliaryViewHandle) {
+            assert!(
+                self.0
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|request| request.view_id == handle.view_id)
+            );
+            self.0.borrow_mut().take();
+        }
+    }
+
+    let overlay = OverlayPortalController::new();
+    let auxiliary = Rc::new(PendingHost::default());
+    let padding = Rc::new(Cell::new(None));
+    let side_id = ViewId::new(19);
+    let side_metrics = ViewMetrics::new(280, 240, 1.);
+    let side_environment = RuntimeEnvironment {
+        safe_insets: EdgeInsets::all(17.),
+        ..RuntimeEnvironment::default()
+    };
+    let side_root = OverlayHost::new(
+        portal(SizedBox::square(100.))
+            .controller(overlay.clone())
+            .root_overlay(true)
+            .overlay_child_builder({
+                let padding = padding.clone();
+                move |context| {
+                    padding.set(context.media_query_padding());
+                    Widget::box_(Size::new(24., 20.), Color::WHITE).with_key("side popup")
+                }
+            }),
+    );
+    let window = View::with_controller(
+        ViewController::new(side_id, side_metrics, side_environment),
+        side_root,
+    );
+    let main_root = MediaQuery::new(
+        RuntimeEnvironment {
+            safe_insets: EdgeInsets::all(65.),
+            ..RuntimeEnvironment::default()
+        },
+        OverlayHost::new(
+            ViewAnchor::with_view(window, SizedBox::square(20.)).host(auxiliary.clone()),
+        ),
+    );
+    let mut primary = Host::mount(main_root.into());
+    let request = auxiliary.0.borrow().as_ref().unwrap().clone();
+    assert_eq!(request.view_id, side_id);
+    let mut side = Runtime::new(request.child).unwrap();
+    side.set_environment(request.environment);
+    let bounds = Constraints::tight(request.metrics.logical_size());
+    side.run_frame(bounds).unwrap();
+    assert!(side.transient_surfaces().is_empty());
+    assert!(primary.runtime.transient_surfaces().is_empty());
+
+    overlay.show();
+    primary.frame();
+    let (paint, _) = side.run_frame(bounds).unwrap();
+    let key = Key::from("side popup");
+    assert!(primary.runtime.transient_surfaces().is_empty());
+    assert!(primary.runtime.tree().element_with_key(&key).is_none());
+    assert_eq!(side.transient_surfaces().len(), 1);
+    assert!(side.tree().element_with_key(&key).is_some());
+    assert_eq!(padding.get(), Some(EdgeInsets::all(17.)));
+    assert!(paint.commands().iter().any(|command| matches!(
+        command, incular_rendering::PaintCommand::Rect { color, .. } if *color == Color::WHITE
+    )));
+}

@@ -164,14 +164,24 @@ struct OverlayInsets {
 
 #[derive(Clone, Copy)]
 struct OverlayHosts {
+    view: Option<crate::ViewId>,
     nearest: OverlayInsets,
     root: OverlayInsets,
+}
+
+fn overlay_view(context: &crate::BuildContext<'_>) -> Option<crate::ViewId> {
+    crate::View::maybe_of(context).map(|view| view.id)
+}
+
+fn overlay_hosts(context: &crate::BuildContext<'_>, view: Option<crate::ViewId>) -> Option<OverlayHosts> {
+    crate::LookupBoundary::depend_on::<OverlayHosts>(context).filter(|hosts| hosts.view == view)
 }
 
 /// Declares a contextual overlay host for descendant portals.
 ///
 /// Portal content receives this host's safe-area and occlusion insets
 /// while retaining its declaration-site direction, locale and text scale.
+/// Root selection does not reach through a view or lookup boundary.
 /// The view's transient compositor still owns the actual overlay surface.
 #[derive(Clone)]
 pub struct OverlayHost {
@@ -188,13 +198,27 @@ impl OverlayHost {
 impl From<OverlayHost> for Widget {
     fn from(value: OverlayHost) -> Self {
         crate::Builder::new(move |context| {
-            let nearest = OverlayInsets {
-                padding: context.media_query_padding().unwrap_or_default(),
-                view_insets: context.media_query_view_insets().unwrap_or_default(),
-                view_padding: context.media_query_view_padding().unwrap_or_default(),
+            let padding = context.media_query_padding();
+            let view_insets = context.media_query_view_insets();
+            let view_padding = context.media_query_view_padding();
+            let nearest = match (padding, view_insets, view_padding) {
+                (Some(padding), Some(view_insets), Some(view_padding)) => {
+                    OverlayInsets { padding, view_insets, view_padding }
+                }
+                _ => {
+                    // A separate host view may publish its metrics directly,
+                    // without a declarative MediaQuery around the overlay.
+                    let metrics = context.effective_media_query();
+                    OverlayInsets {
+                        padding: padding.unwrap_or(metrics.safe_insets),
+                        view_insets: view_insets.unwrap_or(metrics.view_insets),
+                        view_padding: view_padding.unwrap_or(metrics.view_padding),
+                    }
+                }
             };
-            let root = context.depend_on::<OverlayHosts>().map_or(nearest, |hosts| hosts.root);
-            Widget::environment_scope(OverlayHosts { nearest, root }, value.child.clone())
+            let view = overlay_view(context);
+            let root = overlay_hosts(context, view).map_or(nearest, |hosts| hosts.root);
+            Widget::environment_scope(OverlayHosts { view, nearest, root }, value.child.clone())
         })
         .into()
     }
@@ -202,7 +226,7 @@ impl From<OverlayHost> for Widget {
 
 fn overlay_media_child(child: Widget, root_overlay: bool) -> Widget {
     crate::Builder::new(move |context| {
-        let Some(hosts) = context.depend_on::<OverlayHosts>() else {
+        let Some(hosts) = overlay_hosts(context, overlay_view(context)) else {
             return child.clone();
         };
         let insets = if root_overlay { hosts.root } else { hosts.nearest };
