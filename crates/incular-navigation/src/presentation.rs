@@ -245,6 +245,8 @@ pub struct Route {
     pub(crate) heroes: RouteHeroes,
     #[builder(default, setter(skip))]
     pub(crate) announcements: Option<crate::navigator::RouteAnnouncementCallback>,
+    #[builder(default, setter(skip))]
+    pub(crate) general_dialog: bool,
 }
 
 impl Route {
@@ -262,6 +264,7 @@ impl Route {
             directional_traversal_edge_behavior: None,
             heroes: RouteHeroes::new(),
             announcements: None,
+            general_dialog: false,
         }
     }
     /// Observes changes to this route's predecessor or successor and a
@@ -306,7 +309,7 @@ impl Route {
     #[must_use]
     pub fn requests_focus(&self) -> bool {
         self.request_focus
-            .unwrap_or(matches!(self.presentation, RoutePresentation::Page { .. }))
+            .unwrap_or(self.general_dialog || matches!(self.presentation, RoutePresentation::Page { .. }))
     }
 
     #[must_use]

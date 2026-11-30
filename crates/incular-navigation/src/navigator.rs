@@ -1091,6 +1091,7 @@ impl Navigator {
                         directional_traversal_edge_behavior: page.directional_traversal_edge_behavior,
                         heroes: RouteHeroes::new(),
                         announcements: None,
+                        general_dialog: false,
                     },
                     restorable: Some(route),
                     key: None,
@@ -1135,6 +1136,7 @@ impl Navigator {
                         directional_traversal_edge_behavior: page.directional_traversal_edge_behavior,
                         heroes: RouteHeroes::new(),
                         announcements: None,
+                        general_dialog: false,
                     },
                     restorable: None,
                     key: None,
@@ -1323,6 +1325,7 @@ impl Navigator {
                     entry.route.name = page.name.clone();
                     entry.route.settings.rename(page.name.clone());
                     entry.route.request_focus = page.request_focus;
+                    entry.route.general_dialog = false;
                     entry.route.directional_traversal_edge_behavior =
                         page.directional_traversal_edge_behavior;
                     retired_children.push(std::mem::replace(&mut entry.route.child, page.child));
@@ -1347,7 +1350,8 @@ impl Navigator {
                             request_focus: page.request_focus,
                             directional_traversal_edge_behavior: page.directional_traversal_edge_behavior,
                             heroes: RouteHeroes::new(),
-                        announcements: None,
+                            announcements: None,
+                            general_dialog: false,
                         },
                         restorable: None,
                         key: page.key,

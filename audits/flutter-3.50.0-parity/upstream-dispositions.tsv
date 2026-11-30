@@ -6180,3 +6180,8 @@ packages/flutter/test/widgets/routes_test.dart	2464	ModalRoute.isActiveOf only r
 packages/flutter/test/widgets/routes_test.dart	2498	ModalRoute.opaqueOf only rebuilds when route opaque state changes	paired-match	upstream-modal-route-dependencies.md#first-active-and-opaque
 packages/flutter/test/widgets/routes_test.dart	2625	ModalRoute.of works for void routes	paired-match	upstream-modal-route-dependencies.md#first-active-and-opaque
 packages/flutter/test/widgets/routes_test.dart	2532	ModalRoute.popDispositionOf rebuilds when PopEntry affects pop disposition	paired-match	upstream-modal-route-dependencies.md#pop-disposition-is-a-derived-aspect
+packages/flutter/test/widgets/routes_test.dart	1088	TransitionRoute showGeneralDialog uses root navigator by default	paired-match	upstream-general-dialog-escape.md#public-helper-defaults-and-navigator-selection
+packages/flutter/test/widgets/routes_test.dart	1127	TransitionRoute showGeneralDialog uses nested navigator if useRootNavigator is false	paired-match	upstream-general-dialog-escape.md#public-helper-defaults-and-navigator-selection
+packages/flutter/test/widgets/routes_test.dart	1169	TransitionRoute showGeneralDialog default argument values	paired-match	upstream-general-dialog-escape.md#public-helper-defaults-and-navigator-selection
+packages/flutter/test/widgets/routes_test.dart	2580	can be dismissed with escape keyboard shortcut	paired-match	upstream-general-dialog-escape.md#public-helper-defaults-and-navigator-selection
+packages/flutter/test/widgets/routes_test.dart	2602	can not be dismissed with escape keyboard shortcut if barrier not dismissible	paired-match	upstream-general-dialog-escape.md#public-helper-defaults-and-navigator-selection
