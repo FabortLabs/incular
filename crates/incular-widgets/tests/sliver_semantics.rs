@@ -13,14 +13,15 @@ fn row(label: &str) -> Widget {
     SizedBox::from_dimensions(None, Some(40.), Some(Text::new(label))).into()
 }
 
-fn view(items: &'static [&'static str]) -> Widget {
+fn view(items: &'static [&'static str], explicit: bool) -> Widget {
     let slivers: Vec<Box<dyn Sliver>> = vec![
         Box::new(SliverToBoxAdapter::new(row("before"))),
         Box::new(SliverSemantics::new(
-            || {
+            move || {
                 Semantics::new(SizedBox::new())
                     .role(SemanticRole::List)
                     .label("group")
+                    .explicit_child_nodes(explicit)
             },
             SliverList::builder(items.len(), move |index| row(items[index])),
         )),
@@ -59,7 +60,7 @@ fn layout(tree: &mut WidgetTree) {
 #[test]
 fn the_sliver_node_holds_its_children_only() {
     let mut tree = WidgetTree::new();
-    let root = tree.mount(view(&["a", "b"])).expect("mount");
+    let root = tree.mount(view(&["a", "b"], true)).expect("mount");
     layout(&mut tree);
     let group = find(&tree, "group");
     assert_eq!(group.role, SemanticRole::List);
@@ -67,27 +68,12 @@ fn the_sliver_node_holds_its_children_only() {
     // The node covers the sliver: below "before", two rows tall.
     assert_eq!(group.bounds.origin.y, 40.);
     assert_eq!(group.bounds.size.height, 80.);
-    // The other slivers stay beside it, and "after" is kept by
-    // SliverEnsureSemantics.
-    let parent = tree
-        .semantics()
-        .iter()
-        .map(|(_, node)| node)
-        .find(|node| {
-            node.children.iter().any(|child| {
-                tree.semantics().node(*child).map(|c| c.label.as_deref()) == Some(Some("group"))
-            })
-        })
-        .expect("group parent");
-    let siblings: Vec<_> = parent
-        .children
-        .iter()
-        .filter_map(|child| tree.semantics().node(*child)?.label.clone())
-        .collect();
-    assert_eq!(siblings, ["before", "group", "after"]);
+    // The other slivers stay beside it, including the ensured tail.
+    assert_sibling_labels(&tree, "group");
 
     // A rebuilt list stays grouped.
-    tree.update(root, view(&["a", "b", "c"])).expect("update");
+    tree.update(root, view(&["a", "b", "c"], true))
+        .expect("update");
     layout(&mut tree);
     assert_eq!(labels(&tree, find(&tree, "group")), ["a", "b", "c"]);
     let parent_children = tree
@@ -96,6 +82,44 @@ fn the_sliver_node_holds_its_children_only() {
         .filter(|(_, node)| node.label.as_deref() == Some("c"))
         .count();
     assert_eq!(parent_children, 1);
+}
+
+fn assert_sibling_labels(tree: &WidgetTree, group_label: &str) {
+    let parent = tree
+        .semantics()
+        .iter()
+        .map(|(_, node)| node)
+        .find(|node| {
+            node.children.iter().any(|child| {
+                tree.semantics().node(*child).map(|c| c.label.as_deref()) == Some(Some(group_label))
+            })
+        })
+        .expect("group parent");
+    let mut siblings: Vec<_> = parent
+        .children
+        .iter()
+        .filter_map(|child| tree.semantics().node(*child)?.label.as_deref())
+        .collect();
+    siblings.sort_unstable();
+    assert_eq!(siblings, ["after", "before", group_label]);
+}
+
+#[test]
+fn a_list_annotation_absorbs_visible_text_when_child_nodes_are_not_explicit() {
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(view(&["a", "b"], false)).expect("mount");
+    layout(&mut tree);
+    let group = find(&tree, "group\na\nb");
+    assert_eq!(group.role, SemanticRole::List);
+    assert!(group.children.is_empty());
+    assert_eq!(group.bounds.origin.y, 40.);
+    assert_eq!(group.bounds.size.height, 80.);
+    assert_sibling_labels(&tree, "group\na\nb");
+
+    tree.update(root, view(&["a", "b", "c"], false))
+        .expect("update");
+    layout(&mut tree);
+    assert_eq!(find(&tree, "group\na\nb\nc").bounds.size.height, 120.);
 }
 
 fn semantic_view(direction: TextDirection, sliver: impl Sliver + 'static) -> Widget {

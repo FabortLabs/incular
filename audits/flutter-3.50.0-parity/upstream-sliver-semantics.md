@@ -497,3 +497,25 @@ queries do not rerun that builder. All nine parent/child heading pairs
 use the same precedence helper as the retained graph: keep the
 parent's level if present, otherwise adopt the child's. These three
 registration sites are paired. All 20 focused widget tests passed.
+
+## List annotations and explicit child boundaries
+
+The pinned authored `sliver_list_annotation_boundary_test.dart`
+compares the accessibility graph before and after adding a row.
+A `SliverSemantics` with the list role, the label "group", and
+default `explicitChildNodes: false` has one accessible label
+`group\na\nb`, not two independently exposed text nodes. With
+`explicitChildNodes: true`, the group keeps its own label and
+the two text nodes become its children. In both cases the group
+begins 40px down and changes height from 80px to 120px. The
+"before" and ensured "after" slivers remain outside the group.
+
+Incular previously dropped both text labels from the default
+group entirely. The default now absorbs compatible descendant
+text without affecting the explicit-child path. That path is
+also now explicitly requested by the existing independent-child
+test. Both authored Flutter cases and all 55 focused native tests
+passed. The probe asserts sibling membership, not traversal
+order: in this fixture Flutter enumerated "after" first, while
+the native graph enumerated it last. No upstream registration
+credit was added for these authored comparisons.

@@ -2844,7 +2844,7 @@ impl WidgetTree {
         let properties = entry.widget.semantic_properties();
         properties.explicit.as_ref().is_some_and(|annotation| {
             !annotation.state.explicit_child_nodes
-                && (annotation.role == SemanticRole::Heading
+                && (matches!(annotation.role, SemanticRole::Heading | SemanticRole::List)
                     || (annotation.role == SemanticRole::GenericContainer
                         && (annotation.state.sort_key.is_some()
                             || annotation.state.custom_sort_key.is_some()
