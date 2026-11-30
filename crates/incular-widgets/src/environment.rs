@@ -1090,6 +1090,7 @@ impl From<PrimaryScrollController> for Widget {
     fn from(value: PrimaryScrollController) -> Self {
         let scope = PrimaryScrollScope {
             controller: Some(value.controller.clone()),
+            outgoing: None,
             platforms: value.automatically_inherit_for_platforms,
             axis: value.scroll_direction,
         };
@@ -1106,11 +1107,25 @@ fn default_primary_scroll_platforms() -> Rc<[TargetPlatform]> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct PrimaryScrollScope {
     pub(crate) controller: Option<ScrollController>,
+    /// A fading-out entry can yield its primary attachment before layout.
+    pub(crate) outgoing: Option<Rc<OutgoingPrimaryScrollPosition>>,
     platforms: Rc<[TargetPlatform]>,
     axis: Option<Axis>,
 }
 
+#[derive(Debug, PartialEq)]
+pub(crate) struct OutgoingPrimaryScrollPosition {
+    pub(crate) from: ScrollController,
+    pub(crate) local: ScrollController,
+}
+
 impl PrimaryScrollScope {
+    /// Resolved for a viewport lease; public scope lookup still returns the
+    /// original shared controller during a cross-fade.
+    pub(crate) fn position_controller(&self) -> Option<&ScrollController> {
+        self.outgoing.as_ref().map(|motion| &motion.local).or(self.controller.as_ref())
+    }
+
     pub(crate) fn accepts(&self, platform: TargetPlatform, axis: Axis) -> bool {
         self.controller.is_some() && self.axis == Some(axis) && self.platforms.contains(&platform)
     }

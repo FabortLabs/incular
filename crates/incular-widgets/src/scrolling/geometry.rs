@@ -669,8 +669,8 @@ impl PrimaryScrollSelection {
         axis: Axis,
     ) -> Option<ScrollController> {
         match self {
-            Self::Forced => scope.controller,
-            Self::Automatic if scope.accepts(platform, axis) => scope.controller,
+            Self::Forced => scope.position_controller().cloned(),
+            Self::Automatic if scope.accepts(platform, axis) => scope.position_controller().cloned(),
             _ => None,
         }
     }

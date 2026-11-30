@@ -11,7 +11,9 @@ use incular_animation::{
     AnimationController, AnimationStatus, Curve, CurvedAnimation, DoubleAnimation,
 };
 use incular_config::Alignment;
+use incular_scroll::ScrollController;
 
+use crate::environment::{OutgoingPrimaryScrollPosition, PrimaryScrollScope};
 use crate::tree::{Key, RetainedState};
 use crate::{Opacity, Stack, Widget};
 
@@ -127,6 +129,7 @@ struct Entry {
     /// The controller through the switch-in and switch-out curves.
     animation: DoubleAnimation,
     child: RefCell<Widget>,
+    outgoing_primary: RefCell<Option<(ScrollController, Rc<PrimaryScrollScope>)>>,
     key: u64,
 }
 
@@ -201,6 +204,7 @@ impl SwitcherState {
             controller: controller.clone(),
             animation,
             child: RefCell::new(child),
+            outgoing_primary: RefCell::new(None),
             key: self.child_number.get(),
         });
         let weak_state = self.this.borrow().clone();
@@ -247,18 +251,43 @@ impl SwitcherState {
         *self.current.borrow_mut() = Some(entry);
     }
 
-    fn build(&self) -> Widget {
+    fn build(&self, primary: Option<Rc<PrimaryScrollScope>>) -> Widget {
         let config = self
             .config
             .borrow()
             .clone()
             .expect("the switcher updates before it builds");
         let revision = self.revision.borrow().clone();
-        let transition = |entry: &Rc<Entry>| {
+        let transition = |entry: &Rc<Entry>, outgoing: bool| {
             let child = entry.child.borrow().clone();
             let child = match &config.transition_builder {
                 TransitionBuilder::Scalar(builder) => builder(child, entry.animation.value()),
                 TransitionBuilder::Animated(builder) => builder(child, entry.animation.clone()),
+            };
+            let child = if let Some(primary) = primary.as_ref().filter(|scope| scope.controller.is_some()) {
+                let scope = if outgoing {
+                    let source = primary.position_controller().expect("a live primary");
+                    let mut saved = entry.outgoing_primary.borrow_mut();
+                    if saved.as_ref().is_none_or(|(old, _)| old != source) {
+                        // Flutter keeps a position for every child in the
+                        // cross-fade. The native primary controller can
+                        // own only one viewport; preserve the outgoing
+                        // pixels on a private position and give the live
+                        // primary position to the incoming child.
+                        let mut scope = (**primary).clone();
+                        scope.outgoing = Some(Rc::new(OutgoingPrimaryScrollPosition {
+                            from: source.clone(),
+                            local: ScrollController::new().with_initial_scroll_offset(source.offset()),
+                        }));
+                        *saved = Some((source.clone(), Rc::new(scope)));
+                    }
+                    saved.as_ref().unwrap().1.clone()
+                } else {
+                    primary.clone()
+                };
+                Widget::shared_environment_scope(scope, child)
+            } else {
+                child
             };
             Widget::animation_ticker_with_revision(
                 entry.controller.clone(),
@@ -275,9 +304,9 @@ impl SwitcherState {
             .borrow()
             .iter()
             .filter(|entry| Some(entry.key) != current_key)
-            .map(&transition)
+            .map(|entry| transition(entry, true))
             .collect();
-        (config.layout_builder)(current.as_ref().map(transition), previous)
+        (config.layout_builder)(current.as_ref().map(|entry| transition(entry, false)), previous)
     }
 }
 
@@ -293,12 +322,12 @@ impl From<AnimatedSwitcher> for Widget {
                 revision: RefCell::new(revision),
                 this: RefCell::new(Weak::new()),
             },
-            move |state, _, _| {
+            move |state, context, _| {
                 if state.this.borrow().upgrade().is_none() {
                     *state.this.borrow_mut() = Rc::downgrade(state);
                 }
                 state.update(&config);
-                state.build()
+                state.build(context.depend_on_shared::<PrimaryScrollScope>())
             },
             false,
         )

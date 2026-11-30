@@ -7431,3 +7431,6 @@ packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1824	'$Dragga
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	843	ScrollNotification correctly dispatched when flung without covering its container	paired-match	upstream-draggable-sheet-notifications.md
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	865	ScrollNotification correctly dispatched when flung with contents scroll	paired-match	upstream-draggable-sheet-notifications.md
 packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	892	Emits DraggableScrollableNotification with shouldCloseOnMinExtent set to non-default value	paired-match	upstream-draggable-sheet-notifications.md
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	773	Changing parameters with an un-listened controller doesn't throw	paired-match	upstream-draggable-sheet-shared-position.md
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	789	Transitioning between scrollable children sharing a scroll controller will not throw	paired-match	upstream-draggable-sheet-shared-position.md
+packages/flutter/test/widgets/draggable_scrollable_sheet_test.dart	1897	DraggableScrollableSheet with BouncingScrollPhysics snaps when bouncing over max extent	paired-match	upstream-draggable-sheet-shared-position.md

@@ -2080,3 +2080,218 @@ fn sheet_and_inner_scroll_use_the_correct_notification_streams() {
         );
     }
 }
+
+#[test]
+fn attaching_a_builder_that_initially_ignored_the_sheet_controller_is_safe() {
+    for platform in ALL_PLATFORMS {
+        attaching_a_sheet_controller_case(platform);
+    }
+}
+
+fn attaching_a_sheet_controller_case(platform: TargetPlatform) {
+    use incular_widgets::SizedBox;
+
+    let sheet = DraggableScrollableController::new();
+    let actual = Rc::new(RefCell::new(None));
+    let scene = |connect| {
+        let actual = actual.clone();
+        let content = DraggableScrollableSheet::new(move |scroll| {
+            *actual.borrow_mut() = Some(scroll.clone());
+            let mut list = ListView::builder(100, |_| SizedBox::new().height(14.));
+            if connect {
+                list = list.controller(scroll.clone());
+            }
+            Widget::from(list).with_key(LIST)
+        })
+        .extents(0.25, 1., 0.5)
+        .with_controller(sheet.clone())
+        .try_snap([], Duration::ZERO)
+        .unwrap();
+        Widget::from(ScrollConfiguration::new(with_direction(content))
+            .behavior(ScrollBehavior::new().platform(platform)))
+    };
+    let mut runtime = Runtime::new(scene(false)).unwrap();
+    let at = Instant::now();
+    frame(&mut runtime, at);
+    assert!(!actual.borrow().as_ref().unwrap().has_clients());
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene(true)).unwrap();
+    frame(&mut runtime, at + Duration::from_millis(16));
+    frame(&mut runtime, at + Duration::from_millis(32));
+    assert!(actual.borrow().as_ref().unwrap().has_clients());
+    assert!(sheet.is_attached());
+    assert_eq!(sheet.size(), Some(0.5));
+    assert_eq!(bounds(&runtime, LIST).size.height, 300.);
+}
+
+#[test]
+fn an_animated_scrollable_switch_can_keep_both_children_while_the_sheet_stays_attached() {
+    for incoming_first in [false, true] {
+        animated_scrollable_switch_case(incoming_first);
+    }
+}
+
+fn animated_scrollable_switch_case(incoming_first: bool) {
+    use incular_widgets::{
+        AnimatedSwitcher, Column, PrimaryScrollController, SingleChildScrollView, SizedBox, Text,
+    };
+
+    let control = DraggableScrollableController::new();
+    let source = Rc::new(RefCell::new(None));
+    const PREVIOUS_CONTENT: Key = Key::Value(199_011);
+    let scene = |second| {
+        let source = source.clone();
+        let sheet = DraggableScrollableSheet::new(move |scroll| {
+            *source.borrow_mut() = Some(scroll.clone());
+            let button = Text::new(if second { "Switch to 1" } else { "Switch to 2" });
+            let content = Widget::from(SizedBox::new().height(400.))
+                .with_key(if second { Key::Value(199_012) } else { PREVIOUS_CONTENT });
+            let child = if second {
+                Widget::from(
+                    SingleChildScrollView::new(Column::new([
+                        Widget::from(button),
+                        content,
+                    ]))
+                    .primary(true),
+                )
+                .with_key(Key::Value(199_002))
+            } else {
+                Widget::from(
+                    ListView::new([Widget::from(button), content]).primary(true),
+                )
+                .with_key(Key::Value(199_001))
+            };
+            let route = scroll.clone();
+            let child = Widget::from(incular_widgets::Builder::new(move |context| {
+                assert_eq!(PrimaryScrollController::of(context), route);
+                child.clone()
+            }))
+            .with_key(Key::Value(if second { 199_102 } else { 199_101 }));
+            let mut switcher = AnimatedSwitcher::new(Duration::from_millis(500), Some(child));
+            if incoming_first {
+                switcher = switcher.layout_builder(|current, outgoing| {
+                    Stack::new(current.into_iter().chain(outgoing)).into()
+                });
+            }
+            Widget::from(PrimaryScrollController::new(scroll.clone(), switcher))
+        })
+        .extents(0.25, 1., 0.25)
+        .with_controller(control.clone())
+        .try_snap([0.25, 0.5, 1.], Duration::ZERO)
+        .unwrap();
+        Widget::from(
+            ScrollConfiguration::new(with_direction(sheet))
+                .behavior(ScrollBehavior::new().platform(TargetPlatform::Android)),
+        )
+    };
+
+    let mut runtime = Runtime::new(scene(false)).unwrap();
+    let at = Instant::now();
+    frame(&mut runtime, at);
+    assert!(control.is_attached());
+    let current = source.borrow().as_ref().unwrap().clone();
+    assert!(current.jump_to(70.));
+    frame(&mut runtime, at + Duration::from_millis(8));
+    let frozen = bounds(&runtime, PREVIOUS_CONTENT);
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene(true)).unwrap();
+    frame(&mut runtime, at + Duration::from_millis(16));
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&Key::Value(199_001))
+            .is_some()
+    );
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&Key::Value(199_002))
+            .is_some()
+    );
+    assert_eq!(bounds(&runtime, PREVIOUS_CONTENT), frozen);
+    frame(&mut runtime, at + Duration::from_millis(616));
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&Key::Value(199_001))
+            .is_none()
+    );
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&Key::Value(199_002))
+            .is_some()
+    );
+    assert!(control.is_attached());
+}
+
+#[test]
+fn bouncing_inner_list_at_maximum_does_not_move_the_sheet_off_its_snap() {
+    use incular_widgets::{CustomScrollView, SizedBox, Sliver, SliverList, Text};
+
+    let observations = Rc::new(RefCell::new(Vec::new()));
+    let scroll = Rc::new(RefCell::new(None));
+    let sheet = DraggableScrollableSheet::new({
+        let observations = observations.clone();
+        let scroll = scroll.clone();
+        move |position| {
+            *scroll.borrow_mut() = Some(position.clone());
+            let sliver = SliverList::builder(13, |index| {
+                if index == 0 {
+                    return Widget::from(SizedBox::new().height(100.));
+                }
+                let row = index - 1;
+                let content = Widget::from(
+                    SizedBox::new()
+                        .height(100.)
+                        .child(Text::new(format!("Item {row}"))),
+                )
+                .with_key(Key::Value(LABEL_BASE + row as u64));
+                incular_widgets::Padding::new(
+                    incular_config::EdgeInsets::only(0., 0., 0., 10.),
+                    content,
+                )
+                .into()
+            });
+            let list = CustomScrollView::new([Box::new(sliver) as Box<dyn Sliver>])
+                .controller(position.clone())
+                .physics(ScrollPhysics::BOUNCING);
+            let observations = observations.clone();
+            NotificationListener::new(Widget::from(list).with_key(LIST))
+                .on(move |event: &DraggableScrollableNotification| {
+                    observations.borrow_mut().push(event.extent);
+                    false
+                })
+                .into()
+        }
+    })
+    .extents(0.25, 1., 0.25)
+    .try_snap([0.25, 0.5, 1.], Duration::ZERO)
+    .unwrap();
+
+    let extent = sheet.controller();
+    let runtime = Runtime::new(with_direction(sheet)).unwrap();
+    let mut trial = SheetRouting {
+        runtime,
+        extent,
+        scroll,
+        clicks: Rc::new(std::cell::Cell::new(0)),
+        time: Instant::now(),
+    };
+    frame(&mut trial.runtime, trial.time);
+    assert!(trial.extent.jump_to(1.));
+    trial.settle_fling();
+    let height = trial.rect(0).unwrap().size.height;
+    assert_eq!(height, 100.);
+
+    trial.fling_from_row(0, -height, 100., false);
+    for _ in 0..31 {
+        trial.step(16);
+    }
+    trial.fling_from_row(2, height, 500., false);
+    for _ in 0..31 {
+        trial.step(16);
+    }
+    trial.check_size(1.);
+    assert_eq!(observations.borrow().last(), Some(&1.));
+}

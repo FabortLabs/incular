@@ -3183,37 +3183,78 @@ impl WidgetTree {
             lease.set_page_viewport(page_position);
             return Ok(());
         }
-        // Replacement: this element previously drove a different
-        // controller. Acquire the new attachment BEFORE touching the old
-        // one — no callbacks or destruction run while the map is
-        // borrowed, and a failure leaves the existing lease, ownership,
-        // activity, and metrics exactly as they were.
-        if self.scroll_attachments.contains_key(&element) {
-            let replacement = match controller
-                .try_attach_position(MetricOwner::of_tree(self.tree_id), page_position)
-            {
-                Ok(attachment) => attachment,
-                Err(conflict) => {
+        // Claim before replacing this element's previous lease. Failed
+        // acquisition must not overwrite either viewport's geometry.
+        let attachment = match controller
+            .try_attach_position(MetricOwner::of_tree(self.tree_id), page_position)
+        {
+            Ok(attachment) => attachment,
+            Err(conflict) => {
+                if !self.yield_outgoing_primary(conflict, controller) {
                     return Err(self.attachment_conflict(conflict, element));
                 }
-            };
-            self.install_replacement_viewport_lease(element, replacement, page_position.is_none());
-            return Ok(());
-        }
-        // Fresh attach: this element held no lease.
-        match controller.try_attach_position(MetricOwner::of_tree(self.tree_id), page_position) {
-            Ok(attachment) => {
-                self.scroll_attachments.insert(element, vec![attachment]);
-                if page_position.is_none() {
-                    self.bind_scroll_storage(element, controller, true);
-                    self.register_nested_body_position(element, controller);
-                    self.bind_draggable_extent_notifications(element, controller);
-                }
-                self.announce_viewport_attachments(element);
-                Ok(())
+                controller
+                    .try_attach_position(MetricOwner::of_tree(self.tree_id), page_position)
+                    .map_err(|conflict| self.attachment_conflict(conflict, element))?
             }
-            Err(conflict) => Err(self.attachment_conflict(conflict, element)),
+        };
+        if self.scroll_attachments.contains_key(&element) {
+            self.install_replacement_viewport_lease(element, attachment, page_position.is_none());
+        } else {
+            self.scroll_attachments.insert(element, vec![attachment]);
+            if page_position.is_none() {
+                self.bind_scroll_storage(element, controller, true);
+                self.register_nested_body_position(element, controller);
+                self.bind_draggable_extent_notifications(element, controller);
+            }
+            self.announce_viewport_attachments(element);
         }
+        Ok(())
+    }
+
+    fn yield_outgoing_primary(
+        &mut self,
+        conflict: AttachmentConflict,
+        controller: &ScrollController,
+    ) -> bool {
+        if conflict.owner_tree() != self.tree_id {
+            return false;
+        }
+        let Some(owner) = self.scroll_attachments.iter().find_map(|(&owner, leases)| {
+            leases.iter().any(|lease| {
+                lease.id() == conflict.attachment_id() && lease.controller() == controller
+            }).then_some(owner)
+        }) else {
+            return false;
+        };
+        let Some(element) = self.elements.get(owner.0) else {
+            return false;
+        };
+        let Some(scope) = element.render_context.read_shared::<crate::environment::PrimaryScrollScope>()
+        else {
+            return false;
+        };
+        // Keep the normal ownership rule: only a render now resolved to
+        // a private outgoing position can release a transition's primary.
+        let Some(outgoing) = scope.outgoing.as_ref().filter(|outgoing| &outgoing.from == controller)
+        else {
+            return false;
+        };
+        let shadow = &outgoing.local;
+        let render = self.render_live(element.render, "outgoing viewport render must remain live");
+        let page = match render.object.kind() {
+            RenderKind::Scroll { controller: resolved, .. } if resolved == shadow => None,
+            RenderKind::SliverViewport { config } if &config.controller == shadow => {
+                config.physics.page_geometry_fraction().map(|_| true)
+            }
+            _ => return false,
+        };
+        let Ok(replacement) = shadow.try_attach_position(MetricOwner::of_tree(self.tree_id), page)
+        else {
+            return false;
+        };
+        self.install_replacement_viewport_lease(owner, replacement, page.is_none());
+        true
     }
 
     /// Retain all mounted vertical bodies for outer controller commands;
