@@ -350,6 +350,15 @@ fn navigator_tab_uses_visual_reading_order_without_an_ancestor_policy() {
 
 #[test]
 fn nested_navigator_applies_all_four_route_arrow_key_edge_policies() {
+    verify_route_arrow_boundary(false);
+}
+
+#[test]
+fn mounted_routes_apply_inherited_arrow_boundary_policies_to_real_keys() {
+    verify_route_arrow_boundary(true);
+}
+
+fn verify_route_arrow_boundary(inherited: bool) {
     use incular_core::{Code, KeyboardEvent, KeyboardKey, NamedKey};
     use incular_navigation::Route;
     use incular_widgets::TraversalEdgeBehavior as Edge;
@@ -388,10 +397,16 @@ fn nested_navigator_applies_all_four_route_arrow_key_edge_policies() {
         (Edge::ParentScope, Some(3), Some(0)),
         (Edge::LeaveFlutterView, None, None),
     ] {
-        navigator.push(
-            Route::new("/edge", Column::new([item(&nodes[1]), item(&nodes[2])]))
-                .directional_traversal_edge_behavior(edge),
-        );
+        let route = Route::new("/edge", Column::new([item(&nodes[1]), item(&nodes[2])]));
+        let route = if inherited {
+            navigator.set_route_directional_traversal_edge_behavior(edge);
+            route
+        } else {
+            let opposing = if edge == Edge::ClosedLoop { Edge::Stop } else { Edge::ClosedLoop };
+            navigator.set_route_directional_traversal_edge_behavior(opposing);
+            route.directional_traversal_edge_behavior(edge)
+        };
+        navigator.push(route);
         settle(&mut runtime, &outlet);
         let scope = nodes[1].host_enclosing_scope().unwrap();
         assert_eq!(scope.directional_traversal_edge_behavior(), edge);
@@ -411,6 +426,30 @@ fn nested_navigator_applies_all_four_route_arrow_key_edge_policies() {
         }
         navigator.pop();
         settle(&mut runtime, &outlet);
+    }
+}
+
+/// routes_test.dart:2745
+#[test]
+fn every_mounted_modal_scope_inherits_its_owning_navigators_directional_policy() {
+    use incular_navigation::PageRouteBuilder;
+    use incular_widgets::TraversalEdgeBehavior as Edge;
+
+    for edge in [Edge::ClosedLoop, Edge::LeaveFlutterView, Edge::ParentScope, Edge::Stop] {
+        let navigator = Navigator::new();
+        navigator.set_route_directional_traversal_edge_behavior(edge);
+        let focus = FocusNode::new();
+        let child = Focus::new(SizedBox::expand()).node(focus.clone());
+        navigator.push(PageRouteBuilder::new("/", child).build());
+        let (mut runtime, outlet) = build_outlet(&navigator, |outlet| outlet.borrow().widget());
+        settle(&mut runtime, &outlet);
+        let scope = focus.host_enclosing_scope().unwrap();
+        assert_eq!(scope.directional_traversal_edge_behavior(), edge);
+        assert_eq!(scope.traversal_edge_behavior(), if cfg!(target_arch = "wasm32") {
+            Edge::LeaveFlutterView
+        } else {
+            Edge::ParentScope
+        });
     }
 }
 
@@ -458,6 +497,14 @@ fn a_same_key_page_installs_the_latest_directional_policy_only_when_mounted() {
     settle(&mut runtime, &outlet);
     assert_eq!(focus.host_enclosing_scope().unwrap(), scope);
     assert_eq!(scope.directional_traversal_edge_behavior(), Edge::Stop);
+
+    navigator.set_route_directional_traversal_edge_behavior(Edge::ParentScope);
+    let _speculative = outlet.borrow().widget();
+    assert_eq!(scope.directional_traversal_edge_behavior(), Edge::Stop);
+    settle(&mut runtime, &outlet);
+    assert_eq!(focus.host_enclosing_scope().unwrap(), scope);
+    assert_eq!(scope.directional_traversal_edge_behavior(), Edge::ParentScope);
+    assert_eq!(scope.traversal_edge_behavior(), sequential);
 }
 
 #[test]

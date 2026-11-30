@@ -1211,9 +1211,9 @@ impl RouteOutlet {
                     }
                 })
                 .clone();
-            let directional_edge = route
-                .directional_traversal_edge_behavior
-                .unwrap_or(incular_widgets::TraversalEdgeBehavior::Stop);
+            let directional_edge = route.directional_traversal_edge_behavior.unwrap_or_else(|| {
+                self.navigator.route_directional_traversal_edge_behavior()
+            });
             content = Widget::from(
                 FocusScope::new(content)
                     .node(scope.node)

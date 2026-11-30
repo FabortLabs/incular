@@ -30,7 +30,7 @@ pub(super) fn resume_isolated(pending: Option<Box<dyn Any + Send>>) {
 use incular_widgets::internal::RouteHeroes;
 use serde_json::Value;
 
-use incular_widgets::{Clip, Widget};
+use incular_widgets::{Clip, TraversalEdgeBehavior, Widget};
 
 use super::{
     LocalHistoryEntry, NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigatorSnapshot, Page, PageKey,
@@ -538,6 +538,7 @@ struct NavigatorState {
     pop_guard: Option<PopGuard>,
     request_focus: Option<bool>,
     clip_behavior: Option<Clip>,
+    route_directional_traversal_edge_behavior: Option<TraversalEdgeBehavior>,
     observers: Vec<std::rc::Weak<NavigatorObserverEntry>>,
     on_did_remove_page: Option<PageRemovalCallback>,
     /// Flutter `Navigator.transitionDelegate`; `None` uses
@@ -883,6 +884,29 @@ impl Navigator {
         let mut state = self.state.borrow_mut();
         if state.clip_behavior.unwrap_or(Clip::HardEdge) != clip {
             state.clip_behavior = Some(clip);
+            state.revision = state.revision.checked_add(1).expect("revision exhausted");
+        }
+    }
+
+    /// The directional focus policy inherited by routes without an override.
+    /// Flutter's default is to stop at the edge of the current route.
+    #[must_use]
+    pub fn route_directional_traversal_edge_behavior(&self) -> TraversalEdgeBehavior {
+        self.state
+            .borrow()
+            .route_directional_traversal_edge_behavior
+            .unwrap_or(TraversalEdgeBehavior::Stop)
+    }
+
+    /// Sets the inherited arrow-key policy without changing Tab traversal.
+    /// Mounted route scopes receive the change when the outlet reconciles.
+    pub fn set_route_directional_traversal_edge_behavior(&self, behavior: TraversalEdgeBehavior) {
+        let mut state = self.state.borrow_mut();
+        let old = state
+            .route_directional_traversal_edge_behavior
+            .unwrap_or(TraversalEdgeBehavior::Stop);
+        if old != behavior {
+            state.route_directional_traversal_edge_behavior = Some(behavior);
             state.revision = state.revision.checked_add(1).expect("revision exhausted");
         }
     }
