@@ -1142,6 +1142,18 @@ impl Navigator {
         self.push_with_completion(page.into(), key, None)
     }
 
+    /// Pops the active route, then pushes a prepared page and returns
+    /// its own result. A rejected pop never pushes the prepared page.
+    pub fn pop_and_push_page_with_result<T: 'static>(
+        &self,
+        page: Page,
+    ) -> Option<PendingRoute<T>> {
+        match self.pop_reporting_mounted_scope(false, &mut None) {
+            PopResult::Popped(_) | PopResult::HandledLocally => Some(self.push_page_with_result(page)),
+            PopResult::Blocked | PopResult::Empty => None,
+        }
+    }
+
     fn push_entry(
         &self,
         route: Route,

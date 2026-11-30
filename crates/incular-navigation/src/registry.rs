@@ -71,6 +71,17 @@ impl RouteRegistry {
             .map(|page| navigator.push_page_with_result(page))
     }
 
+    /// Resolves a named push, pops the active route, then pushes the
+    /// resolved page. An unresolved name leaves all existing routes intact.
+    pub fn pop_and_navigate_with_result<T: 'static>(
+        &self,
+        navigator: &Navigator,
+        location: &str,
+    ) -> Option<PendingRoute<T>> {
+        let page = self.resolve(location)?;
+        navigator.pop_and_push_page_with_result(page)
+    }
+
     /// Pushes a named route and retires the previous routes until the
     /// predicate accepts the new predecessor. An unresolved name does not
     /// change the navigator or any pending route result.

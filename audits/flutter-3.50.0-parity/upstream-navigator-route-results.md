@@ -167,3 +167,13 @@ value. Ordinary push reveals the original route after pop; bulk push
 does not bring back a route it removed. The new named bulk result is
 attached to the incoming route rather than to an outgoing waiter.
 Twenty-four focused native checks passed.
+
+## Named pop and push
+
+Pinned :695 and :737 passed. A real tap in A pops it and pushes the
+named B route. The original root is retained, A's waiter completes,
+and B owns a separate pending result. Both an erased Object-like
+result and a deliberate no-value result pass. A later tap on B
+completes only B and reveals the same root again. The Rust registry
+resolves names before popping, so an unregistered name is non-destructive.
+Twenty-four focused native checks passed.

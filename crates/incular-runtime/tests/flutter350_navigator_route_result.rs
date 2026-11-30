@@ -1125,3 +1125,98 @@ fn named_push_and_named_bulk_push_return_the_new_routes_typed_bool_result() {
         assert_eq!(nav.routes().len(), usize::from(!remove_previous));
     }
 }
+
+fn check_named_pop_and_push<T: 'static>() {
+    use incular_config::TextDirection;
+    use incular_navigation::{Page, RouteRegistry};
+    use incular_widgets::Text;
+
+    fn screen(name: &'static str, on_tap: impl Fn() + 'static) -> Widget {
+        let label = Text::new(name).text_direction(TextDirection::Ltr);
+        let tap = GestureDetector::new(SizedBox::square(120.).child(label))
+            .behavior(HitTestBehavior::Opaque)
+            .on_tap(on_tap);
+        Center::new(Widget::from(tap).with_key(name)).into()
+    }
+
+    let nav = Navigator::new();
+    let routes = RouteRegistry::new();
+    let old = Rc::new(RefCell::new(None::<PendingRoute<T>>));
+    let next = Rc::new(RefCell::new(None::<PendingRoute<T>>));
+    routes.register("/B", {
+        let nav = nav.clone();
+        move || {
+            let nav = nav.clone();
+            Page::new(
+                "/B",
+                screen("B", move || {
+                    assert_eq!(nav.pop().unwrap().name, "/B");
+                }),
+            )
+        }
+    });
+    routes.register("/A", {
+        let (nav, routes, next) = (nav.clone(), routes.clone(), next.clone());
+        move || {
+            let (nav, routes, next) = (nav.clone(), routes.clone(), next.clone());
+            Page::new(
+                "/A",
+                screen("A", move || {
+                    *next.borrow_mut() = routes.pop_and_navigate_with_result(&nav, "/B");
+                }),
+            )
+        }
+    });
+    let root = nav.push(Route::new(
+        "/",
+        screen("/", {
+            let (nav, routes, old) = (nav.clone(), routes.clone(), old.clone());
+            move || *old.borrow_mut() = routes.navigate_with_result(&nav, "/A")
+        }),
+    ));
+    let mut host = Host::new(&nav);
+    host.frame();
+    assert!(shows(&host, "/"));
+    assert!(!shows(&host, "A") && !shows(&host, "B"));
+
+    host.tap("/");
+    host.frame();
+    assert!(shows(&host, "A") && !shows(&host, "/"));
+    let previous = old.borrow_mut().take().unwrap();
+    assert_eq!(nav.current().unwrap().id, previous.id());
+    assert!(
+        routes
+            .pop_and_navigate_with_result::<T>(&nav, "/unregistered")
+            .is_none()
+    );
+    assert_eq!(nav.current().unwrap().id, previous.id());
+    assert!(!previous.is_complete());
+
+    host.tap("A");
+    host.frame();
+    let incoming = next.borrow_mut().take().unwrap();
+    assert!(previous.is_complete());
+    assert!(!incoming.is_complete());
+    assert_eq!(nav.current().unwrap().id, incoming.id());
+    assert_eq!(nav.routes()[0].id, root);
+    assert!(shows(&host, "B") && !shows(&host, "/") && !shows(&host, "A"));
+
+    host.tap("B");
+    host.frame();
+    assert!(incoming.is_complete());
+    assert!(shows(&host, "/"));
+    assert!(!shows(&host, "B"));
+    assert_eq!(nav.current().unwrap().id, root);
+    let _ = nav.remove_route(root);
+    routes.register("/A", || Page::new("/A", SizedBox::shrink()));
+}
+
+#[test]
+fn a_named_pop_and_push_can_use_an_erased_result_type() {
+    check_named_pop_and_push::<Box<dyn std::any::Any>>();
+}
+
+#[test]
+fn a_named_pop_and_push_can_explicitly_choose_no_result_value() {
+    check_named_pop_and_push::<()>();
+}
