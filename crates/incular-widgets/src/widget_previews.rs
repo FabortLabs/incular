@@ -16,7 +16,7 @@ mod gallery;
 pub use gallery::{PreviewGallery, PreviewGalleryEntry};
 pub mod ide_theme;
 mod inspector;
-pub(crate) use inspector::InspectorSource;
+pub(crate) use inspector::{InspectorBoundary, InspectorSource};
 pub use inspector::PreviewInspectorSelection;
 pub mod search;
 pub mod restart;

@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use incular_config::MainAxisSize;
+use incular_core::ValueNotifier;
 use incular_semantics::Role;
 
 use super::Preview;
@@ -35,6 +36,7 @@ pub struct PreviewGallery {
     entries: Vec<PreviewGalleryEntry>,
     documentation_url: Rc<str>,
     on_open_documentation: Option<OpenDocumentation>,
+    inspector_mode: Option<ValueNotifier<bool>>,
 }
 
 impl PreviewGallery {
@@ -47,12 +49,21 @@ impl PreviewGallery {
             entries: entries.into_iter().collect(),
             documentation_url: documentation_url.into(),
             on_open_documentation: None,
+            inspector_mode: None,
         }
     }
 
     #[must_use]
     pub fn on_open_documentation(mut self, callback: impl Fn(&str) + 'static) -> Self {
         self.on_open_documentation = Some(Rc::new(callback));
+        self
+    }
+
+    /// Installs preview-local picker scopes only while the inspector is in
+    /// selection mode. This does not make gallery chrome selectable.
+    #[must_use]
+    pub fn inspector_mode(mut self, enabled: ValueNotifier<bool>) -> Self {
+        self.inspector_mode = Some(enabled);
         self
     }
 
@@ -101,6 +112,10 @@ impl From<PreviewGallery> for Widget {
                     groups.len() - 1
                 });
             let child = super::contain_layout(entry.preview.compose(entry.child));
+            let child = match &gallery.inspector_mode {
+                Some(mode) => super::inspector::inspectable_preview(child, mode.clone()),
+                None => child,
+            };
             let child = if let Some(title) = entry.preview.name() {
                 Column::new([Widget::from(Text::new(title)), child])
                     .main_axis_size(MainAxisSize::Min)

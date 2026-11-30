@@ -1747,6 +1747,28 @@ impl WidgetTree {
         self.elements.get(id.0).map(|e| e.children.as_slice())
     }
 
+    pub(crate) fn preview_inspector_candidate(&self, point: Offset) -> Option<ElementId> {
+        use crate::widget_previews::InspectorBoundary;
+
+        let hit = self.element_for_render(self.hit_test(point)?)?;
+        let mut candidate = Some(hit);
+        while let Some(id) = candidate {
+            let element = self.elements.get(id.0)?;
+            if let Some(boundary) = element
+                .environment_override
+                .as_ref()
+                .and_then(|scope| scope.value.downcast_ref::<InspectorBoundary>())
+            {
+                return match boundary {
+                    InspectorBoundary::Preview => Some(hit),
+                    InspectorBoundary::Diagnostic => None,
+                };
+            }
+            candidate = element.parent;
+        }
+        None
+    }
+
     /// Source provenance for this exact mounted preview inspector element.
     /// A child without source metadata does not inherit its preview's location.
     pub(crate) fn preview_inspector_source(

@@ -193,9 +193,12 @@ impl From<PreviewDiagnostic> for Widget {
         ])
         .main_axis_size(MainAxisSize::Min)
         .cross_axis_alignment(CrossAxisAlignment::Start);
-        SizedBox::new()
-            .height(diagnostic.height)
-            .child(SingleChildScrollView::new(content))
-            .into()
+        Widget::environment_scope(
+            super::InspectorBoundary::Diagnostic,
+            SizedBox::new()
+                .height(diagnostic.height)
+                .child(SingleChildScrollView::new(content))
+                .into(),
+        )
     }
 }

@@ -439,3 +439,29 @@ bash audits/flutter-3.50.0-parity/run-reference-linux.sh scaffold-probe preview_
 cargo test --locked --offline -j1 -p incular-runtime --test flutter350_preview_inspector_pane \
   --test button_click_focus -- --test-threads=1
 ```
+
+## Preview picking is scoped to each visible preview
+
+The unchanged pinned scaffold registrations `widget_inspector_test.dart:17`
+and `:63` passed. With selection disabled, none of the three preview widgets
+has a picker; enabling it scopes picking to each preview rather than the
+gallery itself. Enabling it with an empty gallery still has no picker.
+
+Native `PreviewGallery::inspector_mode` adds a boundary for each preview's
+mounted content, and `PreviewInspectorSelection::pick` tests the actual
+retained hit against those ownership boundaries. With three previews, all
+three exact content elements are pickable only in selection mode.
+Turning selection back off keeps the original live elements. Neither a
+gallery heading, an empty-state help label, nor a diagnostic card captures
+a pick. These surfaces still use their normal hits and actions; they are
+only excluded from preview inspection. The three focused targets passed
+11 native tests.
+
+```bash
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh scaffold widget_inspector_test.dart \
+  'WidgetInspector is manually injected into each WidgetPreviewWidget' \
+  'WidgetInspector is not injected with no previews defined'
+cargo test --locked --offline -j1 -p incular-widgets --features devtools \
+  --test flutter350_preview_inspector --test flutter350_preview_gallery \
+  --test flutter350_preview_diagnostic -- --test-threads=1
+```

@@ -1,5 +1,7 @@
+use incular_core::{Offset, ValueNotifier};
+
 use crate::{
-    Widget,
+    Builder, GlobalKey, KeyedSubtree, Widget,
     tree::{ElementAddress, ElementId, WidgetTree},
 };
 
@@ -8,6 +10,24 @@ use super::PreviewSourceLocation;
 /// Source provenance for one explicitly marked inspector element.
 /// The scope's value is private and is never inherited by inspector selection.
 pub(crate) struct InspectorSource(pub(crate) PreviewSourceLocation);
+
+/// Ownership boundaries checked on the path of the actual retained hit.
+pub(crate) enum InspectorBoundary {
+    Preview,
+    Diagnostic,
+}
+
+pub(super) fn inspectable_preview(child: Widget, enabled: ValueNotifier<bool>) -> Widget {
+    let child = Widget::from(KeyedSubtree::new(GlobalKey::new(), child));
+    Builder::new(move |_| {
+        if enabled.value() {
+            Widget::environment_scope(InspectorBoundary::Preview, child.clone())
+        } else {
+            child.clone()
+        }
+    })
+    .into()
+}
 
 impl PreviewSourceLocation {
     /// Wraps a widget in a layout-transparent inspector entry with this source.
@@ -35,6 +55,15 @@ impl<Navigate: FnMut(&PreviewSourceLocation)> PreviewInspectorSelection<Navigate
             current: None,
             navigate,
         }
+    }
+
+    /// Picks at a logical point only inside an enabled preview's content.
+    /// Gallery headings, controls, and error cards are never candidates.
+    /// An already selected widget stays picked without another editor event.
+    pub fn pick(&mut self, tree: &WidgetTree, point: Offset) -> Option<ElementId> {
+        let element = tree.preview_inspector_candidate(point)?;
+        self.select(tree, element);
+        Some(element)
     }
 
     /// Clears selection when the inspector closes or detaches.
