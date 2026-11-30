@@ -8,6 +8,7 @@ mod app;
 mod router;
 mod title;
 mod view;
+pub(crate) use view::HostViewScope;
 mod window_chrome;
 
 pub use app::{

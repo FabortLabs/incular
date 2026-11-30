@@ -185,6 +185,13 @@ impl WidgetTree {
         }
     }
 
+    /// Supplies the host view without inserting a layout widget or changing
+    /// the retained root element's identity.
+    #[doc(hidden)]
+    pub fn install_host_view(&self, view: Option<(crate::ViewId, crate::ViewLifecycle)>) -> bool {
+        self.dependency_root.set(crate::app_shell::HostViewScope(view))
+    }
+
     /// Installs a window's platform sound service before mounting widgets.
     #[doc(hidden)]
     pub fn install_system_sound(&mut self, system_sound: incular_platform::SystemSound) {

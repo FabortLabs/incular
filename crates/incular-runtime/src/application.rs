@@ -1418,6 +1418,7 @@ impl Application {
                     WindowLifecycle::Unfocused
                 };
                 record.native_focused = event.focused;
+                record.runtime.set_host_view_lifecycle(record.lifecycle);
                 if !event.focused {
                     record.runtime.dismiss_transients(
                         incular_widgets::TransientDismissReason::ParentDeactivated,
@@ -1587,8 +1588,10 @@ impl Application {
                         );
                     }
                     _ => {
-                        let _ =
-                            self.with_window_mut(window_id, |record| record.lifecycle = lifecycle);
+                        let _ = self.with_window_mut(window_id, |record| {
+                            record.lifecycle = lifecycle;
+                            record.runtime.set_host_view_lifecycle(lifecycle);
+                        });
                     }
                 }
             }

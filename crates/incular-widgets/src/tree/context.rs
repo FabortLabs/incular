@@ -885,6 +885,12 @@ impl<'a> BuildContext<'a> {
         self.reduced_motion()
     }
 
+    pub(crate) fn host_view_environment(&self) -> RuntimeEnvironment {
+        self.depend_on::<RuntimeEnvironmentSnapshot>()
+            .map(|snapshot| snapshot.0)
+            .unwrap_or_default()
+    }
+
     /// Reads a complete snapshot for hosts that override only a subset of
     /// the inherited MediaQuery data.
     pub(crate) fn effective_media_query(&self) -> RuntimeEnvironment {

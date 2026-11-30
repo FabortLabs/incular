@@ -108,6 +108,8 @@ packages/flutter/test/animation/animation_controller_test.dart	59	Can set value 
 packages/flutter/test/animation/animation_controller_test.dart	92	Receives status callbacks for forward and reverse	paired-match	upstream-animation-controller-comparisons.md#current-zero-duration-statusvalue-recheck
 packages/flutter/test/animation/animation_controller_test.dart	415	lastElapsedDuration control test	paired-match	upstream-animation-controller-comparisons.md
 packages/flutter/test/animation/animation_controller_test.dart	726	setting value directly sets correct status	paired-match	upstream-animation-controller-comparisons.md
+packages/flutter/test/widgets/view_test.dart	18	Widgets running with runApp can find View	partial-match	upstream-implicit-host-view.md
+packages/flutter/test/widgets/view_test.dart	38	Widgets running with pumpWidget can find View	paired-match	upstream-implicit-host-view.md
 packages/flutter/test/widgets/wrap_test.dart	694	Wrap spacing test	paired-match	upstream-wrap-geometry-comparisons.md
 packages/flutter/test/widgets/wrap_test.dart	722	Vertical Wrap test with spacing	paired-match	upstream-wrap-geometry-comparisons.md
 packages/flutter/test/widgets/wrap_test.dart	811	Hit test children in wrap	paired-match	upstream-wrap-geometry-comparisons.md

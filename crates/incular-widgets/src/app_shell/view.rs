@@ -93,8 +93,8 @@ impl ViewMetrics {
     #[must_use]
     pub fn logical_size(self) -> Size {
         Size::new(
-            self.physical_width as f32 / self.scale_factor as f32,
-            self.physical_height as f32 / self.scale_factor as f32,
+            (f64::from(self.physical_width) / self.scale_factor) as f32,
+            (f64::from(self.physical_height) / self.scale_factor) as f32,
         )
     }
 
@@ -133,6 +133,9 @@ impl ViewLifecycle {
         matches!(self, Self::Visible | Self::Focused | Self::Unfocused)
     }
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct HostViewScope(pub Option<(ViewId, ViewLifecycle)>);
 
 /// The complete widget-facing state of one view.
 #[derive(Clone, Debug, PartialEq)]
@@ -524,12 +527,30 @@ impl View {
         self.controller.data()
     }
 
-    /// Flutter's `View.maybeOf`: the view of the nearest enclosing [`View`],
-    /// and a rebuild when it changes. Window content is not wrapped in a
-    /// `View` by the runtime, so outside one this is `None`.
+    /// Flutter's `View.maybeOf`: the nearest explicit or host view. The
+    /// dependency invalidates when the view's metrics or lifecycle changes.
     #[must_use]
     pub fn maybe_of(context: &BuildContext<'_>) -> Option<ViewData> {
-        crate::LookupBoundary::depend_on::<ViewData>(context)
+        crate::LookupBoundary::depend_on::<ViewData>(context).or_else(|| {
+            let HostViewScope(Some((id, lifecycle))) =
+                crate::LookupBoundary::depend_on::<HostViewScope>(context)?
+            else {
+                return None;
+            };
+            let environment = context.host_view_environment();
+            let mut data = ViewData::new(
+                id,
+                ViewMetrics::new(
+                    environment.physical_width,
+                    environment.physical_height,
+                    environment.scale_factor,
+                ),
+                environment,
+            );
+            data.lifecycle = lifecycle;
+            data.focused = lifecycle == ViewLifecycle::Focused;
+            Some(data)
+        })
     }
 
     /// Flutter's `View.of`.
@@ -540,7 +561,9 @@ impl View {
     pub fn of(context: &BuildContext<'_>) -> ViewData {
         Self::maybe_of(context).unwrap_or_else(|| {
             assert!(
-                !crate::LookupBoundary::debug_is_hiding_provider::<ViewData>(context),
+                !crate::LookupBoundary::debug_is_hiding_provider::<ViewData>(context)
+                    && !(context.find::<HostViewScope>().is_some_and(|scope| scope.0.is_some())
+                        && crate::LookupBoundary::debug_is_hiding_provider::<HostViewScope>(context)),
                 "The context provided to View::of() does have a View widget ancestor, but it is hidden by a LookupBoundary."
             );
             panic!("View::of was called with a context that has no View ancestor");

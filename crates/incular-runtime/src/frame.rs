@@ -38,7 +38,7 @@ use incular_platform::{
     PlatformViewCreationError, PlatformViewFocusError, PlatformViewHostEvent, PlatformViewId,
     SystemUiOverlayStyle, TextInputAction, TextInputClientId, TextInputCommand, TextInputConfiguration,
     TextInputState, TextInputType, TransferReadRequest, UndoDirection, UndoManagerCommand, WindowId,
-    WindowMetrics, WindowOperation, WindowOptions,
+    WindowLifecycle, WindowMetrics, WindowOperation, WindowOptions,
 };
 use incular_rendering::DisplayList;
 use incular_semantics::{SemanticAction, SemanticNodeId};
@@ -579,6 +579,10 @@ fn kind_supports_hover(kind: PointerDeviceKind) -> bool {
     )
 }
 
+fn host_view_id(window: WindowId) -> incular_widgets::ViewId {
+    incular_widgets::ViewId::new((u64::from(window.generation()) << 32) | u64::from(window.index()))
+}
+
 fn flutter_lifecycle_allows_frames(state: Option<AppLifecycleState>) -> bool {
     matches!(
         state,
@@ -595,7 +599,7 @@ impl Runtime {
         scheduler: Rc<RefCell<tasks::TaskScheduler>>,
     ) -> Result<Self, TreeError> {
         let window_scope = tasks::TaskScheduler::spawner(&scheduler).scope();
-        Self::with_window(root, scheduler, None, window_scope, None)
+        Self::with_window(root, scheduler, None, window_scope, None, RuntimeEnvironment::default())
     }
 
     pub(crate) fn with_window(
@@ -604,6 +608,7 @@ impl Runtime {
         window_id: Option<WindowId>,
         window_scope: TaskScope,
         window_manager: Option<WindowManager>,
+        initial_environment: RuntimeEnvironment,
     ) -> Result<Self, TreeError> {
         let first_frame =
             crate::FirstFrameController::new(scheduler.borrow().visual_update_notifier());
@@ -615,6 +620,7 @@ impl Runtime {
             window_manager,
             ReactiveQueue::new(),
             first_frame,
+            initial_environment,
         )
     }
     pub(crate) fn with_window_and_reactive(
@@ -625,6 +631,7 @@ impl Runtime {
         window_manager: Option<WindowManager>,
         reactive: Rc<RefCell<ReactiveQueue>>,
         first_frame: crate::FirstFrameController,
+        initial_environment: RuntimeEnvironment,
     ) -> Result<Self, TreeError> {
         let lifecycle = window_manager
             .as_ref()
@@ -646,6 +653,10 @@ impl Runtime {
         };
         Self::set_focus_highlight_platform_default(highlight_platform);
         let mut tree = WidgetTree::new();
+        tree.set_environment(initial_environment.clone());
+        tree.install_host_view(window_id.map(|window| {
+            (host_view_id(window), incular_widgets::ViewLifecycle::Creating)
+        }));
         tree.install_visual_update_notifier(scheduler.borrow().visual_update_notifier());
         let system_sound = incular_platform::SystemSound::default();
         tree.install_system_sound(system_sound.clone());
@@ -811,7 +822,7 @@ impl Runtime {
             scheduler,
             #[cfg(not(target_arch = "wasm32"))]
             file_image_worker,
-            environment: Rc::new(RefCell::new(RuntimeEnvironment::default())),
+            environment: Rc::new(RefCell::new(initial_environment)),
             lifecycle,
             flutter_lifecycle: AppLifecycleBinding::default(),
             frame_availability,
@@ -837,6 +848,22 @@ impl Runtime {
         }
         Ok(runtime)
     }
+    pub(crate) fn set_host_view_lifecycle(&mut self, lifecycle: WindowLifecycle) {
+        use incular_widgets::ViewLifecycle;
+        let lifecycle = match lifecycle {
+            WindowLifecycle::Creating => ViewLifecycle::Creating,
+            WindowLifecycle::Visible => ViewLifecycle::Visible,
+            WindowLifecycle::Hidden => ViewLifecycle::Hidden,
+            WindowLifecycle::Focused => ViewLifecycle::Focused,
+            WindowLifecycle::Unfocused => ViewLifecycle::Unfocused,
+            WindowLifecycle::Closing => ViewLifecycle::Closing,
+            WindowLifecycle::Closed => ViewLifecycle::Closed,
+        };
+        if self.tree.install_host_view(self.window_id.map(|window| (host_view_id(window), lifecycle))) {
+            self.frame_requested |= self.tree.has_dirty_dependencies();
+        }
+    }
+
     /// Stable identity of this runtime's driver domain, for outlet
     /// ownership diagnostics: pairs with the outlet id to name both sides
     /// of a driver conflict.

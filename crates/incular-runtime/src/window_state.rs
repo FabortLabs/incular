@@ -384,14 +384,14 @@ impl WindowManager {
         let id = registry.borrow_mut().reserve();
         let scope = tasks::TaskScheduler::spawner(&self.scheduler).scope();
         scope.bind_window(id);
-        let mut runtime = Runtime::with_window(
+        let runtime = Runtime::with_window(
             root,
             self.scheduler.clone(),
             Some(id),
             scope,
             Some(self.clone()),
+            initial_window_environment(initial_metrics(&options)),
         )?;
-        runtime.update_window_metrics(initial_metrics(&options));
         Ok(self.install_window(id, runtime, options, restoration, restoration_lease))
     }
 
@@ -437,14 +437,8 @@ impl WindowManager {
         window_scope.bind_window(id);
         let root_scope = window_scope.child();
         let metrics = initial_metrics(&options);
-        let initial_environment = RuntimeEnvironment {
-            viewport: metrics.logical_size(),
-            physical_width: metrics.physical_size.width,
-            physical_height: metrics.physical_size.height,
-            scale_factor: metrics.scale_factor,
-            ..RuntimeEnvironment::default()
-        };
-        let environment = Rc::new(RefCell::new(initial_environment));
+        let initial_environment = initial_window_environment(metrics);
+        let environment = Rc::new(RefCell::new(initial_environment.clone()));
         let environment_dependencies = Rc::new(Cell::new(EnvironmentFields::empty()));
         let build = Rc::new(RefCell::new(build));
         let reactive = ReactiveQueue::new();
@@ -480,6 +474,7 @@ impl WindowManager {
             Some(self.clone()),
             reactive,
             first_frame.clone(),
+            initial_environment,
         )?;
         runtime.environment = environment;
         runtime.environment_dependencies = environment_dependencies;
@@ -523,8 +518,9 @@ impl WindowManager {
         for scope in runtime.owner_scopes.values() {
             scope.bind_window(id);
         }
-        self.install_window(id, runtime, WindowOptions::default(), None, None)
-            .id()
+        let options = WindowOptions::default();
+        runtime.update_window_metrics(initial_metrics(&options));
+        self.install_window(id, runtime, options, None, None).id()
     }
 
     fn install_window(
@@ -542,6 +538,8 @@ impl WindowManager {
         if self.global_semantics.is_tracking() {
             runtime.register_global_semantics(&self.global_semantics);
         }
+        let lifecycle = if options.visible { WindowLifecycle::Visible } else { WindowLifecycle::Hidden };
+        runtime.set_host_view_lifecycle(lifecycle);
         let window_scope = runtime.window_scope.clone();
         let metrics = initial_metrics(&options);
         let capabilities = Arc::new(RwLock::new(
@@ -563,11 +561,7 @@ impl WindowManager {
                 last_frame: FrameRecord::default(),
                 render_metrics: RenderFrameMetrics::default(),
                 gpu_sample: None,
-                lifecycle: if options.visible {
-                    WindowLifecycle::Visible
-                } else {
-                    WindowLifecycle::Hidden
-                },
+                lifecycle,
                 metrics,
                 options: options.clone(),
                 native_focused: false,
@@ -784,6 +778,16 @@ impl WindowManager {
             active_windows
         };
         manager.replace_windows(windows);
+    }
+}
+
+fn initial_window_environment(metrics: WindowMetrics) -> RuntimeEnvironment {
+    RuntimeEnvironment {
+        viewport: metrics.logical_size(),
+        physical_width: metrics.physical_size.width,
+        physical_height: metrics.physical_size.height,
+        scale_factor: metrics.scale_factor,
+        ..RuntimeEnvironment::default()
     }
 }
 
