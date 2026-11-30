@@ -1747,6 +1747,20 @@ impl WidgetTree {
         self.elements.get(id.0).map(|e| e.children.as_slice())
     }
 
+    /// Source provenance for this exact mounted preview inspector element.
+    /// A child without source metadata does not inherit its preview's location.
+    pub(crate) fn preview_inspector_source(
+        &self,
+        id: ElementId,
+    ) -> Option<&crate::widget_previews::PreviewSourceLocation> {
+        let element = self.elements.get(id.0)?;
+        let scope = element.environment_override.as_ref()?;
+        let source = scope
+            .value
+            .downcast_ref::<crate::widget_previews::InspectorSource>()?;
+        Some(&source.0)
+    }
+
     /// Captures a mounted element's diagnostic identity and retained descendants.
     ///
     /// A stale element ID has no snapshot. The data is collected only on

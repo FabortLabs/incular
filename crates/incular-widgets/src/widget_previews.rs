@@ -15,6 +15,9 @@ pub mod file_filter;
 mod gallery;
 pub use gallery::{PreviewGallery, PreviewGalleryEntry};
 pub mod ide_theme;
+mod inspector;
+pub(crate) use inspector::InspectorSource;
+pub use inspector::PreviewInspectorSelection;
 pub mod search;
 pub mod restart;
 
@@ -163,6 +166,8 @@ pub struct PreviewBuilder {
     pub theme: Option<PreviewTheme>,
     /// Optional factory for the preview's locale and resources.
     pub localizations: Option<PreviewLocalizations>,
+    /// The annotation application site reported by the preview analyzer.
+    pub source_location: Option<PreviewSourceLocation>,
     wrappers: Vec<WidgetWrapper>,
 }
 
@@ -358,7 +363,11 @@ impl Preview {
             })
             .into();
         }
-        self.apply_localizations(child)
+        let child = self.apply_localizations(child);
+        match &self.0.source_location {
+            Some(location) => location.clone().mark_widget(child),
+            None => child,
+        }
     }
 
     /// Installs a retained localization scope for the preview subtree.

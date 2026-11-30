@@ -7,6 +7,10 @@ a version and date when publishing.
 
 ### Added
 
+- Widget preview entries retain their declaration's editor location.
+  Generated registries expose `gallery_entry()` and embedded inspectors
+  can pass a host-owned navigator to `PreviewInspectorSelection`.
+
 - Mounted wheel rows paint and hit test through their cylindrical
   projection. The magnifier clips partial rows; outer dimming shares
   one retained opacity pass.

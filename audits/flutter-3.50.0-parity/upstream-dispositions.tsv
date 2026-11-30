@@ -6469,3 +6469,4 @@ packages/flutter/test/painting/notched_shapes_test.dart	102	AutomaticNotchedShap
 packages/flutter/test/widgets/binding_test.dart	479	handleViewFocusChanged callback	paired-match	upstream-view-focus-observers.md
 packages/flutter/test/widgets/binding_test.dart	1123	didChangeViewFocus	paired-match	upstream-view-focus-observers.md
 packages/flutter_tools/test/integration.shard/widget_preview_pubspec_test.dart	31	Modified pubspec.yaml is detected (LSP)	paired-match	upstream-widget-previews-runtime.md#manifest-edits-refresh-live-build-inputs-before-restart
+dev/integration_tests/widget_preview_scaffold/test/widget_inspector_test.dart	92	WidgetInspector navigates to Preview application location	paired-match	upstream-widget-previews-runtime.md#the-mounted-preview-inspector-navigates-to-the-declaration

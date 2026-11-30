@@ -407,7 +407,13 @@ impl WidgetTree {
                     u64::from(semantic.0.generation()),
                 )
             }),
-            source: None,
+            source: self.preview_inspector_source(id).and_then(|source| {
+                Some(incular_devtools_protocol::SourceLocation {
+                    file: source.uri.clone(),
+                    line: source.line?,
+                    column: source.column?,
+                })
+            }),
         })
     }
 

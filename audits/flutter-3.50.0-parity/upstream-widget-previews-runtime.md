@@ -382,3 +382,34 @@ cargo test --locked --offline -j1 -p incular-devtools --features preview-watch \
   --test flutter350_preview_reload --test flutter350_preview_execution \
   --test flutter350_preview_dependencies --test flutter350_preview_manifest -- --test-threads=1
 ```
+
+## The mounted preview inspector navigates to the declaration
+
+The unchanged pinned scaffold registration `widget_inspector_test.dart:92`
+selected a mounted preview and emitted exactly one editor event with the
+supplied annotation URI, line 123 and column 456. The native retained
+preview now carries those coordinates into its own mounted element.
+Selecting it through `PreviewInspectorSelection` forwards that location
+to the host's editor callback without rewriting it. It also exposes the
+same explicitly provided source through the DevTools node-details reply.
+
+The native test reselects the same element, selects a child with different
+coordinates, then selects an unmarked child. There is no duplicate event
+and the preview location never leaks to either child. The generated Rust
+registry's `gallery_entry()` preserves the factory, name and annotation
+coordinates; its generated code is compiled and executed in the smoke
+test. The editor handler is controlled at the same boundary as the
+reference fixture. This does not claim to launch an editor, to discover
+general widget creation coordinates automatically, or to pair the separate
+inspector visibility and split-pane registrations.
+
+```bash
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh scaffold widget_inspector_test.dart \
+  'WidgetInspector navigates to Preview application location'
+cargo test --locked --offline -j1 -p incular-widgets --features devtools \
+  --test flutter350_preview_inspector --test flutter350_preview_gallery \
+  --test flutter350_preview_composition --test flutter350_preview_diagnostic -- --test-threads=1
+INCULAR_PREVIEW_RUSTC_SMOKE="$(command -v rustc)" cargo test --locked --offline -j1 \
+  -p incular-devtools --features preview-watch --test flutter350_preview_codegen \
+  --test flutter350_preview_ide -- --test-threads=1
+```
