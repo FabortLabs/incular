@@ -364,3 +364,141 @@ fn changing_the_pages_during_a_dialog_pop_completes_the_pageless_result() {
     assert!(!host.mounted("dialog"));
     assert!(!host.mounted("second"));
 }
+
+#[test]
+fn a_declarative_page_reports_typed_results_on_veto_and_commit() {
+    use std::cell::Cell;
+
+    let allow_second = Rc::new(Cell::new(false));
+    let allow_third = Rc::new(Cell::new(false));
+    let first_calls = Rc::new(RefCell::new(Vec::new()));
+    let second_calls = Rc::new(RefCell::new(Vec::new()));
+    let third_calls = Rc::new(RefCell::new(Vec::new()));
+    let first = instant_page("page1")
+        .can_pop(false)
+        .on_pop_invoked_with_result({
+            let calls = first_calls.clone();
+            move |did_pop, value: Option<&i32>| calls.borrow_mut().push((did_pop, value.copied()))
+        });
+    let second = instant_page("page2")
+        .can_pop_when({
+            let allow = allow_second.clone();
+            move || allow.get()
+        })
+        .on_pop_invoked_with_result({
+            let calls = second_calls.clone();
+            move |did_pop, value: Option<&String>| {
+                calls.borrow_mut().push((did_pop, value.cloned()))
+            }
+        });
+    let third = instant_page("page3")
+        .can_pop_when({
+            let allow = allow_third.clone();
+            move || allow.get()
+        })
+        .on_pop_invoked_with_result({
+            let calls = third_calls.clone();
+            move |did_pop, value: Option<&bool>| calls.borrow_mut().push((did_pop, value.copied()))
+        });
+    let mut host = Host::mount([first, second, third]);
+    let removed = Rc::new(RefCell::new(Vec::new()));
+    host.nav.set_on_did_remove_page({
+        let removed = removed.clone();
+        move |page| removed.borrow_mut().push(page.name)
+    });
+    assert_eq!(host.visible("page3"), 1);
+    assert_eq!(host.nav.maybe_pop_with_result(true).err(), Some(true));
+    host.draw(1);
+    assert_eq!(host.visible("page3"), 1);
+    assert_eq!(*third_calls.borrow(), [(false, Some(true))]);
+    assert!(removed.borrow().is_empty());
+
+    allow_third.set(true);
+    assert_eq!(host.nav.maybe_pop_with_result(false).unwrap().name, "page3");
+    host.draw(2);
+    assert_eq!(host.visible("page3"), 0);
+    assert_eq!(host.visible("page2"), 1);
+    assert_eq!(
+        *third_calls.borrow(),
+        [(false, Some(true)), (true, Some(false))]
+    );
+    assert_eq!(*removed.borrow(), ["page3"]);
+
+    let denied = "some string".to_owned();
+    assert_eq!(
+        host.nav.maybe_pop_with_result(denied.clone()).err(),
+        Some(denied.clone())
+    );
+    host.draw(3);
+    assert_eq!(host.visible("page2"), 1);
+    assert_eq!(*second_calls.borrow(), [(false, Some(denied.clone()))]);
+
+    allow_second.set(true);
+    let accepted = "another string".to_owned();
+    assert_eq!(
+        host.nav
+            .maybe_pop_with_result(accepted.clone())
+            .unwrap()
+            .name,
+        "page2"
+    );
+    host.draw(4);
+    assert_eq!(host.visible("page2"), 0);
+    assert_eq!(host.visible("page1"), 1);
+    assert_eq!(
+        *second_calls.borrow(),
+        [(false, Some(denied)), (true, Some(accepted))]
+    );
+    assert_eq!(*removed.borrow(), ["page3", "page2"]);
+
+    assert_eq!(host.nav.maybe_pop_with_result(1).err(), Some(1));
+    host.draw(5);
+    assert_eq!(host.visible("page1"), 1);
+    assert_eq!(*first_calls.borrow(), [(false, Some(1))]);
+    assert!(!host.nav.can_pop());
+    // The same explicitly vetoing root consumes platform Back; an ordinary
+    // unguarded root would bubble. This attempt carries no typed payload.
+    assert!(host.runtime.handle_back_button());
+    assert_eq!(*first_calls.borrow(), [(false, Some(1)), (false, None)]);
+    assert_eq!(*removed.borrow(), ["page3", "page2"]);
+}
+
+#[test]
+fn changing_a_keyed_pages_pop_policy_does_not_reuse_its_old_callback() {
+    let old = Rc::new(std::cell::Cell::new(0));
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    let root = instant_page("root").key(PageKey::new("root").unwrap());
+    let initially = instant_page("detail")
+        .key(PageKey::new("detail").unwrap())
+        .can_pop(false)
+        .on_pop_invoked_with_result({
+            let old = old.clone();
+            move |_, _: Option<&String>| old.set(old.get() + 1)
+        });
+    let mut host = Host::mount([root.clone(), initially]);
+    let detail = host.id();
+    assert!(host.nav.maybe_pop_with_result("first".to_owned()).is_err());
+    assert_eq!(old.get(), 1);
+
+    let updated = instant_page("detail")
+        .key(PageKey::new("detail").unwrap())
+        .on_pop_invoked_with_result({
+            let observed = observed.clone();
+            move |popped, value: Option<&String>| {
+                observed.borrow_mut().push((popped, value.cloned()))
+            }
+        });
+    host.set([root, updated], 1);
+    assert_eq!(host.id(), detail);
+    assert_eq!(
+        host.nav
+            .maybe_pop_with_result("second".to_owned())
+            .unwrap()
+            .id,
+        detail
+    );
+    host.draw(2);
+    assert_eq!(host.visible("root"), 1);
+    assert_eq!(old.get(), 1);
+    assert_eq!(*observed.borrow(), [(true, Some("second".to_owned()))]);
+}

@@ -37,6 +37,7 @@ use super::{
     RestorableRoute, Route, RouteId, RoutePresentation, RouteResult, RouteScopeKey, RouteSettings,
     RouteTransition,
 };
+use crate::presentation::PagePopPolicy;
 use crate::route_observer::{ModalAspect, ModalAspectValues, ModalAspects};
 use crate::transition_delegate::{PageTransition, PageTransitionDecisions, TransitionDelegate};
 
@@ -147,7 +148,24 @@ struct CommitEffects {
     lifetimes: Vec<RouteRetirement>,
     page_removal: Option<(Page, PageRemovalCallback)>,
     reported_pop_scope: Option<Rc<incular_widgets::NavigationBackButtonDispatcher>>,
+    reported_page_pop: Option<PagePopPolicy>,
     events: Vec<NavigationEvent>,
+}
+
+fn report_page_pop_failure(
+    page: &Option<PagePopPolicy>,
+    scope: &Option<Rc<incular_widgets::NavigationBackButtonDispatcher>>,
+    blocked: bool,
+    result: Option<&dyn Any>,
+) {
+    let mut pending = None;
+    if let Some(page) = page {
+        deliver_isolated(&mut pending, || page.report(false, result));
+    }
+    if let Some(scope) = scope {
+        deliver_isolated(&mut pending, || scope.notify_programmatic_pop(false, blocked, result));
+    }
+    resume_isolated(pending);
 }
 
 /// Mounted-route liveness handle.
@@ -290,6 +308,12 @@ impl RouteLifetime {
                 .is_some_and(|result| result.value_type() == value_type)
     }
 
+    fn accepts_pop_result(&self, value_type: TypeId, page_type: Option<TypeId>) -> bool {
+        let state = self.state.borrow();
+        !state.ended
+            && state.result.as_ref().map(|result| result.value_type()).or(page_type) == Some(value_type)
+    }
+
     fn handles_pop_internally(&self) -> bool {
         !self.state.borrow().local_history.is_empty()
     }
@@ -335,7 +359,7 @@ impl RouteLifetime {
     }
 
     fn end_with_result(&self, result: Option<Box<dyn Any>>, pop_local_history: bool) {
-        self.end_reporting_pop(result, pop_local_history, None);
+        self.end_reporting_pop(result, pop_local_history, None, None);
     }
 
     fn end_reporting_pop(
@@ -343,6 +367,7 @@ impl RouteLifetime {
         result: Option<Box<dyn Any>>,
         pop_local_history: bool,
         reported_scope: Option<Rc<incular_widgets::NavigationBackButtonDispatcher>>,
+        page: Option<PagePopPolicy>,
     ) {
         let (callbacks, completion, history) = {
             let mut state = self.state.borrow_mut();
@@ -371,6 +396,9 @@ impl RouteLifetime {
                     entry.detach();
                 }
             });
+        }
+        if let Some(page) = page {
+            deliver_isolated(&mut pending, || page.report(true, result.as_deref()));
         }
         if let Some(scope) = reported_scope {
             deliver_isolated(&mut pending, || {
@@ -465,6 +493,7 @@ impl RouteEntry {
                 transition: route.transition.clone(),
                 request_focus: route.request_focus,
                 directional_traversal_edge_behavior: route.directional_traversal_edge_behavior,
+                pop_policy: route.page_pop_policy.clone(),
             },
             callback,
         ))
@@ -858,16 +887,19 @@ impl Navigator {
             deliver_isolated(&mut pending, move || cleanup(&scope_key));
         }
         let mut reported_scope = effects.reported_pop_scope;
+        let mut reported_page = effects.reported_page_pop;
         for retired in effects.lifetimes {
             // The ended mark is visible before both result observers and
             // other application callbacks. The waiter still receives its
             // original owned value even if an observer panics.
             let reported_scope = reported_scope.take();
+            let reported_page = reported_page.take();
             deliver_isolated(&mut pending, move || {
                 retired.lifetime.end_reporting_pop(
                     retired.result,
                     retired.pop_local_history,
                     reported_scope,
+                    reported_page,
                 );
             });
         }
@@ -1215,6 +1247,7 @@ impl Navigator {
                         transition_content_key: Some(GlobalKey::new()),
                         barrier_curve: None,
                         barrier_builder: None,
+                        page_pop_policy: Default::default(),
                     },
                     restorable: None,
                     key: None,
@@ -1415,7 +1448,8 @@ impl Navigator {
                         std::mem::replace(&mut entry.route.transition, page.transition);
                     let old_presentation =
                         std::mem::replace(&mut entry.route.presentation, page.presentation);
-                    retired_owned.push((old_transition, old_presentation, old_curve, old_barrier_builder));
+                    let old_pop_policy = std::mem::replace(&mut entry.route.page_pop_policy, page.pop_policy);
+                    retired_owned.push((old_transition, old_presentation, old_curve, old_barrier_builder, old_pop_policy));
                     next.push(entry);
                     added.push(false);
                 } else {
@@ -1437,6 +1471,7 @@ impl Navigator {
                             transition_content_key: Some(GlobalKey::new()),
                             barrier_curve: None,
                             barrier_builder: None,
+                            page_pop_policy: page.pop_policy,
                         },
                         restorable: None,
                         key: page.key,
@@ -1625,36 +1660,67 @@ impl Navigator {
     ) -> PopResult {
         let observed = {
             let state = self.state.borrow();
-            state.routes.last().and_then(|top| {
-                let scope = state.mounted_pop_scopes.get(&top.route.id)?.upgrade()?;
-                Some(((top.route.id, state.revision), scope))
+            state.routes.last().map(|top| {
+                let scope = state.mounted_pop_scopes.get(&top.route.id).and_then(std::rc::Weak::upgrade);
+                let page = top.page_based.then(|| top.route.page_pop_policy.clone());
+                ((top.route.id, state.revision), scope, page)
             })
         };
-        let Some((expected, scope)) = observed else {
-            return self.pop_current(None, result);
+        let Some((expected, scope, page)) = observed else {
+            return PopResult::Empty;
         };
+        // Check the page first, including a root that would otherwise
+        // bubble. The permission callback runs without borrowing the stack.
         if respect_widget_veto {
-            if scope.has_blocking_pop_guard() {
-                scope.notify_programmatic_pop(false, true, result.as_deref());
+            if page.as_ref().is_some_and(|page| !page.permits())
+                || scope.as_ref().is_some_and(|scope| scope.has_blocking_pop_guard())
+            {
+                report_page_pop_failure(&page, &scope, true, result.as_deref());
                 return PopResult::Blocked;
             }
-            if !self.can_pop() {
+            if (scope.is_some() || page.is_some()) && !self.can_pop() {
                 return PopResult::Empty;
             }
         }
-        let attempt = self.pop_current_with_scope(Some(expected), result, Some(scope.clone()));
+        let attempt = self.pop_current_with_scope(Some(expected), result, scope.clone());
         if matches!(attempt, PopResult::Blocked | PopResult::HandledLocally) {
-            scope.notify_programmatic_pop(
-                false,
-                matches!(attempt, PopResult::Blocked),
-                result.as_deref(),
-            );
+            report_page_pop_failure(&page, &scope, matches!(attempt, PopResult::Blocked), result.as_deref());
         }
         attempt
     }
 
     pub(crate) fn pop_without_mounted_observers(&self) -> PopResult {
-        self.pop_current(None, &mut None)
+        let (expected, can_pop, policy) = {
+            let state = self.state.borrow();
+            let Some(top) = state.routes.last() else {
+                return PopResult::Empty;
+            };
+            (
+                (top.route.id, state.revision),
+                state.routes.len() > 1 || top.lifetime.handles_pop_internally(),
+                top.page_based.then(|| top.route.page_pop_policy.clone()),
+            )
+        };
+        if let Some(policy) = policy && !policy.permits() {
+            policy.report(false, None);
+            return PopResult::Blocked;
+        }
+        if !can_pop {
+            return PopResult::Empty;
+        }
+        self.pop_current(Some(expected), &mut None)
+    }
+
+    fn current_page_pop_policy(&self) -> Option<PagePopPolicy> {
+        let state = self.state.borrow();
+        let top = state.routes.last().filter(|top| top.page_based)?;
+        Some(top.route.page_pop_policy.clone())
+    }
+
+    /// Whether the current declarative page explicitly prevents a guarded pop.
+    #[doc(hidden)]
+    pub fn current_page_blocks_pop(&self) -> bool {
+        self.current_page_pop_policy().is_some_and(|page| !page.permits())
     }
 
     fn pop_current(
@@ -1680,7 +1746,10 @@ impl Navigator {
                 || (!top.lifetime.handles_pop_internally()
                     && result
                         .as_deref()
-                        .is_some_and(|value| !top.lifetime.accepts_result(value.type_id())))
+                        .is_some_and(|value| !top.lifetime.accepts_pop_result(
+                            value.type_id(),
+                            top.page_based.then(|| top.route.page_pop_policy.result_type()).flatten(),
+                        )))
             {
                 return PopResult::Blocked;
             }
@@ -1689,7 +1758,7 @@ impl Navigator {
         if guard.is_some_and(|guard| guard(&candidate) == PopDecision::Deny) {
             return PopResult::Blocked;
         }
-        let (route, lifetime, cleanup, page_removal) = {
+        let (route, lifetime, cleanup, page_removal, page_pop) = {
             let mut state = self.state.borrow_mut();
             if state.revision != revision
                 || state.routes.last().map(|entry| entry.route.id) != Some(candidate.id)
@@ -1721,12 +1790,14 @@ impl Navigator {
                 .and_then(|route| route.scope_key.clone())
                 .zip(state.route_scope_cleanup.clone());
             let page_removal = entry.page_removal(state.on_did_remove_page.as_ref());
-            (entry.route, entry.lifetime, cleanup, page_removal)
+            let page_pop = entry.page_based.then(|| entry.route.page_pop_policy.clone());
+            (entry.route, entry.lifetime, cleanup, page_removal, page_pop)
         };
         let current = self.current();
         let mut effects = CommitEffects::default();
         effects.page_removal = page_removal;
         effects.reported_pop_scope = pop_scope;
+        effects.reported_page_pop = page_pop;
         effects.cleanups.extend(cleanup);
         effects.lifetimes.push(RouteRetirement {
             lifetime,
@@ -2480,7 +2551,7 @@ impl BackDispatcher {
         }
 
         let navigator = self.navigator();
-        if !navigator.can_pop() {
+        if !navigator.can_pop() && navigator.current_page_pop_policy().is_none() {
             return BackDispatchReport::unhandled(depth);
         }
         match navigator.maybe_pop() {

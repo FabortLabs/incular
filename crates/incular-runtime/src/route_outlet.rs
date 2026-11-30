@@ -2248,6 +2248,7 @@ impl RouteOutlet {
         }
 
         let can_handle_pop = self.navigator.can_pop()
+            || self.navigator.current_page_blocks_pop()
             || snapshot.active.is_some_and(|route| {
                 self.route_back_scopes.borrow().get(&route)
                     .is_some_and(|scope| scope.has_blocking_pop_guard())

@@ -33,9 +33,6 @@ impl Navigator {
     #[must_use]
     pub fn mounted_pop_attempt(&self) -> incular_widgets::PopAttempt {
         use incular_widgets::PopAttempt;
-        if !self.can_pop() {
-            return PopAttempt::unhandled();
-        }
         match self.pop_without_mounted_observers() {
             crate::PopResult::Popped(_) => PopAttempt::popped(None),
             crate::PopResult::HandledLocally => PopAttempt::rejected(),
@@ -61,6 +58,7 @@ impl Navigator {
             return false;
         };
         self.can_pop()
+            && !self.current_page_blocks_pop()
             && !self.will_handle_pop_internally(route.id)
             && route.transition.route_animation().is_some()
             && self

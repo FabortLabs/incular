@@ -1,6 +1,7 @@
 use incular_core::reactivity::DependencySource;
 use incular_core::time::Instant;
 use std::{
+    any::{Any, TypeId},
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
     time::Duration,
@@ -17,6 +18,32 @@ use typed_builder::TypedBuilder;
 
 use super::{PageKey, RouteBarrierBuilder, RouteId, RouteSettings};
 use crate::route_secondary::RouteSecondary;
+
+type PageResultCallback = Rc<dyn Fn(bool, Option<&dyn Any>)>;
+
+#[derive(Clone, Default)]
+pub(crate) struct PagePopPolicy {
+    can_pop: Option<Rc<dyn Fn() -> bool>>,
+    observer: Option<(TypeId, PageResultCallback)>,
+}
+
+impl PagePopPolicy {
+    pub(crate) fn permits(&self) -> bool {
+        self.can_pop.as_ref().is_none_or(|guard| guard())
+    }
+
+    pub(crate) fn result_type(&self) -> Option<TypeId> {
+        self.observer.as_ref().map(|(kind, _)| *kind)
+    }
+
+    pub(crate) fn report(&self, did_pop: bool, result: Option<&dyn Any>) {
+        if let Some((kind, callback)) = &self.observer
+            && result.is_none_or(|value| value.type_id() == *kind)
+        {
+            callback(did_pop, result);
+        }
+    }
+}
 
 /// A reusable description of a navigable screen.
 ///
@@ -52,6 +79,8 @@ pub struct Page {
     /// Overrides what arrow-key traversal does at the route's focus boundary.
     #[builder(default, setter(strip_option))]
     pub directional_traversal_edge_behavior: Option<TraversalEdgeBehavior>,
+    #[builder(default, setter(skip))]
+    pub(crate) pop_policy: PagePopPolicy,
 }
 
 /// Rust-native route presentation composition.
@@ -176,7 +205,38 @@ impl Page {
             transition: RouteTransition::None,
             request_focus: None,
             directional_traversal_edge_behavior: None,
+            pop_policy: PagePopPolicy::default(),
         }
+    }
+
+    /// Whether a guarded pop may remove this page. Defaults to true.
+    #[must_use]
+    pub fn can_pop(mut self, can_pop: bool) -> Self {
+        self.pop_policy.can_pop = (!can_pop).then(|| Rc::new(|| false) as Rc<dyn Fn() -> bool>);
+        self
+    }
+
+    /// Reads the current permission when a guarded pop is attempted.
+    #[must_use]
+    pub fn can_pop_when(mut self, can_pop: impl Fn() -> bool + 'static) -> Self {
+        self.pop_policy.can_pop = Some(Rc::new(can_pop));
+        self
+    }
+
+    /// Receives both vetoed and committed declarative-page pops. The result
+    /// is borrowed before it is returned to the caller or completed.
+    #[must_use]
+    pub fn on_pop_invoked_with_result<T: 'static>(
+        mut self,
+        callback: impl Fn(bool, Option<&T>) + 'static,
+    ) -> Self {
+        self.pop_policy.observer = Some((
+            TypeId::of::<T>(),
+            Rc::new(move |did_pop, value| {
+                callback(did_pop, value.and_then(|value| value.downcast_ref::<T>()));
+            }),
+        ));
+        self
     }
 
     /// Assigns the stable reconciliation identity for declarative builds.
@@ -255,6 +315,8 @@ pub struct Route {
     pub(crate) barrier_curve: Option<Rc<Curve>>,
     #[builder(default, setter(skip))]
     pub(crate) barrier_builder: Option<RouteBarrierBuilder>,
+    #[builder(default, setter(skip))]
+    pub(crate) page_pop_policy: PagePopPolicy,
 }
 
 impl Route {
@@ -276,6 +338,7 @@ impl Route {
             transition_content_key: None,
             barrier_curve: None,
             barrier_builder: None,
+            page_pop_policy: PagePopPolicy::default(),
         }
     }
     pub(crate) fn assign_identity(&mut self, id: RouteId) {
@@ -646,6 +709,7 @@ impl From<Page> for Route {
             .transition(page.transition);
         route.request_focus = page.request_focus;
         route.directional_traversal_edge_behavior = page.directional_traversal_edge_behavior;
+        route.page_pop_policy = page.pop_policy;
         route
     }
 }

@@ -42,3 +42,15 @@ keys while earlier exits overlap without duplicate visible routes.
 Pinned :4839 updates the page history while an independently pushed
 dialog pops and waits for its actual result to complete. All five
 originals and seventeen focused native checks passed.
+
+## Page pop vetoes and typed results
+
+Pinned :6161 passed. The native ports configure the permissions and
+typed callbacks on the declarative pages themselves, not a substitute
+global guard. Bool and String attempts are reported once whether
+vetoed or committed. A veto keeps the same page and result; an accepted
+pop removes that page and reveals the previous one. The explicitly
+vetoing root reports its original integer and stays mounted. It also
+consumes an actual platform Back without a typed payload, although the
+structural `can_pop` getter remains false. Replacing a keyed page's
+policy keeps its route identity but never calls the retired callback.
