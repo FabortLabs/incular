@@ -30,3 +30,10 @@ the very same frame, and dismissing its controller removes that
 hit target. The retained native accessibility suite also checks the
 nested overlay's world bounds, order and actions. Regular anchored
 popups keep their existing measurements.
+
+A supplemental scrollable-overlay test dirties a tight viewport's row on
+the same frame as the anchor. Before the fix the row saw anchor size
+12×12, then 30×30 in two callbacks for the same revision. The viewport's
+local layout boundary now waits for its popup's deferred layout, so it
+only sees 30×30. Ordinary scrollable views still use their local layout
+boundaries. This supplemental case does not add upstream ledger credit.

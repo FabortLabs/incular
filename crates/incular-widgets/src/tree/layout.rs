@@ -474,19 +474,16 @@ impl WidgetTree {
                 // An ancestor's layout already reached this boundary.
                 continue;
             }
+            if let Some(popup) = self.deferred_popup_ancestor(id) {
+                // A tight viewport inside an overlay still waits for the
+                // anchor and its new geometry. Let placement reach it.
+                self.retain_boundary_layout_dirty(id, Some(popup));
+                continue;
+            }
             if self.layout_boundary_depth(id, root).is_none() {
                 // A kept-alive sliver child can go off-screen after this
-                // work was queued. Preserve dirtiness up to that parked row
-                // so it reaches the boundary when it is laid out again.
-                let mut current = id;
-                while let Some(node) = self.renders.get_mut(current.0) {
-                    node.dirty.insert(DirtyFlags::LAYOUT);
-                    self.render_measurements.get_mut().remove(&current);
-                    let Some(parent) = node.parent.filter(|_| !node.parked) else {
-                        break;
-                    };
-                    current = parent;
-                }
+                // work was queued. Preserve dirtiness up to that parked row.
+                self.retain_boundary_layout_dirty(id, None);
                 continue;
             }
             if let Some(constraints) = self.renders.get(id.0).and_then(|node| node.constraints) {
@@ -497,6 +494,46 @@ impl WidgetTree {
             }
         }
         Ok(())
+    }
+
+    fn deferred_popup_ancestor(&self, mut id: RenderObjectId) -> Option<RenderObjectId> {
+        if self.tracked.transient_portals.is_empty() {
+            return None;
+        }
+        loop {
+            let node = self.renders.get(id.0)?;
+            if node.parked {
+                return None;
+            }
+            if self.is_deferred_popup(id) {
+                return Some(id);
+            }
+            id = node.parent?;
+        }
+    }
+
+    fn is_deferred_popup(&self, id: RenderObjectId) -> bool {
+        self.renders.get(id.0).is_some_and(|node| {
+            matches!(node.object.kind(), RenderKind::Positioned { .. })
+        }) && self.transient_popup_marker(id).is_some_and(|marker| marker.layout_slot.is_some())
+    }
+
+    fn retain_boundary_layout_dirty(
+        &mut self,
+        mut current: RenderObjectId,
+        stop_at: Option<RenderObjectId>,
+    ) {
+        while let Some(node) = self.renders.get_mut(current.0) {
+            node.dirty.insert(DirtyFlags::LAYOUT);
+            self.render_measurements.get_mut().remove(&current);
+            if stop_at == Some(current) {
+                break;
+            }
+            let Some(parent) = node.parent.filter(|_| !node.parked) else {
+                break;
+            };
+            current = parent;
+        }
     }
 
     fn layout_boundary_depth(&self, mut id: RenderObjectId, root: RenderObjectId) -> Option<usize> {
@@ -1912,12 +1949,7 @@ impl WidgetTree {
             if needs_layout {
                 self.render_measurements.get_mut().remove(&render);
             }
-            let deferred_popup = propagate_layout
-                && needs_layout
-                && self.renders.get(render.0).is_some_and(|node| {
-                    matches!(node.object.kind(), RenderKind::Positioned { .. })
-                })
-                && self.transient_popup_marker(render).is_some_and(|marker| marker.layout_slot.is_some());
+            let deferred_popup = propagate_layout && needs_layout && self.is_deferred_popup(render);
             let node = self.render_live_mut(render, "dirty propagation render must remain live");
             node.dirty.insert(flags);
             // Overlay placement lays this child out independently. Its

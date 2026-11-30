@@ -1249,3 +1249,40 @@ fn a_portal_discovered_by_deferred_layout_places_and_hits_in_the_same_frame() {
     host.tap(Offset::new(100., 80.));
     assert_eq!(taps.get(), 1);
 }
+
+#[test]
+fn a_dirty_popup_viewport_waits_for_updated_anchor_geometry() {
+    use incular_widgets::{Align, Alignment, CustomScrollView, SliverToBoxAdapter};
+
+    let extent = Rc::new(Cell::new(12.));
+    let anchor_revision = Rc::new(Cell::new(0));
+    let row_revision = Rc::new(Cell::new(0));
+    let row_events = Rc::new(RefCell::new(Vec::new()));
+    let anchor = Widget::stateful_layout_builder(anchor_revision.clone(), {
+        let extent = extent.clone();
+        move |_, _| SizedBox::square(extent.get()).into()
+    });
+    let content = portal(anchor)
+        .show(true)
+        .overlay_child_layout_builder({
+            let (row_events, row_revision) = (row_events.clone(), row_revision.clone());
+            move |_, info| {
+                let events = row_events.clone();
+                let revision = row_revision.clone();
+                let row = Widget::stateful_layout_builder(row_revision.clone(), move |_, _| {
+                    events.borrow_mut().push((revision.get(), info.anchor_rect.size));
+                    SizedBox::square(40.).into()
+                });
+                CustomScrollView::new([Box::new(SliverToBoxAdapter::new(row)) as Box<dyn incular_widgets::Sliver>]).into()
+            }
+        });
+    let root = Directionality::new(TextDirection::Ltr, Align::new(Alignment::TOP_LEFT, content));
+    let mut host = Host::mount(root.into());
+    assert_eq!(*row_events.borrow(), [(0, Size::new(12., 12.))]);
+    extent.set(30.);
+    anchor_revision.set(1);
+    row_revision.set(1);
+    host.frame();
+    assert_eq!(*row_events.borrow(), [(0, Size::new(12., 12.)), (1, Size::new(30., 30.))]);
+    assert!(!host.runtime.frame_requested());
+}
