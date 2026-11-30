@@ -55,6 +55,21 @@ pub trait SingleChildLayoutDelegate: 'static {
 
     /// The box's size, then constrained to `constraints`. Defaults to the
     /// biggest size the constraints allow.
+    ///
+    /// A custom implementation must return a size; it cannot leave a
+    /// mutable render object's size unset.
+    ///
+    /// ```compile_fail,E0308
+    /// use incular_config::Constraints;
+    /// use incular_core::Size;
+    /// use incular_widgets::SingleChildLayoutDelegate;
+    ///
+    /// struct MissingSize;
+    /// impl SingleChildLayoutDelegate for MissingSize {
+    ///     fn get_size(&self, _: Constraints) -> Size {}
+    ///     fn should_relayout(&self, _: &Self) -> bool { false }
+    /// }
+    /// ```
     fn get_size(&self, constraints: Constraints) -> Size {
         constraints.biggest()
     }

@@ -6795,3 +6795,13 @@ packages/flutter/test/rendering/pipeline_owner_tree_test.dart	734	cannot adopt/d
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	790	visitChildren visits all children	partial-match	upstream-pipeline-owner-attachment.md
 packages/flutter/test/rendering/pipeline_owner_tree_test.dart	815	printing pipeline owner tree smoke test	reference-ran-incular-open	upstream-pipeline-owner-attachment.md
 packages/flutter/test/rendering/box_test.dart	600	getMinIntrinsicWidth error handling	paired-match	upstream-render-checked-intrinsics.md
+packages/flutter/test/rendering/box_test.dart	111	performLayout error message	partial-match	upstream-render-box-diagnostics.md
+packages/flutter/test/rendering/box_test.dart	139	applyPaintTransform error message	reference-ran-incular-open	upstream-render-box-diagnostics.md
+packages/flutter/test/rendering/box_test.dart	194	Set size error messages	reference-ran-incular-open	upstream-render-box-diagnostics.md
+packages/flutter/test/rendering/box_test.dart	274	Invalid size access error message	reference-ran-incular-open	upstream-render-box-diagnostics.md
+packages/flutter/test/rendering/box_test.dart	300	Does not throw when accessing child size from computeDistanceToActualBaseline	partial-match	upstream-render-box-diagnostics.md
+packages/flutter/test/rendering/box_test.dart	733	UnconstrainedBox.toStringDeep returns useful information	partial-match	upstream-render-box-diagnostics.md
+packages/flutter/test/rendering/box_test.dart	1199	error message	partial-match	upstream-render-box-diagnostics.md
+packages/flutter/test/rendering/box_test.dart	1298	Error message when size has not been set in RenderBox performLayout should be well versed	partial-match	upstream-render-box-diagnostics.md
+packages/flutter/test/rendering/box_test.dart	1329	debugDoingBaseline flag is cleared after exception	partial-match	upstream-render-box-diagnostics.md
+packages/flutter/test/rendering/size_test.dart	13	Stack can layout with top, right, bottom, left 0.0	partial-match	upstream-render-box-diagnostics.md

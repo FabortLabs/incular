@@ -1,0 +1,36 @@
+# Rendering boxes: sizing, hit-test and baseline diagnostics
+
+Ten unchanged pinned Flutter registrations passed. Six mounted native
+fixtures, ten existing actual/dry baseline fixtures and the targeted
+compile-fail check passed.
+
+| Original | Native result |
+| --- | --- |
+| `box_test.dart:111` and `:1298`, missing layout/size | Partial. A default layout delegate supplies the measured parent size and places its child normally. A custom size function without a return value is rejected at compile time. Flutter's mutable missing-size object and its error console do not exist in this API. |
+| `:139`, invalid paint parent-data | Reference only. A mutable Flutter child can be assigned a wrong parent-data subtype. Incular's retained placements don't expose such a setter, so a valid Rust transform wouldn't test the same failure. |
+| `:194`, illicit size mutation/adoption | Reference only. No raw render-object size setter or native equivalent of Dart's debug size provenance. |
+| `:274`, invalid size access during dry layout | Reference only. The retained query and typed layout delegates aren't a Dart RenderBox dry callback with access to a mutable child size. |
+| `:300`, actual-baseline child size | Partial. A native baseline layout legitimately measures a 20×20 padded child and uses its measured height for bottom-edge placement at y=75. The native child has no true alphabetic metric; Flutter uses a custom render class that reports the height as an explicit actual baseline. |
+| `:733`, unconstrained box diagnostics | Partial. A childless centered constraints transform exposes its real render configuration and pending layout/paint flags before layout, and resolves to zero size under loose constraints. This is typed mounted information, not Flutter's detached RenderBox text. |
+| `:1199`, invalid hit tests | Partial. The checked native hit test reports the matching never-laid-out summary and hint; a valid zero-size layout and an ordinary miss still return no target. A real 100×100 layout hits at (99, 99) but not at (100, 100). The second Flutter case fakes an impossible missing size after successful layout; Incular does not expose that override. |
+| `:1329`, baseline recovery after error | Partial. A real rejected initial layout leaves no hittable geometry; a retry on the same tree then resolves a 20 px text baseline. The native lifecycle has no Dart `debugDoingBaseline` flag. |
+| `size_test.dart:13` | Partial. The original's body lays out a 100×100 constrained box under loose constraints. Native gives exactly the same dimensions but does not use Flutter's private `_DebugSize` type. |
+
+No paired credit was added.
+
+```sh
+r=audits/flutter-3.50.0-parity/run-reference-linux.sh
+bash "$r" upstream rendering/box_test.dart \
+  'hit testing error message' 'Does not throw when accessing child size from computeDistanceToActualBaseline' \
+  'debugDoingBaseline flag is cleared after exception' 'Invalid size access error message' \
+  'UnconstrainedBox.toStringDeep returns useful information'
+bash "$r" upstream rendering/box_test.dart \
+  'performLayout error message' 'applyPaintTransform error message' 'Set size error messages' \
+  'Error message when size has not been set in RenderBox performLayout should be well versed'
+bash "$r" upstream rendering/size_test.dart 'Stack can layout with top, right, bottom, left 0.0'
+cargo test --locked --offline -j1 -p incular-widgets \
+  --test flutter350_render_box_diagnostics --test flutter350_layoutbuilder_baseline_parity \
+  -- --test-threads=1
+cargo test --locked --offline -j1 -p incular-widgets \
+  --doc 'custom_layout::SingleChildLayoutDelegate::get_size' -- --test-threads=1
+```

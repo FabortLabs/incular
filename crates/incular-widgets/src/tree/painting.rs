@@ -904,6 +904,41 @@ impl WidgetTree {
             .and_then(|id| self.hit_test_render(id, point, Offset::ZERO))
     }
 
+    /// Hit-tests completed layout, distinguishing an unlaid mounted root from
+    /// an empty tree, an ordinary miss, or a valid zero-size layout.
+    pub fn try_hit_test(
+        &self,
+        point: Offset,
+    ) -> Result<Option<RenderObjectId>, incular_core::FlutterError> {
+        use incular_core::{DiagnosticLevel, ErrorDiagnostic, FlutterError};
+
+        let Some(root) = self.root.and_then(|id| self.render_id(id)) else {
+            return Ok(None);
+        };
+        if self
+            .renders
+            .get(root.0)
+            .is_some_and(|node| node.constraints.is_none())
+        {
+            return Err(FlutterError::try_from_parts([
+                ErrorDiagnostic::new(
+                    "Cannot hit test a render box that has never been laid out.",
+                    DiagnosticLevel::Summary,
+                ),
+                ErrorDiagnostic::new(
+                    format!("The mounted render root {root:?} has no layout geometry."),
+                    DiagnosticLevel::Info,
+                ),
+                ErrorDiagnostic::new(
+                    "If you are trying to perform a hit test during the layout phase itself, make sure you only hit test nodes that have completed layout (e.g. the node's children, after their layout() method has been called).",
+                    DiagnosticLevel::Hint,
+                ),
+            ])
+            .expect("hit-test diagnostics have one leading summary"));
+        }
+        Ok(self.hit_test(point))
+    }
+
     /// The hit policy of this exact retained scroll view, excluding layout
     /// wrappers or underlying viewports that do not own a scroll gesture.
     #[must_use]

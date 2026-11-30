@@ -1,0 +1,140 @@
+use std::{cell::Cell, rc::Rc};
+
+use incular_config::{Alignment, Constraints};
+use incular_core::{Color, DiagnosticLevel, Offset, Size};
+use incular_widgets::{
+    Baseline, ConstraintsTransformBox, CustomSingleChildLayout, Padding, SingleChildLayoutDelegate,
+    SizedBox, Text, TextDirection, Widget,
+    internal::{RenderKind, WidgetTree},
+};
+
+#[test]
+fn hit_test_distinguishes_unlaid_geometry_from_an_ordinary_or_zero_size_miss() {
+    let mut tree = WidgetTree::new();
+    assert_eq!(tree.try_hit_test(Offset::ZERO), Ok(None));
+    let root = tree
+        .mount(Widget::box_(Size::new(100., 100.), Color::WHITE))
+        .unwrap();
+    let render = tree.render_id(root).unwrap();
+    assert_eq!(tree.hit_test(Offset::ZERO), None);
+    let error = tree.try_hit_test(Offset::ZERO).unwrap_err();
+    assert_eq!(
+        error.diagnostics()[0].as_str(),
+        "Cannot hit test a render box that has never been laid out."
+    );
+    assert_eq!(error.diagnostics()[2].level(), DiagnosticLevel::Hint);
+    assert_eq!(
+        error.diagnostics()[2].as_str(),
+        "If you are trying to perform a hit test during the layout phase itself, make sure you only hit test nodes that have completed layout (e.g. the node's children, after their layout() method has been called)."
+    );
+
+    tree.layout(Constraints::tight(Size::ZERO)).unwrap();
+    assert_eq!(tree.try_hit_test(Offset::ZERO), Ok(None));
+    tree.layout(Constraints::tight(Size::new(100., 100.)))
+        .unwrap();
+    assert_eq!(tree.try_hit_test(Offset::new(99., 99.)), Ok(Some(render)));
+    assert_eq!(tree.try_hit_test(Offset::new(100., 100.)), Ok(None));
+}
+
+#[test]
+fn a_failed_initial_layout_can_be_retried_before_measuring_an_actual_baseline() {
+    let reject = Rc::new(Cell::new(true));
+    let transform = {
+        let reject = reject.clone();
+        move |bounds| {
+            if reject.get() {
+                Constraints::try_new(100., 50., 0., 50.)
+            } else {
+                Ok(bounds)
+            }
+        }
+    };
+    let text = Text::new("X").text_direction(TextDirection::Ltr);
+    let baseline = Widget::from(Baseline::new(20., text)).with_key("baseline");
+    let mut tree = WidgetTree::new();
+    tree.mount(ConstraintsTransformBox::try_new(transform, baseline).into())
+        .unwrap();
+    let bounds = Constraints::tight(Size::new(100., 80.));
+    assert!(tree.layout(bounds).is_err());
+    assert!(tree.try_hit_test(Offset::ZERO).is_err());
+    reject.set(false);
+    tree.layout(bounds).unwrap();
+    let baseline = tree.element_with_key(&"baseline".into()).unwrap();
+    assert_eq!(tree.baseline(tree.render_id(baseline).unwrap()), Some(20.));
+}
+
+#[test]
+fn childless_constraints_transform_exposes_a_real_centered_render_kind_before_layout() {
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(
+            ConstraintsTransformBox::empty(ConstraintsTransformBox::unconstrained)
+                .alignment(Alignment::CENTER)
+                .text_direction(TextDirection::Ltr)
+                .into(),
+        )
+        .unwrap();
+    let render = tree.render_id(root).unwrap();
+    assert!(tree.children(root).unwrap().is_empty());
+    assert_eq!(tree.render_needs_layout(render), Some(true));
+    assert_eq!(tree.render_needs_paint(render), Some(true));
+    assert!(
+        matches!(tree.render_object_kind(render), Some(RenderKind::Unconstrained {
+        constrained_axis: None,
+        alignment,
+        transform: Some(_),
+        ..
+    }) if *alignment == Alignment::CENTER)
+    );
+    assert!(tree.try_hit_test(Offset::ZERO).is_err());
+    tree.layout(Constraints::at_most(100., 100.)).unwrap();
+    assert_eq!(tree.root_layout_size(), Some(Size::ZERO));
+}
+
+#[test]
+fn actual_baseline_layout_can_read_its_measured_padding_child_size() {
+    let mut tree = WidgetTree::new();
+    let leaf = Widget::from(Padding::all(10., SizedBox::shrink())).with_key("measured");
+    let root = tree.mount(Baseline::new(75., leaf).into()).unwrap();
+    tree.layout(Constraints::at_most(800., 600.)).unwrap();
+    let leaf = tree.element_with_key(&"measured".into()).unwrap();
+    let child = tree.element_bounds(leaf).unwrap();
+    assert_eq!(child.size, Size::new(20., 20.));
+    assert_eq!(child.origin.y + child.size.height, 75.);
+    assert_eq!(tree.root_layout_size(), Some(Size::new(20., 75.)));
+    assert_eq!(tree.baseline(tree.render_id(root).unwrap()), None);
+}
+
+#[test]
+fn tight_child_size_remains_exact_under_loose_parent_constraints() {
+    let mut tree = WidgetTree::new();
+    tree.mount(SizedBox::square(100.).into()).unwrap();
+    tree.layout(Constraints::at_most(f32::INFINITY, f32::INFINITY))
+        .unwrap();
+    let size = tree.root_layout_size().unwrap();
+    assert_eq!(size.width, 100.);
+    assert_eq!(size.height, 100.);
+    assert_eq!(size, Size::new(100., 100.));
+}
+
+#[test]
+fn a_default_layout_delegate_supplies_size_even_without_a_custom_layout_callback() {
+    struct DefaultSize;
+    impl SingleChildLayoutDelegate for DefaultSize {
+        fn should_relayout(&self, _: &Self) -> bool {
+            false
+        }
+    }
+    let mut tree = WidgetTree::new();
+    let leaf = Widget::from(SizedBox::square(10.)).with_key("leaf");
+    tree.mount(CustomSingleChildLayout::new(DefaultSize, leaf).into())
+        .unwrap();
+    tree.layout(Constraints::at_most(80., 60.)).unwrap();
+    assert_eq!(tree.root_layout_size(), Some(Size::new(80., 60.)));
+    let leaf = tree.element_with_key(&"leaf".into()).unwrap();
+    let bounds = tree.element_bounds(leaf).unwrap();
+    assert_eq!(
+        (bounds.origin, bounds.size),
+        (Offset::ZERO, Size::new(10., 10.))
+    );
+}
