@@ -2,7 +2,7 @@
 
 use incular_config::Alignment;
 use incular_core::Color;
-use incular_image::{ImageHandle, ImageInfo};
+use incular_image::{AnyImageProvider, ImageHandle, ImageInfo, ImageProvider};
 use incular_rendering::{
     BlendMode, ColorFilter, FilterQuality, ImageFilter, Morphology, MorphologyOp,
     UnsupportedImageFilter,
@@ -10,7 +10,10 @@ use incular_rendering::{
 use typed_builder::TypedBuilder;
 
 use crate::tree::{ImageFit, ImageOptions};
-use crate::{AlignmentGeometry, BlurController, ColorFiltered, Image, ImageRepeat, Widget};
+use crate::{
+    AlignmentGeometry, BlurController, Builder, ColorFiltered, IconTheme, ImageRepeat, ProviderImage,
+    Semantics, SizedBox, Widget,
+};
 
 /// A source filter and group opacity that are ready for the retained image.
 pub(crate) struct RasterPaintSources {
@@ -298,26 +301,43 @@ impl From<RawImage> for Widget {
     }
 }
 
-/// An icon that comes from an [`ImageHandle`].
+/// A decoded or provider-backed image in a square icon box.
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
 pub struct ImageIcon {
-    image: ImageHandle,
-    #[builder(
-        default,
-        setter(transform = |size: f32| Some(size.max(0.0)))
-    )]
+    #[builder(default, setter(strip_option))]
+    image: Option<ImageHandle>,
+    #[builder(default, setter(skip))]
+    provider: Option<AnyImageProvider>,
+    #[builder(default, setter(transform = |size: f32| Some(size.max(0.0))))]
     pub(super) size: Option<f32>,
     #[builder(default, setter(strip_option))]
     pub(super) color: Option<Color>,
+    #[builder(default, setter(strip_option, into))]
+    semantic_label: Option<String>,
+    #[builder(default)]
+    use_original_colors: bool,
 }
 
 impl ImageIcon {
+    /// Creates a decoded image icon, or an empty square when no image is set.
     #[must_use]
-    pub fn new(image: ImageHandle) -> Self {
+    pub fn new(image: impl Into<Option<ImageHandle>>) -> Self {
         Self {
-            image,
+            image: image.into(),
+            provider: None,
             size: None,
             color: None,
+            semantic_label: None,
+            use_original_colors: false,
+        }
+    }
+
+    /// Resolves a cache-aware image provider through the standard Image widget.
+    #[must_use]
+    pub fn provider(provider: impl ImageProvider + 'static) -> Self {
+        Self {
+            provider: Some(AnyImageProvider::new(provider)),
+            ..Self::new(None)
         }
     }
 
@@ -330,27 +350,80 @@ impl ImageIcon {
     #[must_use]
     pub fn color(mut self, color: Color) -> Self {
         self.color = Some(color);
+        self.validate_color_policy();
         self
+    }
+
+    /// Supplies the accessible label for either a loaded or an empty icon.
+    #[must_use]
+    pub fn semantic_label(mut self, label: impl Into<String>) -> Self {
+        self.semantic_label = Some(label.into());
+        self
+    }
+
+    /// Keeps source pixels' colors and alpha instead of applying a tint.
+    #[must_use]
+    pub fn use_original_colors(mut self, use_original_colors: bool) -> Self {
+        self.use_original_colors = use_original_colors;
+        self.validate_color_policy();
+        self
+    }
+
+    fn validate_color_policy(&self) {
+        debug_assert!(
+            !self.use_original_colors || self.color.is_none(),
+            "ImageIcon cannot specify a tint while use_original_colors is true"
+        );
     }
 }
 
 impl From<ImageIcon> for Widget {
     fn from(value: ImageIcon) -> Self {
-        let size = value.size.unwrap_or(24.0);
-        let image: Widget = Image::new(value.image)
-            .width(size)
-            .height(size)
-            .fit(ImageFit::ScaleDown)
-            .into();
-        // Icon recolor contract: a flat constant-color tint matching the
-        // `srcIn` blend behavior, sharing RawImage's color-matrix layer;
-        // the source handle is untouched.
-        match value.color {
-            Some(color) => {
-                crate::ColorFiltered::new(incular_rendering::ColorFilter::tint(color), image).into()
+        value.validate_color_policy();
+        Builder::new(move |context| {
+            let theme = context.depend_on::<IconTheme>();
+            let size = value
+                .size
+                .or_else(|| theme.as_ref().and_then(IconTheme::icon_size))
+                .unwrap_or(24.);
+            let child = if value.image.is_some() || value.provider.is_some() {
+                let color = (!value.use_original_colors).then(|| {
+                    let mut color = value
+                        .color
+                        .or_else(|| theme.as_ref().and_then(IconTheme::icon_color))
+                        .unwrap_or(Color::BLACK);
+                    let opacity = theme.as_ref().map_or(1., IconTheme::icon_opacity);
+                    color.alpha = (f32::from(color.alpha) * opacity).round() as u8;
+                    color
+                });
+                let options = ImageOptions {
+                    width: Some(size),
+                    height: Some(size),
+                    fit: Some(ImageFit::ScaleDown),
+                    color,
+                    ..ImageOptions::default()
+                };
+                if let Some(provider) = &value.provider {
+                    ProviderImage::from_erased(provider.clone(), options)
+                        .exclude_from_semantics(true)
+                        .into()
+                } else {
+                    Widget::image(value.image.clone(), options)
+                }
+            } else {
+                SizedBox::square(size).into()
+            };
+
+            let mut semantics = Semantics::new(child).exclude_semantics(true);
+            if let Some(label) = &value.semantic_label {
+                semantics = semantics.label(label.clone());
+                if let Some(direction) = context.text_direction() {
+                    semantics = semantics.text_direction(direction);
+                }
             }
-            None => image,
-        }
+            semantics.into()
+        })
+        .into()
     }
 }
 

@@ -7073,6 +7073,17 @@ packages/flutter/test/widgets/icon_test.dart	369	Theme-level fill, weight, grade
 packages/flutter/test/widgets/icon_test.dart	392	TextStyle's blendMode should bind in foreground property	reference-ran-incular-open	upstream-glyph-icon.md
 packages/flutter/test/widgets/icon_test.dart	412	Throws if given invalid values	paired-match	upstream-glyph-icon.md
 packages/flutter/test/widgets/icon_test.dart	421	Icon does not crash at zero area	paired-match	upstream-glyph-icon.md
+packages/flutter/test/widgets/image_icon_test.dart	18	ImageIcon sizing - no theme, default size	paired-match	upstream-image-icon.md
+packages/flutter/test/widgets/image_icon_test.dart	28	Icon opacity	paired-match	upstream-image-icon.md
+packages/flutter/test/widgets/image_icon_test.dart	40	ImageIcon sizing - no theme, explicit size	paired-match	upstream-image-icon.md
+packages/flutter/test/widgets/image_icon_test.dart	47	ImageIcon sizing - sized theme	paired-match	upstream-image-icon.md
+packages/flutter/test/widgets/image_icon_test.dart	58	ImageIcon sizing - sized theme, explicit size	paired-match	upstream-image-icon.md
+packages/flutter/test/widgets/image_icon_test.dart	69	ImageIcon sizing - sizeless theme, default size	paired-match	upstream-image-icon.md
+packages/flutter/test/widgets/image_icon_test.dart	80	ImageIcon has semantics data	paired-match	upstream-image-icon.md
+packages/flutter/test/widgets/image_icon_test.dart	101	ImageIcon respects IconTheme color by default	paired-match	upstream-image-icon.md
+packages/flutter/test/widgets/image_icon_test.dart	116	ImageIcon ignores IconTheme color when useOriginalColors is true	paired-match	upstream-image-icon.md
+packages/flutter/test/widgets/image_icon_test.dart	133	ImageIcon throws assertion error if color is provided and useOriginalColors is true	paired-match	upstream-image-icon.md
+packages/flutter/test/widgets/image_icon_test.dart	145	ImageIcon does not crash at zero area	paired-match	upstream-image-icon.md
 packages/flutter/test/widgets/reorderable_list_test.dart	401	SliverReorderableList, items inherit DefaultTextStyle, IconTheme	paired-match	upstream-reorderable-proxy-inheritance.md
 packages/flutter/test/widgets/reorderable_list_test.dart	505	ReorderableList supports items with nested list views without throwing layout exception.	paired-match	upstream-reorderable-proxy-inheritance.md
 packages/flutter/test/widgets/reorderable_list_test.dart	561	ReorderableList supports items with nested list views without throwing layout exception.	paired-match	upstream-reorderable-proxy-inheritance.md

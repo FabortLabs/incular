@@ -489,10 +489,10 @@ fn image_icon_tint_and_scale_default() {
             .iter()
             .any(|command| matches!(command, PaintCommand::PushColorFilter { .. }))
     );
-    // Untinted ImageIcon stays a plain image.
+    // Explicitly original-colored ImageIcon stays a plain image.
     let mut plain = WidgetTree::new();
     plain
-        .mount(ImageIcon::new(shared).size(32.).into())
+        .mount(ImageIcon::new(shared).size(32.).use_original_colors(true).into())
         .expect("mount");
     plain
         .layout(Constraints::loose(Size::new(32., 32.)))

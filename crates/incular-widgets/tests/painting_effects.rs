@@ -37,7 +37,8 @@ fn effect_builders_preserve_defaults_and_normalize_values() {
         .size(-2.0)
         .build();
     assert_eq!(icon, ImageIcon::new(handle).size(0.0));
-    assert_eq!(Widget::from(icon).debug_type_name(), "Image");
+    // The ImageIcon keeps inherited theme resolution outside its image.
+    let _: Widget = icon.into();
 
     let grid = GridPaper::builder().build();
     assert_eq!(grid, GridPaper::default());
