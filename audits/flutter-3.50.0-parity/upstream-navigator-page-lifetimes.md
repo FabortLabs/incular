@@ -22,3 +22,22 @@ mounted Native scenes passed:
 
 The focused `flutter350_navigator_interrupted_pages` target passed
 all 21 tests. No production fix was required in these scenarios.
+
+## Page-pop decisions and local history
+
+Unchanged Flutter :979 and :3983 passed. The legacy onPopPage
+decision is separate from both the mounted widget PopScope and the
+declarative Page's modern outcome callback. Its veto leaves the
+retained route, typed result, and removal list unchanged and emits
+no pop outcome, whether called explicitly or through platform Back.
+An accepted legacy decision removes the page once and preserves the
+mounted-scope-before-Page ordering. A reentrant push made by the
+legacy callback cannot be accidentally popped by the older attempt.
+
+A modern PopScope veto does not create a route-local history entry.
+The mounted ModalRoute exposes that the guarded page cannot be
+maybe-popped and does not handle pop internally; explicitly popping
+the route can still retire it.
+
+The 24 declarative page cases, 19 mounted pop and Android Back
+regressions, and focused widget Back dispatch suites passed.

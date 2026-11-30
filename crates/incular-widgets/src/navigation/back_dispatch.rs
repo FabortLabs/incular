@@ -21,7 +21,7 @@ type BackHandler = Rc<dyn Fn() -> BackHandlerResult>;
 type PopCanPop = Rc<dyn Fn() -> bool>;
 type PopInvoked = Rc<dyn Fn(PopAttempt)>;
 type TypedPopInvoked = Rc<dyn Fn(bool, Option<&dyn Any>)>;
-type Fallback = Rc<dyn Fn() -> PopAttempt>;
+type Fallback = Rc<dyn Fn() -> BackHandlerResult>;
 
 /// The result of one platform back/pop attempt.
 ///
@@ -295,8 +295,23 @@ impl BackButtonDispatcher {
         is_current: impl Fn() -> bool + 'static,
         fallback: impl Fn() -> PopAttempt + 'static,
     ) -> Self {
-        let dispatcher = Self::with_fallback(fallback);
-        dispatcher.state.borrow_mut().is_current_route = Some(Rc::new(is_current));
+        Self::for_mounted_route_dispatch(is_current, move || BackHandlerResult::from_pop(fallback()))
+    }
+
+    /// Creates a mounted route scope whose navigation fallback can consume
+    /// Back without reporting a pop attempt (legacy onPopPage veto).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn for_mounted_route_dispatch(
+        is_current: impl Fn() -> bool + 'static,
+        fallback: impl Fn() -> BackHandlerResult + 'static,
+    ) -> Self {
+        let dispatcher = Self::new();
+        {
+            let mut state = dispatcher.state.borrow_mut();
+            state.is_current_route = Some(Rc::new(is_current));
+            state.fallback = Some(Rc::new(fallback));
+        }
         dispatcher
     }
 
@@ -360,7 +375,7 @@ impl BackButtonDispatcher {
     /// `BackDispatcher::dispatch_back` can be adapted here without a crate
     /// dependency cycle.
     pub fn set_fallback(&self, fallback: impl Fn() -> PopAttempt + 'static) {
-        self.state.borrow_mut().fallback = Some(Rc::new(fallback));
+        self.state.borrow_mut().fallback = Some(Rc::new(move || BackHandlerResult::from_pop(fallback())));
     }
 
     /// Removes the final navigation fallback.
@@ -638,7 +653,11 @@ impl BackButtonDispatcher {
         &self,
         fallback: impl Fn() -> PopAttempt + 'static,
     ) -> BackDispatchReport {
-        self.dispatch_back_inner(0, &mut HashSet::new(), Some(Rc::new(fallback)))
+        self.dispatch_back_inner(
+            0,
+            &mut HashSet::new(),
+            Some(Rc::new(move || BackHandlerResult::from_pop(fallback()))),
+        )
     }
 
     fn dispatch_back_inner(
@@ -737,7 +756,7 @@ fn dispatch_pop(
             handled: attempt.handled,
             depth,
             blocked: attempt.blocked,
-            pop: Some(attempt),
+            pop: attempt.pop,
         };
     }
 
@@ -755,14 +774,19 @@ fn dispatch_pop(
         };
     }
 
-    let attempt = fallback.map_or_else(PopAttempt::unhandled, |fallback| fallback());
-    for (_, callback) in &guards {
-        callback(attempt.clone());
+    let attempt = fallback.map_or_else(
+        || BackHandlerResult::from_pop(PopAttempt::unhandled()),
+        |fallback| fallback(),
+    );
+    if let Some(pop) = &attempt.pop {
+        for (_, callback) in &guards {
+            callback(pop.clone());
+        }
     }
     BackDispatchReport {
         handled: attempt.handled,
         depth,
         blocked: attempt.blocked,
-        pop: Some(attempt),
+        pop: attempt.pop,
     }
 }

@@ -689,6 +689,7 @@ struct NavigatorState {
     observers: Vec<std::rc::Weak<NavigatorObserverEntry>>,
     route_pair_observers: Vec<std::rc::Weak<RoutePairCallback>>,
     on_did_remove_page: Option<PageRemovalCallback>,
+    legacy_on_pop_page: Option<LegacyPagePopCallback>,
     /// Flutter `Navigator.transitionDelegate`; `None` uses
     /// [`crate::DefaultTransitionDelegate`].
     transition_delegate: Option<Rc<dyn TransitionDelegate>>,
@@ -750,6 +751,11 @@ impl Drop for NavigatorState {
 
 type RouteScopeCleanup = Rc<dyn Fn(&RouteScopeKey)>;
 type PopGuard = Rc<dyn Fn(&Route) -> PopDecision>;
+type LegacyPagePopCallback = Rc<dyn Fn(&Route, Option<&dyn Any>) -> bool>;
+
+/// Unlike a PopScope denial, legacy onPopPage refusal emits no outcome to
+/// the route's PopScope or its Page callback.
+pub(crate) struct LegacyPageVeto;
 
 /// The scope cleanup owed when `entry` is permanently removed, as a pop
 /// would owe it. Only restorable routes that remove their scope on pop qualify.
@@ -830,6 +836,25 @@ impl Navigator {
     pub fn clear_on_did_remove_page(&self) {
         let retired = self.state.borrow_mut().on_did_remove_page.take();
         drop(retired);
+    }
+
+    /// Installs Flutter's legacy onPopPage decision for declarative routes.
+    /// Returning false silently refuses the pop: no Page or mounted
+    /// PopScope callback fires, and the result remains with the caller.
+    /// Returning true lets the navigator perform the actual pop once.
+    /// Prefer Page pop policy and onDidRemovePage for new applications.
+    pub fn set_on_pop_page(
+        &self,
+        callback: impl Fn(&Route, Option<&dyn Any>) -> bool + 'static,
+    ) {
+        let previous = self.state.borrow_mut().legacy_on_pop_page.replace(Rc::new(callback));
+        drop(previous);
+    }
+
+    /// Removes the legacy declarative pop decision.
+    pub fn clear_on_pop_page(&self) {
+        let previous = { self.state.borrow_mut().legacy_on_pop_page.take() };
+        drop(previous);
     }
 
     /// Registers a lifecycle callback for this navigator.
@@ -1879,18 +1904,20 @@ impl Navigator {
                 return PopResult::Empty;
             }
         }
-        let attempt = self.pop_current_with_scope(Some(expected), result, scope.clone());
+        let Ok(attempt) = self.pop_current_with_scope(Some(expected), result, scope.clone()) else {
+            return PopResult::Blocked;
+        };
         if matches!(attempt, PopResult::Blocked | PopResult::HandledLocally) {
             report_page_pop_failure(&page, &scope, matches!(attempt, PopResult::Blocked), result.as_deref());
         }
         attempt
     }
 
-    pub(crate) fn pop_without_mounted_observers(&self) -> PopResult {
+    pub(crate) fn pop_without_mounted_observers(&self) -> Result<PopResult, LegacyPageVeto> {
         let (expected, can_pop, policy) = {
             let state = self.state.borrow();
             let Some(top) = state.routes.last() else {
-                return PopResult::Empty;
+                return Ok(PopResult::Empty);
             };
             (
                 (top.route.id, state.revision),
@@ -1900,12 +1927,12 @@ impl Navigator {
         };
         if let Some(policy) = policy && !policy.permits() {
             policy.report(false, None);
-            return PopResult::Blocked;
+            return Ok(PopResult::Blocked);
         }
         if !can_pop {
-            return PopResult::Empty;
+            return Ok(PopResult::Empty);
         }
-        self.pop_current(Some(expected), &mut None)
+        self.pop_current_with_scope(Some(expected), &mut None, None)
     }
 
     fn current_page_pop_policy(&self) -> Option<PagePopPolicy> {
@@ -1926,6 +1953,7 @@ impl Navigator {
         result: &mut Option<Box<dyn Any>>,
     ) -> PopResult {
         self.pop_current_with_scope(expected, result, None)
+            .unwrap_or(PopResult::Blocked)
     }
 
     fn pop_current_with_scope(
@@ -1933,11 +1961,11 @@ impl Navigator {
         expected: Option<(RouteId, u64)>,
         result: &mut Option<Box<dyn Any>>,
         pop_scope: Option<Rc<incular_widgets::NavigationBackButtonDispatcher>>,
-    ) -> PopResult {
-        let (candidate, guard, revision) = {
+    ) -> Result<PopResult, LegacyPageVeto> {
+        let (candidate, guard, legacy, revision) = {
             let state = self.state.borrow();
             let Some(top) = state.routes.last() else {
-                return PopResult::Empty;
+                return Ok(PopResult::Empty);
             };
             if expected.is_some_and(|expected| expected != (top.route.id, state.revision))
                 || (!top.lifetime.handles_pop_internally()
@@ -1948,19 +1976,33 @@ impl Navigator {
                             top.page_based.then(|| top.route.page_pop_policy.result_type()).flatten(),
                         )))
             {
-                return PopResult::Blocked;
+                return Ok(PopResult::Blocked);
             }
-            (top.route.clone(), state.pop_guard.clone(), state.revision)
+            (
+                top.route.clone(),
+                state.pop_guard.clone(),
+                top.page_based.then(|| state.legacy_on_pop_page.clone()).flatten(),
+                state.revision,
+            )
         };
         if guard.is_some_and(|guard| guard(&candidate) == PopDecision::Deny) {
-            return PopResult::Blocked;
+            return Ok(PopResult::Blocked);
+        }
+        if let Some(callback) = &legacy
+            && (self.revision() != revision || !callback(&candidate, result.as_deref()))
+        {
+            return Err(LegacyPageVeto);
         }
         let (route, lifetime, cleanup, page_removal, page_pop) = {
             let mut state = self.state.borrow_mut();
             if state.revision != revision
                 || state.routes.last().map(|entry| entry.route.id) != Some(candidate.id)
             {
-                return PopResult::Blocked;
+                return if legacy.is_some() {
+                    Err(LegacyPageVeto)
+                } else {
+                    Ok(PopResult::Blocked)
+                };
             }
             let local = state
                 .routes
@@ -1973,7 +2015,7 @@ impl Navigator {
                 self.publish_modal_changes(&mut pending);
                 deliver_isolated(&mut pending, move || local.notify_removed());
                 resume_isolated(pending);
-                return PopResult::HandledLocally;
+                return Ok(PopResult::HandledLocally);
             }
             let entry = state
                 .routes
@@ -2009,7 +2051,7 @@ impl Navigator {
             .events
             .extend(Self::active_transition(Some(route.clone()), current));
         self.dispatch_effects(effects);
-        PopResult::Popped(Box::new(route))
+        Ok(PopResult::Popped(Box::new(route)))
     }
     pub fn pop(&self) -> Option<Route> {
         match self.pop_reporting_mounted_scope(false, &mut None) {

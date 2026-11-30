@@ -6571,3 +6571,5 @@ packages/flutter/test/widgets/navigator_test.dart	1037	Page-based route pop befo
 packages/flutter/test/widgets/navigator_test.dart	1066	Pages update does update overlay correctly	paired-match	upstream-navigator-page-lifetimes.md
 packages/flutter/test/widgets/navigator_test.dart	3810	can initialize with pages list	paired-match	upstream-navigator-page-lifetimes.md
 packages/flutter/test/widgets/navigator_test.dart	4315	can work with pageless route	paired-match	upstream-navigator-page-lifetimes.md
+packages/flutter/test/widgets/navigator_test.dart	979	Should not call pop invoked if onPopPage veto	paired-match	upstream-navigator-page-lifetimes.md#page-pop-decisions-and-local-history
+packages/flutter/test/widgets/navigator_test.dart	3983	ModalRoute must comply with willHandlePopInternally when there is a PopScope	paired-match	upstream-navigator-page-lifetimes.md#page-pop-decisions-and-local-history

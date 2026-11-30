@@ -891,3 +891,151 @@ fn pageless_routes_reorder_with_their_owner_and_do_not_remove_page_declarations(
         assert_eq!(declaration.borrow().len(), remaining);
     }
 }
+
+/// navigator_test.dart:979
+#[test]
+fn a_legacy_page_pop_veto_keeps_mounted_pop_scopes_and_page_callbacks_silent() {
+    use incular_widgets::PopScope;
+
+    let nav = Navigator::new();
+    let vetoes = Rc::new(RefCell::new(Vec::new()));
+    let traces = Rc::new(RefCell::new(Vec::new()));
+    let scope = PopScope::new(Widget::from(Text::new("Page 2")).with_key("Page 2"))
+        .on_pop_invoked_with_any_result({
+            let traces = traces.clone();
+            move |did_pop, result| {
+                traces.borrow_mut().push((
+                    "scope",
+                    did_pop,
+                    result
+                        .and_then(|result| result.downcast_ref::<String>())
+                        .cloned(),
+                ));
+            }
+        });
+    let top = Page::new("Page 2", scope)
+        .key(PageKey::new("2").unwrap())
+        .on_pop_invoked_with_result({
+            let traces = traces.clone();
+            move |did_pop, value: Option<&String>| {
+                traces.borrow_mut().push(("page", did_pop, value.cloned()))
+            }
+        });
+    let removed = Rc::new(RefCell::new(Vec::<String>::new()));
+    nav.set_on_did_remove_page({
+        let removed = removed.clone();
+        move |page| removed.borrow_mut().push(page.name)
+    });
+    nav.set_on_pop_page({
+        let vetoes = vetoes.clone();
+        move |route, result| {
+            assert_eq!(route.name, "Page 2");
+            vetoes.borrow_mut().push(
+                result
+                    .and_then(|result| result.downcast_ref::<String>())
+                    .cloned(),
+            );
+            false
+        }
+    });
+    let mut host = Host::mount_navigator(nav, [page("Page 1"), top]);
+    let id = host.id();
+    let revision = host.nav.revision();
+    assert!(host.nav.pop().is_none());
+    host.settle(1);
+    assert_only_page(&host, "Page 2", &["Page 1", "Page 2"]);
+    assert!(traces.borrow().is_empty());
+    assert_eq!(vetoes.take(), [None::<String>]);
+
+    assert!(
+        host.runtime.handle_pop_route(),
+        "the veto consumes physical Back without bubbling"
+    );
+    assert_eq!(
+        host.nav.pop_with_result("retained result".to_owned()).err(),
+        Some("retained result".to_owned())
+    );
+    assert_eq!(vetoes.take(), [None, Some("retained result".to_owned())]);
+    assert_eq!(host.nav.revision(), revision);
+    assert_eq!(host.id(), id);
+    assert!(traces.borrow().is_empty() && removed.borrow().is_empty());
+
+    host.nav.set_on_pop_page(|route, result| {
+        assert_eq!(route.name, "Page 2");
+        assert_eq!(
+            result
+                .and_then(|result| result.downcast_ref::<String>())
+                .map(String::as_str),
+            Some("allow")
+        );
+        true
+    });
+    assert_eq!(host.nav.pop_with_result("allow".to_owned()).unwrap().id, id);
+    host.settle(1_100_000);
+    assert_only_page(&host, "Page 1", &["Page 1", "Page 2"]);
+    assert_eq!(removed.take(), ["Page 2"]);
+    assert_eq!(
+        traces.take(),
+        [
+            ("scope", true, Some("allow".to_owned())),
+            ("page", true, Some("allow".to_owned())),
+        ]
+    );
+}
+
+/// navigator_test.dart:3983
+#[test]
+fn a_pop_scope_veto_is_not_registered_as_route_local_history() {
+    use incular_navigation::ModalRoute;
+    use incular_widgets::PopScope;
+
+    let scope = PopScope::new(Widget::from(Text::new("page2")).with_key("page2")).can_pop(false);
+    let mut host = Host::mount([page("page1"), Page::new("page2", scope)]);
+    let tree = host.runtime.tree();
+    let top = tree.element_with_key(&Key::from("page2")).unwrap();
+    let modal = tree
+        .with_element_context(top, |context| ModalRoute::of(context).unwrap())
+        .unwrap();
+    assert!(!modal.will_handle_pop_internally());
+    assert_eq!(
+        modal.pop_disposition(),
+        incular_navigation::RoutePopDisposition::DoNotPop
+    );
+
+    // The explicit pop invokes the route, not the widget-level maybePop veto.
+    assert_eq!(host.nav.pop().unwrap().id, modal.id());
+    host.settle(2);
+    assert_only_page(&host, "page1", &["page1", "page2"]);
+}
+
+#[test]
+fn a_legacy_decision_cannot_pop_an_unrelated_route_pushed_by_its_callback() {
+    use incular_widgets::PopScope;
+
+    let records = Rc::new(RefCell::new(Vec::new()));
+    let scope = PopScope::new(Widget::from(Text::new("candidate")).with_key("candidate"))
+        .on_pop_invoked({
+            let records = records.clone();
+            move |popped| records.borrow_mut().push(popped)
+        });
+    let nav = Navigator::new();
+    let host = Host::mount_navigator(nav.clone(), [page("home"), Page::new("candidate", scope)]);
+    let id = host.id();
+    nav.set_on_pop_page({
+        let nav = nav.clone();
+        move |candidate, _| {
+            assert_eq!(candidate.id, id);
+            nav.push(Route::from(page("followup")));
+            true
+        }
+    });
+    assert!(nav.pop().is_none());
+    assert_eq!(nav.current().unwrap().name, "followup");
+    assert!(records.borrow().is_empty());
+    // The unkeyed, pageless route ignores the declarative-only hook.
+    assert_eq!(nav.pop().unwrap().name, "followup");
+    assert_eq!(nav.current().unwrap().id, id);
+    nav.clear_on_pop_page();
+    assert_eq!(nav.pop().unwrap().id, id);
+    assert_eq!(records.take(), [true]);
+}

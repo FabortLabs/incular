@@ -26,19 +26,21 @@ impl Navigator {
     /// Floats at the first route so system Back can bubble out of this host.
     #[doc(hidden)]
     pub fn handle_mounted_pop_route(&self) -> bool {
-        self.mounted_pop_attempt().handled
+        self.mounted_dispatch_back().handled
     }
 
     #[doc(hidden)]
     #[must_use]
-    pub fn mounted_pop_attempt(&self) -> incular_widgets::PopAttempt {
-        use incular_widgets::PopAttempt;
-        match self.pop_without_mounted_observers() {
-            crate::PopResult::Popped(_) => PopAttempt::popped(None),
-            crate::PopResult::HandledLocally => PopAttempt::rejected(),
-            crate::PopResult::Blocked => PopAttempt::blocked(),
-            crate::PopResult::Empty => PopAttempt::unhandled(),
-        }
+    pub fn mounted_dispatch_back(&self) -> incular_widgets::BackHandlerResult {
+        use incular_widgets::{BackHandlerResult, PopAttempt};
+        let attempt = match self.pop_without_mounted_observers() {
+            Ok(crate::PopResult::Popped(_)) => PopAttempt::popped(None),
+            Ok(crate::PopResult::HandledLocally) => PopAttempt::rejected(),
+            Ok(crate::PopResult::Blocked) => PopAttempt::blocked(),
+            Ok(crate::PopResult::Empty) => PopAttempt::unhandled(),
+            Err(_) => return BackHandlerResult { handled: true, blocked: true, pop: None },
+        };
+        BackHandlerResult::from_pop(attempt)
     }
 
     /// Flutter `NavigatorState.userGestureInProgress`: whether a user
