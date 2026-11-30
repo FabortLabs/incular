@@ -3250,11 +3250,8 @@ impl Runtime {
         // Reuse the actual hit path, including nested route outlets, to
         // absorb only input over stale mounted navigation.
         let hit = self.hit_for_pointer_event(gesture_window, raw_event, hover_capable);
-        if phase == PointerPhase::Down && !self.begin_navigation_press(raw_event, &hit) {
-            if self.hover_press_hit.as_ref().is_some_and(|press| press.owns(gesture_window, raw_event)) {
-                self.hover_press_hit = None;
-            }
-            return None;
+        if phase == PointerPhase::Down {
+            self.begin_navigation_press(raw_event, &hit);
         }
         if phase == PointerPhase::Down
             && !on_text_handle

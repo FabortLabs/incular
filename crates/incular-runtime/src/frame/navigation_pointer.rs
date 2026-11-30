@@ -4,7 +4,7 @@ use std::{
 };
 
 use super::{PacketContactKey, PointerHitTest, PointerPhase, RawPointerEvent, Runtime};
-use crate::route_outlet::RouteInputFence;
+use incular_widgets::internal::RouteInputFence;
 
 #[derive(Default)]
 pub(super) struct NavigationPointerState {
@@ -56,31 +56,21 @@ impl Runtime {
         true
     }
 
-    pub(super) fn begin_navigation_press(
-        &mut self,
-        event: RawPointerEvent,
-        hit: &PointerHitTest,
-    ) -> bool {
+    pub(super) fn begin_navigation_press(&mut self, event: RawPointerEvent, hit: &PointerHitTest) {
         let fences: Vec<_> = self
             .tree
             .pointer_hit_metadata::<RouteInputFence>(hit)
+            .filter(|fence| fence.is_current())
             .collect();
-        if fences.is_empty() {
-            return true;
+        if !fences.is_empty() {
+            self.navigation_pointers
+                .active
+                .entry((event.device, event.pointer))
+                .or_insert(ScopedPress {
+                    fences,
+                    last: event,
+                });
         }
-        let key = (event.device, event.pointer);
-        if fences.iter().any(|fence| !fence.is_current()) {
-            self.navigation_pointers.suppressed.insert(key);
-            return false;
-        }
-        self.navigation_pointers
-            .active
-            .entry(key)
-            .or_insert(ScopedPress {
-                fences,
-                last: event,
-            });
-        true
     }
 
     pub(super) fn advance_navigation_press(&mut self, event: RawPointerEvent) {

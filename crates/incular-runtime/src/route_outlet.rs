@@ -127,19 +127,6 @@ fn transition_settled(transition: &RouteTransition) -> bool {
     }
 }
 
-/// Pointer contacts are tied to the route actually mounted by this frame,
-/// not to the route the Navigator now intends to build.
-pub(crate) struct RouteInputFence {
-    navigator: Navigator,
-    mounted_route: Option<RouteId>,
-}
-
-impl RouteInputFence {
-    pub(crate) fn is_current(&self) -> bool {
-        self.navigator.current_route_id() == self.mounted_route
-    }
-}
-
 /// The navigation state one frame attempt builds content from: the
 /// authoritative stack revision plus the ordered route identities the
 /// frame composes. Immutable once captured; refreshed (never re-read for
@@ -1147,15 +1134,14 @@ impl RouteOutlet {
                 .clip_behavior(self.navigator.clip_behavior())
                 .into(),
         );
-        let root = incular_widgets::MetaData::new(RouteInputFence {
-            navigator: self.navigator.clone(),
-            mounted_route: attempt.active,
-        })
-        .behavior(incular_widgets::HitTestBehavior::Translucent)
-        .child(root);
+        let root = incular_widgets::internal::RouteInputFence::new({
+            let navigator = self.navigator.clone();
+            let mounted = attempt.active;
+            move || navigator.current_route_id() == mounted
+        }).wrap(root);
         let root = incular_widgets::internal::shared_environment_scope(
             self.navigator_context.clone(),
-            root.into(),
+            root,
         );
         (root.with_key(self.root_key.clone()), attempt)
     }

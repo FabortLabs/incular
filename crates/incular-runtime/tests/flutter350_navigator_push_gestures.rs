@@ -13,8 +13,8 @@ use incular_core::{
 use incular_navigation::{Navigator, Route};
 use incular_runtime::{RouteOutlet, Runtime};
 use incular_widgets::{
-    Align, Alignment, Directionality, GestureDetector, HitTestBehavior, Listener, Positioned, Row,
-    SizedBox, Stack, TapRegionSurface, TextDirection, Widget,
+    Align, Alignment, Directionality, GestureDetector, HitTestBehavior, IgnorePointer, Listener,
+    Positioned, Row, SizedBox, Stack, TapRegionSurface, TextDirection, Widget,
 };
 
 const VIEW: Size = Size {
@@ -32,6 +32,10 @@ struct Scene {
 
 impl Scene {
     fn mount() -> Self {
+        Self::mount_with_observer(None)
+    }
+
+    fn mount_with_observer(observer: Option<Rc<Cell<usize>>>) -> Self {
         let navigator = Navigator::new();
         let log = Rc::new(RefCell::new(Vec::new()));
         let cancelled = Rc::new(Cell::new(0));
@@ -91,11 +95,22 @@ impl Scene {
                 move || {
                     let outside =
                         Widget::from(Positioned::new(outside.clone()).left(500.).top(20.));
-                    TapRegionSurface::new(
-                        SizedBox::from_size(VIEW)
-                            .child(Stack::new([outlet.borrow().widget(), outside])),
-                    )
-                    .into()
+                    let mut children = vec![outlet.borrow().widget(), outside];
+                    if let Some(observer) = &observer {
+                        let observer = observer.clone();
+                        children.push(
+                            Positioned::new(
+                                Listener::new(IgnorePointer::new(SizedBox::square(80.)))
+                                    .behavior(HitTestBehavior::Translucent)
+                                    .on_pointer_down(move |_| observer.set(observer.get() + 1)),
+                            )
+                            .left(80.)
+                            .top(0.)
+                            .into(),
+                        );
+                    }
+                    TapRegionSurface::new(SizedBox::from_size(VIEW).child(Stack::new(children)))
+                        .into()
                 }
             })
             .unwrap();
@@ -225,6 +240,36 @@ fn a_push_cancels_a_pending_gesture_on_the_departing_route() {
 }
 
 #[test]
+fn a_translucent_sibling_still_receives_down_above_a_stale_route() {
+    let observed = Rc::new(Cell::new(0));
+    let mut scene = Scene::mount_with_observer(Some(observed.clone()));
+    let (left, right) = (scene.point("left"), scene.point("right"));
+    scene.tap(1, right);
+    assert_eq!(observed.get(), 1);
+    let hit = scene.runtime.tree().pointer_hit_test(right);
+    assert_eq!(
+        scene
+            .runtime
+            .tree()
+            .pointer_hit_metadata::<incular_widgets::internal::RouteInputFence>(&hit)
+            .count(),
+        1,
+        "the independent listener and route share the hit path before navigation",
+    );
+    scene.log.borrow_mut().clear();
+
+    scene.tap(2, left);
+    scene.assert_push_is_not_built();
+    scene.tap(3, right);
+    assert_eq!(
+        observed.get(),
+        2,
+        "the unrelated hit path still receives input"
+    );
+    assert_eq!(*scene.log.borrow(), ["left"]);
+}
+
+#[test]
 fn blocked_navigation_input_does_not_gate_unrelated_siblings_or_the_next_route() {
     let mut scene = Scene::mount();
     let (left, right, outside) = (
@@ -254,4 +299,111 @@ fn presenting_after_an_out_of_band_push_cancels_the_departing_contact() {
     scene.contact(23, PointerPhase::Up, right);
     assert_eq!(scene.cancelled.get(), 1);
     assert!(scene.log.borrow().is_empty());
+}
+
+#[test]
+fn widgets_app_named_navigation_fences_new_and_held_pointer_contacts() {
+    use std::cell::Cell;
+
+    use incular_widgets::{WidgetsApp, WidgetsAppController};
+
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let cancels = Rc::new(Cell::new(0));
+    let controller = Rc::new(RefCell::new(None::<WidgetsAppController>));
+    let left: Widget = GestureDetector::new(SizedBox::square(80.))
+        .behavior(HitTestBehavior::Opaque)
+        .on_tap({
+            let (controller, events) = (controller.clone(), events.clone());
+            move || {
+                events.borrow_mut().push("left");
+                controller
+                    .borrow()
+                    .as_ref()
+                    .unwrap()
+                    .push_route("/second")
+                    .unwrap();
+            }
+        })
+        .into();
+    let right: Widget = Listener::new(
+        GestureDetector::new(SizedBox::square(80.))
+            .behavior(HitTestBehavior::Opaque)
+            .on_tap({
+                let events = events.clone();
+                move || events.borrow_mut().push("right")
+            }),
+    )
+    .on_pointer_cancel({
+        let cancels = cancels.clone();
+        move |_| cancels.set(cancels.get() + 1)
+    })
+    .into();
+    let app = WidgetsApp::new(Align::new(
+        Alignment::TOP_LEFT,
+        Row::new([left.with_key("app left"), right.with_key("app right")]),
+    ))
+    .route("/second", || {
+        Widget::from(SizedBox::expand()).with_key("app second")
+    });
+    *controller.borrow_mut() = Some(app.controller());
+    let mut runtime = Runtime::new(app.into()).unwrap();
+    runtime.run_frame(Constraints::tight(VIEW)).unwrap();
+    let point = |runtime: &Runtime, key: &'static str| {
+        let tree = runtime.tree();
+        let rect = tree
+            .element_bounds(tree.element_with_key(&key.into()).unwrap())
+            .unwrap();
+        rect.origin + Offset::new(40., 40.)
+    };
+    let contact = |runtime: &mut Runtime, pointer, phase, position| {
+        let _ = runtime.handle_input(InputEvent::PointerWithMetadata {
+            pointer,
+            device: 1,
+            kind: PointerDeviceKind::Touch,
+            buttons: if phase == PointerPhase::Down {
+                PRIMARY_POINTER_BUTTON
+            } else {
+                0
+            },
+            button: Some(PRIMARY_POINTER_BUTTON),
+            sample: PointerSampleMetadata::EMPTY,
+            phase,
+            position,
+        });
+    };
+    let left = point(&runtime, "app left");
+    let right = point(&runtime, "app right");
+    contact(&mut runtime, 23, PointerPhase::Down, right);
+    assert!(events.borrow().is_empty());
+    contact(&mut runtime, 1, PointerPhase::Down, left);
+    contact(&mut runtime, 1, PointerPhase::Up, left);
+    assert_eq!(*events.borrow(), ["left"]);
+    assert_eq!(
+        controller
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .current_route()
+            .location(),
+        "/second"
+    );
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&"app second".into())
+            .is_none()
+    );
+
+    contact(&mut runtime, 42, PointerPhase::Down, right);
+    contact(&mut runtime, 42, PointerPhase::Up, right);
+    contact(&mut runtime, 23, PointerPhase::Up, right);
+    assert_eq!(*events.borrow(), ["left"]);
+    assert_eq!(cancels.get(), 1);
+    runtime.run_frame(Constraints::tight(VIEW)).unwrap();
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&"app second".into())
+            .is_some()
+    );
 }

@@ -20,3 +20,11 @@ mounts. An out-of-band push cancels the pending old contact even when
 the app presents before any further pointer event. The two unchanged
 originals, four native cases, and 32 focused pointer, route-result,
 router-back and tap-region controls passed.
+
+The named-route `WidgetsApp` controller originally had the same
+pre-build tap leak. It now uses the same mounted boundary as a
+`RouteOutlet`. The boundary absorbs during hit testing rather than
+discarding the event after testing; a translucent listener in another
+subtree can still see the new contact on its own path. The mounted
+named-route and translucent-sibling regressions plus 39 nearby controls
+passed. These supplemental checks do not add original scenario credits.

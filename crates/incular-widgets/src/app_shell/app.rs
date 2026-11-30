@@ -397,11 +397,17 @@ impl WidgetsAppController {
                 can_pop: retained.can_pop(),
                 revision: retained.inner.borrow().revision.get(),
             };
+            let mounted_revision = data.revision;
+            let current_revision = retained.inner.borrow().revision.clone();
             let child = retained.build_current_widget();
-            crate::Semantics::new(Widget::environment_scope(data, child))
-                .explicit_child_nodes(true)
-                .scopes_route(true)
-                .into()
+            crate::internal::RouteInputFence::new(move || {
+                current_revision.get() == mounted_revision
+            })
+            .wrap(
+                crate::Semantics::new(Widget::environment_scope(data, child))
+                    .explicit_child_nodes(true)
+                    .scopes_route(true),
+            )
         })
     }
 

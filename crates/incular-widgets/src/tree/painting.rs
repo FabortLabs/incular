@@ -186,6 +186,18 @@ fn claims_overlay_hit(precise: bool, result: &RawHitResult) -> bool {
     }
 }
 
+/// Whether a mounted route is temporarily absorbing hits before its rebuild.
+fn stale_navigation_fence(kind: Option<&WidgetKind>) -> bool {
+    let Some(WidgetKind::RawInput { kind, .. }) = kind else {
+        return false;
+    };
+    let RawInputKind::MetaData { data, .. } = &**kind else {
+        return false;
+    };
+    data.downcast_ref::<crate::internal::RouteInputFence>()
+        .is_some_and(|fence| !fence.is_current())
+}
+
 /// Kinds whose hit-test behavior can claim their own bounds whatever their
 /// children do.
 fn claims_own_bounds(kind: Option<&WidgetKind>) -> bool {
@@ -1204,13 +1216,15 @@ impl WidgetTree {
         {
             return (RawHitResult::default(), None);
         }
-        if matches!(
-            kind,
-            Some(WidgetKind::AbsorbPointer {
-                absorbing: true,
-                ..
-            })
-        ) {
+        if stale_navigation_fence(kind)
+            || matches!(
+                kind,
+                Some(WidgetKind::AbsorbPointer {
+                    absorbing: true,
+                    ..
+                })
+            )
+        {
             if !half_open_hit(node.size, point - self.hit_origin(id, node, origin)) {
                 return (RawHitResult::default(), None);
             }
@@ -2332,6 +2346,9 @@ impl WidgetTree {
             .element_for_render(id)
             .and_then(|element| self.elements.get(element.0))
             .map(|element| element.widget.kind());
+        if stale_navigation_fence(kind) {
+            return half_open_hit(node.size, point - self.hit_origin(id, node, origin)).then_some(id);
+        }
         match kind {
             Some(WidgetKind::IgnorePointer { ignoring: true, .. }) => return None,
             Some(WidgetKind::AbsorbPointer {
@@ -2502,7 +2519,7 @@ impl WidgetTree {
             let widget = self.element_for_render(id)
                 .and_then(|element| self.elements.get(element.0))
                 .map(|element| element.widget.kind());
-            if matches!(widget, Some(
+            if stale_navigation_fence(widget) || matches!(widget, Some(
                 WidgetKind::IgnorePointer { ignoring: true, .. }
                 | WidgetKind::AbsorbPointer { absorbing: true, .. }
             )) {

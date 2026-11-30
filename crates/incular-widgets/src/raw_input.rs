@@ -696,6 +696,31 @@ pub struct MetaData {
     child: Option<Widget>,
 }
 
+/// The active route this mounted input boundary actually presents.
+#[doc(hidden)]
+pub struct RouteInputFence(Rc<dyn Fn() -> bool>);
+
+impl RouteInputFence {
+    #[must_use]
+    pub fn new(is_current: impl Fn() -> bool + 'static) -> Self {
+        Self(Rc::new(is_current))
+    }
+
+    #[must_use]
+    pub fn is_current(&self) -> bool {
+        (self.0)()
+    }
+
+    /// Keep the checked route fence on the actual pointer hit path.
+    #[must_use]
+    pub fn wrap(self, child: impl Into<Widget>) -> Widget {
+        MetaData::new(self)
+            .behavior(HitTestBehavior::Translucent)
+            .child(child)
+            .into()
+    }
+}
+
 impl MetaData {
     #[must_use]
     pub fn new(data: impl Any) -> Self {
