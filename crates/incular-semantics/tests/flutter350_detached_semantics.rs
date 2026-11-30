@@ -129,7 +129,12 @@ fn nodes_cannot_have_foreign_or_multiple_parents_in_a_draft() {
     );
     let root = draft.insert(node.clone().with_children([child])).unwrap();
     assert!(draft.insert(node.with_children([child])).is_none());
-    assert!(draft.to_string_deep(root).unwrap().contains("transform:"));
+    assert!(
+        draft
+            .to_string_deep(root)
+            .unwrap()
+            .contains("Rect.fromLTRB(2.0, 3.0, 3.0, 4.0)")
+    );
 }
 
 #[test]
@@ -189,4 +194,40 @@ fn portable_publication_accepts_the_same_configuration_without_leaking_stale_spa
     let attrs = after.state.text_attributes.as_deref().unwrap();
     assert!(attrs.label.is_empty());
     assert_eq!(attrs.increased_value, [spelling]);
+}
+
+#[test]
+fn fresh_translated_and_scaled_nodes_keep_their_original_geometry_for_publication() {
+    let mut draft = DetachedSemantics::new();
+    let fresh = draft
+        .insert(DetachedSemanticNode::new(rect(0., 0., 0., 0.)))
+        .unwrap();
+    assert_eq!(
+        draft.to_string_deep(fresh).unwrap(),
+        "SemanticsNode#1\n   Rect.fromLTRB(0.0, 0.0, 0.0, 0.0)\n   invisible\n"
+    );
+
+    let mut translated = DetachedSemanticNode::new(rect(50., 10., 20., 30.));
+    translated.transform = Some(Transform::translation(Offset::new(10., 10.)));
+    let translated = draft.insert(translated).unwrap();
+    assert_eq!(
+        draft.to_string_deep(translated).unwrap(),
+        "SemanticsNode#2\n   STALE\n   owner: null\n   Rect.fromLTRB(60.0, 20.0, 80.0, 50.0)\n"
+    );
+    assert_eq!(
+        draft.node(translated).unwrap().local_geometry_description(),
+        "Rect.fromLTRB(50.0, 10.0, 70.0, 40.0), [1.0,0.0,0.0,10.0; 0.0,1.0,0.0,10.0; 0.0,0.0,1.0,0.0; 0.0,0.0,0.0,1.0]"
+    );
+
+    let mut scaled = DetachedSemanticNode::new(rect(50., 10., 20., 30.));
+    scaled.transform = Some(Transform::scale(10.));
+    let scaled = draft.insert(scaled).unwrap();
+    assert_eq!(
+        draft.to_string_deep(scaled).unwrap(),
+        "SemanticsNode#3\n   STALE\n   owner: null\n   Rect.fromLTRB(50.0, 10.0, 70.0, 40.0) scaled by 10.0x\n"
+    );
+    assert_eq!(
+        draft.node(scaled).unwrap().local_geometry_description(),
+        "Rect.fromLTRB(50.0, 10.0, 70.0, 40.0), [10.0,0.0,0.0,0.0; 0.0,10.0,0.0,0.0; 0.0,0.0,1.0,0.0; 0.0,0.0,0.0,1.0]"
+    );
 }

@@ -95,3 +95,15 @@ indentation and child order. This draft uses a separate identity domain
 and does not reserve native accessibility handles or add transform
 storage to mounted nodes. Foreign children, repeated siblings, and
 multiple parents are rejected before changing the draft.
+
+### Geometry and the fresh-node defaults
+
+The pinned `:703` original and the native geometry slice verify that a
+fresh empty node prints only its bounds and invisibility by default.
+An actual (10, 10) translation changes the displayed bounds from
+(50,10)–(70,40) to (60,20)–(80,50); a uniform 10× scale retains the local
+rectangle and reports the factor. Both nodes retain the untransformed
+local bounds and their exact affine entries in the serialized 4×4
+geometry. The adjacent 27 native tests passed. The original remains
+partial until the full hidden-property, flag, action, and data-dump
+assertions are matched.

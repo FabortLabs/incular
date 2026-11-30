@@ -98,7 +98,7 @@ pub struct DetachedSemanticId {
 pub struct DetachedSemanticNode {
     pub bounds: Rect,
     pub transform: Option<Transform>,
-    configuration: SemanticsConfiguration,
+    configuration: Option<SemanticsConfiguration>,
     children: Vec<DetachedSemanticId>,
 }
 
@@ -108,14 +108,14 @@ impl DetachedSemanticNode {
         Self {
             bounds,
             transform: None,
-            configuration: SemanticsConfiguration::default(),
+            configuration: None,
             children: Vec::new(),
         }
     }
 
     #[must_use]
     pub fn with_configuration(mut self, configuration: &SemanticsConfiguration) -> Self {
-        self.configuration = configuration.clone();
+        self.configuration = Some(configuration.clone());
         self
     }
 
@@ -123,6 +123,23 @@ impl DetachedSemanticNode {
     pub fn with_children(mut self, children: impl IntoIterator<Item = DetachedSemanticId>) -> Self {
         self.children = children.into_iter().collect();
         self
+    }
+
+    /// The original local rectangle and, when supplied, the affine matrix
+    /// expressed in the same 4x4 layout as a Flutter semantics update.
+    #[must_use]
+    pub fn local_geometry_description(&self) -> String {
+        let mut result = format_bounds(self.bounds);
+        if let Some(transform) = self.transform {
+            use std::fmt::Write;
+
+            let [a, b, c, d, x, y] = transform.coefficients();
+            let _ = write!(
+                result,
+                ", [{a:.1},{c:.1},0.0,{x:.1}; {b:.1},{d:.1},0.0,{y:.1}; 0.0,0.0,1.0,0.0; 0.0,0.0,0.0,1.0]"
+            );
+        }
+        result
     }
 }
 
@@ -250,32 +267,59 @@ impl DetachedSemantics {
 
     fn properties(node: &DetachedSemanticNode) -> Vec<String> {
         let bounds = node.bounds;
-        let mut result = vec![
-            "STALE".into(),
-            "owner: null".into(),
-            format!(
-                "Rect.fromLTRB({:.1}, {:.1}, {:.1}, {:.1})",
-                bounds.origin.x,
-                bounds.origin.y,
-                bounds.origin.x + bounds.size.width,
-                bounds.origin.y + bounds.size.height
-            ),
-        ];
+        let mut result = Vec::new();
+        if bounds.origin != incular_core::Offset::ZERO
+            || bounds.size != incular_core::Size::ZERO
+            || node.transform.is_some()
+            || node.configuration.is_some()
+            || !node.children.is_empty()
+        {
+            result.push("STALE".into());
+            result.push("owner: null".into());
+        }
+        let geometry = match node.transform {
+            None => format_bounds(bounds),
+            Some(transform) if transform.is_translation() => {
+                format_bounds(transform.transform_rect_bbox(bounds))
+            }
+            Some(transform) => {
+                let [a, b, c, d, x, y] = transform.coefficients();
+                if a > 0. && a == d && b == 0. && c == 0. && x == 0. && y == 0. {
+                    format!("{} scaled by {a:.1}x", format_bounds(bounds))
+                } else {
+                    format!(
+                        "{} transformed by {:?}",
+                        format_bounds(bounds),
+                        transform.coefficients()
+                    )
+                }
+            }
+        };
+        result.push(geometry);
         if bounds.size.width <= 0. || bounds.size.height <= 0. {
             result.push("invisible".into());
         }
-        if let Some(transform) = node.transform {
-            result.push(format!("transform: {:?}", transform.coefficients()));
-        }
-        for (name, field) in [
-            ("label", node.configuration.attributed_label()),
-            ("value", node.configuration.attributed_value()),
-            ("hint", node.configuration.attributed_hint()),
-        ] {
-            if !field.as_str().is_empty() {
-                result.push(format!("{name}: {}", field.diagnostic_value()));
+        if let Some(config) = node.configuration.as_ref() {
+            for (name, field) in [
+                ("label", config.attributed_label()),
+                ("value", config.attributed_value()),
+                ("hint", config.attributed_hint()),
+            ] {
+                if !field.as_str().is_empty() {
+                    result.push(format!("{name}: {}", field.diagnostic_value()));
+                }
             }
         }
         result
     }
+}
+
+fn format_bounds(bounds: Rect) -> String {
+    format!(
+        "Rect.fromLTRB({:.1}, {:.1}, {:.1}, {:.1})",
+        bounds.origin.x,
+        bounds.origin.y,
+        bounds.origin.x + bounds.size.width,
+        bounds.origin.y + bounds.size.height
+    )
 }
