@@ -12,10 +12,8 @@ use incular_config::{Axis, Clip, EdgeInsets, WidgetDefaults};
 use incular_scroll::{ScrollController, ScrollPhysics};
 
 use super::{ListItemExtentBuilder, Sliver};
-use crate::{Listener, SliverReorderController, SliverReorderableList, Widget};
-use crate::{tree::Key, tree::WidgetKind};
-
-const LISTENER_MARKER_PREFIX: &str = "\u{1f}incular-reorderable-listener:";
+use crate::{Listener, MetaData, SliverReorderController, SliverReorderableList, Widget};
+use crate::{raw_input::RawInputKind, tree::WidgetKind};
 
 /// Internal description left by a reorderable drag-start listener until its
 /// containing reorderable sliver materializes the row.
@@ -26,44 +24,19 @@ pub(crate) struct ReorderableListenerSpec {
     pub(crate) delayed: bool,
 }
 
-fn marker_key(spec: ReorderableListenerSpec) -> Key {
-    Key::String(format!(
-        "{LISTENER_MARKER_PREFIX}{}:{}:{}",
-        if spec.delayed { 'd' } else { 'i' },
-        if spec.enabled { 'e' } else { 'x' },
-        spec.index
-    ))
-}
-
 fn marker_spec(widget: &Widget) -> Option<ReorderableListenerSpec> {
-    let Key::String(value) = widget.key()? else {
+    let WidgetKind::RawInput {
+        kind,
+        child: Some(_),
+        ..
+    } = widget.kind()
+    else {
         return None;
     };
-    let value = value.strip_prefix(LISTENER_MARKER_PREFIX)?;
-    let mut fields = value.split(':');
-    let delayed = match fields.next()? {
-        "d" => true,
-        "i" => false,
-        _ => return None,
+    let RawInputKind::MetaData { data, .. } = kind.as_ref() else {
+        return None;
     };
-    let enabled = match fields.next()? {
-        "e" => true,
-        "x" => false,
-        _ => return None,
-    };
-    let index = fields.next()?.parse().ok()?;
-    fields.next().is_none().then_some(ReorderableListenerSpec {
-        index,
-        enabled,
-        delayed,
-    })
-}
-
-fn empty_widget() -> Widget {
-    Widget::box_(
-        incular_core::Size::ZERO,
-        incular_core::Color::rgba(0, 0, 0, 0),
-    )
+    data.downcast_ref::<ReorderableListenerSpec>().copied()
 }
 
 /// Removes one listener marker and replaces it with the widget made by
@@ -80,26 +53,21 @@ pub(crate) fn install_listener(
         return None;
     }
     if let Some(spec) = marker_spec(widget) {
-        let mut marked = std::mem::replace(widget, empty_widget());
-        let kind = std::mem::replace(
-            marked.kind_mut(),
-            WidgetKind::Box {
-                size: incular_core::Size::ZERO,
-                color: incular_core::Color::rgba(0, 0, 0, 0),
-            },
-        );
-        let child = match kind {
-            WidgetKind::RawInput {
-                child: Some(child), ..
-            } => child,
-            other => {
-                *marked.kind_mut() = other;
-                marked.set_key(None);
-                marked
-            }
+        let key = widget.key().cloned();
+        let WidgetKind::RawInput { child, .. } = widget.kind_mut() else {
+            unreachable!("listener marker must be raw input");
         };
+        let child = child.take().expect("listener marker has a child");
         *widget = if spec.enabled {
-            wrap(child, spec)
+            let mut wrapped = wrap(child, spec);
+            wrapped.set_key(key);
+            wrapped
+        } else if key.is_some() {
+            // Keep the disabled listener's own key without replacing a
+            // distinct key on its child.
+            let mut listener = Widget::from(Listener::new(child));
+            listener.set_key(key);
+            listener
         } else {
             child
         };
@@ -215,9 +183,7 @@ fn contains_marker(widget: &Widget) -> bool {
 }
 
 fn listener_widget(child: Widget, spec: ReorderableListenerSpec) -> Widget {
-    let mut listener: Widget = Listener::new(child).into();
-    listener.set_key(Some(marker_key(spec)));
-    listener
+    MetaData::new(spec).child(child).into()
 }
 
 /// A wrapper that starts a reorder drag as soon as its pointer sequence

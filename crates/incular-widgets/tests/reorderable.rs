@@ -135,6 +135,75 @@ fn box_reorderable_list_uses_listener_index_and_flutter_callback_conventions() {
 }
 
 #[test]
+fn keyed_drag_listener_retains_its_identity_and_respects_enabled() {
+    let rows = Rc::new(RefCell::new(vec![0, 1, 2, 3]));
+    let list = ReorderableList::new(4, {
+        let rows = rows.clone();
+        move |index| {
+            let row = rows.borrow()[index];
+            Widget::from(ReorderableDragStartListener::new(index, keyed_row(row)).enabled(row != 0))
+                .with_key(row as u64)
+        }
+    })
+    .item_extent(60.)
+    .on_reorder_item({
+        let rows = rows.clone();
+        move |from, to| {
+            let mut rows = rows.borrow_mut();
+            let row = rows.remove(from);
+            rows.insert(to, row);
+        }
+    });
+    let order = list.reorder_controller();
+    let size = Size::new(100., 240.);
+    let key = incular_widgets::internal::Key::Value(1);
+    let mut tree = WidgetTree::new();
+    tree.mount(list.into()).unwrap();
+    tree.layout(Constraints::tight(size)).unwrap();
+    let listener_id = tree.element_with_key(&key).expect("keyed drag listener");
+    let now = std::time::Instant::now();
+
+    for (index, y) in [(0, 30.), (1, 90.)] {
+        let start = now + Duration::from_millis(500 * index);
+        let move_at = start + Duration::from_millis(1);
+        let up_at = start + Duration::from_millis(2);
+        dispatch(&mut tree, 1, start, PointerPhase::Down, Offset::new(10., y));
+        dispatch(
+            &mut tree,
+            1,
+            move_at,
+            PointerPhase::Move,
+            Offset::new(10., 234.),
+        );
+        tree.layout(Constraints::tight(size)).unwrap();
+        dispatch(
+            &mut tree,
+            1,
+            up_at,
+            PointerPhase::Up,
+            Offset::new(10., 234.),
+        );
+        settle(&mut tree, up_at, size);
+        if index == 0 {
+            assert_eq!(
+                order.order(),
+                [0, 1, 2, 3],
+                "disabled handle cannot reorder"
+            );
+            assert_eq!(row_y(&tree, 0), 0.);
+        } else {
+            assert_eq!(
+                order.order(),
+                [0, 2, 1, 3],
+                "keyed enabled handle must reorder"
+            );
+            assert_eq!(row_y(&tree, 1), 120.);
+        }
+    }
+    assert_eq!(tree.element_with_key(&key), Some(listener_id));
+}
+
+#[test]
 fn adjusted_on_reorder_item_reports_post_removal_index_and_same_drop_ends() {
     let reorders = Rc::new(RefCell::new(Vec::new()));
     let ends = Rc::new(RefCell::new(Vec::new()));
