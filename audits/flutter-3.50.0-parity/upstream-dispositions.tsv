@@ -6825,3 +6825,9 @@ packages/flutter/test/rendering/mutations_test.dart	123	marking itself dirty in 
 packages/flutter/test/rendering/mutations_test.dart	147	marking a sibling dirty in performLayout	reference-ran-incular-open	upstream-render-mutation-and-paint-guards.md
 packages/flutter/test/rendering/mutations_test.dart	176	marking a descendant dirty in performLayout	reference-ran-incular-open	upstream-render-mutation-and-paint-guards.md
 packages/flutter/test/rendering/mutations_test.dart	196	marking an out-of-band mutation in performLayout	reference-ran-incular-open	upstream-render-mutation-and-paint-guards.md
+packages/flutter/test/rendering/cached_intrinsics_test.dart	208	Asserts when a RenderBox cannot compute dry baseline	partial-match	upstream-render-dry-baseline-and-web-first-frame.md
+packages/flutter/test/rendering/cached_intrinsics_test.dart	238	Catches inconsistencies between computeDryBaseline and computeDistanceToActualBaseline	partial-match	upstream-render-dry-baseline-and-web-first-frame.md
+packages/flutter/test/rendering/cached_intrinsics_test.dart	261	Accessing RenderBox.size in computeDryBaseline is not allowed	reference-ran-incular-open	upstream-render-dry-baseline-and-web-first-frame.md
+packages/flutter/test/rendering/cached_intrinsics_test.dart	278	debug baseline checks do not freak out when debugCannotComputeDryLayout is called	partial-match	upstream-render-dry-baseline-and-web-first-frame.md
+packages/flutter/test/rendering/aligning_shifted_box_baseline_test.dart	13	DropdownButtonFormField in Wrap in AlertDialog should not crash due to missing computeDryBaseline	scope-excluded	upstream-render-dry-baseline-and-web-first-frame.md
+packages/flutter/test/rendering/first_frame_test.dart	16	Flutter dispatches first frame event on the web only	reference-ran-incular-open	upstream-render-dry-baseline-and-web-first-frame.md

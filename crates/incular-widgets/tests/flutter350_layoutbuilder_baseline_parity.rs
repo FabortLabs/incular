@@ -68,6 +68,39 @@ fn original_twenty_pixel_baseline_places_the_generated_child_at_160() {
 }
 
 #[test]
+fn dry_baseline_rejects_layout_callbacks_without_reusing_the_last_wet_metric() {
+    use std::{cell::Cell, rc::Rc};
+
+    let calls = Rc::new(Cell::new(0));
+    let generator = LayoutBuilder::new({
+        let calls = calls.clone();
+        move |_, _| {
+            calls.set(calls.get() + 1);
+            text_with_baseline(20.)
+        }
+    });
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(generator.into()).unwrap();
+    let render = tree.render_id(root).unwrap();
+    let bounds = Constraints::at_most(100., 100.);
+    assert_eq!(tree.dry_alphabetic_baseline(render, bounds), None);
+    assert_eq!(calls.get(), 0);
+
+    tree.layout(bounds).unwrap();
+    assert_eq!(calls.get(), 1);
+    assert_eq!(tree.baseline(render), Some(20.));
+    for query in [bounds, Constraints::at_most(40., 60.), bounds] {
+        assert_eq!(tree.dry_alphabetic_baseline(render, query), None);
+    }
+    assert_eq!(
+        calls.get(),
+        1,
+        "dry probes never invoke application layout code"
+    );
+    assert_eq!(tree.baseline(render), Some(20.));
+}
+
+#[test]
 fn regenerated_child_replaces_or_clears_the_cached_actual_baseline() {
     let mut tree = WidgetTree::new();
     let make = |actual: Option<f32>| {
