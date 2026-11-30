@@ -36,6 +36,7 @@ use std::time::Duration;
 use incular_config::{Alignment, Constraints, TargetPlatform, TransientPresentation};
 use incular_core::{Offset, Size};
 use incular_gestures::{PointerDeviceKind, RawPointerEvent};
+use incular_platform::SemanticsEvent;
 use incular_rendering::LayerLink;
 use incular_text::RichText;
 use smart_default::SmartDefault;
@@ -250,6 +251,7 @@ impl TooltipGestureFeedback {
         if controller.state.borrow().detached || controller.is_presenting() {
             return;
         }
+        controller.queue_gesture_semantics(long_press);
         let sound = || {
             if let Some(sound) = &self.sound {
                 sound.play(SystemSoundType::Click);
@@ -289,6 +291,8 @@ struct ControllerState {
     pending: Option<PendingTransition>,
     durations: RawTooltipDurations,
     on_triggered: Option<Rc<dyn Fn()>>,
+    accessibility: Option<(crate::tree::SemanticEventSink, String)>,
+    pending_semantics: Vec<SemanticsEvent>,
     revision: Rc<Cell<u64>>,
 }
 
@@ -347,6 +351,8 @@ impl RawTooltipController {
                 pending: None,
                 durations: RawTooltipDurations::default(),
                 on_triggered: None,
+                accessibility: None,
+                pending_semantics: Vec::new(),
                 revision: Rc::new(Cell::new(0)),
             })),
         }
@@ -357,6 +363,21 @@ impl RawTooltipController {
         let controller = Self::new();
         controller.set_durations(durations);
         controller
+    }
+
+    fn queue_gesture_semantics(&self, long_press: bool) {
+        let mut state = self.state.borrow_mut();
+        if state.accessibility.as_ref().is_some_and(|(sink, _)| sink.is_bound()) {
+            state.pending_semantics.push(if long_press {
+                SemanticsEvent::LongPress
+            } else {
+                SemanticsEvent::Tap
+            });
+        }
+    }
+
+    pub(crate) fn take_semantics_events(&self) -> Vec<SemanticsEvent> {
+        std::mem::take(&mut self.state.borrow_mut().pending_semantics)
     }
 
     /// Returns the retained invalidation cell used by `RawTooltip`.
@@ -835,6 +856,8 @@ impl RawTooltipController {
             let mut state = self.state.borrow_mut();
             state.visible = false;
             state.detached = true;
+            state.accessibility = None;
+            state.pending_semantics.clear();
             state.hovering.clear();
             state.last_hover_dismissal = None;
             state.anchor_trigger_down = None;
@@ -957,6 +980,12 @@ impl RawTooltipController {
 fn set_visible(state: &mut ControllerState, visible: bool) -> bool {
     if state.visible == visible {
         return false;
+    }
+    if visible && !state.presentation.as_ref().is_some_and(|presentation| presentation.mounted.get())
+        && let Some((sink, message)) = &state.accessibility
+        && sink.is_bound()
+    {
+        state.pending_semantics.push(SemanticsEvent::Tooltip(message.clone()));
     }
     state.visible = visible;
     if state.animation_style.is_some() {
@@ -1885,7 +1914,7 @@ impl From<RawTooltip> for Widget {
             move |_| TooltipMount {
                 controller: RefCell::new(initial_controller.clone()),
             },
-            move |mount, _| {
+            move |mount, context| {
                 if *mount.controller.borrow() != value.controller {
                     mount
                         .controller
@@ -1897,6 +1926,9 @@ impl From<RawTooltip> for Widget {
                         let mut state = value.controller.state.borrow_mut();
                         state.detached = false;
                         state.tap_to_dismiss = value.enable_tap_to_dismiss;
+                        state.accessibility = context.find::<crate::tree::SemanticEventSink>().map(
+                            |sink| (sink, value.semantic_value().unwrap_or_default()),
+                        );
                     }
                     value.controller.set_durations(value.durations);
                     value

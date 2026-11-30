@@ -26,3 +26,17 @@ and recovery from a singular anchor transform. Both failed again
 against the unchanged preceding master, without this fix; the other
 seven position cases passed on both revisions. They are not new
 failures caused by the semantic container.
+
+## Accessibility channel notifications
+
+Exact pinned case 1648 passed. A mounted native runtime long press sends
+the node-associated longPress event and a separate tooltip message
+without a node ID. The native test installs the window sink, routes
+through SemanticsService and decodes the emitted platform bytes. It
+matches the long-press node ID to the live anchor annotation, checks
+that neither event fires before the deadline, and verifies no callback
+repeats on release. With feedback disabled and on a later programmatic
+show, the tooltip message still arrives without a gesture event.
+All 29 focused native tooltip and platform accessibility codec tests
+passed. Platform hosting is opt-in; the test verifies transport, not
+physical screen-reader speech.

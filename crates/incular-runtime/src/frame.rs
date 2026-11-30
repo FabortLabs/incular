@@ -1299,6 +1299,18 @@ impl Runtime {
         self.tree.set_haptic_feedback_handler(handler);
     }
 
+    /// Installs a nonblocking window-local sink for accessibility events,
+    /// separate from the retained tree's accessibility state. The optional
+    /// node ID identifies node-associated events such as a long press.
+    pub fn set_semantics_event_handler(
+        &mut self,
+        handler: Option<
+            Rc<dyn Fn(Option<incular_semantics::SemanticNodeId>, incular_platform::SemanticsEvent)>,
+        >,
+    ) {
+        self.tree.set_semantics_event_handler(handler);
+    }
+
     fn collect_autofill_context_completions(&mut self) {
         self.text_input_commands.extend(
             self.tree.take_autofill_context_completions().into_iter()

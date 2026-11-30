@@ -55,6 +55,8 @@ impl WidgetTree {
         let dependency_root = DependencyContext::new();
         let haptic_feedback = HapticFeedbackSink::default();
         dependency_root.insert(haptic_feedback.clone());
+        let semantic_events = SemanticEventSink::default();
+        dependency_root.insert(semantic_events.clone());
         let automatic_keep_alives = crate::advanced_slivers::AutomaticKeepAliveQueue::default();
         dependency_root.insert(automatic_keep_alives.clone());
         let environment = RuntimeEnvironment::default();
@@ -114,6 +116,7 @@ impl WidgetTree {
             scroll_storage: FastHashMap::default(),
             input: InputState::default(),
             haptic_feedback,
+            semantic_events,
             semantics: SemanticsTree::new(),
             #[cfg(debug_assertions)]
             semantic_role_issues: Vec::new(),
@@ -853,16 +856,20 @@ impl WidgetTree {
             })
     }
 
-    fn for_each_tooltip_controller(&self, mut visit: impl FnMut(&crate::RawTooltipController)) {
+    fn for_each_tooltip_controller(
+        &self,
+        mut visit: impl FnMut(ElementId, &TransientPortalMarker, &crate::RawTooltipController),
+    ) {
         for id in &self.tracked.transient_portals {
-            let controller = self
+            let marker = self
                 .elements
                 .get(id.0)
                 .and_then(|node| node.environment_override.as_ref())
-                .and_then(|scope| scope.value.downcast_ref::<TransientPortalMarker>())
-                .and_then(|marker| marker.tooltip_timer.as_ref());
-            if let Some(controller) = controller {
-                visit(controller);
+                .and_then(|scope| scope.value.downcast_ref::<TransientPortalMarker>());
+            if let Some(marker) = marker
+                && let Some(controller) = &marker.tooltip_timer
+            {
+                visit(*id, marker, controller);
             }
         }
     }
@@ -871,18 +878,62 @@ impl WidgetTree {
     #[doc(hidden)]
     pub fn pump_tooltip_timers(&self, now: Instant) -> bool {
         let mut pending = false;
-        self.for_each_tooltip_controller(|controller| {
+        self.for_each_tooltip_controller(|portal, marker, controller| {
             controller.tick(now);
             pending |= controller.pending_deadline().is_some()
                 || controller.presentation_is_active();
+            for event in controller.take_semantics_events() {
+                let node = match event {
+                    incular_platform::SemanticsEvent::Tap | incular_platform::SemanticsEvent::LongPress => {
+                        self.tooltip_anchor_semantic_node(portal, marker.anchor_child_index)
+                    }
+                    _ => None,
+                };
+                self.semantic_events.emit(node, event);
+            }
         });
         pending
+    }
+
+    fn tooltip_anchor_semantic_node(
+        &self,
+        portal: ElementId,
+        anchor_index: usize,
+    ) -> Option<SemanticNodeId> {
+        let scope = self.elements.get(portal.0)?;
+        let stack = scope.children.first().and_then(|id| self.elements.get(id.0))?;
+        let anchor = *stack.children.get(anchor_index)?;
+        let mut pending = vec![anchor];
+        while let Some(element) = pending.pop() {
+            if let Some(node) = self.semantic_node_for_element(element) {
+                return Some(node);
+            }
+            if let Some(node) = self.elements.get(element.0) {
+                pending.extend(node.children.iter().rev().copied());
+            }
+        }
+        let mut parent = scope.parent;
+        while let Some(element) = parent {
+            if let Some(node) = self.semantic_node_for_element(element) {
+                return Some(node);
+            }
+            parent = self.elements.get(element.0)?.parent;
+        }
+        None
+    }
+
+    #[doc(hidden)]
+    pub fn set_semantics_event_handler(
+        &mut self,
+        handler: Option<Rc<dyn Fn(Option<SemanticNodeId>, incular_platform::SemanticsEvent)>>,
+    ) {
+        *self.semantic_events.0.borrow_mut() = handler;
     }
 
     /// Deliver a window-global down after hit listeners have marked their
     /// own anchor downs, without consuming a target's ordinary input.
     pub(super) fn notify_tooltips_of_pointer_down(&self, event: incular_gestures::RawPointerEvent) {
-        self.for_each_tooltip_controller(|controller| controller.handle_window_pointer_down(event));
+        self.for_each_tooltip_controller(|_, _, controller| controller.handle_window_pointer_down(event));
     }
 
     /// Tooltips get the first Escape before a focused dismiss shortcut or

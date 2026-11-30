@@ -190,3 +190,143 @@ fn visible_overlay_text_does_not_merge_into_the_anchor_or_break_list_order() {
     labels(semantics, semantics.roots(), &mut traversal);
     assert_eq!(traversal, ["before", "child", "B", "after"]);
 }
+
+#[test]
+fn a_long_press_emits_an_anchor_event_and_the_separate_tooltip_notification() {
+    use incular_core::{
+        Color, InputEvent, Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase,
+        PointerSampleMetadata,
+    };
+    use incular_platform::{
+        AccessibilityMessenger, SemanticsEvent, SemanticsService,
+        message_codecs::{MessageValue, StandardMessageCodec},
+    };
+    use incular_widgets::{TooltipComponentBuilder, Widget};
+    use std::{
+        cell::RefCell,
+        convert::Infallible,
+        future::{Future, ready},
+        rc::Rc,
+    };
+
+    type Messages = Rc<RefCell<Vec<(&'static str, MessageValue)>>>;
+    struct Transport(Messages);
+
+    impl AccessibilityMessenger for Transport {
+        type Error = Infallible;
+
+        fn send_accessibility_message(
+            &mut self,
+            channel: &'static str,
+            bytes: Vec<u8>,
+        ) -> impl Future<Output = Result<(), Self::Error>> {
+            let value = StandardMessageCodec::decode_message(Some(&bytes)).unwrap();
+            self.0.borrow_mut().push((channel, value));
+            ready(Ok(()))
+        }
+    }
+
+    fn message(
+        kind: &str,
+        fields: Vec<(MessageValue, MessageValue)>,
+        node: Option<i64>,
+    ) -> (&'static str, MessageValue) {
+        let key = |s: &str| MessageValue::String(s.into());
+        let mut entries = vec![
+            (key("type"), key(kind)),
+            (key("data"), MessageValue::Map(fields)),
+        ];
+        if let Some(node) = node {
+            entries.push((key("nodeId"), MessageValue::Int(node)));
+        }
+        ("flutter/accessibility", MessageValue::Map(entries))
+    }
+
+    for feedback_enabled in [true, false] {
+        let controller = RawTooltipController::new();
+        let tooltip = RawTooltip::with_builder(
+            Widget::box_(Size::new(100., 100.), Color::WHITE),
+            TooltipComponentBuilder::new(|| Text::new("Foo").into()),
+        )
+        .semantics_tooltip("Foo")
+        .controller(controller.clone())
+        .enable_feedback(feedback_enabled);
+        let mut runtime = Runtime::new(WidgetsApp::new(Center::new(tooltip)).into()).unwrap();
+        let messages = Messages::default();
+        let service = RefCell::new(SemanticsService::new(Transport(messages.clone())));
+        runtime.set_semantics_event_handler(Some(Rc::new(move |node, event| {
+            let attached = node.map(|node| i64::try_from(node.0.index()).unwrap());
+            let mut service = service.borrow_mut();
+            match event {
+                SemanticsEvent::Tooltip(text) => {
+                    assert!(attached.is_none());
+                    pollster::block_on(service.send_tooltip(text)).unwrap();
+                }
+                _ => {
+                    assert!(pollster::block_on(service.send_node_event(attached, event)).unwrap());
+                }
+            }
+        })));
+
+        let start = Instant::now();
+        frame(&mut runtime, start);
+        let (node, _) = runtime
+            .tree()
+            .semantics()
+            .iter()
+            .find(|(_, node)| node.state.tooltip.as_deref() == Some("Foo"))
+            .unwrap();
+        let native_id = i64::try_from(node.0.index()).unwrap();
+        let touch = |runtime: &mut Runtime, phase, millis| {
+            runtime.handle_input_at(
+                InputEvent::PointerWithMetadata {
+                    pointer: 1,
+                    device: 1,
+                    kind: PointerDeviceKind::Touch,
+                    buttons: if phase == PointerPhase::Down {
+                        PRIMARY_POINTER_BUTTON
+                    } else {
+                        0
+                    },
+                    button: Some(PRIMARY_POINTER_BUTTON),
+                    sample: PointerSampleMetadata::EMPTY,
+                    phase,
+                    position: Offset::new(400., 300.),
+                },
+                start + Duration::from_millis(millis),
+            );
+        };
+        touch(&mut runtime, PointerPhase::Down, 10);
+        frame(&mut runtime, start + Duration::from_millis(509));
+        assert!(messages.borrow().is_empty());
+        frame(&mut runtime, start + Duration::from_millis(510));
+        touch(&mut runtime, PointerPhase::Up, 520);
+        frame(&mut runtime, start + Duration::from_millis(530));
+
+        let announcement = message(
+            "tooltip",
+            vec![(
+                MessageValue::String("message".into()),
+                MessageValue::String("Foo".into()),
+            )],
+            None,
+        );
+        let mut expected = Vec::new();
+        if feedback_enabled {
+            expected.push(message("longPress", Vec::new(), Some(native_id)));
+        }
+        expected.push(announcement.clone());
+        assert_eq!(*messages.borrow(), expected);
+
+        controller.hide_at(start + Duration::from_millis(550));
+        frame(&mut runtime, start + Duration::from_millis(560));
+        assert!(controller.ensure_visible_at(start + Duration::from_millis(570)));
+        frame(&mut runtime, start + Duration::from_millis(580));
+        expected.push(announcement);
+        assert_eq!(
+            *messages.borrow(),
+            expected,
+            "programmatic presentation emits no gesture event"
+        );
+    }
+}

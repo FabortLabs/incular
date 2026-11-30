@@ -28,6 +28,24 @@ impl HapticFeedbackSink {
     }
 }
 
+type SemanticEventHandler = Rc<dyn Fn(Option<SemanticNodeId>, incular_platform::SemanticsEvent)>;
+
+#[derive(Clone, Default)]
+pub(crate) struct SemanticEventSink(Rc<RefCell<Option<SemanticEventHandler>>>);
+
+impl SemanticEventSink {
+    pub(crate) fn is_bound(&self) -> bool {
+        self.0.borrow().is_some()
+    }
+
+    fn emit(&self, node: Option<SemanticNodeId>, event: incular_platform::SemanticsEvent) {
+        let handler = self.0.borrow().clone();
+        if let Some(handler) = handler {
+            handler(node, event);
+        }
+    }
+}
+
 /// Sequence numbering widget trees so scroll-attachment owners stay
 /// distinct across trees (and runtimes) even when arena indices overlap.
 static TREE_SEQUENCE: IdGenerator = IdGenerator::new();
@@ -1928,6 +1946,7 @@ pub struct WidgetTree {
     /// Pointer, gesture, drag and scroll-interaction state.
     input: InputState,
     haptic_feedback: HapticFeedbackSink,
+    semantic_events: SemanticEventSink,
     semantics: SemanticsTree,
     #[cfg(debug_assertions)]
     semantic_role_issues: Vec<incular_semantics::SemanticRoleIssue>,

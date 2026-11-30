@@ -255,6 +255,15 @@ impl<M: AccessibilityMessenger> SemanticsService<M> {
             .await
     }
 
+    /// Sends the tooltip text without assigning it to a node ID.
+    pub async fn send_tooltip(
+        &mut self,
+        message: impl Into<String>,
+    ) -> Result<(), SemanticsMessageError<M::Error>> {
+        self.send(None, SemanticsEvent::Tooltip(message.into()))
+            .await
+    }
+
     /// Sends an event for an attached node. Detached nodes are ignored
     /// without encoding or invoking the transport.
     pub async fn send_node_event(
