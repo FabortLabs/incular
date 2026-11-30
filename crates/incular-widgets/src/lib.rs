@@ -60,6 +60,7 @@ mod drag_drop;
 mod editable_paint;
 mod dx;
 mod environment;
+mod glyph_icon;
 mod explicit_animations;
 pub mod extensions;
 mod stateful_builder;
@@ -232,6 +233,7 @@ pub use drag_drop::{
     DragAnchorStrategy, DragDropContext, DragTarget, DragTargetDetails, Draggable,
     DraggableDetails, LongPressDraggable,
 };
+pub use glyph_icon::GlyphIcon;
 pub use environment::{
     ContentSensitivity, DisplayCornerRadii, DefaultSelectionStyle, DefaultTextHeightBehavior, DefaultTextStyle,
     Directionality, IconTheme, InheritedProvider, Localizations, LookupBoundary, MediaQuery,

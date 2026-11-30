@@ -7059,6 +7059,15 @@ packages/flutter/test/widgets/icon_test.dart	112	Icon sizing - no theme, explici
 packages/flutter/test/widgets/icon_test.dart	129	Icon sizing - sized theme, considering text scaler	paired-match	upstream-icon-theme-size-opacity.md
 packages/flutter/test/widgets/icon_test.dart	149	Icon sizing - sized theme, explicit size, considering text scale	paired-match	upstream-icon-theme-size-opacity.md
 packages/flutter/test/widgets/icon_test.dart	171	Icon sizing - sizeless theme, default size, default consideration for text scaler	paired-match	upstream-icon-theme-size-opacity.md
+packages/flutter/test/widgets/icon_test.dart	190	Icon with custom font	paired-match	upstream-glyph-icon.md
+packages/flutter/test/widgets/icon_test.dart	202	Icon with custom font weight	paired-match	upstream-glyph-icon.md
+packages/flutter/test/widgets/icon_test.dart	214	Icon's TextStyle makes sure the font body is vertically center-aligned	paired-match	upstream-glyph-icon.md
+packages/flutter/test/widgets/icon_test.dart	230	Icon with custom fontFamilyFallback	paired-match	upstream-glyph-icon.md
+packages/flutter/test/widgets/icon_test.dart	242	Icon with semantic label	paired-match	upstream-glyph-icon.md
+packages/flutter/test/widgets/icon_test.dart	259	Null icon with semantic label	paired-match	upstream-glyph-icon.md
+packages/flutter/test/widgets/icon_test.dart	274	Changing semantic label from null doesn't rebuild tree 	paired-match	upstream-glyph-icon.md
+packages/flutter/test/widgets/icon_test.dart	300	IconData comparison	paired-match	upstream-glyph-icon.md
+packages/flutter/test/widgets/icon_test.dart	421	Icon does not crash at zero area	paired-match	upstream-glyph-icon.md
 packages/flutter/test/widgets/reorderable_list_test.dart	401	SliverReorderableList, items inherit DefaultTextStyle, IconTheme	paired-match	upstream-reorderable-proxy-inheritance.md
 packages/flutter/test/widgets/reorderable_list_test.dart	505	ReorderableList supports items with nested list views without throwing layout exception.	paired-match	upstream-reorderable-proxy-inheritance.md
 packages/flutter/test/widgets/reorderable_list_test.dart	561	ReorderableList supports items with nested list views without throwing layout exception.	paired-match	upstream-reorderable-proxy-inheritance.md

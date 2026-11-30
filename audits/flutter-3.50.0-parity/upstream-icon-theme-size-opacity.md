@@ -15,9 +15,9 @@ paint commands, not declared dimensions.
   color but its alpha is still multiplied, and that an empty theme
   restores the black and 24-pixel defaults.
 
-Incular uses vector paths, not Flutter icon fonts. These cases compare
-the shared geometry and paint behavior; font-specific variation cases
-are tracked separately.
+These cases use Incular’s vector path API and compare the shared
+geometry and paint behavior. Its separate font-backed icon path is
+covered in [the glyph icon audit](upstream-glyph-icon.md).
 
 ## Opt-in scaling
 

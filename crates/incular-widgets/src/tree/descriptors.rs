@@ -336,6 +336,12 @@ impl Icon {
             fill: true,
         }
     }
+    /// Builds a font-backed icon using the same paragraph renderer as text.
+    #[must_use]
+    pub fn from_data(icon: impl Into<Option<incular_text::IconData>>) -> crate::GlyphIcon {
+        crate::GlyphIcon::new(icon)
+    }
+
     #[must_use]
     pub fn size(mut self, size: f32) -> Self {
         self.size = Some(size.max(0.));
