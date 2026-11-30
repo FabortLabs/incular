@@ -6680,3 +6680,8 @@ packages/flutter/test/widgets/overlay_test.dart	265	insert below	paired-match	up
 packages/flutter/test/widgets/overlay_test.dart	316	insert above	paired-match	upstream-overlay-single-entry.md
 packages/flutter/test/widgets/overlay_test.dart	1304	Can use Positioned within OverlayEntry	paired-match	upstream-overlay-single-entry.md
 packages/flutter/test/widgets/overlay_test.dart	2015	Overlay does not crash at zero area	paired-match	upstream-overlay-single-entry.md
+packages/flutter/test/widgets/overlay_test.dart	208	of method calls getElementForInheritedWidgetOfExactType	paired-match	upstream-overlay-lookup.md
+packages/flutter/test/widgets/overlay_test.dart	864	OverlayState.of() throws when called if an Overlay does not exist	paired-match	upstream-overlay-lookup.md
+packages/flutter/test/widgets/overlay_test.dart	1634	hides Overlay from Overlay.of	paired-match	upstream-overlay-lookup.md
+packages/flutter/test/widgets/overlay_test.dart	1683	hides Overlay from debugCheckHasOverlay	paired-match	upstream-overlay-lookup.md
+packages/flutter/test/widgets/overlay_test.dart	1975	Overlay is not visible from sub-views	paired-match	upstream-overlay-lookup.md

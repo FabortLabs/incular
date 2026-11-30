@@ -7,6 +7,7 @@ mod general_dialog;
 mod hero_controller;
 mod local_history;
 mod navigator;
+mod overlay_lookup;
 mod predictive_back;
 mod pop_error;
 mod presentation;

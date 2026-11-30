@@ -2390,6 +2390,26 @@ impl Widget {
     pub fn debug_type_name(&self) -> &'static str {
         self.type_().name()
     }
+    /// Name of the public descriptor used in ancestor-query diagnostics.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn ancestry_diagnostic_name(&self) -> &'static str {
+        if self.is_lookup_boundary() {
+            return "LookupBoundary";
+        }
+        if let WidgetKind::LayoutBuilder {
+            constraint_dependent: false,
+            retained: None,
+            static_child: None,
+            environment: None,
+            ..
+        } = self.kind()
+        {
+            return "Builder";
+        }
+        self.debug_type_name()
+    }
+
     /// Flutter's `Widget.canUpdate`: the same widget type and key, so an
     /// element can take the other descriptor.
     pub(crate) fn can_update(&self, other: &Self) -> bool {

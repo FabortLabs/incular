@@ -1680,13 +1680,6 @@ impl Overlay {
             .with_drag_feedback_host(feedback_host)
     }
 
-    /// Returns the nearest manual overlay host, if one encloses this
-    /// build. The lookup itself does not subscribe to entry mutations.
-    #[must_use]
-    pub fn maybe_of(context: &incular_widgets::BuildContext<'_>) -> Option<Self> {
-        incular_widgets::LookupBoundary::lookup::<Self>(context)
-    }
-
     /// Appends `entry` on top and returns its identity.
     ///
     /// Panics when the entry is already owned. Use [Self::try_insert] to

@@ -574,6 +574,21 @@ impl<'a> BuildContext<'a> {
             .map(crate::InheritedProvider::new)
     }
 
+    pub(crate) fn root_provider_below_lookup_boundary<T: Any>(
+        &self,
+    ) -> Option<crate::InheritedProvider<T>> {
+        self.inner
+            .root_inherited_provider_before::<T, crate::environment::LookupBoundaryScope>()
+            .map(crate::InheritedProvider::new)
+    }
+
+    /// The widget associated with this borrowed mounted build location.
+    #[must_use]
+    pub fn current_widget(&self) -> Option<&Widget> {
+        let location = self.location?;
+        location.tree.elements.get(location.element.0).map(|element| &element.widget)
+    }
+
     pub(crate) fn depend_below_lookup_boundary<T: Any + Clone>(&self) -> Option<T> {
         self.inner
             .depend_before::<T, crate::environment::LookupBoundaryScope>()

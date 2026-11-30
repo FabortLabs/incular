@@ -610,20 +610,35 @@ impl BuildContext {
 
     #[doc(hidden)]
     pub fn inherited_provider_before<T: Any, Stop: Any>(&self) -> Option<(u64, Rc<T>)> {
+        self.bounded_inherited_provider::<T, Stop>(false)
+    }
+
+    #[doc(hidden)]
+    pub fn root_inherited_provider_before<T: Any, Stop: Any>(&self) -> Option<(u64, Rc<T>)> {
+        self.bounded_inherited_provider::<T, Stop>(true)
+    }
+
+    fn bounded_inherited_provider<T: Any, Stop: Any>(&self, root: bool) -> Option<(u64, Rc<T>)> {
         let stop = TypeId::of::<Stop>();
         let target = TypeId::of::<T>();
         let mut current = Some(self.environment.as_ref());
+        let mut result = None;
         while let Some(environment) = current {
             let values = environment.values.borrow();
             if values.contains_key(&stop) {
-                return None;
+                break;
             }
-            if let Some(value) = values.get(&target) {
-                return Some((environment.id, value.clone().downcast().ok()?));
+            if let Some(value) = values.get(&target)
+                && let Ok(value) = value.clone().downcast::<T>()
+            {
+                result = Some((environment.id, value));
+                if !root {
+                    break;
+                }
             }
             current = environment.parent.as_deref();
         }
-        None
+        result
     }
 
     #[doc(hidden)]

@@ -1427,6 +1427,13 @@ impl LookupBoundary {
         context.provider_below_lookup_boundary()
     }
 
+    /// Reads the outermost retained provider below the nearest boundary,
+    /// without registering a dependency on it.
+    #[must_use]
+    pub fn root_provider<T: Any>(context: &BuildContext<'_>) -> Option<InheritedProvider<T>> {
+        context.root_provider_below_lookup_boundary()
+    }
+
     /// Reads and subscribes to the nearest matching value below the boundary.
     #[must_use]
     pub fn depend_on<T: Any + Clone>(context: &BuildContext<'_>) -> Option<T> {
