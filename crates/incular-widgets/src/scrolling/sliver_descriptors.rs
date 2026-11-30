@@ -775,6 +775,12 @@ impl CustomScrollView {
         self.reverse
     }
 
+    /// The explicit primary request, or None to use the inherited policy.
+    #[must_use]
+    pub const fn primary_setting(&self) -> Option<bool> {
+        self.primary
+    }
+
     #[must_use]
     pub fn get_scroll_direction(&self) -> Axis {
         self.scroll_direction
@@ -791,6 +797,11 @@ impl From<CustomScrollView> for Widget {
 impl CustomScrollView {
     fn into_viewport(mut self, ambient_horizontal_axis: bool) -> Widget {
         let implicit = self.controller.is_none() && self.page_storage_key.is_none();
+        let primary = if ambient_horizontal_axis {
+            PrimaryScrollSelection::for_view(self.controller.is_some(), self.primary)
+        } else {
+            PrimaryScrollSelection::Local
+        };
         let controller = super::scroll_views::scroll_view_controller(
             &mut self.controller, self.primary, self.scroll_direction,
         );
@@ -800,14 +811,19 @@ impl CustomScrollView {
             .physics
             .is_none()
             .then_some(super::scroll_views::InheritedPhysics::Scroll);
-        let mut viewport = custom_scroll_view_widget(self, ambient_horizontal_axis).with_scroll_increment_calculator(increment_calculator);
+        let mut viewport = custom_scroll_view_widget(self, ambient_horizontal_axis, primary)
+            .with_scroll_increment_calculator(increment_calculator);
         if implicit && let WidgetKind::SliverViewport { config } = viewport.kind_mut() {
             Rc::make_mut(config).preserve_implicit_scroll_position = true;
         }
         keep_scroll_offset(super::inherit_physics(viewport, inherit), &controller, key)
     }
 }
-fn custom_scroll_view_widget(value: CustomScrollView, ambient_horizontal_axis: bool) -> Widget {
+fn custom_scroll_view_widget(
+    value: CustomScrollView,
+    ambient_horizontal_axis: bool,
+    primary: PrimaryScrollSelection,
+) -> Widget {
     let controller = value.controller.unwrap_or_default();
     let axis = value.scroll_direction;
     let reverse = value.reverse;
@@ -840,10 +856,11 @@ fn custom_scroll_view_widget(value: CustomScrollView, ambient_horizontal_axis: b
                 .collect();
             Rc::new(SequenceViewportDelegate::centered(render_slivers, center))
         };
-    let delegate = make_delegate(&value.slivers, &controller, reverse);
+    let slivers: Rc<[Box<dyn Sliver>]> = Rc::from(value.slivers);
+    let delegate = make_delegate(&slivers, &controller, reverse);
     let axis_resolution = if ambient_horizontal_axis && axis == Axis::Horizontal {
         let controller = controller.clone();
-        let slivers = value.slivers;
+        let slivers = slivers.clone();
         SliverAxisResolution::InheritedWithDelegate(Rc::new(
             geometry::AlternateSliverDelegate::new(move || {
                 make_delegate(&slivers, &controller, !reverse)
@@ -870,6 +887,12 @@ fn custom_scroll_view_widget(value: CustomScrollView, ambient_horizontal_axis: b
         config.cache_extent = value.cache_extent;
         config.semantic_child_count = value.semantic_child_count;
         config.axis_resolution = axis_resolution;
+        config.primary_selection = primary;
+        if primary != PrimaryScrollSelection::Local {
+            config.primary_delegate = Some(Rc::new(geometry::ControllerSliverDelegate::new(
+                move |controller, reverse| make_delegate(&slivers, controller, reverse),
+            )));
+        }
     }
     widget
 }

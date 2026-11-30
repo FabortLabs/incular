@@ -1783,6 +1783,7 @@ impl Widget {
                     controller,
                     primary_selection: Default::default(),
                     uses_primary_scope: false,
+                    primary_delegate: None,
                     preserve_implicit_scroll_position: false,
                     axis,
                     reverse,

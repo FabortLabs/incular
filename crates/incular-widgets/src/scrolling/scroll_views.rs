@@ -537,6 +537,12 @@ impl Default for ListView {
 }
 
 impl ListView {
+    /// The explicit primary request, or None to use the inherited policy.
+    #[must_use]
+    pub const fn primary_setting(&self) -> Option<bool> {
+        self.primary
+    }
+
     /// Creates a ListView from an explicit collection of child widgets.
     #[must_use]
     pub fn new(children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {

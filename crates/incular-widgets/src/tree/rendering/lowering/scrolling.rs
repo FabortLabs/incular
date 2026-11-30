@@ -137,9 +137,14 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
                         SliverAxisResolution::Inherited => config.reverse = !config.reverse,
                         SliverAxisResolution::InheritedWithDelegate(alternate) => {
                             config.reverse = !config.reverse;
-                            config.delegate = alternate.get();
+                            if !uses_primary_scope {
+                                config.delegate = alternate.get();
+                            }
                         }
                     }
+                }
+                if uses_primary_scope && let Some(primary) = &config.primary_delegate {
+                    config.delegate = primary.get(&config.controller, config.reverse);
                 }
                 Rc::new(config)
             };

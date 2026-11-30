@@ -498,6 +498,35 @@ impl AlternateSliverDelegate {
     }
 }
 
+type PrimaryDelegateBuild = dyn Fn(&ScrollController, bool) -> Rc<dyn SliverViewportDelegate>;
+type PrimaryDelegateCache = (ScrollController, bool, Rc<dyn SliverViewportDelegate>);
+
+/// Custom slivers can subscribe to their controller at construction. Keep the
+/// delegate for the selected primary controller and effective axis direction.
+pub(crate) struct ControllerSliverDelegate {
+    build: Box<PrimaryDelegateBuild>,
+    cached: RefCell<Option<PrimaryDelegateCache>>,
+}
+
+impl ControllerSliverDelegate {
+    pub(super) fn new(
+        build: impl Fn(&ScrollController, bool) -> Rc<dyn SliverViewportDelegate> + 'static,
+    ) -> Self {
+        Self { build: Box::new(build), cached: RefCell::new(None) }
+    }
+
+    pub(crate) fn get(&self, controller: &ScrollController, reverse: bool) -> Rc<dyn SliverViewportDelegate> {
+        if let Some((_, _, delegate)) = self.cached.borrow().as_ref().filter(|(c, r, _)| {
+            c == controller && *r == reverse
+        }) {
+            return delegate.clone();
+        }
+        let delegate = (self.build)(controller, reverse);
+        *self.cached.borrow_mut() = Some((controller.clone(), reverse, delegate.clone()));
+        delegate
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) enum SliverAxisResolution {
     #[default]
@@ -512,6 +541,7 @@ pub struct SliverViewportConfig {
     pub(crate) controller: ScrollController,
     pub(crate) primary_selection: PrimaryScrollSelection,
     pub(crate) uses_primary_scope: bool,
+    pub(crate) primary_delegate: Option<Rc<ControllerSliverDelegate>>,
     /// Preserve the current position when rebuilding a scroll view that
     /// has no caller-supplied controller or PageStorage key.
     pub(crate) preserve_implicit_scroll_position: bool,

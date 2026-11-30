@@ -216,3 +216,103 @@ fn a_default_grid_has_no_explicit_primary_request() {
     assert_eq!(grid.primary_setting(), None);
     assert_eq!(grid.primary(true).primary_setting(), Some(true));
 }
+
+#[test]
+fn a_vertical_custom_scroll_view_inherits_the_primary_on_mobile_only() {
+    use TargetPlatform::{Android, Fuchsia, Ios, Linux, MacOs, Windows};
+    use incular_widgets::{CustomScrollView, Sliver};
+    for (platform, expected) in [
+        (Android, true),
+        (Ios, true),
+        (Fuchsia, true),
+        (Linux, false),
+        (MacOs, false),
+        (Windows, false),
+    ] {
+        let controller = ScrollController::new();
+        let _tree = mounted(
+            platform,
+            &controller,
+            CustomScrollView::new(Vec::<Box<dyn Sliver>>::new()),
+        );
+        assert_eq!(controller.has_clients(), expected, "{platform:?}");
+    }
+}
+
+#[test]
+fn a_forced_primary_custom_view_attaches_the_scope_on_desktop() {
+    use incular_widgets::{CustomScrollView, Sliver};
+    let controller = ScrollController::new();
+    let _tree = mounted(
+        TargetPlatform::Linux,
+        &controller,
+        CustomScrollView::new(Vec::<Box<dyn Sliver>>::new()).primary(true),
+    );
+    assert!(controller.has_clients());
+}
+
+#[test]
+fn custom_slivers_receive_the_selected_controller_and_resolved_rtl_direction() {
+    use incular_config::Axis;
+    use incular_widgets::{
+        CustomScrollView, SizedBox, Sliver, SliverToBoxAdapter, internal::RenderSliver,
+    };
+    use std::{cell::RefCell, rc::Rc};
+
+    struct ObservedSliver {
+        calls: Rc<RefCell<Vec<(ScrollController, Axis, bool)>>>,
+    }
+    impl Sliver for ObservedSliver {
+        fn build(&self, controller: &ScrollController) -> Widget {
+            SliverToBoxAdapter::new(SizedBox::new().width(1200.)).build(controller)
+        }
+
+        fn create_render_sliver(
+            &self,
+            controller: &ScrollController,
+            axis: Axis,
+            reverse: bool,
+        ) -> Box<dyn RenderSliver> {
+            self.calls
+                .borrow_mut()
+                .push((controller.clone(), axis, reverse));
+            SliverToBoxAdapter::new(SizedBox::new().width(1200.))
+                .create_render_sliver(controller, axis, reverse)
+        }
+    }
+
+    let controller = ScrollController::new();
+    let called = Rc::new(RefCell::new(Vec::new()));
+    let custom = CustomScrollView::new([Box::new(ObservedSliver {
+        calls: called.clone(),
+    }) as Box<dyn Sliver>])
+    .scroll_direction(Axis::Horizontal)
+    .primary(true);
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        Directionality::new(
+            TextDirection::Rtl,
+            PrimaryScrollController::new(controller.clone(), custom),
+        )
+        .into(),
+    )
+    .unwrap();
+    tree.layout(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    assert_eq!(
+        called.borrow().last(),
+        Some(&(controller.clone(), Axis::Horizontal, true))
+    );
+    assert!(controller.has_clients());
+    assert_eq!(controller.max_offset(), 400.);
+}
+
+#[test]
+fn default_list_and_custom_views_leave_the_primary_request_unset() {
+    use incular_widgets::{CustomScrollView, Sliver};
+
+    let list = ListView::new(Vec::<Widget>::new());
+    let custom = CustomScrollView::new(Vec::<Box<dyn Sliver>>::new());
+    assert_eq!(list.primary_setting(), None);
+    assert_eq!(custom.primary_setting(), None);
+}
