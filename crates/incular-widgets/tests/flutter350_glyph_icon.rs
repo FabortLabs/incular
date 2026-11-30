@@ -298,3 +298,84 @@ fn changing_icon_weight_changes_the_shaped_glyph_paint_instance() {
     assert_eq!(light.3, 56.);
     assert_eq!(heavy.3, 56.);
 }
+
+#[test]
+fn icon_mirrors_only_directional_glyphs_in_the_resolved_right_to_left_direction() {
+    use incular_config::Alignment;
+    use incular_text::TextOverflow;
+
+    fn mirror(tree: &WidgetTree, id: ElementId) -> Option<&RenderKind> {
+        if let Some(render) = tree.render_id(id)
+            && let Some(kind @ RenderKind::Transform { .. }) = tree.render_object_kind(render)
+        {
+            return Some(kind);
+        }
+        tree.children(id)?
+            .iter()
+            .find_map(|&child| mirror(tree, child))
+    }
+
+    use TextDirection::{Ltr, Rtl};
+    for (ambient, explicit, directional, mirrored) in [
+        (Ltr, None, true, false),
+        (Rtl, None, true, true),
+        (Rtl, Some(Ltr), true, false),
+        (Ltr, Some(Rtl), true, true),
+        (Rtl, None, false, false),
+    ] {
+        let mut icon = Icon::from_data(IconData::new(0x46).match_text_direction(directional));
+        if let Some(explicit) = explicit {
+            icon = icon.text_direction(explicit);
+        }
+        let keyed = Widget::from(icon).with_key("directional icon");
+        let mut tree = WidgetTree::new();
+        let root = tree
+            .mount(Directionality::new(ambient, Center::new(keyed)).into())
+            .unwrap();
+        tree.layout(Constraints::tight(WINDOW)).unwrap();
+        let icon = tree.element_with_key(&"directional icon".into()).unwrap();
+        assert_eq!(tree.element_bounds(icon).unwrap().size, Size::new(24., 24.));
+        let text = glyph(&tree, root).unwrap().0;
+        assert!(matches!(
+            tree.render_object_kind(tree.render_id(text).unwrap()),
+            Some(RenderKind::Text { text_direction, overflow: TextOverflow::Visible, .. })
+                if *text_direction == explicit.unwrap_or(ambient)
+        ));
+        let transform = mirror(&tree, root);
+        assert_eq!(transform.is_some(), mirrored);
+        if let Some(RenderKind::Transform {
+            transform,
+            alignment,
+            transform_hit_tests,
+            ..
+        }) = transform
+        {
+            assert_eq!(transform.coefficients()[..4], [-1., 0., 0., 1.]);
+            assert_eq!(*alignment, Some(Alignment::CENTER));
+            assert!(!transform_hit_tests);
+        }
+        assert_eq!(
+            tree.paint().commands().iter().any(|command| matches!(
+                command, PaintCommand::PushTransform { transform }
+                    if transform.coefficients()[..4] == [-1., 0., 0., 1.]
+            )),
+            mirrored,
+        );
+    }
+}
+
+#[test]
+fn icon_without_glyph_data_still_requires_ambient_or_explicit_direction() {
+    use incular_widgets::internal::TreeError;
+    let mut tree = WidgetTree::new();
+    assert!(matches!(
+        tree.mount(Center::new(Icon::from_data(None)).into()),
+        Err(TreeError::MissingDirectionality { widget: "Icon", .. })
+    ));
+    let icon = Widget::from(Icon::from_data(None).text_direction(TextDirection::Ltr))
+        .with_key("empty icon");
+    tree.mount(Center::new(icon).into()).unwrap();
+    tree.layout(Constraints::tight(WINDOW)).unwrap();
+    let icon = tree.element_with_key(&"empty icon".into()).unwrap();
+    assert_eq!(tree.element_bounds(icon).unwrap().size, Size::new(24., 24.));
+}

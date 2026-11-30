@@ -40,3 +40,14 @@ The foreground blend case at :392 is still partial. The original Flutter
 assertion passed, but the native text foreground currently carries only
 a color. Clearing a box or suppressing the glyph would not implement the
 reference glyph-covered clear blend, so this is not counted as paired.
+
+## Directionality
+
+The additional pinned `glyph_icon_direction_test.dart` probe checks five
+combinations of ambient direction, explicit direction, and
+`IconData.matchTextDirection`. Mirroring is a center-aligned horizontal
+reflection in RTL only, keeps the 24-pixel square, and does not transform
+hit testing. Native assertions inspect the retained text direction,
+transform, and actual paint commands. Both implementations report a
+missing direction even with null glyph data, and accept an explicit
+direction instead. These two probes add evidence, not registration counts.

@@ -162,7 +162,12 @@ impl GlyphIconAxes {
 
 impl From<GlyphIcon> for Widget {
     fn from(value: GlyphIcon) -> Self {
-        Builder::new(move |context| {
+        let requires_directionality = value.text_direction.is_none();
+        let builder = Builder::new(move |context| {
+            let direction = value
+                .text_direction
+                .or_else(|| context.text_direction())
+                .expect("validated icon direction");
             let theme = context.depend_on::<IconTheme>();
             let size = value
                 .size
@@ -221,17 +226,14 @@ impl From<GlyphIcon> for Widget {
                 if let Some(weight) = value.font_weight {
                     style = style.font_weight(weight);
                 }
-                let direction = value.text_direction.or_else(|| context.text_direction());
-                let mut glyph = RichParagraph::new(
+                let glyph = RichParagraph::new(
                     RichText::new(TextSpan::new(glyph.to_string()).style(style))
                         .overflow(TextOverflow::Visible)
                         .text_scaler(TextScaler::NO_SCALING),
-                );
-                if let Some(direction) = direction {
-                    glyph = glyph.text_direction(direction);
-                }
+                )
+                .text_direction(direction);
                 let mut text = Widget::from(glyph);
-                if data.match_text_direction_value() && direction == Some(TextDirection::Rtl) {
+                if data.match_text_direction_value() && direction == TextDirection::Rtl {
                     text = Transform::new(CoreTransform::scale_non_uniform(-1., 1.), text)
                         .alignment(Alignment::CENTER)
                         .transform_hit_tests(false)
@@ -247,7 +249,15 @@ impl From<GlyphIcon> for Widget {
                 semantics = semantics.label(label.clone());
             }
             semantics.into()
-        })
-        .into()
+        });
+        let builder = if requires_directionality {
+            builder.require_directionality(&crate::tree::DirectionRequirement {
+                widget: "Icon",
+                reason: "provide a text direction or an enclosing Directionality",
+            })
+        } else {
+            builder
+        };
+        builder.into()
     }
 }
