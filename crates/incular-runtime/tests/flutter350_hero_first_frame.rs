@@ -143,9 +143,12 @@ impl Scene {
 
     fn laid_out(&self, name: &str) -> Size {
         let tree = self.runtime.tree();
-        tree.element_geometry(tree.element_with_key(&Key::from(name)).unwrap_or_else(|| panic!("missing mounted {name}")))
-            .unwrap()
-            .1
+        tree.element_geometry(
+            tree.element_with_key(&Key::from(name))
+                .unwrap_or_else(|| panic!("missing mounted {name}")),
+        )
+        .unwrap()
+        .1
     }
 }
 
@@ -609,4 +612,82 @@ fn removing_the_departing_hero_midway_through_a_pop_does_not_break_the_return() 
     assert_height(&scene, "home endpoint", 100.);
     assert!(paints(&final_frame, BLUE) && !paints(&final_frame, SHUTTLE));
     assert!(!scene.has("details endpoint") && !scene.has("home shuttle"));
+}
+
+fn exercise_hero_mode(mode: impl Fn(Widget) -> Widget, flies: bool) {
+    let nav = Navigator::new();
+    nav.push(Route::new(
+        "home",
+        mode(sized_endpoint("home", 100., BLUE, 10.)),
+    ));
+    let mut scene = Scene::with_navigator(nav.clone());
+    assert!(paints(&scene.frame(0), BLUE));
+    nav.push(
+        PageRouteBuilder::new("details", sized_endpoint("details", 150., ORANGE, 130.)).build(),
+    );
+    let first = scene.frame(1);
+    assert!(paints(&first, BLUE) && !paints(&first, ORANGE));
+    assert!(scene.has("details endpoint"));
+    let midway = scene.frame(21);
+    assert_eq!(paints(&midway, SHUTTLE), flies);
+    assert_eq!(scene.has("details shuttle"), flies);
+    assert_eq!(paints(&midway, BLUE), !flies);
+    assert_eq!(paints(&midway, ORANGE), !flies);
+    let settled = scene.frame(331);
+    assert!(paints(&settled, ORANGE) && !paints(&settled, BLUE) && !paints(&settled, SHUTTLE));
+}
+
+/// heroes_test.dart:3504
+#[test]
+fn hero_mode_enabled_leaves_the_descendant_eligible_for_flight() {
+    exercise_hero_mode(
+        |child| incular_widgets::HeroMode::new(true, child).into(),
+        true,
+    );
+}
+
+/// heroes_test.dart:3573
+#[test]
+fn hero_mode_disabled_keeps_the_source_in_its_normal_parent() {
+    exercise_hero_mode(
+        |child| incular_widgets::HeroMode::new(false, child).into(),
+        false,
+    );
+}
+
+#[test]
+fn an_enabled_inner_hero_mode_cannot_reenable_a_disabled_outer_subtree() {
+    use incular_widgets::HeroMode;
+    exercise_hero_mode(
+        |child| HeroMode::new(false, HeroMode::new(true, child)).into(),
+        false,
+    );
+}
+
+#[test]
+fn toggling_hero_mode_before_navigation_keeps_the_child_mounted_and_excludes_it() {
+    use incular_core::ValueNotifier;
+    use incular_widgets::{HeroMode, ValueListenableBuilder};
+
+    let enabled = ValueNotifier::new(true);
+    let source = ValueListenableBuilder::new(enabled.clone(), |_, enabled, _| {
+        HeroMode::new(enabled, sized_endpoint("home", 100., BLUE, 10.)).into()
+    });
+    let nav = Navigator::new();
+    nav.push(Route::new("home", source));
+    let mut scene = Scene::with_navigator(nav.clone());
+    assert!(paints(&scene.frame(0), BLUE));
+    let key = Key::from("home endpoint");
+    let mounted = scene.runtime.tree().element_with_key(&key).unwrap();
+
+    assert!(enabled.set_value(false));
+    assert!(paints(&scene.frame(1), BLUE));
+    assert_eq!(scene.runtime.tree().element_with_key(&key), Some(mounted));
+    nav.push(
+        PageRouteBuilder::new("details", sized_endpoint("details", 150., ORANGE, 130.)).build(),
+    );
+    scene.frame(2);
+    let live = scene.frame(22);
+    assert!(paints(&live, BLUE) && paints(&live, ORANGE) && !paints(&live, SHUTTLE));
+    assert_eq!(scene.runtime.tree().element_with_key(&key), Some(mounted));
 }

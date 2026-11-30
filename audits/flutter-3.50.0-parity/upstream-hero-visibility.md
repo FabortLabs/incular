@@ -80,3 +80,27 @@ cargo test --locked --offline -j1 -p incular-runtime \
   --test flutter350_navigator_push_gestures --test flutter350_navigation_initial_focus \
   -- --test-threads=1
 ```
+
+## Enabled, disabled, and nested HeroMode
+
+Pinned :3504 and :3573 passed. On the first hidden measurement frame,
+the source paints and the destination is still laid out. On the next
+frame an enabled source yields a painted shuttle, whereas a disabled
+source remains in its route and both endpoints paint normally without
+a flight. Both cases settle with just the destination.
+
+An authored pinned non-Material control confirms that a disabled
+outer HeroMode prevents a nested enabled mode from opting back in.
+The native nested case previously started a shuttle in error. Effective
+eligibility now follows the enclosing scope, and a mounted toggle
+turns off eligibility without replacing the original element.
+All 25 focused native checks passed.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream \
+  widgets/heroes_test.dart 'Heroes in enabled HeroMode do transition' 'Heroes in disabled HeroMode do not transition'
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe nested_hero_mode_test.dart
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_hero_first_frame --test flutter350_hero_regression \
+  -- --test-threads=1
+```

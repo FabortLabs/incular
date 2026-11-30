@@ -18,7 +18,7 @@ use incular_core::{
 use crate::animation_transitions::AnimationListenerState;
 use crate::tree::{FrameDelegate, FrameGeometry, FrameTick, RetainedState};
 use crate::{
-    AnimationController, AnimationStatus, BuildContext, Curve, IgnorePointer, Offstage, Opacity,
+    AnimationController, AnimationStatus, BuildContext, Builder, Curve, IgnorePointer, Offstage, Opacity,
     Positioned, SizedBox, Stack, TickerMode, Widget,
 };
 
@@ -273,9 +273,24 @@ impl HeroMode {
 #[derive(Clone, Copy)]
 struct HeroModeScope(bool);
 
+thread_local! {
+    static HERO_MODES: [Rc<HeroModeScope>; 2] = [
+        Rc::new(HeroModeScope(false)),
+        Rc::new(HeroModeScope(true)),
+    ];
+}
+
 impl From<HeroMode> for Widget {
     fn from(value: HeroMode) -> Self {
-        Widget::environment_scope(HeroModeScope(value.enabled), value.child)
+        Builder::new(move |context| {
+            // Flutter stops traversal at the first disabled HeroMode. A
+            // descendant cannot opt back in beneath that disabled subtree.
+            let enabled = value.enabled
+                && context.depend_on::<HeroModeScope>().is_none_or(|mode| mode.0);
+            let scope = HERO_MODES.with(|modes| modes[usize::from(enabled)].clone());
+            Widget::shared_environment_scope(scope, value.child.clone())
+        })
+        .into()
     }
 }
 
@@ -431,7 +446,7 @@ impl From<Hero> for Widget {
                 *entry.config.borrow_mut() = value.clone();
                 entry
                     .enabled
-                    .set(context.find::<HeroModeScope>().is_none_or(|mode| mode.0));
+                    .set(context.depend_on::<HeroModeScope>().is_none_or(|mode| mode.0));
                 if let Some(route) = context.find_shared::<RouteHeroesScope>() {
                     route.0.register(entry);
                 }
