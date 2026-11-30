@@ -2377,28 +2377,24 @@ impl WidgetTree {
         }
         let Some(activity) = bracket.activity else {
             finish_header(&mut header);
-            // Releasing a nested hold still settles an out-of-range
-            // position when a child tap won instead of the drag recognizer.
+            // Cancelling a held contact (for example when a child tap
+            // wins) returns to a zero-velocity ballistic. In range this
+            // stays idle; beyond either extent it resumes the rebound.
             if !others_remain
-                && bracket.controller.nested_scroll_coordinator().is_some()
                 && bracket.controller.attachment_id() == Some(bracket.attachment)
                 && !bracket.controller.is_scrolling()
+                && !bracket.controller.has_pending_animation()
+                && !bracket.controller.has_pending_ballistic()
                 && bracket.controller.metrics().out_of_range()
             {
                 let controller = bracket.controller;
                 let from = controller.offset();
-                if let Some(simulation) = bracket.physics.release_simulation(
-                    from,
-                    0.,
-                    controller.min_offset(),
-                    controller.max_offset(),
-                    controller.viewport_extent(),
-                ) {
+                if let Some(simulation) = bracket.physics.release_for_metrics(controller.metrics(), 0.) {
                     let activity = controller.start_owned_activity(ActivityOrigin::Drag);
                     self.input.scroll_flings.push(ScrollFlingDriver {
                         _completion: None,
                         nested_geometry: None,
-                        sample_initial_origin: false,
+                        sample_initial_origin: bracket.physics.has_ballistic_factory(),
                         overscroll: simulation.may_overscroll(),
                         ignores_child_pointers: false,
                         simulation,
