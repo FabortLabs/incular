@@ -1,0 +1,157 @@
+//! Real Cargo metadata and files are the inputs to native preview generation.
+#![cfg(feature = "preview-discovery")]
+
+use std::{fs, path::Path};
+
+use incular_devtools::{
+    preview_manifest::PreviewRegeneration, preview_project::PreviewProject,
+    preview_source_scaffold::PreviewSourceScaffoldError,
+};
+
+const HOST: &str = "[package]\nname='preview-host'\nversion='0.1.0'\n[workspace]\n";
+
+fn put(root: &Path, file: &str, text: &str) {
+    let path = root.join(file);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+fn project(root: &Path, name: &str, symbol: &str) {
+    put(
+        root,
+        "Cargo.toml",
+        &format!("[package]\nname={name:?}\nversion='0.1.0'\n"),
+    );
+    put(
+        root,
+        "src/lib.rs",
+        &format!("incular::widget_preview! {{ pub fn {symbol}() {{ todo!() }} }}"),
+    );
+}
+
+#[test]
+fn an_explicit_project_injects_its_factories_instead_of_the_invocation_project() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    project(&root, "cwd", "cwd_preview");
+    let selected = root.join("project with spaces");
+    project(&selected, "selected", "selected_preview");
+
+    let default = PreviewProject::locate(&root, &[]).unwrap();
+    let implicit = default.prepare_source_scaffold("sdk", HOST).unwrap();
+    assert_eq!(implicit.preview_count, 1);
+    let cwd_content = fs::read_to_string(&implicit.registry_path).unwrap();
+    assert!(cwd_content.contains("_i1::cwd_preview"));
+
+    let explicit = PreviewProject::locate(&root, &["project with spaces".into()]).unwrap();
+    let outcome = explicit.prepare_source_scaffold("sdk", HOST).unwrap();
+    assert_eq!(outcome.preview_count, 1);
+    assert!(outcome.registry_changed);
+    assert_eq!(
+        outcome.registry_path,
+        selected.join(".widget_preview/src/generated_previews.rs")
+    );
+    let source = fs::read_to_string(outcome.registry_path).unwrap();
+    assert!(source.contains("use ::selected as _i1;"));
+    assert!(source.contains("_i1::selected_preview"));
+    assert!(source.contains("project%20with%20spaces"));
+    assert!(!source.contains("cwd_preview"));
+    assert_eq!(
+        fs::read_to_string(implicit.registry_path).unwrap(),
+        cwd_content
+    );
+    for folder in [root, selected] {
+        assert!(!folder.join("Cargo.lock").exists());
+        assert!(!folder.join("target").exists());
+    }
+}
+
+#[test]
+fn workspace_preparation_finds_custom_library_targets_and_preserves_last_good_output() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    put(
+        &root,
+        "Cargo.toml",
+        "[workspace]\nmembers=['gallery','binary']\nresolver='2'\n",
+    );
+    put(
+        &root,
+        "gallery/Cargo.toml",
+        "[package]\nname='gallery-example'\nversion='0.1.0'\n[lib]\nname='gallery_lib'\npath='preview/entry.rs'\n",
+    );
+    put(&root, "gallery/preview/entry.rs", "pub mod widgets;");
+    put(
+        &root,
+        "gallery/preview/widgets.rs",
+        "incular::widget_preview! { pub fn example() { todo!() } }",
+    );
+    put(
+        &root,
+        "binary/Cargo.toml",
+        "[package]\nname='binary'\nversion='0.1.0'\n",
+    );
+    put(
+        &root,
+        "binary/src/main.rs",
+        "incular::widget_preview! { pub fn not_importable() { todo!() } }\nfn main() {}",
+    );
+
+    let project = PreviewProject::locate(&root.join("gallery"), &[]).unwrap();
+    let first = project.prepare_source_scaffold("sdk", HOST).unwrap();
+    assert_eq!(first.preview_count, 1);
+    let bytes = fs::read_to_string(&first.registry_path).unwrap();
+    assert!(bytes.contains("use ::gallery_lib::widgets as _i1;"));
+    assert!(bytes.contains("\"gallery-example\""));
+    assert!(!bytes.contains("not_importable"));
+    assert!(
+        fs::read_to_string(root.join(".widget_preview/Cargo.toml"))
+            .unwrap()
+            .contains("gallery-example")
+    );
+
+    let next = project.prepare_source_scaffold("sdk", HOST).unwrap();
+    assert_eq!(next.cargo, PreviewRegeneration::None);
+    assert!(!next.registry_changed);
+
+    put(
+        &root,
+        "gallery/preview/widgets.rs",
+        "incular::widget_preview! {",
+    );
+    assert!(matches!(
+        project.prepare_source_scaffold("sdk", HOST),
+        Err(PreviewSourceScaffoldError::Discovery(_))
+    ));
+    assert_eq!(fs::read_to_string(&first.registry_path).unwrap(), bytes);
+
+    put(&root, "gallery/preview/widgets.rs", "pub fn ordinary() {}");
+    let empty = project.prepare_source_scaffold("sdk", HOST).unwrap();
+    assert_eq!(empty.preview_count, 0);
+    assert!(empty.registry_changed);
+    assert!(
+        !fs::read_to_string(empty.registry_path)
+            .unwrap()
+            .contains("_i1::example")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn generated_registry_does_not_write_through_a_symlinked_source_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    project(&root, "sample", "preview");
+    put(&root, "other/generated_previews.rs", "do not touch");
+    fs::create_dir(root.join(".widget_preview")).unwrap();
+    std::os::unix::fs::symlink(root.join("other"), root.join(".widget_preview/src")).unwrap();
+    let project = PreviewProject::locate(&root, &[]).unwrap();
+    assert!(matches!(
+        project.prepare_source_scaffold("sdk", HOST),
+        Err(PreviewSourceScaffoldError::Registry(_))
+    ));
+    assert_eq!(
+        fs::read_to_string(root.join("other/generated_previews.rs")).unwrap(),
+        "do not touch"
+    );
+}

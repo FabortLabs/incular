@@ -57,3 +57,37 @@ snapshot query produces a recoverable error that names the analyzer
 and never runs the host callback. Twelve focused IDE tests passed.
 These are partial checks of the startup stages, not a complete
 previewer launch or launch-timing comparison.
+
+## Preparing source factories at startup
+
+The pinned command tests at lines 554, 579 and 683 check Flutter's
+first-run scaffold without a prior `.dart_tool` directory and its
+placement for an implicit project. The six generated-source tests at
+lines 737, 793, 853, 905, 937 and 973 cover default project selection,
+the working directory, and a supplied directory using either the
+LSP-backed path or legacy source discovery. They compare the emitted
+Dart registry and check launch timing.
+
+Incular's `PreviewProject::prepare_source_scaffold` now uses Cargo's
+offline metadata to resolve the actual library entry files, including
+a custom Cargo library name and path. It generates the workspace's
+Cargo inputs and `src/generated_previews.rs` inside `.widget_preview`.
+The focused native cases create independent default and explicitly
+selected projects and assert that the corresponding registries contain
+different real factories and source links. A workspace-member case
+locates its custom library and excludes a binary-only factory. First
+use needs neither a build directory nor a lockfile. Reopening unchanged
+input preserves the generated files, an invalid edit retains the last
+valid registry, and dropping all factories emits an empty registry.
+The generator refuses to write through a symlinked source directory.
+
+These are partial counterparts. The caller owns the host build and
+launch; they do not assert Flutter's Dart code generation, LSP
+transport, browser startup, or launch timing.
+
+The exact upstream supplied-directory LSP registration (line 853)
+passed against the pinned checkout. The same focused run reached the
+supplied-directory legacy registration (line 973) and reached its
+overall time limit before reporting a result. The other registrations
+were inspected in source. All 14 focused native scaffold, startup, and
+watcher tests passed.

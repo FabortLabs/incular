@@ -217,6 +217,47 @@ impl PreviewManifest {
         Ok(work)
     }
 
+    #[cfg(feature = "preview-discovery")]
+    pub(crate) fn write_preview_registry(&self, source: &str) -> Result<bool, PreviewManifestError> {
+        let directory = self.scaffold.join("src");
+        let output = directory.join("generated_previews.rs");
+        let require_kind = |path: &Path, is_dir: bool| match fs::symlink_metadata(path) {
+            Ok(metadata) if if is_dir { metadata.is_dir() } else { metadata.is_file() } => Ok(true),
+            Ok(_) => Err(Self::io(
+                path,
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "preview registry paths must not be symlinks or unexpected file types",
+                ),
+            )),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(Self::io(path, error)),
+        };
+        if !require_kind(&self.scaffold, true)? {
+            return Err(Self::io(
+                &self.scaffold,
+                io::Error::new(io::ErrorKind::NotFound, "no generated preview scaffold"),
+            ));
+        }
+        if !require_kind(&directory, true)? {
+            fs::create_dir(&directory).map_err(|error| Self::io(&directory, error))?;
+        }
+        if require_kind(&output, false)?
+            && fs::read(&output).map_err(|error| Self::io(&output, error))? == source.as_bytes()
+        {
+            return Ok(false);
+        }
+        let mut temporary = tempfile::NamedTempFile::new_in(&directory)
+            .map_err(|error| Self::io(&output, error))?;
+        temporary
+            .write_all(source.as_bytes())
+            .map_err(|error| Self::io(&output, error))?;
+        temporary
+            .persist(&output)
+            .map_err(|error| Self::io(&output, error.error))?;
+        Ok(true)
+    }
+
     /// Replaces a generated scaffold's optional web assets with a
     /// snapshot of the project root's `web` directory. Record the
     /// scaffold with [Self::generate] before calling this method. Returns false
