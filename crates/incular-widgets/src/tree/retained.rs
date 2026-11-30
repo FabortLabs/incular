@@ -196,6 +196,13 @@ impl WidgetTree {
     /// the retained root element's identity.
     #[doc(hidden)]
     pub fn install_host_view(&self, view: Option<(crate::ViewId, crate::ViewLifecycle)>) -> bool {
+        let has_view = view.is_some();
+        if has_view != self.dependency_root.contains::<RuntimeEnvironment>() {
+            super::context::publish_host_media_query(
+                &self.dependency_root,
+                has_view.then_some(&self.environment),
+            );
+        }
         self.dependency_root.set(crate::app_shell::HostViewScope(view))
     }
 

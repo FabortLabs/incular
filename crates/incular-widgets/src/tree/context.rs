@@ -209,6 +209,39 @@ media_query_aspects! {
     RuntimeParagraphSpacingOverride from paragraph_spacing_override,
 }
 
+/// The implicit native view exposes the same inherited media data as a
+/// View widget, without inserting an element or changing the root identity.
+pub(super) fn publish_host_media_query(
+    context: &DependencyContext,
+    environment: Option<&RuntimeEnvironment>,
+) {
+    macro_rules! fields {
+        ($($name:ident => $value:expr),+ $(,)?) => {
+            if let Some(data) = environment {
+                context.set(data.clone());
+                $(context.set($name(($value)(data)));)+
+            } else {
+                context.remove::<RuntimeEnvironment>();
+                $(context.remove::<$name>();)+
+            }
+        };
+    }
+    fields! {
+        MediaQuerySize => |d: &RuntimeEnvironment| d.viewport,
+        MediaQueryWidth => |d: &RuntimeEnvironment| d.viewport.width,
+        MediaQueryHeight => |d: &RuntimeEnvironment| d.viewport.height,
+        MediaQueryOrientation => |d: &RuntimeEnvironment| orientation(d.viewport),
+        MediaQueryDevicePixelRatio => |d: &RuntimeEnvironment| d.scale_factor,
+        MediaQueryTextScale => |d: &RuntimeEnvironment| incular_text::TextScaler::system(d.text_scale),
+        MediaQueryPlatformBrightness => |d: &RuntimeEnvironment| d.brightness,
+        MediaQueryDisableAnimations => |d: &RuntimeEnvironment| d.reduced_motion,
+        MediaQueryNavigationMode => |d: &RuntimeEnvironment| d.navigation_mode,
+        MediaQueryPadding => |d: &RuntimeEnvironment| d.safe_insets,
+        MediaQueryViewPadding => |d: &RuntimeEnvironment| d.view_padding,
+        MediaQueryViewInsets => |d: &RuntimeEnvironment| d.view_insets,
+    }
+}
+
 /// Installs separately observed fields of a runtime or Visibility scope.
 pub(super) fn install_scope_aspects(context: &DependencyContext, scope: &InheritedScopeValue) {
     if let Some(environment) = scope.value.downcast_ref::<RuntimeEnvironment>() {
@@ -1172,6 +1205,9 @@ pub(super) fn update_runtime_environment(
             TypeId::of::<RuntimeEnvironmentSnapshot>(),
             Rc::new(RuntimeEnvironmentSnapshot(next.clone())),
         );
+        if context.contains::<RuntimeEnvironment>() {
+            publish_host_media_query(context, Some(next));
+        }
     }
     replace_if_changed!(viewport, RuntimeViewport);
     replace_if_changed!(scale_factor, RuntimeScaleFactor);

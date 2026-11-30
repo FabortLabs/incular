@@ -188,6 +188,18 @@ impl MediaQuery {
         Self::maybe_size_of(context).expect("No MediaQuery widget ancestor found")
     }
 
+    /// Reads and subscribes to the nearest media device-pixel ratio only.
+    #[must_use]
+    pub fn maybe_device_pixel_ratio_of(context: &BuildContext<'_>) -> Option<f64> {
+        context.media_query_device_pixel_ratio()
+    }
+
+    #[must_use]
+    #[track_caller]
+    pub fn device_pixel_ratio_of(context: &BuildContext<'_>) -> f64 {
+        Self::maybe_device_pixel_ratio_of(context).expect("No MediaQuery widget ancestor found")
+    }
+
     /// Reads and subscribes to the nearest media width only.
     #[must_use]
     pub fn maybe_width_of(context: &BuildContext<'_>) -> Option<f32> {

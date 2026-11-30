@@ -138,3 +138,96 @@ fn a_reused_native_slot_produces_a_distinct_view_identity() {
     assert_ne!(old_view, new_view);
     assert_ne!(ViewId::PRIMARY, new_view);
 }
+
+#[test]
+fn hosted_view_and_media_query_use_the_same_fractional_metrics_without_an_explicit_view() {
+    use incular_config::RuntimeEnvironment;
+    use incular_widgets::{Column, MediaQuery, SizedBox};
+
+    let broad = Rc::new(RefCell::new(Vec::new()));
+    let ratios = Rc::new(RefCell::new(Vec::new()));
+    let override_ratios = Rc::new(RefCell::new(Vec::new()));
+    let mut app = Application::new({
+        let broad = broad.clone();
+        let ratios = ratios.clone();
+        let override_ratios = override_ratios.clone();
+        move |_| {
+            let broad = broad.clone();
+            let ratios = ratios.clone();
+            let override_ratios = override_ratios.clone();
+            Column::new([
+                Widget::from(Builder::new(move |context| {
+                    let view = View::of(context);
+                    let media = MediaQuery::of(context);
+                    broad.borrow_mut().push((
+                        view.id,
+                        view.metrics.scale_factor(),
+                        media.scale_factor,
+                        media.viewport,
+                    ));
+                    SizedBox::shrink().into()
+                })),
+                Widget::from(Builder::new(move |context| {
+                    ratios
+                        .borrow_mut()
+                        .push(MediaQuery::device_pixel_ratio_of(context));
+                    SizedBox::shrink().into()
+                })),
+                Widget::from(MediaQuery::new(
+                    RuntimeEnvironment {
+                        scale_factor: 1.25,
+                        ..Default::default()
+                    },
+                    Builder::new(move |context| {
+                        override_ratios
+                            .borrow_mut()
+                            .push(MediaQuery::device_pixel_ratio_of(context));
+                        SizedBox::shrink().into()
+                    }),
+                )),
+            ])
+            .into()
+        }
+    })
+    .unwrap();
+    let window = app.primary_window();
+    let metrics = |width, height, density| {
+        WindowEvent::platform(
+            window,
+            PlatformEvent::Metrics(WindowMetrics::new(
+                PhysicalSize::new(width, height),
+                density,
+            )),
+        )
+    };
+    app.handle_window_event(metrics(1100, 550, 2.75));
+    frame(&mut app, window);
+    assert_eq!(
+        *broad.borrow(),
+        [(ViewId::PRIMARY, 2.75, 2.75, Size::new(400., 200.))]
+    );
+    assert_eq!(*ratios.borrow(), [2.75]);
+    assert_eq!(*override_ratios.borrow(), [1.25]);
+
+    app.handle_window_event(metrics(1375, 550, 2.75));
+    frame(&mut app, window);
+    assert_eq!(
+        broad.borrow().last(),
+        Some(&(ViewId::PRIMARY, 2.75, 2.75, Size::new(500., 200.)))
+    );
+    assert_eq!(
+        *ratios.borrow(),
+        [2.75],
+        "a size-only change does not notify DPR readers"
+    );
+    assert_eq!(*override_ratios.borrow(), [1.25]);
+
+    app.handle_window_event(metrics(1000, 400, 2.0));
+    frame(&mut app, window);
+    assert_eq!(
+        broad.borrow().last(),
+        Some(&(ViewId::PRIMARY, 2.0, 2.0, Size::new(500., 200.)))
+    );
+    assert_eq!(*ratios.borrow(), [2.75, 2.0]);
+    assert_eq!(*override_ratios.borrow(), [1.25]);
+}

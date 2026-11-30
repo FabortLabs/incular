@@ -6958,3 +6958,4 @@ packages/flutter/test/widgets/windowing_test.dart	1981	Can access WindowScope.is
 packages/flutter/test/widgets/windowing_test.dart	2091	Can access WindowScope.maybeIsDestroyedOf for regular windows	paired-match	upstream-native-window-scope.md#confirmed-destruction-for-a-regular-window
 packages/flutter/test/widgets/windowing_test.dart	2201	WindowScope.maybeIsDestroyedOf returns null without a WindowScope ancestor	paired-match	upstream-native-window-scope.md#confirmed-destruction-for-a-regular-window
 packages/flutter/test/widgets/windowing_test.dart	2220	Dependent rebuilds when the window is destroyed	paired-match	upstream-native-window-scope.md#confirmed-destruction-for-a-regular-window
+packages/flutter/test/widgets/windowing_test.dart	418	Window uses TestFlutterView metrics when rootView is resolved from WidgetsBinding.instance.platformDispatcher.view	paired-match	upstream-window-host-media-metrics.md
