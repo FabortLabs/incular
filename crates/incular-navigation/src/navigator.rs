@@ -740,9 +740,16 @@ impl Navigator {
     /// Panics with a diagnostic when the context has no navigator.
     #[must_use]
     pub fn root_of(context: &incular_widgets::BuildContext<'_>) -> Self {
-        context.find_outermost::<Self>().expect(
+        Self::maybe_root_of(context).expect(
             "Navigator operation requested with a context that does not include a Navigator.",
         )
+    }
+
+    /// Finds the outermost mounted navigator, or returns `None` when the
+    /// context contains none (`Navigator.maybeOf(rootNavigator: true)`).
+    #[must_use]
+    pub fn maybe_root_of(context: &incular_widgets::BuildContext<'_>) -> Option<Self> {
+        context.find_outermost::<Self>()
     }
 
     /// How the navigator's overlay clips overflowing children.
