@@ -6154,3 +6154,4 @@ packages/flutter/test/widgets/navigator_test.dart	2734	Initial route can have ga
 packages/flutter/test/widgets/navigator_test.dart	2765	The full initial route has to be matched	partial-match	upstream-navigator-named-retention.md#initial-generation
 packages/flutter/test/widgets/navigator_test.dart	3079	Can provide custom onGenerateInitialRoutes	paired-match	upstream-navigator-named-retention.md#initial-generation
 packages/flutter/test/widgets/navigator_test.dart	2394	Routes don't rebuild just because their animations ended	paired-match	upstream-navigator-named-retention.md#replacing-a-route-during-its-animation
+packages/flutter/test/widgets/navigator_test.dart	2795	Popping immediately after pushing doesn't crash	paired-match	upstream-navigator-push-input.md#immediate-push-and-pop

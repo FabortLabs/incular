@@ -1023,6 +1023,7 @@ impl RouteOutlet {
     /// snapshot it was built from. Pure: acquisition and composition stay
     /// together here, publication happens only where the result mounts.
     fn compose(&self) -> (Widget, FrameAttempt) {
+        let input_epoch = self.navigator.input_epoch();
         let routes = self.navigator.routes();
         let attempt = FrameAttempt::of(self.navigator.revision(), &routes);
         let retained_focus_owner = self
@@ -1137,8 +1138,7 @@ impl RouteOutlet {
         );
         let root = incular_widgets::internal::RouteInputFence::new({
             let navigator = self.navigator.clone();
-            let mounted = attempt.active;
-            move || navigator.current_route_id() == mounted
+            move || navigator.input_epoch() == input_epoch
         }).wrap(root);
         let root = incular_widgets::internal::shared_environment_scope(
             self.navigator_context.clone(),

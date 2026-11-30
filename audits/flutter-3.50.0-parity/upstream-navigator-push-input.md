@@ -44,3 +44,22 @@ fences in its hit path and honors ancestor IgnorePointer and AbsorbPointer
 without reapplying ordinary layout bounds. One native regression and
 43 nearby portal, paint and navigation controls passed; this authored
 variant adds no original scenario credit.
+
+## Immediate push and pop
+
+Unchanged Flutter :2795 passes. In the mounted named application test a
+real tap opens `/A` and immediately backs out. Navigation notifications
+arrive in that order. The original page has the same element after a
+frame and one second, and the temporary page did not mount. A direct
+outlet observer also sees the initial route with no predecessor, then
+the temporary route with the root as its predecessor, then the root
+again.
+
+The supplemental Flutter probe
+`navigator_immediate_pop_input_test.dart` additionally verifies that
+Cancel still reaches a held contact, the old geometry rejects another
+new contact, and tapping works again after a frame. Native originally
+observed zero cancellations because the top route ID returned to its
+prior value. The navigator now records a monotonic input generation
+on committed top-route changes; layout/presentation settings alone
+do not advance it. The native case and 39 adjacent checks passed.

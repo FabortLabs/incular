@@ -489,6 +489,7 @@ impl DuplicatePageKey {
 struct NavigatorState {
     next_id: u64,
     revision: u64,
+    input_epoch: u64,
     routes: Vec<RouteEntry>,
     route_scope_cleanup: Option<RouteScopeCleanup>,
     pop_guard: Option<PopGuard>,
@@ -667,6 +668,20 @@ impl Navigator {
     /// Reentrant navigation inside any callback completes as a nested
     /// commit first.
     fn dispatch_effects(&self, effects: CommitEffects) {
+        // Record actual top-route changes before any observer or cleanup
+        // may reenter. A push followed by a pop makes the mounted pointer
+        // route stale even when the same route is current in the end.
+        if effects
+            .events
+            .iter()
+            .any(|event| matches!(event, NavigationEvent::ActiveRouteChanged { .. }))
+        {
+            let mut state = self.state.borrow_mut();
+            state.input_epoch = state
+                .input_epoch
+                .checked_add(1)
+                .expect("navigation input epoch exhausted");
+        }
         let mut pending = None;
         for (scope_key, cleanup) in effects.cleanups {
             deliver_isolated(&mut pending, move || cleanup(&scope_key));
@@ -1794,11 +1809,12 @@ impl Navigator {
             .find(|entry| entry.route.id == id)
             .map(|entry| entry.lifetime.clone())
     }
-    /// Identity of the active route, without cloning its description.
+    /// Monotonic boundary for pointer input owned by a mounted route host.
+    /// Unrelated stack edits and configuration revisions do not move it.
     #[doc(hidden)]
     #[must_use]
-    pub fn current_route_id(&self) -> Option<RouteId> {
-        self.state.borrow().routes.last().map(|entry| entry.route.id)
+    pub fn input_epoch(&self) -> u64 {
+        self.state.borrow().input_epoch
     }
 
     #[must_use]

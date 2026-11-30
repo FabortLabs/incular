@@ -10,7 +10,7 @@ use incular_core::{
     InputEvent, Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase,
     PointerSampleMetadata, Size,
 };
-use incular_navigation::{Navigator, Route};
+use incular_navigation::{NavigationEvent, Navigator, NavigatorObserver, Route};
 use incular_runtime::{RouteOutlet, Runtime};
 use incular_widgets::{
     Align, Alignment, Directionality, GestureDetector, HitTestBehavior, IgnorePointer, Listener,
@@ -28,22 +28,40 @@ struct Scene {
     outlet: Rc<RefCell<RouteOutlet>>,
     log: Rc<RefCell<Vec<&'static str>>>,
     cancelled: Rc<Cell<usize>>,
+    lifecycle: Rc<RefCell<Vec<(String, Option<String>)>>>,
+    _lifecycle_subscription: NavigatorObserver,
 }
 
 impl Scene {
     fn mount() -> Self {
-        Self::mount_with_observer(None)
+        Self::mount_with_config(None, false)
     }
 
-    fn mount_with_observer(observer: Option<Rc<Cell<usize>>>) -> Self {
+    fn mount_with_config(observer: Option<Rc<Cell<usize>>>, bounce: bool) -> Self {
         let navigator = Navigator::new();
         let log = Rc::new(RefCell::new(Vec::new()));
         let cancelled = Rc::new(Cell::new(0));
+        let lifecycle = Rc::new(RefCell::new(Vec::new()));
+        let lifecycle_subscription = navigator.observe({
+            let lifecycle = lifecycle.clone();
+            move |event| {
+                if let NavigationEvent::ActiveRouteChanged { previous, current } = event
+                    && let Some(current) = current
+                {
+                    lifecycle
+                        .borrow_mut()
+                        .push((current.name, previous.map(|route| route.name)));
+                }
+            }
+        });
         let opening = {
             let (navigator, log) = (navigator.clone(), log.clone());
             move || {
                 log.borrow_mut().push("left");
                 navigator.push(second_route(log.clone()));
+                if bounce {
+                    assert_eq!(navigator.pop().unwrap().name, "/second");
+                }
             }
         };
         let right = {
@@ -123,6 +141,8 @@ impl Scene {
             outlet,
             log,
             cancelled,
+            lifecycle,
+            _lifecycle_subscription: lifecycle_subscription,
         }
     }
 
@@ -242,7 +262,7 @@ fn a_push_cancels_a_pending_gesture_on_the_departing_route() {
 #[test]
 fn a_translucent_sibling_still_receives_down_above_a_stale_route() {
     let observed = Rc::new(Cell::new(0));
-    let mut scene = Scene::mount_with_observer(Some(observed.clone()));
+    let mut scene = Scene::mount_with_config(Some(observed.clone()), false);
     let (left, right) = (scene.point("left"), scene.point("right"));
     scene.tap(1, right);
     assert_eq!(observed.get(), 1);
@@ -267,6 +287,69 @@ fn a_translucent_sibling_still_receives_down_above_a_stale_route() {
         "the unrelated hit path still receives input"
     );
     assert_eq!(*scene.log.borrow(), ["left"]);
+}
+
+#[test]
+fn pushing_and_popping_in_one_callback_still_cancels_pre_build_contacts() {
+    let mut scene = Scene::mount_with_config(None, true);
+    let (left, right) = (scene.point("left"), scene.point("right"));
+    let key = "right".into();
+    let old_right = scene.runtime.tree().element_with_key(&key).unwrap();
+    assert_eq!(*scene.lifecycle.borrow(), [("/".to_owned(), None)]);
+
+    scene.contact(23, PointerPhase::Down, right);
+    scene.tap(1, left);
+    assert_eq!(scene.navigator.current().unwrap().name, "/");
+    assert_eq!(
+        *scene.lifecycle.borrow(),
+        [
+            ("/".to_owned(), None),
+            ("/second".to_owned(), Some("/".to_owned())),
+            ("/".to_owned(), Some("/second".to_owned())),
+        ],
+    );
+    assert_eq!(*scene.log.borrow(), ["left"]);
+    assert_eq!(
+        scene.cancelled.get(),
+        1,
+        "same net route does not undo cancellation"
+    );
+    scene.contact(23, PointerPhase::Up, right);
+    scene.tap(42, right);
+    assert_eq!(*scene.log.borrow(), ["left"]);
+
+    RouteOutlet::present_frame(&scene.outlet, &mut scene.runtime, Constraints::tight(VIEW))
+        .unwrap();
+    RouteOutlet::present_frame_at(
+        &scene.outlet,
+        &mut scene.runtime,
+        Constraints::tight(VIEW),
+        incular_core::time::Instant::now() + std::time::Duration::from_secs(1),
+    )
+    .unwrap();
+    assert!(
+        scene
+            .runtime
+            .tree()
+            .element_with_key(&"second route".into())
+            .is_none()
+    );
+    assert_eq!(scene.runtime.tree().element_with_key(&key), Some(old_right));
+    scene.tap(44, right);
+    assert_eq!(*scene.log.borrow(), ["left", "right"]);
+}
+
+#[test]
+fn a_navigator_configuration_change_does_not_cancel_an_active_contact() {
+    let mut scene = Scene::mount();
+    let right = scene.point("right");
+    scene.contact(23, PointerPhase::Down, right);
+    scene
+        .navigator
+        .set_clip_behavior(incular_widgets::Clip::None);
+    scene.contact(23, PointerPhase::Up, right);
+    assert_eq!(scene.cancelled.get(), 0);
+    assert_eq!(*scene.log.borrow(), ["right"]);
 }
 
 #[test]
@@ -405,5 +488,91 @@ fn widgets_app_named_navigation_fences_new_and_held_pointer_contacts() {
             .tree()
             .element_with_key(&"app second".into())
             .is_some()
+    );
+}
+
+/// navigator_test.dart:2795, using the named application entry point.
+#[test]
+fn a_tap_can_push_and_pop_a_named_page_before_it_mounts() {
+    use incular_core::time::Instant;
+    use incular_widgets::{NavigationNotificationKind, WidgetsApp, WidgetsAppController};
+    use std::time::Duration;
+
+    let controller = Rc::new(RefCell::new(None::<WidgetsAppController>));
+    let home = Widget::from(
+        GestureDetector::new(SizedBox::square(80.))
+            .behavior(HitTestBehavior::Opaque)
+            .on_tap({
+                let controller = controller.clone();
+                move || {
+                    let controller = controller.borrow().as_ref().unwrap().clone();
+                    controller.push_route("/A").unwrap();
+                    assert!(controller.dispatch_back());
+                }
+            }),
+    )
+    .with_key("home tap target");
+    let app = WidgetsApp::new(Align::new(Alignment::TOP_LEFT, home)).route("/A", || {
+        Widget::from(SizedBox::square(80.)).with_key("transient route A")
+    });
+    let app_controller = app.controller();
+    *controller.borrow_mut() = Some(app_controller.clone());
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let _subscription = app_controller.on_navigation_notification({
+        let events = events.clone();
+        move |event| {
+            let route = event.route_information.unwrap();
+            events
+                .borrow_mut()
+                .push((event.kind, route.location().to_owned()));
+        }
+    });
+    let mut runtime = Runtime::new(app.into()).unwrap();
+    let constraints = Constraints::tight(VIEW);
+    let start = Instant::now();
+    runtime.run_frame_at(constraints, start).unwrap();
+    assert_eq!(app_controller.current_route().location(), "/");
+    let home_key = "home tap target".into();
+    let home_id = runtime.tree().element_with_key(&home_key).unwrap();
+    assert!(events.borrow().is_empty());
+
+    for (phase, buttons) in [
+        (PointerPhase::Down, PRIMARY_POINTER_BUTTON),
+        (PointerPhase::Up, 0),
+    ] {
+        let _ = runtime.handle_input(InputEvent::PointerWithMetadata {
+            pointer: 1,
+            device: 1,
+            kind: PointerDeviceKind::Touch,
+            buttons,
+            button: Some(PRIMARY_POINTER_BUTTON),
+            sample: PointerSampleMetadata::EMPTY,
+            phase,
+            position: Offset::new(40., 40.),
+        });
+    }
+    assert_eq!(
+        *events.borrow(),
+        [
+            (
+                NavigationNotificationKind::RouteInformationChanged,
+                "/A".to_owned()
+            ),
+            (NavigationNotificationKind::BackHandled, "/".to_owned()),
+        ]
+    );
+    runtime
+        .run_frame_at(constraints, start + Duration::from_millis(1))
+        .unwrap();
+    runtime
+        .run_frame_at(constraints, start + Duration::from_secs(1))
+        .unwrap();
+    assert_eq!(app_controller.current_route().location(), "/");
+    assert_eq!(runtime.tree().element_with_key(&home_key), Some(home_id));
+    assert!(
+        runtime
+            .tree()
+            .element_with_key(&"transient route A".into())
+            .is_none()
     );
 }
