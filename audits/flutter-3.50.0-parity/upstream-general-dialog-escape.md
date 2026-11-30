@@ -83,3 +83,21 @@ dialog remains open, that same mounted child expands to the full view.
 
 As with the underlying Flutter widget, an omitted anchor requires a
 mounted Directionality. An explicit anchor does not need one.
+
+## Mounted editor focus and content fade
+
+The pinned `routes_test.dart:2776` case passed again and is now also
+tested through the public helper with a real native `EditableText`.
+Explicit focus and the inherited default both focus the dialog's own
+scope and stop text input reaching the editor. Dismissal restores the
+original editor. A dialog that opts out leaves both focus and input at
+that editor. The new fixture exposed a missing mounted focus scope
+when the dialog inherited its preference rather than specifying it.
+
+Both authored Flutter probes also passed. They independently sample
+the default content fade at 50, 100 and 150 ms in each direction and
+check inherited focus/restoration. The native fixture checks the
+actual ordered compositor opacity commands and the content's removal
+at 201 ms, separately from the barrier's eased opacity. All 19 native
+dialog tests passed. These are supplemental checks; the original
+focus case was already counted and is not credited twice.

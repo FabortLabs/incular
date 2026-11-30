@@ -18,7 +18,10 @@ use incular_navigation::{
 };
 use incular_rendering::{Brush, DisplayList, PaintCommand};
 use incular_runtime::{RouteOutlet, Runtime};
-use incular_widgets::{Curves, Directionality, Padding, PopScope, SizedBox, Stack, Widget};
+use incular_widgets::{
+    Curves, Directionality, EditableText, FocusNode, FocusScope, Padding, PopScope, SizedBox,
+    Stack, TextEditingController, Widget,
+};
 
 struct Fixture {
     navigator: Navigator,
@@ -623,5 +626,94 @@ fn a_dialog_without_an_anchor_uses_the_left_screen_in_ltr() {
     assert_eq!(
         fixture.runtime.tree().element_with_key(&"dialog".into()),
         Some(dialog)
+    );
+}
+
+/// routes_test.dart:2776, using the public helper in place of the older
+/// native Route::dialog focus fixture. Also exercises the inherited default.
+#[test]
+fn general_dialog_focus_restores_the_real_editor_and_honors_opt_out() {
+    let mut fixture = Fixture::new(false);
+    let controller = TextEditingController::with_text("");
+    let focus = FocusNode::new();
+    let editor = EditableText::new(controller.clone())
+        .text_direction(TextDirection::Ltr)
+        .focus_node(focus.clone());
+    fixture
+        .navigator
+        .replace(Route::new("/editor", Widget::from(editor).with_key("home")));
+    fixture.draw(2);
+    focus.request_focus();
+    fixture.draw(3);
+    let editor = fixture
+        .runtime
+        .tree()
+        .element_with_key(&"home".into())
+        .unwrap();
+    assert_eq!(fixture.runtime.focused_element(), Some(editor));
+    assert!(focus.has_primary_focus());
+
+    for (start, request) in [(10, Some(true)), (500, None), (1000, Some(false))] {
+        let configuration = match request {
+            Some(value) => dialog().request_focus(value),
+            None => dialog(),
+        };
+        fixture.show(configuration).unwrap();
+        fixture.draw(start);
+        fixture.draw(start + 201);
+        let tree = fixture.runtime.tree();
+        let content = tree.element_with_key(&"dialog".into()).unwrap();
+        let dialog_focus = FocusScope::maybe_of(tree, content).unwrap();
+        let takes_focus = request != Some(false);
+        assert_eq!(dialog_focus.has_primary_focus(), takes_focus);
+        assert_eq!(focus.has_primary_focus(), !takes_focus);
+        let _ = fixture.runtime.handle_input_at(
+            InputEvent::Text("editor input".into()),
+            fixture.start + Duration::from_millis(start + 202),
+        );
+        assert_eq!(
+            controller.text(),
+            if takes_focus { "" } else { "editor input" }
+        );
+
+        fixture.navigator.pop().unwrap();
+        fixture.draw(start + 203);
+        fixture.draw(start + 404);
+        assert!(focus.has_primary_focus());
+        assert_eq!(fixture.runtime.focused_element(), Some(editor));
+        assert!(!dialog_focus.has_focus());
+    }
+}
+
+#[test]
+fn the_default_dialog_content_fades_linearly_in_both_directions() {
+    let mut fixture = Fixture::new(false);
+    let red = Color::rgba(255, 0, 0, 255);
+    let dialog = GeneralDialog::new(Widget::box_(Size::new(40., 40.), red));
+    fixture.show(dialog).unwrap();
+    fixture.draw(2);
+    let opacity = |list: DisplayList| {
+        list.commands()
+            .iter()
+            .filter_map(|command| match command {
+                PaintCommand::PushOpacity { alpha, .. } => Some(*alpha),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    for (time, expected) in [(52, 64.), (102, 128.), (152, 191.)] {
+        assert_eq!(opacity(fixture.draw(time)), [expected / 255.]);
+    }
+    fixture.draw(203);
+    fixture.navigator.pop().unwrap();
+    fixture.draw(204);
+    for (time, expected) in [(254, 191.), (304, 128.), (354, 64.)] {
+        assert_eq!(opacity(fixture.draw(time)), [expected / 255.]);
+    }
+    let settled = fixture.draw(405);
+    assert!(
+        !settled.commands().iter().any(|command| {
+            matches!(command, PaintCommand::Rect { color, .. } if *color == red)
+        })
     );
 }

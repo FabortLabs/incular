@@ -1189,7 +1189,7 @@ impl RouteOutlet {
             self.route_body(route)
         };
         if self.modal_route_scopes
-            && (matches!(route.presentation, RoutePresentation::Page { .. })
+            && (route.requests_focus()
                 || self.navigator.route_focus_preference(route).is_some()
                 || route.directional_traversal_edge_behavior.is_some())
         {
