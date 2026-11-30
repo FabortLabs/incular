@@ -10,8 +10,8 @@ use incular_config::{Axis, Constraints, EdgeInsets, TextDirection};
 use incular_core::{DragStartBehavior, Offset, PointerPhase, Size};
 use incular_gestures::PointerEvent;
 use incular_widgets::{
-    Directionality, DismissDirection, Dismissible, ListView, Padding, ScrollController, SizedBox,
-    Text, Widget,
+    Directionality, DismissDirection, DismissUpdateDetails, Dismissible, ListView, Padding,
+    ScrollController, SizedBox, Text, UiFuture, Widget,
     internal::{ElementId, Key, WidgetTree},
 };
 
@@ -21,6 +21,12 @@ const VIEWPORT: Size = Size {
     height: 600.,
 };
 type Dismissals = Rc<RefCell<Vec<(u32, DismissDirection)>>>;
+type Updates = Rc<RefCell<Vec<(u32, DismissUpdateDetails)>>>;
+
+struct Confirmation {
+    answer: Option<bool>,
+    calls: Dismissals,
+}
 
 fn scale(delta: Offset, k: f32) -> Offset {
     Offset::new(delta.x * k, delta.y * k)
@@ -41,6 +47,8 @@ struct Scene {
     text_direction: TextDirection,
     controller: ScrollController,
     dismissals: Dismissals,
+    updates: Updates,
+    confirmation: Option<Confirmation>,
 }
 
 impl Scene {
@@ -65,7 +73,19 @@ impl Scene {
                         log.push((item, direction));
                     },
                 )
-                .drag_start_behavior(DragStartBehavior::Down);
+                .drag_start_behavior(DragStartBehavior::Down)
+                .on_update({
+                    let updates = self.updates.clone();
+                    move |details| updates.borrow_mut().push((item, details))
+                });
+                if let Some(confirmation) = &self.confirmation {
+                    let calls = confirmation.calls.clone();
+                    let answer = confirmation.answer;
+                    descriptor = descriptor.confirm_dismiss_async(move |direction| {
+                        calls.borrow_mut().push((item, direction));
+                        UiFuture::value(answer)
+                    });
+                }
                 if let Some(threshold) = self.threshold {
                     descriptor =
                         descriptor.dismiss_threshold(DismissDirection::StartToEnd, threshold);
@@ -112,6 +132,8 @@ impl Fixture {
             text_direction,
             controller: ScrollController::new(),
             dismissals: Rc::new(RefCell::new(Vec::new())),
+            updates: Rc::new(RefCell::new(Vec::new())),
+            confirmation: None,
         };
         let mut tree = WidgetTree::new();
         let root = tree.mount(scene.view()).unwrap();
@@ -146,12 +168,16 @@ impl Fixture {
     }
 
     fn drag(&mut self, item: u32, delta: Offset) {
+        self.drag_input(item, delta);
+        self.settle();
+    }
+
+    fn drag_input(&mut self, item: u32, delta: Offset) {
         let start = self.center(item) - scale(delta, 0.5);
         self.event(PointerPhase::Down, start, 20);
         self.event(PointerPhase::Move, start + scale(delta, 0.5), 200);
         self.event(PointerPhase::Move, start + delta, 250);
         self.event(PointerPhase::Up, start + delta, 200);
-        self.settle();
     }
 
     fn fling(&mut self, item: u32, delta: Offset, ends_at_press: bool) {
@@ -178,6 +204,57 @@ impl Fixture {
             );
         }
         self.event(PointerPhase::Up, launch + delta, 0);
+    }
+
+    fn short_fling(&mut self, item: u32, delta: Offset) {
+        let start = self.center(item);
+        self.event(PointerPhase::Down, start, 20);
+        let began = self.time + Duration::from_millis(self.ms);
+        // Flutter's fling driver sends 50 samples at 1,000 px/s.
+        // 30 px over those samples gives a 600 microsecond step.
+        for step in 0..=50 {
+            self.tree.dispatch_gesture(PointerEvent {
+                pointer: 1,
+                position: start + scale(delta, step as f32 / 50.),
+                phase: PointerPhase::Move,
+                time: began + Duration::from_micros(step * 600),
+            });
+        }
+        self.tree.dispatch_gesture(PointerEvent {
+            pointer: 1,
+            position: start + delta,
+            phase: PointerPhase::Up,
+            time: began + Duration::from_micros(30_600),
+        });
+        self.ms += 31;
+        self.frame(0);
+        self.frame(300);
+    }
+
+    fn configure_confirmation(&mut self, answer: Option<bool>) -> Dismissals {
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        self.scene.confirmation = Some(Confirmation {
+            answer,
+            calls: calls.clone(),
+        });
+        self.rebuild();
+        calls
+    }
+
+    fn rebuild(&mut self) {
+        self.tree.update(self.root, self.scene.view()).unwrap();
+        self.tree.layout(Constraints::tight(VIEWPORT)).unwrap();
+    }
+
+    fn update_for(&self, item: u32) -> DismissUpdateDetails {
+        self.scene
+            .updates
+            .borrow()
+            .iter()
+            .rev()
+            .find(|(row, _)| *row == item)
+            .expect("widget sent an update")
+            .1
     }
 
     fn frame(&mut self, after_ms: u64) {
@@ -431,4 +508,123 @@ fn a_threshold_of_one_keeps_the_row_in_that_direction_even_on_a_full_drag() {
     fixture.retained(0);
     fixture.drag(0, Offset::new(-770., 0.));
     fixture.expect(&[(0, DismissDirection::EndToStart)]);
+}
+
+#[test]
+fn confirmation_distinguishes_true_false_and_none_in_both_directions() {
+    for answer in [Some(true), Some(false), None] {
+        let mut fixture = Fixture::new(Axis::Vertical, DismissDirection::Horizontal, None);
+        let calls = fixture.configure_confirmation(answer);
+        let mut expected = Vec::new();
+        for (item, x, direction) in [
+            (0, 300., DismissDirection::StartToEnd),
+            (1, -300., DismissDirection::EndToStart),
+        ] {
+            fixture.fling(item, Offset::new(x, 0.), false);
+            assert_eq!(calls.borrow().last(), Some(&(item, direction)));
+            if answer == Some(true) {
+                expected.push((item, direction));
+            } else {
+                fixture.retained(item);
+                assert!(fixture.content_mounted(item));
+            }
+            fixture.expect(&expected);
+        }
+        assert_eq!(
+            calls.borrow().len(),
+            2,
+            "exactly one confirmation per release"
+        );
+    }
+}
+
+#[test]
+fn short_fast_drags_do_not_dismiss_rows_in_either_list_orientation() {
+    for axis in [Axis::Horizontal, Axis::Vertical] {
+        let mut fixture = Fixture::new(axis, DismissDirection::Horizontal, None);
+        for (item, x) in [(0, -30.), (1, 30.)] {
+            fixture.short_fling(item, Offset::new(x, 0.));
+            assert!(
+                fixture.content_mounted(item),
+                "short fast motion dismissed row {item} in {axis:?}"
+            );
+            fixture.expect(&[]);
+        }
+    }
+}
+
+#[test]
+fn rebuilds_between_drag_moves_do_not_assert_or_dismiss() {
+    let mut fixture = Fixture::new(Axis::Horizontal, DismissDirection::Down, None);
+    let element = fixture.tree.element_with_key(&label(0)).unwrap();
+    let start = fixture.tree.element_bounds(element).unwrap().origin;
+    fixture.event(PointerPhase::Down, start, 20);
+    for step in 1..=4 {
+        fixture.event(
+            PointerPhase::Move,
+            start + Offset::new(0., step as f32 * 5.),
+            30,
+        );
+        fixture.rebuild();
+    }
+    fixture.event(PointerPhase::Up, start + Offset::new(0., 20.), 80);
+    fixture.settle();
+    fixture.expect(&[]);
+    fixture.retained(0);
+}
+
+#[test]
+fn on_update_tracks_progress_threshold_history_and_confirmation_rollback() {
+    let mut fixture = Fixture::new(Axis::Horizontal, DismissDirection::Horizontal, None);
+    fixture.drag_input(0, Offset::new(20., 0.));
+    fixture.frame(0);
+    assert!((fixture.update_for(0).progress - 0.2).abs() < 1e-6);
+
+    fixture.fling(0, Offset::new(-300., 0.), false);
+    fixture.expect(&[(0, DismissDirection::EndToStart)]);
+    assert_eq!(
+        fixture.update_for(0),
+        DismissUpdateDetails {
+            direction: DismissDirection::EndToStart,
+            reached: true,
+            previous_reached: true,
+            progress: 1.,
+        }
+    );
+
+    fixture.short_fling(1, Offset::new(30., 0.));
+    fixture.retained(1);
+    let returned = DismissUpdateDetails {
+        direction: DismissDirection::StartToEnd,
+        reached: false,
+        previous_reached: false,
+        progress: 0.,
+    };
+    assert_eq!(fixture.update_for(1), returned);
+
+    fixture.fling(1, Offset::new(300., 0.), false);
+    let removed = [
+        (0, DismissDirection::EndToStart),
+        (1, DismissDirection::StartToEnd),
+    ];
+    fixture.expect(&removed);
+    assert_eq!(
+        fixture.update_for(1),
+        DismissUpdateDetails {
+            direction: DismissDirection::StartToEnd,
+            reached: true,
+            previous_reached: true,
+            progress: 1.,
+        }
+    );
+
+    let calls = fixture.configure_confirmation(Some(false));
+    fixture.fling(2, Offset::new(300., 0.), false);
+    assert_eq!(
+        calls.borrow().as_slice(),
+        [(2, DismissDirection::StartToEnd)]
+    );
+    fixture.expect(&removed);
+    fixture.retained(2);
+    assert_eq!(fixture.update_for(2), returned);
 }

@@ -45,3 +45,21 @@ The Flutter cases at 420 and 470 say “fling” but use the default drag
 helper. The native matrix covers those exact drags plus real flings
 with the same direction settings. All ten native test functions passed,
 including the eight horizontal and four vertical one-way variations.
+
+## Confirmation, update callbacks, and short gestures
+
+The five exact Flutter cases at 587, 698, 711, 724, and 1073 passed.
+The native tests send four five-pixel moves with a rebuild in between
+and check that settling does not assert or dismiss the row. This is
+the no-assertion smoke case, not a claim about preserving active drag
+state across arbitrary widget replacements. Two orientations exercise
+a 30-pixel short fling using the reference driver's 50 samples and
+600 microsecond sample interval; the intended rows stay mounted.
+
+The confirmation test exercises true, false, and absent asynchronous
+answers in both horizontal directions. It verifies exactly one
+direction-specific callback per release. Only true removes the row.
+The onUpdate sequence checks 20% initial progress, both previous and
+current threshold flags on success, reset to 0 after a short gesture,
+and the same reset after a declined confirmation. All 14 focused
+native test functions passed.

@@ -7147,3 +7147,8 @@ packages/flutter/test/widgets/dismissible_test.dart	489	drag-up with DismissDire
 packages/flutter/test/widgets/dismissible_test.dart	504	drag-down with DismissDirection.down triggers dismiss	paired-match	upstream-dismissible-list-axis.md#one-way-gestures-and-writing-direction
 packages/flutter/test/widgets/dismissible_test.dart	519	fling-up with DismissDirection.up triggers dismiss	paired-match	upstream-dismissible-list-axis.md#one-way-gestures-and-writing-direction
 packages/flutter/test/widgets/dismissible_test.dart	534	fling-down with DismissDirection.down triggers dismiss	paired-match	upstream-dismissible-list-axis.md#one-way-gestures-and-writing-direction
+packages/flutter/test/widgets/dismissible_test.dart	587	Verify that drag-move events do not assert	paired-match	upstream-dismissible-list-axis.md#confirmation-update-callbacks-and-short-gestures
+packages/flutter/test/widgets/dismissible_test.dart	698	Horizontal fling less than threshold	paired-match	upstream-dismissible-list-axis.md#confirmation-update-callbacks-and-short-gestures
+packages/flutter/test/widgets/dismissible_test.dart	711	Vertical fling less than threshold	paired-match	upstream-dismissible-list-axis.md#confirmation-update-callbacks-and-short-gestures
+packages/flutter/test/widgets/dismissible_test.dart	724	confirmDismiss returns values: true, false, null	paired-match	upstream-dismissible-list-axis.md#confirmation-update-callbacks-and-short-gestures
+packages/flutter/test/widgets/dismissible_test.dart	1073	onUpdate	paired-match	upstream-dismissible-list-axis.md#confirmation-update-callbacks-and-short-gestures
