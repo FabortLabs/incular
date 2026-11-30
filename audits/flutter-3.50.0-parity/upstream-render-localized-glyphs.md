@@ -5,7 +5,7 @@ are Material 2/3 theme and Scaffold pixel goldens. Those exact visual
 fixtures are excluded by the design-system scope. The underlying text
 behavior is covered separately without Material or Cupertino.
 
-Both authored Flutter tests use the same small original TrueType font
+The authored Flutter tests use the same small original TrueType font
 as the native tests. For the same character (骨), the font's OpenType
 `locl` table selects default, Japanese and simplified-Chinese glyphs
 with advances 60, 70 and 90 at a 100 px size. Flutter confirmed the
@@ -26,10 +26,28 @@ sibling stays neutral when there is no ambient locale.
 This is an authored comparison; it adds no paired registration credit
 for the excluded Material goldens.
 
+## Direct TextPainter locale
+
+Changing the native painter's independent locale keeps its source span
+unchanged and invalidates the measured result only when the setting
+changes. Under the same constraints and with one warm shaping engine,
+Japanese, Chinese and no override select actual glyphs with paragraph
+widths 70, 90 and 60, respectively. The end caret and the tight selection
+end follow those widths. Repeating the same locale preserves the cached
+layout. An explicit span language still wins; changing the paragraph
+fallback affects only untagged text.
+
+The pinned authored Flutter probe passed the same width, caret,
+selection and fallback checks. All four native font-probe cases and the
+64 focused TextPainter controls passed. This follow-up does not add
+paired upstream registrations.
+
 ```sh
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe render_localized_fonts_test.dart
 cargo test --locked --offline -j1 -p incular-text \
   --test flutter350_localized_glyphs --test flutter350_text_style_contracts -- --test-threads=1
+cargo test --locked --offline -j1 -p incular-text \
+  --test flutter350_localized_glyphs --test flutter350_text_painter -- --test-threads=1
 cargo test --locked --offline -j1 -p incular-widgets \
   --test flutter350_localized_text_rendering -- --test-threads=1
 cargo test --locked --offline -j1 -p incular-widgets \

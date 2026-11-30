@@ -124,4 +124,47 @@ void main() {
       expect(tester.getSize(find.byType(RichText)).width, closeTo(70, 0.001));
     },
   );
+
+  test('a direct TextPainter changes locale without replacing its spans', () {
+    const span = TextSpan(text: bone, style: probe);
+    final painter = TextPainter(text: span, textDirection: TextDirection.ltr);
+    for (final (locale, expected) in <(Locale?, double)>[
+      (japanese, 70),
+      (chinese, 90),
+      (null, 60),
+    ]) {
+      painter.locale = locale;
+      painter.layout();
+      expect(painter.text, same(span));
+      expect(painter.locale, locale);
+      expect(painter.width, closeTo(expected, 0.001));
+      expect(
+        painter.getOffsetForCaret(const TextPosition(offset: 1), Rect.zero).dx,
+        closeTo(expected, 0.001),
+      );
+      final selection = painter
+          .getBoxesForSelection(
+            const TextSelection(baseOffset: 0, extentOffset: 1),
+          )
+          .single;
+      expect(selection.right - selection.left, closeTo(expected, 0.001));
+    }
+    painter.text = const TextSpan(
+      style: probe,
+      children: [
+        TextSpan(
+          text: bone,
+          style: TextStyle(locale: japanese),
+        ),
+        TextSpan(text: bone),
+      ],
+    );
+    painter.locale = chinese;
+    painter.layout();
+    expect(painter.width, closeTo(160, 0.001));
+    painter.locale = null;
+    painter.layout();
+    expect(painter.width, closeTo(130, 0.001));
+    painter.dispose();
+  });
 }

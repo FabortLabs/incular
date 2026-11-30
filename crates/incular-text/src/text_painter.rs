@@ -668,6 +668,7 @@ pub struct TextPainter {
     width_basis: TextWidthBasis,
     max_lines: Option<usize>,
     ellipsis: Option<String>,
+    locale: Option<incular_config::Locale>,
     default_style: TextStyle,
     scaler: TextScaler,
     strut_style: Option<StrutStyle>,
@@ -695,6 +696,7 @@ impl Default for TextPainter {
             width_basis: TextWidthBasis::default(),
             max_lines: None,
             ellipsis: None,
+            locale: None,
             default_style: TextStyle::default(),
             scaler: TextScaler::default(),
             strut_style: None,
@@ -848,6 +850,21 @@ impl TextPainter {
         self.ellipsis.as_deref()
     }
 
+    /// The paragraph locale used when a text span has no explicit language.
+    #[must_use]
+    pub fn locale(&self) -> Option<&incular_config::Locale> {
+        self.locale.as_ref()
+    }
+
+    /// Changes the shaping locale without replacing the source or span styles.
+    /// Existing measurements remain valid when setting the same locale.
+    pub fn set_locale(&mut self, locale: Option<incular_config::Locale>) {
+        if self.locale != locale {
+            self.locale = locale;
+            self.mark_needs_layout();
+        }
+    }
+
     /// Caps the number of laid-out lines without changing the source text.
     pub fn set_max_lines(&mut self, max_lines: Option<usize>) -> Result<(), TextPainterError> {
         if self.disposed {
@@ -959,7 +976,11 @@ impl TextPainter {
         if reusable.is_some_and(|last| last.min == min_width && last.max == max_width) {
             return Ok(());
         }
-        let inherited = &self.default_style;
+        let localized_default = self
+            .locale
+            .as_ref()
+            .map(|locale| self.default_style.clone().locale(locale.to_string()));
+        let inherited = localized_default.as_ref().unwrap_or(&self.default_style);
         let base = text
             .style
             .as_ref()
