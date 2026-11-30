@@ -81,3 +81,18 @@ gesture releases before reaching the trailing edge; only the
 ballistic frames reach that edge and deliver its accepted
 confirmation. The viewport's stretched geometry proves a veto is
 not carried into the next activity.
+
+### Held pointer direction
+
+All three original cases passed. The native multipointer case (:931)
+keeps four distinct pointer contacts active. The measured row moves
+farther for each of the first three, reaches the cap, and stays there
+with the fourth; releasing all contacts restores the original row
+position and removes filtering. The viewport uses the tight 600 px
+root constraint, as it does in the Flutter fixture.
+
+The native axis cases (:1014 and :1092) track three real retained
+render boxes. A 600 px pull anchors the first box, a 20 px reversal
+preserves that anchor and near-maximum stretch, and a following 1200 px
+reversal crosses to the opposite physical anchor. Releasing returns
+all three to their exact original origins on both axes.

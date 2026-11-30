@@ -888,3 +888,144 @@ fn vetoing_one_sequence_does_not_veto_a_later_ballistic_sequence() {
     assert_eq!(*calls.borrow(), [true, false]);
     assert!(scene.tree.element_bounds(port).unwrap().size.height > SIZE.height);
 }
+
+#[test]
+fn four_held_pointers_share_the_same_stretch_limit() {
+    // The reference's 300 px SizedBox is at a tight 600 px root, not
+    // a loose child of a Column as in the short-viewport clipping test.
+    let fixture = stretch_fixture(false, true, 20, 34.);
+    let mut scene = Scene::new(habitat(fixture, false));
+    let rest = stretch_row_center(&scene);
+    assert_eq!(rest.y, 51.);
+    let mut previous = rest.y;
+    let mut releases = Vec::new();
+    for pointer in 1..=4 {
+        let start = stretch_row_center(&scene);
+        let end = start + Offset::new(0., 210.);
+        scene.send(PointerPhase::Down, start);
+        assert_eq!(scene.pointer, pointer);
+        scene.send(PointerPhase::Move, end);
+        scene.pump(16);
+        let current = stretch_row_center(&scene).y;
+        if pointer <= 3 {
+            assert!(
+                current > previous,
+                "pointer {pointer}: {current} <= {previous}"
+            );
+        } else {
+            assert_eq!(
+                current, previous,
+                "a fourth pointer cannot increase maximum stretch"
+            );
+        }
+        previous = current;
+        releases.push((pointer, end));
+    }
+    assert!(stretch_filter(&mut scene));
+    for (pointer, position) in releases {
+        scene.tree.dispatch_gesture(PointerEvent {
+            pointer,
+            position,
+            phase: PointerPhase::Up,
+            time: scene.base + Duration::from_millis(scene.now),
+        });
+    }
+    scene.pump(16);
+    scene.pump(1000);
+    assert_eq!(stretch_row_center(&scene), rest);
+    assert!(!stretch_filter(&mut scene));
+}
+
+const SWITCH_KEYS: [&str; 3] = ["stretch switch 0", "stretch switch 1", "stretch switch 2"];
+
+fn directional_stretch_scene(horizontal: bool, extent: f32, controller: ScrollController) -> Scene {
+    use incular_config::Axis;
+    let children = SWITCH_KEYS.map(|key| {
+        let side = if horizontal {
+            SizedBox::new().width(extent)
+        } else {
+            SizedBox::new().height(extent)
+        };
+        Box::new(SliverToBoxAdapter::new(Widget::from(side).with_key(key))) as Box<dyn Sliver>
+    });
+    let axis = if horizontal {
+        Axis::Horizontal
+    } else {
+        Axis::Vertical
+    };
+    let direction = if horizontal {
+        AxisDirection::Right
+    } else {
+        AxisDirection::Down
+    };
+    let widget = CustomScrollView::new(children)
+        .scroll_direction(axis)
+        .physics(ScrollPhysics::ALWAYS_SCROLLABLE)
+        .controller(controller);
+    Scene::new(habitat(
+        StretchingOverscrollIndicator::new(direction, widget),
+        false,
+    ))
+}
+
+fn directional_origins(scene: &Scene, horizontal: bool) -> [f32; 3] {
+    SWITCH_KEYS.map(|key| {
+        let id = scene.tree.element_with_key(&key.into()).unwrap();
+        let bounds = scene.tree.element_bounds(id).unwrap();
+        if horizontal {
+            assert_eq!(bounds.origin.y, 0.);
+            bounds.origin.x
+        } else {
+            assert_eq!(bounds.origin.x, 0.);
+            bounds.origin.y
+        }
+    })
+}
+
+#[test]
+fn held_drag_crosses_to_the_opposite_physical_stretch_edge() {
+    for horizontal in [false, true] {
+        let controller = ScrollController::new();
+        let mut scene = directional_stretch_scene(horizontal, 100., controller.clone());
+        let rest = [0., 100., 200.];
+        assert_eq!(directional_origins(&scene, horizontal), rest);
+        assert_eq!(controller.offset(), 0.);
+        let middle = Offset::new(400., 300.);
+        let primary = |distance| {
+            if horizontal {
+                Offset::new(distance, 0.)
+            } else {
+                Offset::new(0., distance)
+            }
+        };
+        scene.send(PointerPhase::Down, middle);
+        let positive = if horizontal {
+            [102., 205.]
+        } else {
+            [103., 206.]
+        };
+        for displacement in [600., 580.] {
+            scene.send(PointerPhase::Move, middle + primary(displacement));
+            scene.pump(16);
+            let [a, b, c] = directional_origins(&scene, horizontal);
+            assert_eq!(a, 0.);
+            assert!(
+                b > positive[0] && c > positive[1],
+                "axis {horizontal}: {b}, {c} after {displacement}"
+            );
+        }
+        let opposite = middle + primary(-620.);
+        scene.send(PointerPhase::Move, opposite);
+        scene.pump(16);
+        let [a, b, c] = directional_origins(&scene, horizontal);
+        assert!(
+            a < -19. && b < 85. && c < 188.,
+            "axis {horizontal}: {a}, {b}, {c}"
+        );
+        scene.send(PointerPhase::Up, opposite);
+        scene.pump_fling(16);
+        scene.pump_fling(1000);
+        assert_eq!(directional_origins(&scene, horizontal), rest);
+        assert_eq!(controller.offset(), 0.);
+    }
+}
