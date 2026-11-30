@@ -12,9 +12,14 @@ with its bottom-aligned anchor, even though the popup was painted
 at y0. Semantic collection now switches to the actual overlay paint
 coordinate space at an independently placed root. The logical label
 order and bounds, and their desktop accessibility projection at 3×,
-match the pinned case. The remaining logical parent is an opt-in
-reproduced mismatch: the popup is currently a sibling rather than a
-descendant of the anchor. This is not counted as a pair yet.
+match the pinned case. The semantic popup now follows its anchor as
+a logical descendant. This leaves painted point dispatch under the
+actual overlay host, where activating BBBB at (3,3) succeeds even
+though the anchor's bounds are near the bottom of the view. The
+original excludes web; a separate mounted browser probe verifies
+that Chrome keeps DOM siblings and uses an ordered aria-owns link,
+which is removed when the popup closes. Forty-one native controls
+and the actual browser probe passed.
 
 The :1096 exception is deliberately different in Incular: the native
 test mounts a portal without a manual Overlay, verifies it receives

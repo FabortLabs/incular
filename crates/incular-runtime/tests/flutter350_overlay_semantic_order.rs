@@ -94,7 +94,6 @@ fn an_overlay_popup_projects_at_its_painted_location_in_semantic_order() {
 }
 
 #[test]
-#[ignore = "known parity gap: the current popup is a semantic sibling of its anchor"]
 fn an_overlay_popup_is_a_logical_descendant_of_its_anchor() {
     verify_popup_semantic_order(true);
 }
@@ -111,14 +110,19 @@ fn verify_popup_semantic_order(require_ownership: bool) {
     let label = |text, width| {
         Widget::from(Semantics::new(SizedBox::from_size(Size::new(width, 10.))).label(text))
     };
+    let popup_actions = Rc::new(Cell::new(0));
     let portal = OverlayPortal::new(label("A", 10.))
         .presentation(TransientPresentation::Overlay)
         .show(true)
-        .overlay_child_layout_builder(move |_, _| {
-            Stack::new([Widget::from(
-                Positioned::new(label("BBBB", 40.)).left(0.).top(0.),
-            )])
-            .into()
+        .overlay_child_layout_builder({
+            let popup_actions = popup_actions.clone();
+            move |_, _| {
+                let popup_actions = popup_actions.clone();
+                let label = Semantics::new(SizedBox::from_size(Size::new(40., 10.)))
+                    .label("BBBB")
+                    .on_tap(move || popup_actions.set(popup_actions.get() + 1));
+                Stack::new([Widget::from(Positioned::new(label).left(0.).top(0.))]).into()
+            }
         });
     let row = Row::new([
         Widget::from(
@@ -203,6 +207,11 @@ fn verify_popup_semantic_order(require_ownership: bool) {
             ),
         );
     }
+    assert!(runtime.dispatch_semantic_action_at(
+        Offset::new(3., 3.),
+        incular_semantics::SemanticAction::Activate,
+    ));
+    assert_eq!(popup_actions.get(), 1);
 }
 
 /// Flutter :1096 rejects a missing explicit Overlay. Incular intentionally

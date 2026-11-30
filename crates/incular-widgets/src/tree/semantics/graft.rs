@@ -6,6 +6,11 @@ type Edges = Vec<(u32, u32, ElementId)>;
 type HitOrders = FastHashMap<Option<ElementId>, Vec<(u32, ElementId)>>;
 const DETACHED: u32 = u32::MAX - 2;
 
+struct PortalSemanticTarget {
+    anchor: Option<u32>,
+    painted_parent: u32,
+}
+
 impl WidgetTree {
     pub(super) fn graft_semantic_traversal(
         &self,
@@ -17,7 +22,9 @@ impl WidgetTree {
         detached.clear();
         *invalid_parent = None;
         let mut hit_orders = HitOrders::default();
-        if self.tracked.semantic_traversal_links.is_empty() {
+        if self.tracked.semantic_traversal_links.is_empty()
+            && self.measured_overlay_slots.is_empty()
+        {
             return hit_orders;
         }
         let by_element = builds
@@ -42,6 +49,11 @@ impl WidgetTree {
                 }
             }
         }
+        let portal_targets = self.measured_portal_semantic_targets(&by_element);
+        let browser = cfg!(target_arch = "wasm32");
+        if browser {
+            self.write_portal_aria_ownership(builds, &portal_targets, &by_element);
+        }
         let mut traversal_parent = vec![DETACHED; builds.len()];
         let mut changed_parents = FastHashSet::default();
         for &(parent, _, child) in edges.iter() {
@@ -49,13 +61,21 @@ impl WidgetTree {
                 .element_live(child, "semantic child remains live")
                 .widget
                 .semantic_properties();
-            let new_parent = properties.traversal_child.as_ref().map_or(parent, |name| {
+            let new_parent = if let Some(name) = &properties.traversal_child {
                 targets.get(name).copied().flatten().unwrap_or(DETACHED)
-            });
+            } else {
+                portal_targets.get(&child).and_then(|target| target.anchor).unwrap_or(parent)
+            };
             traversal_parent[by_element[&child] as usize] = new_parent;
             if parent != new_parent {
                 changed_parents.insert(parent);
                 changed_parents.insert(new_parent);
+            }
+            if !browser && let Some(target) = portal_targets.get(&child)
+                && target.painted_parent != parent
+            {
+                changed_parents.insert(parent);
+                changed_parents.insert(target.painted_parent);
             }
         }
         if changed_parents.is_empty() {
@@ -64,7 +84,6 @@ impl WidgetTree {
         // The browser expresses traversal with aria-owns rather than
         // changing DOM or framework ancestry. Other hosts graft the
         // semantic tree, preserving a separate physical hit order.
-        let browser = cfg!(target_arch = "wasm32");
         let mut physical_parents = vec![TOP_LEVEL; builds.len()];
         for &(parent, _, child) in edges.iter() {
             physical_parents[by_element[&child] as usize] = parent;
@@ -118,9 +137,11 @@ impl WidgetTree {
                 }
             }
             for &(physical_parent, sequence, child) in edges.iter() {
-                if (physical_parent == TOP_LEVEL || attached[physical_parent as usize])
+                let point_parent = portal_targets.get(&child)
+                    .map_or(physical_parent, |target| target.painted_parent);
+                if (point_parent == TOP_LEVEL || attached[point_parent as usize])
                     && attached[by_element[&child] as usize]
-                    && let Some(order) = hit_orders.get_mut(&element_for_parent(physical_parent))
+                    && let Some(order) = hit_orders.get_mut(&element_for_parent(point_parent))
                 {
                     order.push((sequence, child));
                 }
@@ -162,6 +183,108 @@ impl WidgetTree {
             keep
         });
         hit_orders
+    }
+
+    /// The popup follows its regular anchor in traversal, but measured
+    /// Overlay coordinates and paint ancestry govern point dispatch.
+    /// An absent or multiple-node anchor keeps its logical container.
+    fn measured_portal_semantic_targets(
+        &self,
+        builds: &FastHashMap<ElementId, u32>,
+    ) -> FastHashMap<ElementId, PortalSemanticTarget> {
+        let mut targets = FastHashMap::default();
+        if self.measured_overlay_slots.is_empty() {
+            return targets;
+        }
+        let mut work = Vec::new();
+        let mut logical_roots = |root: ElementId, on_root: &mut dyn FnMut(ElementId)| {
+            work.clear();
+            work.push(root);
+            while let Some(element) = work.pop() {
+                if builds.contains_key(&element) {
+                    on_root(element);
+                } else if let Some(node) = self.elements.get(element.0) {
+                    work.extend(node.children.iter().rev().copied());
+                }
+            }
+        };
+        for (_, _, _, _, anchor, popup) in self.transient_portal_entries() {
+            let Some(graft) = self.render_id(popup)
+                .and_then(|render| self.rendered_overlay_spaces.get(&render))
+                .and_then(|space| space.graft)
+            else {
+                continue;
+            };
+            let mut painted_parent = TOP_LEVEL;
+            let mut cursor = self.element_for_render(graft.stack);
+            while let Some(id) = cursor {
+                if let Some(&index) = builds.get(&id) {
+                    painted_parent = index;
+                    break;
+                }
+                cursor = self.elements.get(id.0).and_then(|entry| entry.parent);
+            }
+            let mut single = None;
+            let mut multiple = false;
+            logical_roots(anchor, &mut |element| {
+                if single.replace(builds[&element]).is_some() {
+                    multiple = true;
+                }
+            });
+            let anchor = single.filter(|_| !multiple);
+            logical_roots(popup, &mut |element| {
+                targets.insert(element, PortalSemanticTarget { anchor, painted_parent });
+            });
+        }
+        targets
+    }
+
+    fn write_portal_aria_ownership(
+        &self,
+        builds: &mut [Collected],
+        targets: &FastHashMap<ElementId, PortalSemanticTarget>,
+        by_element: &FastHashMap<ElementId, u32>,
+    ) {
+        use incular_semantics::SemanticTraversalLinks;
+
+        for (&child, target) in targets {
+            let Some(target) = target.anchor else {
+                continue;
+            };
+            // Explicit app-authored child links take precedence.
+            if self.elements.get(child.0).is_some_and(|element| {
+                element.widget.semantic_properties().traversal_child.is_some()
+            }) {
+                continue;
+            }
+            let Some(Collected::Full(parent)) = builds.get_mut(target as usize) else {
+                continue;
+            };
+            let parent_link = parent.state.traversal_links.get_or_insert_with(|| {
+                Arc::new(SemanticTraversalLinks {
+                    parent_identifier: None,
+                    child_identifier: None,
+                })
+            });
+            let identifier = Arc::make_mut(parent_link).parent_identifier.get_or_insert_with(|| {
+                Arc::from(format!(
+                    "incular-portal-{}-{}-{}",
+                    self.tree_id(),
+                    parent.element.0.index(),
+                    parent.element.0.generation(),
+                ))
+            }).clone();
+            let Some(Collected::Full(child)) = builds.get_mut(by_element[&child] as usize) else {
+                continue;
+            };
+            let child_link = child.state.traversal_links.get_or_insert_with(|| {
+                Arc::new(SemanticTraversalLinks {
+                    parent_identifier: None,
+                    child_identifier: None,
+                })
+            });
+            Arc::make_mut(child_link).child_identifier = Some(identifier);
+        }
     }
 
     /// Named traversal does not rewrite the physical hit ancestry. An

@@ -354,7 +354,7 @@ pub(super) struct SemanticsScratch {
     detached: Vec<SemanticNodeId>,
     /// Scroll nodes re-collected after a scroll offset change.
     scrolls: Vec<ElementId>,
-    named_traversal_last_pass: bool,
+    traversal_links_last_pass: bool,
     named_traversal_detached: Vec<SemanticNodeId>,
     invalid_traversal_parent: Option<(ElementId, ElementId)>,
 }
@@ -543,12 +543,13 @@ impl WidgetTree {
         #[cfg(feature = "devtools")]
         let trace = self.devtools_trace_begin_element(root, TracePhase::Semantics);
         let mut scratch = std::mem::take(&mut self.semantics_scratch);
-        let has_named_traversal = !self.tracked.semantic_traversal_links.is_empty();
+        let has_traversal_links = !self.tracked.semantic_traversal_links.is_empty()
+            || !self.measured_overlay_slots.is_empty();
         // Opted-in cross-branch names can affect a physically unrelated
         // subtree. Ordinary semantic updates retain their incremental path.
         self.collect_semantics(
             root,
-            full || has_named_traversal || scratch.named_traversal_last_pass,
+            full || has_traversal_links || scratch.traversal_links_last_pass,
             &mut scratch,
         );
         let hit_orders = self.graft_semantic_traversal(
@@ -559,7 +560,7 @@ impl WidgetTree {
         );
         self.apply_semantics(&mut scratch);
         self.apply_grafted_hit_orders(hit_orders);
-        scratch.named_traversal_last_pass = has_named_traversal;
+        scratch.traversal_links_last_pass = has_traversal_links;
         #[cfg(debug_assertions)]
         {
             self.semantic_role_issues = self.semantics.role_issues_with_action_blocks(|node| {

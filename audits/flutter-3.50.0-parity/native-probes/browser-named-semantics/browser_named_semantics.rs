@@ -222,5 +222,82 @@ pub fn observation() -> String {
     }
     semantics::unregister(window);
     assert!(all_nodes(&document).is_empty());
-    "Web traversal preserves DOM ancestry and publishes ordered ARIA ownership".into()
+
+    measured_portal_ownership(&document, window);
+    "Web traversal preserves DOM ancestry and publishes ordered ARIA ownership, including measured portals".into()
+}
+
+fn measured_portal_ownership(document: &web_sys::Document, window: WindowId) {
+    use incular_navigation::Overlay;
+    use incular_widgets::{
+        Align, Alignment, OverlayPortal, OverlayPortalController, Positioned, Stack,
+        TransientPresentation,
+    };
+
+    let canvas: HtmlCanvasElement = document
+        .create_element("canvas")
+        .unwrap()
+        .dyn_into()
+        .unwrap();
+    document.body().unwrap().append_child(&canvas).unwrap();
+    semantics::register(window, canvas);
+    assert_eq!(
+        semantics::take_events(),
+        [(window, DesktopSemanticsEvent::Enable)]
+    );
+
+    let controller = OverlayPortalController::new();
+    controller.show();
+    let portal = OverlayPortal::new(Semantics::new(SizedBox::square(20.)).label("Portal anchor"))
+        .controller(controller.clone())
+        .presentation(TransientPresentation::Overlay)
+        .overlay_child_layout_builder(|_, _| {
+            Stack::new([Widget::from(
+                Positioned::new(
+                    Semantics::new(SizedBox::from_size(Size::new(24., 12.))).label("Portal popup"),
+                )
+                .left(200.)
+                .top(40.),
+            )])
+            .into()
+        });
+    let mut runtime =
+        Runtime::new(Overlay::wrap(Align::new(Alignment::BOTTOM_LEFT, portal))).unwrap();
+    let mut projection = MobileAccessibilityProjection::new();
+    let find = |label| {
+        document
+            .query_selector(&format!(r#"[aria-label="{label}"]"#))
+            .unwrap()
+    };
+    let publish = |runtime: &mut Runtime, projection: &mut MobileAccessibilityProjection| {
+        frame(runtime);
+        semantics::publish(window, projection.sync(runtime.tree().semantics()).unwrap());
+    };
+
+    publish(&mut runtime, &mut projection);
+    let anchor = find("Portal anchor").unwrap();
+    let popup = find("Portal popup").unwrap();
+    same_parent(&anchor, &popup);
+    assert_eq!(anchor.get_attribute("aria-owns"), Some(popup.id()));
+    let popup_bounds = runtime
+        .tree()
+        .semantics()
+        .iter()
+        .find_map(|(_, node)| {
+            (node.label.as_deref() == Some("Portal popup")).then_some(node.bounds)
+        })
+        .unwrap();
+    assert_eq!(
+        popup_bounds,
+        Rect::from_origin_size(Offset::new(200., 40.), Size::new(24., 12.))
+    );
+
+    controller.hide();
+    publish(&mut runtime, &mut projection);
+    let anchor = find("Portal anchor").unwrap();
+    assert!(find("Portal popup").is_none());
+    assert_eq!(anchor.get_attribute("aria-owns"), None);
+
+    semantics::unregister(window);
+    assert!(all_nodes(document).is_empty());
 }
