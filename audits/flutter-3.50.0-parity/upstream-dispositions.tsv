@@ -7048,6 +7048,7 @@ packages/flutter/test/widgets/reorderable_list_test.dart	1484	It should allow th
 packages/flutter/test/widgets/reorderable_list_test.dart	1530	It should not allow the item to be dragged when enabled is false	paired-match	upstream-reorderable-listener-drops.md
 packages/flutter/test/widgets/reorderable_list_test.dart	1579	It should allow the item to be dragged when enabled is true	paired-match	upstream-reorderable-listener-drops.md
 packages/flutter/test/widgets/reorderable_list_test.dart	1626	It should not allow the item to be dragged when enabled is false	paired-match	upstream-reorderable-listener-drops.md
+packages/flutter/test/widgets/icon_data_test.dart	10	IconDataDiagnosticsProperty includes valueProperties in JSON	paired-match	upstream-glyph-icon.md#inspector-metadata
 packages/flutter/test/widgets/icon_test.dart	15	Can set opacity for an Icon	paired-match	upstream-icon-theme-size-opacity.md
 packages/flutter/test/widgets/icon_test.dart	29	Icon sizing - no theme, default size	paired-match	upstream-icon-theme-size-opacity.md
 packages/flutter/test/widgets/icon_test.dart	41	Icon sizing - no theme, explicit size	paired-match	upstream-icon-theme-size-opacity.md

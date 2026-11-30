@@ -1,7 +1,13 @@
 use super::fonts::{FontFamily, FontVariation};
 use super::text_style::TextStyle;
+use incular_core::{
+    DiagnosticLevel, DiagnosticValue, DiagnosticsNode, DiagnosticsProperty,
+    DiagnosticsSerializationDelegate, DiagnosticsSerializationOptions, DiagnosticsTreeStyle,
+};
+use serde_json::{Map, Value, json};
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::ops::Deref;
 use std::sync::Arc;
 
 /// Immutable icon font metadata.
@@ -161,5 +167,93 @@ impl Hash for IconData {
             };
             value.to_bits().hash(state);
         }
+    }
+}
+
+impl DiagnosticValue for IconData {
+    const TYPE_NAME: &'static str = "IconData";
+
+    fn to_diagnostic_json(&self) -> Value {
+        Value::Null
+    }
+
+    fn has_json_value(&self) -> bool {
+        false
+    }
+
+    fn diagnostic_text(&self) -> String {
+        self.to_string()
+    }
+}
+
+/// A named icon diagnostics property with a structured inspector code point.
+#[derive(Clone, Debug)]
+pub struct IconDataProperty(DiagnosticsProperty<IconData>);
+
+impl IconDataProperty {
+    #[must_use]
+    pub fn new(name: impl Into<String>, value: Option<IconData>) -> Self {
+        Self(DiagnosticsProperty::new(name, value))
+    }
+
+    #[must_use]
+    pub fn if_null(self, description: impl Into<String>) -> Self {
+        Self(self.0.if_null(description))
+    }
+
+    #[must_use]
+    pub fn show_name(self, show: bool) -> Self {
+        Self(self.0.show_name(show))
+    }
+
+    #[must_use]
+    pub fn style(self, style: DiagnosticsTreeStyle) -> Self {
+        Self(self.0.style(style))
+    }
+
+    #[must_use]
+    pub fn level(self, level: DiagnosticLevel) -> Self {
+        Self(self.0.level(level))
+    }
+
+    #[must_use]
+    pub fn diagnostics_node(&self) -> DiagnosticsNode {
+        let node = DiagnosticsNode::property(&self.0).with_runtime_type("IconDataProperty");
+        if let Some(value) = self.value() {
+            node.with_detail(
+                "valueProperties",
+                json!({ "codePoint": value.code_point() }),
+            )
+        } else {
+            node
+        }
+    }
+
+    #[must_use]
+    pub fn to_json_map(
+        &self,
+        delegate: &impl DiagnosticsSerializationDelegate,
+    ) -> Map<String, Value> {
+        self.diagnostics_node()
+            .to_json(DiagnosticsSerializationOptions::default(), delegate)
+    }
+
+    #[must_use]
+    pub fn to_json(&self) -> Value {
+        Value::Object(self.to_json_map(&()))
+    }
+}
+
+impl Deref for IconDataProperty {
+    type Target = DiagnosticsProperty<IconData>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl fmt::Display for IconDataProperty {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, formatter)
     }
 }

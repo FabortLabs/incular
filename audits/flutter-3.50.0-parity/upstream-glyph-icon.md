@@ -51,3 +51,12 @@ hit testing. Native assertions inspect the retained text direction,
 transform, and actual paint commands. Both implementations report a
 missing direction even with null glyph data, and accept an explicit
 direction instead. These two probes add evidence, not registration counts.
+
+## Inspector metadata
+
+The pinned `widgets/icon_data_test.dart:10` passes. The native
+`flutter350_icon_data_diagnostics` target serializes an existing
+`IconDataProperty` as `valueProperties: {"codePoint": 101010}` and
+omits that field for null data. It also verifies the specialized node
+type and inspector delegate ordering and the compact view's omission
+of specialized metadata.

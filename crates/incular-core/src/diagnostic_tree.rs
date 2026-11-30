@@ -69,7 +69,9 @@ impl DiagnosticsNode {
         }
     }
 
-    pub(crate) fn with_runtime_type(mut self, name: &'static str) -> Self {
+    /// Identifies a specialized node or custom typed diagnostics property.
+    #[must_use]
+    pub fn with_runtime_type(mut self, name: &'static str) -> Self {
         self.details.insert("type".into(), json!(name));
         self
     }

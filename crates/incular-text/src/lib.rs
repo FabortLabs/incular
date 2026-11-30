@@ -40,7 +40,7 @@ pub use spans::{
     WidgetSpanAlignment, combine_inline_span_semantics,
 };
 pub use style::{
-    FontFamily, FontFeature, FontStyle, FontVariation, FontWeight, IconData, LineHeight, ParagraphStyle, ParagraphStyleOptions,
+    FontFamily, FontFeature, FontStyle, FontVariation, FontWeight, IconData, IconDataProperty, LineHeight, ParagraphStyle, ParagraphStyleOptions,
     StrutStyle, TextAlign, TextBaseline, TextDecoration, TextDecorationStyle, TextHeightBehavior,
     TextLeadingDistribution, TextMetricAdjustment, TextOverflow, TextRunStyle, TextScaleBoundsError, TextScaler,
     TextScalerKind, TextShadow, TextStyle, TextStyleApply, TextWidthBasis, lerp_font_variations,
