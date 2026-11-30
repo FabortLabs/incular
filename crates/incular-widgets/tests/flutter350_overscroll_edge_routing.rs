@@ -297,3 +297,90 @@ fn explicit_glow_replaces_the_configured_colors_alpha() {
     assert_eq!(results[0], results[1]);
     assert!(results[0].alpha > 13);
 }
+
+#[test]
+fn a_downward_pull_glows_at_the_same_physical_edge_when_the_view_reverses() {
+    for reverse in [false, true] {
+        let observer = Rc::new(RefCell::new(Vec::new()));
+        let view = scroll(ScrollController::new(), 20.)
+            .physics(ScrollPhysics::ALWAYS_SCROLLABLE)
+            .reverse(reverse);
+        let view = NotificationListener::new(view).on::<OverscrollIndicatorNotification>({
+            let observer = observer.clone();
+            move |event| {
+                observer.borrow_mut().push(event.leading);
+                false
+            }
+        });
+        let mut scene = Scene::new(habitat(view, true));
+        scene.slow_drag(Offset::new(200., 200.), Offset::new(0., 5.));
+        let glows = scene.glows();
+        assert_eq!(glows.len(), 1);
+        assert_eq!(glows[0].1.translation_offset().y, 0.);
+        assert!(glows[0].1.coefficients()[3] > 0.);
+        assert_eq!(*observer.borrow(), [!reverse; 10]);
+        scene.pump(1000);
+        scene.pump(1000);
+        assert!(scene.glows().is_empty());
+    }
+}
+
+#[test]
+fn opposite_pulls_keep_independent_glows_on_both_axes_until_recency_expires() {
+    use incular_config::Axis;
+    for axis in [Axis::Horizontal, Axis::Vertical] {
+        let view = scroll(ScrollController::new(), 20.)
+            .physics(ScrollPhysics::ALWAYS_SCROLLABLE)
+            .scroll_direction(axis);
+        let mut scene = Scene::new(habitat(view, true));
+        let delta = if axis == Axis::Horizontal {
+            Offset::new(5., 0.)
+        } else {
+            Offset::new(0., 5.)
+        };
+        let start = Offset::new(200., 200.);
+        scene.slow_drag(start, delta);
+        let glows = scene.glows();
+        assert_eq!(glows.len(), 1);
+        assert_eq!(glows[0].1.translation_offset(), Offset::ZERO);
+        if axis == Axis::Horizontal {
+            assert!((glows[0].1.coefficients()[0]).abs() < 1e-6);
+            assert!((glows[0].1.coefficients()[1] - 1.).abs() < 1e-6);
+        }
+        scene.slow_drag(start, Offset::new(-delta.x, -delta.y));
+        let glows = scene.glows();
+        assert_eq!(glows.len(), 2);
+        assert_eq!(glows[0].1.translation_offset(), Offset::ZERO);
+        let expected = if axis == Axis::Horizontal {
+            Offset::new(SIZE.width, 0.)
+        } else {
+            Offset::new(0., SIZE.height)
+        };
+        assert_eq!(glows[1].1.translation_offset(), expected);
+        if axis == Axis::Horizontal {
+            assert!((glows[1].1.coefficients()[0]).abs() < 1e-6);
+            assert!((glows[1].1.coefficients()[1] - 1.).abs() < 1e-6);
+        }
+        scene.pump(1000);
+        scene.pump(1000);
+        assert!(scene.glows().is_empty());
+    }
+}
+
+#[test]
+fn a_depth_one_predicate_can_add_an_outer_glow_to_the_inner_platform_glow() {
+    use incular_config::Axis;
+    use incular_widgets::SingleChildScrollView;
+    let inner = scroll(ScrollController::new(), 2000.);
+    let horizontal = SingleChildScrollView::new(SizedBox::new().width(600.).child(inner))
+        .scroll_direction(Axis::Horizontal);
+    let outer = GlowingOverscrollIndicator::new(
+        AxisDirection::Down,
+        Color::rgba(255, 255, 255, 13),
+        horizontal,
+    )
+    .notification_predicate(|note| note.depth == 1);
+    let mut scene = Scene::new(habitat(outer, true));
+    scene.slow_drag(Offset::new(200., 200.), Offset::new(0., 5.));
+    assert_eq!(scene.glows().len(), 2);
+}

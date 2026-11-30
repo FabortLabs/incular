@@ -57,3 +57,17 @@ transformed, clipped circle paint after real gestures.
 
 No claim is made here about the depth of the confirmation object after
 crossing another viewport.
+
+## Reversed, horizontal, and nested viewports
+
+The five pinned registrations at :56, :174, :202, :232 and :292 pass.
+Down and up scroll configurations keep a downward finger pull on the
+same physical top edge while changing which logical edge is leading.
+A second, opposite pull can display both independent glows in vertical
+or horizontal scrolling, and both disappear after settling. The native
+tests inspect the positions and rotation of these actual draw commands.
+
+The depth-one explicit vertical predicate outside a horizontal viewport
+observes the inner vertical overscroll and adds its glow alongside the
+inner default Android glow. No production changes were needed for these
+five comparisons.

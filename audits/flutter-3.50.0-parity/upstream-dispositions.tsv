@@ -7114,6 +7114,11 @@ packages/flutter/test/widgets/overscroll_indicator_test.dart	133	Overscroll indi
 packages/flutter/test/widgets/overscroll_indicator_test.dart	265	Overscroll ignored from alternate axis	paired-match	upstream-overscroll-lifecycle.md#edge-routing-pointer-position-and-paint-offsets
 packages/flutter/test/widgets/overscroll_indicator_test.dart	646	Leading	paired-match	upstream-overscroll-lifecycle.md#edge-routing-pointer-position-and-paint-offsets
 packages/flutter/test/widgets/overscroll_indicator_test.dart	688	Trailing	paired-match	upstream-overscroll-lifecycle.md#edge-routing-pointer-position-and-paint-offsets
+packages/flutter/test/widgets/overscroll_indicator_test.dart	56	Nested scrollable	paired-match	upstream-overscroll-lifecycle.md#reversed-horizontal-and-nested-viewports
+packages/flutter/test/widgets/overscroll_indicator_test.dart	174	down	paired-match	upstream-overscroll-lifecycle.md#reversed-horizontal-and-nested-viewports
+packages/flutter/test/widgets/overscroll_indicator_test.dart	202	up	paired-match	upstream-overscroll-lifecycle.md#reversed-horizontal-and-nested-viewports
+packages/flutter/test/widgets/overscroll_indicator_test.dart	232	Overscroll in both directions	paired-match	upstream-overscroll-lifecycle.md#reversed-horizontal-and-nested-viewports
+packages/flutter/test/widgets/overscroll_indicator_test.dart	292	Overscroll horizontally	paired-match	upstream-overscroll-lifecycle.md#reversed-horizontal-and-nested-viewports
 packages/flutter/test/widgets/overscroll_indicator_test.dart	735	StretchingOverscrollIndicator does not crash when child is null	paired-match	upstream-overscroll-lifecycle.md
 packages/flutter/test/widgets/overscroll_indicator_test.dart	747	StretchingOverscrollIndicator does not crash when disposed mid stretch animation	paired-match	upstream-overscroll-lifecycle.md
 packages/flutter/test/widgets/overscroll_indicator_test.dart	783	GlowingOverscrollIndicator does not crash at zero area	paired-match	upstream-overscroll-lifecycle.md
