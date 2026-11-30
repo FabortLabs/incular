@@ -192,8 +192,8 @@ pub struct PointerGestureRecognizer {
     start_update: Option<GestureAction>,
     /// Pans accept like Flutter's `ImmediateMultiDragGestureRecognizer`.
     immediate_drag: bool,
-    /// Multi-drag measures world-position moves, without monodrag fling limits.
-    multidrag_velocity: bool,
+    /// Flutter's per-pointer multi-drag profile for retained drag sources.
+    retained_multidrag: bool,
     /// Flutter `DelayedMultiDragGestureRecognizer.delay`: the drag starts once
     /// the press has lasted this long, provided it stayed within slop.
     delayed_drag: Option<Duration>,
@@ -328,7 +328,7 @@ impl PointerGestureRecognizer {
             fling: FlingLimits::default(),
             start_update: None,
             immediate_drag: false,
-            multidrag_velocity: false,
+            retained_multidrag: false,
             delayed_drag: None,
             drag_rejected: false,
             drag_cancel_pending: false,
@@ -560,12 +560,12 @@ impl PointerGestureRecognizer {
     pub fn set_immediate_drag(&mut self, immediate: bool) {
         self.immediate_drag = immediate;
     }
-    /// Uses Flutter's per-pointer multi-drag velocity for a retained draggable:
-    /// sample only non-synthetic moves in window coordinates and return the
-    /// estimate without monodrag's fling thresholds or axis projection.
+    /// Uses Flutter's per-pointer multi-drag behavior for a retained source.
+    /// Cross-axis travel keeps an affinity recognizer in the arena. Velocity
+    /// samples use actual world-position moves, without monodrag fling limits.
     #[doc(hidden)]
-    pub fn set_multidrag_velocity(&mut self, enabled: bool) {
-        self.multidrag_velocity = enabled;
+    pub fn set_retained_multidrag(&mut self, enabled: bool) {
+        self.retained_multidrag = enabled;
     }
     /// Chooses the velocity tracker for drag releases (Flutter
     /// `velocityTrackerBuilder`); a `Scrollable` takes it from its scroll
@@ -1028,7 +1028,7 @@ impl PointerGestureRecognizer {
         let action = self.pan_action.take()?;
         self.pan_started = false;
         let estimate = self.velocity.estimate_at(time);
-        let (velocity, primary_velocity) = if self.multidrag_velocity {
+        let (velocity, primary_velocity) = if self.retained_multidrag {
             (Velocity::new(estimate.pixels_per_second), None)
         } else {
             self.consider_fling(action, estimate)
@@ -1041,7 +1041,7 @@ impl PointerGestureRecognizer {
         };
         // A retained draggable consumes the action itself. It doesn't
         // need an artificial end callback just to receive the estimate.
-        let emits = |has_callback| self.multidrag_velocity || has_callback;
+        let emits = |has_callback| self.retained_multidrag || has_callback;
         match action {
             PanAction::Pan => emits(self.callbacks.on_pan_end.is_some())
                 .then_some(GestureAction::PanEnd(details)),
@@ -1108,7 +1108,7 @@ impl PointerGestureRecognizer {
                     // gives up the pointer before considering slop or updating
                     // the drag position. The common Cancel path terminates a
                     // started drag, cancels a pending one and clears the press.
-                    if !synthesized && !self.multidrag_velocity {
+                    if !synthesized && !self.retained_multidrag {
                         self.velocity
                             .add_position(event.time, self.local(event.position));
                     }
@@ -1198,7 +1198,7 @@ impl PointerGestureRecognizer {
                 self.down = Some(event);
                 self.drag_cancel_pending = true;
                 self.velocity.clear();
-                if !synthesized && !self.multidrag_velocity {
+                if !synthesized && !self.retained_multidrag {
                     self.velocity
                         .add_position(event.time, self.local(event.position));
                 }
@@ -1269,7 +1269,7 @@ impl PointerGestureRecognizer {
                 };
                 let delta = event.position - down.position;
                 if !synthesized {
-                    let sample = if self.multidrag_velocity {
+                    let sample = if self.retained_multidrag {
                         event.position
                     } else {
                         self.local(event.position)
@@ -1422,7 +1422,11 @@ impl PointerGestureRecognizer {
                     } else {
                         self.has_vertical_drag_callbacks()
                     };
-                if !axis_callbacks
+                // Flutter's affinity-based MultiDrag recognizers only test
+                // their own axis for a claim. Perpendicular travel does not
+                // remove them from the arena before a later valid move.
+                if !self.retained_multidrag
+                    && !axis_callbacks
                     && !self.has_pan_callbacks()
                     && delta.x.hypot(delta.y) > compute_pan_slop(self.kind, self.gesture_settings)
                 {

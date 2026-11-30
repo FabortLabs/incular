@@ -1364,7 +1364,7 @@ impl WidgetTree {
                     let mut recognizer = PointerGestureRecognizer::new(callbacks.clone());
                     recognizer.set_gesture_settings(self.gesture_settings_at(candidate));
                     if drag_source.is_some() {
-                        recognizer.set_multidrag_velocity(true);
+                        recognizer.set_retained_multidrag(true);
                     }
                     // Flutter's `Draggable` without an affinity uses
                     // `ImmediateMultiDragGestureRecognizer`.

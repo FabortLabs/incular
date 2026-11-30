@@ -6497,3 +6497,8 @@ packages/flutter/test/widgets/draggable_test.dart	1812	Drag and drop - DragTarge
 packages/flutter/test/widgets/draggable_test.dart	1866	Drag and drop - Can drag and drop over a non-accepting target multiple times	paired-match	upstream-draggable-target-path.md#fling-velocity-rejected-feedback-and-parent-taps
 packages/flutter/test/widgets/draggable_test.dart	2752	Draggable plays nice with onTap	paired-match	upstream-draggable-target-path.md#fling-velocity-rejected-feedback-and-parent-taps
 packages/flutter/test/widgets/draggable_test.dart	2929	Tap above long-press draggable works	paired-match	upstream-draggable-target-path.md#fling-velocity-rejected-feedback-and-parent-taps
+packages/flutter/test/widgets/draggable_test.dart	830	Drag and drop - horizontal and vertical draggables in vertical block	paired-match	upstream-draggable-target-path.md#axis-affinity-and-local-typed-routing
+packages/flutter/test/widgets/draggable_test.dart	944	Drag and drop - horizontal and vertical draggables in horizontal block	paired-match	upstream-draggable-target-path.md#axis-affinity-and-local-typed-routing
+packages/flutter/test/widgets/draggable_test.dart	2313	Drag and drop - allow pass through of unaccepted data test	paired-match	upstream-draggable-target-path.md#axis-affinity-and-local-typed-routing
+packages/flutter/test/widgets/draggable_test.dart	2950	long-press draggable calls onDragEnd called if dropped on accepting target	paired-match	upstream-draggable-target-path.md#axis-affinity-and-local-typed-routing
+packages/flutter/test/widgets/draggable_test.dart	3040	long-press draggable calls onDragCompleted called if dropped on accepting target	paired-match	upstream-draggable-target-path.md#axis-affinity-and-local-typed-routing

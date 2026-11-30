@@ -253,3 +253,24 @@ fling filters or count synthetic moves as samples; the draggable's own
 axis constraint still applies. The rejected fling reports exactly
 (0,1000) and the last feedback origin. Adjacent drag, long-press, and
 monodrag velocity targets passed.
+
+## Axis affinity and local typed routing
+
+Pinned originals :830 and :944 exercised four actual touch sequences
+each inside a scrollable list. On either scroll axis, a draggable
+competes on its affinity axis, can still win on a later movement after
+initial perpendicular travel, and yields to the scrollable when the
+other axis actually claims the gesture. The losing source does not
+drop, and the target scrolls offscreen. Previously, generic monodrag
+rejection retired the draggable on perpendicular motion. The retained
+MultiDrag profile now stays pending, without changing ordinary
+scroll recognizers.
+
+Pinned :2313 verifies that an incompatible overlapping target does not
+block a matching one. Two mounted typed contexts dispatch only their
+own payload and deliver exact offsets (316,71) and (337,71). This does
+not imply arbitrary Dart subtype dispatch across native contexts.
+Pinned :2950 and :3040 match a real long-press drag: no feedback before
+the 500 ms deadline, then one normal drop and one detailed drop before
+source end and completion, with exact feedback coordinates and no
+spurious fling. All 20 focused native checks passed.
