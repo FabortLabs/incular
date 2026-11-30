@@ -61,7 +61,7 @@ use incular_widgets::{
     FocusScopeNode, FocusTraversalGroup, GlobalKey, IgnorePointer, LayoutBuilder,
     ModalBarrier as ModalBarrierWidget,
     NavigationNotification, NavigationNotificationKind, NotificationDispatcher, OptionalColorAnimation,
-    SizedBox, Stack, Visibility, Widget,
+    SizedBox, Stack, UnmanagedRestorationScope, Visibility, Widget,
     internal::{
         ElementId, Key, ModalBarrierDismissScope, TapRegionRouteCurrent, TreeError, WidgetTree,
     },
@@ -1317,6 +1317,9 @@ impl RouteOutlet {
                 ModalRoute::new(route.clone(), self.navigator.clone()),
                 content,
             );
+        }
+        if let Some(scope) = self.navigator.route_restoration_context(route) {
+            content = UnmanagedRestorationScope::with_optional_scope(scope, content).into();
         }
         let back = self.route_back_scope(route.id);
         let content = incular_widgets::internal::shared_environment_scope(back, content);

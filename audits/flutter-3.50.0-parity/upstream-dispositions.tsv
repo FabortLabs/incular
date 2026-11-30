@@ -6665,3 +6665,5 @@ packages/flutter/test/widgets/navigator_restoration_test.dart	509	routes that ar
 packages/flutter/test/widgets/navigator_restoration_test.dart	538	routes that are in the process of pop are not restored	paired-match	upstream-navigator-restoration.md
 packages/flutter/test/widgets/navigator_restoration_test.dart	683	RestorableRouteFuture	paired-match	upstream-navigator-restoration.md
 packages/flutter/test/widgets/navigator_restoration_test.dart	723	RestorableRouteFuture in unrestorable context	paired-match	upstream-navigator-restoration.md
+packages/flutter/test/widgets/navigator_restoration_test.dart	754	Illegal arguments throw	partial-match	upstream-navigator-restoration.md
+packages/flutter/test/widgets/navigator_restoration_test.dart	894	Moving scopes	paired-match	upstream-navigator-restoration.md

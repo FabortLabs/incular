@@ -11,6 +11,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     rc::{Rc, Weak},
+    cell::RefCell,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -1264,59 +1265,104 @@ pub type RestorableStringN = Restorable<Option<String>>;
 #[derive(Clone)]
 pub struct Restorable<T> {
     signal: Signal<T>,
-    // None unregisters persistence. All clones share the same registration.
-    persist: Rc<dyn Fn(Option<&T>)>,
+    registration: Rc<RefCell<Option<RestorableRegistration>>>,
+}
+
+struct RestorableRegistration {
+    key: RestorationKey,
+    scope: Option<RestorationScope>,
 }
 
 impl<T> Restorable<T>
 where
     T: Clone + PartialEq + Serialize + DeserializeOwned + 'static,
 {
-    pub(crate) fn new(
-        initial: T,
-        write: impl Fn(&T) + 'static,
-        remove: impl Fn() + 'static,
-    ) -> Self {
-        let registered = std::cell::Cell::new(true);
+    /// Starts with a local value and no persistence scope. Use
+    /// [`Self::rebind_scope`] when the enclosing route acquires a scope.
+    #[must_use]
+    pub fn detached(key: RestorationKey, default: T) -> Self {
         Self {
-            signal: Signal::new(initial),
-            persist: Rc::new(move |value| match value {
-                Some(value) if registered.get() => write(value),
-                None if registered.replace(false) => remove(),
-                _ => {}
-            }),
+            signal: Signal::new(default),
+            registration: Rc::new(RefCell::new(Some(RestorableRegistration { key, scope: None }))),
         }
     }
 
-    /// Reads `key` before returning the normal reactive signal wrapper. A
-    /// missing, corrupt, or type-incompatible stored value exposes `default`
-    /// without failing the build that requested it; a present but
-    /// type-incompatible value is additionally counted as stale.
+    /// Reads `key` before returning the normal reactive signal wrapper.
+    /// Missing or corrupt data leaves the value at `default`; malformed
+    /// values also contribute to restoration diagnostics.
     #[must_use]
     pub fn from_scope(scope: RestorationScope, key: RestorationKey, default: T) -> Self {
-        let stored = scope.get_json(&key);
-        let initial = match stored {
-            None => default,
-            Some(value) => match serde_json::from_value(value) {
-                Ok(initial) => initial,
-                Err(_) => {
-                    scope.note_restoration_outcome(0, 1);
-                    default
-                }
-            },
+        let initial = Self::read(&scope, &key).unwrap_or(default);
+        Self {
+            signal: Signal::new(initial),
+            registration: Rc::new(RefCell::new(Some(RestorableRegistration { key, scope: Some(scope) }))),
+        }
+    }
+
+    /// Moves the live property to a new restoration scope. Saved data in
+    /// the new scope takes precedence. If it has no valid value, the current
+    /// live value is saved instead. Disabling persistence never resets the
+    /// property or erases the previous checkpoint. Call from a mount or
+    /// dependency effect, not during a pure widget build.
+    pub fn rebind_scope(&self, next: Option<RestorationScope>) -> bool {
+        let (old, key) = {
+            let mut registered = self.registration.borrow_mut();
+            let Some(registration) = registered.as_mut() else { return false };
+            let same = match (&registration.scope, &next) {
+                (Some(current), Some(next)) => current.same_location(next),
+                (None, None) => true,
+                _ => false,
+            };
+            if same { return false; }
+            let old = std::mem::replace(&mut registration.scope, next.clone());
+            (old, registration.key.clone())
         };
-        let write_scope = scope.clone();
-        let write_key = key.clone();
-        let remove_scope = scope;
-        Self::new(
-            initial,
-            move |value| {
-                if let Ok(value) = serde_json::to_value(value) {
-                    write_scope.set_json(&write_key, value);
-                }
-            },
-            move || remove_scope.remove(&key),
-        )
+        drop(old);
+        if let Some(scope) = next {
+            if let Some(value) = Self::read(&scope, &key) {
+                self.signal.set(value);
+            } else if let Ok(value) = serde_json::to_value(self.get()) {
+                scope.set_json(&key, value);
+            }
+        }
+        true
+    }
+
+    /// Keeps this mounted value attached to the nearest restoration scope.
+    ///
+    /// Scope changes are applied after the current frame, outside pure
+    /// builds. If a different stored value is loaded, it appears on the
+    /// following frame without remounting the child.
+    #[must_use]
+    pub fn bind_to_ambient_scope(&self, child: impl Into<incular_widgets::Widget>) -> incular_widgets::Widget {
+        let value = self.clone();
+        let pending = Rc::new(RefCell::new(None::<Option<RestorationScope>>));
+        incular_widgets::DependencyEffect::new(child, move |context| {
+            let next = incular_widgets::current_restoration_scope(context);
+            if pending.replace(Some(next)).is_none() {
+                let pending = Rc::downgrade(&pending);
+                let value = value.clone();
+                incular_animation::scheduler::add_post_frame_callback(move |_| {
+                    if let Some(pending) = pending.upgrade() {
+                        let next = pending.borrow_mut().take();
+                        if let Some(next) = next {
+                            value.rebind_scope(next);
+                        }
+                    }
+                });
+            }
+        }).into()
+    }
+
+    fn read(scope: &RestorationScope, key: &RestorationKey) -> Option<T> {
+        let stored = scope.get_json(key)?;
+        match serde_json::from_value(stored) {
+            Ok(value) => Some(value),
+            Err(_) => {
+                scope.note_restoration_outcome(0, 1);
+                None
+            }
+        }
     }
 
     #[must_use]
@@ -1328,7 +1374,14 @@ where
         if !self.signal.set(value.clone()) {
             return false;
         }
-        (self.persist)(Some(&value));
+        let destination = self.registration.borrow().as_ref().and_then(|registration| {
+            Some((registration.scope.clone()?, registration.key.clone()))
+        });
+        if let Some((scope, key)) = destination
+            && let Ok(value) = serde_json::to_value(value)
+        {
+            scope.set_json(&key, value);
+        }
         true
     }
 
@@ -1341,7 +1394,12 @@ where
     /// Unregisters persistence for every clone and removes the stored
     /// entry once. Later edits still update the live signal locally.
     pub fn remove(&self) {
-        (self.persist)(None);
+        let registration = self.registration.borrow_mut().take();
+        if let Some(registration) = registration
+            && let Some(scope) = registration.scope
+        {
+            scope.remove(&registration.key);
+        }
     }
 
     /// Exposes the reactive read primitive. Write through `Restorable::set`

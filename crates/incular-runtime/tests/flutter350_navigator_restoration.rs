@@ -55,6 +55,17 @@ fn counter_route(
     named: bool,
     animated: bool,
 ) -> Result<Route, RestorableRouteBuildError> {
+    counter_route_with_scope(name, scope, arguments, named, animated, false)
+}
+
+fn counter_route_with_scope(
+    name: &'static str,
+    scope: &RestorationScope,
+    arguments: &Value,
+    named: bool,
+    animated: bool,
+    ambient: bool,
+) -> Result<Route, RestorableRouteBuildError> {
     let arg =
         match arguments {
             Value::Null => None,
@@ -62,7 +73,12 @@ fn counter_route(
                 RestorableRouteBuildError::invalid_arguments("expected an integer")
             })?),
         };
-    let counter = scoped_counter(scope, name);
+    let counter = if ambient {
+        Restorable::detached(key("count"), 0_u32)
+    } else {
+        scoped_counter(scope, name)
+    };
+    let scope_owner = counter.clone();
     let control = Builder::new(move |_| {
         let increment = counter.clone();
         GestureDetector::new(SizedBox::expand().child(Text::new(label(name, arg, counter.get()))))
@@ -75,7 +91,12 @@ fn counter_route(
     } else {
         RouteSettings::default()
     };
-    let child = Widget::from(control).with_key(name);
+    let child = if ambient {
+        scope_owner.bind_to_ambient_scope(control)
+    } else {
+        control.into()
+    };
+    let child = child.with_key(name);
     let route = if animated {
         PageRouteBuilder::new(name, child)
             .transition_duration(Duration::from_millis(300))
@@ -89,7 +110,7 @@ fn counter_route(
 
 struct App {
     backing: Application,
-    _binding: NavigatorRestoration,
+    binding: Option<NavigatorRestoration>,
     scope: RestorationScope,
     registry: Rc<RouteRegistry>,
     nav: Navigator,
@@ -105,6 +126,19 @@ impl App {
     }
 
     fn start_with_transitions(store: Arc<InMemoryRestorationStore>, animated: bool) -> Self {
+        Self::start_with_options(store, animated, true, false)
+    }
+
+    fn start_scoped(store: Arc<InMemoryRestorationStore>, bound: bool) -> Self {
+        Self::start_with_options(store, false, bound, true)
+    }
+
+    fn start_with_options(
+        store: Arc<InMemoryRestorationStore>,
+        animated: bool,
+        restore_navigator: bool,
+        ambient_counters: bool,
+    ) -> Self {
         let captured = Rc::new(RefCell::new(None));
         let backing = Application::new_with_restoration(
             WindowOptions::default(),
@@ -127,7 +161,14 @@ impl App {
             let state = scope.clone();
             registry
                 .register_restorable_route(name, move |args| {
-                    counter_route(name, &state, args, true, animated && name != "home")
+                    counter_route_with_scope(
+                        name,
+                        &state,
+                        args,
+                        true,
+                        animated && name != "home",
+                        ambient_counters,
+                    )
                 })
                 .unwrap();
         }
@@ -199,11 +240,16 @@ impl App {
             .unwrap();
 
         let nav = Navigator::new();
-        let (binding, report) =
-            NavigatorRestoration::bind(&nav, &registry, scope.child(key("navigator")));
-        assert_eq!(report.invalid_routes, 0);
-        assert!(!report.unsupported_format);
-        if report.restored_routes == 0 {
+        let binding = if restore_navigator {
+            let (binding, report) =
+                NavigatorRestoration::bind(&nav, &registry, scope.child(key("navigator")));
+            assert_eq!(report.invalid_routes, 0);
+            assert!(!report.unsupported_format);
+            Some(binding)
+        } else {
+            None
+        };
+        if nav.current().is_none() {
             registry
                 .navigate_restorable(&nav, recipe("home", Value::Null))
                 .unwrap();
@@ -226,7 +272,7 @@ impl App {
         RouteOutlet::attach(&outlet, &mut rt).unwrap();
         let mut app = Self {
             backing,
-            _binding: binding,
+            binding,
             scope,
             registry,
             nav,
@@ -236,6 +282,9 @@ impl App {
             clock,
         };
         app.frame();
+        if ambient_counters {
+            app.frame();
+        }
         app
     }
 
@@ -1093,4 +1142,69 @@ fn replacing_a_route_result_owner_can_reattach_without_consuming_the_value() {
     app.expect_counter("home", None, 0);
     assert_eq!(*results.borrow(), [Some(27)]);
     assert!(owner_scope.get_json(&link).is_none());
+}
+
+#[test]
+fn moving_a_navigator_in_and_out_of_a_scope_keeps_live_routes_but_changes_restart() {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    let mut app = App::start_scoped(store.clone(), false);
+    app.expect_counter("home", None, 0);
+    app.tap();
+    app.expect_counter("home", None, 1);
+    push_named_without_arguments(&mut app, "Foo");
+    app.expect_counter("Foo", None, 0);
+    assert!(app.mounted("home"));
+    app.save();
+
+    let mut app = App::start_scoped(store.clone(), false);
+    assert!(!app.mounted("Foo"));
+    app.expect_counter("home", None, 0);
+    app.tap();
+    app.expect_counter("home", None, 1);
+    push_named_without_arguments(&mut app, "Foo");
+    app.tap();
+    app.expect_counter("Foo", None, 1);
+    let home_key = Key::from("home");
+    let foo_key = Key::from("Foo");
+    let home = app.rt.tree().element_with_key(&home_key).unwrap();
+    let foo = app.rt.tree().element_with_key(&foo_key).unwrap();
+
+    let (binding, report) =
+        NavigatorRestoration::bind(&app.nav, &app.registry, app.scope.child(key("navigator")));
+    assert_eq!(
+        report.restored_routes, 0,
+        "the new scope had no former routes"
+    );
+    app.binding = Some(binding);
+    app.frame();
+    assert_eq!(app.rt.tree().element_with_key(&home_key), Some(home));
+    assert_eq!(app.rt.tree().element_with_key(&foo_key), Some(foo));
+    app.expect_counter("Foo", None, 1);
+    let home_scope = app
+        .nav
+        .route_restoration_context(&app.nav.routes()[0])
+        .unwrap()
+        .unwrap();
+    assert_eq!(home_scope.get_json(&key("count")), Some(json!(1)));
+    app.save();
+
+    let mut app = App::start_scoped(store.clone(), true);
+    app.expect_counter("Foo", None, 1);
+    assert!(app.mounted("home"));
+    let foo = app.rt.tree().element_with_key(&foo_key).unwrap();
+    let status = app.nav.current().unwrap().restoration_scope_id().unwrap();
+    assert!(status.get().is_some());
+    app.binding.take().unwrap().detach();
+    app.frame();
+    assert_eq!(status.get(), None);
+    assert_eq!(app.rt.tree().element_with_key(&foo_key), Some(foo));
+    app.expect_counter("Foo", None, 1);
+    app.nav.pop().unwrap();
+    app.frame();
+    app.expect_counter("home", None, 1);
+    app.save();
+
+    let app = App::start_scoped(store, false);
+    assert!(!app.mounted("Foo"));
+    app.expect_counter("home", None, 0);
 }

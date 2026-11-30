@@ -28,6 +28,7 @@ pub(super) fn resume_isolated(pending: Option<Box<dyn Any + Send>>) {
     }
 }
 
+use incular_core::{RestorationKey, RestorationScope};
 use incular_widgets::internal::{HeroFlights, RouteHeroes};
 use serde_json::Value;
 
@@ -807,6 +808,7 @@ struct NavigatorState {
     route_scope_cleanup: Option<RouteScopeCleanup>,
     restoration_listener: Option<std::rc::Weak<RestorationListener>>,
     active_restoration_ids: Vec<(RouteId, RouteRestorationId)>,
+    restoration_root: Option<RestorationScope>,
     pop_guard: Option<PopGuard>,
     request_focus: Option<bool>,
     clip_behavior: Option<Clip>,
@@ -1715,8 +1717,50 @@ impl Navigator {
         drop(retired);
     }
 
-    pub(crate) fn set_restoration_listener(&self, listener: &Rc<RestorationListener>) {
-        self.state.borrow_mut().restoration_listener = Some(Rc::downgrade(listener));
+    pub(crate) fn set_restoration_listener(
+        &self,
+        listener: &Rc<RestorationListener>,
+        root: RestorationScope,
+    ) {
+        let mut state = self.state.borrow_mut();
+        state.restoration_listener = Some(Rc::downgrade(listener));
+        state.restoration_root = Some(root);
+        state.revision = state.revision.checked_add(1).expect("revision exhausted");
+    }
+
+    pub(crate) fn detach_restoration_listener(&self, listener: &Rc<RestorationListener>) {
+        let root = {
+            let mut state = self.state.borrow_mut();
+            let is_current = state.restoration_listener.as_ref().is_some_and(|current| {
+                current.ptr_eq(&Rc::downgrade(listener))
+            });
+            if !is_current { return; }
+            state.restoration_listener = None;
+            state.revision = state.revision.checked_add(1).expect("revision exhausted");
+            state.restoration_root.take()
+        };
+        drop(root);
+        self.refresh_restoration_ids();
+    }
+
+    /// Runtime boundary for a mounted route. The outer None means preserve
+    /// ambient lookup; Some(None) deliberately disables descendant writes.
+    #[doc(hidden)]
+    pub fn route_restoration_context(&self, route: &Route) -> Option<Option<RestorationScope>> {
+        let root = {
+            let state = self.state.borrow();
+            state.restoration_listener.as_ref().filter(|listener| listener.strong_count() != 0)
+                .and(state.restoration_root.as_ref()).cloned()
+        };
+        let status = route.restoration_scope_id();
+        if root.is_none() && status.is_none() {
+            return None;
+        }
+        Some(root.and_then(|root| {
+            let route_key = RestorationKey::new(status?.get()?.as_str()).ok()?;
+            let routes_key = RestorationKey::new("routes").expect("valid route scope prefix");
+            Some(root.child(routes_key).child(route_key))
+        }))
     }
 
     fn publish_restoration(&self, pending: &mut Option<Box<dyn Any + Send>>) {

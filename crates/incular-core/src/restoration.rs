@@ -219,6 +219,12 @@ impl RestorationScope {
         &self.path
     }
 
+    /// Whether both handles address the same backend and hierarchical path.
+    #[must_use]
+    pub fn same_location(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.backend, &other.backend) && self.path == other.path
+    }
+
     /// Reads the JSON value stored under a stable value key.
     #[must_use]
     pub fn get_json(&self, key: &RestorationKey) -> Option<Value> {

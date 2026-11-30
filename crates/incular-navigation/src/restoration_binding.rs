@@ -7,7 +7,7 @@ use incular_core::{RestorationKey, RestorationScope};
 
 use crate::{
     NavigationRestoreReport, Navigator, NavigatorSnapshot, RouteRegistry,
-    navigator::RestorationListener,
+    navigator::{RestorationListener, WeakNavigator},
 };
 
 /// Connects a navigator to one persistent restoration scope.
@@ -19,7 +19,8 @@ use crate::{
 /// saved snapshot available for the next mount.
 #[must_use = "keep the binding alive for as long as the navigator should save"]
 pub struct NavigatorRestoration {
-    _listener: Rc<RestorationListener>,
+    listener: Rc<RestorationListener>,
+    navigator: WeakNavigator,
 }
 
 impl NavigatorRestoration {
@@ -102,7 +103,7 @@ impl NavigatorRestoration {
             }
         });
 
-        navigator.set_restoration_listener(&listener);
+        navigator.set_restoration_listener(&listener, scope.clone());
         let report = saved
             .as_ref()
             .map_or_else(NavigationRestoreReport::default, |saved| {
@@ -118,9 +119,17 @@ impl NavigatorRestoration {
         navigator.refresh_restoration_ids();
         (
             Self {
-                _listener: listener,
+                listener,
+                navigator: navigator.downgrade(),
             },
             report,
         )
+    }
+    /// Disables the active scope without discarding the live stack or
+    /// deleting its last saved checkpoint. A superseded binding is inert.
+    pub fn detach(self) {
+        if let Some(navigator) = self.navigator.upgrade() {
+            navigator.detach_restoration_listener(&self.listener);
+        }
     }
 }

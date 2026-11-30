@@ -107,3 +107,17 @@ native-only control verifies that a conflicting consumer cannot erase the
 active link, and that a replacement owner can reattach to the live typed
 result without consuming it early. Window shutdown is not treated as a user
 pop and does not complete the retired owner or erase its saved link.
+
+## Moving a mounted Navigator between restoration scopes
+
+| Original line and registration | Native test | Comparison |
+| --- | --- | --- |
+| 894 `Moving scopes` | `moving_a_navigator_in_and_out_of_a_scope_keeps_live_routes_but_changes_restart` | Starting without a Navigator scope loses the stack and the Home counter on relaunch. Attaching a fresh scope preserves both live route element IDs, persists covered and visible counters, and reconstructs them on relaunch. Detaching disables the observable route ID without replacing its mounted element or resetting its live counter. Without a scope at the next launch the count resets and Foo is absent. |
+| 754 `Illegal arguments throw` | `failed_restorable_replacement_and_pop_and_push_leave_the_saved_history_unchanged` (partial) | The public Rust recipes accept JSON values only and use stable registry IDs rather than serializing a Dart function tear-off. A mounted native control checks application-invalid recipes do not mutate either live or stored history. The Dart assertions about arbitrary objects, StandardMessageCodec, and static functions have no exact Rust equivalent and are not counted as paired. |
+
+The original moving-scope and illegal-argument registrations passed in
+focused Flutter runs. Native route scope changes are scheduled through
+`Restorable::bind_to_ambient_scope` outside Incular's pure builders; a
+different stored value is available on the following frame. All 29 current
+mounted Navigator tests and all 23 tests in the dedicated runtime restoration
+target passed. No full-workspace tests were run.
