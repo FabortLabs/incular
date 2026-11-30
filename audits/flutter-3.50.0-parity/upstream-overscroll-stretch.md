@@ -36,3 +36,23 @@ lookup of its own.
 These five original tests also assert golden images. Their native
 geometry comparisons do not by themselves count as paired golden
 comparisons. Raster evidence is checked separately.
+
+### Wgpu readback
+
+A separate pinned Flutter probe records 24 actual viewport images:
+rest and held stretch at both edges for all six axis/reverse/RTL
+combinations. The two RTL configurations' captures are byte-for-byte
+identical to their corresponding physical LTR configurations, so
+the fixture keeps only 16 distinct PNGs. To regenerate, run
+`overscroll_stretch_raster_test.dart` via the pinned reference runner
+with a writable `INCULAR_STRETCH_GOLDEN_DIR`.
+
+The focused `incular-desktop --test flutter350_overscroll_stretch_raster`
+target exercises the input-driven indicator and compares every visible
+RGBA pixel of each wgpu readback at 800 × 600. A channel may differ by
+one byte; the active stretch's outermost anchored line permits three
+bytes to account for backend filter rounding. The tolerance does not
+allow a missing row, shifted edge, extra border, or interior mismatch.
+The :161, :245, :285, :327 and :422 cases now pair the original reference
+geometry and native pixel evidence. The :508 RTL case also has native
+coverage but its exact upstream registration is tracked separately.
