@@ -7093,3 +7093,7 @@ packages/flutter/test/widgets/form_test.dart	627	Controller defines initial valu
 packages/flutter/test/widgets/form_test.dart	672	TextFormField resets to its initial value	paired-match	upstream-form-initial-and-reset.md
 packages/flutter/test/widgets/form_test.dart	890	Does not auto-validate before value changes when autovalidateMode is set to onUserInteraction	paired-match	upstream-form-initial-and-reset.md
 packages/flutter/test/widgets/form_test.dart	1022	auto-validate before value changes if autovalidateMode was set to always	paired-match	upstream-form-initial-and-reset.md
+packages/flutter/test/widgets/form_test.dart	1057	Form auto-validates form fields only after one of them changes if autovalidateMode is onUserInteraction	paired-match	upstream-form-interaction-and-composition.md
+packages/flutter/test/widgets/form_test.dart	1105	Form auto-validates form fields even before any have changed if autovalidateMode is set to always	paired-match	upstream-form-interaction-and-composition.md
+packages/flutter/test/widgets/form_test.dart	1136	Form.reset() resets form fields, and auto validation will only happen on the next user interaction if autovalidateMode is onUserInteraction	paired-match	upstream-form-interaction-and-composition.md
+packages/flutter/test/widgets/form_test.dart	1249	Validate form should return correct validation if the value is composing	paired-match	upstream-form-interaction-and-composition.md
