@@ -6127,3 +6127,4 @@ packages/flutter/test/widgets/overlay_portal_test.dart	3401	overlay child can co
 packages/flutter/test/widgets/overlay_portal_test.dart	1245	adding/removing overlay child does not redirty overlay more than once	paired-match	upstream-overlay-deferred-layout.md
 packages/flutter/test/widgets/overlay_portal_test.dart	1354	Adding child	paired-match	upstream-overlay-repaint-isolation.md
 packages/flutter/test/widgets/overlay_portal_test.dart	1372	Removing child	paired-match	upstream-overlay-repaint-isolation.md
+packages/flutter/test/widgets/overlay_portal_test.dart	626	Properly size itself when the theater is given unbounded constraints	paired-match	upstream-overlay-host-sizing.md
