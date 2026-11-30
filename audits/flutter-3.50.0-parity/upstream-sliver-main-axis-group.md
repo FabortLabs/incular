@@ -140,3 +140,24 @@ ensureVisible, not an actual text input.
 
 All five original Flutter widgets cases passed. All 22 native group
 tests passed on the published implementation without another fix.
+
+## Offscreen accessibility and fractional geometry
+
+An adapter that starts exactly at the end of the 300px viewport
+remains mounted and has one accessibility node, but Incular emits
+no paint command for it. An adapter farther away than the cache
+extent loses its label from the accessibility tree unless wrapped
+with SliverEnsureSemantics; with the wrapper it has one node and
+still emits no paint. This distinguishes mounting, paint, and
+accessibility instead of requiring all three to have the same
+visibility.
+
+The pinned-header precision regression also passes with six
+alternating 70px children, a 201px viewport, and the closest
+native f32 offset to Flutter's 60.22678428085297. The offset stays
+stable, layout extent stays nonnegative and below paint extent,
+and each finite paint extent fits the remaining space.
+
+Four original Flutter registrations and all 25 native group tests
+passed. The variable-height list rebuild registration also passed
+on Flutter; it is not credited here without a native counterpart.

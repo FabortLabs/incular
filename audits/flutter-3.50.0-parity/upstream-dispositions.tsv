@@ -6352,3 +6352,7 @@ packages/flutter/test/widgets/sliver_main_axis_group_test.dart	905	Nesting Slive
 packages/flutter/test/widgets/sliver_main_axis_group_test.dart	989	The localToGlobal of SliverMainAxisGroup's children works in reverse.	paired-match	upstream-sliver-main-axis-group.md#pointer-and-reveal-coordinates
 packages/flutter/test/widgets/sliver_main_axis_group_test.dart	1092	SliverMainAxisGroup reverse hitTest	paired-match	upstream-sliver-main-axis-group.md#pointer-and-reveal-coordinates
 packages/flutter/test/widgets/sliver_main_axis_group_test.dart	1228	SliverMainAxisGroup pointer event positions	paired-match	upstream-sliver-main-axis-group.md#pointer-and-reveal-coordinates
+packages/flutter/test/widgets/sliver_main_axis_group_test.dart	975	SliverMainAxisGroup offstage child	paired-match	upstream-sliver-main-axis-group.md#offscreen-accessibility-and-fractional-geometry
+packages/flutter/test/widgets/sliver_main_axis_group_test.dart	1060	SliverMainAxisGroup precision error	paired-match	upstream-sliver-main-axis-group.md#offscreen-accessibility-and-fractional-geometry
+packages/flutter/test/widgets/sliver_main_axis_group_test.dart	1456	SliverMainAxisGroup ensure semantics	paired-match	upstream-sliver-main-axis-group.md#offscreen-accessibility-and-fractional-geometry
+packages/flutter/test/widgets/sliver_main_axis_group_test.dart	1488	SliverMainAxisGroup includes items in cacheExtent in semantics	paired-match	upstream-sliver-main-axis-group.md#offscreen-accessibility-and-fractional-geometry

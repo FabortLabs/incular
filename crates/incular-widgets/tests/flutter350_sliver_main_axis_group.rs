@@ -1080,3 +1080,132 @@ fn reversed_group_hits_only_the_gesture_region_near_the_trailing_edge() {
         assert_eq!(taps.get(), expected, "tap at x=0, y={y}");
     }
 }
+
+#[test]
+fn grouped_cached_child_stays_mounted_and_semantic_but_does_not_paint() {
+    use incular_widgets::Semantics;
+    let ink = Color::rgba(30, 91, 132, 255);
+    let group = SliverMainAxisGroup::new([
+        Box::new(SliverToBoxAdapter::new(
+            Semantics::new(Widget::box_(Size::new(300., 300.), Color::BLACK))
+                .container(true)
+                .label("a"),
+        )) as Box<dyn Sliver>,
+        Box::new(SliverToBoxAdapter::new(
+            Widget::from(
+                Semantics::new(Widget::box_(Size::new(300., 100.), ink))
+                    .container(true)
+                    .label("b"),
+            )
+            .with_key(1_u64),
+        )),
+    ]);
+    let mut tree = WidgetTree::new();
+    tree.mount(CustomScrollView::new([Box::new(group) as Box<dyn Sliver>]).into())
+        .unwrap();
+    let display = advance_frame(
+        &mut tree,
+        Size::new(300., 300.),
+        incular_core::time::Instant::now(),
+        0,
+    );
+    assert!(tree.element_with_key(&Key::Value(1)).is_some());
+    assert_eq!(painted_bounds(&display, ink), None);
+    tree.update_semantics();
+    assert_eq!(
+        tree.semantics()
+            .iter()
+            .filter(|(_, n)| n.label.as_deref() == Some("b"))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn grouped_ensure_semantics_retains_an_uncached_adapter_without_painting_it() {
+    use incular_widgets::{Semantics, SizedBox, SliverEnsureSemantics};
+    let ink = Color::rgba(30, 91, 132, 255);
+    let adapter = |label, color| {
+        SliverToBoxAdapter::new(
+            Semantics::new(Widget::box_(Size::new(800., 18.), color))
+                .container(true)
+                .label(label),
+        )
+    };
+    for keep in [false, true] {
+        let tail: Box<dyn Sliver> = if keep {
+            Box::new(SliverEnsureSemantics::new(adapter("b", ink)))
+        } else {
+            Box::new(adapter("b", ink))
+        };
+        let group = SliverMainAxisGroup::new([
+            Box::new(SliverEnsureSemantics::new(adapter("a", Color::BLACK))) as Box<dyn Sliver>,
+            Box::new(SliverList::builder(50, |_| SizedBox::new().height(30.))),
+            tail,
+        ]);
+        let mut tree = WidgetTree::new();
+        tree.mount(CustomScrollView::new([Box::new(group) as Box<dyn Sliver>]).into())
+            .unwrap();
+        let display = advance_frame(
+            &mut tree,
+            Size::new(800., 600.),
+            incular_core::time::Instant::now(),
+            0,
+        );
+        assert_eq!(painted_bounds(&display, ink), None);
+        tree.update_semantics();
+        assert_eq!(
+            tree.semantics()
+                .iter()
+                .filter(|(_, n)| n.label.as_deref() == Some("a"))
+                .count(),
+            1
+        );
+        assert_eq!(
+            tree.semantics()
+                .iter()
+                .filter(|(_, n)| n.label.as_deref() == Some("b"))
+                .count(),
+            usize::from(keep),
+            "ensure={keep}"
+        );
+    }
+}
+
+#[test]
+fn grouped_pin_geometry_remains_finite_at_a_fractional_scroll_boundary() {
+    use incular_widgets::{PinnedHeaderSliver, SizedBox};
+
+    let mut slivers: Vec<Box<dyn Sliver>> = Vec::new();
+    let mut traces = Vec::new();
+    for _ in 0..3 {
+        slivers.push(Box::new(SliverToBoxAdapter::new(
+            SizedBox::new().height(70.),
+        )));
+        let (header, measured) = measure(PinnedHeaderSliver::new(SizedBox::new().height(70.)));
+        slivers.push(header);
+        traces.push(measured);
+    }
+    let scroll = ScrollController::new();
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        CustomScrollView::new([Box::new(SliverMainAxisGroup::new(slivers)) as Box<dyn Sliver>])
+            .controller(scroll.clone())
+            .into(),
+    )
+    .unwrap();
+    let now = incular_core::time::Instant::now();
+    let size = Size::new(800., 201.);
+    let _ = advance_frame(&mut tree, size, now, 0);
+    let requested = 60.226_784_280_852_97_f64 as f32;
+    assert!(scroll.jump_to(requested));
+    let _ = advance_frame(&mut tree, size, now, 16);
+    assert_eq!(scroll.offset(), requested);
+    for trace in traces {
+        let frame = trace.get().unwrap();
+        assert!(frame.geometry.paint_extent.is_finite());
+        assert!(frame.geometry.layout_extent >= 0.);
+        assert!(frame.geometry.layout_extent <= frame.geometry.paint_extent);
+        assert!(frame.geometry.paint_extent <= frame.constraints.remaining_paint_extent + 0.000_01);
+    }
+}
