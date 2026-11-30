@@ -949,10 +949,15 @@ pub(super) struct VariableExtentRenderSliver {
     /// first retained row while newly declared extents change above it.
     /// The bias is retired when a leading layout reaches index zero.
     pub(super) known_static_bias: Option<f32>,
-    /// Physical origin retained across a grouped plain list rebuild. As the
+    /// Physical origin retained across a plain list rebuild. As the
     /// prefix is remeasured, the index may move this row in its provisional
     /// coordinates, but the viewport continues to see the retained origin.
     rebuilt_prefix_anchor: Option<(usize, f32)>,
+    /// A retained window containing collapsed rows may grow on rebuild.
+    /// Measure predecessors one at a time so we never move the origin
+    /// around a provisional (possibly zero) predecessor.
+    reflow_prefix_first: Option<usize>,
+    reflow_prefix_probe: Option<usize>,
     /// Scratch list of kept-alive rows outside the window, reused per layout.
     kept: Vec<usize>,
     /// First child from the last materialized range, not a kept-alive child
@@ -997,6 +1002,8 @@ impl VariableExtentRenderSliver {
             last_sampled_extent: None,
             known_static_bias: None,
             rebuilt_prefix_anchor: None,
+            reflow_prefix_first: None,
+            reflow_prefix_probe: None,
             kept: Vec::new(),
             leading_anchor: None,
             reentered_leading_range: None,
@@ -1105,7 +1112,7 @@ impl RenderSliver for VariableExtentRenderSliver {
     }
 
     fn scroll_layout_dependency(&self) -> SliverScrollDependency {
-        if self.rebuilt_prefix_bias().abs() > f32::EPSILON {
+        if self.reflow_prefix_first.is_some() || self.rebuilt_prefix_bias().abs() > f32::EPSILON {
             // A cached window may still cover the visible rows but cannot
             // tell whether a prepend has reached the logical leading edge.
             SliverScrollDependency::ScrollOffset
@@ -1161,7 +1168,46 @@ impl RenderSliver for VariableExtentRenderSliver {
                 .flutter_child_range(seek_start, seek_end - seek_start, 0.)
         };
         let mut range = materialized_range(bias);
-        if let Some((_, offset)) = &mut self.rebuilt_prefix_anchor
+        if let Some(mut first) = self.reflow_prefix_first {
+            loop {
+                let first_offset = self.index.offset_for_index(first) + bias;
+                if first_offset < -f32::EPSILON
+                    && let Some((_, anchor_offset)) = &mut self.rebuilt_prefix_anchor
+                {
+                    *anchor_offset -= first_offset;
+                    return SliverLayout::empty(SliverGeometry {
+                        scroll_offset_correction: Some(-first_offset),
+                        ..SliverGeometry::ZERO
+                    });
+                }
+                if first > 0 && (first_offset > cache_start || cache_start <= f32::EPSILON) {
+                    let candidate = first - 1;
+                    if self.transferred.borrow().contains(&candidate)
+                        || self.index.measured_extent(candidate).is_none()
+                    {
+                        self.reflow_prefix_probe = Some(candidate);
+                        range.start = candidate;
+                        range.end = range.end.max(first + 1);
+                        break;
+                    }
+                    first = candidate;
+                    self.reflow_prefix_first = Some(first);
+                    continue;
+                }
+                self.reflow_prefix_probe = None;
+                range.start = range.start.max(first);
+                range.end = range.end.max(range.start);
+                if first == 0 && bias.abs() <= f32::EPSILON {
+                    self.rebuilt_prefix_anchor = None;
+                    self.reflow_prefix_first = None;
+                    bias = 0.;
+                    range = materialized_range(bias);
+                } else if !range.is_empty() {
+                    self.reflow_prefix_first = Some(range.start);
+                }
+                break;
+            }
+        } else if let Some((_, offset)) = &mut self.rebuilt_prefix_anchor
             && cache_start <= f32::EPSILON
             && !range.is_empty()
         {
@@ -1386,7 +1432,12 @@ impl RenderSliver for VariableExtentRenderSliver {
                 false
             }
         });
-        changed || first_probe_measurement
+        let reflow_probe = self.reflow_prefix_probe == Some(index);
+        if reflow_probe {
+            self.reflow_prefix_first = Some(index);
+            self.reflow_prefix_probe = None;
+        }
+        changed || first_probe_measurement || reflow_probe
     }
 
     fn revision(&self) -> u64 {
@@ -4777,10 +4828,20 @@ fn adopt_variable_extent_measurements(
             .filter(|anchor| anchor.index < fresh_len)
             .cloned();
     }
+    let reflow_prefix = preserve_anchor
+        && fresh.sample_scroll_extent
+        && retained.sample_scroll_extent
+        && !fresh.seed_uniform_placement
+        && !retained.seed_uniform_placement
+        && (retained.reflow_prefix_first.is_some()
+            || (fresh.leading_anchor.as_ref().is_some_and(|anchor| anchor.index > 0)
+                && retained
+                    .widgets
+                    .keys()
+                    .any(|&index| retained.index.measured_extent(index) == Some(0.))));
     if fresh.sample_scroll_extent
         && retained.sample_scroll_extent
-        && fresh.group_placement_estimate
-        && retained.group_placement_estimate
+        && ((fresh.group_placement_estimate && retained.group_placement_estimate) || reflow_prefix)
         && let Some(anchor) = fresh
             .leading_anchor
             .as_ref()
@@ -4793,6 +4854,7 @@ fn adopt_variable_extent_measurements(
         if let Some(child) = child {
             if child.key() == key.as_ref() && std::mem::discriminant(child.kind()) == kind {
                 fresh.rebuilt_prefix_anchor = Some((index, offset));
+                fresh.reflow_prefix_first = reflow_prefix.then_some(index);
             }
             fresh.widgets.entry(index).or_insert(child);
         }
@@ -4844,6 +4906,7 @@ struct VariableSlot {
     index: MeasuredExtentIndex,
     local: usize,
     transferred: Rc<RefCell<HashSet<usize>>>,
+    reflowing: bool,
 }
 
 /// Resolves a viewport-scoped child to the shared index, local row, and
@@ -4868,6 +4931,7 @@ fn variable_slot_for_child(
                 index: variable.index.clone(),
                 local: usize::try_from(child.0.checked_sub(1)?).ok()?,
                 transferred: variable.transferred.clone(),
+                reflowing: variable.reflow_prefix_first.is_some(),
             });
         }
         if let Some(sequence) = sliver
@@ -4951,6 +5015,14 @@ pub(crate) fn adopt_reconciled_measurement(
         return false;
     }
     slot.index.set_measured_extent(slot.local, extent)
+}
+
+/// During a leading reflow the sliver owns the position correction.
+pub(crate) fn sliver_anchors_its_own_measurements(
+    delegate: &dyn SliverViewportDelegate,
+    child: SliverChildId,
+) -> bool {
+    variable_slot_for_child(delegate, child).is_some_and(|slot| slot.reflowing)
 }
 
 /// Demotes a transferred guess for a fresh-mounted child back to an

@@ -513,6 +513,10 @@ impl WidgetTree {
                         && !externally_scrolled
                         && corrections_before == explicit_corrections.get()
                         && let Some((anchor_id, anchor_offset)) = anchor_before
+                        && !crate::scrolling::sliver_anchors_its_own_measurements(
+                            &*config.delegate,
+                            anchor_id,
+                        )
                         && let Some(updated) = next_layout
                             .children
                             .iter()

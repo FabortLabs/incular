@@ -270,3 +270,91 @@ fn fixed_and_variable_static_slivers_and_the_fixed_builder_keep_their_individual
         assert_eq!(trace.borrow().as_slice(), &[0, 1]);
     }
 }
+
+#[test]
+fn newly_nonzero_rows_do_not_corrupt_the_sliver_scroll_range() {
+    let controller = ScrollController::new();
+    let scene = |skip_odd| {
+        let list = SliverList::builder(30, move |index| {
+            if skip_odd && index % 2 == 1 {
+                Widget::from(SizedBox::shrink())
+            } else {
+                Widget::from(
+                    SizedBox::new().height(96.).child(
+                        Widget::from(Text::new(format!("item{index}")))
+                            .with_key(Key::Value(LABEL_KEY + index as u64)),
+                    ),
+                )
+            }
+        });
+        Directionality::new(
+            TextDirection::Ltr,
+            CustomScrollView::new([Box::new(list) as Box<dyn Sliver>])
+                .controller(controller.clone()),
+        )
+        .into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(true)).unwrap();
+    let at = Instant::now();
+    frame(&mut tree, at);
+    let drag = |tree: &mut WidgetTree, start: Instant, dy: f32| {
+        for (phase, delta, ms) in [
+            (PointerPhase::Down, 0., 0),
+            (PointerPhase::Move, dy.signum() * 20., 0),
+            (PointerPhase::Move, dy, 0),
+            (PointerPhase::Up, dy, 400),
+        ] {
+            event(
+                tree,
+                Offset::new(400., 300. + delta),
+                1,
+                phase,
+                start + Duration::from_millis(ms),
+            );
+        }
+        frame(tree, start + Duration::from_millis(416));
+    };
+    let sample = |tree: &WidgetTree| {
+        let labels = (0..30)
+            .filter(|&index| {
+                tree.element_with_key(&Key::Value(LABEL_KEY + index))
+                    .and_then(|node| tree.element_bounds(node))
+                    .is_some_and(|rect| {
+                        rect.origin.y < 600. && rect.origin.y + rect.size.height > 0.
+                    })
+            })
+            .collect::<Vec<_>>();
+        (controller.offset(), controller.max_offset(), labels)
+    };
+    let mut trace = vec![sample(&tree)];
+    drag(&mut tree, at + Duration::from_millis(16), -750.);
+    trace.push(sample(&tree));
+    tree.update(root, scene(false)).unwrap();
+    frame(&mut tree, at + Duration::from_millis(450));
+    trace.push(sample(&tree));
+    for step in 1..=5 {
+        drag(&mut tree, at + Duration::from_millis(500 * step), 250.);
+        trace.push(sample(&tree));
+    }
+    let expected: &[(f32, f32, &[u64])] = &[
+        (0., 924.7059, &[0, 2, 4, 6, 8, 10, 12]),
+        (750., 840., &[14, 16, 18, 20, 22, 24, 26, 28]),
+        (750., 1800., &[12, 13, 14, 15, 16, 17, 18, 19]),
+        (500., 1800., &[10, 11, 12, 13, 14, 15, 16]),
+        (346., 1896., &[7, 8, 9, 10, 11, 12, 13]),
+        (288., 2088., &[5, 6, 7, 8, 9, 10, 11]),
+        (230., 2280., &[2, 3, 4, 5, 6, 7, 8]),
+        (0., 2280., &[0, 1, 2, 3, 4, 5, 6]),
+    ];
+    for (step, ((pixels, max, rows), (want_pixels, want_max, want_rows))) in
+        trace.iter().zip(expected).enumerate()
+    {
+        assert_eq!(pixels, want_pixels, "pixels at step {step}: {trace:?}");
+        assert!(
+            (max - want_max).abs() < 0.001,
+            "max extent at step {step}: {trace:?}"
+        );
+        assert_eq!(rows, want_rows, "visible rows at step {step}: {trace:?}");
+    }
+}

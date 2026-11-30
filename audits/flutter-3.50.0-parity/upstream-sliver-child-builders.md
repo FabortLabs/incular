@@ -27,3 +27,22 @@ The five additional pinned registrations passed.
   Both fixed forms also place each row on its 100 px boundary.
 - :1366: the custom-grid builder's two actual tile centers route
   independently, using the same native geometry test as :1034.
+
+## Variable rows expanding behind the viewport
+
+The pinned :496 original and supplemental `sliver_variable_reflow_test.dart`
+drive the same 30-row sliver from alternating 96 and 0 logical-pixel
+rows to uniform 96-pixel rows. The mounted Rust test compares the full
+visible row sequence and the measured scroll range on all eight frames.
+The scroll positions are exactly 0, 750, 750, 500, 346, 288, 230, and 0.
+The final maximum is 2,280 pixels. The first estimated maximum matches
+within 0.001 pixels (native f32 versus Flutter double).
+
+Previously the viewport could shift from 750 to 942 during the rebuild
+and subsequently show the wrong rows. A compatible lazy list now retains
+the first laid-out row's physical origin when collapsed rows may have
+changed. It measures each newly exposed predecessor before trusting its
+extent and explicitly corrects the position when a predecessor would
+land before zero. The viewport does not also anchor the same list using
+its ordinary measurement fallback. This now pairs every original
+registration in `widgets/slivers_test.dart`.
