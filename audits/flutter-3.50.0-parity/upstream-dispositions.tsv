@@ -110,6 +110,10 @@ packages/flutter/test/animation/animation_controller_test.dart	415	lastElapsedDu
 packages/flutter/test/animation/animation_controller_test.dart	726	setting value directly sets correct status	paired-match	upstream-animation-controller-comparisons.md
 packages/flutter/test/widgets/view_test.dart	18	Widgets running with runApp can find View	partial-match	upstream-implicit-host-view.md
 packages/flutter/test/widgets/view_test.dart	38	Widgets running with pumpWidget can find View	paired-match	upstream-implicit-host-view.md
+packages/flutter/test/widgets/view_test.dart	444	RenderView does not use size of child if constraints are tight	paired-match	upstream-render-view-sizing.md
+packages/flutter/test/widgets/view_test.dart	462	RenderView sizes itself to child if constraints allow it (unconstrained)	paired-match	upstream-render-view-sizing.md
+packages/flutter/test/widgets/view_test.dart	479	RenderView sizes itself to child if constraints allow it (constrained)	paired-match	upstream-render-view-sizing.md
+packages/flutter/test/widgets/view_test.dart	500	RenderView respects constraints when child wants to be bigger than allowed	paired-match	upstream-render-view-sizing.md
 packages/flutter/test/widgets/wrap_test.dart	694	Wrap spacing test	paired-match	upstream-wrap-geometry-comparisons.md
 packages/flutter/test/widgets/wrap_test.dart	722	Vertical Wrap test with spacing	paired-match	upstream-wrap-geometry-comparisons.md
 packages/flutter/test/widgets/wrap_test.dart	811	Hit test children in wrap	paired-match	upstream-wrap-geometry-comparisons.md

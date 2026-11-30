@@ -46,3 +46,68 @@ fn fractional_view_scale_preserves_the_exact_physical_size_of_the_retained_root(
         Some(Size::new(1008., 2198.))
     );
 }
+
+#[test]
+fn fixed_and_flexible_view_configuration_size_real_retained_children() {
+    use std::{cell::RefCell, rc::Rc};
+
+    use incular_config::ViewConfiguration;
+    use incular_core::time::Instant;
+    use incular_widgets::{LayoutBuilder, Widget, internal::Key};
+
+    const LEAF: Key = Key::Value(552);
+    for (physical, preferred, measured, uses_content) in [
+        (
+            ViewConstraints::tight(Size::new(300., 600.)),
+            Size::new(250., 470.),
+            Size::new(100., 200.),
+            false,
+        ),
+        (
+            ViewConstraints::default(),
+            Size::new(300., 600.),
+            Size::new(300., 600.),
+            true,
+        ),
+        (
+            ViewConstraints::new(0., 333., 0., 666.),
+            Size::new(30., 60.),
+            Size::new(30., 60.),
+            true,
+        ),
+        (
+            ViewConstraints::new(0., 300., 0., 600.),
+            Size::new(3000., 6000.),
+            Size::new(100., 200.),
+            true,
+        ),
+    ] {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let root = LayoutBuilder::new({
+            let seen = seen.clone();
+            move |_, constraints| {
+                seen.borrow_mut().push(constraints);
+                Widget::from(
+                    SizedBox::new()
+                        .width(preferred.width)
+                        .height(preferred.height),
+                )
+                .with_key(LEAF)
+            }
+        });
+        let configuration = ViewConfiguration::from_view_constraints(physical, 3.).unwrap();
+        let mut view = Runtime::new(root.into()).unwrap();
+        let (_, _, frame) = view
+            .run_configured_view_frame_at(configuration, Instant::now())
+            .unwrap();
+        assert_eq!(seen.take(), [configuration.logical_constraints()]);
+        assert_eq!(frame.logical_size, measured);
+        assert_eq!(
+            frame.physical_size,
+            Some(Size::new(measured.width * 3., measured.height * 3.))
+        );
+        assert_eq!(frame.used_child_size, uses_content);
+        let child = view.tree().element_with_key(&LEAF).unwrap();
+        assert_eq!(view.tree().element_bounds(child).unwrap().size, measured);
+    }
+}

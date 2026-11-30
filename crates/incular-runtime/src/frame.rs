@@ -23,7 +23,7 @@ use crate::text_shortcuts::{TextIntent, TextShortcutPlatform};
 use crate::undo::{UndoHistoryController, UndoHistoryState};
 use crate::window_commands::{WindowHandle, WindowOpener};
 use crate::window_state::WindowManager;
-use incular_config::{Constraints, RuntimeEnvironment, TargetPlatform};
+use incular_config::{Constraints, RuntimeEnvironment, TargetPlatform, ViewConfiguration};
 use incular_core::IdGenerator;
 use incular_core::time::Instant;
 use incular_core::{
@@ -91,6 +91,15 @@ pub struct FrameStats {
     /// Monotonic per-phase CPU durations. Phases never nest.
     pub timings: FrameTimings,
 }
+/// Logical layout and physical presentation size of a configured view frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewFrameGeometry {
+    pub logical_size: Size,
+    pub physical_size: Option<Size>,
+    /// True when the view's own size was read from retained content.
+    pub used_child_size: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EventTarget {
     pub element: ElementId,
@@ -6783,6 +6792,34 @@ impl Runtime {
             }
             Err(error) => Err(error),
         }
+    }
+
+    /// Lays out and paints one configured host view. Tight view bounds
+    /// determine the view size directly; loose bounds use the measured
+    /// retained content. The physical size is scaled and clamped separately.
+    pub fn run_configured_view_frame_at(
+        &mut self,
+        configuration: ViewConfiguration,
+        now: Instant,
+    ) -> Result<(DisplayList, FrameStats, ViewFrameGeometry), TreeError> {
+        let constraints = configuration.logical_constraints();
+        let (list, stats) = self.run_frame_at(constraints, now)?;
+        let fixed_size = constraints.min_width() == constraints.max_width()
+            && constraints.min_height() == constraints.max_height();
+        // No child geometry read is needed to size a tight view.
+        let child_size = (!fixed_size)
+            .then(|| self.tree.root_layout_size())
+            .flatten();
+        let logical_size = child_size.unwrap_or_else(|| constraints.smallest());
+        Ok((
+            list,
+            stats,
+            ViewFrameGeometry {
+                logical_size,
+                physical_size: configuration.to_physical_size(logical_size),
+                used_child_size: child_size.is_some(),
+            },
+        ))
     }
 
     /// Deterministic frame entry point used by animation tests and embedders

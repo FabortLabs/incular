@@ -98,7 +98,7 @@ pub use first_frame::FirstFrameController;
 pub use frame::{
     EditingDiagnostics, EditorClipboardError, EditorClipboardOperation, EventTarget, FocusDiagnostics, FrameStats, HardwareKeyHandlerError,
     KeyMessage, KeyMessageHandlerError, MouseCursorUpdate, PointerPacketCancellation,
-    PointerPacketDispatchError, Runtime,
+    PointerPacketDispatchError, Runtime, ViewFrameGeometry,
 };
 pub use incular_widgets::RawKeyboardListenerError;
 pub use flutter_key_transit::{
