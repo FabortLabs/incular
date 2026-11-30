@@ -7109,6 +7109,11 @@ packages/flutter/test/widgets/image_rtl_test.dart	777	Image LTR with alignment c
 packages/flutter/test/widgets/image_rtl_test.dart	814	Image LTR with alignment center-right and no match	paired-match	upstream-image-rtl.md
 packages/flutter/test/widgets/image_rtl_test.dart	851	Image - Switch needing direction	paired-match	upstream-image-rtl.md
 packages/flutter/test/widgets/overscroll_indicator_test.dart	22	Overscroll indicator color	paired-match	upstream-overscroll-lifecycle.md#repeated-pull-glow-timing
+packages/flutter/test/widgets/overscroll_indicator_test.dart	85	Overscroll indicator changes side when you drag on the other side	paired-match	upstream-overscroll-lifecycle.md#edge-routing-pointer-position-and-paint-offsets
+packages/flutter/test/widgets/overscroll_indicator_test.dart	133	Overscroll indicator changes side when you shift sides	paired-match	upstream-overscroll-lifecycle.md#edge-routing-pointer-position-and-paint-offsets
+packages/flutter/test/widgets/overscroll_indicator_test.dart	265	Overscroll ignored from alternate axis	paired-match	upstream-overscroll-lifecycle.md#edge-routing-pointer-position-and-paint-offsets
+packages/flutter/test/widgets/overscroll_indicator_test.dart	646	Leading	paired-match	upstream-overscroll-lifecycle.md#edge-routing-pointer-position-and-paint-offsets
+packages/flutter/test/widgets/overscroll_indicator_test.dart	688	Trailing	paired-match	upstream-overscroll-lifecycle.md#edge-routing-pointer-position-and-paint-offsets
 packages/flutter/test/widgets/overscroll_indicator_test.dart	735	StretchingOverscrollIndicator does not crash when child is null	paired-match	upstream-overscroll-lifecycle.md
 packages/flutter/test/widgets/overscroll_indicator_test.dart	747	StretchingOverscrollIndicator does not crash when disposed mid stretch animation	paired-match	upstream-overscroll-lifecycle.md
 packages/flutter/test/widgets/overscroll_indicator_test.dart	783	GlowingOverscrollIndicator does not crash at zero area	paired-match	upstream-overscroll-lifecycle.md

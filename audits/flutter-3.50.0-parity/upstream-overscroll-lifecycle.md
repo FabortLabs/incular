@@ -33,3 +33,27 @@ updates the beginning of its opacity and size tweens before evaluating
 the end using the same in-flight controller. Reusing the first sample
 for both endpoints understated the glow. The native fix preserves the
 evaluation order without changing scheduler time.
+
+## Edge routing, pointer position, and paint offsets
+
+The five pinned registrations at :85, :133, :265, :646 and :688 pass.
+The native `flutter350_overscroll_edge_routing` target reads the
+transformed, clipped circle paint after real gestures.
+
+- Moving left and right changes the circle center, including during one
+  diagonal drag. The displacement clock now samples elapsed zero on its
+  first tick, before the first real movement interval.
+- A horizontal glow ignores vertical notifications. The initial layout
+  publishes the actual viewport size before the first drag; it no
+  longer relies on a compositor tick to do so.
+- Listeners set the leading or trailing glow 50 pixels inward, and the
+  same glow follows 30 pixels of reverse scrolling back toward its edge.
+  A veto is independent of stopping notification propagation.
+- The pinned implementation calls confirmation at every delivered
+  overscroll, including all ten events of a slow drag. The extra
+  `overscroll_edge_confirmation_test.dart` observes this cadence,
+  verifies veto, and shows that the animation replaces rather than
+  multiplies the configured glow color's alpha.
+
+No claim is made here about the depth of the confirmation object after
+crossing another viewport.

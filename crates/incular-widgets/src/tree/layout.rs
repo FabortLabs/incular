@@ -2415,6 +2415,13 @@ impl WidgetTree {
             RenderKind::Scroll { .. } | RenderKind::SliverViewport { .. }
         ) {
             self.mark_render_semantics(id, SemanticsDirty::Node);
+            // The first drag can arrive before a compositor tick. Its
+            // glow must already know the just-laid-out viewport size.
+            if let Some(element) = self.element_for_render(id)
+                && let Some(indicator) = self.scroll_overscroll_indicator(element)
+            {
+                indicator.set_viewport(size);
+            }
         }
         let paint_offset = self.retained_paint_offset(id, node_offset);
         self.compositor

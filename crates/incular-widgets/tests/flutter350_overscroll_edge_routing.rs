@@ -1,0 +1,299 @@
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+use incular_config::{AxisDirection, Constraints, TargetPlatform, TextDirection};
+use incular_core::{Color, Offset, PointerPhase, Size, Transform};
+use incular_gestures::PointerEvent;
+use incular_rendering::{Brush, PaintCommand};
+use incular_widgets::{
+    CustomScrollView, Directionality, GlowingOverscrollIndicator, NotificationListener,
+    OverscrollIndicatorNotification, ScrollBehavior, ScrollConfiguration, ScrollController,
+    ScrollPhysics, SizedBox, Sliver, SliverToBoxAdapter, StretchingOverscrollIndicator, Widget,
+    internal::{ElementId, RenderKind, WidgetTree},
+};
+
+const SIZE: Size = Size {
+    width: 800.,
+    height: 600.,
+};
+
+fn scroll(controller: ScrollController, height: f32) -> CustomScrollView {
+    let row = Box::new(SliverToBoxAdapter::new(SizedBox::new().height(height))) as Box<dyn Sliver>;
+    CustomScrollView::new([row]).controller(controller)
+}
+
+fn habitat(body: impl Into<Widget>, platform_indicator: bool) -> Widget {
+    Directionality::new(
+        TextDirection::Ltr,
+        ScrollConfiguration::new(body).behavior(
+            ScrollBehavior::new()
+                .platform(TargetPlatform::Android)
+                .overscroll(platform_indicator),
+        ),
+    )
+    .into()
+}
+
+struct Scene {
+    tree: WidgetTree,
+    base: Instant,
+    now: u64,
+    pointer: u64,
+}
+
+impl Scene {
+    fn new(widget: Widget) -> Self {
+        let mut tree = WidgetTree::new();
+        tree.mount(widget).unwrap();
+        tree.layout(Constraints::tight(SIZE)).unwrap();
+        Self {
+            tree,
+            base: Instant::now(),
+            now: 0,
+            pointer: 0,
+        }
+    }
+
+    fn send(&mut self, phase: PointerPhase, position: Offset) {
+        if phase == PointerPhase::Down {
+            self.pointer += 1;
+        }
+        self.tree.dispatch_gesture(PointerEvent {
+            pointer: self.pointer,
+            position,
+            phase,
+            time: self.base + Duration::from_millis(self.now),
+        });
+    }
+
+    fn pump(&mut self, elapsed: u64) {
+        self.now += elapsed;
+        self.tree
+            .update_compositor(self.base + Duration::from_millis(self.now))
+            .unwrap();
+        self.tree.layout(Constraints::tight(SIZE)).unwrap();
+    }
+
+    fn slow_drag(&mut self, mut position: Offset, delta: Offset) {
+        self.send(PointerPhase::Down, position);
+        for _ in 0..10 {
+            position = position + delta;
+            self.send(PointerPhase::Move, position);
+            self.pump(20);
+        }
+        self.send(PointerPhase::Up, position);
+    }
+
+    fn move_once(&mut self, start: Offset, offset: Offset) {
+        self.send(PointerPhase::Down, start);
+        self.send(PointerPhase::Move, start + offset);
+        self.send(PointerPhase::Up, start + offset);
+        self.pump(0);
+    }
+
+    fn glows(&mut self) -> Vec<(f32, Transform, Color)> {
+        let mut transforms = vec![Transform::IDENTITY];
+        let mut fills = Vec::new();
+        for command in self.tree.paint().commands() {
+            match command {
+                PaintCommand::PushTransform { transform } => {
+                    transforms.push(transforms.last().copied().unwrap().then(*transform));
+                }
+                PaintCommand::PopTransform => {
+                    transforms.pop();
+                }
+                PaintCommand::FillPath {
+                    path,
+                    brush: Brush::Solid(color),
+                    ..
+                } => {
+                    let bounds = path.tight_bounds().unwrap();
+                    fills.push((
+                        bounds.origin.x + bounds.size.width * 0.5,
+                        *transforms.last().unwrap(),
+                        *color,
+                    ));
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(transforms.len(), 1);
+        fills
+    }
+}
+
+#[test]
+fn leading_and_trailing_offsets_move_inward_then_follow_content() {
+    for leading in [true, false] {
+        let controller = ScrollController::new();
+        let confirmed = Rc::new(RefCell::new(Vec::new()));
+        let root = NotificationListener::new(scroll(controller.clone(), 2000.))
+            .on::<OverscrollIndicatorNotification>({
+            let confirmed = confirmed.clone();
+            move |event| {
+                confirmed.borrow_mut().push(event.leading);
+                if event.leading == leading {
+                    event.set_paint_offset(50.);
+                }
+                false
+            }
+        });
+        let mut scene = Scene::new(habitat(root, true));
+        if !leading {
+            assert!(controller.jump_to(1400.));
+            scene.pump(0);
+        }
+        let sign = if leading { 1. } else { -1. };
+        scene.slow_drag(Offset::new(200., 200.), Offset::new(0., sign * 5.));
+        assert_eq!(*confirmed.borrow(), [leading; 10]);
+        let glows = scene.glows();
+        assert_eq!(glows.len(), 1);
+        let (_, glow, _) = glows[0];
+        assert_eq!(
+            glow.translation_offset().y,
+            if leading { 50. } else { 550. }
+        );
+        assert_eq!(glow.coefficients()[3].signum(), f64::from(sign));
+
+        scene.move_once(Offset::new(200., 200.), Offset::new(0., -sign * 30.));
+        let glows = scene.glows();
+        assert_eq!(glows.len(), 1);
+        assert_eq!(
+            glows[0].1.translation_offset().y,
+            if leading { 20. } else { 580. }
+        );
+        assert_eq!(*confirmed.borrow(), [leading; 10]);
+    }
+}
+
+#[test]
+fn consecutive_drags_retarget_the_circle_to_the_actual_cross_axis_position() {
+    let mut scene = Scene::new(habitat(scroll(ScrollController::new(), 2000.), true));
+    for x in [400., 100., 700.] {
+        scene.slow_drag(Offset::new(x, 200.), Offset::new(0., 10.));
+        let glows = scene.glows();
+        assert_eq!(glows.len(), 1);
+        let center = glows[0].0;
+        if x == 400. {
+            assert_eq!(center, 400.);
+        } else {
+            assert_eq!(center < 400., x < 400.);
+        }
+    }
+    scene.pump(1000);
+    scene.pump(1000);
+    assert!(scene.glows().is_empty());
+}
+
+#[test]
+fn the_circle_follows_a_diagonal_drag_without_waiting_for_the_next_drag() {
+    let mut scene = Scene::new(habitat(scroll(ScrollController::new(), 2000.), true));
+    let mut position = Offset::new(300., 200.);
+    scene.send(PointerPhase::Down, position);
+    position = position + Offset::new(0., 10.);
+    scene.send(PointerPhase::Move, position);
+    scene.pump(20);
+    let mut previous = 0.;
+    for _ in 0..10 {
+        position = position + Offset::new(50., 50.);
+        scene.send(PointerPhase::Move, position);
+        scene.pump(20);
+        let glows = scene.glows();
+        assert_eq!(glows.len(), 1);
+        let center = glows[0].0;
+        assert!(
+            center > previous,
+            "glow center {center} did not follow {previous}"
+        );
+        previous = center;
+    }
+    scene.send(PointerPhase::Up, position);
+    scene.pump(1000);
+    scene.pump(1000);
+    assert!(scene.glows().is_empty());
+}
+
+#[test]
+fn a_horizontal_indicator_ignores_vertical_notifications() {
+    let vertical = scroll(ScrollController::new(), 20.).physics(ScrollPhysics::ALWAYS_SCROLLABLE);
+    let mut scene = Scene::new(habitat(
+        GlowingOverscrollIndicator::new(
+            AxisDirection::Right,
+            Color::rgba(0, 0, 255, 255),
+            vertical,
+        ),
+        false,
+    ));
+    for dy in [5., -5.] {
+        scene.slow_drag(Offset::new(200., 200.), Offset::new(0., dy));
+        assert!(scene.glows().is_empty());
+    }
+}
+
+fn viewport(tree: &WidgetTree, root: ElementId) -> Option<ElementId> {
+    if matches!(
+        tree.render_id(root)
+            .and_then(|id| tree.render_object_kind(id)),
+        Some(RenderKind::SliverViewport { .. })
+    ) {
+        return Some(root);
+    }
+    tree.children(root)?
+        .iter()
+        .find_map(|&child| viewport(tree, child))
+}
+
+#[test]
+fn listeners_can_veto_explicit_stretch_and_default_glow_before_the_effect() {
+    for stretch in [false, true] {
+        let confirmations = Rc::new(RefCell::new(Vec::new()));
+        let view = scroll(ScrollController::new(), 2000.);
+        let child = if stretch {
+            Widget::from(StretchingOverscrollIndicator::new(
+                AxisDirection::Down,
+                view,
+            ))
+        } else {
+            Widget::from(view)
+        };
+        let root = NotificationListener::new(child).on::<OverscrollIndicatorNotification>({
+            let confirmations = confirmations.clone();
+            move |event| {
+                confirmations.borrow_mut().push(event.leading);
+                event.disallow_indicator();
+                assert!(!event.accepted());
+                false
+            }
+        });
+        let mut scene = Scene::new(habitat(root, !stretch));
+        scene.slow_drag(Offset::new(200., 200.), Offset::new(0., 10.));
+        assert_eq!(*confirmations.borrow(), [true; 10]);
+        assert!(scene.glows().is_empty());
+        let viewport = viewport(&scene.tree, scene.tree.root().unwrap()).unwrap();
+        assert_eq!(scene.tree.element_bounds(viewport).unwrap().size, SIZE);
+    }
+}
+
+#[test]
+fn explicit_glow_replaces_the_configured_colors_alpha() {
+    let mut results = Vec::new();
+    for alpha in [255, 13] {
+        let mut scene = Scene::new(habitat(
+            GlowingOverscrollIndicator::new(
+                AxisDirection::Down,
+                Color::rgba(12, 34, 56, alpha),
+                scroll(ScrollController::new(), 2000.),
+            ),
+            false,
+        ));
+        scene.slow_drag(Offset::new(400., 200.), Offset::new(0., 10.));
+        let glows = scene.glows();
+        assert_eq!(glows.len(), 1);
+        results.push(glows[0].2);
+    }
+    assert_eq!(results[0], results[1]);
+    assert!(results[0].alpha > 13);
+}

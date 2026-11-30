@@ -16,11 +16,47 @@ use incular_animation::{
 use incular_config::{Alignment, Axis, AxisDirection, Clip, TextDirection};
 use incular_core::time::Instant;
 use incular_core::{Color, Offset, Rect, Size, Transform as CoreTransform};
-use incular_scroll::{ScrollNotification, ScrollNotificationType};
+use incular_scroll::{ScrollDragDetails, ScrollNotification, ScrollNotificationType};
 
 use crate::scroll_behavior::OverscrollStyle;
 use crate::tree::RetainedState;
-use crate::{Builder, ClipRect, NotificationListener, Stack, Transform, Widget};
+use crate::{Builder, ClipRect, NotificationDispatcher, NotificationListener, Stack, Transform, Widget};
+
+/// Confirmation raised when a glow or stretch is about to start.
+#[derive(Debug)]
+pub struct OverscrollIndicatorNotification {
+    pub leading: bool,
+    paint_offset: Cell<f32>,
+    accepted: Cell<bool>,
+}
+
+impl OverscrollIndicatorNotification {
+    #[must_use]
+    pub const fn new(leading: bool) -> Self {
+        Self { leading, paint_offset: Cell::new(0.), accepted: Cell::new(true) }
+    }
+
+    /// How far the glow paints inward from the affected edge.
+    #[must_use]
+    pub fn paint_offset(&self) -> f32 {
+        self.paint_offset.get()
+    }
+
+    /// Offsets a glowing indicator; stretching ignores this value.
+    pub fn set_paint_offset(&self, offset: f32) {
+        self.paint_offset.set(if offset.is_finite() { offset } else { 0. });
+    }
+
+    #[must_use]
+    pub fn accepted(&self) -> bool {
+        self.accepted.get()
+    }
+
+    /// Vetoes this delivery, independently of stopping notification bubbling.
+    pub fn disallow_indicator(&self) {
+        self.accepted.set(false);
+    }
+}
 
 /// Flutter's `StretchEffect`: stretches its child along `axis` by
 /// `stretch_strength` (from -1 to 1), anchored at the edge it is pulled
@@ -153,6 +189,7 @@ struct StretchState {
     total_overscroll: Cell<f32>,
     viewport_dimension: Cell<Option<f32>>,
     listening: Cell<bool>,
+    accepted: Cell<bool>,
     revision: RefCell<Rc<Cell<u64>>>,
 }
 
@@ -172,6 +209,7 @@ impl StretchState {
             total_overscroll: Cell::new(0.),
             viewport_dimension: Cell::new(None),
             listening: Cell::new(false),
+            accepted: Cell::new(true),
             revision: RefCell::new(revision),
         }
     }
@@ -252,17 +290,34 @@ impl StretchState {
 
     /// `_handleScrollNotification` for a notification already filtered to
     /// this indicator's axis and predicate.
-    fn handle(&self, notification: &ScrollNotification) {
+    fn handle(&self, notification: &ScrollNotification, dispatcher: &NotificationDispatcher) {
+        if notification.kind == ScrollNotificationType::Metrics {
+            return;
+        }
         match notification.kind {
+            ScrollNotificationType::Start => {
+                self.accepted.set(true);
+                self.total_overscroll.set(0.);
+            }
             ScrollNotificationType::Overscroll => {
                 self.viewport_dimension
                     .set(Some(notification.metrics.viewport_dimension));
+                // In the pinned Flutter implementation the guard compares
+                // a runtime Type with an OverscrollNotification instance,
+                // so each delivered overscroll sends a fresh confirmation.
+                let confirmation = OverscrollIndicatorNotification::new(notification.overscroll < 0.);
+                dispatcher.dispatch(&confirmation);
+                self.accepted.set(confirmation.accepted());
+                if !confirmation.accepted() {
+                    return;
+                }
                 self.total_overscroll
                     .set(self.total_overscroll.get() + notification.overscroll);
                 if notification.velocity != 0. {
                     self.absorb_impact(notification.velocity);
-                } else if notification.overscroll != 0. {
-                    // Clamped to the viewport, the furthest one pointer pulls.
+                } else if notification.overscroll != 0.
+                    && (notification.drag_details.is_some() || notification.drag_position.is_some())
+                {
                     let viewport = notification.metrics.viewport_dimension;
                     let distance = if viewport > 0. {
                         self.total_overscroll.get() / viewport
@@ -272,9 +327,23 @@ impl StretchState {
                     self.pull(distance.clamp(-1., 1.));
                 }
             }
-            ScrollNotificationType::End | ScrollNotificationType::Update => {
-                // Incular's end carries no drag velocity: the content
-                // springs back from rest.
+            ScrollNotificationType::End => {
+                self.total_overscroll.set(0.);
+                if self.accepted.get() {
+                    let mut velocity = match notification.drag_details {
+                        Some(ScrollDragDetails::End { velocity, .. }) => match notification.metrics.axis {
+                            Axis::Vertical => velocity.y,
+                            Axis::Horizontal => velocity.x,
+                        },
+                        _ => 0.,
+                    };
+                    if matches!(notification.metrics.axis_direction, AxisDirection::Up | AxisDirection::Left) {
+                        velocity = -velocity;
+                    }
+                    self.scroll_end(velocity);
+                }
+            }
+            ScrollNotificationType::Update => {
                 self.total_overscroll.set(0.);
                 self.scroll_end(0.);
             }
@@ -329,6 +398,7 @@ impl From<StretchingOverscrollIndicator> for Widget {
                     state.revision.borrow().clone(),
                     content,
                 );
+                let dispatcher = NotificationDispatcher::of(context);
                 let handler = Rc::downgrade(state);
                 let handler_config = config.clone();
                 NotificationListener::new(ticked)
@@ -337,7 +407,7 @@ impl From<StretchingOverscrollIndicator> for Widget {
                             && (handler_config.notification_predicate)(&notification)
                             && notification.metrics.axis == handler_config.axis()
                         {
-                            state.handle(&notification);
+                            state.handle(&notification, &dispatcher);
                         }
                         false
                     })
@@ -398,6 +468,7 @@ struct GlowController {
     displacement_target: Cell<f32>,
     displacement: Cell<f32>,
     pull_distance: Cell<f32>,
+    paint_offset: Cell<f32>,
     paint_offset_scroll_pixels: Cell<f32>,
 }
 
@@ -416,6 +487,7 @@ impl GlowController {
             displacement_target: Cell::new(0.5),
             displacement: Cell::new(0.5),
             pull_distance: Cell::new(0.0),
+            paint_offset: Cell::new(0.),
             paint_offset_scroll_pixels: Cell::new(0.0),
         }
     }
@@ -468,6 +540,9 @@ impl GlowController {
     }
 
     fn pull(&self, overscroll: f32, extent: f32, cross_axis_offset: f32, cross_extent: f32) {
+        if extent <= 0. || cross_extent <= 0. {
+            return;
+        }
         self.cancel_pull_timer();
         // Flutter's magic factor matching Android.
         self.pull_distance
@@ -612,7 +687,7 @@ impl GlowController {
         let transform = transform
             .then(CoreTransform::translation(Offset::new(
                 0.0,
-                self.paint_offset_scroll_pixels.get(),
+                self.paint_offset.get() + self.paint_offset_scroll_pixels.get(),
             )))
             .then(CoreTransform::scale_non_uniform(1.0, scale_y));
         canvas.save_transform(transform);
@@ -620,7 +695,7 @@ impl GlowController {
             Offset::ZERO,
             Size::new(size.width, height),
         ));
-        let alpha = (f32::from(color.alpha) * opacity).round().clamp(0.0, 255.0) as u8;
+        let alpha = (255. * opacity).round().clamp(0.0, 255.0) as u8;
         canvas.fill_path(
             Arc::new(circle(center, radius)),
             Color::rgba(color.red, color.green, color.blue, alpha),
@@ -757,25 +832,35 @@ impl GlowIndicatorState {
     }
 
     /// `_handleScrollNotification`.
-    fn handle(&self, notification: &ScrollNotification) {
+    fn handle(&self, notification: &ScrollNotification, dispatcher: &NotificationDispatcher) {
+        if notification.kind == ScrollNotificationType::Metrics {
+            return;
+        }
         let metrics = notification.metrics;
-        // With no `OverscrollIndicatorNotification` listener the paint
-        // offset stays zero.
         self.leading
             .paint_offset_scroll_pixels
-            .set(-(metrics.pixels - metrics.min_scroll_extent).min(0.0));
+            .set(-(metrics.pixels - metrics.min_scroll_extent).min(self.leading.paint_offset.get()));
         self.trailing
             .paint_offset_scroll_pixels
-            .set(-(metrics.max_scroll_extent - metrics.pixels).min(0.0));
+            .set(-(metrics.max_scroll_extent - metrics.pixels).min(self.trailing.paint_offset.get()));
         match notification.kind {
             ScrollNotificationType::Overscroll => {
-                let controller = if notification.overscroll < 0.0 {
+                let is_leading = notification.overscroll < 0.;
+                let controller = if is_leading {
                     &self.leading
                 } else if notification.overscroll > 0.0 {
                     &self.trailing
                 } else {
                     return;
                 };
+                // Like the stretch path, Flutter dispatches on every
+                // overscroll: its guard examines a runtime Type.
+                let confirmation = OverscrollIndicatorNotification::new(is_leading);
+                dispatcher.dispatch(&confirmation);
+                if !confirmation.accepted() {
+                    return;
+                }
+                controller.paint_offset.set(confirmation.paint_offset());
                 if notification.velocity != 0.0 {
                     controller.absorb_impact(notification.velocity.abs());
                 } else if let Some(position) = notification.drag_position {
@@ -862,7 +947,7 @@ impl From<GlowingOverscrollIndicator> for Widget {
         let config = Rc::new(value);
         Widget::retained_builder(
             GlowIndicatorState::new,
-            move |state, _, constraints| {
+            move |state, context, constraints| {
                 if !state.listening.replace(true) {
                     for (index, controller) in state.controllers().into_iter().enumerate() {
                         let weak = Rc::downgrade(state);
@@ -933,6 +1018,7 @@ impl From<GlowingOverscrollIndicator> for Widget {
                         );
                     }
                 }
+                let dispatcher = NotificationDispatcher::of(context);
                 let handler = Rc::downgrade(state);
                 let handler_config = config.clone();
                 NotificationListener::new(content)
@@ -941,7 +1027,7 @@ impl From<GlowingOverscrollIndicator> for Widget {
                             && (handler_config.notification_predicate)(&notification)
                             && notification.metrics.axis == handler_config.axis()
                         {
-                            state.handle(&notification);
+                            state.handle(&notification, &dispatcher);
                         }
                         false
                     })
@@ -968,7 +1054,11 @@ impl GlowController {
         self.settle_glow();
         self.pull_timer.tick(now);
         self.pull_timer_fired();
-        if self.displacement_ticker.tick(now) {
+        if self.displacement_ticker.is_active() {
+            // Its first tick establishes elapsed zero even when the
+            // controller's value has not changed yet. Without that sample,
+            // the first real displacement interval disappears.
+            self.displacement_ticker.tick(now);
             self.tick_displacement(
                 self.displacement_ticker.value() * DISPLACEMENT_CLOCK.as_secs_f32(),
             );
@@ -990,6 +1080,7 @@ pub(crate) struct ScrollOverscrollIndicator {
     axis_direction: Cell<AxisDirection>,
     stretch: StretchState,
     glow: GlowIndicatorState,
+    dispatcher: RefCell<NotificationDispatcher>,
 }
 
 impl ScrollOverscrollIndicator {
@@ -1001,7 +1092,12 @@ impl ScrollOverscrollIndicator {
             axis_direction: Cell::new(axis_direction),
             stretch: StretchState::new(revision.clone()),
             glow: GlowIndicatorState::new(revision),
+            dispatcher: RefCell::new(NotificationDispatcher::default()),
         }
+    }
+
+    pub(crate) fn set_dispatcher(&self, dispatcher: NotificationDispatcher) {
+        self.dispatcher.replace(dispatcher);
     }
 
     pub(crate) fn set_style(&self, style: OverscrollStyle) {
@@ -1025,10 +1121,11 @@ impl ScrollOverscrollIndicator {
         if notification.metrics.axis != axis_of(self.axis_direction.get()) {
             return;
         }
+        let dispatcher = self.dispatcher.borrow().clone();
         match self.style.get() {
             OverscrollStyle::None => {}
-            OverscrollStyle::Stretch => self.stretch.handle(notification),
-            OverscrollStyle::Glow { .. } => self.glow.handle(notification),
+            OverscrollStyle::Stretch => self.stretch.handle(notification, &dispatcher),
+            OverscrollStyle::Glow { .. } => self.glow.handle(notification, &dispatcher),
         }
     }
 

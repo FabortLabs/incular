@@ -409,7 +409,7 @@ pub use navigation::{
 pub use navigation_scopes::{OverlayHost, OverlayPortal, OverlayPortalController};
 pub use notification::{LayoutChangedNotification, NotificationDispatcher};
 pub use overscroll_indicator::{
-    GlowingOverscrollIndicator, StretchEffect, StretchingOverscrollIndicator,
+    GlowingOverscrollIndicator, OverscrollIndicatorNotification, StretchEffect, StretchingOverscrollIndicator,
 };
 pub use painting_effects::{
     AlignedShapeGradient, BeveledRectangleBorder, BlurStyle, Border, BorderComposition, BorderDirectional, BorderRadius,

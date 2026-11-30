@@ -3015,6 +3015,9 @@ impl WidgetTree {
                 (Axis::Horizontal, false) => AxisDirection::Right,
                 (Axis::Horizontal, true) => AxisDirection::Left,
             };
+            let dispatcher = (style != OverscrollStyle::None).then(|| {
+                crate::NotificationDispatcher::of(&BuildContext::new(&element.build_context))
+            }).unwrap_or_default();
             let Some(element) = self.elements.get_mut(id.0) else {
                 continue;
             };
@@ -3031,12 +3034,14 @@ impl WidgetTree {
                 registration.indicator.set_style(style);
                 registration.indicator.set_axis_direction(direction);
                 registration.indicator.set_viewport(viewport);
+                registration.indicator.set_dispatcher(dispatcher);
                 continue;
             }
             // New, or the view swapped controllers: (re)subscribe to the
             // current one; replacing the registration drops the old listener.
             let indicator = Rc::new(ScrollOverscrollIndicator::new(direction, style));
             indicator.set_viewport(viewport);
+            indicator.set_dispatcher(dispatcher);
             let weak = Rc::downgrade(&indicator);
             let subscription = controller.add_listener(move |notification| {
                 if notification.depth == 0
