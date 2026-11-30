@@ -301,7 +301,8 @@ pub use implicit_animations::{
 pub use incular_animation::{
     Animatable, AnimatableExt, Animation, AnimationController, AnimationSource, AnimationStatus,
     AnimationStyle, CompoundAnimation, Curve, CurveTween, CurvedAnimation, Curves, DoubleAnimation,
-    DrivenAnimation, LinearTween, ProxyAnimation, ReverseAnimation, Ticker, TickerFuture, Tween,
+    DrivenAnimation, LinearTween, ProxyAnimation, ReverseAnimation, Ticker, TickerFuture,
+    TrainHoppingAnimation, Tween,
     always_complete, always_dismissed, disable_animations,
 };
 pub use incular_config::{

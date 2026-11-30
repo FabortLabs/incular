@@ -26,11 +26,17 @@ impl OptionalColorAnimation {
         animation: Animation<T>,
         map: impl Fn(T) -> Option<Color> + 'static,
     ) -> Self {
-        let controller = animation.controller();
-        Self {
-            controller,
-            sample: Rc::new(move || map(animation.value())),
-        }
+        Self::from_sample(animation.controller(), move || map(animation.value()))
+    }
+
+    /// Samples a derived color driven by a known mounted controller.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_sample(
+        controller: AnimationController,
+        sample: impl Fn() -> Option<Color> + 'static,
+    ) -> Self {
+        Self { controller, sample: Rc::new(sample) }
     }
 
     /// A color animation whose every sample is present.

@@ -6206,3 +6206,5 @@ packages/flutter/test/widgets/routes_test.dart	1431	custom reverseTransitionDura
 packages/flutter/test/widgets/routes_test.dart	655	secondary animation is kDismissed when next route finishes pop	paired-match	upstream-route-transition-endpoints.md#secondary-animation-before-and-after-removal
 packages/flutter/test/widgets/routes_test.dart	710	secondary animation is kDismissed when next route is removed	paired-match	upstream-route-transition-endpoints.md#secondary-animation-before-and-after-removal
 packages/flutter/test/widgets/routes_test.dart	934	secondary animation is triggered when pop initial route	paired-match	upstream-route-transition-endpoints.md#secondary-animation-before-and-after-removal
+packages/flutter/test/widgets/routes_test.dart	799	secondary animation is kDismissed after train hopping finishes and pop	paired-match	upstream-route-transition-endpoints.md#mid-flight-replacement-and-secondary-handoff
+packages/flutter/test/widgets/routes_test.dart	868	secondary animation is kDismissed when train hopping is interrupted	paired-match	upstream-route-transition-endpoints.md#mid-flight-replacement-and-secondary-handoff

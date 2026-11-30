@@ -305,3 +305,84 @@ fn two_initial_routes_are_linked_before_their_first_pop_and_through_its_reverse(
     assert_eq!(sample(), controller.value());
     verify_detached_secondary(&secondary);
 }
+
+fn verify_replacement_handoff(interrupt: bool) {
+    use incular_widgets::Curves;
+
+    let mut view = Mounted::new();
+    let first = animated_page("Page One");
+    let secondary = first
+        .transition
+        .route_animation()
+        .unwrap()
+        .secondary_animation();
+    view.navigator.push(first);
+    view.draw(2);
+    view.draw(303);
+    verify_detached_secondary(&secondary);
+
+    let second = animated_page("Page Two");
+    let second_driver = second.transition.animation().unwrap();
+    view.navigator.push(second);
+    view.draw(304);
+    view.draw(404);
+    assert!(secondary.parent().unwrap().controllers() == [second_driver.clone()]);
+    assert!((second_driver.value() - 1. / 3.).abs() < 1e-6);
+
+    let third = PageRouteBuilder::new("Page Three", Text::new("Page Three"))
+        .primary_animation_curve(Curves::EASE_OUT_EXPO)
+        .build();
+    let third_anim = third.transition.route_animation().unwrap().clone();
+    let third_driver = third_anim.animation();
+    view.navigator.replace(third).unwrap();
+    view.draw(404);
+    view.draw(if interrupt { 414 } else { 405 });
+
+    let handoff = secondary.parent().unwrap();
+    assert!(handoff.controllers() == [second_driver.clone(), third_driver.clone()]);
+    assert_eq!(handoff.value(), second_driver.value());
+    assert!(third_anim.primary_animation().value() < handoff.value());
+
+    if interrupt {
+        view.navigator.pop().unwrap();
+        view.draw(414);
+        let replacement = secondary.parent().unwrap();
+        assert!(replacement.controllers() == [second_driver, third_driver]);
+        assert!(
+            handoff.controllers().is_empty(),
+            "the interrupted train is disposed"
+        );
+        view.draw(715);
+        verify_detached_secondary(&secondary);
+        assert!(
+            replacement.controllers().is_empty(),
+            "the replacement train is disposed"
+        );
+    } else {
+        view.draw(505);
+        let reached = secondary.parent().unwrap();
+        assert!(reached.controllers() == [third_driver]);
+        assert_eq!(reached.value(), third_anim.primary_animation().value());
+        assert!(
+            handoff.controllers().is_empty(),
+            "the previous train is disposed"
+        );
+        view.draw(705);
+        view.navigator.pop().unwrap();
+        view.draw(706);
+        view.draw(1007);
+        verify_detached_secondary(&secondary);
+    }
+}
+
+/// routes_test.dart:799
+#[test]
+fn replacing_a_route_in_flight_hops_only_when_the_two_animations_cross() {
+    verify_replacement_handoff(false);
+}
+
+/// routes_test.dart:868
+#[test]
+fn popping_the_replacement_mid_handoff_disposes_both_temporary_connections() {
+    verify_replacement_handoff(true);
+}

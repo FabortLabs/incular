@@ -9,12 +9,13 @@ use std::{
 use incular_core::{ChangeNotifier, ChangeNotifierSubscription, Color};
 use incular_widgets::internal::{OpacityController, RouteHeroes, TranslationController};
 use incular_widgets::{
-    AnimationController, Curve, Curves, DoubleAnimation, FadeTransition, ProxyAnimation,
-    SlideTransition, TraversalEdgeBehavior, Widget, always_dismissed,
+    AnimationController, Curve, CurvedAnimation, Curves, DoubleAnimation, FadeTransition, ProxyAnimation,
+    SlideTransition, TraversalEdgeBehavior, Widget,
 };
 use typed_builder::TypedBuilder;
 
 use super::{PageKey, RouteBarrierBuilder, RouteId, RouteSettings};
+use crate::route_secondary::RouteSecondary;
 
 /// A reusable description of a navigable screen.
 ///
@@ -411,6 +412,8 @@ pub struct PageRouteBuilder {
     #[builder(default = DEFAULT_PAGE_TRANSITION_DURATION, setter(skip))]
     reverse_transition_duration: Duration,
     #[builder(default, setter(skip))]
+    primary_curve: Option<Curve>,
+    #[builder(default, setter(skip))]
     transitions_builder: Option<PageTransitionBuilder>,
 }
 
@@ -432,6 +435,7 @@ impl PageRouteBuilder {
             directional_traversal_edge_behavior: None,
             transition_duration: DEFAULT_PAGE_TRANSITION_DURATION,
             reverse_transition_duration: DEFAULT_PAGE_TRANSITION_DURATION,
+            primary_curve: None,
             transitions_builder: None,
         }
     }
@@ -450,6 +454,14 @@ impl PageRouteBuilder {
     #[must_use]
     pub fn reverse_transition_duration(mut self, duration: Duration) -> Self {
         self.reverse_transition_duration = duration;
+        self
+    }
+
+    /// Curves the public primary animation, as a Flutter transition route
+    /// can do in `createAnimation`, without changing its controller clock.
+    #[must_use]
+    pub fn primary_animation_curve(mut self, curve: Curve) -> Self {
+        self.primary_curve = Some(curve);
         self
     }
 
@@ -542,9 +554,10 @@ impl PageRouteBuilder {
             Some(transition) => transition,
             None => {
                 let builder = self.transitions_builder;
-                RouteTransition::Animated(RouteAnimation::new(
+                RouteTransition::Animated(RouteAnimation::new_with_curve(
                     self.transition_duration,
                     self.reverse_transition_duration,
+                    self.primary_curve,
                     move |animation, secondary, child| match &builder {
                         Some(builder) => builder(animation, secondary, child),
                         None => child,
@@ -585,7 +598,8 @@ pub type PageTransitionBuilder = Rc<dyn Fn(&DoubleAnimation, &DoubleAnimation, W
 #[derive(Clone)]
 pub struct RouteAnimation {
     controller: AnimationController,
-    secondary: ProxyAnimation,
+    primary: DoubleAnimation,
+    secondary: RouteSecondary,
     builder: PageTransitionBuilder,
 }
 
@@ -598,31 +612,58 @@ impl RouteAnimation {
         reverse_duration: Duration,
         builder: impl Fn(&DoubleAnimation, &DoubleAnimation, Widget) -> Widget + 'static,
     ) -> Self {
+        Self::new_with_curve(duration, reverse_duration, None, builder)
+    }
+
+    fn new_with_curve(
+        duration: Duration,
+        reverse_duration: Duration,
+        curve: Option<Curve>,
+        builder: impl Fn(&DoubleAnimation, &DoubleAnimation, Widget) -> Widget + 'static,
+    ) -> Self {
+        let controller = AnimationController::new(duration)
+            .with_reverse_duration(reverse_duration)
+            .with_vsync();
+        let base = DoubleAnimation::from(controller.clone());
+        let primary = match curve {
+            Some(curve) => DoubleAnimation::from(CurvedAnimation::new(base, curve)),
+            None => base,
+        };
         Self {
-            controller: AnimationController::new(duration)
-                .with_reverse_duration(reverse_duration)
-                .with_vsync(),
-            secondary: ProxyAnimation::new(Some(always_dismissed())),
+            controller,
+            primary,
+            secondary: RouteSecondary::new(),
             builder: Rc::new(builder),
         }
     }
 
-    /// Flutter `TransitionRoute.animation`.
+    /// The underlying animation controller, whose timing stays linear
+    /// independently of any curve exposed by the route.
     #[must_use]
     pub fn animation(&self) -> AnimationController {
         self.controller.clone()
     }
 
+    /// Flutter `TransitionRoute.animation`, including the route-level curve.
+    #[must_use]
+    pub fn primary_animation(&self) -> DoubleAnimation {
+        self.primary.clone()
+    }
+
     /// Flutter `TransitionRoute.secondaryAnimation`.
     #[must_use]
     pub fn secondary_animation(&self) -> ProxyAnimation {
-        self.secondary.clone()
+        self.secondary.proxy()
+    }
+
+    #[doc(hidden)]
+    pub fn update_secondary_animation(&self, target: Option<(DoubleAnimation, bool)>) {
+        self.secondary.update(target);
     }
 
     fn apply(&self, child: Widget) -> Widget {
-        let animation = DoubleAnimation::from(self.controller.clone());
-        let secondary = DoubleAnimation::new(self.secondary.clone());
-        (self.builder)(&animation, &secondary, child)
+        let secondary = DoubleAnimation::new(self.secondary.proxy());
+        (self.builder)(&self.primary, &secondary, child)
     }
 }
 

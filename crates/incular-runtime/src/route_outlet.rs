@@ -47,7 +47,7 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use incular_animation::{Animation, AnimationController, TweenValue};
+use incular_animation::{AnimationController, Tween};
 use incular_config::Constraints;
 use incular_core::IdGenerator;
 use incular_navigation::{
@@ -56,9 +56,10 @@ use incular_navigation::{
 };
 use incular_rendering::DisplayList;
 use incular_widgets::{
-    AnimatedModalBarrier, DoubleAnimation, ExcludeFocus, ExcludeFocusTraversal, FocusScope,
+    AnimatedModalBarrier, ExcludeFocus, ExcludeFocusTraversal, FocusScope,
     FocusScopeNode, GlobalKey, IgnorePointer, LayoutBuilder, ModalBarrier as ModalBarrierWidget,
-    SizedBox, Stack, Visibility, Widget, always_dismissed,
+    OptionalColorAnimation,
+    SizedBox, Stack, Visibility, Widget,
     internal::{
         ElementId, Key, ModalBarrierDismissScope, TapRegionRouteCurrent, TreeError, WidgetTree,
     },
@@ -1401,51 +1402,38 @@ impl RouteOutlet {
         }
         let finished = retain_unfinished_exits(&mut state, &routes, now);
         state.presented = routes.clone();
-        // Secondary animations: each route follows the route presented
-        // above it, a leaving route included (Flutter `didPopNext`).
-        let mut order: Vec<&Route> = Vec::with_capacity(routes.len() + state.exiting.len());
+        // Secondary animations follow the logical successor. A replaced
+        // page may remain below its replacement for paint, but it is not
+        // a logical successor: it can only be the old train in a handoff.
+        let mut order = Vec::with_capacity(routes.len() + state.exiting.len());
         order.extend(
-            state
-                .exiting
-                .iter()
+            state.exiting.iter()
                 .filter(|leaving| leaving.placement == ExitPlacement::Bottom)
-                .map(|leaving| &leaving.route),
+                .map(|leaving| (&leaving.route, true, leaving.until.is_some())),
         );
         for route in &routes {
-            order.push(route);
+            order.push((route, false, false));
             order.extend(
-                state
-                    .exiting
-                    .iter()
+                state.exiting.iter()
                     .filter(|leaving| leaving.placement == ExitPlacement::Above(route.id))
-                    .map(|leaving| &leaving.route),
+                    .map(|leaving| (&leaving.route, true, leaving.until.is_some())),
             );
         }
         order.extend(
-            state
-                .exiting
-                .iter()
+            state.exiting.iter()
                 .filter(|leaving| leaving.placement == ExitPlacement::Top)
-                .map(|leaving| &leaving.route),
+                .map(|leaving| (&leaving.route, true, leaving.until.is_some())),
         );
-        for (index, route) in order.iter().enumerate() {
+        let mut next = None;
+        for (route, exiting, replaced) in order.into_iter().rev() {
             let Some(animation) = route.transition.route_animation() else {
                 continue;
             };
-            let next = order[index + 1..]
-                .iter()
-                .find_map(|above| above.transition.route_animation())
-                .map(|above| above.animation());
-            let secondary = animation.secondary_animation();
-            let current = secondary.parent().map(|parent| parent.controllers());
-            let wanted = next.as_ref().map(|next| vec![next.clone()]);
-            if current.as_deref() != Some(wanted.as_deref().unwrap_or(&[])) {
-                secondary.set_parent(Some(
-                    next.map_or_else(always_dismissed, DoubleAnimation::from),
-                ));
+            animation.update_secondary_animation(next.clone());
+            if !replaced {
+                next = Some((animation.primary_animation(), exiting));
             }
         }
-        drop(order);
         drop(state);
         // A popped route that left on this frame no longer mounts, so the
         // runtime will not tick its controller again: settle it here, at the
@@ -1473,19 +1461,23 @@ impl RouteOutlet {
                 let ignoring = exiting || !controller.is_forward_or_completed();
                 let builder = route.modal_barrier_builder().map(|builder| {
                     (builder.clone(), RouteBarrierDetails {
-                        animation: DoubleAnimation::from(controller.clone()),
+                        animation: route_animation.primary_animation(),
                         barrier_color: Some(barrier.color),
                         barrier_label: barrier.label.clone(),
                         barrier_dismissible: barrier.dismissible,
                     })
                 });
                 let animation = (barrier.color.alpha != 0).then(|| {
-                    let mut transparent = barrier.color;
+                    let color = barrier.color;
+                    let mut transparent = color;
                     transparent.alpha = 0;
-                    Animation::new(
-                        controller,
-                        TweenValue::curved(transparent, barrier.color, route.modal_barrier_curve()),
-                    )
+                    let primary = route_animation.primary_animation();
+                    let curve = route.modal_barrier_curve();
+                    OptionalColorAnimation::from_sample(controller, move || {
+                        Some(incular_core::Color::interpolate(
+                            transparent, color, curve.transform(primary.value()),
+                        ))
+                    })
                 });
                 (animation, builder, ignoring)
             }
@@ -1498,7 +1490,7 @@ impl RouteOutlet {
         &self,
         route: RouteId,
         barrier: &ModalBarrier,
-        animation: Option<Animation<incular_core::Color>>,
+        animation: Option<OptionalColorAnimation>,
         builder: Option<(RouteBarrierBuilder, RouteBarrierDetails)>,
         ignoring: bool,
         route_barrier: bool,
@@ -1516,7 +1508,7 @@ impl RouteOutlet {
                     && !matches!(navigator.maybe_pop(), PopResult::Empty)
             };
             let veiled: Widget = if let Some(animation) = &animation {
-                let mut veil = AnimatedModalBarrier::with_color(animation.clone())
+                let mut veil = AnimatedModalBarrier::with_optional_color(animation.clone())
                     .dismissible(barrier.dismissible)
                     .after_route_content(route_barrier)
                     .dismissal_handler(dismiss);

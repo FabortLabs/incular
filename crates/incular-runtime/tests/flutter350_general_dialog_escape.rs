@@ -940,3 +940,26 @@ fn a_raw_dialog_rebuilds_after_restart_and_can_be_dismissed_and_restored_again()
     assert_eq!(built.get(), 3);
     assert_eq!(restarted.navigator.current_restorable_route(), Some(alert));
 }
+
+#[test]
+fn a_curved_primary_animation_drives_the_barrier_without_retiming_the_controller() {
+    let mut fixture = Fixture::new(false);
+    let route = PageRouteBuilder::new("/popup", SizedBox::square(80.))
+        .presentation(RoutePresentation::popup(Some(ModalBarrier {
+            color: Color::BLACK,
+            dismissible: false,
+            label: None,
+        })))
+        .transition_duration(Duration::from_millis(100))
+        .primary_animation_curve(Curves::EASE_OUT_EXPO)
+        .build();
+    let controller = route.transition.animation().unwrap();
+    fixture.navigator.push(route);
+    fixture.draw(2);
+    let list = fixture.draw(52);
+    assert_eq!(controller.value(), 0.5);
+    assert!(
+        veil_alpha(&list, Color::BLACK) > 250,
+        "mapping the controller's linear value directly would paint alpha 205",
+    );
+}

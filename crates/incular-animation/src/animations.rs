@@ -882,7 +882,8 @@ impl std::fmt::Debug for ProxyAnimation {
 }
 
 /// Flutter `TrainHoppingAnimation`: follows `current` until `next` crosses
-/// its value, then follows `next` for good.
+/// its value, then follows `next` for good. Clones share one handoff.
+#[derive(Clone)]
 pub struct TrainHoppingAnimation {
     state: Rc<TrainState>,
 }

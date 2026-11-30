@@ -13,6 +13,7 @@ mod registry;
 mod route_data;
 mod route_observer;
 mod route_result;
+mod route_secondary;
 mod transition_delegate;
 
 pub use general_dialog::{

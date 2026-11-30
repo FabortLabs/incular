@@ -30,3 +30,25 @@ reverse, matching the actual outgoing primary animation.
 All eight native transition cases and the immediate-removal paint
 control passed. Interrupted replacement and train-hopping are tracked
 separately and are not implied by these checks.
+
+## Mid-flight replacement and secondary handoff
+
+The unchanged `routes_test.dart:799,868` originals passed. The
+outlet distinguishes the logical successor from a replaced route
+that still paints under its replacement, and keeps the previous
+secondary animation until the new one meets it. It then switches
+to the new primary and immediately discards the temporary link.
+If the replacement is itself popped mid-handoff, it creates a
+fresh handoff from the current train, releases the old one, and
+ultimately detaches to the dismissed animation. Native checks use
+the pinned 300 ms timings and the replacement's ease-out-expo
+primary curve, verify the actual driver identities and values, and
+ensure the disposed connections no longer retain controllers.
+
+The public route animation may now be curved independently of its
+linear controller. The barrier correctly applies its own easing
+to that primary sample rather than applying it to the raw clock.
+A separate pinned Flutter probe and native painted-alpha control
+both passed. The focused native run passed 54 transition, removal,
+dialog and barrier tests. No original credit is added for the
+authored barrier probe.
