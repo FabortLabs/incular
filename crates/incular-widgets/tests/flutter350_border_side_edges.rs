@@ -105,3 +105,30 @@ fn border_side_formats_width_and_alignment_with_the_current_debug_precision() {
     set_debug_double_precision(None);
     assert_eq!(side.to_string(), "BorderSide(width: 1.3, strokeAlign: 0.1)");
 }
+
+#[test]
+fn an_identical_border_side_interpolation_returns_the_original_reference() {
+    use std::borrow::Cow;
+
+    let side = BorderSide::default();
+    let equal_but_distinct = BorderSide::default();
+    let other = BorderSide::solid(OPAQUE, 3.);
+    for (start, end, t, expected) in [
+        (&side, &side, 0.5, &side),
+        (&side, &other, 0., &side),
+        (&side, &other, 1., &other),
+    ] {
+        match BorderSide::lerp_ref(start, end, t) {
+            Cow::Borrowed(actual) => assert!(std::ptr::eq(actual, expected)),
+            Cow::Owned(_) => panic!("an existing endpoint should be borrowed"),
+        }
+    }
+    assert!(matches!(
+        BorderSide::lerp_ref(&side, &equal_but_distinct, 0.5),
+        Cow::Owned(value) if value == side
+    ));
+    assert!(matches!(
+        BorderSide::lerp_ref(&side, &other, 0.5),
+        Cow::Owned(value) if value == side.lerp(&other, 0.5)
+    ));
+}

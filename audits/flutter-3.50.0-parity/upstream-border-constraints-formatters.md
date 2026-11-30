@@ -365,6 +365,13 @@ the numeric hash itself is Rust-specific.
 
 ## Border-side diagnostics
 
+The unchanged :105 original and the native borrowed interpolation
+now both preserve the exact shared endpoint. The start/end controls
+also return their original references, while two separately stored
+but value-equal sides return an owned result at the midpoint. No
+layout, paint or existing by-value interpolation behavior changed.
+Thirteen focused border tests passed.
+
 Exact pinned `painting/border_side_test.dart:119` passed. A side whose
 paint width is 1.2345 now describes it as `1.2`, together with the
 exact sRGB channel proportions. Both width and stroke alignment follow

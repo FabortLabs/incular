@@ -187,6 +187,19 @@ impl BorderSide {
         self.width * self.stroke_align
     }
 
+    /// Interpolates two sides, preserving shared endpoint identity without
+    /// changing the compact by-value interpolation path.
+    #[must_use]
+    pub fn lerp_ref<'a>(begin: &'a Self, end: &'a Self, t: f32) -> Cow<'a, Self> {
+        if std::ptr::eq(begin, end) || t == 0.0 {
+            Cow::Borrowed(begin)
+        } else if t == 1.0 {
+            Cow::Borrowed(end)
+        } else {
+            Cow::Owned(begin.lerp(end, t))
+        }
+    }
+
     /// Scales the width, resets alignment to inside, and removes the stroke
     /// for non-positive factors instead of producing a solid hairline.
     #[must_use]
