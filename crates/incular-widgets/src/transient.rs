@@ -585,7 +585,7 @@ impl TransientSurfaceSnapshot {
 /// Flutter's `OverlayChildLayoutInfo`, as an
 /// [`OverlayPortal::overlay_child_layout_builder`](crate::OverlayPortal::overlay_child_layout_builder)
 /// receives it: where the portal's child is, in the overlay's coordinates,
-/// and the overlay's size. The overlay is the owning view.
+/// and the overlay's size. Without a manual Overlay, this is the owning view.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct OverlayChildLayoutInfo {
     /// The portal child's bounds, or its anchor override.

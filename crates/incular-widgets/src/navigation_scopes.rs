@@ -167,6 +167,7 @@ pub(crate) struct OverlayHosts {
     view: Option<crate::ViewId>,
     nearest: OverlayInsets,
     root: OverlayInsets,
+    pub(crate) uses_rendered_bounds: bool,
 }
 
 fn overlay_view(context: &crate::BuildContext<'_>) -> Option<crate::ViewId> {
@@ -182,16 +183,25 @@ fn overlay_hosts(context: &crate::BuildContext<'_>, view: Option<crate::ViewId>)
 /// Portal content receives this host's safe-area and occlusion insets
 /// while retaining its declaration-site direction, locale and text scale.
 /// Root selection does not reach through a view or lookup boundary.
-/// The view's transient compositor still owns the actual overlay surface.
+/// Context-only hosts share the view's transient surface; a manual Overlay
+/// can bind its own retained bounds within that surface.
 #[derive(Clone)]
 pub struct OverlayHost {
     child: Widget,
+    uses_rendered_bounds: bool,
 }
 
 impl OverlayHost {
     #[must_use]
     pub fn new(child: impl Into<Widget>) -> Self {
-        Self { child: child.into() }
+        Self { child: child.into(), uses_rendered_bounds: false }
+    }
+
+    /// Bridges a manual Overlay's measured render bounds to its in-view portals.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_rendered_bounds(child: impl Into<Widget>) -> Self {
+        Self { child: child.into(), uses_rendered_bounds: true }
     }
 }
 
@@ -218,7 +228,10 @@ impl From<OverlayHost> for Widget {
             };
             let view = overlay_view(context);
             let root = overlay_hosts(context, view).map_or(nearest, |hosts| hosts.root);
-            Widget::environment_scope(OverlayHosts { view, nearest, root }, value.child.clone())
+            Widget::environment_scope(
+                OverlayHosts { view, nearest, root, uses_rendered_bounds: value.uses_rendered_bounds },
+                value.child.clone(),
+            )
         })
         .into()
     }
@@ -322,8 +335,8 @@ impl OverlayPortal {
         })
     }
 
-    /// Builds in the owning view's overlay coordinates and also observes the
-    /// anchor's full retained paint matrix, including source Z transforms.
+    /// Builds in the target overlay's coordinates (the owning view by default)
+    /// and observes the anchor's full retained paint matrix, including source Z.
     /// The matrix is absent before the first placement. Its depth does not
     /// change the affine rendering or hit testing of the overlay.
     #[must_use]

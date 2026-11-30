@@ -624,8 +624,8 @@ impl WidgetTree {
                     let position = self.stack_positioned(*child, constraints)?;
                     if let Some(pos) = position {
                         let mut child_constraints = pos.positioned_child_constraints(final_size);
-                        if let Some(marker) = self.transient_popup_marker(*child) {
-                            if marker.layout_slot.is_some() {
+                        if let Some((scope, marker)) = self.transient_popup_marker(*child) {
+                            if self.popup_uses_deferred_layout(scope, marker) {
                                 // The overlay supplies these constraints only
                                 // after the anchor's final offset is known.
                                 offsets.push(

@@ -1202,18 +1202,17 @@ impl Overlay {
                     };
                     Some(positioned.with_key(id.0))
                 });
-            ClipRect::new(
-                Stack::new(entries)
-                    .alignment(Alignment::TOP_LEFT)
-                    .fit(if measure_content {
-                        StackFit::Passthrough
-                    } else {
-                        StackFit::Expand
-                    })
-                    .clip_behavior(Clip::None),
-            )
-            .clip_behavior(clip)
-            .into()
+            let surface = Stack::new(entries)
+                .alignment(Alignment::TOP_LEFT)
+                .fit(if measure_content {
+                    StackFit::Passthrough
+                } else {
+                    StackFit::Expand
+                })
+                .clip_behavior(Clip::None);
+            ClipRect::new(incular_widgets::OverlayHost::with_rendered_bounds(surface))
+                .clip_behavior(clip)
+                .into()
         });
         Widget::environment_scope(self.clone(), content.into())
     }

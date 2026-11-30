@@ -515,7 +515,9 @@ impl WidgetTree {
     fn is_deferred_popup(&self, id: RenderObjectId) -> bool {
         self.renders.get(id.0).is_some_and(|node| {
             matches!(node.object.kind(), RenderKind::Positioned { .. })
-        }) && self.transient_popup_marker(id).is_some_and(|marker| marker.layout_slot.is_some())
+        }) && self.transient_popup_marker(id).is_some_and(|(scope, marker)| {
+            self.popup_uses_deferred_layout(scope, marker)
+        })
     }
 
     fn retain_boundary_layout_dirty(
@@ -1447,7 +1449,10 @@ impl WidgetTree {
                 .parent;
         }
         path.reverse();
-        let mut world = CoreTransform::IDENTITY;
+        let mut world = path.first()
+            .and_then(|root| self.rendered_overlay_spaces.get(root))
+            .copied()
+            .unwrap_or(CoreTransform::IDENTITY);
         for (index, current) in path.iter().enumerate() {
             let node = self.render_live(*current, "world-transform path render must remain live");
             world = world.then(CoreTransform::translation(node.offset));
@@ -1468,7 +1473,9 @@ impl WidgetTree {
             matrix = Matrix4::translation(f64::from(node.offset.x), f64::from(node.offset.y), 0.)
                 .multiply(matrix);
             if self.view_space_overlay_roots.contains(&current) {
-                return matrix;
+                return self.rendered_overlay_spaces.get(&current).map_or(matrix, |world| {
+                    Matrix4::from_affine(*world).multiply(matrix)
+                });
             }
             let Some(parent) = node.parent else {
                 return matrix;
@@ -1476,6 +1483,26 @@ impl WidgetTree {
             matrix = self.child_content_paint_matrix(parent).multiply(matrix);
             current = parent;
         }
+    }
+
+    pub(super) fn render_paint_matrix_relative_to_ancestor(
+        &self,
+        mut id: RenderObjectId,
+        target: RenderObjectId,
+    ) -> Option<incular_core::Matrix4> {
+        use incular_core::Matrix4;
+        let mut matrix = Matrix4::IDENTITY;
+        while id != target {
+            if self.view_space_overlay_roots.contains(&id) {
+                return None;
+            }
+            let node = self.renders.get(id.0)?;
+            let parent = node.parent?;
+            let offset = Matrix4::translation(f64::from(node.offset.x), f64::from(node.offset.y), 0.);
+            matrix = self.child_content_paint_matrix(parent).multiply(offset).multiply(matrix);
+            id = parent;
+        }
+        Some(matrix)
     }
 
     fn child_content_paint_matrix(&self, id: RenderObjectId) -> incular_core::Matrix4 {

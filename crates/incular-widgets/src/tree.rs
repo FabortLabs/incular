@@ -1941,11 +1941,14 @@ pub struct WidgetTree {
         HashMap<crate::transient::TransientSurfaceId, crate::transient::RetainedTransientPlacement>,
     native_transient_bounds: Option<Rect>,
     native_transient_presentations: HashSet<crate::transient::TransientSurfaceId>,
-    /// Popup roots of visible overlays built from their layout info. They
-    /// fill the view, so pointer walks only accept hits on their content.
+    /// Popup roots filled by a view or measured Overlay. The empty part of
+    /// this surface never claims pointer hits.
     layout_overlay_popups: FastHashSet<RenderObjectId>,
-    /// Layout-built overlay roots with a world-aligned screen coordinate space.
+    /// Popup roots whose coordinates no longer follow the declaration's ancestors.
     view_space_overlay_roots: FastHashSet<RenderObjectId>,
+    /// Local-to-view transforms for measured Overlay roots; other detached
+    /// roots already use view coordinates.
+    rendered_overlay_spaces: FastHashMap<RenderObjectId, CoreTransform>,
     detached_overlay_compositor: Option<Box<retained::DetachedOverlayCompositor>>,
     recursion_diagnostics: RecursionDiagnostics,
     tracked: TrackedElements,

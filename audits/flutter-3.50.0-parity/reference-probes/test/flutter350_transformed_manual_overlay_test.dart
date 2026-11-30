@@ -1,0 +1,68 @@
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  testWidgets('manual overlay lays out in its own space and hits in view space', (tester) async {
+    final controller = OverlayPortalController()..show();
+    const key = ValueKey<String>('matrix popup');
+    OverlayChildLayoutInfo? observed;
+    Offset? localDown;
+    final entry = OverlayEntry(
+      builder: (context) => Center(
+        child: Transform(
+          transform: Matrix4.translationValues(0, 0, 123),
+          child: OverlayPortal.overlayChildLayoutBuilder(
+            controller: controller,
+            child: const SizedBox.square(dimension: 10),
+            overlayChildBuilder: (context, info) {
+              observed = info;
+              return Stack(
+                children: <Widget>[
+                  Positioned(
+                    left: 70,
+                    top: 72,
+                    child: Listener(
+                      key: key,
+                      behavior: HitTestBehavior.opaque,
+                      onPointerDown: (event) => localDown = event.localPosition,
+                      child: const SizedBox(width: 12, height: 10),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    addTearDown(() {
+      entry.remove();
+      entry.dispose();
+    });
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: Transform(
+            transform: Matrix4.diagonal3Values(2, 1.5, 1)..setTranslationRaw(20, 10, 0),
+            child: SizedBox.square(
+              dimension: 100,
+              child: Overlay(initialEntries: <OverlayEntry>[entry]),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(observed!.overlaySize, const Size.square(100));
+    expect(observed!.childSize, const Size.square(10));
+    expect(observed!.childPaintTransform, Matrix4.translationValues(45, 45, 123));
+    expect(tester.getRect(find.byKey(key)), const Rect.fromLTWH(160, 118, 24, 15));
+    await tester.tapAt(const Offset(72, 74));
+    expect(localDown, isNull);
+    await tester.tapAt(const Offset(164, 121));
+    expect(localDown!.dx, closeTo(2, 1e-9));
+    expect(localDown!.dy, closeTo(2, 1e-9));
+  });
+}

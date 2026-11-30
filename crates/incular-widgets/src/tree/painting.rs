@@ -178,11 +178,8 @@ impl Drop for ScrollViewRenders {
 /// Whether a transient popup's raw hit result ends the search. An overlay
 /// built from its layout info fills the view, so only its content counts:
 /// a retained target or a raw annotation.
-fn claims_overlay_hit(
-    marker: &crate::transient::TransientPortalMarker,
-    result: &RawHitResult,
-) -> bool {
-    if marker.layout_slot.is_some() {
+fn claims_overlay_hit(precise: bool, result: &RawHitResult) -> bool {
+    if precise {
         result.content_hit
     } else {
         result.subtree_hit || !result.elements.is_empty()
@@ -820,7 +817,7 @@ impl WidgetTree {
         // layout bounds. Test visible transient roots first so Clip::None popup
         // content remains interactive without weakening ordinary ancestor hit
         // testing for the rest of the tree.
-        for (_, marker, _, stack, _, popup) in
+        for (_, _, _, stack, _, popup) in
             self.ordered_transient_portal_entries().into_iter().rev()
         {
             let Some(bounds) = self.element_bounds(popup) else {
@@ -832,8 +829,10 @@ impl WidgetTree {
             let Some(render) = self.render_id(popup) else {
                 continue;
             };
-            let origin = self.transient_hit_parent_origin(stack, render);
-            if let Some(hit) = self.overlay_hit_target(&marker, render, point, origin) {
+            let Some((point, origin)) = self.transient_hit_geometry(stack, render, point) else {
+                continue;
+            };
+            if let Some(hit) = self.overlay_hit_target(render, point, origin) {
                 return Some(hit);
             }
         }
@@ -854,12 +853,11 @@ impl WidgetTree {
     /// hit.
     fn overlay_hit_target(
         &self,
-        marker: &crate::transient::TransientPortalMarker,
         render: RenderObjectId,
         point: Offset,
         origin: Offset,
     ) -> Option<RenderObjectId> {
-        if marker.layout_slot.is_none() {
+        if !self.layout_overlay_popups.contains(&render) {
             return self.hit_test_render(render, point, origin);
         }
         let (result, target) = self.collect_pointer_hit_render(render, point, origin, true, true);
@@ -877,7 +875,7 @@ impl WidgetTree {
         let mut pointer_spans = Vec::new();
         let mut target = None;
         let mut coincident_gestures = Vec::new();
-        for (_, marker, _, stack, _, popup) in
+        for (_, _, _, stack, _, popup) in
             self.ordered_transient_portal_entries().into_iter().rev()
         {
             if raw.is_some() && target.is_some() {
@@ -892,9 +890,11 @@ impl WidgetTree {
             let Some(render) = self.render_id(popup) else {
                 continue;
             };
-            let origin = self.transient_hit_parent_origin(stack, render);
+            let Some((point, origin)) = self.transient_hit_geometry(stack, render, point) else {
+                continue;
+            };
             if raw.is_none() {
-                let precise = marker.layout_slot.is_some();
+                let precise = self.layout_overlay_popups.contains(&render);
                 let (result, hit) = self.collect_pointer_hit_render(
                     render,
                     point,
@@ -902,7 +902,7 @@ impl WidgetTree {
                     target.is_none(),
                     precise,
                 );
-                if claims_overlay_hit(&marker, &result) {
+                if claims_overlay_hit(precise, &result) {
                     raw = Some(result.elements);
                     pointer_spans = result.pointer_spans;
                     coincident_gestures = result.coincident_gestures;
@@ -911,7 +911,7 @@ impl WidgetTree {
                     target = target.or(hit);
                 }
             } else {
-                target = self.overlay_hit_target(&marker, render, point, origin);
+                target = self.overlay_hit_target(render, point, origin);
             }
         }
         if (raw.is_none() || target.is_none())
@@ -1023,7 +1023,7 @@ impl WidgetTree {
     /// visual child, while ordinary retained hit testing continues to return
     /// one target for buttons and text editing.
     pub(super) fn raw_hit_elements(&self, point: Offset) -> Vec<ElementId> {
-        for (_, marker, _, stack, _, popup) in
+        for (_, _, _, stack, _, popup) in
             self.ordered_transient_portal_entries().into_iter().rev()
         {
             let Some(bounds) = self.element_bounds(popup) else {
@@ -1035,15 +1035,18 @@ impl WidgetTree {
             let Some(render) = self.render_id(popup) else {
                 continue;
             };
-            let origin = self.transient_hit_parent_origin(stack, render);
+            let Some((point, origin)) = self.transient_hit_geometry(stack, render, point) else {
+                continue;
+            };
+            let precise = self.layout_overlay_popups.contains(&render);
             let (result, _) = self.collect_pointer_hit_render(
                 render,
                 point,
                 origin,
                 false,
-                marker.layout_slot.is_some(),
+                precise,
             );
-            if claims_overlay_hit(&marker, &result) {
+            if claims_overlay_hit(precise, &result) {
                 return result.elements;
             }
         }
@@ -2445,6 +2448,13 @@ impl WidgetTree {
                 *projected = Matrix4::from_affine(to_parent).multiply(*projected);
             } else {
                 affine = to_parent.then(affine);
+            }
+        }
+        if let Some(world) = self.rendered_overlay_spaces.get(&current) {
+            if let Some(projected) = &mut projective {
+                *projected = Matrix4::from_affine(*world).multiply(*projected);
+            } else {
+                affine = world.then(affine);
             }
         }
         if let Some(projective) = projective {

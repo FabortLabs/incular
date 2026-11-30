@@ -148,6 +148,7 @@ impl WidgetTree {
             native_transient_presentations: HashSet::new(),
             layout_overlay_popups: FastHashSet::default(),
             view_space_overlay_roots: FastHashSet::default(),
+            rendered_overlay_spaces: FastHashMap::default(),
             detached_overlay_compositor: None,
             recursion_diagnostics: RecursionDiagnostics::new(),
             tracked: TrackedElements::default(),
@@ -485,6 +486,7 @@ impl WidgetTree {
                 self.transient_portal_entry(id).is_some()
             });
         }
+        self.rendered_overlay_spaces.retain(|render, _| self.view_space_overlay_roots.contains(render));
         self.transient_placements.retain(|id, _| active.contains(id));
         self.native_transient_presentations.retain(|id| active.contains(id));
         Ok(())
@@ -503,7 +505,21 @@ impl WidgetTree {
         popup: ElementId,
         viewport: Rect,
     ) -> Result<(), TreeError> {
-        let viewport_size = viewport.size;
+        let scope = ElementId(ArenaId::from_parts(id.index(), id.generation()));
+        let measured_host = (marker.presentation == incular_config::TransientPresentation::Overlay)
+            .then(|| self.rendered_overlay_host(scope, marker.root_overlay))
+            .flatten()
+            .and_then(|render| {
+                let node = self.renders.get(render.0)?;
+                node.constraints?;
+                Some((render, node.size, self.render_world_transform(render)))
+            });
+        let viewport_size = measured_host.map_or(viewport.size, |(_, size, _)| size);
+        let overlay_world = measured_host.map_or(CoreTransform::IDENTITY, |(_, _, world)| world);
+        let overlay_inverse = measured_host.map_or(Some(CoreTransform::IDENTITY), |(_, _, world)| world.inverse());
+        let viewport_in_view = measured_host.map_or(viewport, |(_, size, world)| {
+            world.transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, size))
+        });
         let text_direction = self.environment.text_direction;
         let Some(popup_render) = self.render_id(popup) else {
             return Ok(());
@@ -521,22 +537,25 @@ impl WidgetTree {
             ) =
                 if let Some(rect) = marker.anchor_override {
                     (
-                        rect,
-                        rect.origin + local_center(rect.size),
+                        overlay_inverse.map_or(rect, |inverse| inverse.transform_rect_bbox(rect)),
+                        overlay_inverse.map_or(rect.origin + local_center(rect.size), |inverse| {
+                            inverse.transform_point(rect.origin + local_center(rect.size))
+                        }),
                         rect.size,
-                        CoreTransform::translation(rect.origin),
+                        overlay_inverse.map_or(CoreTransform::translation(rect.origin), |inverse| {
+                            inverse.then(CoreTransform::translation(rect.origin))
+                        }),
                         slot.track_paint_matrix.then(|| {
-                            incular_core::Matrix4::translation(
-                                f64::from(rect.origin.x),
-                                f64::from(rect.origin.y),
-                                0.,
+                            incular_core::Matrix4::from_affine(
+                                overlay_inverse.unwrap_or(CoreTransform::IDENTITY)
+                                    .then(CoreTransform::translation(rect.origin)),
                             )
                         }),
-                        true,
+                        overlay_inverse.is_some(),
                         !slot.suspend_outside_viewport
                             || (rect.size.width > 0.
                                 && rect.size.height > 0.
-                                && rect.intersects(viewport)),
+                                && rect.intersects(viewport_in_view)),
                     )
                 } else {
                     let Some(render) = self.render_id(anchor) else {
@@ -547,17 +566,31 @@ impl WidgetTree {
                     };
                     let size = node.size;
                     let world = self.render_world_transform(render);
-                    let determinant = world.to_kurbo().determinant();
-                    let bounds = world.transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, size));
+                    let relative = overlay_inverse.map_or(CoreTransform::scale(0.), |inverse| {
+                        inverse.then(world)
+                    });
+                    let determinant = relative.to_kurbo().determinant();
+                    let anchor = Rect::from_origin_size(Offset::ZERO, size);
                     (
-                        bounds,
-                        world.transform_point(local_center(size)),
+                        relative.transform_rect_bbox(anchor),
+                        relative.transform_point(local_center(size)),
                         size,
-                        world,
-                        slot.track_paint_matrix.then(|| self.render_world_paint_matrix(render)),
+                        relative,
+                        slot.track_paint_matrix.then(|| {
+                            let Some((host, _, _)) = measured_host else {
+                                return self.render_world_paint_matrix(render);
+                            };
+                            self.render_paint_matrix_relative_to_ancestor(render, host).unwrap_or_else(|| {
+                                incular_core::Matrix4::from_affine(
+                                    overlay_inverse.unwrap_or(CoreTransform::IDENTITY),
+                                ).multiply(self.render_world_paint_matrix(render))
+                            })
+                        }),
                         determinant.is_finite() && determinant != 0.0,
                         !slot.suspend_outside_viewport
-                            || self.transient_anchor_in_paint_viewport(render, bounds, viewport),
+                            || self.transient_anchor_in_paint_viewport(
+                                render, world.transform_rect_bbox(anchor), viewport_in_view,
+                            ),
                     )
                 };
             if slot.publish(crate::transient::OverlayLayoutGeometry {
@@ -574,12 +607,20 @@ impl WidgetTree {
             }) {
                 self.refresh_stateful_layout_builders();
             }
-            self.layout_render(popup_render, Constraints::tight(viewport_size))?;
+        }
+        if marker.layout_slot.is_some() || measured_host.is_some() {
             self.layout_overlay_popups.insert(popup_render);
             let stack_world = self.render_id(stack).map(|render| {
                 self.render_world_transform(render).then(self.child_content_transform(render))
             });
-            let (local_offset, layer_transform) = if let Some(inverse) = stack_world
+            let previous_space = self.rendered_overlay_spaces.remove(&popup_render);
+            let (local_offset, layer_transform) = if measured_host.is_some() {
+                self.view_space_overlay_roots.insert(popup_render);
+                self.rendered_overlay_spaces.insert(popup_render, overlay_world);
+                let layer = stack_world.and_then(CoreTransform::inverse)
+                    .map_or(overlay_world, |inverse| inverse.then(overlay_world));
+                (Offset::ZERO, layer)
+            } else if let Some(inverse) = stack_world
                 .filter(|world| !world.is_translation())
                 .and_then(CoreTransform::inverse)
             {
@@ -595,6 +636,7 @@ impl WidgetTree {
                 let offset = viewport.origin - stack_origin;
                 (offset, CoreTransform::translation(offset))
             };
+            self.layout_render(popup_render, Constraints::tight(viewport_size))?;
             let (layer, moved) = {
                 let node = self.render_live_mut(
                     popup_render,
@@ -604,7 +646,7 @@ impl WidgetTree {
                 node.offset = local_offset;
                 (node.object.layers.root, moved)
             };
-            if moved {
+            if moved || previous_space != self.rendered_overlay_spaces.get(&popup_render).copied() {
                 self.mark_render_semantics(popup_render, SemanticsDirty::Bounds);
             }
             self.compositor.update_transform(layer, layer_transform);
@@ -613,7 +655,7 @@ impl WidgetTree {
                 RetainedTransientPlacement {
                     desired_size: viewport_size,
                     result: crate::TransientPlacementResult {
-                        rect: viewport,
+                        rect: viewport_in_view,
                         side: crate::TransientSide::Bottom,
                         alignment: crate::TransientAlignment::Start,
                         flipped: false,
@@ -704,16 +746,19 @@ impl WidgetTree {
         Ok(())
     }
 
-    pub(super) fn transient_hit_parent_origin(
+    pub(super) fn transient_hit_geometry(
         &self,
         stack: ElementId,
         popup: RenderObjectId,
-    ) -> Offset {
+        point: Offset,
+    ) -> Option<(Offset, Offset)> {
         if self.view_space_overlay_roots.contains(&popup) {
-            Offset::ZERO
+            let local = self.rendered_overlay_spaces.get(&popup).map_or(Some(point), |space| {
+                space.inverse_transform_point(point)
+            })?;
+            Some((local, Offset::ZERO))
         } else {
-            self.element_bounds(stack)
-                .map_or(Offset::ZERO, |bounds| bounds.origin)
+            Some((point, self.element_bounds(stack).map_or(Offset::ZERO, |bounds| bounds.origin)))
         }
     }
 
@@ -804,10 +849,14 @@ impl WidgetTree {
         // content it hits, not its whole rect.
         let precise_content = entries
             .iter()
-            .filter(|entry| entry.1.layout_slot.is_some())
             .filter_map(|(id, _, _, stack, _, popup)| {
                 let render = self.render_id(*popup)?;
-                let origin = self.transient_hit_parent_origin(*stack, render);
+                if !self.layout_overlay_popups.contains(&render) {
+                    return None;
+                }
+                let Some((point, origin)) = self.transient_hit_geometry(*stack, render, point) else {
+                    return Some((*id, false));
+                };
                 let hit = self
                     .collect_pointer_hit_render(render, point, origin, false, true)
                     .0
@@ -1069,6 +1118,31 @@ impl WidgetTree {
         (None, owner)
     }
 
+    /// The closest (or root-selected) measured Overlay in this view and
+    /// lookup boundary. Context-only hosts can share the view surface.
+    fn rendered_overlay_host(&self, marker: ElementId, root: bool) -> Option<RenderObjectId> {
+        let mut host = None;
+        let mut parent = self.elements.get(marker.0)?.parent;
+        while let Some(id) = parent {
+            let ancestor = self.elements.get(id.0)?;
+            if ancestor.widget.environment_value::<crate::ViewData>().is_some()
+                || ancestor.widget.environment_value::<crate::environment::LookupBoundaryScope>().is_some()
+            {
+                break;
+            }
+            if ancestor.widget.environment_value::<crate::navigation_scopes::OverlayHosts>()
+                .is_some_and(|host| host.uses_rendered_bounds)
+            {
+                host = Some(ancestor.render);
+                if !root {
+                    break;
+                }
+            }
+            parent = ancestor.parent;
+        }
+        host
+    }
+
     fn shares_overlay_paint_scope(
         &self,
         child: TransientSurfaceId,
@@ -1148,18 +1222,25 @@ impl WidgetTree {
     pub(super) fn transient_popup_marker(
         &self,
         render: RenderObjectId,
-    ) -> Option<&TransientPortalMarker> {
+    ) -> Option<(ElementId, &TransientPortalMarker)> {
         let element = self.element_for_render(render)?;
         let stack = self.elements.get(element.0)?.parent?;
         let stack_element = self.elements.get(stack.0)?;
-        let scope = self.elements.get(stack_element.parent?.0)?;
+        let scope_id = stack_element.parent?;
+        let scope = self.elements.get(scope_id.0)?;
         let marker = scope
             .environment_override
             .as_ref()?
             .value
             .downcast_ref::<TransientPortalMarker>()?;
         (marker.show && stack_element.children.get(marker.popup_child_index) == Some(&element))
-            .then_some(marker)
+            .then_some((scope_id, marker))
+    }
+
+    pub(super) fn popup_uses_deferred_layout(&self, scope: ElementId, marker: &TransientPortalMarker) -> bool {
+        marker.layout_slot.is_some()
+            || (marker.presentation == incular_config::TransientPresentation::Overlay
+                && self.rendered_overlay_host(scope, marker.root_overlay).is_some())
     }
 
     pub(super) fn transient_portal_entries(&self) -> Vec<TransientPortalEntry> {
