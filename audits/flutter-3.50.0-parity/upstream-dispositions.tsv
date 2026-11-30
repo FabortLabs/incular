@@ -6060,7 +6060,7 @@ packages/flutter/test/rendering/layers_test.dart	47	updateSubtreeNeedsAddToScene
 packages/flutter/test/rendering/layers_test.dart	93	updateSubtreeNeedsAddToScene propagates Layer._needsAddToScene up the tree	partial-match	upstream-layer-invalidation.md
 packages/flutter/test/rendering/layers_test.dart	156	follower layers are always dirty	partial-match	upstream-layer-invalidation.md
 packages/flutter/test/rendering/layers_test.dart	408	mutating PictureLayer fields triggers needsAddToScene	partial-match	upstream-layer-invalidation.md
-packages/flutter/test/rendering/layers_test.dart	993	Layer types that support rasterization	reference-ran-incular-open	upstream-layer-invalidation.md
+packages/flutter/test/rendering/layers_test.dart	993	Layer types that support rasterization	partial-match	upstream-render-layer-resource-lifetimes.md
 packages/flutter/test/widgets/navigator_and_layers_test.dart	28	Do we paint when coming back from a navigation	paired-match	upstream-navigator-return-paint.md
 packages/flutter/test/widgets/navigator_replacement_test.dart	11	Back during pushReplacement	paired-match	upstream-navigator-replacement-paint.md
 packages/flutter/test/widgets/navigator_replacement_test.dart	47	notifies appropriately	partial-match	upstream-navigator-bulk-replacement.md
@@ -6811,3 +6811,9 @@ packages/flutter/test/rendering/localized_fonts_test.dart	108	Material2 - Text w
 packages/flutter/test/rendering/localized_fonts_test.dart	155	Material3 - Text with locale-specific glyphs, ambient locale	scope-excluded	upstream-render-localized-glyphs.md
 packages/flutter/test/rendering/localized_fonts_test.dart	201	Material2 - Text with locale-specific glyphs, explicit locale	scope-excluded	upstream-render-localized-glyphs.md
 packages/flutter/test/rendering/localized_fonts_test.dart	240	Material3 - Text with locale-specific glyphs, explicit locale	scope-excluded	upstream-render-localized-glyphs.md
+packages/flutter/test/rendering/layers_test.dart	383	PictureLayer prints picture, raster cache hints in debug info	partial-match	upstream-render-layer-resource-lifetimes.md
+packages/flutter/test/rendering/layers_test.dart	398	Layer prints engineLayer if it is not null in debug info	reference-ran-incular-open	upstream-render-layer-resource-lifetimes.md
+packages/flutter/test/rendering/layers_test.dart	429	mutating PerformanceOverlayLayer fields triggers needsAddToScene	reference-ran-incular-open	upstream-render-layer-resource-lifetimes.md
+packages/flutter/test/rendering/layers_test.dart	593	Layer.dispose disposes the engineLayer	partial-match	upstream-render-layer-resource-lifetimes.md
+packages/flutter/test/rendering/layers_test.dart	603	Layer.engineLayer (set) disposes the engineLayer	partial-match	upstream-render-layer-resource-lifetimes.md
+packages/flutter/test/rendering/layers_test.dart	630	LayerHandle disposes the layer	partial-match	upstream-render-layer-resource-lifetimes.md
