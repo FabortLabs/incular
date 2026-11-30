@@ -6716,3 +6716,9 @@ packages/flutter/test/widgets/actions_test.dart	1156	default Intent debugFillPro
 packages/flutter/test/widgets/actions_test.dart	1172	default Actions debugFillProperties	paired-match	upstream-action-diagnostics.md
 packages/flutter/test/widgets/actions_test.dart	1195	Actions implements debugFillProperties	paired-match	upstream-action-diagnostics.md
 packages/flutter/test/painting/shader_warm_up_test.dart	11	ShaderWarmUp	paired-match	upstream-shader-warmup.md
+packages/flutter/test/foundation/constants_test.dart	9	isWeb is false for flutter tester	paired-match	upstream-foundation-compute.md
+packages/flutter/test/foundation/isolates_test.dart	180	compute()	partial-match	upstream-foundation-compute.md
+packages/flutter/test/foundation/isolates_test.dart	213	with valid message	paired-match	upstream-foundation-compute.md
+packages/flutter/test/foundation/isolates_test.dart	216	with invalid message	partial-match	upstream-foundation-compute.md
+packages/flutter/test/foundation/isolates_test.dart	219	with valid error	paired-match	upstream-foundation-compute.md
+packages/flutter/test/foundation/isolates_test.dart	222	with invalid error	partial-match	upstream-foundation-compute.md

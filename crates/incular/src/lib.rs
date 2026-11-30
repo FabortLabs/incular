@@ -7,6 +7,7 @@ pub use incular_config as config;
 #[cfg(feature = "controls")]
 pub use incular_controls as controls;
 pub use incular_core as core;
+pub use incular_core::{ComputeError, ComputeOptions, ComputeTask, IS_WEB, compute};
 pub use incular_core::licenses;
 /// Clocks that work on every target; identical to `std::time` natively.
 pub use incular_core::time;
