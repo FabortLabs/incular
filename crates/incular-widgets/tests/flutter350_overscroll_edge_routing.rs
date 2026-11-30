@@ -1029,3 +1029,101 @@ fn held_drag_crosses_to_the_opposite_physical_stretch_edge() {
         assert_eq!(controller.offset(), 0.);
     }
 }
+
+fn fling_50_pixels(scene: &mut Scene, direction: f32, microseconds_per_pixel: u64) {
+    let start = Offset::new(400., 300.);
+    scene.send(PointerPhase::Down, start);
+    let origin = scene.base + Duration::from_millis(scene.now);
+    for step in 0..=51u64 {
+        let phase = if step == 51 {
+            PointerPhase::Up
+        } else {
+            PointerPhase::Move
+        };
+        scene.tree.dispatch_gesture(PointerEvent {
+            pointer: scene.pointer,
+            position: start + Offset::new(0., step.min(50) as f32 * direction),
+            phase,
+            time: origin + Duration::from_micros(step * microseconds_per_pixel),
+        });
+        if step > 0 && step < 51 && (step * microseconds_per_pixel).is_multiple_of(16000) {
+            scene.pump_fling(16);
+        }
+    }
+    scene.tree.layout(Constraints::tight(SIZE)).unwrap();
+}
+
+fn settle_stretch(scene: &mut Scene) {
+    for _ in 0..90 {
+        scene.pump_fling(16);
+    }
+    assert!(
+        !stretch_filter(scene),
+        "a settled stretch must release its filter"
+    );
+}
+
+#[test]
+fn ballistic_impact_stretches_toward_the_opposite_edge_at_both_boundaries() {
+    let controller = ScrollController::new();
+    let mut scene = directional_stretch_scene(false, 250., controller.clone());
+    assert_eq!(directional_origins(&scene, false), [0., 250., 500.]);
+    assert_eq!(controller.offset(), 0.);
+
+    fling_50_pixels(&mut scene, -1., 100);
+    for _ in 0..3 {
+        scene.pump_fling(100);
+    }
+    assert_eq!(controller.offset(), 150.);
+    let [a, b, c] = directional_origins(&scene, false);
+    assert!(a < -160. && b < 93. && c < 347., "trailing: {a}, {b}, {c}");
+    settle_stretch(&mut scene);
+    assert_eq!(controller.offset(), 150.);
+    assert_eq!(directional_origins(&scene, false), [-150., 100., 350.]);
+
+    fling_50_pixels(&mut scene, 1., 100);
+    for _ in 0..4 {
+        scene.pump_fling(100);
+    }
+    assert_eq!(controller.offset(), 0.);
+    let [a, b, c] = directional_origins(&scene, false);
+    assert_eq!(a, 0.);
+    assert!(b > 250.9 && c > 500.9, "leading: {a}, {b}, {c}");
+    settle_stretch(&mut scene);
+    assert_eq!(controller.offset(), 0.);
+    assert_eq!(directional_origins(&scene, false), [0., 250., 500.]);
+}
+
+#[test]
+fn opposite_scroll_does_not_flip_an_already_receding_stretch() {
+    let controller = ScrollController::new();
+    let mut scene = directional_stretch_scene(false, 205., controller.clone());
+    fling_50_pixels(&mut scene, -1., 100);
+    settle_stretch(&mut scene);
+    assert_eq!(directional_origins(&scene, false), [-15., 190., 395.]);
+
+    scene.send(PointerPhase::Down, Offset::new(400., 300.));
+    scene.send(PointerPhase::Move, Offset::new(400., 100.));
+    scene.pump_fling(16);
+    let [a, b, c] = directional_origins(&scene, false);
+    assert!(a < -25. && b < 185. && c < 392., "held: {a}, {b}, {c}");
+
+    scene.send(PointerPhase::Move, Offset::new(400., 250.));
+    scene.pump_fling(100);
+    let [receding, _, _] = directional_origins(&scene, false);
+    assert!(
+        receding < 0.,
+        "receding stretch pivot flipped or disappeared"
+    );
+    assert_eq!(controller.offset(), 0.);
+
+    scene.send(PointerPhase::Up, Offset::new(400., 250.));
+    scene.pump_fling(100);
+    let [a, _, _] = directional_origins(&scene, false);
+    assert!(
+        (-6. ..=0.).contains(&a),
+        "normalized strength must be <= 0.01: {a}"
+    );
+    settle_stretch(&mut scene);
+    assert_eq!(directional_origins(&scene, false), [0., 205., 410.]);
+}

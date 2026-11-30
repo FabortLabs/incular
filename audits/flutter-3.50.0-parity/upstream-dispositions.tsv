@@ -7145,6 +7145,9 @@ packages/flutter/test/widgets/overscroll_stretch_indicator_test.dart	875	Stretch
 packages/flutter/test/widgets/overscroll_stretch_indicator_test.dart	931	Multiple pointers will not exceed stretch limit	paired-match	upstream-overscroll-stretch.md#held-pointer-direction
 packages/flutter/test/widgets/overscroll_stretch_indicator_test.dart	1014	Stretch overscroll vertically, change direction mid scroll	paired-match	upstream-overscroll-stretch.md#held-pointer-direction
 packages/flutter/test/widgets/overscroll_stretch_indicator_test.dart	1092	Stretch overscroll horizontally, change direction mid scroll	paired-match	upstream-overscroll-stretch.md#held-pointer-direction
+packages/flutter/test/widgets/overscroll_stretch_indicator_test.dart	1171	Fling toward the trailing edge causes stretch toward the leading edge	paired-match	upstream-overscroll-stretch.md#edge-impact-and-recede
+packages/flutter/test/widgets/overscroll_stretch_indicator_test.dart	1216	Fling toward the leading edge causes stretch toward the trailing edge	paired-match	upstream-overscroll-stretch.md#edge-impact-and-recede
+packages/flutter/test/widgets/overscroll_stretch_indicator_test.dart	1273	changing scroll direction during recede animation will not change the stretch direction	paired-match	upstream-overscroll-stretch.md#edge-impact-and-recede
 packages/flutter/test/widgets/overscroll_stretch_indicator_test.dart	1336	Stretch overscroll only uses image filter during stretch effect	paired-match	upstream-overscroll-stretch.md
 packages/flutter/test/widgets/reorderable_list_test.dart	401	SliverReorderableList, items inherit DefaultTextStyle, IconTheme	paired-match	upstream-reorderable-proxy-inheritance.md
 packages/flutter/test/widgets/reorderable_list_test.dart	505	ReorderableList supports items with nested list views without throwing layout exception.	paired-match	upstream-reorderable-proxy-inheritance.md

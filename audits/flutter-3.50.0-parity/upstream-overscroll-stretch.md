@@ -96,3 +96,15 @@ render boxes. A 600 px pull anchors the first box, a 20 px reversal
 preserves that anchor and near-maximum stretch, and a following 1200 px
 reversal crosses to the opposite physical anchor. Releasing returns
 all three to their exact original origins on both axes.
+
+### Edge impact and recede
+
+The three original cases passed. Native pointer samples reproduce
+the 50-pixel flings, and the viewport runs its actual clamping
+simulation. At the original sampling frames the three boxes satisfy
+Flutter's coordinate bounds after impact at both edges (:1171 and
+:1216), and all settle to exact untransformed positions. With just
+15 pixels of content travel (:1273), turning the finger back to the
+leading scroll position while the trailing stretch recedes keeps
+its physical pivot, decays below a 1% scale delta at the next sample,
+and returns all three boxes to their original positions.
