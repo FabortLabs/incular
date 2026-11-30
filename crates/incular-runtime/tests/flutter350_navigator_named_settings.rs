@@ -272,7 +272,7 @@ fn initial_absolute_route_skips_unregistered_prefixes_and_preserves_the_back_sta
         let nav = nav.clone();
         let pushed = pushed.clone();
         move |event| {
-            if let NavigationEvent::Pushed { route } = event {
+            if let NavigationEvent::Pushed { route, .. } = event {
                 assert_eq!(
                     nav.routes().len(),
                     3,

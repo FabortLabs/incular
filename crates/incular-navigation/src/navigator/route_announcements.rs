@@ -83,7 +83,7 @@ impl Navigator {
             let popped_next = if next.is_none() {
                 old.and_then(|route| route.next).and_then(|neighbor| {
                     events.iter().find_map(|event| match event {
-                        NavigationEvent::Popped { route } if route.id == neighbor => Some(route),
+                        NavigationEvent::Popped { route, .. } if route.id == neighbor => Some(route),
                         _ => None,
                     })
                 })

@@ -77,8 +77,8 @@ impl HeroController {
                 route.heroes().activate();
             }
             match event {
-                NavigationEvent::Pushed { route } => pushing.set(Some(route.id)),
-                NavigationEvent::Popped { route } => popping.set(Some(route.id)),
+                NavigationEvent::Pushed { route, .. } => pushing.set(Some(route.id)),
+                NavigationEvent::Popped { route, .. } => popping.set(Some(route.id)),
                 NavigationEvent::Removed { route, .. } => removing.set(Some(route.id)),
                 NavigationEvent::ActiveRouteChanged { previous, current } => {
                     let (popped, removed, pushed) = (popping.take(), removing.take(), pushing.take());

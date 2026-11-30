@@ -42,6 +42,7 @@ use crate::presentation::PagePopPolicy;
 use crate::route_observer::{ModalAspect, ModalAspectValues, ModalAspects};
 use crate::transition_delegate::{PageTransition, PageTransitionDecisions, TransitionDelegate};
 
+mod observations;
 mod route_announcements;
 pub use route_announcements::RouteAnnouncement;
 pub(crate) use route_announcements::RouteAnnouncementCallback;
@@ -57,10 +58,10 @@ pub(crate) use route_announcements::RouteAnnouncementCallback;
 /// Observers needing the latest state read it from the navigator.
 #[derive(Clone)]
 pub enum NavigationEvent {
-    /// A route was appended to the stack.
-    Pushed { route: Route },
-    /// A route was popped from the stack.
-    Popped { route: Route },
+    /// A route entered the stack, with its predecessor at push time.
+    Pushed { route: Route, previous: Option<Route> },
+    /// A route popped, with the next surviving route below it.
+    Popped { route: Route, previous: Option<Route> },
     /// An imperative removal, not a pop. `previous` was the route
     /// immediately below the removed one that remains in the stack.
     Removed { route: Route, previous: Option<Route> },
@@ -780,8 +781,8 @@ impl Navigator {
                 previous: Some(previous), current: Some(current),
             } = event else { continue };
             let change = events[..index].iter().rev().find_map(|event| match event {
-                NavigationEvent::Pushed { route } if route.id == current.id => Some(RoutePairChange::Pushed),
-                NavigationEvent::Popped { route } if route.id == previous.id => Some(RoutePairChange::Popped),
+                NavigationEvent::Pushed { route, .. } if route.id == current.id => Some(RoutePairChange::Pushed),
+                NavigationEvent::Popped { route, .. } if route.id == previous.id => Some(RoutePairChange::Popped),
                 _ => None,
             });
             if let Some(change) = change {
@@ -1111,11 +1112,13 @@ impl Navigator {
             if !state.routes.is_empty() {
                 return None;
             }
+            let mut previous: Option<Route> = None;
             for (mut route, key) in routes {
                 route.assign_identity(next_route_id(&mut state));
                 ids.push(route.id);
                 effects.events.push(NavigationEvent::Pushed {
                     route: route.clone(),
+                    previous: previous.replace(route.clone()),
                 });
                 state.routes.push(RouteEntry {
                     route,
@@ -1238,6 +1241,7 @@ impl Navigator {
         let mut effects = CommitEffects::default();
         effects.events.push(NavigationEvent::Pushed {
             route: route.clone(),
+            previous: previous.clone(),
         });
         effects
             .events
@@ -1471,7 +1475,7 @@ impl Navigator {
                 return Err(DuplicatePageKey { key: key.clone() });
             }
         }
-        let (previous_top, current_top, retired, retired_children, retired_owned, transition) = {
+        let (previous_top, current_top, retired, retired_children, retired_owned, transition, observations) = {
             let mut state = self.state.borrow_mut();
             let previous_top = state.routes.last().map(|entry| entry.route.clone());
             let mut previous: Vec<Option<RouteEntry>> = std::mem::take(&mut state.routes)
@@ -1617,7 +1621,15 @@ impl Navigator {
                     }
                 }
             }
-            let transition = (state.records_page_transitions || retires_local_history).then(|| {
+            let changed_entries =
+                !exiting.is_empty() || added.iter().any(|added| *added);
+            let needs_observations = changed_entries
+                && (state.observers.iter().any(|observer| observer.strong_count() != 0)
+                    || state.route_pair_observers.iter().any(|observer| observer.strong_count() != 0));
+            let observations = needs_observations.then(|| {
+                observations::PageObservations::capture(&previous_identity, &previous, &next, &added)
+            });
+            let transition = (state.records_page_transitions || retires_local_history || needs_observations).then(|| {
                 PageTransition::new(
                     next.iter().zip(&added).map(|(entry, added)| {
                         (
@@ -1641,6 +1653,7 @@ impl Navigator {
                 retired_children,
                 retired_owned,
                 transition,
+                observations,
             )
         };
         let decisions = transition.map(|mut transition| {
@@ -1653,6 +1666,9 @@ impl Navigator {
             transition.decisions()
         });
         let mut effects = CommitEffects::default();
+        if let Some(observations) = observations {
+            effects.events = observations.into_events(decisions.as_ref());
+        }
         // Flutter's markForPop drains local back entries before popping
         // the page. A mark-for-complete detaches them without those pops.
         for entry in &retired {
@@ -1889,6 +1905,7 @@ impl Navigator {
         });
         effects.events.push(NavigationEvent::Popped {
             route: route.clone(),
+            previous: current.clone(),
         });
         effects
             .events
@@ -2379,6 +2396,7 @@ impl Navigator {
         let mut effects = CommitEffects::default();
         effects.events.push(NavigationEvent::Pushed {
             route: route.clone(),
+            previous: previous_top.clone(),
         });
         // Flutter flushes the route addition, then its removals from top
         // to bottom, and finally announces the collective top change.

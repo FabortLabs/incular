@@ -183,7 +183,7 @@ fn bulk_removal_callbacks_keep_top_down_order_and_the_surviving_predecessor() {
         let log = log.clone();
         move |event| {
             let value = match event {
-                NavigationEvent::Pushed { route } => format!("push {}", route.name),
+                NavigationEvent::Pushed { route, .. } => format!("push {}", route.name),
                 NavigationEvent::Removed { route, previous } => format!(
                     "remove {}, below {}",
                     route.name,

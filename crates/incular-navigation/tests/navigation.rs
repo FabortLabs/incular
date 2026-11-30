@@ -262,10 +262,10 @@ fn observers_receive_stack_and_active_route_lifecycle() {
     let observer = navigator.observe({
         let events = Rc::clone(&events);
         move |event| match event {
-            NavigationEvent::Pushed { route } => {
+            NavigationEvent::Pushed { route, .. } => {
                 events.borrow_mut().push(format!("push:{}", route.name));
             }
-            NavigationEvent::Popped { route } => {
+            NavigationEvent::Popped { route, .. } => {
                 events.borrow_mut().push(format!("pop:{}", route.name));
             }
             NavigationEvent::Removed { route, previous } => events.borrow_mut().push(
@@ -1274,10 +1274,10 @@ fn event_log() -> (Rc<RefCell<Vec<String>>>, impl Fn(NavigationEvent) + Clone) {
     let sink = {
         let events = Rc::clone(&events);
         move |event| match event {
-            NavigationEvent::Pushed { route } => {
+            NavigationEvent::Pushed { route, .. } => {
                 events.borrow_mut().push(format!("push:{}", route.name));
             }
-            NavigationEvent::Popped { route } => {
+            NavigationEvent::Popped { route, .. } => {
                 events.borrow_mut().push(format!("pop:{}", route.name));
             }
             NavigationEvent::Removed { route, previous } => events.borrow_mut().push(
@@ -1491,6 +1491,7 @@ fn active_events_match_committed_transitions() {
             "active:details:settings",
             "pop:settings",
             "active:settings:home",
+            "pop:home",
             "active:home:none",
         ]
         .map(str::to_owned)
@@ -1818,10 +1819,10 @@ fn commit_effects_deliver_identical_order_to_all_observers() {
     let second = Rc::new(RefCell::new(Vec::<String>::new()));
     let sink = |events: Rc<RefCell<Vec<String>>>| {
         move |event| match event {
-            NavigationEvent::Pushed { route } => {
+            NavigationEvent::Pushed { route, .. } => {
                 events.borrow_mut().push(format!("push:{}", route.name));
             }
-            NavigationEvent::Popped { route } => {
+            NavigationEvent::Popped { route, .. } => {
                 events.borrow_mut().push(format!("pop:{}", route.name));
             }
             NavigationEvent::Removed { route, previous } => events.borrow_mut().push(
@@ -1848,7 +1849,7 @@ fn commit_effects_deliver_identical_order_to_all_observers() {
     navigator.pop();
     // Declarative top change reports through the same shared path, while
     // same-top reconciliation emits nothing; emptying the stack reports
-    // the transition to none.
+    // its final pop before the transition to none.
     navigator
         .set_pages([Page::new("home", page()).key(PageKey::new("home").unwrap())])
         .unwrap();
@@ -1862,6 +1863,7 @@ fn commit_effects_deliver_identical_order_to_all_observers() {
         "active:details:settings",
         "pop:settings",
         "active:settings:home",
+        "pop:home",
         "active:home:none",
     ]
     .map(str::to_owned);
@@ -1930,10 +1932,10 @@ fn reentrant_cleanup_orders_before_observer_events_for_both() {
     let second = Rc::new(RefCell::new(Vec::<String>::new()));
     let sink = |events: Rc<RefCell<Vec<String>>>| {
         move |event| match event {
-            NavigationEvent::Pushed { route } => {
+            NavigationEvent::Pushed { route, .. } => {
                 events.borrow_mut().push(format!("push:{}", route.name));
             }
-            NavigationEvent::Popped { route } => {
+            NavigationEvent::Popped { route, .. } => {
                 events.borrow_mut().push(format!("pop:{}", route.name));
             }
             NavigationEvent::ActiveRouteChanged { previous, current } => {

@@ -565,10 +565,10 @@ impl RouteObserver {
                 return;
             };
             match event {
-                NavigationEvent::Pushed { route } => {
+                NavigationEvent::Pushed { route, .. } => {
                     pending.set(Some(PendingTransition::Push(route.id)));
                 }
-                NavigationEvent::Popped { route } => {
+                NavigationEvent::Popped { route, .. } => {
                     pending.set(Some(PendingTransition::Pop(route.id)));
                     for aware in inner.subscribers_of(route.id) {
                         aware.did_pop();

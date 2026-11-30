@@ -23,8 +23,8 @@ fn observe(navigator: &Navigator) -> (Log, NavigatorObserver) {
         let log = log.clone();
         move |event| {
             let record = match event {
-                NavigationEvent::Pushed { route } => Record::Pushed(route.name),
-                NavigationEvent::Popped { route } => Record::Popped(route.name),
+                NavigationEvent::Pushed { route, .. } => Record::Pushed(route.name),
+                NavigationEvent::Popped { route, .. } => Record::Popped(route.name),
                 NavigationEvent::Removed { route, previous } => {
                     Record::Removed(route.name, previous.map(|route| route.name))
                 }

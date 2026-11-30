@@ -4,7 +4,9 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use incular_config::{Constraints, TextDirection};
 use incular_core::{Size, time::Instant};
-use incular_navigation::{Navigator, Page, PageKey, PageRouteBuilder, RouteId};
+use incular_navigation::{
+    NavigationEvent, Navigator, NavigatorObserver, Page, PageKey, PageRouteBuilder, Route, RouteId,
+};
 use incular_runtime::{RouteOutlet, Runtime};
 use incular_widgets::{Directionality, Stack, Text, Widget, internal::Key};
 
@@ -34,6 +36,10 @@ struct Host {
 impl Host {
     fn mount(pages: impl IntoIterator<Item = Page>) -> Self {
         let nav = Navigator::new();
+        Self::mount_navigator(nav, pages)
+    }
+
+    fn mount_navigator(nav: Navigator, pages: impl IntoIterator<Item = Page>) -> Self {
         nav.set_pages(pages).unwrap();
         let mut runtime = Runtime::new(
             Directionality::new(TextDirection::Ltr, Stack::new(Vec::<Widget>::new())).into(),
@@ -304,7 +310,7 @@ fn popping_a_zero_duration_page_observes_the_departing_and_previous_page_once() 
     let _subscription = host.nav.observe({
         let observations = observations.clone();
         move |event| {
-            if let NavigationEvent::Popped { route } = event {
+            if let NavigationEvent::Popped { route, .. } = event {
                 observations
                     .borrow_mut()
                     .push((route.name, nav.current().map(|r| r.name)));
@@ -573,4 +579,111 @@ fn a_mounted_pop_scope_observes_each_typed_attempt_before_its_declarative_page()
     assert_eq!(host.visible("root"), 1);
     assert!(!host.mounted("detail"));
     assert_eq!(*trace.borrow(), record(true, "accepted"));
+}
+
+type HistoryLog = Rc<RefCell<Vec<String>>>;
+
+fn record_history(navigator: &Navigator) -> (HistoryLog, NavigatorObserver) {
+    let log = HistoryLog::default();
+    let observer = navigator.observe({
+        let log = log.clone();
+        move |event| {
+            let (op, route, previous) = match event {
+                NavigationEvent::Pushed { route, previous } => ("push", Some(route), previous),
+                NavigationEvent::Popped { route, previous } => ("pop", Some(route), previous),
+                NavigationEvent::Removed { route, previous } => ("remove", Some(route), previous),
+                NavigationEvent::Replaced { route, previous } => {
+                    ("replace", Some(route), Some(previous))
+                }
+                NavigationEvent::ActiveRouteChanged { previous, current } => {
+                    ("top", current, previous)
+                }
+            };
+            fn name(route: &Option<Route>) -> &str {
+                route.as_ref().map_or("-", |route| &route.name)
+            }
+            log.borrow_mut()
+                .push(format!("{op} {} {}", name(&route), name(&previous)));
+        }
+    });
+    (log, observer)
+}
+
+/// navigator_test.dart:4880
+#[test]
+fn observer_adds_declarative_routes_before_removing_the_old_routes() {
+    let nav = Navigator::new();
+    let (log, _observer) = record_history(&nav);
+    let mut host = Host::mount_navigator(nav, ["first", "second", "third"].map(page));
+    assert_eq!(
+        log.take(),
+        [
+            "push first -",
+            "push second first",
+            "push third second",
+            "top third -"
+        ]
+    );
+
+    host.set(["fourth", "fifth"].map(page), 100);
+    assert!(
+        !host.mounted("fourth"),
+        "the push is reported before this page can mount"
+    );
+    assert_eq!(
+        log.take(),
+        [
+            "push fourth third",
+            "push fifth fourth",
+            "remove third -",
+            "remove second -",
+            "remove first -",
+            "top fifth third",
+        ]
+    );
+    host.settle(101);
+    assert!(host.mounted("fourth") && host.visible("fourth") == 0);
+    assert_eq!(host.visible("fifth"), 1);
+    assert!(
+        log.borrow().is_empty(),
+        "mounting and settling do not repeat observations"
+    );
+    host.set(["fourth", "fifth"].map(page), 2_000_000);
+    assert!(log.borrow().is_empty(), "a no-op keyed update is silent");
+}
+
+#[test]
+fn declarative_observers_report_distinct_predecessors_for_two_spliced_groups() {
+    let nav = Navigator::new();
+    let (log, _observer) = record_history(&nav);
+    let mut host = Host::mount_navigator(
+        nav,
+        ["root", "old low", "keep", "old high", "old top"].map(page),
+    );
+    log.take();
+    host.set(["root", "new low", "keep", "new top"].map(page), 100);
+    assert_eq!(
+        log.take(),
+        [
+            "push new low old low",
+            "push new top old top",
+            "remove old top keep",
+            "remove old high keep",
+            "remove old low root",
+            "top new top old top",
+        ]
+    );
+}
+
+#[test]
+fn a_declarative_animated_pop_reports_only_surviving_predecessors() {
+    let nav = Navigator::new();
+    let (log, _observer) = record_history(&nav);
+    let mut host = Host::mount_navigator(nav, ["root", "middle", "top"].map(page));
+    log.take();
+    host.set([page("root")], 100);
+    assert_eq!(
+        log.take(),
+        ["pop top root", "remove middle root", "top root top"]
+    );
 }

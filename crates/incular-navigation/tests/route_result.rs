@@ -128,7 +128,7 @@ fn the_result_is_already_bound_when_a_push_observer_reenters_to_remove_the_route
     let _observer = navigator.observe({
         let navigator = navigator.clone();
         move |event| {
-            if let NavigationEvent::Pushed { route } = event
+            if let NavigationEvent::Pushed { route, .. } = event
                 && route.name == "reentrant"
             {
                 assert!(navigator.remove_route_with_result(route.id, 42_u32).is_ok());

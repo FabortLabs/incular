@@ -79,7 +79,7 @@ impl RouteAccessibility {
             let state = state.clone();
             let navigator = navigator.clone();
             move |event| match event {
-                NavigationEvent::Popped { route } => {
+                NavigationEvent::Popped { route, .. } => {
                     let mut state = state.borrow_mut();
                     state.by_route.remove(&route.id);
                     state.popped.insert(route.id);

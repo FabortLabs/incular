@@ -199,7 +199,7 @@ fn observe_modal_pushes(
     let observer = navigator.observe({
         let count = count.clone();
         move |event| {
-            if matches!(event, NavigationEvent::Pushed { route } if route.presentation.barrier().is_some()) {
+            if matches!(event, NavigationEvent::Pushed { route, .. } if route.presentation.barrier().is_some()) {
                 count.set(count.get() + 1);
             }
         }

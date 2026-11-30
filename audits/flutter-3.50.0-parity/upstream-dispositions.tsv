@@ -6548,3 +6548,4 @@ packages/flutter/test/widgets/navigator_test.dart	2877	onUnknownRoute null and o
 packages/flutter/test/widgets/navigator_test.dart	2905	OverlayEntry of topmost initial route is marked as opaque	paired-match	upstream-navigator-initial-routes.md#route-entry-opacity
 packages/flutter/test/widgets/navigator_test.dart	2931	OverlayEntry of topmost route is set to opaque after Push	paired-match	upstream-navigator-initial-routes.md#route-entry-opacity
 packages/flutter/test/widgets/navigator_test.dart	2960	OverlayEntry of topmost route is set to opaque after Replace	paired-match	upstream-navigator-initial-routes.md#route-entry-opacity
+packages/flutter/test/widgets/navigator_test.dart	4880	pages remove and add trigger observer in the right order	paired-match	upstream-navigator-declarative-observers.md
