@@ -430,11 +430,42 @@ fn changing_the_inherited_policy_updates_the_existing_scroll_position_and_its_re
     assert_eq!(controller.metrics().extent_after(), 400.);
 }
 
+fn pull_android_edge_and_count_glows(tree: &mut WidgetTree) -> usize {
+    use incular_rendering::PaintCommand;
+    let start = Instant::now();
+    for step in 0..=10 {
+        let time = start + Duration::from_millis(step * 20);
+        tree.dispatch_gesture(incular_gestures::PointerEvent {
+            pointer: 1,
+            position: Offset::new(50., 20. + step as f32 * 6.),
+            phase: if step == 0 {
+                PointerPhase::Down
+            } else {
+                PointerPhase::Move
+            },
+            time,
+        });
+        tree.update_compositor(time).unwrap();
+        tree.layout(Constraints::tight(Size::new(100., 100.)))
+            .unwrap();
+    }
+    let paint = tree.paint();
+    assert!(
+        !paint
+            .commands()
+            .iter()
+            .any(|command| matches!(command, PaintCommand::PushMatrixFilter { .. }))
+    );
+    paint
+        .commands()
+        .iter()
+        .filter(|command| matches!(command, PaintCommand::FillPath { .. }))
+        .count()
+}
+
 #[test]
 fn the_android_widget_default_paints_a_glow_not_a_stretch() {
-    use incular_rendering::PaintCommand;
     use incular_widgets::ScrollableDetails;
-
     for explicit in [false, true] {
         let android = on(TargetPlatform::Android);
         let controller = ScrollController::new();
@@ -448,35 +479,10 @@ fn the_android_widget_default_paints_a_glow_not_a_stretch() {
             ScrollConfiguration::new(view).behavior(android).into()
         };
         let mut tree = mount(child);
-        let start = Instant::now();
-        for step in 0..=10 {
-            let time = start + Duration::from_millis(step * 20);
-            tree.dispatch_gesture(incular_gestures::PointerEvent {
-                pointer: 1,
-                position: Offset::new(50., 20. + step as f32 * 6.),
-                phase: if step == 0 {
-                    PointerPhase::Down
-                } else {
-                    PointerPhase::Move
-                },
-                time,
-            });
-            tree.update_compositor(time).unwrap();
-            tree.layout(Constraints::tight(Size::new(100., 100.)))
-                .unwrap();
-        }
-        let paint = tree.paint();
-        let glow_count = paint
-            .commands()
-            .iter()
-            .filter(|command| matches!(command, PaintCommand::FillPath { .. }))
-            .count();
-        assert_eq!(glow_count, 1, "explicit decorator: {explicit}");
-        assert!(
-            !paint
-                .commands()
-                .iter()
-                .any(|command| matches!(command, PaintCommand::PushMatrixFilter { .. }))
+        assert_eq!(
+            pull_android_edge_and_count_glows(&mut tree),
+            1,
+            "explicit decorator: {explicit}"
         );
         assert_eq!(controller.offset(), 0.);
     }
@@ -601,5 +607,158 @@ fn live_multitouch_policy_changes_the_same_drag_on_every_platform() {
                 touch(&mut tree, pointer, PointerPhase::Cancel, 300.);
             }
         }
+    }
+}
+
+#[test]
+fn scroll_behavior_clones_keep_the_override_that_allowed_mouse_drags() {
+    let defaults = on(TargetPlatform::Android);
+    assert_eq!(
+        defaults.get_drag_devices(),
+        &[
+            PointerDeviceKind::Touch,
+            PointerDeviceKind::Stylus,
+            PointerDeviceKind::InvertedStylus,
+            PointerDeviceKind::Trackpad,
+            PointerDeviceKind::Unknown,
+        ]
+    );
+    let all = [
+        PointerDeviceKind::Mouse,
+        PointerDeviceKind::Touch,
+        PointerDeviceKind::Stylus,
+        PointerDeviceKind::InvertedStylus,
+        PointerDeviceKind::Trackpad,
+        PointerDeviceKind::Unknown,
+    ];
+    let copied = defaults.clone().drag_devices(all);
+    for (expected, behavior) in [
+        (0., defaults),
+        (80., copied.clone()),
+        (80., copied.clone().clone()),
+    ] {
+        if expected != 0. {
+            assert_eq!(behavior.get_drag_devices(), &all);
+        }
+        let controller = ScrollController::new();
+        let mut tree = mount(
+            ScrollConfiguration::new(list(&controller))
+                .behavior(behavior)
+                .into(),
+        );
+        drag(&mut tree, PointerDeviceKind::Mouse, 90., 10.);
+        assert_eq!(controller.offset(), expected);
+    }
+}
+
+#[test]
+fn scroll_behavior_clones_keep_inherited_physics_and_platform_independently() {
+    use incular_widgets::Builder;
+    use std::{cell::RefCell, rc::Rc};
+
+    let defaults = on(TargetPlatform::Android);
+    let default_physics = ScrollPhysics::CLAMPING.range_maintaining();
+    let bouncing = ScrollPhysics::CLAMPING.bouncing();
+    let captured = Rc::new(RefCell::new(Vec::new()));
+    let changed = defaults
+        .clone()
+        .platform(TargetPlatform::Fuchsia)
+        .physics(bouncing);
+    let controller = ScrollController::new();
+    let inner = list(&controller);
+    let wrapper = |behavior, measured: Widget| {
+        ScrollConfiguration::new(Builder::new({
+            let captured = captured.clone();
+            move |context| {
+                let inherited = ScrollConfiguration::of(context);
+                captured
+                    .borrow_mut()
+                    .push((inherited.get_platform(), inherited.get_scroll_physics()));
+                measured.clone()
+            }
+        }))
+        .behavior(behavior)
+    };
+    let middle = wrapper(
+        changed.clone(),
+        wrapper(changed.clone().clone(), inner).into(),
+    );
+    let mut tree = mount(wrapper(defaults, middle.into()).into());
+    assert_eq!(
+        captured.borrow().as_slice(),
+        &[
+            (TargetPlatform::Android, default_physics),
+            (TargetPlatform::Fuchsia, bouncing),
+            (TargetPlatform::Fuchsia, bouncing)
+        ]
+    );
+    assert_eq!(controller.attached_physics(), bouncing);
+    drag(&mut tree, PointerDeviceKind::Touch, 10., 90.);
+    assert!(
+        controller.offset() < 0.,
+        "the inherited bouncing simulation permits overscroll"
+    );
+}
+
+#[test]
+fn scroll_behavior_clones_keep_scrollbar_and_glow_opt_outs() {
+    for platform in [
+        TargetPlatform::Linux,
+        TargetPlatform::MacOs,
+        TargetPlatform::Windows,
+    ] {
+        let default = on(platform);
+        let suppressed = default.clone().scrollbars(false);
+        for (expected, behavior) in [
+            (true, default),
+            (false, suppressed.clone()),
+            (false, suppressed.clone().clone()),
+        ] {
+            let controller = ScrollController::new();
+            let mut tree = mount(
+                ScrollConfiguration::new(list(&controller))
+                    .behavior(behavior)
+                    .into(),
+            );
+            let base = Instant::now();
+            tree.pump_scrollbar_fades(base);
+            // Raw scrollbars are hidden until a scroll update, regardless
+            // of whether the configuration installed their behavior.
+            drag(&mut tree, PointerDeviceKind::Touch, 90., 50.);
+            assert!(controller.offset() > 0.);
+            tree.pump_scrollbar_fades(base + Duration::from_millis(16));
+            tree.pump_scrollbar_fades(base + Duration::from_millis(316));
+            let bars = tree.scrollbar_diagnostics();
+            let geometry = bars.first().expect("the scroll view has thumb geometry");
+            assert_eq!(geometry.visible, expected);
+            let thumb = geometry.thumb.origin
+                + Offset::new(
+                    geometry.thumb.size.width * 0.5,
+                    geometry.thumb.size.height * 0.5,
+                );
+            assert_eq!(
+                tree.scrollbar_pointer(PointerPhase::Down, thumb),
+                expected,
+                "{platform:?} visible scrollbar"
+            );
+            tree.scrollbar_pointer(PointerPhase::Up, thumb);
+        }
+    }
+
+    let default = on(TargetPlatform::Android);
+    let suppressed = default.clone().overscroll(false);
+    for (expected, behavior) in [
+        (1, default),
+        (0, suppressed.clone()),
+        (0, suppressed.clone().clone()),
+    ] {
+        let controller = ScrollController::new();
+        let mut tree = mount(
+            ScrollConfiguration::new(list(&controller))
+                .behavior(behavior)
+                .into(),
+        );
+        assert_eq!(pull_android_edge_and_count_glows(&mut tree), expected);
+        assert_eq!(controller.offset(), 0.);
     }
 }

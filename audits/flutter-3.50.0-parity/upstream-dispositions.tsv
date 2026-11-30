@@ -7315,3 +7315,8 @@ packages/flutter/test/widgets/scroll_behavior_test.dart	134	ScrollBehavior defau
 packages/flutter/test/widgets/scroll_behavior_test.dart	151	ScrollBehavior multitouchDragStrategy test - 1	paired-match	upstream-scroll-behavior.md#live-multitouch
 packages/flutter/test/widgets/scroll_behavior_test.dart	211	ScrollBehavior multitouchDragStrategy test (non-Apple platforms) - 2	paired-match	upstream-scroll-behavior.md#live-multitouch
 packages/flutter/test/widgets/scroll_behavior_test.dart	290	ScrollBehavior multitouchDragStrategy test (Apple platforms) - 3	paired-match	upstream-scroll-behavior.md#live-multitouch
+packages/flutter/test/widgets/scroll_behavior_test.dart	367	dragDevices	paired-match	upstream-scroll-behavior.md#copied-policies
+packages/flutter/test/widgets/scroll_behavior_test.dart	389	physics	paired-match	upstream-scroll-behavior.md#copied-policies
+packages/flutter/test/widgets/scroll_behavior_test.dart	434	platform	paired-match	upstream-scroll-behavior.md#copied-policies
+packages/flutter/test/widgets/scroll_behavior_test.dart	495	scrollbar	paired-match	upstream-scroll-behavior.md#copied-policies
+packages/flutter/test/widgets/scroll_behavior_test.dart	515	overscroll	paired-match	upstream-scroll-behavior.md#copied-policies

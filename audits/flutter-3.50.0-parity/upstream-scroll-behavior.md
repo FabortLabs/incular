@@ -42,3 +42,20 @@ start threshold a second time. Its resolved 10 px increment became
 activity now owns the threshold across all contacts. The focused
 physics test verifies that it still re-arms after stationary input,
 resets for a fresh activity, and preserves deliberate flings.
+
+## Copied policies
+
+The remaining five registrations passed (seven platform variants in
+total). Native clones retain the policy changes across multiple copies:
+a real mouse drag goes from ignored to an 80 px scroll (:367), and
+nested inherited readers see the exact changed physics and platform
+(:389 and :434). The changed physics drives the actual scroll position
+and allows it to move beyond the leading extent.
+
+On Linux, macOS, and Windows the default scrollbar responds at the
+center of the thumb after a real scroll update and fade-in. Cloned
+opt-outs have neither enabled thumb geometry nor pointer response
+(:495). The Android default paints one glow path on a held edge drag;
+both disabled copies paint none (:515). The Incular tests do not
+force thumb visibility or substitute getter checks for painting and
+hit testing. All 12 original registrations now have paired evidence.
