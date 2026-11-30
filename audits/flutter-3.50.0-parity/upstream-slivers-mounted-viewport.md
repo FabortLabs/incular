@@ -30,9 +30,8 @@ Five more originals passed on pinned Flutter.
 - :464: a 4 px cross extent with 8 px spacing and two tiles is valid;
   all four materialized tiles have zero rather than negative sizes.
 - :1088 and :1461: mounted fixed-list items publish indices 10–12,
-  and the grid's child builder delegate publishes 7–9. The fixed
-  list needs explicit IndexedSemantics wrapping, so its Dart
-  builder-option case is a paired API mismatch.
+  and the grid's child builder delegate publishes 7–9. Both now
+  accept the offset on the same standard child builder delegate.
 - :1554: a native fixed sliver now exposes its last layout dimensions
   through the viewport. Main and cross extents are 600 and 800,
   preceding extent is zero, and the jump changes the sliver's

@@ -1623,6 +1623,7 @@ pub struct SliverFixedExtentList {
     item_count: usize,
     item_extent: f32,
     builder: Rc<dyn Fn(usize) -> Widget>,
+    find_child_index: Option<ListIndexLookup>,
     estimate_scroll_extent: Option<FixedSliverExtentEstimate>,
 }
 
@@ -1633,9 +1634,38 @@ impl SliverFixedExtentList {
         item_extent: f32,
         children: impl IntoIterator<Item = impl Into<Widget>>,
     ) -> Self {
-        let children = SliverChildListDelegate::new(children.into_iter().map(Into::into));
-        let (count, builder) = delegate_builder(Rc::new(children));
-        Self::new(count, item_extent, builder)
+        Self::delegate(item_extent, SliverChildListDelegate::new(children.into_iter().map(Into::into)))
+    }
+
+    /// A fixed list whose child builder and wrapping policies are delegated.
+    #[must_use]
+    pub fn delegate(item_extent: f32, delegate: impl SliverChildDelegate + 'static) -> Self {
+        let delegate: Rc<dyn SliverChildDelegate> = Rc::new(delegate);
+        let find_child_index = delegate.has_explicit_children().then(|| {
+            let delegate = delegate.clone();
+            ListIndexLookup {
+                index: Rc::new(move |key| delegate.find_index_by_key(key)),
+                include_active: false,
+            }
+        });
+        let (count, build) = delegate_builder(delegate);
+        Self {
+            find_child_index,
+            ..Self::new(count, item_extent, build)
+        }
+    }
+
+    /// Resolves keyed rows to their new indices when the delegate changes.
+    #[must_use]
+    pub fn find_child_index_callback(
+        mut self,
+        lookup: impl Fn(&WidgetKey) -> Option<usize> + 'static,
+    ) -> Self {
+        self.find_child_index = Some(ListIndexLookup {
+            index: Rc::new(lookup),
+            include_active: true,
+        });
+        self
     }
 
     #[must_use]
@@ -1651,6 +1681,7 @@ impl SliverFixedExtentList {
             item_count,
             item_extent: finite_non_negative(item_extent),
             builder: Rc::new(move |i| builder(i).into()),
+            find_child_index: None,
             estimate_scroll_extent: None,
         }
     }
@@ -1699,6 +1730,7 @@ impl Sliver for SliverFixedExtentList {
             self.item_extent,
             self.builder.clone(),
         );
+        sliver.find_child_index = self.find_child_index.clone();
         sliver.estimate_scroll_extent = self.estimate_scroll_extent.clone();
         Box::new(sliver)
     }

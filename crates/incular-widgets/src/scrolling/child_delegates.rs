@@ -1,9 +1,9 @@
 //! Flutter's `SliverChildDelegate`s (`widgets/scroll_delegate.dart`): how a
 //! lazy sliver gets its children and what each child is wrapped in.
 
-use std::rc::Rc;
+use std::{cell::OnceCell, collections::HashMap, rc::Rc};
 
-use crate::{IndexedSemantics, RepaintBoundary, Widget};
+use crate::{IndexedSemantics, RepaintBoundary, Widget, tree::Key};
 
 /// Maps a child and its index to its semantic index, or `None` to leave it
 /// out of the semantic indexing (Flutter's `SemanticIndexCallback`).
@@ -24,6 +24,12 @@ pub trait SliverChildDelegate {
     /// An empty layout reports `(0, 0)`. Provisional layout sweeps do not
     /// notify the delegate.
     fn did_finish_layout(&self, _first_index: usize, _last_index: usize) {}
+
+    /// Resolves a retained keyed child to its current slot, when the
+    /// delegate can do so without materializing children.
+    fn find_index_by_key(&self, _key: &Key) -> Option<usize> {
+        None
+    }
 
     /// Whether children come from an already supplied ordered list.
     #[doc(hidden)]
@@ -176,6 +182,7 @@ impl SliverChildDelegate for SliverChildBuilderDelegate {
 #[derive(Clone)]
 pub struct SliverChildListDelegate {
     children: Rc<[Widget]>,
+    key_indices: Rc<OnceCell<HashMap<Key, usize>>>,
     wrapping: ChildWrapping,
 }
 
@@ -184,6 +191,7 @@ impl SliverChildListDelegate {
     pub fn new(children: impl IntoIterator<Item = Widget>) -> Self {
         Self {
             children: children.into_iter().collect(),
+            key_indices: Rc::new(OnceCell::new()),
             wrapping: ChildWrapping::default(),
         }
     }
@@ -200,6 +208,14 @@ impl SliverChildDelegate for SliverChildListDelegate {
 
     fn estimated_child_count(&self) -> usize {
         self.children.len()
+    }
+
+    fn find_index_by_key(&self, key: &Key) -> Option<usize> {
+        self.key_indices.get_or_init(|| {
+            self.children.iter().enumerate()
+                .filter_map(|(index, child)| Some((child.key()?.clone(), index)))
+                .collect()
+        }).get(key).copied()
     }
 
     fn has_explicit_children(&self) -> bool {

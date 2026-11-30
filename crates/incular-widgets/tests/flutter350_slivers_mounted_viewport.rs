@@ -280,7 +280,7 @@ fn larger_cross_spacing_never_makes_a_grid_tile_negative() {
 
 #[test]
 fn nonzero_fixed_and_grid_child_semantic_indices_reach_the_published_nodes() {
-    use incular_widgets::{IndexedSemantics, SliverChildBuilderDelegate};
+    use incular_widgets::SliverChildBuilderDelegate;
     for (grid, offset) in [(false, 10), (true, 7)] {
         let sliver: Box<dyn Sliver> = if grid {
             Box::new(SliverGrid::delegate(
@@ -292,9 +292,14 @@ fn nonzero_fixed_and_grid_child_semantic_indices_reach_the_published_nodes() {
                 SliverGridDelegate::fixed_cross_axis_count(2),
             ))
         } else {
-            Box::new(SliverFixedExtentList::new(3, 50., move |index| {
-                IndexedSemantics::new(index + offset, Text::new(format!("item {index}")))
-            }))
+            Box::new(SliverFixedExtentList::delegate(
+                50.,
+                SliverChildBuilderDelegate::new(|index| {
+                    Some(Text::new(format!("item {index}")).into())
+                })
+                .child_count(3)
+                .semantic_index_offset(offset),
+            ))
         };
         let mut tree = WidgetTree::new();
         tree.mount(Directionality::new(TextDirection::Ltr, CustomScrollView::new([sliver])).into())

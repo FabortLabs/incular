@@ -7441,9 +7441,12 @@ packages/flutter/test/widgets/slivers_test.dart	1441	SliverGrid.list with empty 
 packages/flutter/test/widgets/slivers_test.dart	1498	SliverGridRegularTileLayout.computeMaxScrollOffset handles 0 children	paired-match	upstream-slivers-mounted-viewport.md
 packages/flutter/test/widgets/slivers_test.dart	429	SliverGrid Correctly layout children after rearranging	paired-match	upstream-slivers-mounted-viewport.md#grid-reflow-semantic-indices-and-live-layout-dimensions
 packages/flutter/test/widgets/slivers_test.dart	464	SliverGrid negative usableCrossAxisExtent	paired-match	upstream-slivers-mounted-viewport.md#grid-reflow-semantic-indices-and-live-layout-dimensions
-packages/flutter/test/widgets/slivers_test.dart	1088	SliverFixedExtentList.builder should respect semanticIndexOffset	paired-mismatch	upstream-slivers-mounted-viewport.md#grid-reflow-semantic-indices-and-live-layout-dimensions
+packages/flutter/test/widgets/slivers_test.dart	1088	SliverFixedExtentList.builder should respect semanticIndexOffset	paired-match	upstream-slivers-mounted-viewport.md#grid-reflow-semantic-indices-and-live-layout-dimensions
 packages/flutter/test/widgets/slivers_test.dart	1461	SliverGrid.builder respects semanticIndexOffset	paired-match	upstream-slivers-mounted-viewport.md#grid-reflow-semantic-indices-and-live-layout-dimensions
 packages/flutter/test/widgets/slivers_test.dart	1554	RenderSliverFixedExtentBoxAdaptor.layoutDimensions reflects the current constraints	paired-match	upstream-slivers-mounted-viewport.md#grid-reflow-semantic-indices-and-live-layout-dimensions
 packages/flutter/test/widgets/slivers_test.dart	277	Sliver grid can replace intermediate items	paired-match	upstream-slivers-custom-grid.md
 packages/flutter/test/widgets/slivers_test.dart	1034	SliverGrid children can be arbitrarily placed	paired-match	upstream-slivers-custom-grid.md
 packages/flutter/test/widgets/slivers_test.dart	1402	SliverGrid.list can display children	paired-match	upstream-slivers-custom-grid.md
+packages/flutter/test/widgets/slivers_test.dart	333	SliverFixedExtentList correctly clears garbage	paired-match	upstream-slivers-fixed-retention.md
+packages/flutter/test/widgets/slivers_test.dart	374	SliverFixedExtentList handles underflow when its children changes	paired-match	upstream-slivers-fixed-retention.md
+packages/flutter/test/widgets/slivers_test.dart	580	SliverFixedExtentList Correctly layout children after rearranging	paired-match	upstream-slivers-fixed-retention.md

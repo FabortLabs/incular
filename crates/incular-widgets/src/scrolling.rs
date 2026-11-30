@@ -21,6 +21,7 @@ use crate::{Column, Draggable, Padding, Row, SizedBox, Widget};
 
 type FixedSliverExtentEstimate = Rc<dyn Fn(incular_scroll::FixedExtentSliverMetrics) -> f64>;
 type FindChildIndex = Rc<dyn Fn(&WidgetKey) -> Option<usize>>;
+#[derive(Clone)]
 struct ListIndexLookup {
     index: FindChildIndex,
     // An application callback observes all previously materialized keys.
