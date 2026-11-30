@@ -41,7 +41,7 @@ pub use spans::{
 };
 pub use style::{
     FontFamily, FontFeature, FontStyle, FontVariation, FontWeight, IconData, IconDataProperty, LineHeight, ParagraphStyle, ParagraphStyleOptions,
-    StrutStyle, TextAlign, TextBaseline, TextDecoration, TextDecorationStyle, TextHeightBehavior,
+    StrutStyle, TextAlign, TextBaseline, TextDecoration, TextDecorationStyle, TextForegroundBlend, TextHeightBehavior,
     TextLeadingDistribution, TextMetricAdjustment, TextOverflow, TextRunStyle, TextScaleBoundsError, TextScaler,
     TextScalerKind, TextShadow, TextStyle, TextStyleApply, TextWidthBasis, lerp_font_variations,
 };

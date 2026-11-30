@@ -2,10 +2,10 @@
 
 use incular_config::{Alignment, TextDirection};
 use incular_core::{Color, Transform as CoreTransform};
-use incular_rendering::Shadow;
+use incular_rendering::{BlendMode, Shadow};
 use incular_text::{
-    FontVariation, FontWeight, IconData, RichText, TextLeadingDistribution, TextOverflow,
-    TextScaler, TextSpan,
+    FontVariation, FontWeight, IconData, RichText, TextForegroundBlend, TextLeadingDistribution,
+    TextOverflow, TextScaler, TextSpan,
 };
 use std::sync::Arc;
 
@@ -23,6 +23,7 @@ pub struct GlyphIcon {
     size: Option<f32>,
     color: Option<Color>,
     font_weight: Option<FontWeight>,
+    blend: Option<TextForegroundBlend>,
     axes: GlyphIconAxes,
     shadows: Option<Arc<[Shadow]>>,
     apply_text_scaling: Option<bool>,
@@ -38,6 +39,7 @@ impl GlyphIcon {
             size: None,
             color: None,
             font_weight: None,
+            blend: None,
             axes: GlyphIconAxes::default(),
             shadows: None,
             apply_text_scaling: None,
@@ -58,6 +60,18 @@ impl GlyphIcon {
     pub fn color(mut self, color: Color) -> Self {
         self.color = Some(color);
         self
+    }
+
+    /// Sets an explicit glyph-foreground blend paint. Blends that require
+    /// separate source and coverage sampling are rejected rather than
+    /// substituted with an ordinary draw.
+    pub fn blend_mode(mut self, mode: BlendMode) -> Result<Self, UnsupportedGlyphBlendMode> {
+        self.blend = Some(match mode {
+            BlendMode::SrcOver => TextForegroundBlend::SrcOver,
+            BlendMode::Clear => TextForegroundBlend::Clear,
+            mode => return Err(UnsupportedGlyphBlendMode(mode)),
+        });
+        Ok(self)
     }
 
     /// Chooses the paragraph font weight used to shape this glyph.
@@ -124,6 +138,18 @@ impl GlyphIcon {
         self
     }
 }
+
+/// An icon blend operation not yet supported on the glyph coverage path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnsupportedGlyphBlendMode(pub BlendMode);
+
+impl std::fmt::Display for UnsupportedGlyphBlendMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "unsupported glyph foreground blend {:?}", self.0)
+    }
+}
+
+impl std::error::Error for UnsupportedGlyphBlendMode {}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct GlyphIconAxes {
@@ -211,9 +237,13 @@ impl From<GlyphIcon> for Widget {
                 let mut style = data
                     .text_style(size)
                     .inherit(false)
-                    .color(color)
                     .height(Some(1.))
                     .leading_distribution(TextLeadingDistribution::Even);
+                style = if let Some(mode) = value.blend {
+                    style.foreground_with_blend(color, mode)
+                } else {
+                    style.color(color)
+                };
                 let supplemental = data.font_variations();
                 let axes = value.axes.resolve(
                     theme

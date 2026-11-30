@@ -36,10 +36,8 @@ standard tags. A separate test uses Flutter’s pinned variable test font
 to verify that a weight edit preserves the glyph and font face, but
 changes the normalized font location handed to the painter.
 
-The foreground blend case at :392 is still partial. The original Flutter
-assertion passed, but the native text foreground currently carries only
-a color. Clearing a box or suppressing the glyph would not implement the
-reference glyph-covered clear blend, so this is not counted as paired.
+The foreground case at :392 is covered by the Clear path below. It
+checks that an explicit paint takes the place of a plain text color.
 
 ## Directionality
 
@@ -71,9 +69,7 @@ exactly the glyph's coverage from an opaque backdrop.
 The focused native wgpu readback in `flutter350_glyph_icon_clear_pixels`
 shows that an opaque glyph used as a destination-out mask produces the
 same coverage rule, with at most one alpha-byte difference and no
-changes away from the glyph. This measures the existing renderer building
-block, not a public GlyphIcon foreground setting. The original :392
-registration stays open.
+changes away from the glyph.
 
 The wgpu renderer also supports a direct glyph-mask clear draw. It reuses
 the normal glyph atlas, clip coverage, and painter order and multiplies
@@ -81,3 +77,14 @@ the destination by one minus glyph coverage. It uses a separate lazy
 pipeline only when requested, not an offscreen rectangular clear. The
 native readback compares the direct path to the isolated mask at every
 pixel.
+
+
+The public glyph icon Clear setting now uses that draw. The resolved
+`TextStyle` stores the opacity-adjusted foreground paint with no explicit
+plain color, matching the pinned :392 assertion. A whole-frame native
+readback confirms the public icon matches the direct draw. The reference
+and native probes also show a shadow outside the glyph while the
+foreground still clears the correct coverage. Native paint tests verify
+sharp shadow order and mixed foreground modes in adjacent spans. Only
+source-over and Clear are supported by this glyph API now; other blend
+modes return an explicit error rather than a different visual result.

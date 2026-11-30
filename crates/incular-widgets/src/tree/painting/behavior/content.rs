@@ -4,7 +4,7 @@ use crate::tree::text::{
     editable_horizontal_max_scroll, editable_vertical_max_scroll, reveal_horizontal_caret,
 };
 use incular_rendering::{ClipCoverage, ClipIsolation};
-use incular_text::TextGeometry;
+use incular_text::{TextForegroundBlend, TextGeometry, TextStyle};
 
 impl WidgetTree {
     pub(super) fn paint_content_kind(
@@ -42,7 +42,7 @@ impl WidgetTree {
                         .shadow()
                         .is_some();
                     push_text_shadows(cache, &layout, &style.shadows, layered);
-                    push_styled_layout_runs(cache, &layout, style.effective_foreground_color());
+                    push_styled_layout_runs(cache, &layout, &style);
                 }
             }
             RenderKind::SelectableText { ref style, .. } => {
@@ -62,14 +62,18 @@ impl WidgetTree {
                     }
                     push_text_backgrounds(cache, &layout, style.effective_background_color());
                     push_text_shadows(cache, &layout, &style.shadows, false);
-                    push_layout_runs(cache, &layout, style.effective_foreground_color());
+                    push_foreground_runs(
+                        cache, &layout, style.effective_foreground_color(), style.effective_foreground_blend(),
+                    );
                 } else if let Some(layout) = self
                     .render_live(id, "retained render must remain live")
                     .text_layout_cloned()
                 {
                     push_text_backgrounds(cache, &layout, style.effective_background_color());
                     push_text_shadows(cache, &layout, &style.shadows, false);
-                    push_layout_runs(cache, &layout, style.effective_foreground_color());
+                    push_foreground_runs(
+                        cache, &layout, style.effective_foreground_color(), style.effective_foreground_blend(),
+                    );
                 }
             }
             RenderKind::SelectionArea
@@ -660,15 +664,15 @@ fn push_text_shadows(
     }
 }
 
-/// Paints a paragraph whose spans carry their own colors. Each glyph run is
-/// split where the color changes, so every span keeps its color. A paragraph
-/// without per-span colors paints entirely in `color`.
-fn push_styled_layout_runs(cache: &mut DisplayList, layout: &TextLayout, color: Color) {
+/// Paints a paragraph whose spans may carry different foregrounds. A
+/// change of color or coverage mode is a paint-only split in a shaped run.
+fn push_styled_layout_runs(cache: &mut DisplayList, layout: &TextLayout, style: &TextStyle) {
+    let foreground = (style.effective_foreground_color(), style.effective_foreground_blend());
     if layout.color_runs.is_empty() {
-        push_layout_runs(cache, layout, color);
+        push_foreground_runs(cache, layout, foreground.0, foreground.1);
         return;
     }
-    let color_at = |byte: u32| {
+    let paint_at = |byte: u32| {
         let byte = byte as usize;
         let index = layout
             .color_runs
@@ -677,77 +681,94 @@ fn push_styled_layout_runs(cache: &mut DisplayList, layout: &TextLayout, color: 
             .checked_sub(1)
             .map(|index| &layout.color_runs[index])
             .filter(|run| byte < run.range.end)
-            .map_or(color, |run| run.color)
+            .map_or(foreground, |run| (run.color, run.blend))
     };
     for line in layout.lines.iter() {
         for run in line.runs.iter() {
-            push_colored_glyph_segments(cache, run, color, color_at);
+            push_glyph_segments(cache, run, foreground, paint_at);
         }
     }
 }
 
-/// Pushes `run` as contiguous glyph segments, one per color change.
-fn push_colored_glyph_segments(
+fn push_foreground_runs(
+    cache: &mut DisplayList, layout: &TextLayout, color: Color, blend: TextForegroundBlend,
+) {
+    if blend == TextForegroundBlend::SrcOver {
+        push_layout_runs(cache, layout, color);
+        return;
+    }
+    for line in layout.lines.iter() {
+        for run in line.runs.iter() {
+            cache.push(PaintCommand::ClearGlyphRun { run: run.clone() });
+        }
+    }
+}
+
+/// Keeps contiguous glyphs with the same resolved paint in one atlas run.
+fn push_glyph_segments(
     cache: &mut DisplayList,
-    run: &incular_rendering::GlyphRun,
-    color: Color,
-    color_at: impl Fn(u32) -> Color,
+    run: &Arc<incular_rendering::GlyphRun>,
+    mut segment: (Color, TextForegroundBlend),
+    paint_at: impl Fn(u32) -> (Color, TextForegroundBlend),
 ) {
     let mut start = 0;
-    let mut segment_color = color;
     for (index, glyph) in run.glyphs.iter().enumerate() {
-        let glyph_color = color_at(glyph.cluster);
-        if index > start && glyph_color != segment_color {
-            push_glyph_segment(cache, run, &run.glyphs[start..index], segment_color);
+        let paint = paint_at(glyph.cluster);
+        if index > start && paint != segment {
+            push_glyph_segment(cache, run, start..index, segment);
             start = index;
         }
-        segment_color = glyph_color;
+        segment = paint;
     }
     if start < run.glyphs.len() {
-        push_glyph_segment(cache, run, &run.glyphs[start..], segment_color);
+        push_glyph_segment(cache, run, start..run.glyphs.len(), segment);
     }
 }
 
 fn push_glyph_segment(
     cache: &mut DisplayList,
-    run: &incular_rendering::GlyphRun,
-    glyphs: &[incular_rendering::GlyphPosition],
-    color: Color,
+    run: &Arc<incular_rendering::GlyphRun>,
+    segment: std::ops::Range<usize>,
+    (color, blend): (Color, TextForegroundBlend),
 ) {
-    cache.push(PaintCommand::GlyphRun {
-        run: Arc::new(incular_rendering::GlyphRun {
+    let run = if segment.start == 0 && segment.end == run.glyphs.len() {
+        run.clone()
+    } else {
+        Arc::new(incular_rendering::GlyphRun {
+            glyphs: run.glyphs[segment].into(),
             font: run.font.clone(),
             font_size: run.font_size,
             origin: run.origin,
-            glyphs: Arc::from(glyphs),
-        }),
-        color,
+        })
+    };
+    cache.push(match blend {
+        TextForegroundBlend::SrcOver => PaintCommand::GlyphRun { run, color },
+        TextForegroundBlend::Clear => PaintCommand::ClearGlyphRun { run },
     });
 }
 
-/// [`push_line_runs`] with each glyph in the color of the styled run its
-/// cluster belongs to.
+/// Paints a placed editable line in its resolved per-run color and mode.
 fn push_colored_line_runs(
     cache: &mut DisplayList,
     line: incular_text::TextLineRef<'_>,
     color: Color,
     color_runs: &[incular_text::TextColorRun],
 ) {
-    let color_at = |byte: u32| {
+    let paint_at = |byte: u32| {
         let byte = byte as usize;
         let index = color_runs.partition_point(|run| run.range.start <= byte);
         index
             .checked_sub(1)
             .map(|index| &color_runs[index])
             .filter(|run| byte < run.range.end)
-            .map_or(color, |run| run.color)
+            .map_or((color, TextForegroundBlend::SrcOver), |run| (run.color, run.blend))
     };
     let origin = line.paint_origin();
     for run in line.runs() {
         let mut placed = (**run).clone();
         placed.origin.x += origin.x;
         placed.origin.y += origin.y;
-        push_colored_glyph_segments(cache, &placed, color, color_at);
+        push_glyph_segments(cache, &Arc::new(placed), (color, TextForegroundBlend::SrcOver), paint_at);
     }
 }
 

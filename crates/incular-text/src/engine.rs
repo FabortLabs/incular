@@ -356,6 +356,7 @@ pub struct TextBackgroundRect {
 pub struct TextColorRun {
     pub range: Range<usize>,
     pub color: Color,
+    pub blend: crate::TextForegroundBlend,
 }
 
 /// Paragraph-level layout controls. They deliberately describe behavior in
@@ -2772,6 +2773,8 @@ fn color_runs(runs: &[StyledTextRun]) -> Arc<[TextColorRun]> {
         .windows(2)
         .all(|pair| {
             pair[0].style.effective_foreground_color() == pair[1].style.effective_foreground_color()
+                && pair[0].style.effective_foreground_blend()
+                    == pair[1].style.effective_foreground_blend()
         })
     {
         return Arc::new([]);
@@ -2781,6 +2784,7 @@ fn color_runs(runs: &[StyledTextRun]) -> Arc<[TextColorRun]> {
         .map(|run| TextColorRun {
             range: run.range.clone(),
             color: run.style.effective_foreground_color(),
+            blend: run.style.effective_foreground_blend(),
         })
         .collect::<Vec<_>>()
         .into()

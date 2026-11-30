@@ -21,7 +21,10 @@ void main() {
         );
       await loader.load();
 
-      Future<Uint8List> alpha({required bool clear}) async {
+      Future<Uint8List> capture({
+        required bool clear,
+        bool shadow = false,
+      }) async {
         final key = GlobalKey();
         await tester.pumpWidget(
           Directionality(
@@ -44,6 +47,15 @@ void main() {
                             const IconData(0x48, fontFamily: family),
                             size: 48,
                             blendMode: clear ? BlendMode.clear : null,
+                            shadows: shadow
+                                ? const [
+                                    Shadow(
+                                      color: Color(0xff000000),
+                                      offset: Offset(7, 6),
+                                      blurRadius: 5,
+                                    ),
+                                  ]
+                                : null,
                           ),
                         ),
                       ),
@@ -63,18 +75,20 @@ void main() {
             final data = await result.toByteData(
               format: ui.ImageByteFormat.rawRgba,
             );
-            final pixels = data!.buffer.asUint8List();
-            return Uint8List.fromList([
-              for (var i = 3; i < pixels.length; i += 4) pixels[i],
-            ]);
+            return Uint8List.fromList(data!.buffer.asUint8List());
           } finally {
             result.dispose();
           }
         }))!;
       }
 
-      final mask = await alpha(clear: false);
-      final cleared = await alpha(clear: true);
+      List<int> alpha(Uint8List pixels) => [
+        for (var i = 3; i < pixels.length; i += 4) pixels[i],
+      ];
+      final mask = alpha(await capture(clear: false));
+      final cleared = alpha(await capture(clear: true));
+      final shadowed = await capture(clear: true, shadow: true);
+      final shadowedAlpha = alpha(shadowed);
       expect(mask.length, 80 * 80);
       expect(cleared.length, mask.length);
       expect(mask.where((pixel) => pixel == 255).length, greaterThan(50));
@@ -84,11 +98,15 @@ void main() {
       );
       expect(mask.where((pixel) => pixel == 0).length, greaterThan(1000));
       var maximumDifference = 0;
+      var shadowOutsideGlyph = 0;
       for (var i = 0; i < mask.length; i++) {
         final error = (cleared[i] - (255 - mask[i])).abs();
         if (error > maximumDifference) maximumDifference = error;
+        expect(shadowedAlpha[i], closeTo(255 - mask[i], 1));
+        if (mask[i] == 0 && shadowed[4 * i + 1] < 165) shadowOutsideGlyph++;
       }
       expect(maximumDifference, lessThanOrEqualTo(1));
+      expect(shadowOutsideGlyph, greaterThan(50));
     },
   );
 }

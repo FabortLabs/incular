@@ -379,3 +379,82 @@ fn icon_without_glyph_data_still_requires_ambient_or_explicit_direction() {
     let icon = tree.element_with_key(&"empty icon".into()).unwrap();
     assert_eq!(tree.element_bounds(icon).unwrap().size, Size::new(24., 24.));
 }
+
+#[test]
+fn clear_is_a_foreground_paint_and_keeps_normal_shadows_in_paint_order() {
+    use incular_rendering::{BlendMode, Shadow};
+    use incular_text::TextForegroundBlend;
+
+    let shadow = Shadow::new(Color::WHITE, incular_core::Offset::new(4., 1.), 0.);
+    let icon = || Icon::from_data(IconData::new(0x41));
+    let mut icon = icon()
+        .blend_mode(BlendMode::Clear)
+        .expect("implemented clear coverage");
+    icon = icon.shadows(vec![shadow]);
+    let (mut tree, root) = mount(IconTheme::new(icon).opacity(0.5));
+    let (_, style) = glyph(&tree, root).expect("retained icon text style");
+    assert!(!style.has_explicit_color);
+    assert_eq!(style.foreground, Some(Color::rgba(0, 0, 0, 128)));
+    assert_eq!(style.foreground_blend, TextForegroundBlend::Clear);
+    assert_eq!(
+        tree.paint()
+            .commands()
+            .iter()
+            .filter_map(|command| match command {
+                PaintCommand::GlyphRun { color, .. } => Some(Some(*color)),
+                PaintCommand::ClearGlyphRun { .. } => Some(None),
+                _ => None,
+            })
+            .collect::<Vec<_>>(),
+        [Some(Color::WHITE), None],
+    );
+
+    let exact = GlyphIcon::new(IconData::new(0x41))
+        .blend_mode(BlendMode::SrcOver)
+        .unwrap();
+    let (mut tree, root) = mount(exact);
+    let (_, style) = glyph(&tree, root).unwrap();
+    assert!(!style.has_explicit_color);
+    assert_eq!(style.foreground_blend, TextForegroundBlend::SrcOver);
+    assert_eq!(painted_glyph(&mut tree), (24., Color::BLACK));
+    assert!(
+        GlyphIcon::new(IconData::new(0x41))
+            .blend_mode(BlendMode::SrcIn)
+            .is_err()
+    );
+}
+
+#[test]
+fn identical_colors_with_different_foreground_blends_remain_separate_glyph_runs() {
+    use incular_core::ChangeImpact;
+    use incular_text::{TextForegroundBlend, TextSpan};
+    use incular_widgets::RichText;
+
+    let drawn = TextStyle::default().foreground(Color::BLACK);
+    let cleared = drawn
+        .clone()
+        .foreground_with_blend(Color::BLACK, TextForegroundBlend::Clear);
+    assert_eq!(drawn.change_impact(&cleared), ChangeImpact::Paint);
+    assert_eq!(
+        cleared
+            .clone()
+            .color(Color::WHITE)
+            .effective_foreground_blend(),
+        TextForegroundBlend::SrcOver
+    );
+    let spans = TextSpan::new("")
+        .child(TextSpan::new("A").style(drawn))
+        .child(TextSpan::new("B").style(cleared));
+    let (mut tree, _) = mount(RichText::new(spans));
+    let runs = tree
+        .paint()
+        .commands()
+        .iter()
+        .filter_map(|command| match command {
+            PaintCommand::GlyphRun { run, .. } => Some((false, run.glyphs.len())),
+            PaintCommand::ClearGlyphRun { run } => Some((true, run.glyphs.len())),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(runs, [(false, 1), (true, 1)]);
+}

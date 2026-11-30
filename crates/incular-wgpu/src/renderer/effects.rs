@@ -447,6 +447,7 @@ impl WgpuRenderer {
         &mut self,
         group: LayerGroup<'_>,
         shadow: DropShadowEffect,
+        transform: Transform,
     ) -> Result<Vec<DrawBatch>, RendererError> {
         let LayerGroup {
             scale,
@@ -456,7 +457,48 @@ impl WgpuRenderer {
             parent_clip,
             ..
         } = group;
-        let Some(source) = self.lower_source_group(group)? else {
+        let mask;
+        let shadow_group = if shadow.glyph_clear_mask {
+            // A clear glyph cannot create alpha in a transparent offscreen;
+            // build the shadow from its opaque mask, then lower the real
+            // commands back into the original destination in painter order.
+            mask = group
+                .commands
+                .iter()
+                .filter_map(|command| match command {
+                    PaintCommand::ClearGlyphRun { run } => Some(PaintCommand::GlyphRun {
+                        run: run.clone(),
+                        color: Color::WHITE,
+                    }),
+                    PaintCommand::PushTransform { .. }
+                    | PaintCommand::PopTransform
+                    | PaintCommand::PushClip { .. }
+                    | PaintCommand::PushClipRRect { .. }
+                    | PaintCommand::PushClipOval { .. }
+                    | PaintCommand::PushClipPath { .. }
+                    | PaintCommand::PopClip => Some(command.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            LayerGroup {
+                commands: &mask,
+                ..group
+            }
+        } else {
+            group
+        };
+        let Some(source) = self.lower_source_group(shadow_group)? else {
+            if shadow.glyph_clear_mask {
+                let mut batches = Vec::new();
+                self.lower_commands_into(
+                    group.commands,
+                    scale,
+                    transform,
+                    parent_clip,
+                    &mut batches,
+                )?;
+                return Ok(batches);
+            }
             return Ok(Vec::new());
         };
         self.counters.effect_chain_compilations += 1;
@@ -504,9 +546,11 @@ impl WgpuRenderer {
                 ),
             }
         };
-        Ok(vec![
-            shadow_batch,
-            DrawBatch::Offscreen {
+        let mut batches = vec![shadow_batch];
+        if shadow.glyph_clear_mask {
+            self.lower_commands_into(group.commands, scale, transform, parent_clip, &mut batches)?;
+        } else {
+            batches.push(DrawBatch::Offscreen {
                 clip: parent_clip,
                 layer,
                 instance: composite_instance(
@@ -515,8 +559,9 @@ impl WgpuRenderer {
                     scale,
                     1.,
                 ),
-            },
-        ])
+            });
+        }
+        Ok(batches)
     }
 
     /// Where the blur of `source_bounds` lands in the active target: its

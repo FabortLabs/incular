@@ -7071,7 +7071,7 @@ packages/flutter/test/widgets/icon_test.dart	300	IconData comparison	paired-matc
 packages/flutter/test/widgets/icon_test.dart	315	Fill, weight, grade, and optical size variations are passed	paired-match	upstream-glyph-icon.md
 packages/flutter/test/widgets/icon_test.dart	347	Fill, weight, grade, and optical size can be set at the theme-level	paired-match	upstream-glyph-icon.md
 packages/flutter/test/widgets/icon_test.dart	369	Theme-level fill, weight, grade, and optical size can be overridden	paired-match	upstream-glyph-icon.md
-packages/flutter/test/widgets/icon_test.dart	392	TextStyle's blendMode should bind in foreground property	reference-ran-incular-open	upstream-glyph-icon.md
+packages/flutter/test/widgets/icon_test.dart	392	TextStyle's blendMode should bind in foreground property	paired-match	upstream-glyph-icon.md#clear-coverage-evidence
 packages/flutter/test/widgets/icon_test.dart	412	Throws if given invalid values	paired-match	upstream-glyph-icon.md
 packages/flutter/test/widgets/icon_test.dart	421	Icon does not crash at zero area	paired-match	upstream-glyph-icon.md
 packages/flutter/test/widgets/icon_theme_data_test.dart	9	IconThemeData control test	paired-match	upstream-icon-theme-data.md

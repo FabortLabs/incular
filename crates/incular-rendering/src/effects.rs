@@ -118,6 +118,9 @@ pub struct DropShadowEffect {
     pub sigma_x: f32,
     pub sigma_y: f32,
     pub color: Color,
+    /// This is a paragraph shadow drawn from clear-glyph coverage;
+    /// the real glyph draws still target the original destination.
+    pub glyph_clear_mask: bool,
 }
 
 /// A renderer-independent 4x5 color matrix. Matrix inputs and outputs are
@@ -1267,6 +1270,7 @@ impl DropShadowEffect {
             sigma_x: normalize_sigma(sigma),
             sigma_y: normalize_sigma(sigma),
             color,
+            glyph_clear_mask: false,
         }
     }
     #[must_use]
@@ -1276,7 +1280,14 @@ impl DropShadowEffect {
             sigma_x: normalize_sigma(sigma_x),
             sigma_y: normalize_sigma(sigma_y),
             color,
+            glyph_clear_mask: false,
         }
+    }
+    /// Builds the shadow from the coverage erased by the glyphs.
+    #[must_use]
+    pub const fn glyph_clear_mask(mut self, enabled: bool) -> Self {
+        self.glyph_clear_mask = enabled;
+        self
     }
     #[must_use]
     pub fn blur(self) -> GaussianBlur {

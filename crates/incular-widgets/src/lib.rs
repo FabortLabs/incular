@@ -234,7 +234,7 @@ pub use drag_drop::{
     DragAnchorStrategy, DragDropContext, DragTarget, DragTargetDetails, Draggable,
     DraggableDetails, LongPressDraggable,
 };
-pub use glyph_icon::GlyphIcon;
+pub use glyph_icon::{GlyphIcon, UnsupportedGlyphBlendMode};
 pub use icon_theme::{IconTheme, IconThemeBuilder, IconThemeData};
 pub use environment::{
     ContentSensitivity, DisplayCornerRadii, DefaultSelectionStyle, DefaultTextHeightBehavior, DefaultTextStyle,

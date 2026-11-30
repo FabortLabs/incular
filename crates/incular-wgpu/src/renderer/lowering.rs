@@ -193,7 +193,7 @@ impl WgpuRenderer {
 
     /// Appends the batches of `commands` to `batches`, so nested groups lower
     /// straight into their parent's list instead of a temporary per group.
-    fn lower_commands_into(
+    pub(super) fn lower_commands_into(
         &mut self,
         commands: &[PaintCommand],
         scale: f32,
@@ -624,7 +624,7 @@ impl WgpuRenderer {
                         shadow.sigma_x,
                         shadow.sigma_y,
                         shadow.color,
-                    );
+                    ).glyph_clear_mask(shadow.glyph_clear_mask);
                     let child = self.lower_drop_shadow_group(
                         LayerGroup {
                             commands: &commands[start..end],
@@ -636,6 +636,7 @@ impl WgpuRenderer {
                             translation,
                         },
                         shadow,
+                        transform,
                     )?;
                     batches.extend(child);
                     continue;

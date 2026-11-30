@@ -83,6 +83,16 @@ fn flutter_height(height: f32) -> LineHeight {
     }
 }
 
+/// Supported operations on the glyph coverage of an explicit foreground paint.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TextForegroundBlend {
+    /// Normal source-over compositing.
+    #[default]
+    SrcOver,
+    /// Erases exactly the glyph coverage from the destination.
+    Clear,
+}
+
 /// An immutable, Flutter-style text style description.
 #[derive(Clone, Debug)]
 pub struct TextStyle {
@@ -112,6 +122,7 @@ pub struct TextStyle {
     pub leading_distribution: Option<TextLeadingDistribution>,
     pub locale: Option<String>,
     pub foreground: Option<Color>,
+    pub foreground_blend: TextForegroundBlend,
     pub background: Option<Color>,
     pub shadows: Arc<[TextShadow]>,
     pub font_variations: Option<Arc<str>>,
@@ -150,6 +161,7 @@ impl PartialEq for TextStyle {
             && self.leading_distribution == other.leading_distribution
             && self.locale == other.locale
             && self.foreground == other.foreground
+            && self.foreground_blend == other.foreground_blend
             && self.background == other.background
             && self.shadows == other.shadows
             && self.font_variations == other.font_variations
@@ -196,6 +208,7 @@ impl Hash for TextStyle {
         self.leading_distribution.hash(state);
         self.locale.hash(state);
         self.foreground.hash(state);
+        self.foreground_blend.hash(state);
         self.background.hash(state);
         self.shadows.len().hash(state);
         for shadow in self.shadows.iter() {
@@ -347,6 +360,7 @@ impl TextStyle {
     pub fn color(mut self, color: Color) -> Self {
         self.color = color;
         self.foreground = None;
+        self.foreground_blend = TextForegroundBlend::SrcOver;
         self.has_explicit_color = true;
         self
     }
@@ -432,10 +446,27 @@ impl TextStyle {
     }
 
     #[must_use]
-    pub fn foreground(mut self, color: Color) -> Self {
+    pub fn foreground(self, color: Color) -> Self {
+        self.foreground_with_blend(color, TextForegroundBlend::SrcOver)
+    }
+
+    /// Sets a solid foreground paint and its glyph-coverage blend operation.
+    #[must_use]
+    pub fn foreground_with_blend(mut self, color: Color, mode: TextForegroundBlend) -> Self {
         self.foreground = Some(color);
+        self.foreground_blend = mode;
         self.has_explicit_color = false;
         self
+    }
+
+    /// Returns the foreground operation; an ordinary color always draws over.
+    #[must_use]
+    pub const fn effective_foreground_blend(&self) -> TextForegroundBlend {
+        if self.foreground.is_some() {
+            self.foreground_blend
+        } else {
+            TextForegroundBlend::SrcOver
+        }
     }
 
     /// The solid foreground supplied to the renderer, including paint
@@ -629,6 +660,7 @@ impl TextStyle {
         }
         if let Some(foreground) = other.foreground {
             merged.foreground = Some(foreground);
+            merged.foreground_blend = other.foreground_blend;
             merged.has_explicit_color = false;
         } else if merged.foreground.is_none() && other.has_explicit_color {
             merged.color = other.color;
@@ -1122,6 +1154,7 @@ impl Lerp for TextStyle {
                 other.locale.clone()
             },
             foreground,
+            foreground_blend: endpoint.effective_foreground_blend(),
             background,
             shadows: if self.shadows == other.shadows {
                 self.shadows.clone()
@@ -1298,6 +1331,7 @@ impl Default for TextStyle {
             leading_distribution: None,
             locale: None,
             foreground: None,
+            foreground_blend: TextForegroundBlend::SrcOver,
             background: None,
             shadows: EMPTY_SHADOWS.clone(),
             font_variations: None,

@@ -608,7 +608,8 @@ impl RenderLayers {
             WidgetKind::Text { style, .. } => LayerAttachment::Paragraph {
                 // The optional shadow still isolates just the glyph picture.
                 shadow: crate::utilities::layered_text_shadow(&style.shadows)
-                    .map(|shadow| compositor.create_drop_shadow(text_shadow_effect(shadow))),
+                    .map(|shadow| compositor.create_drop_shadow(text_shadow_effect(shadow)
+                        .glyph_clear_mask(style.effective_foreground_blend() == incular_text::TextForegroundBlend::Clear))),
                 fade: None,
                 clip: None,
                 handle_leaders: None,
@@ -1278,7 +1279,8 @@ impl RenderLayers {
                     *layer,
                     crate::utilities::layered_text_shadow(&style.shadows).map_or_else(
                         || DropShadowEffect::asymmetric(Offset::ZERO, 0.0, 0.0, Color::TRANSPARENT),
-                        text_shadow_effect,
+                        |shadow| text_shadow_effect(shadow)
+                            .glyph_clear_mask(style.effective_foreground_blend() == incular_text::TextForegroundBlend::Clear),
                     ),
                 );
             }

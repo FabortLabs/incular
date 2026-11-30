@@ -2,11 +2,11 @@
 
 use incular_config::{Constraints, TextDirection};
 use incular_core::{Color, Offset, Rect, Size, Transform};
-use incular_rendering::{BlendMode, DisplayList, LayerTree, PaintCommand};
+use incular_rendering::{BlendMode, DisplayList, LayerTree, PaintCommand, Shadow};
 use incular_wgpu::WgpuRenderer;
 use incular_widgets::{
-    Center, ColoredBox, Directionality, GlyphIcon, IconData, RepaintBoundary, SizedBox, Stack,
-    Widget,
+    Center, ColoredBox, Directionality, GlyphIcon, IconData, IconTheme, RepaintBoundary, SizedBox,
+    Stack, Widget,
     internal::{Blend, WidgetTree},
 };
 
@@ -23,21 +23,37 @@ fn direct_glyph_clear_matches_destination_out_and_glyph_coverage_on_wgpu() {
         Err(error) => panic!("required wgpu renderer unavailable: {error}"),
     };
 
-    let sample = |renderer: &mut WgpuRenderer, clear| {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Sample {
+        Mask,
+        Isolated,
+        Icon,
+        IconWithShadow,
+    }
+
+    let sample = |renderer: &mut WgpuRenderer, kind| {
         let mut tree = WidgetTree::new();
-        let icon = Center::new(
-            GlyphIcon::new(IconData::new(0x48))
-                .size(48.)
-                .color(Color::WHITE),
-        );
-        let child = if clear {
-            Stack::new([
+        let glyph = GlyphIcon::new(IconData::new(0x48))
+            .size(48.)
+            .color(Color::WHITE);
+        let child = match kind {
+            Sample::Mask => Widget::from(Center::new(glyph)),
+            Sample::Isolated => Stack::new([
                 Widget::from(ColoredBox::new(BACKGROUND, SizedBox::expand())),
-                Widget::from(Blend::new(BlendMode::DstOut, icon)),
+                Widget::from(Blend::new(BlendMode::DstOut, Center::new(glyph))),
             ])
-            .into()
-        } else {
-            Widget::from(icon)
+            .into(),
+            Sample::Icon | Sample::IconWithShadow => {
+                let mut glyph = glyph.blend_mode(BlendMode::Clear).unwrap();
+                if kind == Sample::IconWithShadow {
+                    glyph = glyph.shadows(vec![Shadow::new(Color::BLACK, Offset::new(7., 6.), 5.)]);
+                }
+                Stack::new([
+                    Widget::from(ColoredBox::new(BACKGROUND, SizedBox::expand())),
+                    Widget::from(Center::new(IconTheme::new(glyph).opacity(0.5))),
+                ])
+                .into()
+            }
         };
         let boundary = tree
             .mount(RepaintBoundary::new(Directionality::new(TextDirection::Ltr, child)).into())
@@ -52,8 +68,10 @@ fn direct_glyph_clear_matches_destination_out_and_glyph_coverage_on_wgpu() {
         assert_eq!((frame.width, frame.height), (80, 80));
         (frame.rgba8, commands)
     };
-    let (cover, normal) = sample(&mut renderer, false);
-    let (isolated_clear, _) = sample(&mut renderer, true);
+    let (cover, normal) = sample(&mut renderer, Sample::Mask);
+    let (isolated_clear, _) = sample(&mut renderer, Sample::Isolated);
+    let (actual_icon_clear, _) = sample(&mut renderer, Sample::Icon);
+    let (shadowed, _) = sample(&mut renderer, Sample::IconWithShadow);
     let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(80., 80.));
     let mut direct = DisplayList::new();
     direct.push(PaintCommand::Rect {
@@ -79,11 +97,25 @@ fn direct_glyph_clear_matches_destination_out_and_glyph_coverage_on_wgpu() {
     assert_eq!((frame.width, frame.height), (80, 80));
     let clear = frame.rgba8;
     assert_eq!(clear, isolated_clear);
+    assert_eq!(clear, actual_icon_clear);
     let mask: Vec<_> = cover.chunks_exact(4).map(|px| px[3]).collect();
     assert!(mask.iter().filter(|&&a| a == 255).count() > 50);
     assert!(mask.iter().filter(|&&a| a > 0 && a < 255).count() > 10);
     assert!(mask.iter().filter(|&&a| a == 0).count() > 1000);
-    for (index, (&coverage, pixel)) in mask.iter().zip(clear.chunks_exact(4)).enumerate() {
+    let mut shadow_pixels = 0;
+    for (index, ((&coverage, pixel), shadow)) in mask
+        .iter()
+        .zip(clear.chunks_exact(4))
+        .zip(shadowed.chunks_exact(4))
+        .enumerate()
+    {
+        assert!(
+            shadow[3].abs_diff(255 - coverage) <= 1,
+            "shadowed pixel {index}: {shadow:?}, coverage {coverage}"
+        );
+        if coverage == 0 && shadow[1] < BACKGROUND.green {
+            shadow_pixels += 1;
+        }
         assert!(
             pixel[3].abs_diff(255 - coverage) <= 1,
             "pixel {index}: {pixel:?}, coverage {coverage}"
@@ -96,4 +128,8 @@ fn direct_glyph_clear_matches_destination_out_and_glyph_coverage_on_wgpu() {
             );
         }
     }
+    assert!(
+        shadow_pixels > 50,
+        "expected a blurred shadow outside the cleared glyph"
+    );
 }

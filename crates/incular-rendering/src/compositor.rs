@@ -1265,7 +1265,7 @@ impl LayerTree {
                 shadow.sigma_x,
                 shadow.sigma_y,
                 shadow.color,
-            ),
+            ).glyph_clear_mask(shadow.glyph_clear_mask),
         })
     }
     /// Creates an isolated color-matrix stage. Matrix changes are compositor
@@ -2113,7 +2113,7 @@ impl LayerTree {
             shadow.sigma_x,
             shadow.sigma_y,
             shadow.color,
-        );
+        ).glyph_clear_mask(shadow.glyph_clear_mask);
         if *current == shadow {
             return false;
         }
@@ -3901,7 +3901,8 @@ impl LayerTree {
                             ^ u64::from(shadow.color.red)
                             ^ (u64::from(shadow.color.green) << 8)
                             ^ (u64::from(shadow.color.blue) << 16)
-                            ^ (u64::from(shadow.color.alpha) << 24);
+                            ^ (u64::from(shadow.color.alpha) << 24)
+                            ^ (u64::from(shadow.glyph_clear_mask) << 39);
                     }
                     LayerKind::ColorFilter { filter } => {
                         for (index, bits) in filter.to_matrix().map(f32::to_bits).iter().enumerate()
